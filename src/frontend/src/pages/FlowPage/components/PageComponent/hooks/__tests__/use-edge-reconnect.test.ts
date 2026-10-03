@@ -105,6 +105,7 @@ describe("useEdgeReconnect", () => {
 
     const edges = useFlowStore.getState().edges;
     expect(edges).toHaveLength(1);
+    expect(edges[0].id).toMatch(/^e-[0-9A-Za-z]{21}$/);
     expect(edges[0]).toMatchObject({ source: SOURCE_ID, target: TARGET_ID });
     expect(edges[0].data?.targetHandle).toMatchObject({ fieldName: "retries" });
     expect(edges[0].data?.fieldMapping).toEqual({
