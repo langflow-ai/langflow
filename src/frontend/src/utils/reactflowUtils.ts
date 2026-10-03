@@ -2156,7 +2156,10 @@ export function createFlowComponent(
 }
 
 export async function downloadNode(NodeFLow: FlowType) {
-  await customDownloadNodeJson(NodeFLow);
+  // Exported components leave out table row ids, like exported flows.
+  const exported = cloneDeep(NodeFLow);
+  stripTableRowIdsFromGraph(exported.data);
+  await customDownloadNodeJson(exported);
 }
 
 export function updateComponentNameAndType(
@@ -2442,6 +2445,9 @@ export async function downloadFlow(
     const clonedFlow = cloneDeep(flow);
 
     removeFileNameFromComponents(clonedFlow);
+    // Row ids and positions are the editor's bookkeeping: exported files stay
+    // as older Langflow versions expect them.
+    stripTableRowIdsFromGraph(clonedFlow.data);
 
     const flowData = {
       ...clonedFlow,
