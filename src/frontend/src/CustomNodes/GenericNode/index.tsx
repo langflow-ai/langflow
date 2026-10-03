@@ -15,6 +15,7 @@ import { useIsFlowReadOnly } from "@/contexts/permissionsContext";
 import { usePostValidateComponentCode } from "@/controllers/API/queries/nodes/use-post-validate-component-code";
 import { CustomNodeStatus } from "@/customization/components/custom-NodeStatus";
 import { ENABLE_TRIGGERS } from "@/customization/feature-flags";
+import { useNodeChange } from "@/hooks/use-history-changes";
 import UpdateComponentModal from "@/modals/updateComponentModal";
 import { useAlternate } from "@/shared/hooks/use-alternate";
 import { useAgentActivityStore } from "@/stores/agentActivityStore";
@@ -35,11 +36,13 @@ import { useTypesStore } from "../../stores/typesStore";
 import { useUtilityStore } from "../../stores/utilityStore";
 import type { OutputFieldType, VertexBuildTypeAPI } from "../../types/api";
 import type { NodeDataType } from "../../types/flow";
+import { authorColor } from "../../utils/author-color";
 import { scapedJSONStringfy } from "../../utils/reactflowUtils";
 import { classNames, cn } from "../../utils/utils";
 import { processNodeAdvancedFields } from "../helpers/process-node-advanced-fields";
 import useUpdateNodeCode from "../hooks/use-update-node-code";
 import NodeDescription from "./components/NodeDescription";
+import NodeHistoryChange from "./components/NodeHistoryChange";
 import NodeLegacyComponent from "./components/NodeLegacyComponent";
 import NodeName from "./components/NodeName";
 import NodeOutputs from "./components/NodeOutputParameter/NodeOutputs";
@@ -126,6 +129,8 @@ function GenericNode({
   const isFlowLocked = useFlowStore(
     (state) => state.currentFlow?.locked ?? false,
   );
+  // Set only while a point in the flow's history is previewed.
+  const historyChange = useNodeChange(data.id);
 
   const blockedComponentTypes = useUtilityStore(
     (state) => state.blockedComponentTypes,
@@ -642,6 +647,17 @@ function GenericNode({
           isAgentTouched && "agent-touched-node",
         )}
         data-agent-touched={isAgentTouched || undefined}
+        style={
+          historyChange
+            ? {
+                outline: `2px solid ${authorColor(historyChange.actor.id)}`,
+                outlineOffset: 3,
+              }
+            : undefined
+        }
+        data-history-change={
+          historyChange ? (historyChange.added ? "added" : "edited") : undefined
+        }
       >
         {isAgentTouched && (
           <div
@@ -650,6 +666,12 @@ function GenericNode({
           >
             {t("agentActivity.badge")}
           </div>
+        )}
+        {historyChange && (
+          <NodeHistoryChange
+            change={historyChange}
+            template={data.node?.template}
+          />
         )}
         {openUpdateModal && !isReadOnly && (
           <UpdateComponentModal
