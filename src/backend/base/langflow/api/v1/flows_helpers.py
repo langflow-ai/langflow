@@ -29,7 +29,7 @@ from langflow.api.utils import (
     strip_flow_secrets,
 )
 from langflow.api.utils.flow_history import history_http_error, history_write_summary
-from langflow.api.v1.flow_conflict import claim_version_token
+from langflow.api.v1.flow_conflict import require_repaired_flow_token
 from langflow.services.audit import vocabulary as audit_vocab
 from langflow.services.audit.operations import stage_flow_succeeded
 from langflow.services.authorization.fetch import authorized_or_owner_scoped
@@ -832,14 +832,6 @@ async def _update_existing_flow(
     await _update_anonymous_access(session, existing_flow, update_data)
     _apply_update_data(existing_flow, update_data)
 
-    if graph_changed:
-        # PUT and the import upsert replace the graph exactly like a PATCH does, so they
-        # take the writer's turn the same way. Leaving the token alone here let an editor
-        # that was open before the import save straight over it and be told nothing.
-        claimed = await claim_version_token(session, existing_flow, expected_version_token)
-        existing_flow.version_token = claimed or uuid4()
-        existing_flow.last_modified_by = actor_user_id
-
     await _validate_and_assign_folder(
         session,
         existing_flow,
@@ -973,13 +965,6 @@ async def _patch_flow(
 
     await _update_anonymous_access(session, db_flow, update_data)
     _apply_update_data(db_flow, update_data)
-
-    if graph_changed:
-        # Claimed here, not before: only a graph change takes the write turn, and the
-        # claim has to be the same indivisible step that grants it.
-        claimed = await claim_version_token(session, db_flow, expected_version_token)
-        db_flow.version_token = claimed or uuid4()
-        db_flow.last_modified_by = user_id
 
     # Validate fs_path if it was changed (will raise HTTPException if invalid).
     # fs_path lives under the owner's storage namespace, so the owner id
