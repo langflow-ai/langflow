@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -101,7 +101,8 @@ def build_conflict_detail(
     }
 
 
-async def _require_repaired_flow_token(session: AsyncSession, db_flow: Flow, expected: UUID | None) -> None:
+async def require_repaired_flow_token(session: AsyncSession, db_flow: Flow, expected: UUID | None) -> None:
+    """Refuse a graph write without a token to a flow that was repaired, until it is reloaded."""
     if (expected is None or db_flow.version_token is None) and await requires_reviewed_graph_save(session, db_flow.id):
         raise HTTPException(
             status_code=428,
@@ -127,7 +128,7 @@ async def ensure_version_precondition(
     against, so the write proceeds — such a row must not become unsaveable just
     because the client learned to send a precondition.
     """
-    await _require_repaired_flow_token(session, db_flow, expected)
+    await require_repaired_flow_token(session, db_flow, expected)
     if expected is None or db_flow.version_token is None:
         return
     if db_flow.version_token == expected:
