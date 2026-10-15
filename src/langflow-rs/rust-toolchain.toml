@@ -1,4 +1,3 @@
 [toolchain]
 channel = "1.99.0"
-components = ["rustfmt", "clippy", "rust-analyzer"]
-targets = ["wasm32-unknown-unknown"]
+components = ["rustfmt", "clippy"]
