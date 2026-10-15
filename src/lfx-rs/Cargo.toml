@@ -1,10 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/lfwriter-types"]
+members = ["crates/lfx"]
 
 [workspace.package]
 version = "0.1.0"
-authors = ["Hamza Rashid <hamzarashid.mail@gmail.com>"]
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -13,7 +12,6 @@ repository = "https://github.com/langflow-ai/langflow"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
