@@ -100,6 +100,9 @@ export const useUtilityStore = create<UtilityStoreType>((set, get) => ({
   nativeTracingEnabled: true,
   setNativeTracingEnabled: (nativeTracingEnabled: boolean) =>
     set({ nativeTracingEnabled }),
+  flowHistoryEnabled: false,
+  setFlowHistoryEnabled: (flowHistoryEnabled: boolean) =>
+    set({ flowHistoryEnabled }),
   assistantMaxMessageLength: DEFAULT_ASSISTANT_MAX_MESSAGE_LENGTH,
   setAssistantMaxMessageLength: (assistantMaxMessageLength: number) =>
     set({ assistantMaxMessageLength }),

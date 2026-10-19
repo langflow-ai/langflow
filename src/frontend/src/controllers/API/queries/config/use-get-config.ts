@@ -62,6 +62,7 @@ export interface ConfigResponse extends BaseConfig {
   agentic_experience: boolean;
   // Absent from servers older than the voice assistant.
   voice_controll?: boolean;
+  flow_history_enabled?: boolean;
   assistant_max_message_length: number;
   local_vector_store_available: boolean;
   /** Backend a new KB/MB lands on when none is named: postgres | opensearch | sqlite. */
@@ -167,6 +168,9 @@ export const useGetConfig: useQueryFunctionType<
   const setNativeTracingEnabled = useUtilityStore(
     (state) => state.setNativeTracingEnabled,
   );
+  const setFlowHistoryEnabled = useUtilityStore(
+    (state) => state.setFlowHistoryEnabled,
+  );
   const setAssistantMaxMessageLength = useUtilityStore(
     (state) => state.setAssistantMaxMessageLength,
   );
@@ -250,6 +254,7 @@ export const useGetConfig: useQueryFunctionType<
         setVoiceControlEnabled(data.voice_controll ?? false);
         // A server without the field writes no run records the canvas can read.
         setNativeTracingEnabled(data.native_tracing_enabled ?? false);
+        setFlowHistoryEnabled(data.flow_history_enabled ?? false);
         setAssistantMaxMessageLength(
           data.assistant_max_message_length ??
             DEFAULT_ASSISTANT_MAX_MESSAGE_LENGTH,
