@@ -249,6 +249,11 @@ def _extra_redact_keys() -> frozenset[str]:
     return frozenset(k.strip().lower() for k in os.getenv("LANGFLOW_LOG_REDACT_KEYS", "").split(",") if k.strip())
 
 
+def redact_keys() -> frozenset[str]:
+    """Return the keys whose values logs redact: DEFAULT_REDACT_KEYS plus LANGFLOW_LOG_REDACT_KEYS."""
+    return DEFAULT_REDACT_KEYS | _extra_redact_keys()
+
+
 def _build_redact_processor(extra_keys: frozenset[str]) -> Any:
     """Scrub credential fields and query parameters before rendering.
 
