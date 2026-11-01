@@ -311,7 +311,7 @@ def _handle(edge: dict[str, Any], key: str) -> dict[str, Any]:
         raise _error(edge, GraphViolationCode.EDGE_HANDLE_INVALID, f"data.{key} must be an object")
     has_string = key in edge
     if has_string:
-        parsed = parse_handle(edge[key])
+        parsed = read_handle(edge[key])
         if parsed is None:
             raise _error(edge, GraphViolationCode.EDGE_HANDLE_INVALID, f"{key} must be an escaped JSON object")
         if has_object and not values_equal(parsed, data[key]):
