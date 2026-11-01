@@ -194,6 +194,8 @@ def _include_agentic_router():
 _include_agentic_router()
 
 router_v2.include_router(files_router_v2)
+router_v2.include_router(flows_router_v2)
+router_v2.include_router(flow_ops_bench_router_v2)
 router_v2.include_router(mcp_router_v2)
 router_v2.include_router(policy_bundle_router_v2)
 router_v2.include_router(registration_router_v2)
