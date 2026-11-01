@@ -31,7 +31,7 @@ node ../lfx-rs/fixtures/tools/check_editor.mjs ts_engine.cjs
 
 ## Compare the engines on real flows
 
-`compare_engines.py` runs the Rust engine, through the Python binding, side by side with the Python engine on every starter project. Both engines must agree on hashes, violations, repair fixes, diffs and replay. Run it before the Python engine is deleted, in `src/lfx` of a checkout whose environment has both `lfx` and `lfx-native` installed:
+`compare_engines.py` runs the two engine objects of `lfx.services.flow_operations.engine`, the Python engine and the Rust engine, side by side on every starter project. Both engines must agree on hashes, violations, repair fixes, diffs, apply and replay. Run it in `src/lfx` of a checkout whose environment has both `lfx` and `lfx-native` installed:
 
 ```bash
 uv run python ../lfx-rs/fixtures/tools/compare_engines.py ..
