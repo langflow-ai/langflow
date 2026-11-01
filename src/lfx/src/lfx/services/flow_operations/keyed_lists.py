@@ -1,4 +1,4 @@
-"""Keyed lists, indexed by item key for one apply call.
+"""Keyed lists, indexed by item key.
 
 Outputs, tool actions and table rows are lists whose items carry a key: an
 output's ``name``, a tool action's first tag, a row's ``__id__``. A write finds
@@ -11,11 +11,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from lfx.services.flow_operations.canonical import is_finite_number
 from lfx.services.flow_operations.exceptions import FlowOperationValidationError
 
 if TYPE_CHECKING:
     from lfx.services.flow_operations.schema import KeyedList
+
+
+def _quoted(value: str) -> str:
+    return repr(value)
 
 
 class ListIndex:
@@ -23,8 +26,11 @@ class ListIndex:
 
     __slots__ = ("by_key", "items", "keyed", "positions_checked", "slots")
 
-    def __init__(self, keyed: KeyedList, items: list[Any], *, context: str) -> None:
+    __slots__ = ("items", "keyed", "keyless", "repeated", "slots", "unpositioned")
+
+    def __init__(self, keyed: KeyedList, items: list[Any]) -> None:
         self.keyed = keyed
+        # The list this index describes; an owner checks it is still the list it reads.
         self.items = items
         self.by_key: dict[str, dict[str, Any]] = {}
         self.slots: dict[str, int] = {}
@@ -44,12 +50,16 @@ class ListIndex:
                 self.require_position(item, context=context)
             self.positions_checked = True
 
-    def require_key(self, item: Any, *, context: str) -> str:
-        key = self.keyed.key_of(item)
-        if not key:
-            msg = f"{context}: every item of this list needs a non-empty string key"
-            raise FlowOperationValidationError(msg)
-        return key
+    def copy(self, items: list[Any]) -> ListIndex:
+        """This index for ``items``, a copy of the list it describes."""
+        index = ListIndex.__new__(ListIndex)
+        index.keyed = self.keyed
+        index.items = items
+        index.slots = dict(self.slots)
+        index.repeated = dict(self.repeated)
+        index.keyless = self.keyless
+        index.unpositioned = self.unpositioned
+        return index
 
     def require_position(self, item: dict[str, Any], *, context: str) -> None:
         """Check that a list item carries a finite numeric position."""

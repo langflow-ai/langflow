@@ -14,8 +14,8 @@ record the same history:
   ``delete_nodes``, ``add_nodes``, ``update_nodes``, ``add_edges``, each
   listing every item it applies to: deletions in the order the stored graph
   lists them, everything else in the order the target lists it. Nothing is
-  sorted, so the same two graphs always give the same operations;
-- nodes, edges and table rows are matched by ID, and array order is never a
+  sorted;
+- nodes, edges and table rows are matched by id, and array order is never a
   change;
 - inside a node, objects are diffed key by key. A new key is one write
   and a removed key is one delete;
@@ -26,6 +26,8 @@ record the same history:
 - view state is never recorded, and two spellings of one handle are not a
   change. Every top-level key other than ``nodes`` and ``edges`` is view
   state.
+
+This is the Rust engine's ``lfx::ops::diff``.
 """
 
 from __future__ import annotations
@@ -33,7 +35,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from lfx.services.flow_operations.apply import apply_flow_operations
+import orjson
+
 from lfx.services.flow_operations.canonical import (
     EDGE_VIEW_STATE_KEYS,
     NODE_VIEW_STATE_KEYS,
@@ -43,20 +46,19 @@ from lfx.services.flow_operations.canonical import (
 )
 from lfx.services.flow_operations.edge_rules import edge_changed
 from lfx.services.flow_operations.exceptions import FlowOperationReplayError
-from lfx.services.flow_operations.ops import (
-    AddEdgesOp,
-    AddNodesOp,
-    DeleteEdgesOp,
-    DeleteNodeFieldUpdate,
-    DeleteNodesOp,
-    FlowOperation,
-    KeySelector,
-    NodeFieldPath,
-    SetNodeFieldUpdate,
-    UpdateNodeEntry,
-    UpdateNodesOp,
+from lfx.services.flow_operations.ops import FlowOperation, parse_flow_operation
+from lfx.services.flow_operations.parse import (
+    ADD_EDGES,
+    ADD_NODES,
+    DELETE_EDGES,
+    DELETE_NODES,
+    UPDATE_NODES,
+    FieldUpdate,
+    Operation,
+    checked_node_path,
+    operation_json,
 )
-from lfx.services.flow_operations.schema import KeyedList, load_node_schema
+from lfx.services.flow_operations.schema import OUTPUTS_PATH, TEMPLATE_PATH, KeyedList, load_node_schema
 from lfx.services.flow_operations.validation import validate_flow_data
 
 _SCHEMA = load_node_schema()
@@ -82,44 +84,7 @@ def diff_flow_data(base: dict[str, Any], target: dict[str, Any]) -> list[FlowOpe
     """
     validate_flow_data(base, check_values=False)
     validate_flow_data(target, context="target flow.data")
-
-    base_nodes = {node["id"]: node for node in base["nodes"]}
-    target_nodes = {node["id"]: node for node in target["nodes"]}
-    base_edges = {edge["id"]: _without(edge, EDGE_VIEW_STATE_KEYS) for edge in base["edges"]}
-    target_edges = {edge["id"]: _without(edge, EDGE_VIEW_STATE_KEYS) for edge in target["edges"]}
-
-    changed_edge_ids = {
-        edge_id
-        for edge_id, edge in target_edges.items()
-        if edge_id in base_edges and edge_changed(base_edges[edge_id], edge)
-    }
-    deleted_edge_ids = [edge_id for edge_id in base_edges if edge_id not in target_edges or edge_id in changed_edge_ids]
-    added_edge_ids = [edge_id for edge_id in target_edges if edge_id not in base_edges or edge_id in changed_edge_ids]
-    deleted_node_ids = [node_id for node_id in base_nodes if node_id not in target_nodes]
-    added_node_ids = [node_id for node_id in target_nodes if node_id not in base_nodes]
-
-    node_updates: list[UpdateNodeEntry] = []
-    for node_id, node in target_nodes.items():
-        if node_id in base_nodes:
-            node_updates.extend(_diff_node(node_id, base_nodes[node_id], node))
-
-    operations: list[FlowOperation] = []
-    if deleted_edge_ids:
-        operations.append(DeleteEdgesOp(type="delete_edges", ids=deleted_edge_ids))
-    if deleted_node_ids:
-        operations.append(DeleteNodesOp(type="delete_nodes", ids=deleted_node_ids))
-    if added_node_ids:
-        operations.append(
-            AddNodesOp(
-                type="add_nodes",
-                nodes=[_without(target_nodes[node_id], NODE_VIEW_STATE_KEYS) for node_id in added_node_ids],
-            )
-        )
-    if node_updates:
-        operations.append(UpdateNodesOp(type="update_nodes", updates=node_updates))
-    if added_edge_ids:
-        operations.append(AddEdgesOp(type="add_edges", edges=[target_edges[edge_id] for edge_id in added_edge_ids]))
-    return operations
+    return [parse_flow_operation(operation_json(operation)) for operation in diff_checked(base, target)]
 
 
 def derive_flow_operations(base: dict[str, Any], target: dict[str, Any]) -> DerivedFlowOperations:
@@ -128,11 +93,94 @@ def derive_flow_operations(base: dict[str, Any], target: dict[str, Any]) -> Deri
     Returns the operations as the engine normalized them, which is what gets
     recorded, together with the replayed graph.
     """
-    result = apply_flow_operations(base, diff_flow_data(base, target))
-    if not graphs_equal(result.flow_data, target):
+    validate_flow_data(base, check_values=False)
+    validate_flow_data(target, context="target flow.data")
+    operations, flow_data = derive_checked(base, target)
+    return DerivedFlowOperations(
+        operations=[parse_flow_operation(operation) for operation in operations], flow_data=flow_data
+    )
+
+
+def derive_checked(base: dict[str, Any], target: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """``derive_flow_operations`` for graphs that passed its checks: the forward operations as JSON, and the graph.
+
+    Both results share values with ``base`` and ``target``, which nothing changes.
+    """
+    from lfx.services.flow_operations.apply import apply_batch
+    from lfx.services.flow_operations.state import GraphState
+
+    operations = diff_checked(base, target)
+    state = GraphState(base)
+    applied = apply_batch(state, operations, forward=True)
+    state.commit()
+    flow_data = state.to_value()
+    if not graphs_equal(flow_data, target):
         msg = "derived operations do not replay to the target graph"
         raise FlowOperationReplayError(msg)
-    return DerivedFlowOperations(operations=result.forward_ops, flow_data=result.flow_data)
+    return applied["forward_operations"], flow_data
+
+
+def _same_json(left: Any, right: Any) -> bool:
+    """Whether two values are the same JSON as they are, keys in the same order; False when that is not cheap."""
+    if left is right:
+        return True
+    try:
+        return orjson.dumps(left) == orjson.dumps(right)
+    except TypeError:
+        return False
+
+
+def diff_checked(base: dict[str, Any], target: dict[str, Any]) -> list[Operation]:
+    """``diff_flow_data`` for graphs that passed its checks, as the engine's operations."""
+    base_nodes = _by_id(base, "nodes")
+    target_nodes = _by_id(target, "nodes")
+    base_edges = _by_id(base, "edges")
+    target_edges = _by_id(target, "edges")
+
+    changed_edges = {
+        edge_id
+        for edge_id, edge in target_edges.items()
+        if edge_id in base_edges and edge_changed(base_edges[edge_id], edge)
+    }
+    deleted_edges = [edge_id for edge_id in base_edges if edge_id not in target_edges or edge_id in changed_edges]
+    added_edges = [
+        _without(edge, EDGE_VIEW_STATE_KEYS)
+        for edge_id, edge in target_edges.items()
+        if edge_id not in base_edges or edge_id in changed_edges
+    ]
+    deleted_nodes = [node_id for node_id in base_nodes if node_id not in target_nodes]
+    added_nodes = [
+        _without(node, NODE_VIEW_STATE_KEYS) for node_id, node in target_nodes.items() if node_id not in base_nodes
+    ]
+
+    updates: list[FieldUpdate] = []
+    for node_id, node in target_nodes.items():
+        before = base_nodes.get(node_id)
+        if before is None:
+            continue
+        # A node equal as it stands writes nothing, so its walk is skipped:
+        # most nodes of a save are unchanged.
+        if _same_json(before, node):
+            continue
+        _NodeDiff(node_id, updates).object(before, node, ())
+
+    operations: list[Operation] = []
+    if deleted_edges:
+        operations.append((DELETE_EDGES, deleted_edges))
+    if deleted_nodes:
+        operations.append((DELETE_NODES, deleted_nodes))
+    if added_nodes:
+        operations.append((ADD_NODES, added_nodes))
+    if updates:
+        operations.append((UPDATE_NODES, updates))
+    if added_edges:
+        operations.append((ADD_EDGES, added_edges))
+    return operations
+
+
+def _by_id(graph: dict[str, Any], key: str) -> dict[str, dict[str, Any]]:
+    """A validated graph's nodes or edges, by id, in the graph's order."""
+    return {entry["id"]: entry for entry in graph[key]}
 
 
 def _without(mapping: dict[str, Any], keys: frozenset[str]) -> dict[str, Any]:
@@ -141,21 +189,19 @@ def _without(mapping: dict[str, Any], keys: frozenset[str]) -> dict[str, Any]:
 
 # --- Nodes ---------------------------------------------------------------------------
 
-Updates = list[UpdateNodeEntry]
 
-# Keys never written at a path the diff splits, besides a node's identity.
-_SKIPPED_AT: dict[NodeFieldPath, frozenset[str]] = {
-    (): NODE_VIEW_STATE_KEYS | {"id"},
-    ("data", "node"): _NODE_DATA_VIEW_STATE,
-    _TEMPLATE_PATH: _SCHEMA.template_view_state,
-}
+class _NodeDiff:
+    """The writes that turn one node into another."""
 
+    __slots__ = ("id", "updates")
 
 def _diff_node(node_id: str, base: dict[str, Any], target: dict[str, Any]) -> Updates:
     updates: Updates = []
     _diff_object(node_id, base, target, (), updates, target)
     return updates
 
+    def set(self, path: tuple[Any, ...], value: Any) -> None:
+        self.updates.append(FieldUpdate(self.id, checked_node_path(path), value))
 
 def _diff_object(
     node_id: str,
@@ -191,59 +237,47 @@ def _diff_object(
 
 # --- Keyed lists -----------------------------------------------------------------------
 
+_DELETE = object()
 
-def _diff_keyed_list(
-    node_id: str,
-    keyed: KeyedList,
-    base: Any,
-    target: Any,
-    path: NodeFieldPath,
-    updates: Updates,
+
+def _keyed_list(
+    keyed: KeyedList, base: Any, target: Any, path: tuple[Any, ...], writes: list[tuple[tuple[Any, ...], Any]]
 ) -> bool:
     """Diff a keyed list item by item. Returns False when it has to be written whole."""
     base_items = _items_by_key(keyed, base)
+    if base_items is None:
+        return False
     target_items = _items_by_key(keyed, target)
-    if base_items is None or target_items is None:
+    if target_items is None:
         return False
     for key, item in target_items.items():
-        item_path = (*path, KeySelector(key=key))
-        if key not in base_items:
-            updates.append(_set(node_id, item_path, item))
+        item_path = (*path, (key,))
+        previous = base_items.get(key)
+        if previous is None:
+            writes.append((item_path, item))
             continue
-        previous = base_items[key]
         for item_key, value in item.items():
             if item_key not in previous or not values_equal(previous[item_key], value):
-                updates.append(_set(node_id, (*item_path, item_key), value))
-        removed = [item_key for item_key in previous if item_key not in item]
-        updates.extend(_delete(node_id, (*item_path, item_key)) for item_key in removed)
-    updates.extend(_delete(node_id, (*path, KeySelector(key=key))) for key in base_items if key not in target_items)
+                writes.append(((*item_path, item_key), value))
+        writes.extend(((*item_path, item_key), _DELETE) for item_key in previous if item_key not in item)
+    writes.extend(((*path, (key,)), _DELETE) for key in base_items if key not in target_items)
     return True
 
 
 def _items_by_key(keyed: KeyedList, items: Any) -> dict[str, dict[str, Any]] | None:
-    """Index a list by item key, or return None when it cannot be written item by item.
+    """A list by item key, or None when it cannot be written item by item.
 
     A legacy list that lacks unique keys or numeric positions is written whole.
     """
     if not isinstance(items, list):
         return None
+    position_key = keyed.position
     by_key: dict[str, dict[str, Any]] = {}
     for item in items:
         key = keyed.key_of(item)
-        if not key or key in by_key:
+        if not key or not isinstance(item, dict) or key in by_key:
             return None
         if not is_row_position(item.get(keyed.position)):
             return None
         by_key[key] = item
     return by_key
-
-
-# --- Entries ---------------------------------------------------------------------------
-
-
-def _set(entry_id: str, path: NodeFieldPath, value: Any) -> SetNodeFieldUpdate:
-    return SetNodeFieldUpdate(id=entry_id, op="set_field", path=path, value=value)
-
-
-def _delete(entry_id: str, path: NodeFieldPath) -> DeleteNodeFieldUpdate:
-    return DeleteNodeFieldUpdate(id=entry_id, op="delete_field", path=path)

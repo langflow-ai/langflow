@@ -31,7 +31,7 @@ def _node(node_id: str, x: int) -> dict:
         "id": node_id,
         "type": "genericNode",
         "position": {"x": x, "y": 0},
-        "data": {"node": {"template": template, "outputs": [{"name": "out"}]}},
+        "data": {"node": {"template": template, "outputs": [{"name": "out", "__pos__": 1}]}},
     }
 
 
@@ -433,7 +433,7 @@ class TestApplyFlowOperations:
     )
     def test_update_nodes_rejects_duplicate_field_path_updates(self, updates):
         flow_data = _base_flow_data()
-        with pytest.raises(FlowOperationValidationError, match="multiple field updates"):
+        with pytest.raises(FlowOperationValidationError, match="repeats the path"):
             apply_flow_operations(flow_data, [{"type": "update_nodes", "updates": updates}])
 
     def test_update_nodes_applies_field_level_position_update(self):
@@ -549,7 +549,7 @@ class TestApplyFlowOperations:
     def test_rejects_duplicate_node_id_within_request(self):
         flow_data = _base_flow_data()
         node = {"id": "c", "type": "generic", "position": {"x": 0, "y": 0}, "data": {"node": {"template": {}}}}
-        with pytest.raises(FlowOperationValidationError, match="duplicate node id"):
+        with pytest.raises(FlowOperationValidationError, match="repeats the id"):
             apply_flow_operations(flow_data, [{"type": "add_nodes", "nodes": [node, copy.deepcopy(node)]}])
 
     def test_rejects_missing_node_on_update(self):
@@ -592,7 +592,7 @@ class TestApplyFlowOperations:
     @pytest.mark.parametrize(
         ("path", "message"),
         [
-            (["id"], "cannot modify node identity"),
+            (["id"], "cannot change the node.s id"),
             (["data", "missing", "value"], "object path part must be an existing string key: 'missing'"),
         ],
     )
@@ -609,7 +609,7 @@ class TestApplyFlowOperations:
         flow_data = _base_flow_data()
         flow_data["nodes"][0]["data"]["node"] = {"template": {}, "outputs": []}
 
-        with pytest.raises(FlowOperationValidationError, match="cannot update entire node data objects"):
+        with pytest.raises(FlowOperationValidationError, match="cannot write the whole of"):
             apply_flow_operations(
                 flow_data,
                 [{"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": path, "value": {}}]}],
@@ -659,12 +659,12 @@ class TestApplyFlowOperations:
 
     def test_rejects_malformed_node_payload(self):
         flow_data = _base_flow_data()
-        with pytest.raises(FlowOperationValidationError, match="must have a non-empty string id"):
+        with pytest.raises(FlowOperationValidationError, match="id: must be a non-empty string"):
             apply_flow_operations(flow_data, [{"type": "add_nodes", "nodes": [{"type": "generic"}]}])
 
     def test_rejects_malformed_edge_payload(self):
         flow_data = _base_flow_data()
-        with pytest.raises(FlowOperationValidationError, match="must have a non-empty string source"):
+        with pytest.raises(FlowOperationValidationError, match="source: must be a non-empty string"):
             apply_flow_operations(
                 flow_data,
                 [{"type": "add_edges", "edges": [{"id": "e-x", "target": "b"}]}],
@@ -678,7 +678,7 @@ class TestApplyFlowOperations:
         with pytest.raises(FlowOperationValidationError, match="edge id already exists"):
             apply_flow_operations(flow_data, [{"type": "add_edges", "edges": [duplicate_current_edge]}])
 
-        with pytest.raises(FlowOperationValidationError, match="duplicate edge id"):
+        with pytest.raises(FlowOperationValidationError, match="repeats the id"):
             apply_flow_operations(flow_data, [{"type": "add_edges", "edges": [new_edge, copy.deepcopy(new_edge)]}])
 
     def test_rejects_duplicate_ids_in_base_flow_data(self):
