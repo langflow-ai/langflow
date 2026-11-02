@@ -372,6 +372,8 @@ async def _sample_loop() -> None:
                 "pid": os.getpid(),
                 "t": time.time(),
                 "cpu_s": time.process_time(),
+                # The event loop thread's own CPU: near 1 s per second when the loop is saturated.
+                "loop_cpu_s": time.thread_time(),
                 "rss": _rss_bytes(),
                 "threads": _thread_cpu(),
                 "loop_tid": loop_tid,
