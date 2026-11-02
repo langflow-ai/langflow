@@ -109,6 +109,7 @@ _journal_lock = threading.Lock()  # flush and reset: the flusher thread drops fl
 _flusher: threading.Thread | None = None
 _flusher_stop = threading.Event()
 RESET_FILE = "reset-at"
+_pool_waiting = 0  # callers inside the pool's checkout
 _PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 SAMPLE_INTERVAL = 1.0
 LAG_INTERVAL = 0.01
@@ -466,6 +467,7 @@ def _ensure_sampler() -> None:
     if _sampler is None or _sampler.done():
         _loop_thread = threading.get_ident()
         _install_gc_probe()
+        _db_pool()
         _sampler = spawn(_sample_loop())
     if _gil_probe is None:
         _gil_probe = threading.Thread(target=_gil_loop, name="ops-bench-gil-probe", daemon=True)
