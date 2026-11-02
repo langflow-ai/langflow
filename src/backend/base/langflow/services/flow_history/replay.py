@@ -17,6 +17,7 @@ from lfx.services.flow_operations.canonical import graph_hash_matches
 from sqlmodel import func, select
 
 from langflow.services.database.models.flow_operation import FlowOperation
+from langflow.services.database.models.flow_version.model import FlowVersion
 from langflow.services.flow_history.envelope import decode_row
 from langflow.services.flow_history.errors import (
     FlowHistoryCorruptionError,
@@ -29,8 +30,6 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
-
-    from langflow.services.database.models.flow_version.model import FlowVersion
 
 
 async def reconstruct_graph(
@@ -85,13 +84,13 @@ async def _reconstruct(
     anchor = await latest_anchor_at_or_before(session, flow_id, revision)
     if anchor is not None and anchor.operation_revision == revision:
         if verify_anchor:
-            await verify_checkpoint(anchor)
+            await verify_checkpoint(session, anchor)
         return anchor.data
     try:
         if anchor is None:
             raise FlowHistoryCorruptionError(flow_id, "no checkpoint to replay from", revision=revision)
         if verify_anchor:
-            await verify_checkpoint(anchor)
+            await verify_checkpoint(session, anchor)
         return await replay_from(session, flow_id, anchor, revision)
     except FlowHistoryCorruptionError:
         # Below the cutoff, missing history was compacted away on purpose.
