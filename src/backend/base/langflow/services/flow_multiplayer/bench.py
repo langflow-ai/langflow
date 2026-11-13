@@ -419,7 +419,7 @@ class _GcProbe:
     def __call__(self, phase: str, info: dict[str, Any]) -> None:
         if phase == "start":
             # What a full collection traverses: the tracked objects of generation 2 (frozen ones are not).
-            # Off by default: listing ~1 M objects adds ~15 ms to each gen-2 pause, on the loop thread.
+            # Off by default: listing every generation-2 object lengthens each gen-2 pause, on the loop thread.
             count = GC_COUNT_OBJECTS and info.get("generation") == 2  # noqa: PLR2004
             self.gen2_objects = len(gc.get_objects(generation=2)) if count else None
             self.started = time.perf_counter()
