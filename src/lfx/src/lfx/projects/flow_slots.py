@@ -36,6 +36,8 @@ class ProjectFlowBindings(BaseModel):
     context_strategy: ContextBinding | None = None
     compaction: CompactionBinding | None = None
     tool_policy: PermissionBinding | None = None
+    # Configurations recorded before the loop slot hash without it, so their revisions stay valid.
+    agentic_loop: FlowBinding | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def entries(self) -> list[tuple[str, FlowBinding]]:
         return (
@@ -44,6 +46,7 @@ class ProjectFlowBindings(BaseModel):
             + ([("context_strategy", self.context_strategy)] if self.context_strategy else [])
             + ([("compaction", self.compaction)] if self.compaction else [])
             + ([("tool_policy", self.tool_policy)] if self.tool_policy else [])
+            + ([("agentic_loop", self.agentic_loop)] if self.agentic_loop else [])
         )
 
 
@@ -102,7 +105,7 @@ def remap_runtime_bindings(
 ) -> None:
     """Remap all runtime contracts children first, after ordinary Run Flow links.
 
-    A flow can contain Context, Compaction, Permission, and Hook references. One traversal ensures that each
+    A flow can contain Context, Compaction, Permission, Hook, and Loop references. One traversal ensures that each
     parent revision includes all child changes, independent of contract or archive order.
     Callers must validate original reviewed definitions before this mutates imported flows.
     """
