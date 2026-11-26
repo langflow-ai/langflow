@@ -18,3 +18,11 @@ class PermissionFlowError(ValueError):
 
 class PermissionSourceChangedError(PermissionFlowError):
     """The permission source requires review before a new decision can execute."""
+
+
+class DecidesApprovalPerCall:
+    """Marks a tool-approval middleware that decides at each call whether to ask for a decision.
+
+    Its `interrupt_on` names every tool it may ask about, so a runner that cannot pause learns only at the call
+    whether it must refuse.
+    """

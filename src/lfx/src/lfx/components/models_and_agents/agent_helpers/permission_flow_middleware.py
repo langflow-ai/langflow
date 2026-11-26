@@ -7,13 +7,18 @@ from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.messages import ToolMessage
 from langgraph.func import task
 
-from lfx.base.agents.permissions import Permission, PermissionFlowError, PermissionSourceChangedError
+from lfx.base.agents.permissions import (
+    DecidesApprovalPerCall,
+    Permission,
+    PermissionFlowError,
+    PermissionSourceChangedError,
+)
 from lfx.components.models_and_agents.agent_helpers.harness_middleware import HARNESS_EVENT
 from lfx.components.models_and_agents.agent_helpers.permission_middleware import ToolApprovalMiddleware
 from lfx.projects.permissions import PermissionFlowRunner
 
 
-class PermissionFlowMiddleware(ToolApprovalMiddleware):
+class PermissionFlowMiddleware(ToolApprovalMiddleware, DecidesApprovalPerCall):
     def __init__(self, component, binding, interrupt_on):
         super().__init__(interrupt_on, policy="flow")
         self.binding = binding
