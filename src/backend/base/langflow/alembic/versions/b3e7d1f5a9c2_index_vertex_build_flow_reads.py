@@ -1,7 +1,7 @@
 """Index the vertex_build columns flow-scoped reads and the per-vertex trim filter on.
 
 Revision ID: b3e7d1f5a9c2
-Revises: 7a4c2e9b6d15
+Revises: a09a699afb52
 Create Date: 2026-11-18
 
 Phase: EXPAND
@@ -14,7 +14,7 @@ from alembic import op
 from langflow.utils import migration
 
 revision: str = "b3e7d1f5a9c2"  # pragma: allowlist secret
-down_revision: str | None = "7a4c2e9b6d15"  # pragma: allowlist secret
+down_revision: str | None = "a09a699afb52"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

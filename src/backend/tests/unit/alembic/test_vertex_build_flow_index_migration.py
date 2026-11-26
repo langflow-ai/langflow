@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .test_migration_execution import _engine_url, _make_alembic_cfg, db_url  # noqa: F401
 
-_PREVIOUS_REVISION = "7a4c2e9b6d15"  # pragma: allowlist secret
+_PREVIOUS_REVISION = "a09a699afb52"  # pragma: allowlist secret
 _INDEX = "ix_vertex_build_flow_id_id_timestamp"
 _EXPECTED_COLUMNS = ["flow_id", "id", "timestamp"]
 _WITNESS_TIMESTAMP = datetime(2026, 1, 1, tzinfo=timezone.utc)

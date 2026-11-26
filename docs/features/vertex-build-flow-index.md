@@ -49,7 +49,7 @@ Retention correctness is tracked in #16409.
 
 The migration `b3e7d1f5a9c2_index_vertex_build_flow_reads.py` follows
 `a1b2c9d3e4f5_index_message_history_reads.py`. It is an `EXPAND` phase migration
-and its `down_revision` is `7a4c2e9b6d15`.
+and its `down_revision` is `a09a699afb52`.
 
 `upgrade()` returns early when the `vertex_build` table is absent. It reads the
 table's current index names through `sa.inspect` and creates the index only when
