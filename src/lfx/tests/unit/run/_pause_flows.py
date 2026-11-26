@@ -5,6 +5,7 @@ The module is the components' code, so everything they need is defined here.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -236,3 +237,28 @@ class ScriptedAgent(AgentComponent):
 
         record.metadata = {}
         return ScriptedModel(), [], [record]
+
+
+class QuietModel(ScriptedModel):
+    """Answers without calling a tool, slowly enough that an Agent running beside it pauses first."""
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ARG002
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="answered"))])
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        await asyncio.sleep(0.5)
+        return self._generate(messages, stop, run_manager, **kwargs)
+
+
+class QuietAgent(ScriptedAgent):
+    """An Agent that asks before each tool call, with a model that never calls one."""
+
+    display_name = "Quiet Agent"
+    name = "QuietAgent"
+
+    def _get_llm(self):
+        return QuietModel()
+
+    async def get_agent_requirements(self):
+        _, prompt_tools, tools = await super().get_agent_requirements()
+        return QuietModel(), prompt_tools, tools
