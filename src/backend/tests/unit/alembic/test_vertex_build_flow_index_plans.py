@@ -123,8 +123,9 @@ def _captured_plans(url, monkeypatch, call) -> list[tuple[str, list[tuple[bool, 
                 if engine.dialect.name == "postgresql":
                     # On a small table the planner prefers a sequential scan, so it
                     # needs row statistics to see that one flow is a small slice of
-                    # the table. The table is below ANALYZE's 30,000-row sample, so
-                    # every row is read and the statistics, and the plan, are stable.
+                    # the table. The table is below ANALYZE's 30,000-row sample at the
+                    # default statistics target, so every row is read and the
+                    # statistics, and the plan, are stable.
                     await connection.execute(text("ANALYZE"))
             async with maker() as session:
                 statements = await _capture(engine, lambda: call(session, target))

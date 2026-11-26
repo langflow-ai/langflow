@@ -18,10 +18,11 @@ down_revision: str | None = "a09a699afb52"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# ``flow_id`` narrows the flow-scoped read and the per-vertex trim to one flow,
-# ``id`` lets them group and look up rows per vertex, and ``timestamp`` last
-# lets the trim read one vertex's builds in timestamp order. The ``build_id``
-# tie-break in the trim is still sorted.
+# ``flow_id`` narrows the flow-scoped read and the per-vertex trim (mainly the
+# telemetry writer's retention pass) to one flow, ``id`` lets them group and
+# look up rows per vertex, and ``timestamp`` last lets the trim read one
+# vertex's builds in timestamp order. The ``build_id`` tie-break in the trim is
+# still sorted.
 _INDEX_NAME = "ix_vertex_build_flow_id_id_timestamp"
 _INDEX_COLUMNS = ["flow_id", "id", "timestamp"]
 

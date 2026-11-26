@@ -69,11 +69,12 @@ class VertexBuildBase(SQLModel):
 class VertexBuildTable(VertexBuildBase, table=True):  # type: ignore[call-arg]
     __tablename__ = "vertex_build"
     __table_args__ = (
-        # Flow-scoped build reads and the per-vertex trim both filter on ``flow_id``
-        # (and ``id`` for the trim). Without this index each runs a full table scan on
-        # every read and every logged build. ``flow_id`` narrows the scan to one flow,
-        # ``id`` groups and looks up rows per vertex, and ``timestamp`` last lets the
-        # trim read one vertex's builds in timestamp order.
+        # The telemetry writer's ``_run_retention_pass`` is the main caller: it reads a
+        # flow's vertex ids and trims each vertex's builds. ``log_vertex_build`` runs the
+        # same per-vertex trim as the fallback when the writer is not up. The index narrows
+        # each query to one flow (and one vertex for the trim), and ``timestamp`` last lets
+        # the trim read one vertex's builds in timestamp order. It does not remove the flow
+        # read's final sort.
         Index("ix_vertex_build_flow_id_id_timestamp", "flow_id", "id", "timestamp"),
     )
     build_id: UUID | None = Field(default_factory=uuid4, primary_key=True)
