@@ -4464,5 +4464,21 @@
   "toolPacks.callCount_other": "{{count}} tamamlanan çağrı",
   "toolPacks.nestedRecordedHelp": "Bu Tool için kullanılabilen incelenmiş tanımlar. Çalıştırma bu Flow'ların yalnızca bazılarını kullanabilir.",
   "toolPacks.nestedDependencies": "İç içe Flow bağımlılıkları",
-  "toolPacks.nestedReviewHelp": "Bu Flow'lardaki değişiklikler incelenmiş Tool revizyonunu da değiştirir."
+  "toolPacks.nestedReviewHelp": "Bu Flow'lardaki değişiklikler incelenmiş Tool revizyonunu da değiştirir.",
+  "runConfig.parameters": "Model ayrıntıları",
+  "runConfig.prompt": "Çözümlenmiş talimatlar",
+  "runConfig.record": "Yapılandırma {{number}}",
+  "runConfig.history": "Geçmiş mesaj sınırı",
+  "runConfig.empty": "Yok",
+  "runConfig.help": "Çalışan Agent'tan yakalanan değerler. Model kimlik bilgileri ve bağlantı nesneleri dahil edilmez.",
+  "runConfig.toolContract": "Tool sözleşmesi",
+  "runConfig.select": "Kaydedilen yapılandırma",
+  "runConfig.toolRetries": "Tool yeniden denemeleri",
+  "runConfig.title": "Çalıştırma yapılandırması",
+  "runConfig.identity": "Kaydedilen kimlik",
+  "runConfig.inspect": "Yapılandırmayı incele",
+  "runConfig.bindings": "Yapılandırılmış Flow bağlamaları",
+  "runConfig.runtime": "Çalışma zamanı denetimleri",
+  "runConfig.loadedHistory": "Yüklenen geçmiş mesajları",
+  "runConfig.legacy": "Bu raporda kaydedilmiş yapılandırma yok. Geçerli proje ayarları, bu çalıştırmanın neyi kullandığını belirleyemez."
 }
