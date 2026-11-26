@@ -29,3 +29,31 @@ def test_legacy_executor_inputs_still_present():
     assert "max_iterations" in names
     assert "handle_parsing_errors" in names
     assert "agent_llm" not in names
+
+
+def test_retired_node_keeps_exactly_its_historical_inputs():
+    # Saved ALTK nodes are matched against this template, so inputs the Agent gains later must stay off it.
+    assert [field.name for field in ALTKAgentComponent.inputs] == [
+        "agent_llm",
+        "model",
+        "api_key",
+        "base_url_ibm_watsonx",
+        "project_id",
+        "system_prompt",
+        "context_id",
+        "n_messages",
+        "max_tokens",
+        "format_instructions",
+        "output_schema",
+        "tools",
+        "input_value",
+        "handle_parsing_errors",
+        "verbose",
+        "max_iterations",
+        "stream",
+        "add_current_date_tool",
+        "add_calculator_tool",
+        "enable_tool_validation",
+        "enable_post_tool_reflection",
+        "response_processing_size_threshold",
+    ]

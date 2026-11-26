@@ -15,7 +15,29 @@ def set_advanced_true(component_input):
 
 
 MODEL_PROVIDERS_LIST = ["Anthropic", "OpenAI"]
+# No longer read here. Kept because saved components import it.
 INPUT_NAMES_TO_BE_OVERRIDDEN = ["agent_llm"]
+# The Agent inputs this node had when ALTK was retired. Inputs the Agent gains later are not ALTK
+# settings, and inheriting them would change the retired node's saved-flow contract.
+RETIRED_PARENT_INPUT_NAMES = (
+    "model",
+    "api_key",
+    "base_url_ibm_watsonx",
+    "project_id",
+    "system_prompt",
+    "context_id",
+    "n_messages",
+    "max_tokens",
+    "format_instructions",
+    "output_schema",
+    "tools",
+    "input_value",
+    "handle_parsing_errors",
+    "max_iterations",
+    "stream",
+    "add_current_date_tool",
+    "add_calculator_tool",
+)
 VERBOSE_INPUT_INFO = (
     "Legacy toggle. The '> Entering new ... chain' / '> Finished chain.' "
     "markers it used to print to stdout are now gated on the "
@@ -47,7 +69,7 @@ def get_parent_agent_inputs():
     parent_inputs = [
         overrides.get(input_field.name, input_field)
         for input_field in ALTKBaseAgentComponent.inputs
-        if input_field.name not in INPUT_NAMES_TO_BE_OVERRIDDEN
+        if input_field.name in RETIRED_PARENT_INPUT_NAMES
     ]
     # Keep the historical verbose field even though the parent no longer has it.
     rebuilt: list = []
