@@ -4488,5 +4488,8 @@
   "runConfig.bindings": "Yapılandırılmış Flow bağlamaları",
   "runConfig.runtime": "Çalışma zamanı denetimleri",
   "runConfig.loadedHistory": "Yüklenen geçmiş mesajları",
-  "runConfig.legacy": "Bu raporda kaydedilmiş yapılandırma yok. Geçerli proje ayarları, bu çalıştırmanın neyi kullandığını belirleyemez."
+  "runConfig.legacy": "Bu raporda kaydedilmiş yapılandırma yok. Geçerli proje ayarları, bu çalıştırmanın neyi kullandığını belirleyemez.",
+  "projectStarters.research.title": "Araştırma Starter'ı",
+  "projectStarters.research.description": "Arama, kaynak okuma ve kaynaklı bir rapor için ayrı bir Tool Pack içeren Agent Harness.",
+  "projectStarters.label": "Starter'lar"
 }
