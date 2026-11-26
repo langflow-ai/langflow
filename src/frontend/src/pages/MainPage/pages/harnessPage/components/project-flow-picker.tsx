@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import type { FlowBinding } from "@/pages/MainPage/entities";
+import type { ProjectFlowBindings } from "@/pages/MainPage/entities";
 import type { FlowType } from "@/types/flow";
 import { cn } from "@/utils/utils";
 
@@ -29,11 +29,13 @@ interface ProjectFlowPickerProps {
 export const toolCandidates = (
   flows: FlowType[],
   agentId: string | undefined,
-  bindings: Record<string, FlowBinding>,
+  bindings: ProjectFlowBindings,
   selected: string[],
 ) => {
   const bound = new Set(
-    Object.values(bindings).map((binding) => binding.flow_id),
+    Object.values(bindings)
+      .flat()
+      .map((binding) => binding?.flow_id),
   );
   return flows.filter(
     (flow) =>
