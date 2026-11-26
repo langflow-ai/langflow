@@ -723,11 +723,15 @@ class RunFlowBaseComponent(Component):
 
         except Exception as exc:
             from lfx.exceptions.tweaks import TweakRefusedError
-            from lfx.run.hitl import NestedHITLUnsupportedError
+            from lfx.graph.exceptions import PauseGuidanceError
             from lfx.utils.flow_validation import CustomComponentValidationError
 
-            if isinstance(exc, NestedHITLUnsupportedError):
-                raise
+            # Guidance is for the user, also when it arrives wrapped from deeper in the child (a Loop body).
+            cause: BaseException | None = exc
+            while cause is not None:
+                if isinstance(cause, PauseGuidanceError):
+                    raise cause from None
+                cause = cause.__cause__
             # A refused tweak is a caller error, not a flow failure. Collapsing it
             # into a generic RuntimeError would discard the refused field names and
             # the reason, and the caller would never learn which key was rejected.
