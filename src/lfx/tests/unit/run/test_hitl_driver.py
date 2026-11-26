@@ -15,11 +15,14 @@ from uuid import uuid4
 import pytest
 from lfx.components.files_and_knowledge.filesystem import FileSystemToolComponent
 from lfx.components.input_output import ChatInput, ChatOutput
+from lfx.exceptions.component import ComponentBuildError
 from lfx.graph import Graph
 from lfx.graph.checkpoint.store import InMemoryCheckpointStore
 from lfx.run._defaults import apply_run_defaults
 from lfx.run.hitl import run_graph_with_human_input
 from lfx.services.deps import get_settings_service
+
+from tests.unit.run._pause_flows import drive, graph_from, two_decisions_payload
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "graph" / "checkpoint"))
 from _static_pauser import StaticPauser
@@ -249,6 +252,12 @@ async def test_ontime_decision_routes_to_chosen_branch() -> None:
     built = {r.vertex.id for r in results}
     assert "out_approve" in built
     assert "out_fallback" not in built
+
+
+async def test_two_decisions_in_one_layer_fail_instead_of_dropping_one(store) -> None:
+    # A checkpoint holds one decision. The other Human Input used to be dropped and its branch ran undecided.
+    with pytest.raises(ComponentBuildError, match="asked for a decision at the same time"):
+        await drive(graph_from(two_decisions_payload()), store)
 
 
 def _two_hitl_graph(store, *, job_id="job-1"):
