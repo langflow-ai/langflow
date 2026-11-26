@@ -76,21 +76,28 @@ class ReviewedFlowRunner:
         self.field_name = field_name
         self.definitions = {}
 
-    async def __call__(self, binding, context: dict):
+    async def __call__(self, binding, context: dict, *, live: dict | None = None, quiet: bool = False):
+        """Run the reviewed output.
+
+        `live` puts objects in the child's context without the deepcopy `context` gets, for objects that hold a
+        lock or a client. `quiet` keeps the child's chat messages out of the store, for a child whose answer the
+        caller shows. Its transaction rows and build logs, failures included, are kept as for any reviewed flow.
+        """
         active = _ACTIVE_FLOWS.get()
         if binding.flow_id in active:
             msg = "A harness flow cannot recursively invoke itself."
             raise ValueError(msg)
         token = _ACTIVE_FLOWS.set((*active, binding.flow_id))
         try:
-            return await self._invoke(binding, context)
+            return await self._invoke(binding, context, live=live, quiet=quiet)
         finally:
             _ACTIVE_FLOWS.reset(token)
 
-    async def _invoke(self, binding, context):
+    async def _invoke(self, binding, context, *, live=None, quiet=False):
         from lfx.base.tools.run_flow import _model_provider_policy, get_user_is_superuser
         from lfx.graph.graph.base import Graph
         from lfx.helpers.flow import run_flow
+        from lfx.memory.flow_context import reset_messages_persist, set_messages_persist
         from lfx.utils.flow_validation import custom_component_admin_only_enabled, prepare_flow_build_for_user
 
         key = binding.model_dump_json()
@@ -125,13 +132,21 @@ class ReviewedFlowRunner:
             graph.frozen_tool_flows = source.get("dependencies")
             if candidate:
                 candidate.inherit(parent, graph)
-            await run_flow(
-                graph=graph,
-                inputs={},
-                user_id=self.component.user_id,
-                output_type="any",
-                session_id=getattr(parent, "session_id", None),
-            )
+            graph.context.update(live or {})
+            # A component stores chat messages only while this flag and its graph's flag both allow it. Quiet turns
+            # off only this one, because graph.persist_messages also gates the transaction rows and build logs.
+            persist_token = set_messages_persist(False) if quiet else None
+            try:
+                await run_flow(
+                    graph=graph,
+                    inputs={},
+                    user_id=self.component.user_id,
+                    output_type="any",
+                    session_id=getattr(parent, "session_id", None),
+                )
+            finally:
+                if persist_token is not None:
+                    reset_messages_persist(persist_token)
         vertex = graph.get_vertex(binding.node_id)
         if not vertex.built or vertex.custom_component is None:
             msg = f"The {self.label} flow did not produce its selected output."

@@ -246,6 +246,15 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             info="The reviewed PermissionGate flow applied before tool execution.",
         ),
         MultilineInput(
+            name="loop_binding",
+            display_name="Reviewed loop flow",
+            value="",
+            advanced=True,
+            show=False,
+            override_skip=True,
+            info="The reviewed AgenticLoop flow that runs this Agent's loop. Empty runs the packaged loop.",
+        ),
+        MultilineInput(
             name="hook_bindings",
             display_name="Reviewed hook flows",
             value="[]",
@@ -597,6 +606,10 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         openapi, sql*, vector_store_router) keep the legacy path — only AgentComponent
         runs on the new graph API.
 
+        A harness that bound a reviewed loop flow (`loop_binding`) gets that flow's
+        runnable instead (`lfx.projects.loop.loop_flow_runnable`), under the same
+        middleware, so Agent message and Structured Response both run it.
+
         `max_iterations` and `handle_parsing_errors` (legacy AgentExecutor knobs) are
         translated to LangGraph middleware. Without that translation those user inputs
         would silently become no-ops on the new API.
@@ -638,6 +651,14 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
                 raise NotImplementedError(msg) from exc
 
         middleware = self._build_middleware(llm, allow_interrupts=allow_interrupts)
+        from lfx.projects.builtin_slots import AGENTIC_LOOP
+
+        if loop_binding := AGENTIC_LOOP.parse_binding(getattr(self, "loop_binding", "")):
+            from lfx.projects.loop import loop_flow_runnable
+
+            return loop_flow_runnable(
+                self, loop_binding, llm=llm, tools=tools, system_prompt=self.system_prompt or "", middleware=middleware
+            )
         checkpointer = self._build_agent_checkpointer() if allow_interrupts else None
         if self._gated_interrupt_on() and checkpointer is None:
             msg = "Tool approvals require a resumable run. Run the Agent through a flow with Agent message output."
@@ -1033,11 +1054,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         uses_context_middleware = (
             getattr(self, "context_strategy", "all") != "all"
             or getattr(self, "compaction", "off") != "off"
-            or getattr(self, "hook_bindings", "[]").strip() not in {"", "[]"}
-            or getattr(self, "context_binding", "").strip() not in {"", "null", "{}"}
-            or getattr(self, "compaction_binding", "").strip() not in {"", "null", "{}"}
-            or getattr(self, "permission_binding", "").strip() not in {"", "null", "{}"}
-            or getattr(self, "skill_bindings", "").strip() not in {"", "null", "{}"}
+            or self._binds_harness_flows()
         )
 
         async def _run_agent_for_fallback(augmented_prompt: str) -> str:
@@ -1086,6 +1103,19 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         ) as exc:
             await logger.aexception("json_response.orchestration_failed")
             return Data(data={"content": "", "error": str(exc)})
+
+    def _binds_harness_flows(self) -> bool:
+        """Whether a harness bound a flow or a skill pack to this Agent. Only the Agent's middleware runs them.
+
+        Each input holds JSON, read as the run configuration reads it: an empty input, null, [] or {} binds nothing.
+        """
+        import json
+
+        from lfx.projects.flow_slots import runtime_binding_fields
+
+        inputs = [input_name for input_name, *_ in runtime_binding_fields().values()]
+        values = [(getattr(self, name, "") or "").strip() for name in [*inputs, "skill_bindings"]]
+        return any(json.loads(value) for value in values if value)
 
     async def get_memory_data(self):
         # Scope by flow_id so default playground session names (e.g. "New Session 0")
