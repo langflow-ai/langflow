@@ -239,6 +239,7 @@
       "routes": [
         "POST|/|create_project|create|authenticated",
         "GET|/|read_projects|read|authenticated",
+        "GET|/types|read_project_types|read|authenticated",
         "GET|/{project_id}|read_project|read|authenticated",
         "PATCH|/{project_id}|update_project|write|authenticated",
         "PUT|/{project_id}|upsert_project|write|authenticated",
