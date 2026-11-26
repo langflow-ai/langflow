@@ -70,7 +70,11 @@ const agent = {
 } as unknown as FlowType;
 const request = jest.mocked(api.get);
 
-function mount(initial: ToolPackReference[] = [], enabled = true) {
+function mount(
+  initial: ToolPackReference[] = [],
+  enabled = true,
+  selectedAgent = agent,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -79,7 +83,7 @@ function mount(initial: ToolPackReference[] = [], enabled = true) {
     return (
       <ToolPackPicker
         projectId="harness"
-        agent={enabled ? agent : undefined}
+        agent={enabled ? selectedAgent : undefined}
         value={value}
         saved={initial}
         onChange={(next) => {
@@ -214,6 +218,59 @@ it("shows short revisions in the review, as the Skill Pack card does", async () 
   for (const revision of ["aaaaaaaa", "cccccccc", "bbbbbbbb", "dddddddd"])
     expect(within(dialog).getByText(revision)).toBeInTheDocument();
   expect(within(dialog).queryByText(/^[a-e]{64}$/)).not.toBeInTheDocument();
+});
+
+it("marks a tool changed when only a nested flow changes and shows both reviewed revisions", async () => {
+  const child = {
+    flow_id: "child",
+    name: "Source reader",
+    revision: "d".repeat(64),
+  };
+  const old = { ...oldTool, dependencies: [child] };
+  const nestedAgent = {
+    id: "agent",
+    data: {
+      nodes: [
+        {
+          id: "RunFlow-tool",
+          data: {
+            _harness_tool: {
+              tool_pack: { reference, tool: old, version_id: "snapshot" },
+            },
+          },
+        },
+      ],
+      edges: [],
+    },
+  } as unknown as FlowType;
+  request.mockResolvedValue({
+    data: {
+      ...manifest,
+      reference: { ...reference, revision: "c".repeat(64) },
+      tools: [
+        { ...old, dependencies: [{ ...child, revision: "e".repeat(64) }] },
+      ],
+    },
+  });
+  mount([reference], true, nestedAgent);
+  await screen.findByText("Changed since review");
+  fireEvent.click(screen.getByRole("button", { name: "Review exports" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("Source reader")).toBeInTheDocument();
+  expect(within(dialog).getAllByText("Changed", { exact: true })).toHaveLength(
+    2,
+  );
+  // Short revisions, as the Skill Pack card shows them, not 64-character hashes.
+  expect(within(dialog).getByText("dddddddd").tagName).toBe("DEL");
+  expect(within(dialog).getByText("eeeeeeee")).toBeInTheDocument();
+  expect(mockChange).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByText("Nested flow dependencies"));
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: "Open current flow: Source reader",
+    }),
+  );
+  expect(mockNavigate).toHaveBeenCalledWith("/flow/child");
 });
 
 it("keeps unavailable references removable and retries discovery without accepting anything", async () => {
