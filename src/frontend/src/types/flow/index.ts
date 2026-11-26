@@ -13,7 +13,12 @@ export type PaginatedFlowsType = {
 export type FlowType = {
   name: string;
   id: string;
-  data: ReactFlowJsonObject<AllNodeType, EdgeType> | null;
+  data:
+    | (ReactFlowJsonObject<AllNodeType, EdgeType> & {
+        /** Stamped on a flow a project form created for a harness slot, such as Instructions. */
+        harness_contract?: { slot: string; field_name: string };
+      })
+    | null;
   description: string;
   endpoint_name?: string | null;
   style?: FlowStyleType;
