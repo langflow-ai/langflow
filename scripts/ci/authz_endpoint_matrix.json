@@ -245,6 +245,7 @@
         "GET|/{project_id}/flow-outputs|read_project_flow_outputs|read|authenticated",
         "POST|/{project_id}/flow-baseline|prepare_project_flow_baseline|read|authenticated",
         "POST|/{project_id}/flow-outputs/validate|validate_project_flow_outputs|read|authenticated",
+        "GET|/{project_id}/tool-definitions|read_local_tool_definitions|read|authenticated",
         "PATCH|/{project_id}|update_project|write|authenticated",
         "PUT|/{project_id}|upsert_project|write|authenticated",
         "DELETE|/{project_id}|delete_project|delete|authenticated",

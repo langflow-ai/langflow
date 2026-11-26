@@ -14,6 +14,7 @@ import type { APIClassType, InputFieldType } from "@/types/api";
 import type {
   CompactionBinding,
   ContextBinding,
+  LocalToolBinding,
   ProjectConfig,
   ProjectFlowBindings,
   ProjectSaveResult,
@@ -28,6 +29,7 @@ import { HarnessReports } from "./components/harness-reports";
 import { HarnessSummary } from "./components/harness-summary";
 import { HookFlowPicker } from "./components/hook-flow-picker";
 import { HarnessFlowPicker } from "./components/instructions-flow-picker";
+import { LocalToolReview } from "./components/local-tool-review";
 import { LongTextField } from "./components/long-text-field";
 import { ProjectChoiceField } from "./components/project-choice-field";
 import {
@@ -108,6 +110,8 @@ const HarnessPage = ({
     }
     if (projectConfig?.flow_bindings)
       defaults.flow_bindings = projectConfig.flow_bindings;
+    if (projectType === "agent-harness" && projectConfig?.tool_bindings)
+      defaults.tool_bindings = projectConfig.tool_bindings;
     return defaults;
   }, [type, projectConfig, projectType]);
 
@@ -565,33 +569,63 @@ const HarnessPage = ({
                     />
                   ) : (field as { renders?: string })?.renders ===
                     PROJECT_FLOWS_WIDGET ? (
-                    <ProjectFlowPicker
-                      helpText={
-                        projectType === "tool-pack" ? field.info : undefined
-                      }
-                      emptyTitle={
-                        flows.length
-                          ? t("harness.noOtherFlowsTitle")
-                          : undefined
-                      }
-                      // The saved selection too, so a switched-off flow keeps its row until the save.
-                      flows={toolCandidates(flows, selectedAgentId, bindings, [
-                        ...asStringList(values[fieldName]),
-                        ...asStringList(savedValues[fieldName]),
-                      ])}
-                      isLoading={isLoadingFlows}
-                      disabled={
-                        isPending ||
-                        (projectType === "agent-harness" && !selectedAgent)
-                      }
-                      value={asStringList(values[fieldName])}
-                      onChange={(picked) =>
-                        setEdits((current) => ({
-                          ...current,
-                          [fieldName]: picked,
-                        }))
-                      }
-                    />
+                    <>
+                      <ProjectFlowPicker
+                        helpText={
+                          projectType === "tool-pack" ? field.info : undefined
+                        }
+                        emptyTitle={
+                          flows.length
+                            ? t("harness.noOtherFlowsTitle")
+                            : undefined
+                        }
+                        // The saved selection too, so a switched-off flow keeps its row until the save.
+                        flows={toolCandidates(
+                          flows,
+                          selectedAgentId,
+                          bindings,
+                          [
+                            ...asStringList(values[fieldName]),
+                            ...asStringList(savedValues[fieldName]),
+                          ],
+                        )}
+                        isLoading={isLoadingFlows}
+                        disabled={
+                          isPending ||
+                          (projectType === "agent-harness" && !selectedAgent)
+                        }
+                        value={asStringList(values[fieldName])}
+                        onChange={(picked) =>
+                          setEdits((current) => ({
+                            ...current,
+                            [fieldName]: picked,
+                          }))
+                        }
+                      />
+                      {projectType === "agent-harness" && (
+                        <LocalToolReview
+                          projectId={projectId}
+                          selected={asStringList(values[fieldName])}
+                          value={
+                            values.tool_bindings as
+                              | Record<string, LocalToolBinding>
+                              | undefined
+                          }
+                          saved={
+                            savedValues.tool_bindings as
+                              | Record<string, LocalToolBinding>
+                              | undefined
+                          }
+                          disabled={isPending}
+                          onChange={(next) =>
+                            setEdits((current) => ({
+                              ...current,
+                              tool_bindings: next,
+                            }))
+                          }
+                        />
+                      )}
+                    </>
                   ) : field.option_labels ? (
                     <>
                       {!bindings[fieldName] && (
