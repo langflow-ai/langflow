@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from lfx.base.tools.run_flow import RunFlowBaseComponent
+from lfx.components.flow_controls.human_input import HumanInput
 from lfx.components.flow_controls.loop import LoopComponent
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.components.models_and_agents.agent import AgentComponent
@@ -78,6 +79,19 @@ async def drive(graph: Graph, store, action_id: str = "approve", on_pause=None) 
     graph.set_run_id("job-1")
     results = await run_graph_with_human_input(graph, decision_provider=provider, store=store, input_value="hello")
     return requests, {r.vertex.id: r.vertex.built_object for r in results}
+
+
+def two_decisions_payload() -> dict:
+    """Chat Input -> two Human Inputs side by side, each -> its Chat Output. Both ask in the same layer."""
+    nodes = [node(ChatInput(_id="c_in", should_store_message=False))]
+    edges = []
+    for name in ("a", "b"):
+        nodes += [node(HumanInput(_id=f"hitl_{name}")), node(ChatOutput(_id=f"out_{name}", should_store_message=False))]
+        edges += [
+            edge("c_in", f"hitl_{name}", "message", field="prompt"),
+            edge(f"hitl_{name}", f"out_{name}", "branch_approve"),
+        ]
+    return payload(nodes, edges)
 
 
 def wrapper_payload(child: str, flows_dir: Path) -> dict:
