@@ -83,6 +83,16 @@ async def test_local_tool_contract_edit_requires_review(client, logged_in_header
     assert await (await local_component(agent, active_user))._get_tools()
 
 
+async def test_tool_definitions_hide_other_users_projects(client, logged_in_headers, user_two_api_key, local_harness):
+    project, _, tool, _ = local_harness
+    url = f"api/v1/projects/{project}/tool-definitions"
+    owner = await client.get(url, headers=logged_in_headers)
+    assert [item["flow_id"] for item in owner.json()] == [tool]
+    client.cookies.clear()
+    assert (await client.get(url, headers={"x-api-key": user_two_api_key})).status_code == 404
+    assert (await client.get(url)).status_code in {401, 403}
+
+
 async def test_local_tool_checkpoint_retains_definition_and_checks_current_access(
     active_user, local_harness, monkeypatch
 ):
