@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -18,14 +17,8 @@ from lfx.components.models_and_agents.agent_helpers.graph_event_adapter import (
 from lfx.components.models_and_agents.agent_helpers.messages_input_builder import (
     build_initial_messages,
 )
-from lfx.components.models_and_agents.agent_helpers.placeholder_corrective_middleware import (
-    WatsonXPlaceholderMiddleware,
-)
-from lfx.components.models_and_agents.agent_helpers.single_tool_call_middleware import (
-    SingleToolCallMiddleware,
-)
+from lfx.components.models_and_agents.agent_helpers.model_boundary import model_boundary_middleware
 from lfx.components.models_and_agents.agent_helpers.tool_approval import ToolApprovalMixin
-from lfx.components.models_and_agents.agent_helpers.tool_call_id_middleware import ToolCallIDMiddleware
 from lfx.components.models_and_agents.memory import MemoryComponent, _safe_graph_user_id, aget_agent_chat_history
 
 if TYPE_CHECKING:
@@ -38,10 +31,15 @@ if TYPE_CHECKING:
 from lfx.base.agents.agent import LCToolsAgentComponent
 from lfx.base.agents.callback import AgentAsyncHandler
 from lfx.base.agents.default_system_prompt import DEFAULT_SYSTEM_PROMPT_TEMPLATE
-from lfx.base.agents.events import AgentPausedError, ExceptionWithMessageError, process_agent_events
+from lfx.base.agents.events import (
+    AgentPausedError,
+    ExceptionWithMessageError,
+    initial_agent_message,
+    process_agent_events,
+    retract_partial_message,
+)
 from lfx.base.agents.harness import HarnessRuntimeConfig, harness_runtime_inputs
 from lfx.base.agents.token_callback import TokenUsageCallbackHandler
-from lfx.base.agents.utils import get_chat_output_sender_name
 from lfx.base.constants import STREAM_INFO_TEXT
 from lfx.base.models.unified_models import (
     get_language_model_options,
@@ -51,20 +49,17 @@ from lfx.base.models.unified_models import (
 from lfx.base.models.watsonx_constants import IBM_WATSONX_URLS
 from lfx.components.agentics.helpers.model_config import validate_model_selection
 from lfx.components.helpers import CalculatorComponent, CurrentDateComponent
-from lfx.components.langchain_utilities.ibm_granite_handler import is_watsonx_model
 from lfx.components.langchain_utilities.tool_calling import ToolCallingAgentComponent
 from lfx.custom.custom_component.component import get_component_toolkit
 from lfx.field_typing.range_spec import RangeSpec
 from lfx.inputs.inputs import BoolInput, DropdownInput, ModelInput, StrInput
 from lfx.io import IntInput, MessageTextInput, MultilineInput, Output, SecretStrInput, TableInput
 from lfx.log.logger import logger
-from lfx.memory import delete_message
 from lfx.schema.data import Data
 from lfx.schema.dotdict import dotdict
 from lfx.schema.message import Message
 from lfx.schema.table import EditMode
 from lfx.services.tracing.base import callback_invocation_scope
-from lfx.utils.constants import MESSAGE_SENDER_AI
 
 
 def set_advanced_true(component_input):
@@ -685,15 +680,9 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         evidence = SourceEvidenceMiddleware(self.tools or [])
         skills = parse_harness_skills(getattr(self, "skill_bindings", ""))
         middleware: list = [evidence]
-        # LangChain accepts missing IDs on AIMessage.tool_calls, but LangGraph's
-        # invalid-call path and ToolRetryMiddleware both require a string when
-        # they construct an error ToolMessage. Normalize at the model boundary
-        # so either recovery path can return the error to the model instead of
-        # crashing the flow.
-        if self.tools or skills.packs:
-            # Retain completed source results before compaction mutates message state.
-            # The same state is checkpointed when an approval suspends this run.
-            middleware.append(ToolCallIDMiddleware())
+        # Retain completed source results before compaction mutates message state.
+        # The same state is checkpointed when an approval suspends this run.
+        middleware += model_boundary_middleware(llm, has_tools=bool(self.tools or skills.packs))
         max_iterations = getattr(self, "max_iterations", None)
         if max_iterations is not None:
             # `max_iterations` is a safety cap, not an "unlimited" toggle. A saved
@@ -701,20 +690,6 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             # allow an unbounded model/tool loop — clamp it to a real minimum.
             run_limit = max(1, int(max_iterations))
             middleware.append(ModelCallLimitMiddleware(run_limit=run_limit))
-        # WatsonX models have two known platform quirks; both still reproduce on
-        # the current API, so we keep the protections from the legacy
-        # `create_granite_agent` path.
-        # 1. Multi-tool-call assistant turns are rejected ("This model only
-        #    supports single tool-calls at once!"). Clamp to one per turn.
-        # 2. Tool args occasionally come back as literal placeholder strings
-        #    (e.g. `<result-from-search>`). Re-invoke once with a corrective
-        #    SystemMessage.
-        # Order: SingleToolCallMiddleware first (outermost) so the clamp is
-        # applied to the final response, including any corrective re-invoke
-        # produced by WatsonXPlaceholderMiddleware.
-        if is_watsonx_model(llm):
-            middleware.append(SingleToolCallMiddleware())
-            middleware.append(WatsonXPlaceholderMiddleware())
         policy = HarnessRuntimeConfig.model_validate(
             {
                 name: getattr(self, name, field.default)
@@ -822,7 +797,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         )
         input_dict = {"messages": messages}
 
-        agent_message = self._build_initial_agent_message()
+        agent_message = initial_agent_message(self)
         token_usage_handler = TokenUsageCallbackHandler()
 
         # Stream tokens to the event manager when running inside the Langflow runtime.
@@ -873,19 +848,12 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         except AgentPausedError as e:
             # Why: retract the empty partial bubble (leaks as "[]"); the HITL card supersedes it, resume re-emits it.
             paused_message = e.agent_message or agent_message
-            msg_id = paused_message.get_id()
-            if msg_id:
-                await delete_message(id_=msg_id)
-            await self._send_message_event(paused_message, category="remove_message")
+            await retract_partial_message(self, paused_message)
             return self._suspend_for_tool_approval(e.request, paused_message)
         except ExceptionWithMessageError as e:
             # Drop the half-stored partial message from the DB (only if it was
             # actually persisted) and tell the frontend to remove the stale bubble.
-            if hasattr(e, "agent_message"):
-                msg_id = e.agent_message.get_id()
-                if msg_id:
-                    await delete_message(id_=msg_id)
-                await self._send_message_event(e.agent_message, category="remove_message")
+            await retract_partial_message(self, e.agent_message)
             # exception(), not error(f"...{e}"): this class's str() interpolates the model's
             # partial completion, and passing the exception rather than formatting it is what
             # gives the exported record an error.type to triage on.
@@ -906,29 +874,6 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
 
         self.status = result
         return result
-
-    def _build_initial_agent_message(self) -> Message:
-        """Construct the placeholder agent Message that `process_agent_events` mutates."""
-        if hasattr(self, "graph"):
-            session_id = self.graph.session_id
-        elif hasattr(self, "_session_id"):
-            session_id = self._session_id
-        else:
-            session_id = None
-
-        sender_name = get_chat_output_sender_name(self) or self.display_name or "AI"
-        return Message(
-            sender=MESSAGE_SENDER_AI,
-            sender_name=sender_name,
-            properties={"icon": "Bot", "state": "partial"},
-            # `text=""` sentinel so MessageTable's no_content check accepts
-            # an in-flight agent message whose content_blocks haven't been
-            # populated yet. Mirrors ChatInput's convention.
-            text="",
-            # Flat chronological event log; see lfx.base.agents.events.
-            content_blocks=[],
-            session_id=session_id or uuid.uuid4(),
-        )
 
     def _selected_model_remediation_context(self) -> tuple[str | None, str | None, Any | None]:
         """Return provider/name plus a connected model target, when present."""
