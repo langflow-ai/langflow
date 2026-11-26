@@ -87,11 +87,11 @@ class ToolApprovalMixin:
         Tool defaults gate the tools with their own decisions (``tool_defaults_interrupt_on``). Ask adds an
         approve/reject gate to otherwise ungated tools; deny never requests approval.
         """
-        from lfx.projects.permissions import parse_permission_binding
+        from lfx.projects.builtin_slots import PERMISSION_GATE
 
         # Any custom decision may ask at runtime, so every connected tool needs a
         # resumable path. Flow approval still honors each tool's own review choices.
-        binding = parse_permission_binding(getattr(self, "permission_binding", ""))
+        binding = PERMISSION_GATE.parse_binding(getattr(self, "permission_binding", ""))
         policy = "ask" if binding else getattr(self, "tool_policy", "tool_defaults")
         if policy == "deny":
             return {}
