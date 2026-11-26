@@ -43,6 +43,14 @@ def _vertex_data(vertex: Vertex) -> VertexCheckpointData:
     )
 
 
+def flow_payload(graph: Graph) -> dict[str, Any]:
+    """The flow a checkpoint of ``graph`` restores onto: its payload, or its nodes and edges when built in code."""
+    payload: dict[str, Any] = dict(graph.raw_graph_data)
+    if payload == _EMPTY_GRAPH_DATA:
+        payload = {"nodes": list(graph._vertices), "edges": list(graph._edges)}  # noqa: SLF001
+    return payload
+
+
 def build_checkpoint(graph: Graph) -> GraphCheckpoint:
     run_state = graph.run_manager.to_dict()
     shared_user = getattr(graph, "_headless_filesystem_user_id", None)
@@ -55,9 +63,6 @@ def build_checkpoint(graph: Graph) -> GraphCheckpoint:
         or getattr(graph, "end_user_id", None)
     ):
         shared_user = None
-    flow_payload: dict[str, Any] = dict(graph.raw_graph_data)
-    if flow_payload == _EMPTY_GRAPH_DATA:
-        flow_payload = {"nodes": list(graph._vertices), "edges": list(graph._edges)}  # noqa: SLF001
     return GraphCheckpoint(
         run_id=str(graph.run_id),
         flow_id=str(graph.flow_id) if graph.flow_id else None,
@@ -67,7 +72,7 @@ def build_checkpoint(graph: Graph) -> GraphCheckpoint:
         headless_filesystem_user_id=shared_user,
         job_id=graph.job_id,
         candidate_digest=graph.runtime_candidate.digest if graph.runtime_candidate else None,
-        flow_payload=flow_payload,
+        flow_payload=flow_payload(graph),
         reviewed_tool_packs=graph.reviewed_tool_packs,
         reviewed_harness_flows=graph.reviewed_harness_flows,
         run_map={k: list(v) for k, v in run_state["run_map"].items()},
@@ -89,4 +94,5 @@ def build_checkpoint(graph: Graph) -> GraphCheckpoint:
         vertex_results={vertex.id: _vertex_data(vertex) for vertex in graph.vertices},
         pause_context=graph.pause_info,
         human_input_decisions=dict(getattr(graph, "human_input_decisions", {}) or {}),
+        child_checkpoints=dict(graph.child_checkpoints),
     )

@@ -14,8 +14,10 @@ When used with an agent, the `name` and `description` metadata that the agent us
 
 When you select a flow for the **Run Flow** component, it uses the target flow's graph structure to dynamically generate input and output fields on the **Run Flow** component.
 
-:::warning
-The target flow cannot use Human-in-the-Loop: a flow containing a connected **Human Input** node, or an agent tool that requires approval, is rejected with an error because a nested run cannot pause for a decision. Place the approval step in the parent flow instead.
+:::note
+A target flow can use Human-in-the-Loop, such as a connected **Human Input** node or an agent tool that requires approval, when the parent run can pause: a run that the flow's owner starts from the Langflow editor or Playground, a background run with the resumable workflows API, or `lfx run --human-input`. The parent run pauses until someone makes the decision, and then the target flow continues where it stopped. If the target flow changes while the run waits, the run stops with an error, and you need to start a new run.
+
+A run that cannot pause, such as a synchronous or streaming API run, rejects the target flow with an error that says what to change. A **Run Flow** component that an agent calls as a tool, or that runs inside a loop body, cannot pause, so place the approval step in the parent flow, outside any loop body, instead.
 :::
 
 ## Run Flow parameters
