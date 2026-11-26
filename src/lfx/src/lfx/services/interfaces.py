@@ -146,6 +146,16 @@ class StorageServiceProtocol(Protocol):
         """Parse a full storage path to extract flow_id and file_name."""
         ...
 
+    @abstractmethod
+    async def save_file(self, flow_id: str, file_name: str, data: bytes, *, append: bool = False) -> None:
+        """Save a file to the flow's storage."""
+        ...
+
+    @abstractmethod
+    async def delete_file(self, flow_id: str, file_name: str) -> None:
+        """Delete a file from the flow's storage."""
+        ...
+
 
 class SettingsServiceProtocol(Protocol):
     """Protocol for settings service."""
