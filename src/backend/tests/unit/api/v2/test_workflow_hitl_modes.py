@@ -240,6 +240,37 @@ async def test_a_run_up_to_the_human_input_builds_nothing_past_it_after_the_deci
     assert await _branch_message_count(senders) == before
 
 
+async def test_two_human_inputs_asking_at_once_fail_the_background_run(client, created_api_key, approval_flow):
+    # A second Human Input beside the first asks in the same layer, and a checkpoint holds one decision.
+    async with session_scope() as session:
+        flow = await session.get(Flow, UUID(approval_flow))
+        data = json.loads(json.dumps(flow.data))
+        nodes = {node["id"]: node for node in data["nodes"]}
+        for source_id, twin_id in (("Ask", "Ask2"), ("OutYes", "OutYes2")):
+            twin = json.loads(json.dumps(nodes[source_id]))
+            twin["id"] = twin["data"]["id"] = twin_id
+            data["nodes"].append(twin)
+        prompt_types = nodes["Ask"]["data"]["node"]["template"]["prompt"].get("input_types") or ["Message"]
+        output_types = nodes["OutYes"]["data"]["node"]["template"]["input_value"]["input_types"]
+        data["edges"] += [
+            _edge("In", "message", "ChatInput", "Ask2", "prompt", prompt_types),
+            _edge("Ask2", "branch_approve", "HumanInput", "OutYes2", "input_value", output_types),
+        ]
+        flow.data = data
+        session.add(flow)
+
+    response = await client.post(
+        "api/v2/workflows",
+        json={"flow_id": approval_flow, "input_value": "hi", "mode": "background"},
+        headers={"x-api-key": created_api_key.api_key},
+    )
+
+    # The step that asked second used to become an error output while the run suspended on the other one.
+    job_id = response.json()["job_id"]
+    assert await _wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.FAILED
+    assert await get_job_service().get_pending_human_request(UUID(job_id)) is None
+
+
 def _tool_flow(approval_actions: list[str]) -> dict:
     template = {"tools_metadata": {"value": [{"name": "fetch_content", "approval_actions": approval_actions}]}}
     return {"nodes": [{"id": "Tool", "data": {"id": "Tool", "type": "URLComponent", "node": {"template": template}}}]}

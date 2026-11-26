@@ -20,7 +20,13 @@ from ag_ui.core import RunFinishedEvent, RunStartedEvent
 
 from lfx.exceptions.component import ComponentBuildError
 from lfx.graph.edge.base import CycleEdge, Edge
-from lfx.graph.exceptions import LOOP_BODY_HITL_UNSUPPORTED, GraphPausedException, NestedHITLUnsupportedError
+from lfx.graph.exceptions import (
+    LOOP_BODY_HITL_UNSUPPORTED,
+    PAUSE_CONFLICT,
+    GraphPausedException,
+    NestedHITLUnsupportedError,
+    PauseConflictError,
+)
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
@@ -252,6 +258,8 @@ class Graph:
         self.checkpointing_enabled = False
         self.pause_requested = False
         self.pause_info: dict[str, Any] | None = None
+        # Set when two steps asked for a decision at once: the next pause boundary fails the run.
+        self.pause_conflict = False
         self.checkpoint_store: CheckpointStore | None = None
         self.job_id: str | None = None
         self.resumed_from_checkpoint = False
@@ -909,8 +917,16 @@ class Graph:
         if self._is_subgraph:
             # Nothing suspends a loop iteration, so the step would carry on undecided and run every branch.
             raise NestedHITLUnsupportedError(LOOP_BODY_HITL_UNSUPPORTED)
+        data = data or {}
+        # A checkpoint holds one pending decision, so a second one would be silently dropped.
+        pending = self.pause_info["data"].get("request_id") if self.pause_info else None
+        if pending is not None and pending != data.get("request_id"):
+            # A driver may turn this error into the step's error output and carry on, so the run's next
+            # pause boundary raises it again instead of pausing on the other decision.
+            self.pause_conflict = True
+            raise PauseConflictError(PAUSE_CONFLICT)
         self.pause_requested = True
-        self.pause_info = {"reason": reason, "data": data or {}}
+        self.pause_info = {"reason": reason, "data": data}
 
     @classmethod
     def resume_from_checkpoint(
@@ -974,7 +990,8 @@ class Graph:
         if self.pause_probe is None or self.job_id is None:
             return
         decision = await self.pause_probe(self.job_id)
-        if decision == "pause":
+        if decision == "pause" and not self.pause_requested:
+            # A pending decision already pauses the run; an operator pause must not replace it.
             self.request_pause()
         elif decision == "cancel":
             raise asyncio.CancelledError
@@ -982,11 +999,13 @@ class Graph:
     async def check_and_handle_pause(self) -> None:
         """Boundary hook: consult the probe and suspend if a pause is pending.
 
-        Raises GraphPausedException after persisting the checkpoint. Default-off:
-        with no probe, no pause request, or checkpointing disabled this is a no-op,
-        so existing flows are unchanged.
+        Raises GraphPausedException after persisting the checkpoint, or PauseConflictError when two
+        steps asked for a decision. Default-off: with no probe, no pause request, or checkpointing
+        disabled this is a no-op, so existing flows are unchanged.
         """
         await self._check_for_pause_signal()
+        if self.pause_conflict:
+            raise PauseConflictError(PAUSE_CONFLICT)
         if not (self.checkpointing_enabled and self.pause_requested):
             return
         self._persist_resolved_branch_exclusions()
@@ -1945,6 +1964,7 @@ class Graph:
         state.setdefault("source_flow_id", None)
         state.setdefault("runs_stored_flow", True)
         state.setdefault("runtime_candidate", None)
+        state.setdefault("pause_conflict", False)
         state.setdefault("authorized_legacy_flow_ids", frozenset())
         state.setdefault("authorized_extra_file_scopes", frozenset())
         state.setdefault("execution_principal", ExecutionPrincipal.unknown())
