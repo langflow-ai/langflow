@@ -41,6 +41,54 @@ const record: AgentConfiguration = {
 
 beforeEach(() => jest.clearAllMocks());
 
+it("links the recorded local tool and its required snapshots", () => {
+  const saved: AgentConfiguration = {
+    ...record,
+    tools: [
+      {
+        name: "lookup_tool",
+        description: "Configured local lookup",
+        input_schema: {},
+        return_direct: false,
+        approval_actions: [],
+        tool_pack: null,
+        local_flow: {
+          flow_id: "local-lookup",
+          name: "Original lookup",
+          revision: "e".repeat(64),
+          version_id: "local-snapshot",
+          dependencies: [
+            {
+              flow_id: "child-lookup",
+              name: "Original child",
+              revision: "f".repeat(64),
+              version_id: "child-snapshot",
+            },
+          ],
+        },
+      },
+    ],
+  };
+  render(
+    <MemoryRouter>
+      <ReportConfigurations configurations={[saved]} />
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByText("Inspect configuration"));
+  fireEvent.click(screen.getByText("lookup_tool"));
+  fireEvent.click(screen.getByText(/Original lookup ·/));
+  expect(
+    screen.getByText("local-snapshot", { exact: true }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("child-snapshot", { exact: true }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Original child" })).toHaveAttribute(
+    "href",
+    "/flow/child-lookup",
+  );
+});
+
 it("shows recorded values and opens a configured flow", () => {
   render(<ReportConfigurations configurations={[record]} />);
   expect(
