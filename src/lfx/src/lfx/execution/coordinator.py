@@ -26,7 +26,7 @@ from lfx.execution.partitioner import identity_partition
 from lfx.execution.types import RunComplete, StepResult
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator
 
     from lfx.execution.registry import ExecutorRegistry
 
@@ -108,7 +108,7 @@ class Coordinator:
         self,
         graph: Any,
         **runtime_options: Any,
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncGenerator[Any, None]:
         """Yield ``StepResult.payload`` values only.
 
         The terminal ``RunComplete`` is intentionally NOT yielded -- this helper
