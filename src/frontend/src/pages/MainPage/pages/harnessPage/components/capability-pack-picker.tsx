@@ -1,0 +1,285 @@
+import type { UseQueryResult } from "@tanstack/react-query";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { api } from "@/controllers/API/api";
+import { getURL } from "@/controllers/API/helpers/constants";
+import { useGetFoldersQuery } from "@/controllers/API/queries/folders/use-get-folders";
+import type { ToolPackManifest } from "@/controllers/API/queries/folders/use-project-tool-pack";
+import { UseRequestProcessor } from "@/controllers/API/services/request-processor";
+import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
+import type { CapabilityReference, SkillPackManifest } from "../skills";
+import { packProjectPath, shortRevision } from "../tool-packs";
+import { ProjectChoiceField } from "./project-choice-field";
+
+type Props = {
+  kind: "skill-pack" | "tool-pack";
+  value: CapabilityReference[];
+  disabled?: boolean;
+  projectId: string;
+  onChange: (next: CapabilityReference[]) => void;
+};
+
+export function CapabilityPackPicker({
+  kind,
+  value,
+  disabled,
+  projectId,
+  onChange,
+}: Props) {
+  const { t } = useTranslation();
+  const folders = useGetFoldersQuery();
+  const [reviewing, setReviewing] = useState<string>();
+  const choices = (folders.data ?? []).filter(
+    (folder) =>
+      folder.project_type === kind &&
+      !value.some((ref) => ref.project_id === folder.id),
+  );
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        {t(
+          kind === "skill-pack" ? "skills.activationHelp" : "skills.scopeHelp",
+        )}
+      </p>
+      {value.map((reference) => (
+        <div
+          className="flex items-center justify-between gap-3 border-b py-3 last:border-b-0"
+          key={reference.project_id}
+        >
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium">
+              {folders.data?.find(
+                (folder) => folder.id === reference.project_id,
+              )?.name ?? t("skills.unavailablePack")}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t("skills.reviewedRevision", {
+                revision: shortRevision(reference.revision),
+              })}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              ignoreTitleCase
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => setReviewing(reference.project_id)}
+            >
+              {t("skills.review")}
+            </Button>
+            <Button
+              ignoreTitleCase
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() =>
+                onChange(
+                  value.filter(
+                    (ref) => ref.project_id !== reference.project_id,
+                  ),
+                )
+              }
+            >
+              {t("skills.remove")}
+            </Button>
+          </div>
+        </div>
+      ))}
+      {folders.isError ? (
+        <p role="alert">
+          {t("skills.loadError")}{" "}
+          <Button
+            ignoreTitleCase
+            variant="link"
+            onClick={() => void folders.refetch()}
+          >
+            {t("skills.retry")}
+          </Button>
+        </p>
+      ) : (
+        // Picking opens the review: a pick that is not reviewed is not attached.
+        <ProjectChoiceField
+          name={`${kind}-picker`}
+          className="h-10"
+          label={t(
+            kind === "skill-pack"
+              ? "skills.chooseSkillPack"
+              : "skills.chooseToolPack",
+          )}
+          value=""
+          disabled={disabled || folders.isLoading}
+          onChange={setReviewing}
+          placeholder={t(
+            kind === "skill-pack"
+              ? "skills.chooseSkillPack"
+              : "skills.chooseToolPack",
+          )}
+          options={Object.fromEntries(
+            choices.map((folder) => [folder.id, folder.name]),
+          )}
+        />
+      )}
+      {/* The picker is disabled with nothing left to pick, so say how to get another pack. */}
+      {!folders.isLoading && !folders.isError && !choices.length && (
+        <p className="text-xs text-muted-foreground">
+          {t(
+            kind === "skill-pack"
+              ? "skills.createPackHelp"
+              : "skills.createToolsHelp",
+          )}
+        </p>
+      )}
+      <Dialog
+        open={!!reviewing}
+        onOpenChange={(open) => {
+          if (!open) setReviewing(undefined);
+        }}
+      >
+        <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+          <DialogTitle>{t("skills.reviewTitle")}</DialogTitle>
+          <DialogDescription>{t("skills.reviewHelp")}</DialogDescription>
+          {reviewing && (
+            <Review
+              key={reviewing}
+              id={reviewing}
+              kind={kind}
+              previous={value.find((ref) => ref.project_id === reviewing)}
+              projectId={projectId}
+              disabled={disabled}
+              onAccept={(ref) => {
+                onChange([
+                  ...value.filter((item) => item.project_id !== ref.project_id),
+                  ref,
+                ]);
+                setReviewing(undefined);
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function Review({
+  id,
+  kind,
+  previous,
+  projectId,
+  disabled,
+  onAccept,
+}: {
+  id: string;
+  kind: Props["kind"];
+  previous?: CapabilityReference;
+  projectId: string;
+  disabled?: boolean;
+  onAccept: (ref: CapabilityReference) => void;
+}) {
+  const { t } = useTranslation();
+  const navigate = useCustomNavigate();
+  const { query } = UseRequestProcessor();
+  const result: UseQueryResult<SkillPackManifest | ToolPackManifest> = query(
+    ["capabilityPack", kind, id],
+    async ({ signal }) =>
+      (
+        await api.get(
+          `${getURL("PROJECTS")}/${encodeURIComponent(id)}/${kind}`,
+          { signal },
+        )
+      ).data,
+    { retry: false, staleTime: 0 },
+  );
+  return (
+    <div className="space-y-4">
+      {result.isLoading ? (
+        <p role="status">{t("skills.loading")}</p>
+      ) : result.isError ? (
+        <p role="alert">
+          {t("skills.loadError")}{" "}
+          <Button
+            ignoreTitleCase
+            variant="link"
+            onClick={() => void result.refetch()}
+          >
+            {t("skills.retry")}
+          </Button>
+        </p>
+      ) : (
+        result.data && (
+          <>
+            <h3 className="font-semibold">{result.data.name}</h3>
+            {previous &&
+              previous.revision !== result.data.reference.revision && (
+                <p role="status" className="text-sm text-warning">
+                  {t("skills.changed")}
+                </p>
+              )}
+            {"skills" in result.data
+              ? result.data.skills.map((skill) => (
+                  <section
+                    key={skill.name}
+                    className="space-y-2 rounded-md border p-4"
+                  >
+                    <h4 className="font-medium">{skill.name}</h4>
+                    <p className="text-sm text-muted-foreground">
+                      {skill.description}
+                    </p>
+                    <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap font-sans text-sm">
+                      {skill.instructions}
+                    </pre>
+                    <p className="text-xs text-muted-foreground">
+                      {t("skills.toolPackCount", {
+                        count: skill.tool_packs.length,
+                      })}
+                    </p>
+                  </section>
+                ))
+              : result.data.tools.map((tool) => (
+                  <section className="rounded-md border p-3" key={tool.flow_id}>
+                    <p className="font-medium">{tool.name}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {tool.description}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {t("skills.reviewedRevision", {
+                        revision: shortRevision(tool.revision),
+                      })}
+                    </p>
+                  </section>
+                ))}
+          </>
+        )
+      )}
+      <DialogFooter className="border-t border-border pt-4">
+        <Button
+          ignoreTitleCase
+          size="sm"
+          variant="outline"
+          onClick={() => navigate(packProjectPath(id, projectId))}
+        >
+          {t("skills.openPack")}
+        </Button>
+        {result.isSuccess && (
+          <Button
+            ignoreTitleCase
+            size="sm"
+            disabled={disabled || result.isFetching}
+            onClick={() => onAccept(result.data.reference)}
+          >
+            {t("skills.useRevision")}
+          </Button>
+        )}
+      </DialogFooter>
+    </div>
+  );
+}
