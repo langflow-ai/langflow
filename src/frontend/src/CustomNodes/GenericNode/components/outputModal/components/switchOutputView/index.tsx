@@ -17,6 +17,9 @@ import TextOutputView from "../../../../../../shared/components/textOutputView";
 import useFlowStore from "../../../../../../stores/flowStore";
 import type { OutputModalTab } from "../../index";
 import ErrorOutput from "./components";
+import MessageTableView, {
+  asMessageRows,
+} from "./components/message-table-view";
 
 // Define the props type
 interface SwitchOutputViewProps {
@@ -49,6 +52,11 @@ const SwitchOutputView: React.FC<SwitchOutputViewProps> = ({
     outputConfig &&
     (outputConfig.method === "to_toolkit" ||
       (outputConfig.types && outputConfig.types.includes("Tool")));
+
+  // Table rows own their columns, including a column named "data".
+  const isTableOutput = outputConfig?.types?.some(
+    (outputType) => outputType === "Table" || outputType === "DataFrame",
+  );
 
   const results: OutputLogType | LogsLogType[] =
     (type === "outputs"
@@ -102,6 +110,10 @@ const SwitchOutputView: React.FC<SwitchOutputViewProps> = ({
 
     return resultMessage;
   }, [resultMessage]);
+
+  const messageRows = isTableOutput
+    ? asMessageRows(resultMessageMemoized)
+    : null;
 
   // Custom component for Tool output display
   const ToolOutputDisplay = ({ tools }) => {
@@ -181,13 +193,19 @@ const SwitchOutputView: React.FC<SwitchOutputViewProps> = ({
         <TextOutputView left={false} value={resultMessageMemoized} />
       </Case>
 
+      {messageRows && !isToolOutput && <MessageTableView rows={messageRows} />}
       <Case
-        condition={RECORD_TYPES.includes(resultType ?? "") && !isToolOutput}
+        condition={
+          RECORD_TYPES.includes(resultType ?? "") &&
+          !isToolOutput &&
+          !messageRows
+        }
       >
         <DataOutputComponent
           rows={
             Array.isArray(resultMessageMemoized)
-              ? // biome-ignore lint/suspicious/noExplicitAny: legacy
+              ? !isTableOutput &&
+                // biome-ignore lint/suspicious/noExplicitAny: legacy
                 (resultMessageMemoized as Array<any>).every(
                   (item) => item?.data,
                 )
