@@ -1180,6 +1180,9 @@ async def _generate_flow_events(
             if fail_on_component_error and build_error is not None:
                 vertex_id, error = build_error
                 raise error
+            # The last vertex's pause request has no later build_vertices call to act on it, so act on it here.
+            # This runs after the failure raise, so a run that already failed ends instead of suspending.
+            await graph.check_and_handle_pause()
         except asyncio.CancelledError:
             # Callers drain background_tasks on their own schedule, and a
             # cancelled v2 stream relies on a response queue that may never
