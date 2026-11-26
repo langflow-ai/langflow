@@ -55,9 +55,12 @@ class ToolApprovalMixin:
             return await store.load_blob(job_id, kind) or await store.load_blob(thread_id, LEGACY_KIND)
 
         # One blob per Agent: the saver keeps only the latest checkpoint, so with a shared blob an Agent that
-        # finishes after another one pauses would replace the paused Agent's pending approval.
+        # finishes after another one pauses would replace the paused Agent's pending approval. A nested run's
+        # job is its parent's, so job retention and erasure delete the state with that job.
+        # A component built outside a run has a placeholder graph, which has no job.
+        job_id = getattr(self.graph, "job_id", None) or thread_id
         return JobCheckpointSaver(
-            thread_id, store.save_blob, load_blob, kind=agent_state_kind(thread_id, self._id), resume=resume
+            job_id, store.save_blob, load_blob, kind=agent_state_kind(thread_id, self._id), resume=resume
         )
 
     def _gated_interrupt_on(self) -> dict[str, dict[str, Any]]:
@@ -96,6 +99,8 @@ class ToolApprovalMixin:
         per-pause nonce: one agent can pause multiple times in a run, and without it a
         stale resume for approval N would be accepted while approval N+1 is pending.
         """
+        from lfx.graph.checkpoint.request_ids import interrupt_request_id, vertex_request_id
+
         action_requests = value.get("action_requests") or []
         review_configs = value.get("review_configs") or []
         allowed: list[str] = []
@@ -105,9 +110,9 @@ class ToolApprovalMixin:
                     allowed.append(decision)
         calls = ", ".join(str(req.get("name")) for req in action_requests if req.get("name"))
         prompt = action_requests[0].get("description") if action_requests else ""
-        base_request_id = f"{self._id}:{self._agent_thread_id()}"
+        base_request_id = vertex_request_id(self._id, self._agent_thread_id())
         return {
-            "request_id": f"{base_request_id}:{interrupt_id}" if interrupt_id else base_request_id,
+            "request_id": interrupt_request_id(base_request_id, interrupt_id) if interrupt_id else base_request_id,
             "kind": KIND_TOOL_APPROVAL,
             "prompt": prompt or (f"Approve tool call: {calls}" if calls else "Approve the agent's next action?"),
             "options": [{"action_id": d, "label": DECISION_LABELS.get(d, d.title())} for d in allowed],
@@ -158,11 +163,12 @@ class ToolApprovalMixin:
 
     def _has_candidate_decision(self, thread_id: str) -> bool:
         """Whether any injected decision targets this agent's thread (any pause nonce)."""
+        from lfx.graph.checkpoint.request_ids import request_id_targets_vertex
+
         decisions = getattr(self.graph, "human_input_decisions", None)
         if not isinstance(decisions, dict):
             return False
-        prefix = f"{self._id}:{thread_id}"
-        return any(key == prefix or str(key).startswith(prefix + ":") for key in decisions)
+        return any(request_id_targets_vertex(str(key), self._id, thread_id) for key in decisions)
 
     def _injected_agent_decision(self, thread_id: str, interrupt_id: str | None = None) -> dict[str, Any] | None:
         """Human decision for this agent's pending approval, injected on resume.
@@ -175,16 +181,22 @@ class ToolApprovalMixin:
         get the lone nonce-keyed decision for this thread — never a guess between
         several, so a stale answer still cannot satisfy a later pause.
         """
+        from lfx.graph.checkpoint.request_ids import (
+            interrupt_request_id,
+            request_id_targets_vertex,
+            vertex_request_id,
+        )
+
         decisions = getattr(self.graph, "human_input_decisions", None)
         if not isinstance(decisions, dict):
             return None
+        own = vertex_request_id(self._id, thread_id)
         if interrupt_id:
-            return decisions.get(f"{self._id}:{thread_id}:{interrupt_id}")
-        bare_match = decisions.get(f"{self._id}:{thread_id}")
+            return decisions.get(interrupt_request_id(own, interrupt_id))
+        bare_match = decisions.get(own)
         if bare_match is not None:
             return bare_match
-        prefix = f"{self._id}:{thread_id}:"
-        nonced = [value for key, value in decisions.items() if str(key).startswith(prefix)]
+        nonced = [value for key, value in decisions.items() if request_id_targets_vertex(str(key), self._id, thread_id)]
         return nonced[0] if len(nonced) == 1 else None
 
     @staticmethod

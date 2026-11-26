@@ -21,6 +21,10 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from lfx.graph.checkpoint.request_ids import (  # noqa: F401 - their import path for run-level callers
+    nested_request_prefix,
+    request_id_targets_vertex,
+)
 from lfx.graph.checkpoint.resume import resume_graph_with_decision
 from lfx.graph.checkpoint.store import CheckpointStore, InMemoryCheckpointStore
 from lfx.graph.exceptions import NESTED_HITL_UNSUPPORTED, GraphPausedException, NestedHITLUnsupportedError
@@ -38,18 +42,6 @@ _MAX_PAUSES = 100
 # Sentinel action for a late answer when no fallback is configured: it matches no
 # branch, so ``HumanInput.route_branch`` stops every branch and the flow takes no path.
 EXPIRED_ACTION = "__expired__"
-
-
-def request_id_targets_vertex(request_id: str, vertex_id: str, run_id: str) -> bool:
-    """Whether a resume ``request_id`` addresses this vertex's pause.
-
-    Node pauses use ``vertex_id:run_id``; agent tool-approval pauses append a
-    per-pause interrupt id (``vertex_id:run_id:interrupt_id``) so each approval
-    in one run is individually addressable and a stale resume for an earlier
-    approval cannot be applied to a later one.
-    """
-    base = f"{vertex_id}:{run_id}"
-    return request_id == base or request_id.startswith(base + ":")
 
 
 def reroute_decision_on_timeout(pending: dict | None, decision: dict) -> dict:
@@ -193,8 +185,11 @@ def flow_has_blocking_pausing_node(graph: Graph) -> bool:
 
 
 def raise_if_nested_hitl_unsupported(graph: Graph) -> None:
-    """Reject a nested run of a pausing flow with a clear error instead of a silent non-pause."""
-    if flow_has_blocking_pausing_node(graph):
+    """Reject a nested run of a pausing flow with a clear error instead of a silent non-pause.
+
+    A child that run_nested armed with checkpointing carries its pause to the parent, so it may hold one.
+    """
+    if not graph.checkpointing_enabled and flow_has_blocking_pausing_node(graph):
         raise NestedHITLUnsupportedError(NESTED_HITL_UNSUPPORTED)
 
 

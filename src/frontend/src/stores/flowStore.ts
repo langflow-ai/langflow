@@ -1210,7 +1210,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       silent,
       onUserMessage,
     };
-    const canSuspend = get().nodes.some((node) => {
+    const mustPause = get().nodes.some((node) => {
       if (node.data?.type === "HumanInput") return true;
       const rows = node.data?.node?.template?.tools_metadata?.value;
       return (
@@ -1218,14 +1218,19 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
         rows.some((row) => (row?.approval_actions?.length ?? 0) > 0)
       );
     });
-    if (!canSuspend) {
+    // A Run Flow's child may ask for a decision, which only the background path can pause for.
+    const mayPause =
+      mustPause || get().nodes.some((node) => node.data?.type === "RunFlow");
+    if (!mayPause) {
       await runFlowAGUI(runArgs);
     } else if (!get().playgroundPage) {
       await runFlowHITL(runArgs);
     } else {
       // The shareable playground has no public background run. Only the signed-in owner
       // may use the authenticated one: a visitor's run would land in the owner's history.
-      const refuse = () => {
+      // Without it, a flow that only may pause still streams, and its child refuses if it asks.
+      const withoutBackground = async () => {
+        if (!mustPause) return runFlowAGUI(runArgs);
         const message = i18n.t("humanInput.sharedPlaygroundUnsupported");
         get().setBuildInfo({ error: [message], success: false });
         get().setIsBuilding(false);
@@ -1238,7 +1243,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
         !!userData?.id &&
         userData.id === currentFlow?.user_id;
       if (!isOwner) {
-        refuse();
+        await withoutBackground();
       } else {
         try {
           await runFlowHITL({ ...runArgs, messageFlowId: buildingFlowId });
@@ -1246,7 +1251,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
           const status = (error as { response?: { status?: number } })?.response
             ?.status;
           if (status !== 401 && status !== 403 && status !== 404) throw error;
-          refuse();
+          await withoutBackground();
         }
       }
     }

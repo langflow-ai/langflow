@@ -9,7 +9,6 @@ through the HTTP API and check that no branch runs outside background mode.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -17,73 +16,25 @@ from uuid import UUID, uuid4
 import pytest
 from httpx import AsyncClient, codes
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
-from langflow.services.database.models.jobs.model import Job, JobStatus
+from langflow.services.database.models.jobs.model import JobStatus
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.deps import get_job_service
 from lfx.services.deps import session_scope
 from sqlmodel import func, select
 
+from tests.unit.api.v2._hitl_flows import BRANCH_SENDERS, approval_flow_data, component_templates, edge, wait_for_status
+
 pytestmark = pytest.mark.usefixtures("client")
 
-_BRANCH_SENDERS = ("BRANCH-APPROVE", "BRANCH-REJECT")
-
-
-def _encode_handle(handle: dict) -> str:
-    return json.dumps(dict(sorted(handle.items())), separators=(",", ":")).replace('"', "œ")
-
-
-def _edge(source: str, output: str, data_type: str, target: str, field: str, input_types: list[str]) -> dict:
-    source_handle = {"dataType": data_type, "id": source, "name": output, "output_types": ["Message"]}
-    target_handle = {"fieldName": field, "id": target, "inputTypes": input_types, "type": "str"}
-    return {
-        "id": f"{source}-{output}-{target}",
-        "source": source,
-        "target": target,
-        "sourceHandle": _encode_handle(source_handle),
-        "targetHandle": _encode_handle(target_handle),
-        "data": {"sourceHandle": source_handle, "targetHandle": target_handle},
-    }
-
-
-def _node(node_id: str, node_type: str, template: dict) -> dict:
-    return {
-        "id": node_id,
-        "type": "genericNode",
-        "position": {"x": 0, "y": 0},
-        "data": {"id": node_id, "type": node_type, "node": template},
-    }
+_BRANCH_SENDERS = tuple(BRANCH_SENDERS.values())
 
 
 @pytest.fixture
 async def approval_flow(client, created_api_key, logged_in_headers):
-    """Public flow: Chat Input ``In`` -> Human Input ``Ask`` -> ``OutYes`` (Approve) / ``OutNo`` (Reject)."""
-    response = await client.get("api/v1/all", headers=logged_in_headers)
-    assert response.status_code == 200, response.text
-    components = response.json()
-
-    def template(name: str) -> dict:
-        return next(category[name] for category in components.values() if name in category)
-
-    chat_input, human_input, chat_output = template("ChatInput"), template("HumanInput"), template("ChatOutput")
-    prompt_types = human_input["template"]["prompt"].get("input_types") or ["Message"]
-    output_types = chat_output["template"]["input_value"]["input_types"]
-    out_yes, out_no = json.loads(json.dumps(chat_output)), json.loads(json.dumps(chat_output))
-    out_yes["template"]["sender_name"]["value"] = _BRANCH_SENDERS[0]
-    out_no["template"]["sender_name"]["value"] = _BRANCH_SENDERS[1]
-    data = {
-        "nodes": [
-            _node("In", "ChatInput", chat_input),
-            _node("Ask", "HumanInput", human_input),
-            _node("OutYes", "ChatOutput", out_yes),
-            _node("OutNo", "ChatOutput", out_no),
-        ],
-        "edges": [
-            _edge("In", "message", "ChatInput", "Ask", "prompt", prompt_types),
-            _edge("Ask", "branch_approve", "HumanInput", "OutYes", "input_value", output_types),
-            _edge("Ask", "branch_reject", "HumanInput", "OutNo", "input_value", output_types),
-        ],
-        "viewport": {"x": 0, "y": 0, "zoom": 1},
-    }
+    """The approval flow from ``_hitl_flows``, stored as a public flow."""
+    data = approval_flow_data(
+        await component_templates(client, logged_in_headers, "ChatInput", "HumanInput", "ChatOutput")
+    )
     flow_id = uuid4()
     async with session_scope() as session:
         session.add(
@@ -108,16 +59,6 @@ async def _branch_message_count(senders=_BRANCH_SENDERS) -> int:
     async with session_scope() as session:
         query = select(func.count()).where(MessageTable.sender_name.in_(senders))
         return (await session.exec(query)).one()
-
-
-async def _wait_for_status(job_id: str, statuses: set[JobStatus]) -> JobStatus | None:
-    for _ in range(150):
-        async with session_scope() as session:
-            row = await session.get(Job, UUID(job_id))
-        if row is not None and row.status in statuses:
-            return row.status
-        await asyncio.sleep(0.1)
-    return None
 
 
 def _assert_hitl_refused(response, flow_id: str) -> None:
@@ -198,7 +139,7 @@ async def test_background_run_of_hitl_flow_still_suspends(client, created_api_ke
 
     assert response.status_code == codes.OK, response.text
     job_id = response.json()["job_id"]
-    assert await _wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.SUSPENDED
+    assert await wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.SUSPENDED
     assert await _branch_message_count() == before
 
 
@@ -214,7 +155,7 @@ async def test_a_run_up_to_the_human_input_builds_nothing_past_it_after_the_deci
         side["data"]["node"]["template"]["sender_name"]["value"] = "SIDE"
         output_types = side["data"]["node"]["template"]["input_value"]["input_types"]
         data["nodes"].append(side)
-        data["edges"].append(_edge("In", "message", "ChatInput", "Side", "input_value", output_types))
+        data["edges"].append(edge("In", "message", "ChatInput", "Side", "input_value", output_types))
         flow.data = data
         session.add(flow)
     senders = (*_BRANCH_SENDERS, "SIDE")
@@ -227,7 +168,7 @@ async def test_a_run_up_to_the_human_input_builds_nothing_past_it_after_the_deci
         headers=headers,
     )
     job_id = response.json()["job_id"]
-    assert await _wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.SUSPENDED
+    assert await wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.SUSPENDED
     pending = await get_job_service().get_pending_human_request(UUID(job_id))
     resume = await client.post(
         f"api/v2/workflows/{job_id}/resume",
@@ -236,7 +177,7 @@ async def test_a_run_up_to_the_human_input_builds_nothing_past_it_after_the_deci
     )
 
     assert resume.status_code == codes.OK, resume.text
-    assert await _wait_for_status(job_id, {JobStatus.COMPLETED, JobStatus.FAILED}) == JobStatus.COMPLETED
+    assert await wait_for_status(job_id, {JobStatus.COMPLETED, JobStatus.FAILED}) == JobStatus.COMPLETED
     assert await _branch_message_count(senders) == before
 
 
@@ -253,8 +194,8 @@ async def test_two_human_inputs_asking_at_once_fail_the_background_run(client, c
         prompt_types = nodes["Ask"]["data"]["node"]["template"]["prompt"].get("input_types") or ["Message"]
         output_types = nodes["OutYes"]["data"]["node"]["template"]["input_value"]["input_types"]
         data["edges"] += [
-            _edge("In", "message", "ChatInput", "Ask2", "prompt", prompt_types),
-            _edge("Ask2", "branch_approve", "HumanInput", "OutYes2", "input_value", output_types),
+            edge("In", "message", "ChatInput", "Ask2", "prompt", prompt_types),
+            edge("Ask2", "branch_approve", "HumanInput", "OutYes2", "input_value", output_types),
         ]
         flow.data = data
         session.add(flow)
@@ -267,7 +208,7 @@ async def test_two_human_inputs_asking_at_once_fail_the_background_run(client, c
 
     # The step that asked second used to become an error output while the run suspended on the other one.
     job_id = response.json()["job_id"]
-    assert await _wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.FAILED
+    assert await wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.FAILED
     assert await get_job_service().get_pending_human_request(UUID(job_id)) is None
 
 

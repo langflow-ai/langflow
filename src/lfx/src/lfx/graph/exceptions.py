@@ -6,8 +6,13 @@ from typing import Any
 
 NESTED_HITL_UNSUPPORTED = (
     "This flow uses Human-in-the-Loop (a Human Input node or a tool that requires approval) and cannot "
-    "run as a nested flow (Run Flow / Sub Flow / flow-as-tool), because a nested run cannot pause for "
-    "a decision. Move the approval to the parent flow."
+    "run as a nested flow here (Sub Flow, flow-as-tool, or a flow in a harness candidate), because such a "
+    "nested run cannot pause for a decision. Move the approval to the parent flow."
+)
+NESTED_HITL_PARENT_CANNOT_PAUSE = (
+    "This flow uses Human-in-the-Loop (a Human Input node or a tool that requires approval) and runs as a "
+    "nested flow (Run Flow) inside a run that cannot pause for a decision. Run the parent flow in background "
+    "mode with the resumable workflows API, or with --human-input in a terminal."
 )
 LOOP_BODY_HITL_UNSUPPORTED = (
     "A Human Input node or a tool that requires approval cannot ask for a decision inside a loop, because a "
