@@ -17,6 +17,21 @@ KIND_TOOL_APPROVAL = "tool_approval"
 DECISION_LABELS = {"approve": "Approve", "edit": "Edit", "reject": "Reject", "respond": "Respond"}
 
 
+def tool_defaults_interrupt_on(tools: list) -> dict[str, dict[str, Any]]:
+    """Each tool's own approval decisions, as a tool-approval middleware's ``interrupt_on``.
+
+    A tool carries ``approval_actions`` (a subset of approve/edit/reject/respond) in its metadata. A non-empty
+    list gates that tool, and its card offers exactly those decisions. A tool without any is not gated.
+    """
+    gated: dict[str, dict[str, Any]] = {}
+    for tool in tools:
+        name = getattr(tool, "name", None)
+        actions = (getattr(tool, "metadata", None) or {}).get("approval_actions")
+        if name and actions:
+            gated[name] = {"allowed_decisions": list(actions)}
+    return gated
+
+
 class ToolApprovalMixin:
     """Tool-call approval interrupt/resume behavior for AgentComponent (LE-1447)."""
 
@@ -67,9 +82,7 @@ class ToolApprovalMixin:
     def _gated_interrupt_on(self) -> dict[str, dict[str, Any]]:
         """Combine the harness policy with each tool's selected approval decisions.
 
-        Each tool carries ``approval_actions`` (a subset of approve/edit/reject/respond)
-        in its metadata; a non-empty list gates that tool and maps to the middleware's
-        ``InterruptOnConfig`` so the card offers exactly those decisions. Ask adds an
+        Tool defaults gate the tools with their own decisions (``tool_defaults_interrupt_on``). Ask adds an
         approve/reject gate to otherwise ungated tools; deny never requests approval.
         """
         from lfx.projects.permissions import parse_permission_binding
@@ -80,15 +93,10 @@ class ToolApprovalMixin:
         policy = "ask" if binding else getattr(self, "tool_policy", "tool_defaults")
         if policy == "deny":
             return {}
-        gated: dict[str, dict[str, Any]] = {}
-        for tool in self.tools or []:
-            name = getattr(tool, "name", None)
-            metadata = getattr(tool, "metadata", None) or {}
-            actions = metadata.get("approval_actions") or []
-            if policy == "ask" and not actions:
-                actions = ["approve", "reject"]
-            if name and actions:
-                gated[name] = {"allowed_decisions": list(actions)}
+        gated = tool_defaults_interrupt_on(self.tools or [])
+        if policy == "ask":
+            names = [name for tool in self.tools or [] if (name := getattr(tool, "name", None))]
+            gated = {name: gated.get(name) or {"allowed_decisions": ["approve", "reject"]} for name in names}
         return gated
 
     def _map_interrupt_to_request(self, value: dict[str, Any], interrupt_id: str | None = None) -> dict[str, Any]:

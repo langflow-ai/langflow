@@ -15,6 +15,7 @@ from lfx.base.agents.permissions import (
 )
 from lfx.components.models_and_agents.agent_helpers.harness_middleware import HARNESS_EVENT
 from lfx.components.models_and_agents.agent_helpers.permission_middleware import ToolApprovalMiddleware
+from lfx.components.models_and_agents.agent_helpers.tool_approval import tool_defaults_interrupt_on
 from lfx.projects.permissions import PermissionFlowRunner
 
 
@@ -22,8 +23,10 @@ class PermissionFlowMiddleware(ToolApprovalMiddleware, DecidesApprovalPerCall):
     def __init__(self, component, binding, interrupt_on):
         super().__init__(interrupt_on, policy="flow")
         self.binding = binding
+        # Each tool's own decisions: a tool missing here has none.
         self.required_actions = {
-            tool.name: list((tool.metadata or {}).get("approval_actions") or []) for tool in component.tools or []
+            name: config["allowed_decisions"]
+            for name, config in tool_defaults_interrupt_on(component.tools or []).items()
         }
         self.runner = PermissionFlowRunner(component, binding)
 
