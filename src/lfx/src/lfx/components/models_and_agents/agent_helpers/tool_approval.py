@@ -36,7 +36,11 @@ class ToolApprovalMixin:
         thread_id = self._agent_thread_id()
         if not thread_id or not self._gated_interrupt_on():
             return None
-        from lfx.components.models_and_agents.agent_helpers.job_checkpoint_saver import JobCheckpointSaver
+        from lfx.components.models_and_agents.agent_helpers.job_checkpoint_saver import (
+            LEGACY_KIND,
+            JobCheckpointSaver,
+            agent_state_kind,
+        )
         from lfx.graph.checkpoint.store import default_checkpoint_store
         from lfx.services.deps import get_checkpoint_service
 
@@ -47,7 +51,16 @@ class ToolApprovalMixin:
         store = store or default_checkpoint_store()
         # Only a resume continues the stored thread: a Loop body runs this Agent again under the same run id.
         resume = self._has_candidate_decision(thread_id)
-        return JobCheckpointSaver(thread_id, store.save_blob, store.load_blob, resume=resume)
+
+        # A run paused before each Agent had its own blob kept the paused Agent's state in the run's one blob.
+        async def load_blob(job_id: str, kind: str) -> str | None:
+            return await store.load_blob(job_id, kind) or await store.load_blob(thread_id, LEGACY_KIND)
+
+        # One blob per Agent: the saver keeps only the latest checkpoint, so with a shared blob an Agent that
+        # finishes after another one pauses would replace the paused Agent's pending approval.
+        return JobCheckpointSaver(
+            thread_id, store.save_blob, load_blob, kind=agent_state_kind(thread_id, self._id), resume=resume
+        )
 
     def _gated_interrupt_on(self) -> dict[str, dict[str, Any]]:
         """Combine the harness policy with each tool's selected approval decisions.

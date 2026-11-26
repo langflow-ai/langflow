@@ -24,21 +24,31 @@ from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 
-_KIND = "agent"
+# Every Agent in a run shared this blob before each got its own kind; runs paused then still hold it.
+LEGACY_KIND = "agent"
 _ASYNC_ONLY = "JobCheckpointSaver is async-only; use the a* methods."
+
+
+def agent_state_kind(run_id: str, vertex_id: str) -> str:
+    """The kind one Agent's approval state is saved under in a run: each Agent has its own."""
+    return f"agent:{run_id}:{vertex_id}"
+
 
 SaveBlob = Callable[[str, str, str], Awaitable[None]]
 LoadBlob = Callable[[str, str], Awaitable[str | None]]
 
 
 class JobCheckpointSaver(BaseCheckpointSaver):
-    def __init__(self, job_id: str, save_blob: SaveBlob, load_blob: LoadBlob, *, resume: bool = True) -> None:
+    def __init__(
+        self, job_id: str, save_blob: SaveBlob, load_blob: LoadBlob, *, kind: str, resume: bool = True
+    ) -> None:
         super().__init__()
         self._job_id = job_id
+        self._kind = kind
         self._save_blob = save_blob
         self._load_blob = load_blob
         self._lock = asyncio.Lock()
-        # The store holds one thread per run, and a Loop body runs the same Agent many times in one run.
+        # The store holds one thread per Agent in a run, and a Loop body runs the same Agent many times in one run.
         # A run that is not resuming starts a new thread, so it reads only what it saved itself.
         self._reads_stored_thread = resume
 
@@ -53,7 +63,7 @@ class JobCheckpointSaver(BaseCheckpointSaver):
     async def _read(self) -> dict[str, Any]:
         if not self._reads_stored_thread:
             return {}
-        raw = await self._load_blob(self._job_id, _KIND)
+        raw = await self._load_blob(self._job_id, self._kind)
         return json.loads(raw) if raw else {}
 
     @staticmethod
@@ -89,7 +99,7 @@ class JobCheckpointSaver(BaseCheckpointSaver):
                 "writes": writes,
                 "future_writes": {key: value for key, value in future_writes.items() if key > checkpoint_id},
             }
-            await self._save_blob(self._job_id, _KIND, json.dumps(blob))
+            await self._save_blob(self._job_id, self._kind, json.dumps(blob))
             self._reads_stored_thread = True
         return self._result_config(blob)
 
@@ -108,7 +118,7 @@ class JobCheckpointSaver(BaseCheckpointSaver):
                 stored = blob.setdefault("future_writes", {}).setdefault(checkpoint_id, [])
             for channel, value in writes:
                 stored.append([task_id, channel, *self._encode(value)])
-            await self._save_blob(self._job_id, _KIND, json.dumps(blob))
+            await self._save_blob(self._job_id, self._kind, json.dumps(blob))
 
     async def aget_tuple(self, config) -> CheckpointTuple | None:
         blob = await self._read()
