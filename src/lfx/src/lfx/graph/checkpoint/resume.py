@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
+from lfx.graph.checkpoint.request_ids import request_id_targets_vertex
 from lfx.graph.checkpoint.schema import deserialize_value
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.log.logger import logger
@@ -179,20 +180,19 @@ def resume_graph_with_decision(
     graph = Graph.resume_from_checkpoint(
         checkpoint, checkpoint_store=store, snapshot_history_limit=snapshot_history_limit
     )
-    graph.checkpointing_enabled = True
-    graph.checkpoint_store = store
-    graph.human_input_decisions = {
-        **(getattr(graph, "human_input_decisions", {}) or {}),
-        request_id: decision,
-    }
+    inject_decision(graph, request_id, decision)
+    return graph
+
+
+def inject_decision(graph: Graph, request_id: str, decision: dict) -> None:
+    """Record ``decision`` on a restored graph and un-build the vertex it answers, so that vertex re-runs."""
+    graph.human_input_decisions = {**graph.human_input_decisions, request_id: decision}
     for vertex in graph.vertices:
-        vertex_request_id = f"{vertex.id}:{graph.run_id}"
-        if request_id == vertex_request_id or request_id.startswith(vertex_request_id + ":"):
+        if request_id_targets_vertex(request_id, vertex.id, graph.run_id):
             vertex.built = False
     # Re-run the fixpoint after un-building the paused vertex so any opaque-dropped
     # producer it consumes is rebuilt instead of restoring a None value.
     _unbuild_needed_dropped_producers(graph)
-    return graph
 
 
 def restore_graph_from_checkpoint(
@@ -224,6 +224,11 @@ def restore_graph_from_checkpoint(
     )
     if runtime_candidate is not None:
         runtime_candidate.bind(graph)
+    return apply_checkpoint(graph, checkpoint, store=store)
+
+
+def apply_checkpoint(graph: Graph, checkpoint: GraphCheckpoint, *, store: CheckpointStore | None = None) -> Graph:
+    """Put a checkpoint's run state onto ``graph``, a graph built from the checkpoint's flow."""
     graph.source_flow_id = checkpoint.source_flow_id
     # Retain only provenance for the restored identity; the runner still checks
     # explicit identities and host principals before enabling shared storage.
@@ -256,6 +261,7 @@ def restore_graph_from_checkpoint(
     }
     graph.conditionally_excluded_vertices = {str(v) for v in checkpoint.conditionally_excluded_vertices}
     graph.human_input_decisions = dict(checkpoint.human_input_decisions)
+    graph.child_checkpoints = dict(checkpoint.child_checkpoints)
     graph.activated_vertices = list(checkpoint.activated_vertices)
     # Built-at-checkpoint vertices must not run again on resume; is_vertex_runnable skips this set.
     graph.checkpoint_restored_built_ids = {vid for vid, vd in checkpoint.vertex_results.items() if vd.built}

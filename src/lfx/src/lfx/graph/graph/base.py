@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 from ag_ui.core import RunFinishedEvent, RunStartedEvent
 
 from lfx.exceptions.component import ComponentBuildError
+from lfx.graph.checkpoint.request_ids import vertex_request_id
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import (
     LOOP_BODY_HITL_UNSUPPORTED,
@@ -261,6 +262,10 @@ class Graph:
         # Set when two steps asked for a decision at once: the next pause boundary fails the run.
         self.pause_conflict = False
         self.checkpoint_store: CheckpointStore | None = None
+        # Paused nested runs by request prefix; see graph/checkpoint/nested.py.
+        self.child_checkpoints: dict[str, GraphCheckpoint] = {}
+        # Resume decisions by request id; see graph/checkpoint/resume.py.
+        self.human_input_decisions: dict[str, Any] = {}
         self.job_id: str | None = None
         self.resumed_from_checkpoint = False
         # Server-established reviewed references survive approval resumes. Executable
@@ -973,7 +978,7 @@ class Graph:
         for vertex in self.vertices:
             if (getattr(vertex, "data", None) or {}).get("type") != "HumanInput":
                 continue
-            decision = decisions.get(f"{vertex.id}:{self.run_id}")
+            decision = decisions.get(vertex_request_id(vertex.id, self.run_id))
             if not decision:
                 continue
             chosen = decision.get("action_id")
@@ -1958,6 +1963,7 @@ class Graph:
         state.setdefault("runs_stored_flow", True)
         state.setdefault("runtime_candidate", None)
         state.setdefault("pause_conflict", False)
+        state.setdefault("child_checkpoints", {})
         state.setdefault("authorized_legacy_flow_ids", frozenset())
         state.setdefault("authorized_extra_file_scopes", frozenset())
         state.setdefault("execution_principal", ExecutionPrincipal.unknown())
@@ -3551,6 +3557,8 @@ class Graph:
         subgraph._tracing_service_initialized = True
         subgraph._run_id = self._run_id
         subgraph.session_id = self.session_id
+        # Approval state an Agent in the body saves belongs to the run's job, which retention and erasure reach.
+        subgraph.job_id = self.job_id
         subgraph.execution_principal = self.execution_principal
         subgraph._headless_filesystem_user_id = self._headless_filesystem_user_id
         # A subgraph extends the parent's run, so it inherits the ephemeral
