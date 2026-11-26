@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { FlowType } from "@/types/flow";
 import { HarnessSummary } from "../components/harness-summary";
 
@@ -125,5 +126,28 @@ describe("HarnessSummary", () => {
       screen.getByTestId("harness-summary-detail-n_messages"),
     ).toHaveTextContent("100");
     expect(screen.getByText("Memory")).toBeInTheDocument();
+  });
+
+  it("opens the agent flow inside the app", () => {
+    render(
+      <MemoryRouter initialEntries={["/all/folder/p?tab=harness"]}>
+        <Routes>
+          <Route
+            path="/all/folder/:id"
+            element={
+              <HarnessSummary
+                {...defaultProps}
+                agentFlow={flow("agent", "Research and report")}
+              />
+            }
+          />
+          <Route path="/flow/:id" element={<p>canvas</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByText("Research and report"));
+
+    expect(screen.getByText("canvas")).toBeInTheDocument();
   });
 });
