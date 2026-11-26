@@ -15,6 +15,8 @@ let projectFlows: FlowType[] | undefined;
 let isLoadingFlows = false;
 let isFlowsError = false;
 const mockRefetchFlows = jest.fn();
+let mockPending = false;
+let mockRealNumericControls = false;
 const instructionsBinding = {
   flow_id: "source",
   node_id: "terminal",
@@ -59,7 +61,7 @@ let mockPatchOptions:
 jest.mock("@/controllers/API/queries/folders/use-patch-folders", () => ({
   usePatchFolders: (options?: typeof mockPatchOptions) => {
     mockPatchOptions = options;
-    return { mutate: mockPatch, isPending: false };
+    return { mutate: mockPatch, isPending: mockPending };
   },
 }));
 
@@ -88,21 +90,41 @@ jest.mock("@/components/core/parameterRenderComponent", () => ({
     nodeId,
     templateValue,
     handleOnNewValue,
+    disabled,
   }: {
     name: string;
     nodeId: string;
     templateValue: unknown;
     handleOnNewValue: (changes: { value: unknown }) => void;
-  }) => (
-    <>
-      <input
-        data-testid={`input-${name}`}
-        value={String(templateValue ?? "")}
-        onChange={(event) => handleOnNewValue({ value: event.target.value })}
-      />
-      <span data-testid={`nodeid-${name}`}>{nodeId}</span>
-    </>
-  ),
+    disabled: boolean;
+  }) => {
+    if (mockRealNumericControls && name === "context_turns") {
+      const IntComponent = jest.requireActual(
+        "@/components/core/parameterRenderComponent/components/intComponent",
+      ).default;
+      return (
+        <IntComponent
+          name={name}
+          nodeId={nodeId}
+          id={`input-${name}`}
+          value={templateValue}
+          rangeSpec={{ min: 1, max: 10000, step: 1 }}
+          disabled={disabled}
+          handleOnNewValue={handleOnNewValue}
+        />
+      );
+    }
+    return (
+      <>
+        <input
+          data-testid={`input-${name}`}
+          value={String(templateValue ?? "")}
+          onChange={(event) => handleOnNewValue({ value: event.target.value })}
+        />
+        <span data-testid={`nodeid-${name}`}>{nodeId}</span>
+      </>
+    );
+  },
 }));
 
 jest.mock("../components/project-flow-picker", () => ({
@@ -189,6 +211,8 @@ const renderPage = (props: Partial<ComponentProps<typeof HarnessPage>> = {}) =>
   });
 
 beforeEach(() => {
+  mockPending = false;
+  mockRealNumericControls = false;
   jest.clearAllMocks();
   // clearAllMocks keeps implementations, and two tests below give this one; reset so they
   // cannot leak into the tests that only read what it was called with.
@@ -789,4 +813,150 @@ it("leaves no draft behind when a save lands after the form closed", () => {
   renderPage({ projectConfig: { n_messages: 40 } });
   expect(screen.getByTestId("input-n_messages")).toHaveValue("40");
   expect(screen.queryByTestId("harness-unsaved")).not.toBeInTheDocument();
+});
+
+it("keeps a choice field with no options closed", () => {
+  projectTypes = [
+    {
+      ...HARNESS,
+      template: {
+        ...HARNESS.template,
+        compaction: {
+          name: "compaction",
+          display_name: "Compaction",
+          value: "",
+          section: "Runtime",
+          option_labels: {},
+        },
+      },
+    },
+  ];
+  renderPage();
+  expect(screen.getByTestId("harness-choice-compaction")).toBeDisabled();
+});
+
+it("reveals mode settings and preserves them when a mode is turned off", () => {
+  projectTypes = [
+    {
+      ...HARNESS,
+      template: {
+        ...HARNESS.template,
+        compaction: { name: "compaction", value: "off", section: "Runtime" },
+        compaction_trigger_tokens: {
+          name: "compaction_trigger_tokens",
+          display_name: "Summarize at estimated tokens",
+          value: 8000,
+          section: "Runtime",
+          show_when: { compaction: "summarize" },
+        },
+      },
+    },
+  ];
+  renderPage();
+  expect(
+    screen.queryByTestId("input-compaction_trigger_tokens"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("Summarize at estimated tokens"),
+  ).not.toBeInTheDocument();
+  fireEvent.change(screen.getByTestId("input-compaction"), {
+    target: { value: "summarize" },
+  });
+  fireEvent.change(screen.getByTestId("input-compaction_trigger_tokens"), {
+    target: { value: "6000" },
+  });
+  fireEvent.change(screen.getByTestId("input-compaction"), {
+    target: { value: "off" },
+  });
+  expect(
+    screen.queryByTestId("input-compaction_trigger_tokens"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("Summarize at estimated tokens"),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("harness-save-btn"));
+  expect(mockPatch.mock.calls[0][0].data.project_config).toMatchObject({
+    compaction: "off",
+    compaction_trigger_tokens: "6000",
+  });
+  fireEvent.change(screen.getByTestId("input-compaction"), {
+    target: { value: "summarize" },
+  });
+  expect(screen.getByTestId("input-compaction_trigger_tokens")).toHaveValue(
+    "6000",
+  );
+});
+
+it.each([
+  [
+    "context_strategy",
+    "Context preparation",
+    "recent_turns",
+    "Recent complete turns",
+  ],
+  ["tool_policy", "Tool permissions", "ask", "Ask before each call"],
+  ["tool_policy", "Tool permissions", "deny", "Block all tools"],
+])(
+  "saves %s as %s with readable choice labels",
+  (field, label, value, choice) => {
+    projectTypes = [
+      {
+        ...HARNESS,
+        template: {
+          ...HARNESS.template,
+          [field]: {
+            name: field,
+            display_name: label,
+            section: "Runtime",
+            value,
+            option_labels: {
+              [value]: choice,
+            },
+          },
+        },
+      },
+    ];
+    renderPage();
+    expect(screen.getByRole("combobox", { name: label })).toHaveTextContent(
+      choice,
+    );
+    expect(screen.queryByText(value)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("input-system_prompt"), {
+      target: { value: "Changed instructions" },
+    });
+    fireEvent.click(screen.getByTestId("harness-save-btn"));
+    expect(mockPatch.mock.calls[0][0].data.project_config[field]).toBe(value);
+  },
+);
+
+it("keeps positive numeric settings intact throughout a pending save", () => {
+  mockRealNumericControls = true;
+  projectTypes = [
+    {
+      ...HARNESS,
+      template: {
+        ...HARNESS.template,
+        context_turns: {
+          name: "context_turns",
+          display_name: "Recent turns",
+          type: "int",
+          section: "Runtime",
+          value: 6,
+        },
+      },
+    },
+  ];
+  const view = renderPage();
+  fireEvent.change(screen.getByTestId("input-system_prompt"), {
+    target: { value: "Changed instructions" },
+  });
+  fireEvent.click(screen.getByTestId("harness-save-btn"));
+  mockPending = true;
+  view.rerender(<HarnessPage {...defaultProps} />);
+  expect(screen.getByTestId("input-context_turns")).toHaveValue("6");
+  expect(screen.getByTestId("input-context_turns")).toBeDisabled();
+  mockPending = false;
+  view.rerender(<HarnessPage {...defaultProps} />);
+  expect(screen.getByTestId("input-context_turns")).toHaveValue("6");
+  expect(screen.getByTestId("input-context_turns")).toBeEnabled();
 });

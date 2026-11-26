@@ -8,11 +8,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
-    HumanInTheLoopMiddleware,
     ModelCallLimitMiddleware,
     ToolRetryMiddleware,
 )
-from langgraph.types import Command
 
 from lfx.components.models_and_agents.agent_helpers.graph_event_adapter import (
     adapt_graph_events_to_executor_shape,
@@ -41,6 +39,7 @@ from lfx.base.agents.agent import LCToolsAgentComponent
 from lfx.base.agents.callback import AgentAsyncHandler
 from lfx.base.agents.default_system_prompt import DEFAULT_SYSTEM_PROMPT_TEMPLATE
 from lfx.base.agents.events import AgentPausedError, ExceptionWithMessageError, process_agent_events
+from lfx.base.agents.harness import HarnessRuntimeConfig, harness_runtime_inputs
 from lfx.base.agents.token_callback import TokenUsageCallbackHandler
 from lfx.base.agents.utils import get_chat_output_sender_name
 from lfx.base.constants import STREAM_INFO_TEXT
@@ -223,6 +222,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             advanced=True,
             show=True,
         ),
+        *[set_advanced_true(inp) for inp in harness_runtime_inputs() if inp.name != "max_iterations"],
         IntInput(
             name="max_tokens",
             display_name="Max Tokens",
@@ -599,31 +599,34 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
 
         middleware = self._build_middleware(llm, allow_interrupts=allow_interrupts)
         checkpointer = self._build_agent_checkpointer() if allow_interrupts else None
-        return create_agent(
+        if self._gated_interrupt_on() and checkpointer is None:
+            msg = "Tool approvals require a resumable run. Run the Agent through a flow with Agent message output."
+            raise ValueError(msg)
+        runnable = create_agent(
             model=llm,
             tools=tools,
             system_prompt=self.system_prompt or "",
-            middleware=middleware or None,
+            middleware=middleware,
             checkpointer=checkpointer,
         )
+        # Middleware contributes graph nodes too. Keep the scheduler guard above the
+        # actual call limiter, including future before/after hooks.
+        self._agent_steps_per_call = max(4, len(runnable.get_graph().nodes)) if hasattr(runnable, "get_graph") else 6
+        return runnable
 
     def _compute_recursion_limit(self) -> int:
         """Derive the LangGraph recursion_limit from the user-set max_iterations.
 
         Mirrors the clamp in `_build_middleware` (max(1, max_iterations)) so a
         saved 0 or negative value cannot under-cap the graph below one full
-        iteration.
-
-        A tool-calling cycle visits the model-call limiter's before_model and
-        after_model nodes, the model, and tools. When any tool requires approval,
-        HumanInTheLoopMiddleware adds another after_model node to every cycle,
-        even if the model repeatedly calls an ungated tool. Leave transition
-        room so the model-call limiter can end the run first.
+        iteration. Each cycle costs one step per node of the compiled graph,
+        which counts the model-call limiter, tool approval, and harness
+        middleware nodes. Leave transition room so the model-call limiter can
+        end the run first.
         """
         raw = getattr(self, "max_iterations", None)
         run_limit = max(1, int(raw)) if raw is not None else 15
-        steps_per_cycle = 4 + bool(self._gated_interrupt_on())
-        return run_limit * steps_per_cycle + 10
+        return run_limit * getattr(self, "_agent_steps_per_call", 6) + 10
 
     def _build_middleware(self, llm: Any, *, allow_interrupts: bool = True) -> list:
         # `llm` is passed in (rather than re-fetched via `self._get_llm()`)
@@ -645,12 +648,6 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             # allow an unbounded model/tool loop — clamp it to a real minimum.
             run_limit = max(1, int(max_iterations))
             middleware.append(ModelCallLimitMiddleware(run_limit=run_limit))
-        # ToolRetryMiddleware only matters when there ARE tools to retry. Attaching
-        # it on a no-tools agent inflates the compiled graph and adds per-invocation
-        # middleware overhead for nothing, which is a measurable contributor to
-        # trivial-prompt latency (QA UI-003).
-        if getattr(self, "handle_parsing_errors", False) and self.tools:
-            middleware.append(ToolRetryMiddleware(max_retries=2))
         # WatsonX models have two known platform quirks; both still reproduce on
         # the current API, so we keep the protections from the legacy
         # `create_granite_agent` path.
@@ -665,12 +662,58 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         if is_watsonx_model(llm):
             middleware.append(SingleToolCallMiddleware())
             middleware.append(WatsonXPlaceholderMiddleware())
-        # Human-in-the-loop: attach only when a tool is gated AND interrupts are allowed
-        # (the structured-output path disables them), keeping ungated flows unchanged.
-        interrupt_on = self._gated_interrupt_on() if allow_interrupts else {}
+        policy = HarnessRuntimeConfig.model_validate(
+            {
+                name: getattr(self, name, field.default)
+                for name, field in HarnessRuntimeConfig.model_fields.items()
+                if name != "max_iterations"
+            }
+        )
+        # Preserve legacy clamping for old Agent flows while validating new controls strictly.
+        policy = policy.model_copy(
+            update={"max_iterations": max(1, int(max_iterations if max_iterations is not None else 15))}
+        )
+        if policy.context_strategy != "all" or policy.compaction != "off":
+            from lfx.components.models_and_agents.agent_helpers.harness_middleware import (
+                HarnessCompactionMiddleware,
+                HarnessContextMiddleware,
+            )
+
+            if policy.compaction == "summarize":
+                middleware.append(HarnessCompactionMiddleware(llm, policy))
+            middleware.append(HarnessContextMiddleware(policy))
+        from lfx.components.models_and_agents.agent_helpers.effective_args import (
+            ApplyEffectiveArgsMiddleware,
+            RecordEffectiveArgsMiddleware,
+        )
+        from lfx.components.models_and_agents.agent_helpers.permission_middleware import (
+            DenyToolsMiddleware,
+            ToolApprovalMiddleware,
+        )
+
+        if policy.tool_policy == "deny" and self.tools:
+            middleware.append(DenyToolsMiddleware())
+        interrupt_on = self._gated_interrupt_on()
+        if interrupt_on and not allow_interrupts:
+            msg = "Tool approvals are unavailable with structured output. Use Agent message output to review calls."
+            raise ValueError(msg)
+        # The tool-call layers outside and inside the rest, each list outermost first. effective_args explains
+        # where Apply and Record go.
+        changes_calls = bool(interrupt_on)
+        outer = [ApplyEffectiveArgsMiddleware()] if changes_calls else []
+        inner = []
         if interrupt_on:
-            middleware.append(HumanInTheLoopMiddleware(interrupt_on=interrupt_on))
-        return middleware
+            inner.append(ToolApprovalMiddleware(interrupt_on, policy=policy.tool_policy))
+        if changes_calls:
+            inner.append(RecordEffectiveArgsMiddleware())
+        # ToolRetryMiddleware only matters when there ARE tools to retry. Attaching
+        # it on a no-tools agent inflates the compiled graph and adds per-invocation
+        # middleware overhead for nothing, which is a measurable contributor to
+        # trivial-prompt latency (QA UI-003). Inside approval and Record: a retry reruns the approved
+        # call without a new card, and its error result still records the arguments it ran with.
+        if getattr(self, "handle_parsing_errors", False) and self.tools:
+            inner.append(ToolRetryMiddleware(max_retries=2))
+        return [*outer, *middleware, *inner]
 
     async def run_agent(self, agent) -> Message:
         """Run the LangGraph `CompiledStateGraph` and return the final agent Message.
@@ -700,7 +743,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         # middleware cap (ModelCallLimitMiddleware) is what bounds the loop —
         # not LangGraph's default 25-step guard, which fires at ~12 model+tool
         # iterations and raises a raw GraphRecursionError (QA UI-009/UI-010).
-        # Include the extra after_model node when tool approval is configured.
+        # The compiled graph includes middleware before/after nodes as well.
         recursion_limit = self._compute_recursion_limit()
 
         agent_config: dict[str, Any] = {
@@ -722,16 +765,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         if interrupts_enabled and thread_id and self._gated_interrupt_on():
             agent_config["configurable"] = {"thread_id": thread_id}
             get_pending_interrupt = self._pending_interrupt_getter(agent, agent_config)
-            if self._has_candidate_decision(thread_id):
-                # The injected decision must match the pending interrupt's nonce, so read
-                # the interrupt first; a matched decision resumes the checkpointed thread.
-                value, interrupt_id = await self._read_pending_interrupt(agent, agent_config)
-                decision = self._injected_agent_decision(thread_id, interrupt_id)
-                if decision is not None:
-                    action_requests = (value or {}).get("action_requests") or []
-                    stream_input = Command(
-                        resume={"decisions": self._build_resume_decisions(decision, action_requests)}
-                    )
+            stream_input = await self._agent_stream_input(agent, agent_config, input_dict)
         stream = adapt_graph_events_to_executor_shape(
             agent.astream_events(stream_input, config=agent_config, version="v2")
         )
@@ -959,6 +993,9 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         format_instructions = getattr(self, "format_instructions", "") or ""
         output_schema = getattr(self, "output_schema", None) or []
         has_tools = bool(self.tools)
+        uses_context_middleware = (
+            getattr(self, "context_strategy", "all") != "all" or getattr(self, "compaction", "off") != "off"
+        )
 
         async def _run_agent_for_fallback(augmented_prompt: str) -> str:
             first_attempt = True
@@ -976,7 +1013,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
                     input_value=self.input_value,
                     system_prompt=augmented_prompt,
                 )
-                # Structured output cannot suspend mid-parse: disable tool-approval interrupts.
+                # Structured output cannot suspend mid-parse. Gated tools fail before execution.
                 agent_runnable = self.create_agent_runnable(allow_interrupts=False)
                 return await self.run_agent(agent_runnable)
 
@@ -994,7 +1031,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
                     format_instructions=format_instructions,
                     input_value=_extract_text_content(self.input_value),
                     run_prompt_fallback=_run_agent_for_fallback,
-                    prefer_native=not has_tools,
+                    prefer_native=not (has_tools or uses_context_middleware),
                     config={"callbacks": callbacks},
                 )
         except (
