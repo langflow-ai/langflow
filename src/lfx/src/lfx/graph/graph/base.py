@@ -20,7 +20,7 @@ from ag_ui.core import RunFinishedEvent, RunStartedEvent
 
 from lfx.exceptions.component import ComponentBuildError
 from lfx.graph.edge.base import CycleEdge, Edge
-from lfx.graph.exceptions import GraphPausedException
+from lfx.graph.exceptions import LOOP_BODY_HITL_UNSUPPORTED, GraphPausedException, NestedHITLUnsupportedError
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
@@ -906,6 +906,9 @@ class Graph:
         self._run_id = str(run_id)
 
     def request_pause(self, reason: str = "pause_requested", data: dict[str, Any] | None = None) -> None:
+        if self._is_subgraph:
+            # Nothing suspends a loop iteration, so the step would carry on undecided and run every branch.
+            raise NestedHITLUnsupportedError(LOOP_BODY_HITL_UNSUPPORTED)
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
