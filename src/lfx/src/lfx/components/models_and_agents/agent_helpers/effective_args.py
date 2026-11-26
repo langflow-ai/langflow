@@ -1,9 +1,10 @@
 """Keep the model's AI message in agreement with the arguments each tool call ran with.
 
-A person's edit can change a call's arguments after the model wrote them. Only a layer after that edit sees
-the final arguments. So one middleware, after the approval layer, records them on the call's result, and
-another, first in the list, writes them into the AI message before the model reads the history again. Writing
-the AI message from each call instead would let parallel calls of one message overwrite each other's change.
+A Hook or a person's edit can change a call's arguments after the model wrote them. Only a layer after
+every such change sees the final arguments, because a person edits the call inside the Hook layer. So one
+middleware, after those layers, records them on the call's result, and another, first in the list, writes them
+into the AI message before the model reads the history again. Writing the AI message from each call instead
+would let parallel calls of one message overwrite each other's change.
 
 A call that still fails after its retries is recorded too. Its result was decided on those arguments, so the
 model needs to see them next to it.
