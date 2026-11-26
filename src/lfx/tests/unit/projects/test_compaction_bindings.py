@@ -6,8 +6,9 @@ from copy import deepcopy
 import pytest
 from lfx.projects.baselines import compaction_baseline, context_baseline, hook_baseline, permission_baseline
 from lfx.projects.bindings import flow_revision, reject_recursive_binding
-from lfx.projects.compaction import COMPACTION_ORIGIN, CompactionBinding, compose_compaction
-from lfx.projects.context import compose_context
+from lfx.projects.builtin_slots import COMPACTOR, CONTEXT_MANAGER, PERMISSION_GATE
+from lfx.projects.compaction import COMPACTION_ORIGIN, CompactionBinding
+from lfx.projects.context import ContextBinding
 from lfx.projects.flow_slots import (
     ProjectFlowBindings,
     binding_outputs,
@@ -16,7 +17,7 @@ from lfx.projects.flow_slots import (
     validate_project_binding,
 )
 from lfx.projects.hooks import compose_hooks
-from lfx.projects.permissions import compose_permission
+from lfx.projects.permissions import PermissionBinding
 
 from tests.unit.projects.test_context_bindings import agent_data as context_agent_data
 
@@ -40,7 +41,19 @@ def binding_for(source, flow_id="source"):
 
 
 def compose(data, binding):
-    return compose_compaction(data, project_id="project", agent_id="agent", binding=binding)
+    return COMPACTOR.compose_binding(data, project_id="project", agent_id="agent", binding=binding)
+
+
+@pytest.mark.parametrize(
+    ("slot", "model"),
+    [(CONTEXT_MANAGER, ContextBinding), (COMPACTOR, CompactionBinding), (PERMISSION_GATE, PermissionBinding)],
+)
+def test_a_slot_reads_the_binding_its_agent_input_holds_as_its_own_model(slot, model):
+    binding = model(flow_id="source", node_id="node", output_name="out", revision="r" * 8)
+
+    assert slot.parse_binding(binding.model_dump_json()) == binding
+    assert type(slot.parse_binding(binding.model_dump_json())) is model
+    assert [slot.parse_binding(empty) for empty in ("", "  ", "null", "{}")] == [None] * 4
 
 
 def test_compaction_reconciles_and_clears_only_owned_values():
@@ -140,10 +153,10 @@ def test_mixed_import_remaps_children_before_parent_revisions(outer_field, inner
         "tool_policy": permission_baseline,
     }
     composers = {
-        "compaction": compose_compaction,
-        "context_strategy": compose_context,
+        "compaction": COMPACTOR.compose_binding,
+        "context_strategy": CONTEXT_MANAGER.compose_binding,
         "hooks": compose_hooks,
-        "tool_policy": compose_permission,
+        "tool_policy": PERMISSION_GATE.compose_binding,
     }
 
     def bind(data, field, target, flow_id):
