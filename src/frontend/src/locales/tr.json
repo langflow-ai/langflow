@@ -4461,5 +4461,8 @@
   "toolPacks.reviewHelp": "Bu Pack'in sağlayacağı Tool'ları kontrol edin. Bir başvuruyu güncellemek, Harness'ı kaydettiğinizde bu revizyonu uygular.",
   "toolPacks.selectedCount_one": "{{count}} Tool Pack",
   "toolPacks.usedTitle": "Bu çalıştırmada kullanılan Tool'lar",
-  "toolPacks.callCount_other": "{{count}} tamamlanan çağrı"
+  "toolPacks.callCount_other": "{{count}} tamamlanan çağrı",
+  "toolPacks.nestedRecordedHelp": "Bu Tool için kullanılabilen incelenmiş tanımlar. Çalıştırma bu Flow'ların yalnızca bazılarını kullanabilir.",
+  "toolPacks.nestedDependencies": "İç içe Flow bağımlılıkları",
+  "toolPacks.nestedReviewHelp": "Bu Flow'lardaki değişiklikler incelenmiş Tool revizyonunu da değiştirir."
 }
