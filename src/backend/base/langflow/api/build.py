@@ -712,6 +712,8 @@ async def _generate_flow_events(
         for vertex in graph.vertices:
             if request_id_targets_vertex(str(resume["request_id"]), vertex.id, run_id):
                 vertex.built = False
+                # It runs again even if it stopped a branch that loops back to it, which marks it inactive.
+                vertex.set_state("ACTIVE")
                 _rerun_non_input_predecessors(graph, vertex.id)
         first_layer = graph.resume_first_layer()
         for vertex_id in first_layer:
