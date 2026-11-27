@@ -196,10 +196,15 @@ class ToolApprovalMixin:
         run_id = getattr(getattr(self, "graph", None), "run_id", None)
         return str(run_id) if run_id else None
 
+    def _gated_thread_id(self) -> str | None:
+        """The run's thread when a tool of this Agent is gated, else None: whether its run needs a saver."""
+        thread_id = self._agent_thread_id()
+        return thread_id if thread_id and self._gated_interrupt_on() else None
+
     def _build_agent_checkpointer(self):
         """Durable saver for a gated agent run, else None (no checkpointer overhead)."""
-        thread_id = self._agent_thread_id()
-        if not thread_id or not self._gated_interrupt_on():
+        thread_id = self._gated_thread_id()
+        if thread_id is None:
             return None
         from lfx.components.models_and_agents.agent_helpers.job_checkpoint_saver import LEGACY_KIND, agent_state_kind
 
@@ -215,6 +220,20 @@ class ToolApprovalMixin:
         # A component built outside a run has a placeholder graph, which has no job_id.
         job_id = getattr(self.graph, "job_id", None)
         return job_saver(job_id, thread_id, agent_state_kind(thread_id, self._id), store, load_blob, resume=resume)
+
+    def _loop_batch_savers(self):
+        """The savers for the tool batches of this Agent's loop flow, else None when no tool is gated.
+
+        Each batch keeps its own blob in the Agent's job, because a saver keeps only the latest checkpoint, under a
+        ``loop:`` kind the Agent's own ``agent:`` kinds never use.
+        """
+        thread_id = self._gated_thread_id()
+        if thread_id is None:
+            return None
+        store = blob_store()
+        # A component built outside a run has a placeholder graph, which has no job_id.
+        job_id = getattr(self.graph, "job_id", None)
+        return lambda name: job_saver(job_id, thread_id, f"loop:{name}", store, resume=True)
 
     def _gated_interrupt_on(self) -> dict[str, dict[str, Any]]:
         """Combine the harness policy with each tool's selected approval decisions.

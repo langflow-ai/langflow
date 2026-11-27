@@ -78,8 +78,9 @@ if TYPE_CHECKING:
 
 _INTERRUPT = "__interrupt__"
 LOOP_APPROVAL_UNSUPPORTED = (
-    "A tool call needs an approval decision, and a loop flow cannot pause to ask for it yet. "
-    "Run tools that need approval through the Agent's packaged loop."
+    "A tool call needs an approval decision, and only an Execute Tool that feeds back the While Loop of an Agent's "
+    "loop flow, in a run that can pause, can ask for it. Otherwise run tools that need approval through the Agent's "
+    "packaged loop."
 )
 # The response metadata flag on the messages of a tool batch that ended the run (every tool was `return_direct`).
 RETURN_DIRECT = "return_direct"

@@ -78,6 +78,11 @@ def _pause_refusal(component: Component) -> str | None:
     return None
 
 
+def pausable_parent(component: Component) -> Graph | None:
+    """The graph a pause of ``component``'s child suspends, or None when ``_pause_refusal`` refuses it."""
+    return None if _pause_refusal(component) is not None else component.graph
+
+
 def _paused_with(saved: GraphCheckpoint) -> tuple[str, dict]:
     """The reason and request ``saved`` paused with. A checkpoint saved by a pause always keeps both."""
     context = saved.pause_context or {}
