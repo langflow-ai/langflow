@@ -84,6 +84,7 @@ def _restore_or_none(wire: dict[str, Any] | None, vertex_id: str, field: str, un
 
 def _restore_vertices(graph: Graph, checkpoint: GraphCheckpoint) -> set[str]:
     """Restore per-vertex state, returning the ids whose built state could not be fully restored."""
+    from lfx.graph.schema import ResultData
     from lfx.graph.vertex.base import VertexStates
 
     unrestorable: set[str] = set()
@@ -102,6 +103,9 @@ def _restore_vertices(graph: Graph, checkpoint: GraphCheckpoint) -> set[str]:
         vertex.artifacts = {
             k: _restore_or_none(v, vertex_id, "artifact", unrestorable) for k, v in vertex_data.artifacts.items()
         }
+        vertex.outputs_logs = {
+            k: _restore_or_none(v, vertex_id, "output log", unrestorable) for k, v in vertex_data.outputs_logs.items()
+        }
         if vertex_data.built_object is not None:
             try:
                 vertex.built_object = deserialize_value(vertex_data.built_object)
@@ -113,6 +117,15 @@ def _restore_vertices(graph: Graph, checkpoint: GraphCheckpoint) -> set[str]:
                 unrestorable.add(vertex_id)
         if vertex_data.built_result is not None:
             vertex.built_result = _restore_or_none(vertex_data.built_result, vertex_id, "built_result", unrestorable)
+        if vertex.built:
+            # A run collects its outputs from ``result``, which only a live build sets.
+            vertex.result = ResultData(
+                results=vertex.get_built_result(),
+                artifacts=vertex.artifacts,
+                outputs=vertex.outputs_logs,
+                component_display_name=vertex.display_name,
+                component_id=vertex.id,
+            )
     return unrestorable
 
 
@@ -244,7 +257,7 @@ def restore_graph_from_checkpoint(
     graph.conditionally_excluded_vertices = {str(v) for v in checkpoint.conditionally_excluded_vertices}
     graph.human_input_decisions = dict(checkpoint.human_input_decisions)
     graph.activated_vertices = list(checkpoint.activated_vertices)
-    # Built-at-checkpoint vertices must not have their async generators re-consumed; the output loop skips this set.
+    # Built-at-checkpoint vertices must not run again on resume; is_vertex_runnable skips this set.
     graph.checkpoint_restored_built_ids = {vid for vid, vd in checkpoint.vertex_results.items() if vd.built}
     # Opaque output (Tool/client) dropped to None re-runs anywhere; the restored None would crash a consumer.
     graph.checkpoint_opaque_dropped_ids = {
