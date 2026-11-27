@@ -20,10 +20,17 @@ batch's history and the messages its calls returned, in call order. The runtime 
 Every writer (model_call, tool Commands, finish) collects the keys it changed and commits only
 those, under the lock, so a write never replaces a key it did not touch.
 
-Each call runs inside a no-checkpointer LangGraph `entrypoint`: Permission flows use `@task`
-and harness events use `adispatch_custom_event`, and both need a parent run. Each call of a tool
-batch is a `task`. Every call also runs in the context the runtime was built in, so its tools and
-middleware see the builder's flow, message and file scopes, wherever the caller runs.
+Each call runs inside a LangGraph `entrypoint`: Permission flows use `@task` and harness events use
+`adispatch_custom_event`, and both need a parent run. Each call of a tool batch is a `task`. Every
+call also runs in the context the runtime was built in, so its tools and middleware see the builder's
+flow, message and file scopes, wherever the caller runs.
+
+Tool approval: a runtime built with `savers` can pause a tool batch the caller names with a
+`BatchPause`. The batch then runs under that batch's saver, a call that asks for a decision raises
+`ToolCallsPaused`, and calling again with the same name continues the batch. A finished call never
+runs again, because a task returns its messages and its state changes and the batch commits them.
+The batch's saved input keeps the history and the bookkeeping it started with, so a runtime rebuilt
+after the pause gets both back.
 
 Concurrency: `model_call` and `finish` are serialized by a lock, because they read and replace
 the state. The calls of a batch run in parallel, as in the packaged loop, and a batch may overlap a
@@ -33,15 +40,16 @@ batch. `stopped` is the single end-of-run signal, and `tool_calls` runs nothing 
 batch that ended the run (every tool was `return_direct`) carry `RETURN_DIRECT` in their response metadata, for a
 caller that reads them after the runtime is gone.
 
-A call that needs an approval decision fails with `NestedHITLUnsupportedError` and `LOOP_APPROVAL_UNSUPPORTED`,
-because nothing here can pause for the decision: before any call of its batch runs when a tool-approval middleware
-always asks for that tool, or at the call when the middleware decides per call (a Permission flow).
+In a batch that cannot pause, a call that needs an approval decision fails with `NestedHITLUnsupportedError` and
+`LOOP_APPROVAL_UNSUPPORTED`: before any call of its batch runs when a tool-approval middleware always asks for that
+tool, or at the call when the middleware decides per call (a Permission flow).
 """
 
 import asyncio
 import contextvars
 import inspect
 from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass
 from typing import Any
 
 from langchain.agents.middleware import (
@@ -54,12 +62,13 @@ from langchain.agents.middleware import (
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolCall, ToolMessage
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.func import entrypoint, task
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 from langgraph.prebuilt.tool_node import ToolCallRequest, ToolCallWithContext
 from langgraph.runtime import Runtime
-from langgraph.types import Command
+from langgraph.types import Command, Interrupt
 
 from lfx.base.agents.permissions import DecidesApprovalPerCall
 from lfx.run.hitl import NestedHITLUnsupportedError
@@ -73,6 +82,27 @@ LOOP_APPROVAL_UNSUPPORTED = (
 RETURN_DIRECT = "return_direct"
 
 Hook = Callable[[dict, Runtime], Any]
+# The saver of each tool batch that can pause, by the batch's name.
+BatchSavers = Callable[[str], BaseCheckpointSaver]
+
+
+@dataclass(frozen=True)
+class BatchPause:
+    """What lets a tool batch wait for a decision: its name, which picks its saver, and the answer to each interrupt.
+
+    `answer` returns the resume value for an interrupt of the paused batch, or None to ask again.
+    """
+
+    name: str
+    answer: Callable[[Interrupt], dict | None]
+
+
+class ToolCallsPaused(Exception):  # noqa: N818
+    """A call of the batch waits for a decision. `interrupt` is the one to ask for."""
+
+    def __init__(self, interrupt: Interrupt) -> None:
+        self.interrupt = interrupt
+        super().__init__("A tool call is waiting for a decision.")
 
 
 def _overrides(middleware: AgentMiddleware, *names: str) -> bool:
@@ -124,8 +154,12 @@ class HarnessLoopRuntime:
         system_prompt: str | None,
         middleware: list[AgentMiddleware],
         callbacks: list | None = None,
+        savers: BatchSavers | None = None,
     ) -> None:
-        """`model` is None for a runtime that only runs tools. A `system_prompt` of None sends no system message."""
+        """`model` is None for a runtime that only runs tools. A `system_prompt` of None sends no system message.
+
+        `savers` lets a tool batch the caller names pause for a decision.
+        """
         for m in middleware:
             if _overrides(m, "before_agent", "abefore_agent"):
                 msg = f"{m.name} overrides before_agent, which HarnessLoopRuntime does not run."
@@ -146,6 +180,7 @@ class HarnessLoopRuntime:
         self._stopped = False
         self._history: list[BaseMessage] = []
         self._lock = asyncio.Lock()
+        self._savers = savers
         self._context = contextvars.copy_context()
         self._model_entry = entrypoint()(self._run_model_call)
         self._tool_batch = entrypoint()(self._run_tool_batch)
@@ -170,28 +205,49 @@ class HarnessLoopRuntime:
             self._history = list(result)
         return result
 
-    async def tool_calls(self, messages: list[BaseMessage]) -> list[BaseMessage]:
+    async def tool_calls(self, messages: list[BaseMessage], *, pause: BatchPause | None = None) -> list[BaseMessage]:
         """Run the tool calls of the AI message that ends `messages`, in parallel, and return their messages.
 
         Each call adds its ToolMessage, or the messages of the Command it returned, in call order, as create_agent
         adds them to the history. Nothing runs once the run has stopped, or when `messages` does not end in an AI
         message with tool calls.
+
+        The batch can wait for a decision when the runtime has `savers` and the caller names the batch with `pause`.
+        Then a call that asks raises ToolCallsPaused, and calling again with the same name continues the batch, with
+        `pause.answer` answering each interrupt. A continued batch runs from its own saved input, its calls, history
+        and bookkeeping, and a call that finished before the pause does not run again.
         """
         calls = pending_tool_calls(messages)
         if self._stopped or not calls:
             return []
-        if any(self._needs_decision(call["name"]) for call in calls):
+        saver = self._savers(pause.name) if self._savers and pause else None
+        if saver is None and any(self._needs_decision(call["name"]) for call in calls):
             raise NestedHITLUnsupportedError(LOOP_APPROVAL_UNSUPPORTED)
+        entry, config, resumed = self._tool_batch, self._config, False
         # Message ids as create_agent has them, so middleware evidence (retained_message_ids) agrees.
-        payload = {"calls": list(calls), "messages": add_messages([], list(messages)), "state": dict(self._state)}
-        result = await self._in_context(self._tool_batch.ainvoke(payload, self._config))
+        payload: Any = {"calls": list(calls), "messages": add_messages([], list(messages)), "state": dict(self._state)}
+        if saver is not None:
+            entry = entrypoint(checkpointer=saver)(self._run_tool_batch)
+            config = {**self._config, "configurable": {"thread_id": pause.name}}
+            snapshot = await entry.aget_state(config)
+            resumed = snapshot.created_at is not None
+            if resumed:
+                # The snapshot lists every interrupt the batch raised, answered ones too, and LangGraph ignores an
+                # answer to one that was answered before.
+                answers = {interrupt.id: pause.answer(interrupt) for interrupt in snapshot.interrupts}
+                payload = Command(resume={key: value for key, value in answers.items() if value is not None})
+        result = await self._in_context(entry.ainvoke(payload, config))
+        if saver is not None and isinstance(result, dict) and _INTERRUPT in result:
+            raise ToolCallsPaused(result[_INTERRUPT][0])
         _no_interrupt(result)
         returned = [message for call_messages, _ in result["results"] for message in call_messages]
         async with self._lock:
+            if resumed:  # a runtime rebuilt after the pause gets the bookkeeping the batch started with
+                self._state.update(result["state"])
             for _, changes in result["results"]:
                 self._state.update(changes)
             self._history = [*result["messages"], *returned]
-        self._note_return_direct(calls, returned)
+        self._note_return_direct(result["calls"], returned)
         return returned
 
     async def finish(self) -> None:
@@ -209,7 +265,7 @@ class HarnessLoopRuntime:
         return self._context.run(asyncio.create_task, call)
 
     def _needs_decision(self, name: str) -> bool:
-        """Whether every call to tool `name` asks for an approval decision.
+        """Whether every call to tool `name` asks for an approval decision, which a batch that cannot pause refuses.
 
         A tool-approval middleware (HumanInTheLoopMiddleware) asks for the tools its `interrupt_on` names, as the
         packaged loop does: the "ask" policy, or a tool's own `approval_actions` under its defaults. One that decides
@@ -329,7 +385,8 @@ class HarnessLoopRuntime:
 
     async def _run_tool_batch(self, payload: dict) -> dict:
         futures = [self._tool_task(call, payload["messages"], payload["state"]) for call in payload["calls"]]
-        return {**payload, "results": [await future for future in futures]}
+        # gather, so a second call's interrupt is collected with the first one's instead of logged as unretrieved.
+        return {**payload, "results": list(await asyncio.gather(*futures))}
 
     async def _run_tool_call(
         self, call: ToolCall, messages: list[BaseMessage], batch_state: dict

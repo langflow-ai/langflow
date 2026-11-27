@@ -13,7 +13,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, messag
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from lfx.base.agents.hooks import HookBinding, HookBlockedError, HookDecision, HookExecutionError, HookExecutor
+from lfx.base.agents.loop_runtime import BatchPause, HarnessLoopRuntime, ToolCallsPaused
 from lfx.components.models_and_agents.agent import AgentComponent
+from lfx.components.models_and_agents.agent_helpers.tool_approval import job_saver
 from lfx.graph.checkpoint.store import InMemoryCheckpointStore
 from lfx.graph.graph.base import Graph
 from lfx.projects.baselines import build_slot_baseline
@@ -361,6 +363,34 @@ async def test_an_approval_pause_is_not_an_after_tool_call_in_the_packaged_loop(
     component.graph.human_input_decisions = {request["request_id"]: {"action_id": decision}}
     await runnable.ainvoke(await component._agent_stream_input(runnable, config, {}), config)
     result = next(m for m in model.seen[-1] if isinstance(m, ToolMessage))
+    assert_hook_saw_only_the_decided_call(payloads, result, effects, mode, decision)
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+@pytest.mark.parametrize("mode", ["observe", "control"])
+async def test_an_approval_pause_is_not_an_after_tool_call_in_the_loop_runtime(tmp_path, monkeypatch, mode, decision):
+    binding, payloads = after_tool_hook(monkeypatch, tmp_path, mode)
+    component, model, effects = agent(tmp_path, [binding], policy="ask")
+    store = InMemoryCheckpointStore()
+
+    def runtime():
+        return HarnessLoopRuntime(
+            model=model,
+            tools=component.tools,
+            system_prompt=component.system_prompt,
+            middleware=component._build_middleware(model),
+            savers=lambda name: job_saver("job-1", "run-1", f"batch:{name}", store, resume=True),
+        )
+
+    def answer(interrupt):
+        return {"decisions": [{"type": decision}], "reviewed_action": interrupt.value["action_requests"][0]}
+
+    messages = await runtime().model_call([HumanMessage(content="Record it.")])
+    with pytest.raises(ToolCallsPaused):
+        await runtime().tool_calls(messages, pause=BatchPause("b1", lambda _interrupt: None))
+
+    assert payloads == []
+    (result,) = await runtime().tool_calls(messages, pause=BatchPause("b1", answer))
     assert_hook_saw_only_the_decided_call(payloads, result, effects, mode, decision)
 
 
