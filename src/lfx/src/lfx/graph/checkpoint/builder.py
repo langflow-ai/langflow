@@ -37,6 +37,7 @@ def _vertex_data(vertex: Vertex) -> VertexCheckpointData:
         state=getattr(vertex.state, "name", "ACTIVE"),
         results={k: serialize_value(v) for k, v in vertex.results.items()},
         artifacts={k: serialize_value(v) for k, v in vertex.artifacts.items()},
+        outputs_logs={k: serialize_value(v) for k, v in vertex.outputs_logs.items()},
         built_object=built_object_wire,
         built_result=built_result_wire,
     )

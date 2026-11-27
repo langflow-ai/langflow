@@ -81,6 +81,28 @@ async def drive(graph: Graph, store, action_id: str = "approve", on_pause=None) 
     return requests, {r.vertex.id: r.vertex.built_object for r in results}
 
 
+def hitl_payload(*, early: bool = False) -> dict:
+    """Chat Input -> Human Input -> one Chat Output per branch.
+
+    ``early`` adds a Chat Output fed by the Chat Input, which is built before the pause.
+    """
+    nodes = [
+        node(ChatInput(_id="c_in", should_store_message=False)),
+        node(HumanInput(_id="hitl")),
+        node(ChatOutput(_id="out_approve", should_store_message=False)),
+        node(ChatOutput(_id="out_reject", should_store_message=False)),
+    ]
+    edges = [
+        edge("c_in", "hitl", "message", field="prompt"),
+        edge("hitl", "out_approve", "branch_approve"),
+        edge("hitl", "out_reject", "branch_reject"),
+    ]
+    if early:
+        nodes.append(node(ChatOutput(_id="out_early", should_store_message=False)))
+        edges.append(edge("c_in", "out_early", "message"))
+    return payload(nodes, edges)
+
+
 def two_decisions_payload() -> dict:
     """Chat Input -> two Human Inputs side by side, each -> its Chat Output. Both ask in the same layer."""
     nodes = [node(ChatInput(_id="c_in", should_store_message=False))]
