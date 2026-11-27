@@ -576,7 +576,7 @@ async def test_run_flow_child_inherits_end_user_and_persistence(client, persist_
 
     run_component = RunFlowComponent()
     run_component.set(flow_name_selected="child", flow_id_selected=str(child_flow), session_id=session_id)
-    run_component._vertex = SimpleNamespace(graph=parent_graph)
+    run_component._vertex = SimpleNamespace(id="run_flow", graph=parent_graph)
     with (
         patch.object(run_component, "get_graph", new_callable=AsyncMock, return_value=child_graph),
         patch("langflow.helpers.flow.scoped_model_provider_policy_for_target_flow", _authorized_child_flow),

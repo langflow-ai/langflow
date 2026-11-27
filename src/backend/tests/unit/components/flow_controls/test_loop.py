@@ -1,3 +1,4 @@
+import asyncio
 import json
 from uuid import UUID
 
@@ -13,8 +14,12 @@ from lfx.components.llm_operations import StructuredOutputComponent
 from lfx.components.models import LanguageModelComponent
 from lfx.components.models_and_agents import PromptComponent
 from lfx.components.processing import ParserComponent, SplitTextComponent
+from lfx.custom import Component
+from lfx.events.event_manager import create_default_event_manager
 from lfx.graph import Graph
+from lfx.io import HandleInput, Output
 from lfx.schema.data import Data
+from lfx.schema.dataframe import DataFrame
 
 from tests.base import ComponentTestBaseWithClient
 from tests.unit.build_utils import build_flow, get_build_events
@@ -24,6 +29,23 @@ TEXT = (
     "lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet. "
     "lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet."
 )
+
+
+class TwoItems(Component):
+    display_name = "Two Items"
+    outputs = [Output(display_name="Items", name="items", method="make")]
+
+    def make(self) -> DataFrame:
+        return DataFrame([Data(text="item1"), Data(text="item2")])
+
+
+class EchoItem(Component):
+    display_name = "Echo Item"
+    inputs = [HandleInput(name="item", display_name="Item", input_types=["Data"])]
+    outputs = [Output(display_name="Out", name="out", method="echo")]
+
+    def echo(self) -> Data:
+        return self.item
 
 
 class TestLoopComponentWithAPI(ComponentTestBaseWithClient):
@@ -348,7 +370,6 @@ class TestLoopComponentSubgraphExecution:
 
     async def test_event_manager_passed_to_subgraph(self):
         """Test that event_manager is properly passed to subgraph execution."""
-        from contextlib import asynccontextmanager
         from unittest.mock import MagicMock, patch
 
         from lfx.schema.dataframe import DataFrame
@@ -376,37 +397,21 @@ class TestLoopComponentSubgraphExecution:
             # Should return empty list when no loop body vertices
             assert result == []
 
-        # Now test with actual loop body vertices
-        # Track whether event_manager was passed correctly
-        event_manager_received = []
+        # Now a real loop body: each iteration's body builds under the event manager the Loop was built with.
+        queue: asyncio.Queue = asyncio.Queue()
+        items = TwoItems(_id="items")
+        real_loop = LoopComponent(_id="loop")
+        real_loop.set(data=items.make)
+        body = EchoItem(_id="body")
+        body.set(item=real_loop.item_output)
+        real_loop.set(item=body.echo)
 
-        # Create an async generator that yields mock results
-        async def mock_async_start(event_manager=None, **_kwargs):
-            event_manager_received.append(event_manager)
-            yield MagicMock(valid=True, result_dict={"outputs": {}})
+        async for _ in Graph(items, real_loop).async_start(event_manager=create_default_event_manager(queue)):
+            pass
 
-        mock_subgraph = MagicMock()
-        mock_subgraph.prepare = MagicMock()
-        mock_subgraph.async_start = mock_async_start
-        mock_subgraph._vertices = []  # Empty list for iteration
-        mock_subgraph.get_vertex = MagicMock(return_value=MagicMock(update_raw_params=MagicMock()))
-
-        # Create async context manager for create_subgraph
-        @asynccontextmanager
-        async def mock_create_subgraph(vertex_ids):  # noqa: ARG001
-            yield mock_subgraph
-
-        with (
-            patch.object(loop, "get_loop_body_vertices", return_value={"vertex1"}),
-            patch.object(loop, "_get_loop_body_start_vertex", return_value="vertex1"),
-            patch.object(loop.graph, "create_subgraph", mock_create_subgraph),
-        ):
-            result = await loop.execute_loop_body(data_list, event_manager=mock_event_manager)
-
-            # Should have processed all items (one call per item)
-            assert len(event_manager_received) == 2
-            # Verify event_manager was passed correctly to each iteration
-            assert all(em is mock_event_manager for em in event_manager_received)
+        events = [json.loads(queue.get_nowait()[1]) for _ in range(queue.qsize())]
+        body_builds = [e for e in events if e["event"] == "end_vertex" and e["data"]["build_data"]["id"] == "body"]
+        assert len(body_builds) == len(data_list)
 
     async def test_done_output_passes_event_manager(self):
         """Test that done_output properly passes event_manager to execute_loop_body."""
