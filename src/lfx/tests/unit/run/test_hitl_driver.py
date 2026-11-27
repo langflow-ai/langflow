@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from lfx.cli.script_loader import extract_structured_result
 from lfx.components.files_and_knowledge.filesystem import FileSystemToolComponent
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.exceptions.component import ComponentBuildError
@@ -21,8 +22,9 @@ from lfx.graph.checkpoint.store import InMemoryCheckpointStore
 from lfx.run._defaults import apply_run_defaults
 from lfx.run.hitl import run_graph_with_human_input
 from lfx.services.deps import get_settings_service
+from lfx.workflow.converters import _process_terminal_vertex
 
-from tests.unit.run._pause_flows import drive, graph_from, two_decisions_payload
+from tests.unit.run._pause_flows import drive, graph_from, hitl_payload, two_decisions_payload
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "graph" / "checkpoint"))
 from _static_pauser import StaticPauser
@@ -258,6 +260,30 @@ async def test_two_decisions_in_one_layer_fail_instead_of_dropping_one(store) ->
     # A checkpoint holds one decision. The other Human Input used to be dropped and its branch ran undecided.
     with pytest.raises(ComponentBuildError, match="asked for a decision at the same time"):
         await drive(graph_from(two_decisions_payload()), store)
+
+
+@pytest.mark.parametrize("early_first", [False, True])
+async def test_a_resumed_run_reports_the_outputs_built_before_the_pause(early_first, store) -> None:
+    flow = hitl_payload(early=True)
+    if early_first:
+        flow["nodes"].insert(0, flow["nodes"].pop())
+    graph = graph_from(flow)
+    graph.set_run_id("job-1")
+
+    results = await run_graph_with_human_input(
+        graph, decision_provider=lambda _: {"action_id": "approve", "values": {}}, store=store, input_value="hello"
+    )
+
+    # out_early was built before the pause. lfx serve reports its content as for out_approve, built live.
+    contents = {
+        r.vertex.id: _process_terminal_vertex(r.vertex, {r.vertex.id: r.result_dict})[1].content
+        for r in results
+        if r.vertex.id.startswith("out_")
+    }
+    assert contents == {"out_early": "hello", "out_approve": "hello"}
+    # lfx run prints the first Chat Output it lists. A run that never paused builds out_early with the
+    # Human Input, before out_approve, so it prints out_early whatever the node order.
+    assert extract_structured_result(results)["component_id"] == "out_early"
 
 
 def _two_hitl_graph(store, *, job_id="job-1"):

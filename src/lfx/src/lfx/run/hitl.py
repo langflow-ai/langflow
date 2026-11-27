@@ -200,7 +200,9 @@ def raise_if_nested_hitl_unsupported(graph: Graph) -> None:
 def _collect_results(graph: Graph) -> list[VertexBuildResult]:
     """Rebuild the per-vertex result list from a processed graph's built vertices."""
     results: list[VertexBuildResult] = []
-    for vertex in graph.vertices:
+    # A vertex restored from a checkpoint was built before the pause, so before every vertex built after
+    # the decision. Listing it first keeps the order a run that never paused reports in.
+    for vertex in sorted(graph.vertices, key=lambda v: v.id not in graph.checkpoint_restored_built_ids):
         if not vertex.built or vertex.result is None:
             continue
         results.append(
