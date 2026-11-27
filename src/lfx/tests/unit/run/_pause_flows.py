@@ -1,4 +1,4 @@
-"""Real components and flow payloads for pause tests: Run Flow, an asking Agent, and Loop body steps.
+"""Real components and flow payloads for pause tests: Run Flow, an asking Agent, and Loop and While Loop bodies.
 
 The module is the components' code, so everything they need is defined here.
 """
@@ -12,16 +12,18 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
+from lfx.base.agents.loop_rows import messages_to_rows
 from lfx.base.tools.run_flow import RunFlowBaseComponent
 from lfx.components.flow_controls.human_input import HumanInput
 from lfx.components.flow_controls.loop import LoopComponent
 from lfx.components.flow_controls.pass_message import PassMessageComponent
 from lfx.components.flow_controls.run_flow import RunFlowComponent
+from lfx.components.flow_controls.while_loop import WhileLoopComponent
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.components.models_and_agents.agent import AgentComponent
 from lfx.custom import Component
 from lfx.graph.graph.base import Graph
-from lfx.inputs.inputs import HandleInput, MessageTextInput, StrInput
+from lfx.inputs.inputs import HandleInput, IntInput, MessageTextInput, StrInput
 from lfx.run.hitl import run_graph_with_human_input
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
@@ -274,6 +276,158 @@ def loop_body_payload(asking: Component, marker: Path, *, into: str, out: str) -
     )
 
 
+def while_body_payload(asking: Component, marker: Path, *, into: str, out: str) -> dict:
+    """Chat Input -> While Loop, whose body asks for a decision with ``asking`` before the vertex that feeds back.
+
+    ``asking`` takes the last row's message on its ``into`` input and passes it on from its ``out`` output. The
+    body is Last Row -> ``asking`` -> Marker -> back to the While Loop, and its Done output feeds a second
+    Marker. Each Marker appends its tag to ``marker`` when it runs.
+    """
+    feedback = {
+        "source": "after",
+        "target": "loop",
+        "id": "after-out-loop",
+        "data": {
+            "sourceHandle": {"dataType": "Marker", "id": "after", "name": "out", "output_types": ["Data"]},
+            "targetHandle": {"dataType": "WhileLoopComponent", "id": "loop", "name": "loop", "output_types": ["Data"]},
+        },
+    }
+    return payload(
+        [
+            node(ChatInput(_id="c_in", should_store_message=False)),
+            node(WhileLoopComponent(_id="loop", max_iterations=3)),
+            node(LastRow(_id="to_message")),
+            node(asking),
+            node(Marker(_id="after", path=str(marker), tag="after-step")),
+            node(Marker(_id="done", path=str(marker), tag="loop-done")),
+        ],
+        [
+            edge("c_in", "loop", "message"),
+            edge("loop", "to_message", "loop", types=("DataFrame",)),
+            edge("to_message", asking._id, "message", field=into),
+            edge(asking._id, "after", out),
+            feedback,
+            edge("loop", "done", "done", types=("DataFrame",)),
+        ],
+    )
+
+
+def asking_while_loop_payload(
+    marker: Path, *, answer_at: int = 1, max_iterations: int = 5, stamp: bool = False
+) -> dict:
+    """Chat Input -> While Loop, whose feedback vertex Asks, and its Last Message -> Chat Output.
+
+    Beside Asks the body has Last Row -> Marker ("sibling"), so the Marker runs one layer after Asks. ``stamp`` puts
+    Stamp before Asks, so what Asks feeds back differs from the While Loop's own state.
+    """
+    chat_input = ChatInput(_id="c_in", should_store_message=False)
+    loop = WhileLoopComponent(_id="wl")
+    loop.set(input_value=chat_input.message_response, max_iterations=max_iterations)
+    asks = Asks(_id="asks", path=str(marker), answer_at=answer_at)
+    if stamp:
+        stamper = Stamp(_id="stamp")
+        stamper.set(messages=loop.loop_output)
+        asks.set(messages=stamper.stamp)
+    else:
+        asks.set(messages=loop.loop_output)
+    loop.set(loop=asks.feed)
+    beside = LastRow(_id="beside")
+    beside.set(input_value=loop.loop_output)
+    sibling = Marker(_id="sibling", path=str(marker), tag="sibling")
+    sibling.set(input_value=beside.convert)
+    chat_output = ChatOutput(_id="c_out", should_store_message=False)
+    chat_output.set(input_value=loop.last_message_output)
+    graph = Graph(chat_input, chat_output)
+    graph.add_component(sibling)
+    graph.prepare()
+    return graph.dump()["data"]
+
+
+def nested_while_loop_payload(marker: Path) -> dict:
+    """Chat Input -> an outer While Loop whose feedback vertex is an inner While Loop, whose feedback vertex Asks.
+
+    The outer loop's state goes to the inner loop's Input, and the inner loop's Done feeds the outer loop back. The
+    outer Last Message -> Chat Output.
+    """
+    chat_input = ChatInput(_id="c_in", should_store_message=False)
+    outer = WhileLoopComponent(_id="outer")
+    outer.set(input_value=chat_input.message_response, max_iterations=3)
+    inner = WhileLoopComponent(_id="inner")
+    inner.set(input_value=outer.loop_output, max_iterations=3)
+    asks = Asks(_id="asks", path=str(marker))
+    asks.set(messages=inner.loop_output)
+    inner.set(loop=asks.feed)
+    outer.set(loop=inner.done_output)
+    chat_output = ChatOutput(_id="c_out", should_store_message=False)
+    chat_output.set(input_value=outer.last_message_output)
+    return Graph(chat_input, chat_output).dump()["data"]
+
+
+def run_flow_feedback_payload(child: str, flows_dir: Path) -> dict:
+    """Chat Input -> While Loop, whose feedback vertex is a Run Flow running ``child`` (written under ``flows_dir``).
+
+    The loop's state reaches the Run Flow through Last Row. The While Loop's Last Message -> Chat Output.
+    """
+    chat_input = ChatInput(_id="c_in", should_store_message=False)
+    loop = WhileLoopComponent(_id="wl")
+    loop.set(input_value=chat_input.message_response, max_iterations=2)
+    last = LastRow(_id="last")
+    last.set(input_value=loop.loop_output)
+    runner = StateRunFlow(_id="runner", flow_name_selected=child, flow_id_selected=CHILD_ID, flows_dir=str(flows_dir))
+    runner.set(input_value=last.convert)
+    loop.set(loop=runner.run_state)
+    chat_output = ChatOutput(_id="c_out", should_store_message=False)
+    chat_output.set(input_value=loop.last_message_output)
+    return Graph(chat_input, chat_output).dump()["data"]
+
+
+class Stamp(Component):
+    """Adds a "stamped" row to a While Loop state."""
+
+    display_name = "Stamp"
+    name = "Stamp"
+    inputs = [HandleInput(name="messages", display_name="Messages", input_types=["DataFrame"])]
+    outputs = [Output(display_name="Rows", name="rows", method="stamp")]
+
+    def stamp(self) -> DataFrame:
+        return DataFrame([*self.messages.to_dict(orient="records"), {"text": "stamped", "sender": "Tool"}])
+
+
+class Asks(Component):
+    """A While Loop's feedback vertex that asks for a decision in each iteration.
+
+    Asking, it feeds back its input, the state its iteration resumes from. With the decision it feeds back that
+    state plus an answer once the state holds ``answer_at`` rows, else plus a step row, so the loop goes on. It
+    appends "asks" to ``path`` on every run.
+    """
+
+    display_name = "Asks"
+    name = "Asks"
+    inputs = [
+        HandleInput(name="messages", display_name="Messages", input_types=["DataFrame"]),
+        StrInput(name="path", display_name="Path"),
+        IntInput(name="answer_at", display_name="Answer At", value=1),
+    ]
+    outputs = [Output(display_name="Rows", name="rows", method="feed")]
+
+    def feed(self) -> DataFrame:
+        with Path(self.path).open("a") as handle:
+            handle.write("asks\n")
+        request_id = f"{self._id}:{self.graph.run_id}"
+        decision = getattr(self.graph, "human_input_decisions", {}).get(request_id)
+        if decision is None:
+            options = [{"action_id": "approve", "label": "Approve"}, {"action_id": "reject", "label": "Reject"}]
+            self.graph.request_pause(
+                reason="human_input_required",
+                data={"request_id": request_id, "kind": "node_input", "prompt": "Go on?", "options": options},
+            )
+            return self.messages
+        rows = self.messages.to_dict(orient="records")
+        if len(rows) >= self.answer_at:
+            return DataFrame([*rows, *messages_to_rows([AIMessage(content=f"answer {decision['action_id']}")])])
+        return DataFrame([*rows, {"text": f"step {decision['action_id']}", "sender": "Tool"}])
+
+
 class NestedRunFlow(RunFlowBaseComponent):
     """Run Flow over a flow saved as JSON under ``flows_dir``."""
 
@@ -302,6 +456,18 @@ class NestedRunFlow(RunFlowBaseComponent):
             return Message(text="")
         results = [r for r in run_outputs[0].outputs if r]
         return Message(text="|".join(f"{r.component_id}:{r.results['message'].get_text()}" for r in results))
+
+
+class StateRunFlow(NestedRunFlow):
+    """Feeds a While Loop back: the child's text as the model's answer, a one-row loop state."""
+
+    display_name = "State Run Flow"
+    name = "StateRunFlow"
+    outputs = [Output(display_name="Rows", name="rows", method="run_state")]
+
+    async def run_state(self) -> DataFrame:
+        text = (await self.run_text()).text
+        return DataFrame(messages_to_rows([AIMessage(content=text)]))
 
 
 class StatefulRunFlow(NestedRunFlow):
@@ -383,6 +549,18 @@ class ToMessage(Component):
 
     def convert(self) -> Message:
         return Message(text=str(getattr(self.input_value, "text", None) or self.input_value))
+
+
+class LastRow(Component):
+    """The last row of a While Loop state as a Message."""
+
+    display_name = "Last Row"
+    name = "LastRow"
+    inputs = [HandleInput(name="input_value", display_name="In", input_types=["DataFrame"])]
+    outputs = [Output(display_name="Message", name="message", method="convert")]
+
+    def convert(self) -> Message:
+        return Message(text=str(self.input_value.to_dict(orient="records")[-1]["text"]))
 
 
 class ScriptedModel(BaseChatModel):

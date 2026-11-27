@@ -19,11 +19,12 @@ from typing import TYPE_CHECKING, Any, cast
 from ag_ui.core import RunFinishedEvent, RunStartedEvent
 
 from lfx.exceptions.component import ComponentBuildError
-from lfx.graph.checkpoint.request_ids import vertex_request_id
+from lfx.graph.checkpoint.request_ids import request_id_targets_vertex, vertex_request_id
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import (
     LOOP_BODY_HITL_UNSUPPORTED,
     PAUSE_CONFLICT,
+    PAUSING_VERTEX_HITL_UNSUPPORTED,
     GraphPausedException,
     NestedHITLUnsupportedError,
     PauseConflictError,
@@ -257,6 +258,8 @@ class Graph:
         self._end_trace_tasks: set[asyncio.Task] = set()
         self._is_subgraph = False
         self.checkpointing_enabled = False
+        # The one vertex whose decision this graph carries, when its runner carries only that one (can_pause).
+        self.pausing_vertex_id: str | None = None
         self.pause_requested = False
         self.pause_info: dict[str, Any] | None = None
         # Set when two steps asked for a decision at once: the next pause boundary fails the run.
@@ -916,14 +919,33 @@ class Graph:
 
         self._run_id = str(run_id)
 
+    def can_pause(self, vertex_id: str) -> bool:
+        """Whether a decision the vertex ``vertex_id`` asks for is carried to whoever runs this graph.
+
+        With ``pausing_vertex_id`` set, only that vertex's is, and ``request_pause`` refuses any other. A While Loop
+        iteration carries its feedback vertex's to the While Loop. A nested child (``run_nested``) carries it to the
+        parent's run, which also needs the child's checkpointing on. Otherwise a decision pauses a checkpointed run.
+        """
+        if self.pausing_vertex_id is not None:
+            return vertex_id == self.pausing_vertex_id
+        return self.checkpointing_enabled
+
     def request_pause(self, reason: str = "pause_requested", data: dict[str, Any] | None = None) -> None:
-        if self._is_subgraph:
-            # Nothing suspends a loop iteration, so the step would carry on undecided and run every branch.
-            raise NestedHITLUnsupportedError(LOOP_BODY_HITL_UNSUPPORTED)
         data = data or {}
+        request_id = data.get("request_id")
+        if self.pausing_vertex_id is not None:
+            # A request id names the vertex that asks.
+            refused = not (request_id and request_id_targets_vertex(request_id, self.pausing_vertex_id, self.run_id))
+        else:
+            refused = self._is_subgraph
+        if refused:
+            # Nothing suspends the run for this step, so it would carry on undecided and run every branch.
+            raise NestedHITLUnsupportedError(
+                LOOP_BODY_HITL_UNSUPPORTED if self._is_subgraph else PAUSING_VERTEX_HITL_UNSUPPORTED
+            )
         # A checkpoint holds one pending decision, so a second one would be silently dropped.
         pending = self.pause_info["data"].get("request_id") if self.pause_info else None
-        if pending is not None and pending != data.get("request_id"):
+        if pending is not None and pending != request_id:
             # A driver may turn this error into the step's error output and carry on, so the run's next
             # pause boundary raises it again instead of pausing on the other decision.
             self.pause_conflict = True
@@ -1961,6 +1983,7 @@ class Graph:
         state.setdefault("runs_stored_flow", True)
         state.setdefault("runtime_candidate", None)
         state.setdefault("pause_conflict", False)
+        state.setdefault("pausing_vertex_id", None)
         state.setdefault("child_checkpoints", {})
         state.setdefault("authorized_legacy_flow_ids", frozenset())
         state.setdefault("authorized_extra_file_scopes", frozenset())
