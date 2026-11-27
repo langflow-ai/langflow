@@ -27,13 +27,22 @@ def compute_resume_layer(graph: Graph) -> list[str]:
     """
     inactivated = graph.inactivated_vertices | graph.conditionally_excluded_vertices | graph._orphaned_tool_vertex_ids()  # noqa: SLF001
     built_ids = {vertex.id for vertex in graph.vertices if vertex.built}
+
+    def waits_for(vertex) -> set[str]:
+        preds = set(graph.predecessor_map.get(vertex.id, []))
+        if vertex.is_loop:
+            # A loop vertex does not wait for its own body's feedback (the edge into its loop output's input).
+            names = {output["name"] for output in vertex.outputs if output.get("allows_loop")}
+            preds -= {edge.source_id for edge in vertex.incoming_edges if edge.target_param in names}
+        return preds
+
     layer = [
         vertex.id
         for vertex in graph.vertices
         if not vertex.built
         and vertex.id in graph.vertices_to_run
         and vertex.id not in inactivated
-        and all(pred in built_ids for pred in graph.predecessor_map.get(vertex.id, []))
+        and waits_for(vertex) <= built_ids
     ]
     return sorted(layer)
 
@@ -190,6 +199,8 @@ def inject_decision(graph: Graph, request_id: str, decision: dict) -> None:
     for vertex in graph.vertices:
         if request_id_targets_vertex(request_id, vertex.id, graph.run_id):
             vertex.built = False
+            # It runs again even if it stopped a branch that loops back to it, which marks it inactive.
+            vertex.set_state("ACTIVE")
     # Re-run the fixpoint after un-building the paused vertex so any opaque-dropped
     # producer it consumes is rebuilt instead of restoring a None value.
     _unbuild_needed_dropped_producers(graph)
