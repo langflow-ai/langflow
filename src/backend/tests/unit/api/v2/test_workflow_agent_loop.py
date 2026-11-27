@@ -6,6 +6,7 @@ skill pack and its tool pack are saved and reviewed through the project API and 
 
 import json
 from copy import deepcopy
+from uuid import UUID
 
 import pytest
 from langchain_core.language_models import BaseChatModel
@@ -233,3 +234,147 @@ async def test_the_loops_model_sees_the_same_two_turn_session_as_the_packaged_ag
 
     assert [kind for kind, _ in packaged[1]] == ["system", "human", "ai", "human"]
     assert looped == packaged
+
+
+async def approval_round_trip(client, created_api_key, agent, monkeypatch, decisions, model, session):
+    """Run until done, answering each card in turn with the next of `decisions`. Returns (cards, final status)."""
+    from langflow.services.deps import get_job_service
+
+    for target in ("lfx.base.models.unified_models.get_llm", "lfx.components.models_and_agents.agent.get_llm"):
+        monkeypatch.setattr(target, lambda **_kwargs: model)
+    headers = {"x-api-key": created_api_key.api_key}
+    started = await client.post(
+        "/api/v2/workflows",
+        headers=headers,
+        json={"flow_id": agent, "input_value": "Research this question", "mode": "background", "session_id": session},
+    )
+    assert started.status_code == 200, started.text
+    job_id, cards = started.json()["job_id"], []
+    for decision in decisions:
+        await wait_status(client, headers, job_id, {"suspended"})
+        card = await get_job_service().get_pending_human_request(UUID(job_id))
+        cards.append(card)
+        resumed = await client.post(
+            f"/api/v2/workflows/{job_id}/resume",
+            headers=headers,
+            json={"request_id": card["request_id"], "decision": {"action_id": decision}},
+        )
+        assert resumed.status_code == 200, resumed.text
+    return cards, await wait_status(client, headers, job_id, {"completed"})
+
+
+def card_shape(card: dict) -> dict:
+    """What the user sees on a card. The request id differs: the loop's names the vertex path to Execute Tool."""
+    return {key: value for key, value in card.items() if key != "request_id"}
+
+
+def seen(model) -> list:
+    return [[(m.type, str(m.content)) for m in call] for call in model.seen]
+
+
+async def stored(client, headers, session) -> list:
+    """The chat messages the session kept: a paused run's partial Agent message must not be among them."""
+    response = await client.get("/api/v1/monitor/messages", params={"session_id": session}, headers=headers)
+    assert response.status_code == 200, response.text
+    return [(m["sender"], m["text"], m["properties"]["state"]) for m in response.json()]
+
+
+class TwoCallsModel(WorkflowSkillModel):
+    """Activates the skill, asks for the source tool twice in one message, then answers with both results."""
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ARG002
+        self.seen.append(deepcopy(messages))
+        step = len([m for m in messages if isinstance(m, ToolMessage)])
+        if step == 0:
+            calls = [{"name": "activate_skill", "args": {"skill": self.skill_key}, "id": "call-skill"}]
+        elif step == 1:
+            calls = [
+                {"name": self.tool_name, "args": {"flow_tweak_data": {"ChatInput-echo~input_value": text}}, "id": text}
+                for text in ("FIRST", "SECOND")
+            ]
+        else:
+            results = [m.content for m in messages if isinstance(m, ToolMessage) and m.name == self.tool_name]
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="Done: " + json.dumps(results)))])
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=calls))])
+
+
+@pytest.fixture
+async def both_loops(client, logged_in_headers, created_api_key, active_user, workflow_harness, monkeypatch):  # noqa: F811
+    """Run one approval script through the packaged Agent, then through the bound loop flow, on fresh sessions."""
+    project, agent, _, _, config, definition = workflow_harness
+    key = f"{skills_of(await stored_flow(agent)).packs[0].reference.project_id}:{definition['name']}"
+
+    async def run(decisions, *, model_class=WorkflowSkillModel, permission=None):
+        settings = {**config, "tool_policy": "ask"}
+        bindings = {}
+        if permission:
+            flow = permission_baseline({"tool_policy": permission})["data"]
+            permission_id = await create_flow(active_user, folder_id=project, data=flow, name="Permissions")
+            bindings["tool_policy"] = bound(permission_id, flow, permission_outputs(flow)[0])
+        outcomes = []
+        for session in ("packaged-session", "loop-session"):
+            if session == "loop-session":
+                loop = loop_flow_data()
+                loop_id = await create_flow(active_user, folder_id=project, data=loop, name="Loop")
+                bindings["agentic_loop"] = bound(loop_id, loop, loop_outputs(loop)[0])
+            await save_config(client, logged_in_headers, project, {**settings, "flow_bindings": bindings})
+            model = model_class(skill_key=key, probe_scope=False)
+            cards, done = await approval_round_trip(
+                client, created_api_key, agent, monkeypatch, decisions, model, session
+            )
+            outcomes.append((cards, done, model, await stored(client, logged_in_headers, session)))
+        return outcomes
+
+    return run
+
+
+def assert_same_run(packaged, looped):
+    """The user and the model see the same run: the cards, the answer, every model request and the stored chat."""
+    (packaged_cards, packaged_done, packaged_model, packaged_chat) = packaged
+    (looped_cards, looped_done, looped_model, looped_chat) = looped
+    for card in looped_cards:
+        assert card["kind"] == "tool_approval"
+        assert card["request_id"].startswith("Agent-1:")
+        assert ":nested:WhileLoop-wl001:" in card["request_id"]
+    assert [card_shape(c) for c in looped_cards] == [card_shape(c) for c in packaged_cards]
+    assert looped_done["output"]["text"] == packaged_done["output"]["text"]
+    assert seen(looped_model) == seen(packaged_model)
+    # The paused run's partial Agent message was retracted, as the packaged Agent does.
+    assert looped_chat == packaged_chat
+
+
+@pytest.mark.usefixtures("allow_edited_component_code")
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+async def test_an_approval_in_the_loop_flow_pauses_and_resumes_like_the_packaged_agent(both_loops, decision):
+    packaged, looped = await both_loops([decision])
+
+    assert_same_run(packaged, looped)
+    model = looped[2]
+    results = [m for m in model.seen[-1] if isinstance(m, ToolMessage) and m.name == model.tool_name]
+    assert [("SOURCE RESULT" in m.content) for m in results] == [decision == "approve"]
+
+
+@pytest.mark.usefixtures("allow_edited_component_code")
+async def test_two_calls_that_need_approval_in_one_message_ask_in_turn_like_the_packaged_agent(both_loops):
+    packaged, looped = await both_loops(["approve", "reject"], model_class=TwoCallsModel)
+
+    assert_same_run(packaged, looped)
+    cards, done, model, _ = looped
+    assert [card["action_requests"][0]["tool_call_id"] for card in cards] == ["FIRST", "SECOND"]
+    results = [m for m in model.seen[-1] if isinstance(m, ToolMessage) and m.name == model.tool_name]
+    # Results in call order: the approved call ran, the rejected one did not.
+    assert [(m.tool_call_id, m.status, "FIRST" in m.content) for m in results] == [
+        ("FIRST", "success", True),
+        ("SECOND", "error", False),
+    ]
+    assert done["output"]["text"].startswith("Done: ")
+
+
+@pytest.mark.usefixtures("allow_edited_component_code")
+async def test_a_permission_flow_that_asks_pauses_the_loop_like_the_packaged_agent(both_loops):
+    packaged, looped = await both_loops(["approve"], permission="ask")
+
+    assert_same_run(packaged, looped)
+    model = looped[2]
+    results = [m for m in model.seen[-1] if isinstance(m, ToolMessage) and m.name == model.tool_name]
+    assert ["SOURCE RESULT" in m.content for m in results] == [True]
