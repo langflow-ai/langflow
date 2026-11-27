@@ -73,6 +73,11 @@ def _pause_refusal(component: Component) -> str | None:
     return None
 
 
+def pausable_parent(component: Component) -> Graph | None:
+    """The graph a pause of ``component``'s child suspends, or None when ``_pause_refusal`` refuses it."""
+    return None if _pause_refusal(component) is not None else component._vertex.graph  # noqa: SLF001
+
+
 def lift_pause(parent: Graph, prefix: str, saved: GraphCheckpoint) -> dict:
     """Pause ``parent`` with the request ``saved`` paused on, under ``prefix``, and keep ``saved`` under ``prefix``.
 

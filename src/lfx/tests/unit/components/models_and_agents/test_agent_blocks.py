@@ -8,6 +8,7 @@ the loop through its outputs.
 
 import asyncio
 import json
+import re
 
 import pytest
 from langchain.agents import create_agent
@@ -18,7 +19,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.tools import StructuredTool, tool
 from lfx.base.agents.harness import HarnessRuntimeConfig
 from lfx.base.agents.loop_rows import HARNESS_LOOP_KEY, rows_to_messages
-from lfx.base.agents.loop_runtime import HarnessLoopRuntime
+from lfx.base.agents.loop_runtime import LOOP_APPROVAL_UNSUPPORTED, HarnessLoopRuntime
 from lfx.components.flow_controls.while_loop import WhileLoopComponent
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.components.models_and_agents import AgentStepComponent, ExecuteToolComponent
@@ -26,6 +27,7 @@ from lfx.components.models_and_agents.agent_helpers.harness_middleware import Ha
 from lfx.custom.custom_component.component import Component
 from lfx.events.event_manager import create_default_event_manager
 from lfx.graph import Graph
+from lfx.graph.checkpoint.store import InMemoryCheckpointStore
 from lfx.io import HandleInput, Output
 from lfx.schema.dataframe import DataFrame
 from pydantic import Field
@@ -535,7 +537,21 @@ class TestToolApproval:
             context={"model_settings": self.SETTINGS},
         )
 
-        with pytest.raises(Exception, match="loop flow cannot pause"):
+        with pytest.raises(Exception, match=re.escape(LOOP_APPROVAL_UNSUPPORTED)):
+            await _run(graph)
+
+        assert graph.context["ran"] == []
+
+    async def test_the_refusal_in_a_run_that_can_pause_says_an_agent_is_missing(self):
+        graph = _loop_graph(
+            model_component=LoopModelComponent(_id="model"),
+            toolbox=ToolsComponent(_id="toolbox"),
+            context={"model_settings": self.SETTINGS},
+        )
+        graph.checkpointing_enabled, graph.checkpoint_store = True, InMemoryCheckpointStore()
+
+        # The run can pause. What it lacks is an Agent whose run carries the pause.
+        with pytest.raises(Exception, match="feeds back the While Loop of an Agent's loop flow"):
             await _run(graph)
 
         assert graph.context["ran"] == []

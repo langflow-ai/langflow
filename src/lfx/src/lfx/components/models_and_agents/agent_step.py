@@ -107,9 +107,15 @@ class AgentStepComponent(Component):
     async def _call_model(self) -> tuple[list[BaseMessage], Message]:
         """The one model call of this build. `ai_message` and `history` both read it."""
         if self._step_result is None:
-            self._step_result = await block_call(
-                self, self._own_runtime, rows_to_messages(self.messages), lambda runtime, h: runtime.model_call(h)
-            )
+            history = rows_to_messages(self.messages)
+            if pending_tool_calls(history):
+                # The model asked for these tools already (an iteration resumed after a decision), so Execute Tool
+                # runs them and the model is not asked again.
+                self._step_result = (history, Message(text=""))
+            else:
+                self._step_result = await block_call(
+                    self, self._own_runtime, history, lambda runtime, h: runtime.model_call(h)
+                )
         return self._step_result
 
     async def get_ai_message(self) -> Message:
