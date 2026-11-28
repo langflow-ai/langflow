@@ -5325,6 +5325,26 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "AssetFeedAIDetectorComponent",
+      "target": "ext:assetfeed:AssetFeedAIDetectorComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "AssetFeedEmbeddingsComponent",
+      "target": "ext:assetfeed:AssetFeedEmbeddingsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "AssetFeedOCRComponent",
+      "target": "ext:assetfeed:AssetFeedOCRComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "AssetFeedRerankComponent",
+      "target": "ext:assetfeed:AssetFeedRerankComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [

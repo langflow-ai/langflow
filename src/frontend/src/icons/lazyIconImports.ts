@@ -45,6 +45,8 @@ export const lazyIconsMapping = {
     import("@/icons/AssemblyAI").then((mod) => ({
       default: mod.AssemblyAIIcon,
     })),
+  AssetFeed: () =>
+    import("@/icons/AssetFeed").then((mod) => ({ default: mod.AssetFeedIcon })),
   Elevenlabs: () =>
     import("@/icons/Elevenlabs").then((mod) => ({
       default: mod.ElevenlabsIcon,
