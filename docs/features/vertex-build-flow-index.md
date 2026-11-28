@@ -93,7 +93,7 @@ downgrade and a later upgrade.
 
 ### Retention pass
 
-These measurements ran on November 26, 2026, at commit `e18af35440`, on
+These measurements ran on November 26, 2026, on
 PostgreSQL 17.12 in a throwaway container under WSL2 (`shared_buffers=256MB`,
 `work_mem=16MB`) and on SQLite 3.46.1 with the app's pragmas (`journal_mode=WAL`,
 `synchronous=NORMAL`). Python is 3.14.4. Each database is a fresh one built by
@@ -156,8 +156,10 @@ the connection checkout and the maintenance-flag read:
 
 ### Flow read and per-vertex trim, PostgreSQL
 
-These measurements come from the code in this change, the model index and
-migration `b3e7d1f5a9c2`, on November 18, 2026. The schema is the one
+These measurements come from an earlier run, on November 18, 2026, of the code
+in this change (before the rebase onto the merged head, which only changed the
+migration's parent revision), the model index and migration `b3e7d1f5a9c2`. The
+schema is the one
 `alembic upgrade head` builds, in a throwaway PostgreSQL 17.12 container on
 Ubuntu 26.04 under WSL2, with `shared_buffers=256MB`, `work_mem=16MB` and
 `track_io_timing=on`. The seed is 8 flows, 25 vertex ids per flow, and
@@ -166,7 +168,8 @@ timestamps spread over 30 days.
 Each query ran under `EXPLAIN (ANALYZE, BUFFERS)` 15 times per state, alternating
 between the migrated schema and the same table with the index dropped. Deletes
 ran inside a transaction that rolls back, so the row count stays fixed. The
-figure is PostgreSQL's reported execution time, in milliseconds.
+figure is PostgreSQL's reported execution time, in milliseconds. The ratio is
+index dropped divided by index present.
 
 | Query | Rows | Index dropped | Index present | Ratio |
 | --- | ---: | ---: | ---: | ---: |
