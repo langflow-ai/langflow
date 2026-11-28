@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -231,7 +231,42 @@ class TestAssetFeedOCR:
         }
         assert message.text == "BTC $97,000 #bitcoin"
 
-    def test_uploaded_file_is_sent_as_data_url(self, tmp_path) -> None:
+    def test_commas_inside_a_url_query_stay_in_the_url(self) -> None:
+        url = "https://example.com/a.png?w=100,200&fit=crop"
+        component = _make(AssetFeedOCRComponent, image_urls=url)
+        with patch("httpx.Client.request", return_value=_response(json_body=self.OCR_BODY)) as request:
+            component.extract_text()
+
+        content = request.call_args.kwargs["json"]["messages"][0]["content"]
+        assert [part["image_url"]["url"] for part in content] == [url]
+
+    def test_comma_separated_pair_on_one_line_is_split(self) -> None:
+        component = _make(AssetFeedOCRComponent, image_urls="https://example.com/a.png, https://example.com/b.jpg")
+        with patch("httpx.Client.request", return_value=_response(json_body=self.OCR_BODY)) as request:
+            component.extract_text()
+
+        content = request.call_args.kwargs["json"]["messages"][0]["content"]
+        assert [part["image_url"]["url"] for part in content] == [
+            "https://example.com/a.png",
+            "https://example.com/b.jpg",
+        ]
+
+    def test_storage_key_is_read_through_the_storage_service(self) -> None:
+        component = _make(AssetFeedOCRComponent, image_files=["flow-1/chart.png"])
+        with (
+            patch("lfx_bundles.assetfeed.assetfeed_ocr.get_file_size_async", AsyncMock(return_value=12)) as size,
+            patch("lfx_bundles.assetfeed.assetfeed_ocr.read_file_bytes", AsyncMock(return_value=b"png-bytes")) as read,
+            patch("httpx.Client.request", return_value=_response(json_body=self.OCR_BODY)) as request,
+        ):
+            component.extract_text()
+
+        size.assert_awaited_once_with("flow-1/chart.png")
+        read.assert_awaited_once_with("flow-1/chart.png")
+        part = request.call_args.kwargs["json"]["messages"][0]["content"][0]
+        assert part["image_url"]["url"] == "data:image/png;base64," + base64.b64encode(b"png-bytes").decode()
+
+    def test_uploaded_file_is_sent_as_data_url(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("LANGFLOW_RESTRICT_LOCAL_FILE_ACCESS", "false")
         image = tmp_path / "chart.png"
         image.write_bytes(b"\x89PNG\r\n\x1a\nfake")
         component = _make(AssetFeedOCRComponent, image_files=[str(image)])
@@ -249,7 +284,8 @@ class TestAssetFeedOCR:
 
         request.assert_not_called()
 
-    def test_oversized_file_raises_before_request(self, tmp_path) -> None:
+    def test_oversized_file_raises_before_request(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("LANGFLOW_RESTRICT_LOCAL_FILE_ACCESS", "false")
         image = tmp_path / "big.png"
         with image.open("wb") as handle:
             handle.truncate(MAX_IMAGE_BYTES + 1)
@@ -258,7 +294,8 @@ class TestAssetFeedOCR:
 
         request.assert_not_called()
 
-    def test_unsupported_file_type_raises_before_request(self, tmp_path) -> None:
+    def test_unsupported_file_type_raises_before_request(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("LANGFLOW_RESTRICT_LOCAL_FILE_ACCESS", "false")
         image = tmp_path / "scan.bmp"
         image.write_bytes(b"BM")
         with patch("httpx.Client.request") as request, pytest.raises(ValueError, match="PNG, JPEG, WebP or GIF"):

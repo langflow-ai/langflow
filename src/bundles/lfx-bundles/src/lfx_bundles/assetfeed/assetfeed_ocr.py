@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import base64
 import mimetypes
-from pathlib import Path
+import re
+from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
+from lfx.base.data.storage_utils import get_file_size_async, read_file_bytes
 from lfx.custom.custom_component.component import Component
 from lfx.io import DropdownInput, FileInput, FloatInput, MessageTextInput, Output, SecretStrInput
 from lfx.log.logger import logger
 from lfx.schema.message import Message
+from lfx.utils.async_helpers import run_until_complete
 
 from lfx_bundles.assetfeed.assetfeed_common import (
     API_KEY_DISPLAY_NAME,
@@ -21,7 +24,6 @@ from lfx_bundles.assetfeed.assetfeed_common import (
     MODELS_BASE_URL,
     AssetFeedAPIError,
     assetfeed_post,
-    split_list,
     timeout_seconds,
 )
 
@@ -30,6 +32,19 @@ IMAGE_FILE_TYPES = ["png", "jpg", "jpeg", "webp", "gif"]
 IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
+_URL_COMMA = re.compile(r",\s*(?=https?://)", re.IGNORECASE)
+
+
+def split_image_urls(value: Any) -> list[str]:
+    """Split image URLs on newlines, and on commas only when the next item starts with http(s)://.
+
+    A comma inside a URL query (``?w=1,2``) therefore stays part of the URL.
+    """
+    chunks = [str(item) for item in value] if isinstance(value, (list, tuple)) else str(value or "").splitlines()
+    urls: list[str] = []
+    for chunk in chunks:
+        urls.extend(_URL_COMMA.split(chunk.strip().rstrip(",")))
+    return [url.strip() for url in urls if url.strip()]
 
 
 def _require_image_url(value: str) -> str:
@@ -45,21 +60,30 @@ def _require_image_url(value: str) -> str:
     return value
 
 
-def _file_data_url(path_value: Any) -> str:
-    """Read an uploaded image and return it as a base64 data URL."""
-    path = Path(str(path_value))
-    if not path.is_file():
-        msg = f"Image file not found: {path.name}."
-        raise AssetFeedAPIError(msg)
-    size = path.stat().st_size
-    if size > MAX_IMAGE_BYTES:
-        msg = f"Image {path.name} is larger than 15 MB."
-        raise AssetFeedAPIError(msg)
-    mime_type = mimetypes.guess_type(path.name)[0] or ""
+async def _file_data_url(path_value: Any) -> str:
+    """Read an uploaded image through the storage service and return it as a base64 data URL.
+
+    ``path_value`` is a local path with local storage and a ``flow_id/filename`` key with S3.
+    """
+    path_text = str(path_value)
+    name = PurePosixPath(path_text.replace("\\", "/")).name
+    mime_type = mimetypes.guess_type(name)[0] or ""
     if mime_type not in IMAGE_MIME_TYPES:
-        msg = f"File {path.name} is not a PNG, JPEG, WebP or GIF image."
+        msg = f"File {name} is not a PNG, JPEG, WebP or GIF image."
         raise AssetFeedAPIError(msg)
-    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    try:
+        size = await get_file_size_async(path_text)
+        if size > MAX_IMAGE_BYTES:
+            msg = f"Image {name} is larger than 15 MB."
+            raise AssetFeedAPIError(msg)
+        content = await read_file_bytes(path_text)
+    except FileNotFoundError as exc:
+        msg = f"Image file not found: {name}."
+        raise AssetFeedAPIError(msg) from exc
+    if len(content) > MAX_IMAGE_BYTES:
+        msg = f"Image {name} is larger than 15 MB."
+        raise AssetFeedAPIError(msg)
+    encoded = base64.b64encode(content).decode("ascii")
     return f"data:{mime_type};base64,{encoded}"
 
 
@@ -114,7 +138,7 @@ class AssetFeedOCRComponent(Component):
     ]
 
     def _image_parts(self) -> list[dict[str, Any]]:
-        urls = [_require_image_url(url) for url in split_list(self.image_urls)]
+        urls = [_require_image_url(url) for url in split_image_urls(self.image_urls)]
         files = self.image_files or []
         if not isinstance(files, list):
             files = [files]
@@ -125,7 +149,7 @@ class AssetFeedOCRComponent(Component):
         if len(urls) + len(files) > MAX_IMAGES:
             msg = f"AssetFeed OCR reads up to {MAX_IMAGES} images per request; got {len(urls) + len(files)}."
             raise AssetFeedAPIError(msg)
-        images = urls + [_file_data_url(item) for item in files]
+        images = urls + [run_until_complete(_file_data_url(item)) for item in files]
         return [{"type": "image_url", "image_url": {"url": image}} for image in images]
 
     def extract_text(self) -> Message:
