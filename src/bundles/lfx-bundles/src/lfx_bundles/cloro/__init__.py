@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from .cloro_chatgpt import CloroChatGPTComponent
     from .cloro_gemini import CloroGeminiComponent
     from .cloro_google_search import CloroGoogleSearchComponent
+    from .cloro_meta_ai import CloroMetaAIComponent
 
 _dynamic_imports = {
     "CloroAIModeComponent": "cloro_ai_mode",
@@ -19,6 +20,7 @@ _dynamic_imports = {
     "CloroChatGPTComponent": "cloro_chatgpt",
     "CloroGeminiComponent": "cloro_gemini",
     "CloroGoogleSearchComponent": "cloro_google_search",
+    "CloroMetaAIComponent": "cloro_meta_ai",
 }
 
 __all__ = [
@@ -28,6 +30,7 @@ __all__ = [
     "CloroChatGPTComponent",
     "CloroGeminiComponent",
     "CloroGoogleSearchComponent",
+    "CloroMetaAIComponent",
 ]
 
 

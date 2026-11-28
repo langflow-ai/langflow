@@ -20,6 +20,7 @@ from lfx_bundles.cloro.cloro_chatgpt import CloroChatGPTComponent
 from lfx_bundles.cloro.cloro_common import API_BASE_URL
 from lfx_bundles.cloro.cloro_gemini import CloroGeminiComponent
 from lfx_bundles.cloro.cloro_google_search import CloroGoogleSearchComponent
+from lfx_bundles.cloro.cloro_meta_ai import CloroMetaAIComponent
 
 # Placeholder credential for the mocked API (not a real key).
 API_KEY = "test-cloro-api-key-placeholder"  # pragma: allowlist secret
@@ -31,15 +32,17 @@ ALL_COMPONENTS = [
     CloroAIModeComponent,
     CloroBingAIModeComponent,
     CloroGeminiComponent,
+    CloroMetaAIComponent,
 ]
 ANSWER_COMPONENTS = [
     (CloroChatGPTComponent, "chatgpt"),
     (CloroAIModeComponent, "aimode"),
     (CloroBingAIModeComponent, "bing_aimode"),
     (CloroGeminiComponent, "gemini"),
+    (CloroMetaAIComponent, "meta_ai"),
 ]
 # The endpoint path of each engine, where it differs from the engine name.
-ENDPOINT_PATHS = {"bing_aimode": "bing/aimode"}
+ENDPOINT_PATHS = {"bing_aimode": "bing/aimode", "meta_ai": "meta-ai"}
 
 GOOGLE_RESULT = {
     "organicResults": [
