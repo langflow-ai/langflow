@@ -508,7 +508,7 @@ fn finish_applied(
         let added = PyList::new(
             py,
             applied.forward.iter().map(|operation| {
-                bindings::write_operation_json(&mut text, operation);
+                bindings::encode_operation_json(&mut text, operation);
                 PyBytes::new(py, &text)
             }),
         )
@@ -780,7 +780,7 @@ impl GraphState {
         let list = PyList::new(
             py,
             staged.forward.iter().map(|operation| {
-                bindings::write_operation_json(&mut text, operation);
+                bindings::encode_operation_json(&mut text, operation);
                 PyBytes::new(py, &text)
             }),
         );

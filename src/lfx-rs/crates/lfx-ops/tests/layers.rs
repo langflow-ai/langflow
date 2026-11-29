@@ -1,5 +1,5 @@
-//! Each folder of `src` imports only from the folders before
-//! it: `types`, `map`, `json`, `flow`, `compare`, `node_input`,
+//! Each layer of `src` imports only from its own layer and
+//! earlier layers: `json::string`, `types`, `map`, `json`, `flow`, `compare`, `node_input`,
 //! `violation`, `invariant`, `rule`, `validate.rs`, `snapshot`,
 //! `state`, `op`, then `bindings.rs`.
 //!
@@ -9,7 +9,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const LAYERS: [&str; 14] = [
+const LAYERS: [&str; 15] = [
+    "json::string",
     "types",
     "map",
     "json",
@@ -26,8 +27,16 @@ const LAYERS: [&str; 14] = [
     "bindings",
 ];
 
-fn layer(name: &str) -> Option<usize> {
-    LAYERS.iter().position(|layer| *layer == name)
+fn layer(path: &str) -> Option<usize> {
+    LAYERS
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| {
+            path.strip_prefix(**name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+        })
+        .max_by_key(|(_, name)| name.len())
+        .map(|(index, _)| index)
 }
 
 /// Every `.rs` file under `dir`.
@@ -43,20 +52,25 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn each_folder_imports_only_from_the_folders_before_it() {
+fn each_layer_imports_only_from_earlier_layers() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
     let mut wrong = Vec::new();
     for file in files {
         let relative = file.strip_prefix(&src).unwrap();
-        let top = relative.iter().next().unwrap().to_str().unwrap();
-        let Some(own) = layer(top.trim_end_matches(".rs")) else {
-            continue;
-        };
         if relative.ends_with("tests.rs") {
             continue;
         }
+        let module = relative
+            .with_extension("")
+            .iter()
+            .map(|part| part.to_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("::");
+        let Some(own) = layer(&module) else {
+            continue;
+        };
         let text = fs::read_to_string(&file).unwrap();
         for (number, line) in text.lines().enumerate() {
             if line == "#[cfg(test)]" {
@@ -68,7 +82,7 @@ fn each_folder_imports_only_from_the_folders_before_it() {
             for (at, _) in line.match_indices("crate::") {
                 let name: String = line[at + "crate::".len()..]
                     .chars()
-                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | ':'))
                     .collect();
                 if layer(&name).is_some_and(|used| used > own) {
                     wrong.push(format!("{}:{}: {line}", relative.display(), number + 1));
@@ -78,7 +92,7 @@ fn each_folder_imports_only_from_the_folders_before_it() {
     }
     assert!(
         wrong.is_empty(),
-        "imports from a later folder:\n{}",
+        "imports from a later layer:\n{}",
         wrong.join("\n")
     );
 }

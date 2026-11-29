@@ -4,7 +4,7 @@
 //! The bindings turn an [`BindingError`] into their language's exception.
 
 use crate::flow_value;
-use crate::json::serialize::{self, Ascii};
+use crate::json::serialize::{self, Format};
 use crate::json::{FiniteFlowValue, FlowObj, FlowValue, NonFinite};
 
 use crate::compare;
@@ -96,7 +96,7 @@ pub type BindingResult<T = FlowValue> = Result<T, BindingError>;
 #[must_use]
 pub fn json_text(value: &FlowValue) -> String {
     let mut out = Vec::new();
-    serialize::write_value(&mut out, value, Ascii::Escape);
+    serialize::encode_value(&mut out, value, Format::Ascii);
     serialize::into_string(out)
 }
 
@@ -216,11 +216,11 @@ pub fn applied_json(applied: Applied, options: ApplyOptions) -> FlowObj {
     out
 }
 
-/// Write an operation into `out` as [`json_text`] writes it, replacing what
-/// `out` holds. A caller reuses `out` for many operations.
-pub fn write_operation_json(out: &mut Vec<u8>, operation: &Operation) {
-    out.clear();
-    operation.write_json(out, Ascii::Escape);
+/// Encode an operation into `buf` as [`json_text`] encodes it, replacing what
+/// `buf` holds. A caller reuses `buf` for many operations.
+pub fn encode_operation_json(buf: &mut Vec<u8>, operation: &Operation) {
+    buf.clear();
+    operation.encode_json(buf, Format::Ascii);
 }
 
 /// Apply operations to a graph: `{"flow_data", ...}` and what [`applied_json`] lists.

@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::flow::{edge::Edge, node::Node};
 use crate::json::FlowObj;
-use crate::json::serialize::{self, Ascii};
+use crate::json::serialize::{self, Format};
 
 use crate::compare;
 use crate::violation::error::Result;
@@ -65,13 +65,13 @@ impl GraphSnapshot {
     #[must_use]
     pub fn to_json(&self) -> String {
         let data = &self.data;
-        sized_text(&data.text_len, |out| {
-            write_graph(
-                out,
+        sized_text(&data.text_len, |buf| {
+            encode_graph(
+                buf,
                 &data.root,
                 data.nodes.iter().map(Node::as_map),
                 data.edges.iter().map(Edge::as_map),
-                |out, node| serialize::write_map(out, node, Ascii::Escape),
+                |buf, node| serialize::encode_map(buf, node, Format::Ascii),
             );
         })
     }
@@ -105,33 +105,33 @@ pub(crate) fn sized_text(text_len: &AtomicUsize, write: impl FnOnce(&mut Vec<u8>
     serialize::into_string(out)
 }
 
-/// A loaded graph as ASCII JSON text, each node written by
-/// `write_node`.
-pub(crate) fn write_graph<'g, N>(
-    out: &mut Vec<u8>,
+/// A loaded graph as ASCII JSON text, each node encoded by
+/// `encode_node`.
+pub(crate) fn encode_graph<'g, N>(
+    buf: &mut Vec<u8>,
     root: &FlowObj,
     nodes: impl IntoIterator<Item = N>,
     edges: impl IntoIterator<Item = &'g FlowObj>,
-    write_node: impl FnMut(&mut Vec<u8>, N),
+    encode_node: impl FnMut(&mut Vec<u8>, N),
 ) {
-    let mut nodes = Some((nodes, write_node));
+    let mut nodes = Some((nodes, encode_node));
     let mut edges = Some(edges);
-    serialize::write_entries(
-        out,
+    serialize::encode_entries(
+        buf,
         root.iter().map(|(key, value)| (key, (key.as_str(), value))),
-        |out, (key, value)| match key {
+        |buf, (key, value)| match key {
             "nodes" => {
-                if let Some((nodes, write_node)) = nodes.take() {
-                    serialize::write_seq(out, nodes, write_node);
+                if let Some((nodes, encode_node)) = nodes.take() {
+                    serialize::encode_seq(buf, nodes, encode_node);
                 }
             }
             "edges" => {
-                serialize::write_seq(out, edges.take().into_iter().flatten(), |out, edge| {
-                    serialize::write_map(out, edge, Ascii::Escape);
+                serialize::encode_seq(buf, edges.take().into_iter().flatten(), |buf, edge| {
+                    serialize::encode_map(buf, edge, Format::Ascii);
                 });
             }
-            _ => serialize::write_value(out, value, Ascii::Escape),
+            _ => serialize::encode_value(buf, value, Format::Ascii),
         },
-        Ascii::Escape,
+        Format::Ascii,
     );
 }

@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 
-use crate::json::serialize::{self, Ascii};
+use crate::json::serialize::{self, Format};
 use crate::json::{FlowObj, FlowStr, FlowValue};
 use crate::map::ordered::OrderedMap;
 use crate::map::pending::{PendingMap, Write};
@@ -27,7 +27,7 @@ use crate::state::field_write::{self, PendingFieldWrites};
 use crate::validate::{Numbers, validate_flow_data};
 use crate::violation::error::{Error, Result};
 
-use crate::snapshot::{GraphSnapshot, SnapshotData, sized_text, write_graph};
+use crate::snapshot::{GraphSnapshot, SnapshotData, encode_graph, sized_text};
 use crate::state::index::{EdgesAt, Graph, Lists};
 
 /// A flow graph, indexed for applying operations. It keeps its
@@ -152,13 +152,13 @@ impl GraphState {
     /// a copy.
     #[must_use]
     pub fn to_json(&self) -> String {
-        sized_text(&self.text_len, |out| {
-            write_graph(
-                out,
+        sized_text(&self.text_len, |buf| {
+            encode_graph(
+                buf,
                 &self.root,
                 values(&self.graph.nodes.base).map(Node::as_map),
                 values(&self.graph.edges.base).map(Edge::as_map),
-                |out, node| serialize::write_map(out, node, Ascii::Escape),
+                |buf, node| serialize::encode_map(buf, node, Format::Ascii),
             );
         })
     }
@@ -170,13 +170,13 @@ impl GraphState {
         if !self.staged {
             return None;
         }
-        Some(sized_text(&self.text_len, |out| {
-            write_graph(
-                out,
+        Some(sized_text(&self.text_len, |buf| {
+            encode_graph(
+                buf,
                 &self.root,
                 self.staged_nodes(),
                 staged_entries(&self.graph.edges).map(|(_, edge)| edge.as_map()),
-                |out, node| serialize::write_value(out, &node, Ascii::Escape),
+                |buf, node| serialize::encode_value(buf, &node, Format::Ascii),
             );
         }))
     }

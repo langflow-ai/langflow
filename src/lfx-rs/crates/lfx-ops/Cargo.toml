@@ -17,6 +17,7 @@ indexmap = "2"
 hashbrown = { version = "0.17", default-features = false }
 ahash = "0.8.12"
 compact_str = "0.9"
+triomphe = { version = "0.1.17", default-features = false, features = ["std"] }
 getrandom = "0.3"
 thiserror = "2"
 
