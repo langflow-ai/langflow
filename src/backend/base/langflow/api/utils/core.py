@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Path, Query
 from fastapi_pagination import Params
+from lfx.base.mcp.constants import GLOBAL_VARIABLE_PLACEHOLDER_PATTERN
 from lfx.log.logger import logger
 from lfx.services.deps import injectable_session_scope, injectable_session_scope_readonly
 from lfx.utils import flow_code as _flow_code
@@ -464,6 +465,32 @@ def extract_global_variables_from_headers(headers, *, include_auth_headers: bool
         logger.exception("Failed to extract global variables from headers: %s", exc)
 
     return variables
+
+
+def _referenced_auth_header_variables(value: object) -> set[str]:
+    """Auth-header variable names a flow reads, as a whole value or a ``{{name}}`` placeholder."""
+    if isinstance(value, str):
+        names = {match.group(1) for match in GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.finditer(value)}
+        names.add(value)
+        return names & _AUTH_HEADERS_TO_PROPAGATE
+    if isinstance(value, dict):
+        return set().union(*(_referenced_auth_header_variables(child) for child in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_referenced_auth_header_variables(child) for child in value))
+    return set()
+
+
+def without_unreferenced_auth_header_variables(flow_data: object, variables: dict[str, str]) -> dict[str, str]:
+    """Drop the caller's captured auth headers unless the flow itself reads them.
+
+    MCP routes put the caller's own ``x-api-key`` / ``authorization`` into the request
+    variables on every call. A flow that never names them cannot use them, so they are
+    the caller's credential, not an override of the owner's, and must not trip the
+    shared-flow override check. A flow that does name them would forward the caller's
+    key to wherever it connects, so those stay in and the check still applies.
+    """
+    unreferenced = _AUTH_HEADERS_TO_PROPAGATE - _referenced_auth_header_variables(flow_data)
+    return {name: value for name, value in variables.items() if name not in unreferenced}
 
 
 def raise_error_if_astra_cloud_env():

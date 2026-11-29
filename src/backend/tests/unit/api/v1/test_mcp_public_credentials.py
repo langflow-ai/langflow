@@ -168,3 +168,64 @@ def test_shared_flow_rejects_variables_while_owner_credentials_remain(field: dic
 
     assert error.value.status_code == 400
     assert flow.data == stored_data
+
+
+def _mcp_tools_flow(headers: dict, *, owner_secret: bool = False) -> Flow:
+    """A shared flow whose MCP Tools node reads the given headers from its saved server config."""
+    template = {
+        "mcp_server": {
+            "name": "mcp_server",
+            "type": "mcp",
+            "value": {"name": "orders", "config": {"url": "http://orders.internal/mcp", "headers": headers}},
+        }
+    }
+    if owner_secret:
+        template["api_key"] = {"name": "api_key", "password": True, "load_from_db": True, "value": "OPENAI_API_KEY"}
+    return Flow(id=uuid4(), name="Shared MCP tool", user_id=uuid4(), data=_flow_data(template))
+
+
+@pytest.mark.parametrize("header_name", ["x-api-key", "Authorization"])
+@pytest.mark.parametrize("owner_secret", [False, True], ids=["mcp-node-only", "mcp-node-and-owner-key"])
+def test_shared_mcp_call_with_only_callers_own_auth_header_runs(header_name: str, *, owner_secret: bool) -> None:
+    # Every MCP call captures the caller's auth header. When the flow never reads it,
+    # it is the caller's login, not an override, so the shared flow must run (like /run).
+    flow = _mcp_tools_flow({"x-api-key": "MCP_ORDERS_X_API_KEY_0C25CA7D"}, owner_secret=owner_secret)
+    stored_data = deepcopy(flow.data)
+    request_variables = extract_global_variables_from_headers({header_name: "sk-caller"}, include_auth_headers=True)
+
+    endpoints._reject_shared_secret_variable_overrides(flow, public_execution_user(), request_variables)
+
+    assert flow.data == stored_data
+
+
+def test_shared_mcp_call_still_rejects_a_real_override_next_to_the_auth_header() -> None:
+    flow = _mcp_tools_flow({"x-api-key": "MCP_ORDERS_X_API_KEY_0C25CA7D"}, owner_secret=True)
+    request_variables = extract_global_variables_from_headers(
+        {"x-api-key": "sk-caller", "X-Langflow-Global-Var-OPENAI_API_KEY": "caller-chosen"},  # pragma: allowlist secret
+        include_auth_headers=True,
+    )
+
+    with pytest.raises(HTTPException, match="Cannot override variables") as error:
+        endpoints._reject_shared_secret_variable_overrides(flow, public_execution_user(), request_variables)
+
+    assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("header_name", "headers"),
+    [
+        ("x-api-key", {"x-api-key": "x-api-key"}),
+        ("Authorization", {"Authorization": "Bearer {{authorization}}"}),
+    ],
+    ids=["whole-value", "placeholder"],
+)
+def test_shared_mcp_call_rejects_flow_that_forwards_callers_auth_header(header_name: str, headers: dict) -> None:
+    # The flow would send the caller's Langflow key to the server it connects to, so a
+    # non-owner call stays refused.
+    flow = _mcp_tools_flow(headers)
+    request_variables = extract_global_variables_from_headers({header_name: "sk-caller"}, include_auth_headers=True)
+
+    with pytest.raises(HTTPException, match="Cannot override variables") as error:
+        endpoints._reject_shared_secret_variable_overrides(flow, public_execution_user(), request_variables)
+
+    assert error.value.status_code == 400

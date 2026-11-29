@@ -61,6 +61,7 @@ from langflow.api.utils import (
     parse_value,
     release_db_transaction,
 )
+from langflow.api.utils.core import without_unreferenced_auth_header_variables
 from langflow.api.utils.execution_errors import caller_owns_flow as _caller_owns_flow
 from langflow.api.utils.execution_errors import error_for_client, integration_http_error
 from langflow.api.utils.execution_principal import (
@@ -171,6 +172,12 @@ def _reject_shared_secret_variable_overrides(
     """Keep request variables from redirecting a shared flow's hidden credential."""
     if not variables or _caller_owns_flow(flow, user):
         return
+    if isinstance(variables, Mapping):
+        # MCP captures the caller's own auth headers on every call; they override nothing
+        # unless the flow reads them, so a shared MCP tool call is judged like /run.
+        variables = without_unreferenced_auth_header_variables(flow.data, dict(variables))
+        if not variables:
+            return
     scrubbed_data = strip_secret_field_values(flow.data)
     if isinstance(variables, Mapping):
         # Request-backed references resolve to the caller's value rather than an owner's
