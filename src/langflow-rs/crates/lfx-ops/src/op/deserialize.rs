@@ -640,7 +640,7 @@ mod tests {
             );
             for operation in general(text).unwrap() {
                 let mut written = Vec::new();
-                operation.encode_json(&mut written, crate::json::serialize::Format::Ascii);
+                operation.encode_json(&mut written, true);
                 let expected = crate::bindings::json_text(&operation.to_value());
                 assert_eq!(String::from_utf8(written).unwrap(), expected);
             }
