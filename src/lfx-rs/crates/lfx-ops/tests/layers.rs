@@ -1,5 +1,5 @@
 //! Each layer of `src` imports only from its own layer and
-//! earlier layers: `json::string`, `types`, `map`, `json`, `flow`, `compare`, `node_input`,
+//! earlier layers: `types` and `json::serialize`, `map`, the rest of `json`, `flow`, `compare`, `node_input`,
 //! `violation`, `invariant`, `rule`, `validate.rs`, `snapshot`,
 //! `state`, `op`, then `bindings.rs`.
 //!
@@ -9,30 +9,30 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const LAYERS: [&str; 15] = [
-    "json::string",
-    "types",
-    "map",
-    "json",
-    "flow",
-    "compare",
-    "node_input",
-    "violation",
-    "invariant",
-    "rule",
-    "validate",
-    "snapshot",
-    "state",
-    "op",
-    "bindings",
+const LAYERS: &[&[&str]] = &[
+    &["types", "json::serialize"],
+    &["map"],
+    &["json"],
+    &["flow"],
+    &["compare"],
+    &["node_input"],
+    &["violation"],
+    &["invariant"],
+    &["rule"],
+    &["validate"],
+    &["snapshot"],
+    &["state"],
+    &["op"],
+    &["bindings"],
 ];
 
 fn layer(path: &str) -> Option<usize> {
     LAYERS
         .iter()
         .enumerate()
+        .flat_map(|(index, names)| names.iter().map(move |name| (index, *name)))
         .filter(|(_, name)| {
-            path.strip_prefix(**name)
+            path.strip_prefix(*name)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
         })
         .max_by_key(|(_, name)| name.len())

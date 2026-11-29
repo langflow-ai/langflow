@@ -3,7 +3,6 @@
 pub(crate) mod deserialize;
 pub(crate) mod pointer;
 pub(crate) mod serialize;
-pub(crate) mod string;
 
 pub(crate) use crate::types::finite_double;
 pub use crate::types::{

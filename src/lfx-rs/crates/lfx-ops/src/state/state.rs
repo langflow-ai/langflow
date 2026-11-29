@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 
-use crate::json::serialize::{self, Format};
+use crate::json::serialize;
 use crate::json::{FlowObj, FlowStr, FlowValue};
 use crate::map::ordered::OrderedMap;
 use crate::map::pending::{PendingMap, Write};
@@ -158,7 +158,7 @@ impl GraphState {
                 &self.root,
                 values(&self.graph.nodes.base).map(Node::as_map),
                 values(&self.graph.edges.base).map(Edge::as_map),
-                |buf, node| serialize::encode_map(buf, node, Format::Ascii),
+                |buf, node| serialize::encode_map(buf, node, true),
             );
         })
     }
@@ -176,7 +176,7 @@ impl GraphState {
                 &self.root,
                 self.staged_nodes(),
                 staged_entries(&self.graph.edges).map(|(_, edge)| edge.as_map()),
-                |buf, node| serialize::encode_value(buf, &node, Format::Ascii),
+                |buf, node| serialize::encode_value(buf, &node, true),
             );
         }))
     }
