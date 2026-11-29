@@ -9,7 +9,6 @@ def _token_stream():
 
 def test_get_type_message_with_generator_text_is_stream():
     message = Message(text=_token_stream())
-
     assert get_type(message) == LogType.STREAM
 
 
