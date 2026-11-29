@@ -1,224 +1,86 @@
-//! Write JSON text fast into a byte buffer.
-//!
-//! A flow is mostly long strings, such as code, so a string is
-//! scanned eight bytes at a time. [`Ascii::Escape`] writes as
-//! Python's `json.dumps` does by default. Example: `é` gives
-//! `\u00e9`.
+//! Encode JSON text fast into a byte buffer.
 
 use std::fmt;
 
-use crate::types::{FlowObj, FlowValue};
+pub(crate) use super::string::Format;
+use crate::types::{FlowObj, FlowStr, FlowValue};
 
-/// Whether a written string escapes its characters above
-/// U+007F.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ascii {
-    /// Write them as they are, as RFC 8785 does.
-    Keep,
-    /// Write each as `\uXXXX`, a surrogate pair above U+FFFF.
-    Escape,
-}
-
-/// Whether a byte starts an escape: `"`, `\`, a control
-/// character, or with `ESCAPE`, a byte of a character above
-/// U+007F.
-#[inline]
-fn special<const ESCAPE: bool>(byte: u8) -> bool {
-    byte < 0x20 || byte == b'"' || byte == b'\\' || (ESCAPE && byte >= 0x80)
-}
-
-const ONES: u64 = 0x0101_0101_0101_0101;
-const HIGHS: u64 = 0x8080_8080_8080_8080;
-
-/// The high bit of each zero byte of `word` (little-endian). A
-/// borrow can also mark later bytes, but the lowest mark is
-/// always a zero byte.
-#[inline]
-fn zero_bytes(word: u64) -> u64 {
-    word.wrapping_sub(ONES) & !word & HIGHS
-}
-
-/// Marks for the bytes of `word` that start an escape, as
-/// [`zero_bytes`] marks: the lowest mark is always such a byte,
-/// and none means none is.
-#[inline]
-fn special_bytes<const ESCAPE: bool>(word: u64) -> u64 {
-    let control = word.wrapping_sub(ONES * 0x20) & !word & HIGHS;
-    let quote = zero_bytes(word ^ (ONES * u64::from(b'"')));
-    let backslash = zero_bytes(word ^ (ONES * u64::from(b'\\')));
-    let marks = control | quote | backslash;
-    if ESCAPE {
-        marks | (word & HIGHS)
-    } else {
-        marks
-    }
-}
-
-/// `\uXXXX` for a UTF-16 unit, in lower-case hex.
-fn unit_escape(unit: u16) -> [u8; 6] {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digit = |shift: u16| HEX[usize::from((unit >> shift) & 0xf)];
-    [b'\\', b'u', digit(12), digit(8), digit(4), digit(0)]
-}
-
-/// Write the escape of the character at `at`. Return its length
-/// in `text`.
-fn write_escape(out: &mut Vec<u8>, text: &str, at: usize) -> usize {
-    let byte = text.as_bytes()[at];
-    let short: &[u8] = match byte {
-        b'"' => b"\\\"",
-        b'\\' => b"\\\\",
-        0x08 => b"\\b",
-        0x0c => b"\\f",
-        b'\n' => b"\\n",
-        b'\r' => b"\\r",
-        b'\t' => b"\\t",
-        0x00..=0x1f => {
-            out.extend_from_slice(&unit_escape(u16::from(byte)));
-            return 1;
-        }
-        _ => {
-            let character = text[at..].chars().next().expect("a character starts here");
-            for unit in character.encode_utf16(&mut [0; 2]) {
-                out.extend_from_slice(&unit_escape(*unit));
-            }
-            return character.len_utf8();
-        }
-    };
-    out.extend_from_slice(short);
-    1
-}
-
-/// Write a string as a JSON string, quotes included.
-pub(crate) fn write_str(out: &mut Vec<u8>, text: &str, ascii: Ascii) {
-    match ascii {
-        Ascii::Keep => write_str_with::<false>(out, text),
-        Ascii::Escape => write_str_with::<true>(out, text),
-    }
-}
-
-fn write_str_with<const ESCAPE: bool>(out: &mut Vec<u8>, text: &str) {
-    let bytes = text.as_bytes();
-    out.reserve(bytes.len() + 2);
-    out.push(b'"');
-    // The first byte not yet written.
-    let mut start = 0;
-    // Where the scan is.
-    let mut at = 0;
-    while at < bytes.len() {
-        // Skip eight bytes at a time while none starts an
-        // escape.
-        while let Some(word) = bytes.get(at..at + 8) {
-            let word = u64::from_le_bytes(word.try_into().expect("eight bytes"));
-            let marks = special_bytes::<ESCAPE>(word);
-            if marks == 0 {
-                at += 8;
-            } else {
-                at += (marks.trailing_zeros() / 8) as usize;
-                break;
-            }
-        }
-        match bytes.get(at) {
-            Some(&byte) if special::<ESCAPE>(byte) => {
-                out.extend_from_slice(&bytes[start..at]);
-                at += write_escape(out, text, at);
-                start = at;
-            }
-            Some(_) => at += 1,
-            None => break,
-        }
-    }
-    out.extend_from_slice(&bytes[start..]);
-    out.push(b'"');
-}
-
-/// Write a value as compact JSON text, object keys in their
+/// Encode a value as compact JSON text, object keys in their
 /// order.
-pub(crate) fn write_value(out: &mut Vec<u8>, value: &FlowValue, ascii: Ascii) {
+pub(crate) fn encode_value(buf: &mut Vec<u8>, value: &FlowValue, format: Format) {
     match value {
-        FlowValue::Null => out.extend_from_slice(b"null"),
-        FlowValue::Bool(true) => out.extend_from_slice(b"true"),
-        FlowValue::Bool(false) => out.extend_from_slice(b"false"),
+        FlowValue::Null => buf.extend_from_slice(b"null"),
+        FlowValue::Bool(true) => buf.extend_from_slice(b"true"),
+        FlowValue::Bool(false) => buf.extend_from_slice(b"false"),
         FlowValue::Number(number) => {
             use std::io::Write as _;
-            write!(out, "{number}").expect("a number is written to memory");
+            write!(buf, "{number}").expect("a number is written to memory");
         }
-        FlowValue::String(text) => {
-            if ascii == Ascii::Escape {
-                let cached = text.shared_ascii_json(|text| {
-                    let mut encoded = Vec::with_capacity(text.len() + 2);
-                    write_str(&mut encoded, text, Ascii::Escape);
-                    encoded.into_boxed_slice()
-                });
-                if let Some(encoded) = cached {
-                    out.extend_from_slice(encoded);
-                    return;
-                }
-            }
-            write_str(out, text, ascii);
+        FlowValue::String(text) => text.encode_json(buf, format),
+        FlowValue::Array(items) => {
+            encode_seq(buf, items, |buf, item| encode_value(buf, item, format));
         }
-        FlowValue::Array(items) => write_seq(out, items, |out, item| write_value(out, item, ascii)),
-        FlowValue::Object(map) => write_map(out, map, ascii),
+        FlowValue::Object(map) => encode_map(buf, map, format),
     }
 }
 
-/// Write an object as compact JSON text, its keys in their
+/// Encode an object as compact JSON text, its keys in their
 /// order.
-pub(crate) fn write_map(out: &mut Vec<u8>, map: &FlowObj, ascii: Ascii) {
-    write_entries(
-        out,
+pub(crate) fn encode_map(buf: &mut Vec<u8>, map: &FlowObj, format: Format) {
+    encode_entries(
+        buf,
         map.iter(),
-        |out, value| write_value(out, value, ascii),
-        ascii,
+        |buf, value| encode_value(buf, value, format),
+        format,
     );
 }
 
-/// Write `items` as a JSON array, each with `write_item`.
-pub(crate) fn write_seq<T>(
-    out: &mut Vec<u8>,
+/// Encode `items` as a JSON array, each with `encode_item`.
+pub(crate) fn encode_seq<T>(
+    buf: &mut Vec<u8>,
     items: impl IntoIterator<Item = T>,
-    mut write_item: impl FnMut(&mut Vec<u8>, T),
+    mut encode_item: impl FnMut(&mut Vec<u8>, T),
 ) {
-    out.push(b'[');
+    buf.push(b'[');
     for (index, item) in items.into_iter().enumerate() {
         if index > 0 {
-            out.push(b',');
+            buf.push(b',');
         }
-        write_item(out, item);
+        encode_item(buf, item);
     }
-    out.push(b']');
+    buf.push(b']');
 }
 
-/// Write keys and values as a JSON object, each value with
-/// `write_value`.
-pub(crate) fn write_entries<K: AsRef<str>, V>(
-    out: &mut Vec<u8>,
-    entries: impl IntoIterator<Item = (K, V)>,
-    mut write_value: impl FnMut(&mut Vec<u8>, V),
-    ascii: Ascii,
+/// Encode keys and values as a JSON object, each value with
+/// `encode_value`.
+pub(crate) fn encode_entries<'a, V>(
+    buf: &mut Vec<u8>,
+    entries: impl IntoIterator<Item = (&'a FlowStr, V)>,
+    mut encode_value: impl FnMut(&mut Vec<u8>, V),
+    format: Format,
 ) {
-    out.push(b'{');
+    buf.push(b'{');
     for (index, (key, value)) in entries.into_iter().enumerate() {
         if index > 0 {
-            out.push(b',');
+            buf.push(b',');
         }
-        write_str(out, key.as_ref(), ascii);
-        out.push(b':');
-        write_value(out, value);
+        key.encode_json(buf, format);
+        buf.push(b':');
+        encode_value(buf, value);
     }
-    out.push(b'}');
+    buf.push(b'}');
 }
 
-/// Bytes the buffer holds as text. Everything written here is
+/// Bytes the buffer holds as text. Everything encoded here is
 /// UTF-8.
-pub(crate) fn into_string(out: Vec<u8>) -> String {
-    String::from_utf8(out).expect("JSON text is written as UTF-8")
+pub(crate) fn into_string(buf: Vec<u8>) -> String {
+    String::from_utf8(buf).expect("JSON text is encoded as UTF-8")
 }
 
 impl fmt::Display for FlowValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut out = Vec::new();
-        write_value(&mut out, self, Ascii::Keep);
+        encode_value(&mut out, self, Format::Utf8);
         f.write_str(&into_string(out))
     }
 }
@@ -288,35 +150,7 @@ mod tests {
         assert_eq!(quoted("\u{1}\u{a0}é"), "'\\x01\\xa0é'");
     }
 
-    use std::fmt::Write as _;
-
     use super::*;
-
-    /// A string written one character at a time, as the
-    /// reference.
-    fn reference(text: &str, ascii: Ascii) -> String {
-        let mut out = String::from('"');
-        for character in text.chars() {
-            match character {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                '\u{8}' => out.push_str("\\b"),
-                '\u{c}' => out.push_str("\\f"),
-                '\0'..='\u{1f}' => write!(out, "\\u{:04x}", u32::from(character)).unwrap(),
-                _ if ascii == Ascii::Escape && !character.is_ascii() => {
-                    for unit in character.encode_utf16(&mut [0; 2]) {
-                        write!(out, "\\u{unit:04x}").unwrap();
-                    }
-                }
-                _ => out.push(character),
-            }
-        }
-        out.push('"');
-        out
-    }
 
     #[test]
     fn strings_are_written_by_the_escape_rules() {
@@ -324,32 +158,45 @@ mod tests {
             "a", "\"", "\\", "\n", "\r", "\t", "\u{8}", "\u{c}", "\u{0}", "\u{1f}", "\u{7f}", "é",
             "œ", "😀", "\u{2028}", "\u{fffd}", "/",
         ];
-        for ascii in [Ascii::Keep, Ascii::Escape] {
+        for format in [Format::Utf8, Format::Ascii] {
+            let reference = |text: &str| {
+                let json = serde_json::to_string(text).unwrap();
+                if format == Format::Ascii && !text.is_ascii() {
+                    json.replace('é', r"\u00e9")
+                        .replace('œ', r"\u0153")
+                        .replace('😀', r"\ud83d\ude00")
+                        .replace('\u{2028}', r"\u2028")
+                        .replace('\u{fffd}', r"\ufffd")
+                } else {
+                    json
+                }
+            };
             for piece in pieces {
                 for before in 0..96 {
                     for after in [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64] {
                         let text =
                             format!("{}{piece}{}{piece}", "x".repeat(before), "y".repeat(after));
                         let mut out = Vec::new();
-                        write_str(&mut out, &text, ascii);
-                        assert_eq!(into_string(out), reference(&text, ascii), "{text:?}");
+                        format.encode_str(&mut out, &text);
+                        assert_eq!(into_string(out), reference(&text), "{text:?}");
                     }
                 }
             }
             let dense: String = pieces.concat().repeat(9);
             let mut out = Vec::new();
-            write_str(&mut out, &dense, ascii);
-            assert_eq!(into_string(out), reference(&dense, ascii));
+            format.encode_str(&mut out, &dense);
+            assert_eq!(into_string(out), reference(&dense));
         }
     }
 
     #[test]
     fn values_are_written_compact_in_their_order() {
-        let text =
-            r#"{"b":[1,-2,1.0,1e300,12345678901234567890123,null,true,false,{}],"a":"é\n","":[]}"#;
+        let text = r#"{"b":[1,-2,1.0,1e+300,12345678901234567890123,null,true,false,{}],"a":"é\n","a key longer than inline 😀":"a value longer than inline é\n","":[]}"#;
         let value: FlowValue = serde_json::from_str(text).unwrap();
-        let mut out = Vec::new();
-        write_value(&mut out, &value, Ascii::Keep);
-        assert_eq!(into_string(out), text.replace("1e300", "1e+300"));
+        assert_eq!(value.to_string(), text);
+        assert_eq!(
+            crate::bindings::json_text(&value),
+            text.replace('é', r"\u00e9").replace('😀', r"\ud83d\ude00")
+        );
     }
 }

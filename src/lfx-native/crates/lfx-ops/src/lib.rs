@@ -5,11 +5,9 @@
 //! Replay runs stored operations with no rule. A path names a
 //! list item by its key, never by its index.
 //!
-//! Each folder imports only from the folders before it: `map`,
-//! `json`, `flow`, `compare`, `node_input`, `violation`,
-//! `invariant`, `rule`, `validate`, `snapshot`, `state`, `op`,
-//! then `bindings`, which the `bindings` feature turns on for
-//! the bindings.
+//! The dependency order starts at `json::string`, followed by
+//! `types`, `map`, `json`, `flow`, `compare`, `node_input`, `violation`,
+//! `invariant`, `rule`, `validate`, `snapshot`, `state`, `op`, and `bindings`.
 
 #[cfg(feature = "bindings")]
 pub mod bindings;

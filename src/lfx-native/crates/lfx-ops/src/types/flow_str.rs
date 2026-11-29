@@ -1,53 +1,34 @@
 //! [`FlowStr`]: text that is inline when short and shared when
 //! long, and [`StringPool`].
 
-use std::collections::HashSet;
-
-use ahash::RandomState as State;
 use std::borrow::Borrow;
 use std::fmt;
-use std::sync::{Arc, OnceLock};
 
+use ahash::RandomState as State;
+use hashbrown::HashSet;
 use serde::de::{DeserializeSeed, Deserializer, Visitor};
+use triomphe::{Arc, HeaderSlice};
+
+use crate::json::string::Format;
 
 /// Immutable text. Short text is inline. Copies of long text
 /// share it.
 #[derive(Debug, Clone)]
-pub struct FlowStr(Repr);
-
-#[derive(Debug, Clone)]
-enum Repr {
-    /// At most [`INLINE`] bytes.
+pub enum FlowStr {
+    /// Short text stored inline.
     Inline(compact_str::CompactString),
-    /// Shorter than [`LONG`] bytes: one allocation.
-    Mid(Arc<str>),
-    /// At least [`LONG`] bytes, with room to keep its JSON
-    /// spelling.
-    Shared(Arc<Text>),
+    /// Original text and cached JSON in one shared allocation.
+    Shared(Arc<HeaderSlice<usize, str>>),
 }
-
-/// Text this long can keep its JSON spelling
-/// ([`FlowStr::shared_ascii_json`]).
-const LONG: usize = 256;
 
 /// The longest text held inline: what `CompactString` holds
 /// without allocating.
 const INLINE: usize = std::mem::size_of::<String>();
 
-#[derive(Debug)]
-struct Text {
-    text: Box<str>,
-    ascii_json: OnceLock<Box<[u8]>>,
-}
-
 impl PartialEq for FlowStr {
     fn eq(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
-            (Repr::Shared(a), Repr::Shared(b)) if Arc::ptr_eq(a, b) => return true,
-            (Repr::Mid(a), Repr::Mid(b)) if Arc::ptr_eq(a, b) => return true,
-            _ => {}
-        }
-        self.as_str() == other.as_str()
+        matches!((self, other), (Self::Shared(a), Self::Shared(b)) if Arc::ptr_eq(a, b))
+            || self.as_str() == other.as_str()
     }
 }
 impl Eq for FlowStr {}
@@ -61,38 +42,35 @@ impl FlowStr {
     /// The text, borrowed.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        match &self.0 {
-            Repr::Inline(text) => text.as_str(),
-            Repr::Mid(text) => text,
-            Repr::Shared(text) => &text.text,
+        match self {
+            Self::Inline(text) => text.as_str(),
+            Self::Shared(text) => &text.slice[..text.header],
         }
     }
 
-    /// The cached JSON spelling of long shared text. Unshared
-    /// text gets no cache, so it keeps no second copy.
-    pub(crate) fn shared_ascii_json(
-        &self,
-        encode: impl FnOnce(&str) -> Box<[u8]>,
-    ) -> Option<&[u8]> {
-        let Repr::Shared(shared) = &self.0 else {
-            return None;
-        };
-        if self.len() < LONG {
-            return None;
+    /// Append a quoted JSON string, reusing the shared bytes when available.
+    pub(crate) fn encode_json(&self, buf: &mut Vec<u8>, format: Format) {
+        match self {
+            Self::Inline(text) => format.encode_str(buf, text.as_str()),
+            Self::Shared(text) => {
+                let cached = &text.slice[text.header..];
+                let forms = cached
+                    .strip_prefix('\0')
+                    .and_then(|json| json.split_once('\0'));
+                let json = match (format, forms) {
+                    (Format::Ascii, Some((_, ascii))) => ascii,
+                    (Format::Utf8, Some((utf8, _))) => utf8,
+                    (_, None) => cached,
+                };
+                buf.extend_from_slice(json.as_bytes());
+            }
         }
-        if let Some(encoded) = shared.ascii_json.get() {
-            return Some(encoded);
-        }
-        if Arc::strong_count(shared) <= 1 {
-            return None;
-        }
-        Some(shared.ascii_json.get_or_init(|| encode(self)))
     }
 }
 
 impl Default for FlowStr {
     fn default() -> Self {
-        Self(Repr::Inline(compact_str::CompactString::default()))
+        Self::Inline(compact_str::CompactString::default())
     }
 }
 
@@ -115,29 +93,27 @@ impl AsRef<str> for FlowStr {
 impl From<&str> for FlowStr {
     fn from(text: &str) -> Self {
         if text.len() <= INLINE {
-            return Self(Repr::Inline(compact_str::CompactString::new(text)));
+            return Self::Inline(compact_str::CompactString::new(text));
         }
-        if text.len() < LONG {
-            return Self(Repr::Mid(Arc::from(text)));
+
+        let mut bytes = Vec::with_capacity(text.len() * 2 + 2);
+        bytes.extend_from_slice(text.as_bytes());
+        let separate_ascii = !text.is_ascii();
+        if separate_ascii {
+            bytes.push(0);
         }
-        Self(Repr::Shared(Arc::new(Text {
-            text: text.into(),
-            ascii_json: OnceLock::new(),
-        })))
+        Format::Utf8.encode_str(&mut bytes, text);
+        if separate_ascii {
+            bytes.push(0);
+            Format::Ascii.encode_str(&mut bytes, text);
+        }
+        let contents = std::str::from_utf8(&bytes).expect("the text and JSON are valid UTF-8");
+        Self::Shared(Arc::from_header_and_str(text.len(), contents))
     }
 }
 impl From<String> for FlowStr {
     fn from(text: String) -> Self {
-        if text.len() <= INLINE {
-            return Self(Repr::Inline(compact_str::CompactString::new(&text)));
-        }
-        if text.len() < LONG {
-            return Self(Repr::Mid(Arc::from(text)));
-        }
-        Self(Repr::Shared(Arc::new(Text {
-            text: text.into_boxed_str(),
-            ascii_json: OnceLock::new(),
-        })))
+        Self::from(text.as_str())
     }
 }
 impl fmt::Display for FlowStr {
@@ -174,28 +150,17 @@ impl StringPool {
             return FlowStr::from(text);
         }
         if let Some(strings) = &mut self.large {
-            if let Some(shared) = strings.get(text) {
-                return shared.clone();
-            }
-            let shared = FlowStr::from(text);
-            strings.insert(shared.clone());
-            return shared;
+            return strings
+                .get_or_insert_with(text, |text| FlowStr::from(text))
+                .clone();
         }
         for entry in &mut self.small {
-            if let Some(shared) = entry {
-                if shared.as_str() == text {
-                    return shared.clone();
-                }
-            } else {
-                let shared = FlowStr::from(text);
-                *entry = Some(shared.clone());
-                return shared;
+            match entry {
+                Some(shared) if shared.as_str() == text => return shared.clone(),
+                None => return entry.insert(FlowStr::from(text)).clone(),
+                Some(_) => {}
             }
         }
-        #[expect(
-            clippy::mutable_key_type,
-            reason = "the JSON cache is excluded from equality and hashing"
-        )]
         let mut strings = HashSet::with_capacity_and_hasher(self.small.len() * 2, State::default());
         strings.extend(self.small.iter_mut().filter_map(Option::take));
         self.large = Some(strings);
@@ -226,111 +191,84 @@ mod tests {
     use crate::json::FlowValue;
     use std::hash::BuildHasher;
 
-    fn parse(text: &str) -> FlowValue {
-        serde_json::from_str(text).unwrap()
-    }
-
-    /// Whether two strings share one allocation.
-    fn shared(a: &FlowStr, b: &FlowStr) -> bool {
-        match (&a.0, &b.0) {
-            (Repr::Shared(x), Repr::Shared(y)) => Arc::ptr_eq(x, y),
-            (Repr::Mid(x), Repr::Mid(y)) => Arc::ptr_eq(x, y),
-            _ => false,
-        }
-    }
-
-    /// Whether a string keeps its JSON spelling.
-    fn cached(text: &FlowStr) -> bool {
-        matches!(&text.0, Repr::Shared(t) if t.ascii_json.get().is_some())
-    }
-
     #[test]
-    fn short_text_is_inline() {
-        assert!(matches!(FlowStr::from("value").0, Repr::Inline(_)));
-        assert!(matches!(
-            FlowStr::from("x".repeat(INLINE + 1)).0,
-            Repr::Mid(_)
-        ));
-        assert!(matches!(FlowStr::from("x".repeat(LONG)).0, Repr::Shared(_)));
+    fn inline_cutoff_counts_utf8_bytes() {
+        let text = format!("{}é", "x".repeat(INLINE - 2));
+        let inline = FlowStr::from(text.as_str());
+        assert!(matches!(inline, FlowStr::Inline(_)));
+        assert_eq!(inline.as_str(), text);
+        assert!(matches!(FlowStr::from(text + "!"), FlowStr::Shared(_)));
     }
 
     #[test]
     fn a_pool_keeps_shared_text_when_it_grows_beyond_small_inputs() {
+        let text = "first text, longer than inline text";
         let mut pool = StringPool::default();
-        let first = pool.intern("first text, longer than inline text");
+        let first = pool.intern(text);
         for i in 0..32 {
             pool.intern(&format!("key-{i}, longer than inline text"));
         }
-        let again = pool.intern("first text, longer than inline text");
-        assert!(shared(&first, &again));
+        let again = pool.intern(text);
         drop(pool);
-        assert_eq!(first.as_str(), "first text, longer than inline text");
-        assert_eq!(again.as_str(), "first text, longer than inline text");
+        assert!(std::ptr::eq(first.as_str(), again.as_str()));
+        assert_eq!(again.as_str(), text);
     }
 
     #[test]
-    fn shared_json_cache_preserves_equality_hashes_and_thread_safety() {
-        let mut pool = StringPool::default();
-        let text = "code \"quoted\"\nœ 😀 ".repeat(50);
-        let a = pool.intern(&text);
-        let b = pool.intern(&text);
-        drop(pool);
-        let independent = FlowStr::from(text.clone());
-        let hash = std::collections::hash_map::RandomState::new();
-        let before = hash.hash_one(&a);
-        let threads: Vec<_> = [a.clone(), b.clone()]
-            .into_iter()
-            .map(|text| {
-                std::thread::spawn(move || crate::bindings::json_text(&FlowValue::String(text)))
-            })
-            .collect();
-        for thread in threads {
-            let encoded = thread.join().unwrap();
-            assert!(encoded.is_ascii());
-            assert_eq!(serde_json::from_str::<String>(&encoded).unwrap(), text);
-        }
-        assert!(cached(&a));
-        assert_eq!(a, independent);
-        assert_eq!(hash.hash_one(&a), before);
-        assert_eq!(hash.hash_one(&a), hash.hash_one(&independent));
-    }
-
-    #[test]
-    fn unique_long_text_is_written_without_a_cache() {
-        let text = FlowStr::from("unique \"text\"\n".repeat(100));
-        let value = FlowValue::String(text);
-        let encoded = crate::bindings::json_text(&value);
-        assert_eq!(serde_json::from_str::<FlowValue>(&encoded).unwrap(), value);
-        let FlowValue::String(text) = value else {
-            panic!("string");
+    fn shared_json_preserves_text_and_hashes() {
+        let text = "code \"quoted\"\n\0œ 😀 ".repeat(2);
+        let ascii = r#"code \"quoted\"\n\u0000\u0153 \ud83d\ude00 "#.repeat(2);
+        let utf8 = r#"code \"quoted\"\n\u0000œ 😀 "#.repeat(2);
+        let FlowValue::String(a) = serde_json::from_str(&format!("\"{ascii}\"")).unwrap() else {
+            panic!("expected a string");
         };
-        assert!(!cached(&text));
+        let b = a.clone();
+        assert_eq!(a.as_str(), text);
+        assert_eq!(a, FlowStr::from(text.clone()));
+        let hash = std::collections::hash_map::RandomState::new();
+        assert_eq!(hash.hash_one(&a), hash.hash_one(text.as_str()));
+        let thread = std::thread::spawn(move || {
+            let value = FlowValue::String(b);
+            (crate::bindings::json_text(&value), value.to_string())
+        });
+        assert_eq!(
+            thread.join().unwrap(),
+            (format!("\"{ascii}\""), format!("\"{utf8}\""))
+        );
+    }
+
+    #[test]
+    fn json_reuses_one_quoted_string_for_ascii_text() {
+        let text = "\"".repeat(INLINE + 1);
+        let flow_str = FlowStr::from(text.as_str());
+        let FlowStr::Shared(shared) = &flow_str else {
+            panic!("expected shared text");
+        };
+        let expected = serde_json::to_string(&text).unwrap();
+        assert_eq!(&shared.slice[shared.header..], expected);
+        for format in [Format::Utf8, Format::Ascii] {
+            let mut buf = Vec::new();
+            flow_str.encode_json(&mut buf, format);
+            assert_eq!(buf, expected.as_bytes());
+        }
     }
 
     #[test]
     fn parsed_keys_and_values_share_text_within_one_input() {
-        let value = parse(
+        let value: FlowValue = serde_json::from_str(
             r#"[{"repeated key, longer than inline text":"shared text, longer than inline"},{"repeated key, longer than inline text":"sh\u0061red text, longer than inline"}]"#,
-        );
+        ).unwrap();
         let a = value[0].as_object().unwrap();
         let b = value[1].as_object().unwrap();
         let (ka, va) = a.iter().next().unwrap();
         let (kb, vb) = b.iter().next().unwrap();
-        assert!(shared(ka, kb));
-        let (FlowValue::String(va), FlowValue::String(vb)) = (va, vb) else {
-            panic!("strings");
-        };
-        assert!(shared(va, vb));
+        let key = ka.as_str();
+        let original = va.as_str().unwrap();
+        assert!(std::ptr::eq(key, kb.as_str()));
+        assert!(std::ptr::eq(original, vb.as_str().unwrap()));
         let mut copied = value.clone();
-        copied[0]["repeated key, longer than inline text"] = FlowValue::from("changed");
-        assert_eq!(
-            value[0]["repeated key, longer than inline text"].as_str(),
-            Some("shared text, longer than inline")
-        );
-        let FlowValue::String(unchanged) = &copied[1]["repeated key, longer than inline text"]
-        else {
-            panic!("string");
-        };
-        assert!(shared(va, unchanged));
+        copied[0][key] = FlowValue::from("changed");
+        assert_eq!(value[0][key].as_str(), Some(original));
+        assert!(std::ptr::eq(original, copied[1][key].as_str().unwrap()));
     }
 }

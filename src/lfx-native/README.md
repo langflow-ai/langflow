@@ -19,7 +19,7 @@ src/lfx-native/
     lfx-ops/             the `lfx-ops` crate, the flow operation engine
       src/               see "The crate" below
       tests/fixtures/    runs every shared fixture file, one test per case
-      tests/layers.rs    checks that each folder imports only from the folders before it
+      tests/layers.rs    checks that imports follow the crate's layer order
     lfx-python/          the Python binding (PyO3, maturin)
       python/lfx_native/ the Python package around the native module
       tests/             runs every shared fixture file through Python
@@ -31,7 +31,7 @@ src/lfx-native/
 
 ## The crate
 
-Each folder of `src/` imports only from the folders before it: `types`, `map`, `json`, `flow`, `compare`, `node_input`, `violation`, `invariant`, `rule`, `validate.rs`, `snapshot`, `state`, `op`, then `bindings.rs`. `tests/layers.rs` checks this. `lib.rs` re-exports the public API, such as `lfx_ops::GraphState` and `lfx_ops::apply_flow_operations`.
+The dependency order starts at the shared string encoder in `json::string`, followed by `types`, `map`, `json`, `flow`, `compare`, `node_input`, `violation`, `invariant`, `rule`, `validate.rs`, `snapshot`, `state`, `op`, and `bindings.rs`. Each layer can import from its own layer and earlier layers. `tests/layers.rs` checks the order. `lib.rs` re-exports the public API, such as `lfx_ops::GraphState` and `lfx_ops::apply_flow_operations`.
 
 | Folder | What it holds |
 | --- | --- |
