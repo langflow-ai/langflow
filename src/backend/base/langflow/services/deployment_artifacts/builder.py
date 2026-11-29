@@ -43,12 +43,14 @@ from langflow.services.deps import get_settings_service, get_variable_service
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
 from langflow.utils.canonical_json import canonical_json_bytes
 from langflow.utils.flow_files import FileKeyCollisionError, rewrite_flow_file_keys_in_place
-from langflow.utils.flow_secrets import strip_secret_field_values_in_place
+from langflow.utils.flow_secrets import UnresolvedVariableBindingError, strip_secret_field_values_in_place
 from langflow.utils.mcp_config_secrets import (
     MCP_SECRET_CONFIG_MAPS,
     NON_SECRET_HEADERS,
-    project_id_from_mcp_url,
+    mcp_url_variable_name,
+    project_server_http_config,
     strip_config_secrets,
+    url_reads_a_variable,
     variable_name_for,
     variable_reference_name,
 )
@@ -93,6 +95,12 @@ class EmptyProjectArtifactError(ProjectArtifactError):
 
 class ProjectArtifactMcpError(ProjectArtifactError):
     """Raised when an MCP connection cannot safely be provisioned at deploy."""
+
+
+class ProjectArtifactVariableBindingError(ProjectArtifactError):
+    """A saved variable binding cannot be resolved against the project owner's variables."""
+
+    code = "unresolved_variable_binding"
 
 
 class ProjectArtifactNotFoundError(ProjectArtifactError):
@@ -693,6 +701,11 @@ def effective_mcp_config(
     return inline if isinstance(inline, dict) else {}
 
 
+def _configured_project_mcp_http_config(config: dict[str, Any]) -> dict[str, Any] | None:
+    settings = get_settings_service().settings
+    return project_server_http_config(config, base_url=getattr(settings, "mcp_base_url", ""))
+
+
 def mcp_config_url(config: dict[str, Any]) -> object:
     """The address this config connects to, whichever shape it is written in.
 
@@ -702,53 +715,41 @@ def mcp_config_url(config: dict[str, Any]) -> object:
     """
     if config.get("url") is not None:
         return config.get("url")
-    args = config.get("args")
-    if isinstance(args, list):
-        for argument in args:
-            if isinstance(argument, str) and project_id_from_mcp_url(argument):
-                return argument
+    if isinstance(config.get("args"), list) and (project_config := _configured_project_mcp_http_config(config)):
+        return project_config["url"]
     return None
 
 
-def _mcp_config_requirements(
-    server_name: object, config: object
-) -> tuple[set[str], set[ProjectArtifactRequiredMcpProject], dict[str, str]]:
-    """Read one server's config for the variables and the project it depends on.
+def _mcp_config_requirements(server_name: object, config: object) -> tuple[set[str], dict[str, str]]:
+    """Read one server's config for the variables it depends on.
 
     Mirrors what ``strip_config_secrets`` touches, so the two cannot drift: the
     credential-bearing maps it rewrites are the only places a reference survives,
     because the top-level secret fields are deleted rather than replaced.
 
-    ``server_name`` travels with the project because that is what the flow resolves
-    by: the component looks its server up by name and prefers the stored row over
-    the config embedded here, so a deploy that rebuilds the connection under any
-    other name writes a row the flow never finds.
-
-    One of our own projects reports *only* the project, never the credential beside
-    it. The deploy replaces that whole configuration with the target's own address
-    and a key minted there, so the author's credential is discarded rather than
-    carried -- and it is the authoring plane's key, which the target must never be
-    asked to hold. Declaring it refuses every internal connection for a variable
-    nobody should set.
+    One of our own projects is read in its HTTP form, and its address is a variable like its
+    credentials: the authored one names the authoring plane.
 
     Literal values are returned only for alias validation and are never exported.
     """
     variables: set[str] = set()
-    projects: set[ProjectArtifactRequiredMcpProject] = set()
     literals: dict[str, str] = {}
     if not isinstance(config, dict) or not isinstance(server_name, str) or not server_name:
-        return variables, projects, literals
-    url = mcp_config_url(config)
+        return variables, literals
+    project_config = _configured_project_mcp_http_config(config)
+    if project_config is not None:
+        config = project_config
+        # An address that already reads a variable is asked for by that variable, below.
+        if not url_reads_a_variable(project_config["url"]):
+            name = mcp_url_variable_name(server_name)
+            variables.add(name)
+            literals[name] = project_config["url"]
+    url = config.get("url")
     url_variables = set(GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.findall(url)) if isinstance(url, str) else set()
     if url_variable := variable_reference_name(url):
         url_variables.add(url_variable)
     if url_variables:
-        # A URL behind a variable names no project until it resolves, so it is
-        # reported as a variable and treated as external. Being wrong this way
-        # asks for something harmless; the other way mints a key for a stranger.
         variables.update(url_variables)
-    elif project_id := project_id_from_mcp_url(url):
-        return variables, {ProjectArtifactRequiredMcpProject(server_name=server_name, project_id=project_id)}, literals
     for key in MCP_SECRET_CONFIG_MAPS:
         entries = config.get(key)
         if not isinstance(entries, dict):
@@ -771,7 +772,7 @@ def _mcp_config_requirements(
                     msg = "conflicting MCP credential aliases"
                     raise ProjectArtifactError(msg)
                 literals[name] = entry_value
-    return variables, projects, literals
+    return variables, literals
 
 
 def _literal_mcp_variable_names(
@@ -782,7 +783,7 @@ def _literal_mcp_variable_names(
     for snapshot in snapshots:
         for value in iter_mcp_field_values(snapshot.payload.get("data")):
             name = value.get("name")
-            _, _, field_literals = _mcp_config_requirements(
+            _, field_literals = _mcp_config_requirements(
                 name, effective_mcp_config(name, value.get("config"), registered)
             )
             for alias, literal in field_literals.items():
@@ -859,11 +860,10 @@ def _referenced_mcp_config(server_name: str, config: dict[str, Any]) -> dict[str
 def _collect_external_mcp_servers(
     flow_data: object, registered: Mapping[str, dict[str, Any]] | None = None
 ) -> tuple[ProjectArtifactExternalMcpServer, ...]:
-    """The external MCP servers a flow calls, read from its unscrubbed data.
+    """The MCP servers a flow calls, as configs a deploy can carry, read from its unscrubbed data.
 
-    Walks the same fields as ``_collect_mcp_requirements`` and splits the two kinds the
-    same way: a URL naming one of our projects is a sibling, which a deploy rebuilds
-    against its target, and anything else is external, which a deploy can only carry.
+    One of our own projects is carried like any other server, with its address a variable too,
+    because the authored one names the authoring plane.
     """
     servers: dict[str, ProjectArtifactExternalMcpServer] = {}
     for value in iter_mcp_field_values(flow_data):
@@ -871,10 +871,15 @@ def _collect_external_mcp_servers(
         config = effective_mcp_config(name, value.get("config"), registered)
         if not isinstance(name, str) or not name or not config:
             continue
-        url = mcp_config_url(config)
-        if project_id_from_mcp_url(url) is not None:
+        project_config = _configured_project_mcp_http_config(config)
+        if project_config is not None:
+            if name not in servers:
+                carried, _, _ = strip_config_secrets(project_config, name)
+                if not url_reads_a_variable(carried["url"]):
+                    carried["url"] = f"{{{{{mcp_url_variable_name(name)}}}}}"
+                servers[name] = ProjectArtifactExternalMcpServer(server_name=name, config=carried)
             continue
-        if not url or "command" in config or config.get("mode") == "Stdio":
+        if not config.get("url") or "command" in config or config.get("mode") == "Stdio":
             msg = (
                 f"MCP server {name!r} cannot be deployed. Configure an HTTP URL on this server "
                 "instead of a local command before deploying."
@@ -898,21 +903,14 @@ def _collect_mcp_requirements(
 ) -> _McpRequirements:
     """Collect what a flow's MCP servers need, from regular and grouped nodes.
 
-    The project ids collected here name a project but do not prove one is ours:
-    any host can serve that path shape. Confirming the origin belongs to the
-    deploy target is the caller's job, and skipping it would mint a key for this
-    plane and write it into a config pointing somewhere else.
+    ``projects`` stays empty: older revisions recorded some, and readers of those still look.
     """
     variables: set[str] = set()
-    projects: set[ProjectArtifactRequiredMcpProject] = set()
     for value in iter_mcp_field_values(flow_data):
         name = value.get("name")
-        field_variables, field_projects, _ = _mcp_config_requirements(
-            name, effective_mcp_config(name, value.get("config"), registered)
-        )
+        field_variables, _ = _mcp_config_requirements(name, effective_mcp_config(name, value.get("config"), registered))
         variables.update(field_variables)
-        projects.update(field_projects)
-    return _McpRequirements(variables=tuple(sorted(variables)), projects=tuple(sorted(projects)))
+    return _McpRequirements(variables=tuple(sorted(variables)))
 
 
 def _collect_required_connections(flow_data: object) -> tuple[ProjectArtifactRequiredConnection, ...]:
@@ -1065,6 +1063,7 @@ def _normalized_flow_data(
     *,
     strict_secret_safety: bool = False,
     keep_mcp_config: bool = False,
+    reject_unknown_bindings: bool = False,
     known_variable_names: Collection[str] | None = None,
     registered_mcp_servers: Mapping[str, dict[str, Any]] | None = None,
     rewrite_file_keys: bool = False,
@@ -1107,12 +1106,20 @@ def _normalized_flow_data(
     required_connections = _collect_required_connections(scrubbed.get("data"))
     model_requirements = _collect_model_requirements(scrubbed.get("data"))
     mcp_requirements = _collect_mcp_requirements(scrubbed.get("data"), registered_mcp_servers)
-    scrubbed["data"] = strip_secret_field_values_in_place(
-        scrubbed.get("data"),
-        variable_references=variable_references,
-        known_variable_names=known_variable_names,
-        keep_mcp_config=keep_mcp_config,
-    )
+    try:
+        scrubbed["data"] = strip_secret_field_values_in_place(
+            scrubbed.get("data"),
+            variable_references=variable_references,
+            known_variable_names=known_variable_names,
+            keep_mcp_config=keep_mcp_config,
+            reject_unknown_bindings=reject_unknown_bindings,
+        )
+    except UnresolvedVariableBindingError as exc:
+        msg = (
+            f"Rebind field {exc} in flow '{snapshot.name}' ({snapshot.flow_id}) "
+            "to a variable owned by the project owner."
+        )
+        raise ProjectArtifactVariableBindingError(msg) from exc
     if strict_secret_safety and scrubbed.get("data") != snapshot.payload.get("data"):
         msg = f"flow file {snapshot.flow_id} contains values that cannot be safely captured"
         raise ProjectArtifactError(msg)
@@ -1162,6 +1169,7 @@ def _normalized_flow_bytes(
     scrubbed, variable_references, required_connections, model_requirements, mcp_requirements = _normalized_flow_data(
         snapshot,
         strict_secret_safety=strict_secret_safety,
+        reject_unknown_bindings=True,
         known_variable_names=known_variable_names,
         registered_mcp_servers=registered_mcp_servers,
         rewrite_file_keys=rewrite_file_keys,
@@ -1355,14 +1363,6 @@ def _build_archive(
     )
     for snapshot in snapshots:
         path = f"flows/{snapshot.flow_id}.json"
-        if variable_kinds is not None:
-            referenced_names: set[str] = set()
-            strip_secret_field_values_in_place(
-                deepcopy(snapshot.payload.get("data")), variable_references=referenced_names
-            )
-            if referenced_names - variable_kinds.keys():
-                msg = f"Cannot resolve a deployment variable kind in flow {snapshot.flow_id}"
-                raise ProjectArtifactError(msg)
         # Read from the payload as saved, before scrubbing: the packaged graph below
         # keeps only the server's name, so this is the one place the configuration is
         # still here to be handed on.
@@ -1377,7 +1377,7 @@ def _build_archive(
         ) = _normalized_flow_bytes(
             snapshot,
             strict_secret_safety=strict_secret_safety,
-            known_variable_names=known_variable_names,
+            known_variable_names=variable_kinds.keys() if variable_kinds is not None else known_variable_names,
             registered_mcp_servers=registered_mcp_servers,
             rewrite_file_keys=rewrite_file_keys,
         )
@@ -1645,6 +1645,7 @@ def _collect_dependency_refs(payload: dict[str, Any]) -> tuple[set[str], set[str
     data = payload.get("data")
     if not isinstance(data, dict):
         return mb_names, kb_names
+    # A partial workflow run can select any node, including one without edges.
     for node in data.get("nodes") or []:
         if not isinstance(node, dict):
             continue

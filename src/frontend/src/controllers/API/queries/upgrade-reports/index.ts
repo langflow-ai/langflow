@@ -6,6 +6,12 @@ import type {
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
+import {
+  type MaintenancePauseQueryOptions,
+  type MaintenancePauseStatus,
+  migrationKeys,
+  useMigrationPauseQuery,
+} from "../migration";
 import type {
   RepairOutcome,
   RepairPreview,
@@ -14,6 +20,9 @@ import type {
 } from "./types";
 
 export * from "./types";
+export * from "./use-upgrade-check";
+
+export const UPGRADE_REPORTS_PAGE_SIZE = 20;
 
 export const useGetUpgradeReports: useQueryFunctionType<
   { offset: number },
@@ -25,7 +34,7 @@ export const useGetUpgradeReports: useQueryFunctionType<
     async () =>
       (
         await api.get(getURL("UPGRADE_REPORTS"), {
-          params: { ...params, limit: 20 },
+          params: { ...params, limit: UPGRADE_REPORTS_PAGE_SIZE },
         })
       ).data,
     options,
@@ -85,15 +94,30 @@ export const useExportUpgradeReport: useMutationFunctionType<
     { ...options, retry: false },
   );
 };
-export const useUpgradeMaintenance: useQueryFunctionType<
-  undefined,
-  { maintenance: boolean; migration: boolean }
-> = (options) => {
-  const { query } = UseRequestProcessor();
-  return query(
-    ["useUpgradeMaintenance"],
-    async () => (await api.get(getURL("MAINTENANCE", { path: "status" }))).data,
-    { refetchInterval: 5000, retry: false, ...options },
+export const useUpgradeMaintenance = (options?: MaintenancePauseQueryOptions) =>
+  useMigrationPauseQuery(true, {
+    refetchInterval: 5000,
+    retry: false,
+    ...options,
+  });
+export const useSetUpgradeMaintenance = () => {
+  const { mutate, queryClient } = UseRequestProcessor();
+  return mutate(
+    ["useSetUpgradeMaintenance"],
+    async ({ enabled, reason }: { enabled: boolean; reason?: string }) => {
+      const { data } = await api.post<MaintenancePauseStatus>(
+        getURL("MAINTENANCE", { path: enabled ? "on" : "off" }),
+        enabled ? { reason } : undefined,
+      );
+      return data;
+    },
+    {
+      retry: false,
+      onSuccess: (status) =>
+        queryClient.setQueryData(migrationKeys.pause, status),
+      onSettled: () =>
+        queryClient.invalidateQueries({ queryKey: migrationKeys.pause }),
+    },
   );
 };
 export const usePreviewUpgradeRepair: useMutationFunctionType<
@@ -137,6 +161,7 @@ export const useApplyUpgradeRepair: useMutationFunctionType<
         queryClient.invalidateQueries({
           queryKey: ["useGetUpgradeRepairOutcomes"],
         });
+        queryClient.invalidateQueries({ queryKey: migrationKeys.pause });
         options?.onSettled?.(...args);
       },
     },

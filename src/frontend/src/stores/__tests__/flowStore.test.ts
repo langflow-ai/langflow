@@ -153,6 +153,7 @@ jest.mock("@/utils/utils", () => ({
 // without touching the network.
 jest.mock("@/controllers/API/agui/run-flow-bridge", () => ({
   runFlowAGUI: jest.fn(),
+  runFlowHITL: jest.fn(),
 }));
 
 // Keep reactflowUtils' real behaviour for the rest of the suite; only flip
@@ -175,8 +176,12 @@ jest.mock("../../utils/reactflowUtils", () => {
 
 import { applyEdgeChanges } from "@xyflow/react";
 import { checkCodeValidity } from "@/CustomNodes/helpers/check-code-validity";
-import type { LogsLogType, VertexBuildTypeAPI } from "@/types/api";
-import type { AllNodeType, EdgeType } from "@/types/flow";
+import type {
+  APIClassType,
+  LogsLogType,
+  VertexBuildTypeAPI,
+} from "@/types/api";
+import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
 import i18n from "../../i18n";
 import fr from "../../locales/fr.json";
 import { scapedJSONStringfy } from "../../utils/reactflowUtils";
@@ -284,6 +289,7 @@ describe("useFlowStore", () => {
       useUtilityStore.setState({
         blockedComponentTypes: new Set<string>(),
         allowCustomComponents: true,
+        retiredComponents: {},
         substituteOutdatedComponentCode: true,
       });
       useFlowStore.setState({
@@ -1108,7 +1114,11 @@ describe("useFlowStore", () => {
       ]);
     });
 
-    it("updateComponentsToUpdate should pass the custom-component policy flag into code validation", () => {
+    it("passes the custom-component policy and release retirement metadata into code validation", () => {
+      const retirement = {
+        retired_in: "1.13.0",
+        replacement: ["files_and_knowledge.Knowledge"],
+      };
       const { result } = renderHook(() => useFlowStore());
       const mockedCheckCodeValidity = checkCodeValidity as jest.Mock;
 
@@ -1120,7 +1130,10 @@ describe("useFlowStore", () => {
       });
 
       act(() => {
-        useUtilityStore.setState({ allowCustomComponents: false });
+        useUtilityStore.setState({
+          allowCustomComponents: false,
+          retiredComponents: { [updatedNode.data.type]: retirement },
+        });
         useFlowStore.setState({
           nodes: [updatedNode],
           componentsToUpdate: [],
@@ -1136,8 +1149,70 @@ describe("useFlowStore", () => {
         {},
         false,
         new Set(),
+        retirement,
       );
     });
+
+    it.each([false, true])(
+      "reports an outer Parser beside an inner group after import=%s",
+      async (prepareImport) => {
+        const { walkFlowNodes } = jest.requireActual<
+          typeof import("@/utils/grouped-nodes")
+        >("@/utils/grouped-nodes");
+        const { processDataFromFlow, updateGroupRecursion } =
+          jest.requireActual<typeof import("@/utils/reactflowUtils")>(
+            "@/utils/reactflowUtils",
+          );
+        const flow = JSON.parse(
+          JSON.stringify(
+            jest.requireActual(
+              "../../../../lfx/tests/data/component_compat/hard_flows/v1.13.0/nested_groups.json",
+            ),
+          ),
+        ) as FlowType;
+        const index = jest.requireActual<{
+          entries: [string, Record<string, APIClassType>][];
+        }>("../../../../lfx/src/lfx/_assets/component_index.json");
+        mockTemplates = Object.assign(
+          {},
+          ...index.entries.map(([, components]) => components),
+        );
+        const parser = [
+          ...walkFlowNodes(flow.data!.nodes, flow.data!.edges),
+        ].find(
+          ({ node }) =>
+            node.type === "genericNode" && node.data.type === "ParserComponent",
+        )?.node;
+        if (!parser || parser.type !== "genericNode") {
+          throw new Error("The historical nested group has no Parser");
+        }
+        parser.data.node!.outputs![0].method = "old_parse_method";
+        if (prepareImport) {
+          await processDataFromFlow(flow);
+          for (const node of flow.data!.nodes) {
+            updateGroupRecursion(node, flow.data!.edges, undefined, undefined);
+          }
+        }
+        (checkCodeValidity as jest.Mock).mockImplementation(
+          realCheckCodeValidity,
+        );
+
+        useFlowStore
+          .getState()
+          .updateComponentsToUpdate(flow.data!.nodes, flow.data!.edges);
+
+        expect(useFlowStore.getState().componentsToUpdate).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              type: "ParserComponent",
+              breakingChange: true,
+            }),
+            expect.objectContaining({ type: "URLComponent" }),
+            expect.objectContaining({ type: "SplitText" }),
+          ]),
+        );
+      },
+    );
 
     it.each(["structured", "escaped", "legacy"])(
       "reports breaking nodes inside nested groups through %s proxy handles",
@@ -1268,6 +1343,7 @@ describe("useFlowStore", () => {
         {},
         true,
         new Set(),
+        undefined,
       );
       expect(useFlowStore.getState().componentsToUpdate).toEqual([]);
     });
@@ -2419,6 +2495,128 @@ describe("useFlowStore", () => {
           threadId: "session-123",
         }),
       );
+    });
+  });
+
+  describe("buildFlow — Human Input flow in the shareable playground", () => {
+    const humanInputNode = {
+      ...mockNode,
+      id: "HumanInput-1",
+      data: { ...mockNode.data, id: "HumanInput-1", type: "HumanInput" },
+    } as AllNodeType;
+    let runFlowHITL: jest.Mock;
+    let runFlowAGUI: jest.Mock;
+
+    beforeAll(() => {
+      const bridge = jest.requireMock(
+        "@/controllers/API/agui/run-flow-bridge",
+      ) as { runFlowAGUI: jest.Mock; runFlowHITL: jest.Mock };
+      runFlowHITL = bridge.runFlowHITL;
+      runFlowAGUI = bridge.runFlowAGUI;
+      const flowsManager = jest.requireMock("../flowsManagerStore") as {
+        default: {
+          __setCurrentFlow: (flow: {
+            id: string;
+            name: string;
+            user_id: string;
+          }) => void;
+        };
+      };
+      flowsManager.default.__setCurrentFlow({
+        id: "flow-abc",
+        name: "HITL",
+        user_id: "owner-1",
+      });
+    });
+
+    beforeEach(() => {
+      runFlowHITL.mockReset();
+      runFlowAGUI.mockReset();
+      act(() => {
+        useFlowStore.setState({
+          nodes: [humanInputNode],
+          edges: [],
+          buildInfo: null,
+          flowBuildStatus: {},
+          isBuilding: false,
+          componentsToUpdate: [],
+          playgroundPage: true,
+        });
+      });
+    });
+
+    it("tells an anonymous visitor the flow cannot run instead of failing silently", async () => {
+      useUtilityStore.setState({ clientId: "client-123" });
+      useAuthStore.setState({
+        isAuthenticated: false,
+        autoLogin: false,
+        userData: null,
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowHITL).not.toHaveBeenCalled();
+      expect(runFlowAGUI).not.toHaveBeenCalled();
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "humanInput.sharedPlaygroundUnsupported",
+      });
+      expect(useFlowStore.getState().buildInfo).toEqual({
+        success: false,
+        error: ["humanInput.sharedPlaygroundUnsupported"],
+      });
+      expect(useFlowStore.getState().isBuilding).toBe(false);
+    });
+
+    it("runs the signed-in owner through the background path, filing messages under the playground flow id", async () => {
+      const visitorFlowId = uuidv5("user:owner-1_flow-abc", uuidv5.DNS);
+      useAuthStore.setState({
+        isAuthenticated: true,
+        autoLogin: false,
+        userData: { id: "owner-1" },
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowHITL).toHaveBeenCalledWith(
+        expect.objectContaining({
+          flowId: "flow-abc",
+          threadId: "s1",
+          messageFlowId: visitorFlowId,
+        }),
+      );
+    });
+
+    it("tells a signed-in visitor who is not the owner the flow cannot run, without a request", async () => {
+      useAuthStore.setState({
+        isAuthenticated: true,
+        autoLogin: false,
+        userData: { id: "user-456" },
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowHITL).not.toHaveBeenCalled();
+      expect(useFlowStore.getState().buildInfo).toEqual({
+        success: false,
+        error: ["humanInput.sharedPlaygroundUnsupported"],
+      });
+    });
+
+    it("shows the same message when the owner's run is refused", async () => {
+      useAuthStore.setState({
+        isAuthenticated: true,
+        autoLogin: false,
+        userData: { id: "owner-1" },
+      });
+      runFlowHITL.mockRejectedValue({ response: { status: 404 } });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(useFlowStore.getState().buildInfo).toEqual({
+        success: false,
+        error: ["humanInput.sharedPlaygroundUnsupported"],
+      });
+      expect(useFlowStore.getState().isBuilding).toBe(false);
     });
   });
 

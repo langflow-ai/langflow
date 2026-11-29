@@ -115,14 +115,18 @@ test(
     ];
     await page.goto("/settings/upgrade-reports");
     await expect(
-      page.getByRole("heading", { name: "Upgrade reports", exact: true }),
+      page.getByRole("heading", { name: "Upgrade compatibility", exact: true }),
     ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Import report", exact: true })
+      .click();
     await page.getByLabel("Checker report file").setInputFiles({
       name: "selected-repair.json",
       mimeType: "application/json",
       buffer: Buffer.from(`${JSON.stringify(report)}\n`),
     });
     await page
+      .getByRole("dialog")
       .getByRole("button", { name: "Import report", exact: true })
       .click();
     await expect(
@@ -174,8 +178,10 @@ test(
       expect(outcome.recovery_version_id).toBeTruthy();
       const recoveryId = outcome.recovery_version_id!;
       await expect(
-        page.getByRole("list", { name: "Update results" }),
-      ).toContainText(`Protected recovery version ${recoveryId}`);
+        page.getByRole("list", { name: "Update results" }).getByRole("link", {
+          name: `Review protected recovery version for ${name}`,
+        }),
+      ).toHaveAttribute("href", `/flow/${selected.id}?version=${recoveryId}`);
       await page.getByText("Saved update outcomes", { exact: true }).click();
       await expect(
         page.getByText("Showing 1 of 1 saved outcomes"),

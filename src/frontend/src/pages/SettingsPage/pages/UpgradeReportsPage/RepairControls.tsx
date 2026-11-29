@@ -10,17 +10,21 @@ import {
   usePreviewUpgradeRepair,
   useUpgradeMaintenance,
 } from "@/controllers/API/queries/upgrade-reports";
-import { reportTime } from "./format";
-import { repairReasonKey } from "./reasons";
+import { CustomLink } from "@/customization/components/custom-link";
+import { reportTime, verifiedStatus } from "./format";
+import { scrollToMaintenance } from "./MaintenanceControls";
+import { repairReasonKey, repairRequestErrorKey } from "./reasons";
 
 export default function RepairControls({
   reportId,
   selected,
   flows,
+  onUnappliedUpdatesChange,
 }: {
   reportId: string;
   selected: Set<string>;
   flows: ReportFlow[];
+  onUnappliedUpdatesChange: (unapplied: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
   const maintenance = useUpgradeMaintenance();
@@ -47,22 +51,95 @@ export default function RepairControls({
       (item): item is RepairResult & { data_sha256: string } =>
         item.status === "ready" && typeof item.data_sha256 === "string",
     ) ?? [];
-  const canApply = Boolean(
-    !maintenance.isError &&
-      maintenance.data?.maintenance &&
-      !maintenance.data?.migration,
-  );
+  const hasUnappliedUpdates = ready.length > 0;
+  useEffect(() => {
+    onUnappliedUpdatesChange(hasUnappliedUpdates);
+    return () => onUnappliedUpdatesChange(false);
+  }, [hasUnappliedUpdates, onUnappliedUpdatesChange]);
+  const status = verifiedStatus(maintenance);
+  const maintenanceReason = !status
+    ? t("settings.upgrade.freezeUnknown")
+    : status.migration
+      ? t("settings.upgrade.migrationPause")
+      : !status.maintenance
+        ? t("settings.upgrade.freezeRequired")
+        : status.running_jobs > 0
+          ? t("settings.upgrade.runningJobs", { count: status.running_jobs })
+          : null;
   const busy = preview.isPending || apply.isPending;
+  // One rule both disables Apply and explains why. The maintenance note above already says that reason.
+  const applyBlocker = !result
+    ? "applyNeedsPreview"
+    : !ready.length
+      ? "applyNothingReady"
+      : maintenanceReason
+        ? "maintenance"
+        : !confirmed
+          ? "applyNeedsConfirmation"
+          : null;
+  // After an apply nothing is ready, and the outcome above says why.
+  const applyReason = busy || applied ? null : applyBlocker;
+  const flowName = (flowId: string) =>
+    (
+      flows.find((flow) => flow.kind === "flow" && flow.id === flowId) ??
+      flows.find((flow) => flow.id === flowId || flow.flow_id === flowId)
+    )?.name?.trim() || flowId;
+  const flowLink = ({ flow_id: flowId, status }: RepairResult) =>
+    status === "not_found" ? (
+      flowName(flowId)
+    ) : (
+      <CustomLink
+        to={`/flow/${encodeURIComponent(flowId)}`}
+        aria-label={t("settings.upgrade.openFlow", { name: flowName(flowId) })}
+        className="text-primary underline"
+      >
+        {flowName(flowId)}
+      </CustomLink>
+    );
+  const recoveryLink = (item: RepairResult) =>
+    item.recovery_version_id && (
+      <p>
+        <CustomLink
+          to={`/flow/${encodeURIComponent(item.flow_id)}?version=${encodeURIComponent(item.recovery_version_id)}`}
+          className="text-primary underline"
+        >
+          {t("settings.upgrade.reviewRecovery", {
+            name: flowName(item.flow_id),
+          })}
+        </CustomLink>
+      </p>
+    );
+  const reasons = (item: RepairResult) => (
+    <>
+      {item.reason_codes.length > 0 && (
+        <ul>
+          {item.reason_codes.map((code) => (
+            <li key={code}>{t(repairReasonKey(code))}</li>
+          ))}
+        </ul>
+      )}
+      {item.reason_detail && <p>{item.reason_detail}</p>}
+    </>
+  );
   return (
     <section
       aria-labelledby="upgrade-repair-title"
-      className="space-y-3 rounded border p-4"
+      className="min-w-0 space-y-3 rounded-lg border p-3 sm:p-5"
     >
       <h3 id="upgrade-repair-title" className="font-medium">
         {t("settings.upgrade.repairTitle")}
       </h3>
       <p>{t("settings.upgrade.repairExplanation")}</p>
-      <p>{t("settings.upgrade.selected", { count: selected.size })}</p>
+      <p>
+        {t("settings.upgrade.selected", { count: selected.size })} ·{" "}
+        {t(
+          preview.isPending
+            ? "settings.upgrade.previewState.running"
+            : result
+              ? "settings.upgrade.previewState.done"
+              : "settings.upgrade.previewState.required",
+        )}
+      </p>
       <Button
         variant="outline"
         disabled={!selected.size || busy}
@@ -70,6 +147,7 @@ export default function RepairControls({
           setConfirmed(false);
           setApplied(false);
           setResult(null);
+          apply.reset();
           preview.mutate(
             { flow_ids: [...selected], report_id: reportId },
             {
@@ -84,12 +162,25 @@ export default function RepairControls({
       >
         {t("settings.upgrade.preview")}
       </Button>
-      {!canApply && <p role="note">{t("settings.upgrade.freezeRequired")}</p>}
-      {maintenance.isError && (
-        <p role="alert">{t("settings.upgrade.freezeUnknown")}</p>
+      {!maintenance.isPending && maintenanceReason && (
+        <p role="note">
+          <span id="upgrade-maintenance-reason">{maintenanceReason}</span>{" "}
+          <Button
+            variant="link"
+            className="h-auto p-0"
+            onClick={scrollToMaintenance}
+            ignoreTitleCase
+          >
+            {t("settings.upgrade.maintenance.manage")}
+          </Button>
+        </p>
       )}
       {(preview.isError || apply.isError) && (
-        <p role="alert">{t("settings.upgrade.repairError")}</p>
+        <p role="alert">
+          {t(
+            repairRequestErrorKey(apply.isError ? apply.error : preview.error),
+          )}
+        </p>
       )}
       {busy && <p role="status">{t("settings.upgrade.repairBusy")}</p>}
       {result && (
@@ -101,6 +192,23 @@ export default function RepairControls({
                 : "settings.upgrade.previewComplete",
             )}
           </p>
+          {applied && (
+            <div className="space-y-1 rounded-md border-l-4 border-primary bg-muted/50 px-4 py-3 text-sm">
+              <p className="font-medium">
+                {t("settings.upgrade.applyOutcome", {
+                  updated: result.results.filter(
+                    (item) => item.status === "updated",
+                  ).length,
+                  other: result.results.filter(
+                    (item) => item.status !== "updated",
+                  ).length,
+                })}
+              </p>
+              <p className="text-muted-foreground">
+                {t("settings.upgrade.maintenanceStaysOn")}
+              </p>
+            </div>
+          )}
           <dl className="text-sm">
             <dt>{t("settings.upgrade.target")}</dt>
             <dd>{result.target_version ?? t("settings.upgrade.unknown")}</dd>
@@ -114,68 +222,72 @@ export default function RepairControls({
             {result.results.map((item) => (
               <li key={item.flow_id} className="break-all">
                 <p>
-                  {flows.find((flow) => flow.id === item.flow_id)?.name ??
-                    item.flow_id}{" "}
-                  · {t(`settings.upgrade.repairStatus.${item.status}`)}
+                  {flowLink(item)} ·{" "}
+                  {t(`settings.upgrade.repairStatus.${item.status}`)}
                 </p>
-                {item.reason_codes.length > 0 && (
-                  <ul>
-                    {item.reason_codes.map((code) => (
-                      <li key={code}>{t(repairReasonKey(code))}</li>
-                    ))}
-                  </ul>
-                )}
-                {item.recovery_version_id && (
-                  <p>
-                    {t("settings.upgrade.recoveryVersion", {
-                      id: item.recovery_version_id,
-                    })}
-                  </p>
-                )}
+                {reasons(item)}
+                {recoveryLink(item)}
               </li>
             ))}
           </ul>
           {ready.length > 0 && (
-            <>
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                />
-                {t("settings.upgrade.confirmRepair", { count: ready.length })}
-              </label>
-              <Button
-                disabled={!confirmed || !canApply || busy}
-                onClick={() => {
-                  if (!result) return;
-                  apply.mutate(
-                    {
-                      flows: ready.map((item) => ({
-                        flow_id: item.flow_id,
-                        version_token: item.version_token,
-                        data_sha256: item.data_sha256,
-                      })),
-                      target_sha256: result.target_sha256,
-                      report_id: reportId,
-                    },
-                    {
-                      onSuccess: (response) => {
-                        setResult(response);
-                        setConfirmed(false);
-                        setApplied(true);
-                      },
-                    },
-                  );
-                }}
-                ignoreTitleCase
-              >
-                {t("settings.upgrade.apply", { count: ready.length })}
-              </Button>
-            </>
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                onChange={(event) => setConfirmed(event.target.checked)}
+              />
+              {t("settings.upgrade.confirmRepair", { count: ready.length })}
+            </label>
           )}
         </>
       )}
+      <div className="flex flex-wrap items-center gap-3 border-t pt-3">
+        <Button
+          disabled={busy || applyBlocker !== null}
+          aria-describedby={
+            applyReason === "maintenance"
+              ? "upgrade-maintenance-reason"
+              : applyReason
+                ? "upgrade-apply-reason"
+                : undefined
+          }
+          onClick={() => {
+            if (!result) return;
+            apply.mutate(
+              {
+                flows: ready.map((item) => ({
+                  flow_id: item.flow_id,
+                  version_token: item.version_token,
+                  data_sha256: item.data_sha256,
+                })),
+                target_sha256: result.target_sha256,
+                report_id: reportId,
+              },
+              {
+                onSuccess: (response) => {
+                  setResult(response);
+                  setConfirmed(false);
+                  setApplied(true);
+                },
+              },
+            );
+          }}
+          ignoreTitleCase
+        >
+          {ready.length
+            ? t("settings.upgrade.apply", { count: ready.length })
+            : t("settings.upgrade.applyUpdates")}
+        </Button>
+        {applyReason && applyReason !== "maintenance" && (
+          <p
+            id="upgrade-apply-reason"
+            className="text-sm text-muted-foreground"
+          >
+            {t(`settings.upgrade.${applyReason}`)}
+          </p>
+        )}
+      </div>
       <details aria-label={t("settings.upgrade.repairHistory")}>
         <summary className="cursor-pointer">
           {t("settings.upgrade.repairHistory")}
@@ -199,15 +311,10 @@ export default function RepairControls({
                     i18n.language,
                     t("settings.upgrade.unknown"),
                   )}{" "}
-                  · {item.result.flow_id} ·{" "}
+                  · {flowLink(item.result)} ·{" "}
                   {t(`settings.upgrade.repairStatus.${item.result.status}`)}
-                  {item.result.recovery_version_id && (
-                    <p>
-                      {t("settings.upgrade.recoveryVersion", {
-                        id: item.result.recovery_version_id,
-                      })}
-                    </p>
-                  )}
+                  {reasons(item.result)}
+                  {recoveryLink(item.result)}
                 </li>
               ))}
             </ul>
