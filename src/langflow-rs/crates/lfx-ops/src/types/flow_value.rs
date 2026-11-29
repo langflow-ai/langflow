@@ -1,11 +1,4 @@
-//! [`FlowValue`]: a JSON value as the engine holds it.
-//!
-//! - An object ([`FlowObj`]) keeps insertion order. Copies
-//!   share it until a write.
-//! - Text of up to 24 bytes is inline. One input shares each
-//!   long string.
-//! - A number ([`Number`]) keeps `1` and `1.0` apart, as Python
-//!   does. Example: `1e2` and `100.0` are the same number.
+//! [`FlowValue`]: a deserialized JSON value.
 
 use std::ops::{Index, IndexMut};
 
@@ -335,112 +328,60 @@ impl<T: Into<FlowValue>> FromIterator<T> for FlowValue {
 
 /// A [`FlowValue`] written in JSON syntax, built directly.
 /// Example: `flow_value!({"id": "a", "tags": ["x", 1, null]})`.
-/// A value can also be any expression with `Into<FlowValue>`.
+/// A value can also be a Rust expression converted with `FlowValue::from`.
 #[macro_export]
 macro_rules! flow_value {
-    ($($json:tt)+) => {
-        $crate::flow_value_tokens!($($json)+)
-    };
-}
-
-/// The token muncher behind [`flow_value!`].
-#[doc(hidden)]
-#[macro_export]
-macro_rules! flow_value_tokens {
-    // An array: read items up to each comma.
-    (@array [$($items:expr,)*]) => {
-        ::std::vec![$($items,)*]
-    };
-    (@array [$($items:expr),*]) => {
-        ::std::vec![$($items),*]
-    };
-    (@array [$($items:expr,)*] null $($rest:tt)*) => {
-        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value_tokens!(null)] $($rest)*)
-    };
-    (@array [$($items:expr,)*] true $($rest:tt)*) => {
-        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value_tokens!(true)] $($rest)*)
-    };
-    (@array [$($items:expr,)*] false $($rest:tt)*) => {
-        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value_tokens!(false)] $($rest)*)
-    };
-    (@array [$($items:expr,)*] [$($array:tt)*] $($rest:tt)*) => {
-        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value_tokens!([$($array)*])] $($rest)*)
-    };
-    (@array [$($items:expr,)*] {$($object:tt)*} $($rest:tt)*) => {
-        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value_tokens!({$($object)*})] $($rest)*)
-    };
-    (@array [$($items:expr,)*] $next:expr, $($rest:tt)*) => {
-        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value_tokens!($next),] $($rest)*)
-    };
-    (@array [$($items:expr,)*] $last:expr) => {
-        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value_tokens!($last),])
-    };
-    (@array [$($items:expr),*] , $($rest:tt)*) => {
-        $crate::flow_value_tokens!(@array [$($items,)*] $($rest)*)
-    };
-
-    // An object: read a key up to its colon, then a value up to
-    // its comma.
-    (@object $object:ident () () ()) => {};
-    (@object $object:ident [$($key:tt)+] ($value:expr) , $($rest:tt)*) => {
-        let _ = $object.insert(::std::string::String::from($($key)+), $value);
-        $crate::flow_value_tokens!(@object $object () ($($rest)*) ($($rest)*));
-    };
-    (@object $object:ident [$($key:tt)+] ($value:expr)) => {
-        let _ = $object.insert(::std::string::String::from($($key)+), $value);
-    };
-    (@object $object:ident ($($key:tt)+) (: null $($rest:tt)*) $copy:tt) => {
-        $crate::flow_value_tokens!(@object $object [$($key)+] ($crate::flow_value_tokens!(null)) $($rest)*);
-    };
-    (@object $object:ident ($($key:tt)+) (: true $($rest:tt)*) $copy:tt) => {
-        $crate::flow_value_tokens!(@object $object [$($key)+] ($crate::flow_value_tokens!(true)) $($rest)*);
-    };
-    (@object $object:ident ($($key:tt)+) (: false $($rest:tt)*) $copy:tt) => {
-        $crate::flow_value_tokens!(@object $object [$($key)+] ($crate::flow_value_tokens!(false)) $($rest)*);
-    };
-    (@object $object:ident ($($key:tt)+) (: [$($array:tt)*] $($rest:tt)*) $copy:tt) => {
-        $crate::flow_value_tokens!(@object $object [$($key)+] ($crate::flow_value_tokens!([$($array)*])) $($rest)*);
-    };
-    (@object $object:ident ($($key:tt)+) (: {$($inner:tt)*} $($rest:tt)*) $copy:tt) => {
-        $crate::flow_value_tokens!(@object $object [$($key)+] ($crate::flow_value_tokens!({$($inner)*})) $($rest)*);
-    };
-    (@object $object:ident ($($key:tt)+) (: $value:expr , $($rest:tt)*) $copy:tt) => {
-        $crate::flow_value_tokens!(@object $object [$($key)+] ($crate::flow_value_tokens!($value)) , $($rest)*);
-    };
-    (@object $object:ident ($($key:tt)+) (: $value:expr) $copy:tt) => {
-        $crate::flow_value_tokens!(@object $object [$($key)+] ($crate::flow_value_tokens!($value)));
-    };
-    (@object $object:ident ($($key:tt)*) ($tt:tt $($rest:tt)*) $copy:tt) => {
-        $crate::flow_value_tokens!(@object $object ($($key)* $tt) ($($rest)*) ($($rest)*));
-    };
-
     (null) => {
         $crate::types::FlowValue::Null
     };
-    (true) => {
-        $crate::types::FlowValue::Bool(true)
-    };
-    (false) => {
-        $crate::types::FlowValue::Bool(false)
-    };
-    ([]) => {
-        $crate::types::FlowValue::Array(::std::vec::Vec::new())
-    };
-    ([ $($tt:tt)+ ]) => {
-        $crate::types::FlowValue::Array($crate::flow_value_tokens!(@array [] $($tt)+))
+    ([$($items:tt)*]) => {
+        $crate::types::FlowValue::Array($crate::flow_value_tokens!(@array [] $($items)* ,))
     };
     ({}) => {
         $crate::types::FlowValue::Object($crate::types::FlowObj::new())
     };
-    ({ $($tt:tt)+ }) => {
-        $crate::types::FlowValue::Object({
-            let mut object = $crate::types::FlowObj::new();
-            $crate::flow_value_tokens!(@object object () ($($tt)+) ($($tt)+));
-            object
-        })
+    ({$($entries:tt)+}) => {{
+        let mut object = $crate::types::FlowObj::new();
+        $crate::flow_value_tokens!(@object object [] $($entries)+ ,);
+        $crate::types::FlowValue::Object(object)
+    }};
+    ($value:expr) => {
+        $crate::types::FlowValue::from($value)
     };
-    ($other:expr) => {
-        $crate::types::FlowValue::from($other)
+}
+
+/// Parses arrays and objects for [`flow_value!`].
+#[doc(hidden)]
+#[macro_export]
+macro_rules! flow_value_tokens {
+    // flow_value! appends a comma so every item has a separator.
+    // A lone comma can be left over when the input had a trailing comma.
+    (@array [$($items:expr,)*] $(,)?) => {
+        ::std::vec![$($items,)*]
+    };
+    // Keep a single token tree intact so flow_value! can recognize
+    // null and bracketed arrays or objects before parsing Rust expressions.
+    (@array [$($items:expr,)*] $item:tt, $($rest:tt)*) => {
+        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value!($item),] $($rest)*)
+    };
+    (@array [$($items:expr,)*] $item:expr, $($rest:tt)*) => {
+        $crate::flow_value_tokens!(@array [$($items,)* $crate::flow_value!($item),] $($rest)*)
+    };
+
+    // Collect key tokens until the colon, then read one value as above.
+    (@object $object:ident [] $(,)?) => {};
+    (@object $object:ident [$($key:tt)+] : $value:tt, $($rest:tt)*) => {
+        $crate::flow_value_tokens!(@insert $object [$($key)+] $crate::flow_value!($value); $($rest)*);
+    };
+    (@object $object:ident [$($key:tt)+] : $value:expr, $($rest:tt)*) => {
+        $crate::flow_value_tokens!(@insert $object [$($key)+] $crate::flow_value!($value); $($rest)*);
+    };
+    (@object $object:ident [$($key:tt)*] $next:tt $($rest:tt)*) => {
+        $crate::flow_value_tokens!(@object $object [$($key)* $next] $($rest)*);
+    };
+    (@insert $object:ident [$($key:tt)+] $value:expr; $($rest:tt)*) => {
+        let _ = $object.insert(::std::string::String::from($($key)+), $value);
+        $crate::flow_value_tokens!(@object $object [] $($rest)*);
     };
 }
 

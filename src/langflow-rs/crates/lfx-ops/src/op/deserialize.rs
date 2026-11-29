@@ -100,10 +100,6 @@ fn no_repeated_ids<'a>(ids: impl Iterator<Item = &'a str>) -> Result<(), Deseria
 /// Fail when one `update_nodes` writes one path of one node
 /// twice, which is a client bug.
 fn no_repeated_paths(updates: &[FieldUpdate]) -> Result<(), DeserializeError> {
-    #[expect(
-        clippy::mutable_key_type,
-        reason = "FlowStr's JSON cache does not affect path equality or hashing"
-    )]
     let mut seen = HashSet::default();
     for (index, update) in updates.iter().enumerate() {
         if !seen.insert((update.id.as_str(), &*update.path)) {
@@ -644,7 +640,7 @@ mod tests {
             );
             for operation in general(text).unwrap() {
                 let mut written = Vec::new();
-                operation.write_json(&mut written, crate::json::serialize::Ascii::Escape);
+                operation.encode_json(&mut written, crate::json::serialize::Format::Ascii);
                 let expected = crate::bindings::json_text(&operation.to_value());
                 assert_eq!(String::from_utf8(written).unwrap(), expected);
             }

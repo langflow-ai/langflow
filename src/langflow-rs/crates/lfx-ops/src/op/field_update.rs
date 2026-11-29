@@ -238,10 +238,6 @@ impl FieldBackward {
     /// operation, last write first.
     pub(crate) fn record(self, report: &mut Report) {
         let mut batch: Vec<FieldUpdate> = Vec::new();
-        #[expect(
-            clippy::mutable_key_type,
-            reason = "FlowStr's JSON cache does not affect path equality or hashing"
-        )]
         let mut written: HashSet<(String, NodePath)> = HashSet::default();
         for entry in self.entries.into_iter().rev() {
             let key = (entry.id.clone(), entry.path.clone());

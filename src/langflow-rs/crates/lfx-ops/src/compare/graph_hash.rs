@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::io::Write as _;
 
-use crate::json::serialize::{self, Ascii};
+use crate::json::serialize::{self, Format};
 use crate::json::{FlowObj, FlowStr, FlowValue, Number};
 use sha2::{Digest, Sha256};
 
@@ -132,9 +132,9 @@ impl HashWriter {
     }
 }
 
-/// Write a string as RFC 8785 does, which is how [`serialize`] writes it.
-fn write_string(value: &str, out: &mut HashWriter) {
-    serialize::write_str(&mut out.buf, value, Ascii::Keep);
+/// Write a stored string as RFC 8785 does.
+fn write_string(value: &FlowStr, out: &mut HashWriter) {
+    value.encode_json(&mut out.buf, Format::Utf8);
 }
 
 fn write_canonical(value: &FlowValue, out: &mut HashWriter) -> Result<()> {
@@ -337,7 +337,7 @@ pub(super) fn write_part(part: HashPart<'_>, out: &mut HashWriter) -> Result<()>
         HashPart::Object(mut parts) => {
             parts.sort_by(|a, b| utf16_cmp(a.0, b.0));
             write_list(out, (b'{', b'}'), parts, |(key, part), out| {
-                write_string(key, out);
+                Format::Utf8.encode_str(&mut out.buf, key);
                 out.put(b":");
                 write_part(part, out)
             })
