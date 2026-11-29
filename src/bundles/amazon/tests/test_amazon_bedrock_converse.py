@@ -107,11 +107,14 @@ def test_additional_model_fields_still_reach_unsupported_providers():
     assert model.additional_model_request_fields == {"max_gen_len": 512}
 
 
-def test_default_model_is_an_inference_profile_in_the_options():
+def test_default_model_is_the_us_inference_profile():
     model_input = next(i for i in AmazonBedrockConverseComponent.inputs if i.name == "model_id")
+    region_input = next(i for i in AmazonBedrockConverseComponent.inputs if i.name == "region_name")
 
-    assert model_input.value == "global.anthropic.claude-sonnet-4-6"
+    assert region_input.value == "us-east-1"
+    assert model_input.value == "us.anthropic.claude-sonnet-4-6"
     assert model_input.value in model_input.options
+    assert "global.anthropic.claude-sonnet-4-6" in model_input.options
 
 
 @pytest.mark.parametrize("model_id", ["global.anthropic.claude-sonnet-4-6", "anthropic.claude-haiku-4-5-20251001-v1:0"])

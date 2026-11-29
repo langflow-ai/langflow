@@ -51,7 +51,7 @@ class AmazonBedrockConverseComponent(LCModelComponent):
             name="model_id",
             display_name="Model ID",
             options=AWS_MODEL_IDs,
-            value="global.anthropic.claude-sonnet-4-6",
+            value="us.anthropic.claude-sonnet-4-6",
             combobox=True,
             info="Choose a model ID or enter a custom model or inference profile ID.",
         ),
