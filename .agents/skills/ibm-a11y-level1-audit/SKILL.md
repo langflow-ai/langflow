@@ -55,11 +55,10 @@ Run **both** engines when the surface is interactive UI (see `ibm-a11y-testing-g
 
 ```bash
 # Playwright IBM scans (live DOM / stateful)
-cd src/frontend
-RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5
+(cd src/frontend && RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5)
 
 # Optional: HTML triage report
-npm run a11y:html-report --silent
+(cd src/frontend && npm run a11y:html-report --silent)
 # → coverage/accessibility-reports/index.html
 
 # Ad-hoc route batch (default-loaded page only) — see ibm-a11y-route-scan for details
