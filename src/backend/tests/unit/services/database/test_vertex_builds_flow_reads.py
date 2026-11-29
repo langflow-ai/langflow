@@ -53,9 +53,11 @@ async def seeded_flows(async_session: AsyncSession):
     foreign = await _add_flow(async_session, other_owner_id)
 
     await _add_builds(async_session, first.id, offset=0)
-    # Overlapping timestamps, so a query that ignored flow_id would interleave.
-    await _add_builds(async_session, second.id, offset=0)
-    await _add_builds(async_session, foreign.id, offset=0)
+    # The other flows' builds are newer than the first flow's. If the grouping
+    # subquery lost its flow_id filter, it would take their later per-vertex
+    # maxima, and the join would drop every one of the first flow's rows.
+    await _add_builds(async_session, second.id, offset=100)
+    await _add_builds(async_session, foreign.id, offset=200)
     await async_session.commit()
     return owner_id, other_owner_id, first, second, foreign
 

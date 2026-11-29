@@ -5,13 +5,16 @@
 The `vertex_build` table carries a composite index on `(flow_id, id, timestamp)`,
 named `ix_vertex_build_flow_id_id_timestamp`.
 
-With `flow_id` first, the index narrows both queries to one flow's rows without
-scanning the table. `id` second lets the flow-scoped read group by vertex id in
-index order and look up each vertex's newest row by `(flow_id, id, timestamp)`,
-and lets the per-vertex trim read one vertex's builds directly. The flow-scoped
-read still sorts its small result by `timestamp` across vertex ids. The
-per-vertex trim reads rows in `timestamp` order, and an incremental sort handles
-the `build_id` tie-break.
+With `flow_id` first, the index lets the planner narrow both queries to one
+flow's rows instead of scanning the table. The plan tests assert this on the
+seeded data, but the choice belongs to the planner and can differ, for example
+on very small tables or with stale statistics. `id` second lets the flow-scoped
+read group by vertex id in index order and look up each vertex's newest row, and
+lets the per-vertex trim read one vertex's builds directly. The flow-scoped read
+still sorts its small result by `timestamp` across vertex ids. For the
+per-vertex trim, PostgreSQL typically handles the `build_id` tie-break with an
+incremental sort and SQLite sorts the last term of the ordering. Both are
+planner choices, not guarantees.
 
 Before this change the table carried only its primary key on `build_id` and
 `ix_vertex_build_job_id` on `job_id`. Neither `flow_id` nor `id` was indexed.
@@ -44,7 +47,8 @@ the telemetry writer is not up. Its per-vertex trim runs on every logged build
 and selects the newest rows for one `(flow_id, id)` pair in the same order.
 Without the index each logged build scans the whole table twice.
 
-The flow-scoped deletes also filter on `flow_id` and use the index:
+The flow-scoped deletes also filter on `flow_id`, so the planner can use the
+index for them:
 `delete_vertex_builds_by_flow_id` in `services/database/models/vertex_builds/crud.py`,
 and the `vertex_build` delete in `cascade_delete_flow` in `api/utils/flow_utils.py`.
 They were not timed for this change.
