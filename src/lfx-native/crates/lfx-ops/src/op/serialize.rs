@@ -118,29 +118,31 @@ impl FieldUpdate {
 impl Operation {
     /// Encode the operation as JSON text, as [`crate::json::serialize::encode_value`]
     /// encodes [`Self::to_value`], without building that value.
-    pub(crate) fn encode_json(&self, buf: &mut Vec<u8>, format: crate::json::serialize::Format) {
-        use crate::json::serialize::{encode_map, encode_seq};
+    pub(crate) fn encode_json(&self, buf: &mut Vec<u8>, escape_non_ascii: bool) {
+        use crate::json::serialize::{encode_map, encode_seq, encode_str};
         buf.extend_from_slice(b"{\"type\":");
-        format.encode_str(buf, self.kind().as_str());
+        encode_str(buf, self.kind().as_str(), escape_non_ascii);
         match self {
             Self::AddNodes(nodes) => {
                 buf.extend_from_slice(b",\"nodes\":");
                 encode_seq(buf, nodes, |buf, node| {
-                    encode_map(buf, node.as_map(), format);
+                    encode_map(buf, node.as_map(), escape_non_ascii);
                 });
             }
             Self::UpdateNodes(updates) => {
                 buf.extend_from_slice(b",\"updates\":");
-                encode_seq(buf, updates, |buf, update| update.encode_json(buf, format));
+                encode_seq(buf, updates, |buf, update| {
+                    update.encode_json(buf, escape_non_ascii);
+                });
             }
             Self::DeleteNodes(ids) | Self::DeleteEdges(ids) => {
                 buf.extend_from_slice(b",\"ids\":");
-                encode_seq(buf, ids, |buf, id| format.encode_str(buf, id));
+                encode_seq(buf, ids, |buf, id| encode_str(buf, id, escape_non_ascii));
             }
             Self::AddEdges(edges) => {
                 buf.extend_from_slice(b",\"edges\":");
                 encode_seq(buf, edges, |buf, edge| {
-                    encode_map(buf, edge.as_map(), format);
+                    encode_map(buf, edge.as_map(), escape_non_ascii);
                 });
             }
         }
@@ -150,23 +152,23 @@ impl Operation {
 
 #[cfg(feature = "bindings")]
 impl FieldUpdate {
-    fn encode_json(&self, buf: &mut Vec<u8>, format: crate::json::serialize::Format) {
-        use crate::json::serialize::{encode_seq, encode_value};
+    fn encode_json(&self, buf: &mut Vec<u8>, escape_non_ascii: bool) {
+        use crate::json::serialize::{encode_seq, encode_str, encode_value};
         buf.extend_from_slice(b"{\"id\":");
-        format.encode_str(buf, &self.id);
+        encode_str(buf, &self.id, escape_non_ascii);
         buf.extend_from_slice(b",\"path\":");
         encode_seq(buf, self.path.iter(), |buf, segment| match segment {
-            Segment::Key(key) => key.encode_json(buf, format),
+            Segment::Key(key) => key.encode_json(buf, escape_non_ascii),
             Segment::Item(key) => {
                 buf.extend_from_slice(b"{\"key\":");
-                key.encode_json(buf, format);
+                key.encode_json(buf, escape_non_ascii);
                 buf.push(b'}');
             }
         });
         match &self.change {
             Change::Set(value) => {
                 buf.extend_from_slice(b",\"op\":\"set_field\",\"value\":");
-                encode_value(buf, value, format);
+                encode_value(buf, value, escape_non_ascii);
             }
             Change::Delete => buf.extend_from_slice(b",\"op\":\"delete_field\""),
         }

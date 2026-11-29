@@ -1,7 +1,7 @@
 //! Edge handles. An edge holds each handle twice: as an object in `data`,
 //! and as a string where `œ` stands for `"`.
 
-use crate::json::serialize::{self, Format};
+use crate::json::serialize;
 use crate::json::{FlowObj, FlowValue};
 
 /// The quote character of an edge handle's string form.
@@ -38,7 +38,7 @@ pub fn handle_spells(handle: &str, object: &FlowObj) -> bool {
         return false;
     }
     let mut text = Vec::with_capacity(handle.len());
-    serialize::encode_map(&mut text, object, Format::Utf8);
+    serialize::encode_map(&mut text, object, false);
     let mut quote = [0; 4];
     let quote = HANDLE_QUOTE.encode_utf8(&mut quote).as_bytes();
     let mut handle = handle.as_bytes();

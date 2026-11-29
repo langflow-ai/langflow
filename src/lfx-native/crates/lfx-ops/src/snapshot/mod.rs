@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::flow::{edge::Edge, node::Node};
 use crate::json::FlowObj;
-use crate::json::serialize::{self, Format};
+use crate::json::serialize;
 
 use crate::compare;
 use crate::violation::error::Result;
@@ -71,7 +71,7 @@ impl GraphSnapshot {
                 &data.root,
                 data.nodes.iter().map(Node::as_map),
                 data.edges.iter().map(Edge::as_map),
-                |buf, node| serialize::encode_map(buf, node, Format::Ascii),
+                |buf, node| serialize::encode_map(buf, node, true),
             );
         })
     }
@@ -127,11 +127,11 @@ pub(crate) fn encode_graph<'g, N>(
             }
             "edges" => {
                 serialize::encode_seq(buf, edges.take().into_iter().flatten(), |buf, edge| {
-                    serialize::encode_map(buf, edge, Format::Ascii);
+                    serialize::encode_map(buf, edge, true);
                 });
             }
-            _ => serialize::encode_value(buf, value, Format::Ascii),
+            _ => serialize::encode_value(buf, value, true),
         },
-        Format::Ascii,
+        true,
     );
 }

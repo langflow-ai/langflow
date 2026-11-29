@@ -31,7 +31,7 @@ src/lfx-native/
 
 ## The crate
 
-The dependency order starts at the shared string encoder in `json::string`, followed by `types`, `map`, `json`, `flow`, `compare`, `node_input`, `violation`, `invariant`, `rule`, `validate.rs`, `snapshot`, `state`, `op`, and `bindings.rs`. Each layer can import from its own layer and earlier layers. `tests/layers.rs` checks the order. `lib.rs` re-exports the public API, such as `lfx_ops::GraphState` and `lfx_ops::apply_flow_operations`.
+The dependency order starts with `types` and `json::serialize` in the same layer, followed by `map`, the rest of `json`, `flow`, `compare`, `node_input`, `violation`, `invariant`, `rule`, `validate.rs`, `snapshot`, `state`, `op`, and `bindings.rs`. Each layer can import from its own layer and earlier layers. `tests/layers.rs` checks the order. `lib.rs` re-exports the public API, such as `lfx_ops::GraphState` and `lfx_ops::apply_flow_operations`.
 
 | Folder | What it holds |
 | --- | --- |

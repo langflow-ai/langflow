@@ -4,7 +4,7 @@
 //! The bindings turn an [`BindingError`] into their language's exception.
 
 use crate::flow_value;
-use crate::json::serialize::{self, Format};
+use crate::json::serialize;
 use crate::json::{FiniteFlowValue, FlowObj, FlowValue, NonFinite};
 
 use crate::compare;
@@ -96,7 +96,7 @@ pub type BindingResult<T = FlowValue> = Result<T, BindingError>;
 #[must_use]
 pub fn json_text(value: &FlowValue) -> String {
     let mut out = Vec::new();
-    serialize::encode_value(&mut out, value, Format::Ascii);
+    serialize::encode_value(&mut out, value, true);
     serialize::into_string(out)
 }
 
@@ -220,7 +220,7 @@ pub fn applied_json(applied: Applied, options: ApplyOptions) -> FlowObj {
 /// `buf` holds. A caller reuses `buf` for many operations.
 pub fn encode_operation_json(buf: &mut Vec<u8>, operation: &Operation) {
     buf.clear();
-    operation.encode_json(buf, Format::Ascii);
+    operation.encode_json(buf, true);
 }
 
 /// Apply operations to a graph: `{"flow_data", ...}` and what [`applied_json`] lists.
