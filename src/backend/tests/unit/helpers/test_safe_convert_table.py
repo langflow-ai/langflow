@@ -79,6 +79,7 @@ def test_backend_should_preserve_integer_ids_when_a_table_has_decimal_columns(fi
     rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in markdown.splitlines()[2:]]
     assert rows == [[str(first_id), "0.5"], [str(first_id + 1), "0.25"]]
 
+
 @pytest.mark.parametrize("converter", ["lfx", "backend"])
 @pytest.mark.parametrize("first_id", [1_234_567, 2**53])
 @pytest.mark.parametrize("clean_data_flag", [0, 1])
