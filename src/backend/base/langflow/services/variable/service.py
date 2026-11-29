@@ -10,6 +10,7 @@ from lfx.services.authorization.base import ExecutionPrincipal, ResourceVisibili
 from lfx.services.settings.constants import AGENTIC_VARIABLES
 from lfx.services.variable import VariableNotFoundError
 from lfx.services.variable.exceptions import RuntimeVariableError
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, false, func, select, update
 
 from langflow.services.auth import utils as auth_utils
@@ -139,6 +140,31 @@ class DatabaseVariableService(VariableService, Service):
         )
         return [(name, default_fields) for name, default_fields in (await session.exec(stmt)).all() if name]
 
+    async def _load_existing_variables(self, user_id: UUID | str, session: AsyncSession) -> dict[str, Variable]:
+        """Fetch every candidate variable row in a single SELECT for the import sweep.
+
+        One row per name: when a pre-migration database still holds duplicate
+        rows for a name, the first row wins, matching the old per-name
+        ``.first()`` lookup.
+        """
+        candidate_names = [
+            name
+            for name in self.settings_service.settings.variables_to_get_from_environment
+            if not is_oauth_registration_variable(name)
+        ]
+        if not candidate_names:
+            return {}
+        query = (
+            select(Variable)
+            .where(Variable.user_id == user_id, col(Variable.name).in_(candidate_names))
+            .execution_options(populate_existing=True)
+        )
+        existing: dict[str, Variable] = {}
+        for row in (await session.exec(query)).all():
+            if row.name and row.name not in existing:
+                existing[row.name] = row
+        return existing
+
     async def initialize_user_variables(self, user_id: UUID | str, session: AsyncSession) -> None:
         """Import allowed environment defaults without replacing user edits or exposing OAuth storage."""
         if not self.settings_service.settings.store_environment_variables:
@@ -179,6 +205,10 @@ class DatabaseVariableService(VariableService, Service):
             await logger.aexception("Could not resolve model-provider metadata; skipping environment variable import")
             return
 
+        # One batched lookup for the whole sweep instead of one SELECT per
+        # variable name; the loop below only reads from this map.
+        existing_variables = await self._load_existing_variables(user_id, session)
+
         for var_name in self.settings_service.settings.variables_to_get_from_environment:
             if is_oauth_registration_variable(var_name):
                 continue
@@ -210,22 +240,7 @@ class DatabaseVariableService(VariableService, Service):
                     )
                     continue
 
-                query = (
-                    select(Variable)
-                    .where(Variable.user_id == user_id, Variable.name == var_name)
-                    .execution_options(populate_existing=True)
-                )
-                try:
-                    existing = (await session.exec(query)).first()
-                except Exception as e:  # noqa: BLE001
-                    await logger.aexception(f"Error querying {var_name} variable: {e!s}")
-                    # If session got rolled back during query, stop processing
-                    if not session.is_active:
-                        await logger.awarning(
-                            f"Session rolled back during {var_name} query. Stopping variable initialization."
-                        )
-                        break
-                    continue
+                existing = existing_variables.get(var_name)
 
                 try:
                     if existing:
@@ -240,21 +255,34 @@ class DatabaseVariableService(VariableService, Service):
                             # changed timestamp still protects their user edits.
                             await logger.adebug("Preserving variable %s modified by an older worker", var_name)
                     else:
-                        variable = await self.create_variable(
-                            user_id=user_id,
-                            name=var_name,
-                            value=value,
-                            # Model Providers resolve these at runtime; Apply To Fields is user-owned.
-                            default_fields=[],
-                            type_=CREDENTIAL_TYPE,
-                            session=session,
-                        )
-                        variable.is_environment_managed = True
-                        # Keep the timestamp marker to detect edits by older
-                        # workers during a rolling upgrade.
-                        variable.updated_at = variable.created_at
-                        session.add(variable)
-                        await session.flush()
+                        try:
+                            variable = await self.create_variable(
+                                user_id=user_id,
+                                name=var_name,
+                                value=value,
+                                # Model Providers resolve these at runtime; Apply To Fields is user-owned.
+                                default_fields=[],
+                                type_=CREDENTIAL_TYPE,
+                                session=session,
+                            )
+                            variable.is_environment_managed = True
+                            # Keep the timestamp marker to detect edits by older
+                            # workers during a rolling upgrade.
+                            variable.updated_at = variable.created_at
+                            session.add(variable)
+                            await session.flush()
+                        except IntegrityError:
+                            # A concurrent startup/login import created the row
+                            # after the batched lookup; the unique key is the
+                            # backstop. Roll back so the session stays usable,
+                            # reload the map, and skip this name: the other
+                            # worker owns the row now. Names imported earlier
+                            # in this sweep are rolled back with it and picked
+                            # up again on the next startup sweep.
+                            await session.rollback()
+                            await logger.adebug(f"Skipping {var_name} variable: already exists (concurrent import).")
+                            existing_variables = await self._load_existing_variables(user_id, session)
+                            continue
                     await logger.adebug(f"Processed {var_name} variable from environment.")
                 except Exception as e:  # noqa: BLE001
                     await logger.aexception(f"Error processing {var_name} variable: {e!s}")
