@@ -42,7 +42,13 @@ function UpgradeReports() {
   );
   const items = history.data?.items ?? [];
   const total = history.data?.total ?? 0;
-  const id = params.get("report") ?? items[0]?.id ?? "";
+  const shownOffset = history.data?.offset ?? offset;
+  const landed = pickAfterPageLoad !== null && history.data?.offset === offset;
+  // Pick during the render the page lands in. A render with no report selected disables the pressed button, which drops its focus.
+  const picked = landed
+    ? items[pickAfterPageLoad === "first" ? 0 : items.length - 1]
+    : undefined;
+  const id = picked?.id ?? params.get("report") ?? items[0]?.id ?? "";
   const report = useGetUpgradeReport({ id });
   const [focusReport, setFocusReport] = useState<string | null>(null);
   useEffect(() => {
@@ -53,23 +59,23 @@ function UpgradeReports() {
     setFocusReport(null);
   }, [id, report.data?.id, focusReport]);
   useEffect(() => {
-    if (!pickAfterPageLoad || history.isFetching || !history.data) return;
-    const pick =
-      pickAfterPageLoad === "first" ? items[0] : items[items.length - 1];
-    setPickAfterPageLoad(null);
-    if (pick) setParams({ report: pick.id });
-  }, [pickAfterPageLoad, history.isFetching, history.data]);
+    // Pick from fresh data, and keep the pick until the URL shows it: the router updates the URL in a transition.
+    if (!landed || history.isFetching) return;
+    if (picked && params.get("report") !== picked.id)
+      setParams({ report: picked.id });
+    else setPickAfterPageLoad(null);
+  }, [landed, history.isFetching, picked?.id, params]);
   const select = (reportId: string, focus = false) => {
     setPickAfterPageLoad(null);
     setFocusReport(focus ? reportId : null);
     setParams({ report: reportId });
   };
   const index = items.findIndex((item) => item.id === id);
-  const position = index >= 0 ? offset + index + 1 : null;
-  const firstOnPage = position === null ? offset === 0 : position <= 1;
+  const position = index >= 0 ? shownOffset + index + 1 : null;
+  const firstOnPage = position === null ? shownOffset === 0 : position <= 1;
   const lastOnPage =
     position === null
-      ? offset + UPGRADE_REPORTS_PAGE_SIZE >= total
+      ? shownOffset + UPGRADE_REPORTS_PAGE_SIZE >= total
       : position >= total;
   const step = (by: -1 | 1) => {
     if (history.isFetching) return;
