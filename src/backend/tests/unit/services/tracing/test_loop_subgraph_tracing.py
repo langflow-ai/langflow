@@ -13,14 +13,15 @@ database. Only the optional vendor integrations are disabled.
 import asyncio
 import contextlib
 import json
-from collections import Counter
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import pytest
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.traces.model import SpanStatus, SpanTable, TraceTable
+from langflow.services.deps import get_queue_service
 from langflow.services.tracing.service import TracingService, trace_context_var
+from langflow.services.tracing.span_sorting import LANGFLOW_SPAN_NAMESPACE
 from lfx.graph.flow_builder.builder import build_flow_from_spec
 from lfx.graph.graph.base import Graph
 from lfx.services.deps import session_scope
@@ -192,16 +193,6 @@ async def _run_in_process(graph: Graph) -> None:
         await asyncio.gather(*graph._end_trace_tasks)
 
 
-async def _span_names(session, run_id: str) -> Counter:
-    spans = (await session.exec(select(SpanTable).where(SpanTable.trace_id == UUID(run_id)))).all()
-    return Counter(span.name for span in spans)
-
-
-def _display_names(built: dict) -> Counter:
-    """The minimum span set: at least one span for every vertex of the flow."""
-    return Counter(node["data"]["node"]["display_name"] for node in built["flow"]["data"]["nodes"])
-
-
 def _assert_single_trace_ended_once(lifecycle: TracerLifecycle) -> None:
     assert len(lifecycle.contexts) == 1, f"start_tracers ran {len(lifecycle.contexts)} times"
     assert len(lifecycle.end_calls) == 1, f"end_tracers ran {len(lifecycle.end_calls)} times"
@@ -226,12 +217,13 @@ async def _graph_for_new_flow(session, spec: str, *, failing_node: str | None = 
 @pytest.mark.asyncio
 async def test_should_end_single_trace_with_inner_error_when_nested_loop_iteration_fails(lifecycle, local_db):
     _, graph = await _graph_for_new_flow(local_db, NESTED_LOOP_SPEC, failing_node="P")
+    expected_error = "Unknown conversion specifier z"
 
-    with pytest.raises(ValueError, match="Unknown conversion specifier z"):
+    with pytest.raises(ValueError, match=expected_error):
         await _run_in_process(graph)
 
     _assert_single_trace_ended_once(lifecycle)
-    assert lifecycle.end_calls[0] is not None
+    assert expected_error in str(lifecycle.end_calls[0])
     trace = (await local_db.exec(select(TraceTable).where(TraceTable.id == UUID(graph._run_id)))).one()
     assert trace.status == SpanStatus.ERROR
 
@@ -243,22 +235,23 @@ async def test_should_persist_loop_body_and_post_loop_spans_through_the_build_st
     built = _build(LOOP_SPEC)
     flow_id = await create_flow(client, _flow_payload(built), logged_in_headers)
 
-    build_response = await build_flow(client, flow_id, logged_in_headers)
-    events = await get_build_events(client, build_response["job_id"], logged_in_headers)
+    job_id = (await build_flow(client, flow_id, logged_in_headers))["job_id"]
+    _, _, job_task, _ = get_queue_service().get_queue_data(job_id)
+    assert job_task is not None
+    events = await get_build_events(client, job_id, logged_in_headers)
     assert events.status_code == 200, events.text
     assert any(json.loads(line).get("event") == "end" for line in events.text.splitlines() if line.strip())
 
-    assert app_lifecycle.contexts, "the run never started a trace"
-    run_id = str(app_lifecycle.contexts[0].run_id)
-    # The build ends the trace in a background task after the stream closes.
-    for _ in range(300):
-        async with session_scope() as session:
-            if (await session.exec(select(TraceTable).where(TraceTable.id == UUID(run_id)))).first():
-                break
-        await asyncio.sleep(0.05)
-    else:
-        pytest.fail(f"trace {run_id} was not persisted within 15 seconds")
-
+    # The job drains its callbacks after the stream closes.
+    await asyncio.wait_for(asyncio.shield(job_task), timeout=15)
     _assert_single_trace_ended_once(app_lifecycle)
+    run_id = app_lifecycle.contexts[0].run_id
+    assert run_id is not None
     async with session_scope() as session:
-        assert await _span_names(session, run_id) >= _display_names(built)
+        span_ids = set((await session.exec(select(SpanTable.id).where(SpanTable.trace_id == run_id))).all())
+    missing_nodes = [
+        node
+        for node, node_id in built["node_id_map"].items()
+        if uuid5(LANGFLOW_SPAN_NAMESPACE, f"{run_id}-{node_id}") not in span_ids
+    ]
+    assert not missing_nodes, f"missing spans for {missing_nodes}"
