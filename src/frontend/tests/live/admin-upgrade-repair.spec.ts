@@ -291,6 +291,9 @@ test(
         },
       ];
       await page.goto(routePath);
+      await page
+        .getByRole("button", { name: "Import report", exact: true })
+        .click();
       await page.getByLabel("Checker report file").setInputFiles({
         name: "real-repair-report.json",
         mimeType: "application/json",
@@ -302,6 +305,7 @@ test(
           response.request().method() === "POST",
       );
       await page
+        .getByRole("dialog")
         .getByRole("button", { name: "Import report", exact: true })
         .click();
       const importedResponse = await imported;
@@ -313,7 +317,7 @@ test(
         }),
       ).toBeVisible();
       await page
-        .getByText("How to enable maintenance", { exact: true })
+        .getByText("Manage maintenance from the terminal", { exact: true })
         .click();
       await expect(
         page.getByRole("link", { name: "Maintenance instructions" }),
@@ -333,7 +337,7 @@ test(
         fullPage: true,
       });
       await page
-        .getByText("How to enable maintenance", { exact: true })
+        .getByText("Manage maintenance from the terminal", { exact: true })
         .click();
       await page
         .getByRole("checkbox", { name: `Select ${flow.name} for preview` })
@@ -352,11 +356,35 @@ test(
         headers,
       });
       expect((await unchanged.json()).data).toEqual(graph);
-      const paused = await page.request.post("/api/v1/maintenance/on", {
-        headers,
-        data: { reason: "Disposable upgrade workflow test" },
+      await page.setViewportSize({ width: 320, height: 800 });
+      const toggle = page.getByRole("button", { name: "Enable maintenance" });
+      await toggle.focus();
+      await toggle.press("Enter");
+      const enableDialog = page.getByRole("dialog", {
+        name: "Enable database maintenance?",
       });
-      expect(paused.ok()).toBeTruthy();
+      const bounds = await enableDialog.boundingBox();
+      expect(bounds).toBeTruthy();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
+      await page.runA11yScan("upgrade-maintenance-dialog-320");
+      await page.screenshot({
+        path: test.info().outputPath("upgrade-maintenance-dialog-320.png"),
+      });
+      await enableDialog
+        .getByLabel("Reason (optional)")
+        .fill("Disposable upgrade workflow test");
+      await enableDialog
+        .getByRole("button", { name: "Enable maintenance" })
+        .click();
+      await expect(enableDialog).toBeHidden();
+      await expect(
+        page.getByText("Maintenance requirements met", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Disable maintenance" }),
+      ).toBeFocused();
+      await page.setViewportSize({ width: 1280, height: 900 });
       await page
         .getByRole("checkbox", { name: /I reviewed this 1 update/ })
         .check();
@@ -413,9 +441,14 @@ test(
         "href",
         `/flow/${flow.id}?version=${recoveryId}`,
       );
-      expect(
-        (await page.request.post("/api/v1/maintenance/off", { headers })).ok(),
-      ).toBeTruthy();
+      await page.getByRole("button", { name: "Disable maintenance" }).click();
+      const disableDialog = page.getByRole("dialog", {
+        name: "Disable database maintenance?",
+      });
+      await disableDialog
+        .getByRole("button", { name: "Disable maintenance" })
+        .click();
+      await expect(disableDialog).toBeHidden();
       await expect(page.getByTestId("changes-paused-notice")).toBeEmpty({
         timeout: 45_000,
       });
