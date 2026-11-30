@@ -1641,92 +1641,64 @@ class TestProjectMCPIntegration:
             assert response.status_code == status.HTTP_409_CONFLICT
             assert "conflict" in response.json()["detail"].lower()
 
+    @pytest.mark.usefixtures("mock_mcp_settings_disabled")
     async def test_delete_project_with_mcp_server_cleanup(
-        self,
-        client: AsyncClient,
-        logged_in_headers,
-        basic_case,
-        mock_mcp_settings_enabled,  # noqa: ARG002
-        monkeypatch,
+        self, client: AsyncClient, active_user, logged_in_headers, basic_case, monkeypatch
     ):
-        """Test project deletion with MCP cleanup after a lock-retry."""
+        """A retry rolls back both rows, and OAuth shutdown happens once after commit."""
         import sqlite3
 
         from langflow.api.v1 import projects as projects_module
+        from langflow.api.v1 import projects_mcp_helpers
+        from langflow.services.database.models.mcp_server.model import MCPServer
+        from sqlalchemy.exc import OperationalError
 
-        # Create project first
-        with (
-            patch("langflow.api.v1.projects.get_settings_service") as mock_get_settings,
-            patch("langflow.api.v1.projects_mcp_helpers.get_project_streamable_http_url"),
-            patch("langflow.api.v1.projects_mcp_helpers.validate_mcp_server_for_project") as mock_validate_create,
-            patch("langflow.api.v1.projects_mcp_helpers.update_server"),
-            patch("langflow.api.v1.projects_mcp_helpers.create_api_key"),
-            patch("langflow.api.v1.projects_mcp_helpers.get_storage_service"),
-        ):
-            # Mock settings to enable MCP auto-add
-            mock_settings = MagicMock()
-            mock_settings.settings.add_projects_to_mcp_servers = True
-            mock_settings.auth_settings.AUTO_LOGIN = False
-            mock_get_settings.return_value = mock_settings
+        create_response = await client.post("api/v1/projects/", json=basic_case, headers=logged_in_headers)
+        assert create_response.status_code == status.HTTP_201_CREATED
+        project_id = UUID(create_response.json()["id"])
+        registration = MCPServer(
+            name="lf-new-project",
+            user_id=active_user.id,
+            config={"command": "uvx", "args": [f"http://localhost:7860/api/v1/mcp/project/{project_id}/streamable"]},
+        )
+        async with session_scope() as db:
+            project = await db.get(Folder, project_id)
+            project.auth_settings = {"auth_type": "oauth"}
+            db.add(registration)
+        registration_id = registration.id
 
-            mock_validation_create = MagicMock()
-            mock_validation_create.has_conflict = False
-            mock_validation_create.should_skip = False
-            mock_validation_create.server_name = "lf-new-project"
-            mock_validate_create.return_value = mock_validation_create
+        settings = projects_mcp_helpers.get_settings_service().settings
+        monkeypatch.setattr(settings, "add_projects_to_mcp_servers", True)
+        original_update_server = projects_mcp_helpers.update_server
+        attempts = 0
 
-            create_response = await client.post("api/v1/projects/", json=basic_case, headers=logged_in_headers)
-            project_id = create_response.json()["id"]
+        async def delete_registration_with_retry(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            await original_update_server(*args, **kwargs)
+            async with session_scope() as observer:
+                assert await observer.get(Folder, project_id) is not None
+                assert await observer.get(MCPServer, registration_id) is not None
+            if attempts == 1:
+                message = "database is locked"
+                statement = "DELETE FROM mcp_server"
+                raise OperationalError(statement, {}, sqlite3.OperationalError(message))
 
-        # Delete the project
-        with (
-            patch("langflow.api.v1.projects.get_settings_service") as mock_get_settings,
-            patch("langflow.api.v1.projects_mcp_helpers.validate_mcp_server_for_project") as mock_validate,
-            patch("langflow.api.v1.projects_mcp_helpers.update_server") as mock_update_server,
-            patch("langflow.api.v1.projects_mcp_helpers.get_storage_service") as mock_storage,
-        ):
-            # Mock settings to enable MCP auto-add
-            mock_settings = MagicMock()
-            mock_settings.settings.add_projects_to_mcp_servers = True
-            mock_settings.auth_settings.AUTO_LOGIN = False
-            mock_get_settings.return_value = mock_settings
-            mock_storage.return_value = MagicMock()
+        stopped_projects = []
 
-            # Mock validation - server exists and matches this project
-            mock_validation = MagicMock()
-            mock_validation.server_exists = True
-            mock_validation.project_id_matches = True
-            mock_validation.server_name = "lf-new-project"
-            mock_validate.return_value = mock_validation
+        async def stop_composer(deleted_project_id, project_name):
+            async with session_scope() as observer:
+                assert await observer.get(Folder, project_id) is None
+                assert await observer.get(MCPServer, registration_id) is None
+            stopped_projects.append((deleted_project_id, project_name))
 
-            original_retry = projects_module.retry_project_operation_on_deployment_guard
-            retry_calls = 0
-            lock_message = "database is locked"
+        monkeypatch.setattr(projects_mcp_helpers, "update_server", delete_registration_with_retry)
+        monkeypatch.setattr(projects_module, "stop_deleted_project_composer", stop_composer)
+        response = await client.delete(f"api/v1/projects/{project_id}", headers=logged_in_headers)
 
-            async def retry_after_transient_lock(**kwargs):
-                nonlocal retry_calls
-                retry_calls += 1
-                if retry_calls == 1:
-                    raise sqlite3.OperationalError(lock_message)
-                return await original_retry(**kwargs)
-
-            monkeypatch.setattr(
-                projects_module,
-                "retry_project_operation_on_deployment_guard",
-                retry_after_transient_lock,
-            )
-
-            response = await client.delete(f"api/v1/projects/{project_id}", headers=logged_in_headers)
-
-            assert response.status_code == status.HTTP_204_NO_CONTENT
-
-            # Should validate server for deletion
-            mock_validate.assert_called_once()
-            # Should call update_server with delete=True
-            mock_update_server.assert_called_once()
-            _, kwargs = mock_update_server.call_args
-            assert kwargs.get("delete") is True
-            assert kwargs.get("owns_transaction") is False
+        assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+        assert attempts == 2
+        assert stopped_projects == [(project_id, basic_case["name"])]
 
     async def test_delete_project_with_mcp_server_cleanup_legacy_sse(
         self,

@@ -42,10 +42,11 @@ from langflow.api.v1.mappers.deployments.sync import (
 from langflow.api.v1.mcp_projects import register_project_with_composer
 from langflow.api.v1.projects_files import download_project_flows, upload_project_flows
 from langflow.api.v1.projects_mcp_helpers import (
-    cleanup_mcp_on_delete,
+    delete_project_mcp_registration,
     handle_mcp_server_rename,
     reconcile_mcp_server_for_auth_update,
     register_mcp_servers_for_project,
+    stop_deleted_project_composer,
 )
 from langflow.api.v1.schemas.deployment_snapshot import (
     DeploymentSnapshot,
@@ -2269,7 +2270,6 @@ async def delete_project(
     from langflow.services.memory_base.flow_cleanup import FlowMemoryBaseCleanup, finalize_flow_memory_base_cleanup
 
     memory_base_cleanups: list[FlowMemoryBaseCleanup] = []
-    cleanup_project: Folder | None = project
 
     def _make_delete_operation(target: Folder):
         async def _delete_project_operation() -> None:
@@ -2317,8 +2317,7 @@ async def delete_project(
     # precedes it expires every instance loaded so far. The user and the row are
     # therefore re-read with awaits — a plain attribute read on expired state
     # would lazy-load outside the greenlet context and raise MissingGreenlet.
-    async def _delete_attempt(attempt: int) -> None:
-        nonlocal cleanup_project
+    async def _delete_attempt(attempt: int) -> str | None:
         # LE-2020 follow-up: a prior attempt may have populated memory_base_cleanups
         # before hitting a lock error. If this attempt short-circuits below (target
         # is None — the project was already deleted by a concurrent request), the
@@ -2332,30 +2331,35 @@ async def delete_project(
             await session.refresh(current_user)
             target = await _load_project()
         if target is None:
-            cleanup_project = None
-            return
-        cleanup_project = target
+            return None
+
+        if session.get_bind().dialect.name == "sqlite":
+            # In legacy SQLite mode, releasing the first savepoint commits unless
+            # the driver already opened an outer transaction.
+            connection = await session.connection()
+            raw_connection = await connection.get_raw_connection()
+            if not raw_connection.driver_connection.in_transaction:
+                await connection.exec_driver_sql("BEGIN")
+
+        target_name = target.name
+        uses_composer = target.auth_settings and target.auth_settings.get("auth_type") == "oauth"
         await retry_project_operation_on_deployment_guard(
             db=session,
             user_id=project_owner_id,
             project_id=project_id,
             operation=_make_delete_operation(target),
         )
+        await delete_project_mcp_registration(target_name, project_id, current_user, session)
+        await session.commit()
+        return target_name if uses_composer else None
 
     try:
-        await run_with_lock_retry(_delete_attempt, session=session, description=f"delete_project {project_id}")
-        if cleanup_project is not None:
-            await cleanup_mcp_on_delete(
-                cleanup_project,
-                project_id,
-                current_user,
-                session,
-                owns_transaction=False,
-            )
-        # Commit the project and MCP deletions before best-effort external teardown
-        # so a Memory Base's remote collection is dropped only for gone flows.
-        await session.commit()
+        composer_project_name = await run_with_lock_retry(
+            _delete_attempt, session=session, description=f"delete_project {project_id}"
+        )
         mark_committed()
+        if composer_project_name is not None:
+            await stop_deleted_project_composer(project_id, composer_project_name)
         await finalize_flow_memory_base_cleanup(memory_base_cleanups)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except HTTPException:
