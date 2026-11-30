@@ -7,9 +7,13 @@ from lfx.schema.data import Data
 from lfx_bundles.mrscraper.mrscraper_common import (
     api_token_input,
     call_sdk,
+    cookies_input,
+    optional_integer,
+    optional_text,
     page_inputs,
     page_kwargs,
     payload,
+    token_cap_input,
     url_input,
 )
 
@@ -23,7 +27,7 @@ class MrscraperScrapeMarkdown(Component):
     icon: str = "MrScraper"
     documentation: str = "https://docs.mrscraper.com"
 
-    inputs = [api_token_input(), url_input(), *page_inputs(loading=True)]
+    inputs = [api_token_input(), url_input(), *page_inputs(loading=True), token_cap_input(), cookies_input()]
 
     outputs = [Output(display_name="Markdown", name="data", method="scrape")]
 
@@ -34,5 +38,7 @@ class MrscraperScrapeMarkdown(Component):
             "scrape_markdown",
             url=(self.url or "").strip(),
             **page_kwargs(self, loading=True),
+            token_cap=optional_integer(self.token_cap, name="token_cap"),
+            cookies=optional_text(self.cookies),
         )
         return Data(data=payload(result, scalar_key="markdown"))

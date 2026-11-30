@@ -7,10 +7,13 @@ from lfx.schema.data import Data
 from lfx_bundles.mrscraper.mrscraper_common import (
     api_token_input,
     call_sdk,
+    cookies_input,
+    optional_integer,
     optional_text,
     page_inputs,
     page_kwargs,
     payload,
+    token_cap_input,
     url_input,
 )
 
@@ -37,12 +40,14 @@ class MrscraperGetScreenshot(Component):
             value="full",
             combobox=True,
             info=(
-                "Screenshot area to capture: full for the entire scroll height, top for the first viewport, "
-                "or a WIDTHxHEIGHT viewport from 100 to 3840 pixels with an optional -ZOOM percent from 25 "
-                "to 300, such as 1280x800 or 1920x1080-75."
+                "full (default) captures the entire scroll height, top captures the first viewport, "
+                "or a custom size WIDTHxHEIGHT with optional -ZOOM, e.g. 1280x800 or 1920x1080-75. "
+                "Width/height 100 to 3840, zoom 25 to 300."
             ),
         ),
         *page_inputs(loading=False),
+        token_cap_input(),
+        cookies_input(),
     ]
 
     outputs = [Output(display_name="Screenshot", name="data", method="capture")]
@@ -55,5 +60,7 @@ class MrscraperGetScreenshot(Component):
             url=(self.url or "").strip(),
             screenshot=optional_text(self.screenshot) or "full",
             **page_kwargs(self, loading=False),
+            token_cap=optional_integer(self.token_cap, name="token_cap"),
+            cookies=optional_text(self.cookies),
         )
         return Data(data=payload(result, scalar_key="screenshot"))

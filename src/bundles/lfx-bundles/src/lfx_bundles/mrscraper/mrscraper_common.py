@@ -9,24 +9,32 @@ the standard parameter descriptions used by the MrScraper CLI and SDKs.
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, quote_plus
 
 from lfx.field_typing.range_spec import RangeSpec
+from lfx.inputs.validators import validate_boolean
 from lfx.io import BoolInput, DropdownInput, IntInput, MultilineInput, SecretStrInput, StrInput
 
 if TYPE_CHECKING:
     from lfx.custom.custom_component.component import Component
 
-SDK_REQUIREMENT = "mrscraper-sdk>=0.12.0,<0.13.0"
+SDK_REQUIREMENT = "mrscraper-sdk>=0.14.0,<0.15.0"
 MISSING_SDK_MSG = f"Could not import mrscraper SDK. Please install it with `pip install '{SDK_REQUIREMENT}'`."
 DEFAULT_JSON_PROMPT = "Extract all data as complete as possible."
 
 # The dropdown maps to the SDK's tri-state browser_rendering argument.
 BROWSER_RENDERING = {"Auto": None, "Enabled": True, "Disabled": False}
+# Scrape HTML's Screenshot was once a capture choice. Flows saved with that choice
+# keep running: None means no screenshot, and full, top, or a viewport means one.
 NO_SCREENSHOT = "None"
+_CAPTURE_AREAS = ("full", "top")
+_CAPTURE_VIEWPORT = re.compile(r"([0-9]{3,4})x([0-9]{3,4})(?:-([0-9]{2,3}))?")
+_MIN_VIEWPORT_PIXELS, _MAX_VIEWPORT_PIXELS = 100, 3840
+_MIN_ZOOM_PERCENT, _DEFAULT_ZOOM_PERCENT, _MAX_ZOOM_PERCENT = 25, 100, 300
 UPGRADE_REQUIRED = (
-    "Update the {component} node in the flow editor and review its settings before running it with MrScraper SDK 0.12."
+    "Update the {component} node in the flow editor and review its settings before running it with MrScraper SDK 0.14."
 )
 
 
@@ -132,12 +140,52 @@ def optional_integer(value: str | int | None, *, name: str) -> int | None:
         raise ValueError(msg) from exc
 
 
-def screenshot_capture(*, value: str | bool | None) -> str | bool:
-    """Map the Scrape HTML screenshot choice to False or a capture string."""
+def _is_capture_area(text: str) -> bool:
+    """Return whether text is full, top, or a WIDTHxHEIGHT viewport with an optional -ZOOM."""
+    if text in _CAPTURE_AREAS:
+        return True
+    match = _CAPTURE_VIEWPORT.fullmatch(text)
+    if match is None:
+        return False
+    width, height = int(match[1]), int(match[2])
+    zoom = _DEFAULT_ZOOM_PERCENT if match[3] is None else int(match[3])
+    return (
+        _MIN_VIEWPORT_PIXELS <= width <= _MAX_VIEWPORT_PIXELS
+        and _MIN_VIEWPORT_PIXELS <= height <= _MAX_VIEWPORT_PIXELS
+        and _MIN_ZOOM_PERCENT <= zoom <= _MAX_ZOOM_PERCENT
+    )
+
+
+def _switch_text(text: str) -> bool | None:
+    """Return the boolean for text that a Langflow switch accepts, in any case, or None for other text."""
+    try:
+        return validate_boolean(text.lower())
+    except ValueError:
+        return None
+
+
+def screenshot_capture(*, value: str | bool | None) -> bool:
+    """Map the Scrape HTML Screenshot switch to the SDK's boolean.
+
+    Text that a Langflow switch accepts (true or false, 1 or 0, yes or no, in any
+    case) keeps its meaning. A flow saved while the setting was a capture choice
+    still runs: None or blank sends no screenshot, and full, top, or a
+    WIDTHxHEIGHT[-ZOOM] viewport sends one.
+    """
     if isinstance(value, bool):
-        return "full" if value else False
+        return value
     text = optional_text(value)
-    return False if text is None or text == NO_SCREENSHOT else text
+    if text is None:
+        return False
+    switch = _switch_text(text)
+    if switch is not None:
+        return switch
+    if text == NO_SCREENSHOT:
+        return False
+    if _is_capture_area(text):
+        return True
+    msg = "screenshot must be a boolean"
+    raise ValueError(msg)
 
 
 # Shared inputs. Each factory returns a fresh input so components never share instances.
@@ -149,7 +197,7 @@ def api_token_input() -> SecretStrInput:
         display_name="MrScraper API Token",
         required=True,
         password=True,
-        info="Your MrScraper API token from https://app.mrscraper.com.",
+        info="API key used to authenticate the request.",
     )
 
 
@@ -171,9 +219,8 @@ def browser_rendering_input() -> DropdownInput:
         value="Auto",
         advanced=True,
         info=(
-            "Whether to load the page in a browser: Enabled always does and Disabled never does. "
-            "Auto loads the page without a browser first and switches to a browser automatically "
-            "if the request is blocked."
+            "Whether to load the page in a browser: true enables it, false disables it unless required. "
+            "Omit to try without a browser first and switch automatically if blocked. waitForSelector forces true."
         ),
     )
 
@@ -185,7 +232,10 @@ def timeout_input() -> IntInput:
         value=300,
         range_spec=RangeSpec(step_type="int", min=1, max=330, step=1),
         advanced=True,
-        info="Maximum seconds to wait for the scrape, from 1 to 330. The HTTP request allows 30 additional seconds.",
+        info=(
+            "Maximum seconds to wait for the page to fully load before the request times out. "
+            "Increase for slow or complex pages."
+        ),
     )
 
 
@@ -195,7 +245,7 @@ def warm_start_input() -> BoolInput:
         display_name="Warm Start",
         value=False,
         advanced=True,
-        info="Whether to open the site's home page first to warm the session before loading the target URL.",
+        info="Warm up session before going directly to the target URL.",
     )
 
 
@@ -205,7 +255,7 @@ def block_resources_input() -> BoolInput:
         display_name="Block Resources",
         value=False,
         advanced=True,
-        info="Whether to block images, fonts, and stylesheets while loading the page.",
+        info="Block images, fonts, and stylesheets from loading. Speeds up scraping and reduces bandwidth usage.",
     )
 
 
@@ -216,8 +266,9 @@ def wait_for_selector_input() -> StrInput:
         value="",
         advanced=True,
         info=(
-            "CSS selector or text to wait for on the page before returning the result, up to 500 characters. "
-            "Leave blank to return the page without waiting."
+            "Pause until a specific CSS selector or text appears on the page. "
+            "Useful for content that loads asynchronously after the initial page load. "
+            "Requires a rendered page. Setting this parameter automatically forces browserRendering to true."
         ),
     )
 
@@ -228,10 +279,7 @@ def geo_code_input() -> StrInput:
         display_name="Geo Code",
         value="",
         advanced=True,
-        info=(
-            "Two-letter country code to load the page from, sent in lowercase. "
-            "Leave blank to use the API default (United States)."
-        ),
+        info="Two-letter country code to load the page from, sent in lowercase.",
     )
 
 
@@ -244,8 +292,7 @@ def max_age_input() -> IntInput:
         advanced=True,
         info=(
             "Return a cached result of the same request when it is newer than the selected age. "
-            "A cached result costs the same tokens as the original scrape. Up to 604800000 (7 days); "
-            "0 always scrapes fresh."
+            "Set to 0 to always fetch fresh results. A cached result costs the same tokens as the original scrape."
         ),
     )
 
@@ -256,7 +303,42 @@ def max_retries_input() -> StrInput:
         display_name="Max Retries",
         value="",
         advanced=True,
-        info="Maximum number of retries, as a nonnegative integer. Leave blank for no limit.",
+        info="Maximum number of retries, as a nonnegative integer. Omit this parameter for no limit.",
+    )
+
+
+def token_cap_input() -> StrInput:
+    return StrInput(
+        name="token_cap",
+        display_name="Token Cap",
+        value="",
+        advanced=True,
+        info=(
+            "Maximum total tokens the scrape and its retries can use. "
+            "Automatic retries are bounded by this cap, so the total tokens for a single run stay at or below "
+            "the value you set. Omit for no limit."
+        ),
+    )
+
+
+def cookies_input() -> SecretStrInput:
+    # Session cookies are credentials, so this is a password field like the API token:
+    # Langflow masks it in the editor and clears it from a flow exported without API
+    # keys. The components still leave a blank field out and trim a value before sending.
+    return SecretStrInput(
+        name="cookies",
+        display_name="Cookies",
+        password=True,
+        load_from_db=False,
+        required=False,
+        advanced=True,
+        value="",
+        info=(
+            "Cookies to send to the target site, as name=value pairs separated by semicolons (URL-encoded), "
+            "for pages behind a login session. The gateway sends them as the Cookie header and never forwards "
+            "the parameter itself. A standard Cookie request header works too; this parameter wins when both "
+            "are sent. Requests with cookies skip the result cache."
+        ),
     )
 
 

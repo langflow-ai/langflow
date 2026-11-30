@@ -96,6 +96,54 @@
       "distribution": "langflow",
       "source_version": "1.13.4",
       "target_version": "1.14.0"
+    },
+    {
+      "id": "c795f007113d3aabe726f30949db7d4d296cfa6eba99a3d43ad64d2cd3308181",
+      "reason": "Accept the documented MrScraper Status contract change with saved-flow update guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-c795f007113d.md",
+      "distribution": "langflow",
+      "source_version": "1.13.4",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "863551410349eeebeea498024461f54eeb2d96bc16468846387fa1f7f2109a51",
+      "reason": "Accept the documented MrScraper Scrape HTML contract change with saved-flow update guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-863551410349.md",
+      "distribution": "langflow",
+      "source_version": "1.13.4",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "2c0ea1b797d09c190c7c11a0bd109d21f23a4ece6b88af5b4b694ced7b05b1da",
+      "reason": "Accept the documented MrScraper Web Search contract change with saved-flow update guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-2c0ea1b797d0.md",
+      "distribution": "langflow",
+      "source_version": "1.13.4",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "2929d71e1d6a4cfd305c4c14177eb5247351d9c36cca15444bcc2e5435a8257b",
+      "reason": "Accept the documented MrScraper Status contract change with saved-flow update guidance.",
+      "release_note": "docs/release_notes/compatibility/lfx-bundles-2929d71e1d6a.md",
+      "distribution": "lfx-bundles",
+      "source_version": "1.3.11",
+      "target_version": "1.3.12"
+    },
+    {
+      "id": "49bcec14f34e3279119986957497a214be42bed78c0a0dbe64b2596e9caf0e00",
+      "reason": "Accept the documented MrScraper Scrape HTML contract change with saved-flow update guidance.",
+      "release_note": "docs/release_notes/compatibility/lfx-bundles-49bcec14f34e.md",
+      "distribution": "lfx-bundles",
+      "source_version": "1.3.11",
+      "target_version": "1.3.12"
+    },
+    {
+      "id": "19d596ecd241a102b3c1cef8701452383684627cffd8fd4f3f71a27e94c137ff",
+      "reason": "Accept the documented MrScraper Web Search contract change with saved-flow update guidance.",
+      "release_note": "docs/release_notes/compatibility/lfx-bundles-19d596ecd241.md",
+      "distribution": "lfx-bundles",
+      "source_version": "1.3.11",
+      "target_version": "1.3.12"
     }
   ]
 }

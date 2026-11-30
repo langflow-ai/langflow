@@ -1,18 +1,21 @@
 """MrScraper Scrape HTML, retaining the existing MrscraperFetchHtml identifier."""
 
 from lfx.custom.custom_component.component import Component
-from lfx.io import DropdownInput, Output
+from lfx.io import BoolInput, Output
 from lfx.schema.data import Data
 
 from lfx_bundles.mrscraper.mrscraper_common import (
-    NO_SCREENSHOT,
     api_token_input,
     call_sdk,
+    cookies_input,
+    optional_integer,
+    optional_text,
     page_inputs,
     page_kwargs,
     payload,
     require_updated_node,
     screenshot_capture,
+    token_cap_input,
     url_input,
 )
 
@@ -29,20 +32,18 @@ class MrscraperFetchHtml(Component):
     inputs = [
         api_token_input(),
         url_input(),
-        DropdownInput(
+        *page_inputs(loading=True),
+        BoolInput(
             name="screenshot",
             display_name="Screenshot",
-            options=[NO_SCREENSHOT, "full", "top"],
-            value=NO_SCREENSHOT,
-            combobox=True,
+            value=False,
             info=(
-                "Screenshot to capture with the HTML: None for no screenshot, full for the entire page, "
-                "top for the first viewport, or a WIDTHxHEIGHT viewport from 100 to 3840 pixels with an "
-                "optional -ZOOM percent from 25 to 300, such as 1280x800 or 1920x1080-75. "
-                "Setting a screenshot also sends browserRendering=true."
+                "Capture a screenshot too (forces browser rendering). "
+                "Set to true to include a screenshot, or false (default) for none."
             ),
         ),
-        *page_inputs(loading=True),
+        token_cap_input(),
+        cookies_input(),
     ]
 
     outputs = [Output(display_name="HTML", name="data", method="fetch")]
@@ -56,5 +57,7 @@ class MrscraperFetchHtml(Component):
             url=(self.url or "").strip(),
             **page_kwargs(self, loading=True),
             screenshot=screenshot_capture(value=self.screenshot),
+            token_cap=optional_integer(self.token_cap, name="token_cap"),
+            cookies=optional_text(self.cookies),
         )
         return Data(data=payload(result, scalar_key="html"))

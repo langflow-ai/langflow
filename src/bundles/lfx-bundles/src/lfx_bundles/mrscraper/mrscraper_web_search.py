@@ -36,10 +36,7 @@ class MrscraperWebSearch(Component):
             name="country",
             display_name="Country",
             value="",
-            info=(
-                "Two-letter country code to search from, sent in lowercase. "
-                "Leave blank to use the API default (United States)."
-            ),
+            info="Two-letter country code to search from, sent in lowercase.",
         ),
         IntInput(
             name="num_results",

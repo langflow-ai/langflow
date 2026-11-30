@@ -8,9 +8,11 @@ from lfx_bundles.mrscraper.mrscraper_common import (
     DEFAULT_JSON_PROMPT,
     api_token_input,
     call_sdk,
+    optional_integer,
     page_inputs,
     page_kwargs,
     payload,
+    token_cap_input,
     url_input,
 )
 
@@ -19,10 +21,7 @@ class MrscraperScrapeJson(Component):
     """Extract structured JSON from one page through the SDK."""
 
     display_name: str = "MrScraper Scrape JSON"
-    description: str = (
-        "Extract structured JSON from a page using a natural-language prompt. "
-        "Append Json Schema: and a JSON schema to shape the output."
-    )
+    description: str = "Extract structured JSON from a page using a natural-language prompt."
     name = "MrscraperScrapeJson"
     icon: str = "MrScraper"
     documentation: str = "https://docs.mrscraper.com"
@@ -36,8 +35,8 @@ class MrscraperScrapeJson(Component):
             value=DEFAULT_JSON_PROMPT,
             tool_mode=True,
             info=(
-                "Instructions describing the data to extract. "
-                "Append Json Schema: and a JSON schema to shape the output."
+                "Describe the data shape you want back (e.g. fields like title, price, rating). "
+                "This prompt only parses the scraped content. It cannot instruct the scraper flow itself."
             ),
         ),
         BoolInput(
@@ -55,6 +54,7 @@ class MrscraperScrapeJson(Component):
             advanced=True,
             info="Whether to include a base64 screenshot in the response.",
         ),
+        token_cap_input(),
     ]
 
     outputs = [Output(display_name="Extracted Data", name="data", method="extract")]
@@ -69,5 +69,6 @@ class MrscraperScrapeJson(Component):
             html=self.html,
             **page_kwargs(self, loading=True),
             screenshot=self.screenshot,
+            token_cap=optional_integer(self.token_cap, name="token_cap"),
         )
         return Data(data=payload(result))

@@ -32,7 +32,7 @@ def _api_token_input() -> SecretStrInput:
         display_name="MrScraper API Token",
         required=True,
         password=True,
-        info="Your MrScraper API token. Get yours at https://app.mrscraper.com.",
+        info="API key used to authenticate the request.",
     )
 
 

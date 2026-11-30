@@ -37,6 +37,4 @@ def migrate_mrscraper_html_field(
     value = saved_field.get("value")
     if field_name == "max_retries" and saved_field.get("type") == "int" and type(value) is int:
         return {**saved_field, "type": "str", "value": str(value)}
-    if field_name == "screenshot" and saved_field.get("type") == "bool" and isinstance(value, bool):
-        return {**saved_field, "type": "str", "value": "full" if value else "None"}
     return None
