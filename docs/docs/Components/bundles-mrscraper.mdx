@@ -10,82 +10,122 @@ import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-ins
 
 <Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support third-party integrations with Langflow.
 
-The **MrScraper** bundle provides three components: **Account**, **Scraper API**, and **Web Search**. They use `mrscraper-sdk` version `0.6.x`. Install the provider dependencies with `pip install "lfx-bundles[mrscraper]"`, then enter your API token from [the MrScraper app](https://app.mrscraper.com) in each component's **MrScraper API Token** field.
-
-All three components return the API payload as [`Data`](/data-types#json). The SDK's `status_code` and `headers` envelope is removed. Object responses are preserved; text and list responses are wrapped in a field so they remain valid Langflow data. API, authentication, and network errors fail the component.
-
-## MrScraper Account
-
-Check account identity, subscription status, token quota, and rate limits. This component calls `GET https://api.app.mrscraper.com/api/v1/subscription-accounts`.
+The **MrScraper** bundle provides seven components that follow the [MrScraper Scraper API reference](https://docs.mrscraper.com/docs/api/scraper-api/scrape-html): **Status**, **Scrape HTML**, **Scrape Markdown**, **Get Screenshot**, **Scrape Brand**, **Scrape JSON**, and **Web Search**. They use `mrscraper-sdk` version `0.14.x`. Install the provider dependencies with `pip install "lfx-bundles[mrscraper]"`, then enter an API key from [the MrScraper app](https://app.mrscraper.com) in each component's **MrScraper API Token** field.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| MrScraper API Token (`api_token`) | Required | Your account's API token, stored as a secret. |
-| Timeout (seconds) (`timeout`) | `30` | Positive HTTP request timeout. |
+| MrScraper API Token (`api_token`) | Required | API key used to authenticate the request. |
 
-The output includes `subscription_status`, `enterprise`, `token_usage`, `token_limit`, `token_remaining`, `usage_percent`, `rate_limit`, `rate_ttl`, `auto_renew`, `ends_at`, and `user` with `name`, `email`, and `verified`. Remaining tokens are clamped to zero when usage exceeds the limit. API keys and billing identifiers are excluded.
+All seven components return the API payload as [`Data`](/data-types#json). The SDK's `status_code` and `headers` envelope is removed. Object responses are preserved; text responses are wrapped in a field (`html` for **Scrape HTML** and `markdown` for **Scrape Markdown**) so they remain valid Langflow data. API, authentication, and network errors fail the component. The API key is sent in request headers, never in the URL, and error messages hide the value of the `cookies` request parameter.
 
-For example, connect **Account** to a **Parser** to read `token_remaining` before starting a scraping workflow.
+## Shared page settings
 
-## MrScraper Scraper API
-
-Fetch HTML, Markdown, screenshots, or a combination. This component sends `POST https://api.mrscraper.com`. The request body contains `url`, `maxRetries`, and optional `tokenCap`; page options and the API token are query parameters.
+**Scrape HTML**, **Scrape Markdown**, **Get Screenshot**, and **Scrape JSON** share these settings, except as noted below. The settings are in each component's advanced options. Blank optional fields are left out of the request. These four components always send `saveResult=true`, so results are saved to the dashboard Result tab.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| MrScraper API Token (`api_token`) | Required | Your API token. |
-| URL (`url`) | Required | Target page URL. Available in Tool Mode. |
-| HTML (`html`) | `true` | Request HTML. |
-| Markdown (`markdown`) | `false` | Request Markdown, independently of HTML. |
-| Screenshot (`screenshot`) | `false` | Capture a screenshot; always enables browser rendering. |
-| Browser Rendering (`browser_rendering`) | `Auto` | `Auto` tries without a browser before falling back. `Enabled` forces rendering; `Disabled` disables it unless Screenshot is enabled. |
-| Super (`super`) | `false` | Enable real device routing independently of browser rendering. |
-| Timeout (seconds) (`timeout`) | `120` | Page timeout from 1 to 300 seconds. The SDK adds 30 seconds for the HTTP deadline. |
-| Geo Code (`geo_code`) | `US` | Geolocation country code. |
-| Proxy Country (`proxy_country`) | Empty | Optional `proxyCountry` value. |
-| Use Proxy (`use_proxy`) | `true` | Allow the API to use a proxy. |
-| Custom Proxy (`proxy`) | Empty | Optional secret proxy in `username:password@host:port` form. |
-| Block Resources (`block_resources`) | `false` | Block images, CSS, and fonts. |
-| Bypass Proxy (`bypass_proxy`) | `false` | Enable the API's proxy bypass behavior. |
-| Wait for Selector (`wait_for_selector`) | Empty | Wait for a CSS selector. |
-| Visit Home Page First (`home_page`) | `false` | Visit the site's root first; sent as `warmStart=true`. |
-| Cookie Jar (`cookie_jar`) | Empty | Optional configuration such as `domain=example.com&country=us&max_used=100&max_age=50m`. |
-| Target Headers (`headers`) | Empty | Target request headers as a JSON object string. |
-| Max Retries (`max_retries`) | `3` | Nonnegative maximum retries; `0` is preserved. |
-| Token Cap (`token_cap`) | Empty | Optional nonnegative integer retry budget; blank leaves it unset and `0` is preserved. |
-| Stream (`stream`) | `Auto` | `Auto` leaves streaming unset; `Enabled` or `Disabled` sends an explicit value. The SDK buffers the response. |
-| Discard Token Secret (`discard_token_secret`) | Empty | Optional secret `x-discard-token-secret` request header. |
+| Browser Rendering (`browser_rendering`) | `Auto` | Whether to load the page in a browser: true enables it, false disables it unless required. Omit to try without a browser first and switch automatically if blocked. waitForSelector forces true. |
+| Timeout (seconds) (`timeout`) | `300` | Maximum seconds to wait for the page to fully load before the request times out. Increase for slow or complex pages. |
+| Warm Start (`warm_start`) | `false` | Warm up session before going directly to the target URL. |
+| Block Resources (`block_resources`) | `false` | Block images, fonts, and stylesheets from loading. Speeds up scraping and reduces bandwidth usage. |
+| Wait for Selector (`wait_for_selector`) | Blank | Pause until a specific CSS selector or text appears on the page. Useful for content that loads asynchronously after the initial page load. Requires a rendered page. Setting this parameter automatically forces browserRendering to true. |
+| Geo Code (`geo_code`) | Blank | Two-letter country code to load the page from, sent in lowercase. |
+| Max Age (milliseconds) (`max_age`) | `0` | Return a cached result of the same request when it is newer than the selected age. Set to 0 to always fetch fresh results. A cached result costs the same tokens as the original scrape. |
+| Max Retries (`max_retries`) | Blank | Maximum number of retries, as a nonnegative integer. Omit this parameter for no limit. |
+| Token Cap (`token_cap`) | Blank | Maximum total tokens the scrape and its retries can use. Automatic retries are bounded by this cap, so the total tokens for a single run stay at or below the value you set. Omit for no limit. |
+| Cookies (`cookies`) | Blank | Cookies to send to the target site, as name=value pairs separated by semicolons (URL-encoded), for pages behind a login session. The gateway sends them as the Cookie header and never forwards the parameter itself. A standard Cookie request header works too; this parameter wins when both are sent. Requests with cookies skip the result cache. |
 
-Only the URL and output options are shown initially; open the component's advanced settings for the remaining controls. To retrieve all representations, enter `https://example.com` and enable **HTML**, **Markdown**, and **Screenshot**. Screenshot also enables browser rendering when **Browser Rendering** is `Disabled`.
+- **Browser Rendering** sends `browserRendering=true` for `Enabled` and `browserRendering=false` for `Disabled`, and leaves the parameter out for `Auto`. A **Wait for Selector** value sends `browserRendering=true` whatever the choice. **Get Screenshot** has no **Browser Rendering**, **Warm Start**, or **Block Resources** setting; it always sends `browserRendering=true`.
+- **Timeout** accepts 1 to 330 seconds, and the HTTP request waits 30 seconds longer than the timeout.
+- **Wait for Selector** accepts up to 500 characters. **Max Age** accepts up to `604800000` (7 days). An explicit **Max Retries** of `0` is sent.
+- **Token Cap** accepts a whole number of 1 or more. **Scrape HTML**, **Scrape Markdown**, **Get Screenshot**, and **Scrape JSON** accept it.
+- **Cookies** is trimmed and sent as the last query parameter, so `cookie_name=value` is sent as `cookies=cookie_name%3Dvalue`. Requests with cookies skip the result cache. **Cookies** is a password field: Langflow masks its value in the editor and clears it when you export a flow without **Save with my API keys**. **Scrape HTML**, **Scrape Markdown**, and **Get Screenshot** accept it; **Scrape JSON** does not.
 
-JSON object responses pass through unchanged, including combined HTML, Markdown, and screenshot responses. Text responses are returned as `{"html": "..."}`; the `html` field name is retained for existing flows and can contain Markdown when only Markdown is requested. Other non-object payloads also use the `html` field. Inspect the response before assuming it contains an HTML string.
+## MrScraper Status
+
+Check account usage, rate limits, and subscription status. This component calls `GET https://api.app.mrscraper.com/api/v1/subscription-accounts` and takes only the **MrScraper API Token**.
+
+The output contains selected status fields under `data`, such as `data.tokenLimit`, `data.tokenUsage`, `data.subscriptionItem`, and `data.scraperAllowance`. For example, connect **Status** to a **Parser** to read `data.tokenUsage` before starting a scraping workflow.
+
+## MrScraper Scrape HTML
+
+Retrieve the raw HTML of a page. Browser rendering is optional. This component sends `GET https://api.mrscraper.com` with `html=true` and `markdown=false`, the **URL**, the shared page settings, and **Screenshot**.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| URL (`url`) | Required | Absolute HTTP or HTTPS URL of the page to process. |
+| Screenshot (`screenshot`) | `false` | Capture a screenshot too (forces browser rendering). Set to true to include a screenshot, or false (default) for none. |
+
+**URL** is available in Tool Mode. **Screenshot** is always sent, and turning it on also sends `browserRendering=true`, even when **Browser Rendering** is `Disabled`.
+
+Without a screenshot, the output is `{"html": "..."}`. With a screenshot, the API returns JSON with `html` and a base64 `screenshot`, which passes through unchanged.
+
+## MrScraper Scrape Markdown
+
+Retrieve a page as clean Markdown. Browser rendering is optional. This component sends `GET https://api.mrscraper.com` with `markdown=true`, `html=false`, and `screenshot=false`, the **URL**, and the shared page settings. The output is `{"markdown": "..."}`.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| URL (`url`) | Required | Absolute HTTP or HTTPS URL of the page to process. |
+
+**URL** is available in Tool Mode.
+
+## MrScraper Get Screenshot
+
+Capture a base64 PNG screenshot of the full page, the first viewport, or a custom viewport. Browser rendering is always enabled. This component sends `GET https://api.mrscraper.com` with the **URL**, `screenshot` set to the chosen area, `html=false`, `markdown=false`, and `browserRendering=true`, plus the shared **Timeout**, **Wait for Selector**, **Geo Code**, **Max Age**, **Max Retries**, **Token Cap**, and **Cookies** settings.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| URL (`url`) | Required | Absolute HTTP or HTTPS URL of the page to process. |
+| Screenshot (`screenshot`) | `full` | full (default) captures the entire scroll height, top captures the first viewport, or a custom size WIDTHxHEIGHT with optional -ZOOM, e.g. 1280x800 or 1920x1080-75. Width/height 100 to 3840, zoom 25 to 300. |
+
+**URL** is available in Tool Mode. For **Screenshot**, select `full` or `top`, or type a viewport size.
+
+The output contains the base64 `screenshot` and the page `html`, which the API includes even though `html=false` is sent.
+
+## MrScraper Scrape Brand
+
+Extract a website's colors, typography, logos, and social links as JSON. This component takes only the **MrScraper API Token** and the **URL**. It sends `GET https://api.mrscraper.com` with `action=brand-scraping`, the **URL**, and `bundle=none`, and the HTTP request waits up to 120 seconds.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| URL (`url`) | Required | Absolute HTTP or HTTPS URL of the page to process. |
+
+**URL** is available in Tool Mode.
+
+The output contains `message` and a `data` object with `job_id`, `status`, `url`, `final_url`, `brand`, and `error`. Brand fields can be `null` when a site does not declare them.
+
+## MrScraper Scrape JSON
+
+Extract structured JSON from a page using a natural-language prompt. This component sends `GET https://api.mrscraper.com` with `agent=general`; when the encoded URL would exceed 8,000 characters, it switches to `POST` with `url`, `prompt`, and `agent` in a JSON body and the other settings, including **Token Cap**, in the query.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| URL (`url`) | Required | Absolute HTTP or HTTPS URL of the page to process. |
+| Prompt (`prompt`) | `Extract all data as complete as possible.` | Describe the data shape you want back (e.g. fields like title, price, rating). This prompt only parses the scraped content. It cannot instruct the scraper flow itself. |
+| Include HTML (`html`) | `true` | Whether to include the page HTML in the response. |
+| Include Screenshot (`screenshot`) | `false` | Whether to include a base64 screenshot in the response. |
+
+**URL** and **Prompt** are available in Tool Mode. **Include Screenshot** does not change **Browser Rendering**.
+
+**Scrape JSON** also accepts the shared page settings except **Cookies**, and always sends `saveResult=true`. Extracted fields are in `data`; the output also contains `success`, `token_usage`, `status`, and `error`. A failed run returns `success: false`.
 
 ## MrScraper Web Search
 
-Search Google using query text or a full Google search URL. This component sends `POST https://sync.scraper.mrscraper.com/api/google/serp/v2/sync`.
+Search the web and return ranked results with titles, URLs, descriptions, and sources. This component sends `GET https://api.mrscraper.com` with `action=websearch`.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| MrScraper API Token (`api_token`) | Required | Your API token. |
-| Query or Google URL (`url`) | Required | Query text or Google search URL. Available in Tool Mode. |
-| Raw HTML (`raw`) | `true` | Return HTML regardless of Format. Disable this to request structured JSON. |
-| Format (`format`) | `json` | `json` or `html`, used when Raw HTML is disabled. |
-| Region (`region`) | Empty | Optional country code; overrides `gl` from a URL. |
-| Language (`language`) | Empty | Optional language code; overrides `hl` from a URL. |
-| Page (`page`) | Empty | Optional positive integer page; overrides `start` from a URL. |
-| Render JavaScript (`render_js`) | `false` | Render JavaScript-dependent search features. |
-| Timeout (seconds) (`timeout`) | `600` | Positive HTTP request timeout. |
+| Search Query (`query`) | Required | Search query text, trimmed before sending, containing 1 to 1000 characters. |
+| Country (`country`) | Blank | Two-letter country code to search from, sent in lowercase. |
+| Number of Results (`num_results`) | `10` | Number of search results to request, as an integer from 10 to 100. Fewer results may be returned. |
 
-The SDK extracts `q`, `gl`, `hl`, and `start` from Google URLs. For example, `https://www.google.com/search?q=running+shoes&gl=us&hl=en&start=20` searches for `running shoes` in region `us`, language `en`, on page `3`. Explicit component settings override URL values.
+**Search Query** is available in Tool Mode.
 
-For structured results, enter `python web scraping`, disable **Raw HTML**, and select **Format: json**. JSON objects pass through unchanged; HTML, list, and other scalar responses are wrapped as `{"result": ...}`.
+The output contains `success`, `message`, and a `data` array whose rows include `rank`, `title`, `url`, `description`, and `source`. The HTTP request waits up to 120 seconds.
 
-## Updating existing flows
+## Retired components
 
-**MrScraper Fetch Rendered HTML** is now displayed as **MrScraper Scraper API**. Its class and saved-flow identifier remain `MrscraperFetchHtml`, its output name remains `data`, and plain text output keeps the `html` field. Existing URL, timeout, geolocation, and resource-blocking settings remain available. Browser rendering now defaults to the SDK's automatic fallback; select **Enabled** to always use a browser.
-
-The previous AI Agent Scraper, Batch Scrape URLs, Crawl Website, Get Result Detail, Get Results, Run AI Scraper, and Run Manual Scraper components have been removed. Their historical migration entries remain for old flow identification, but those operations have no equivalent in this three-component bundle. Replace affected nodes with **Scraper API** for page retrieval or **Web Search** for discovery, and update downstream parsing. A prompt-driven extraction workflow can connect page content to a language model; it requires rebuilding the workflow rather than an automatic node conversion.
-
-Flows saved with one of these components still load. `lfx upgrade` reports each such node as retired, and running the flow fails with a message that names **Scraper API** as the replacement.
+The bundle keeps placeholders for the AI Agent Scraper, Batch Scrape URLs, Crawl Website, Get Result Detail, Get Results, Run AI Scraper, and Run Manual Scraper components, which have no equivalent. A saved node of one of these components loads with its fields and connections, but running it fails with a message that names **MrScraper Scrape HTML** as the replacement. Use **Scrape JSON** for prompt-driven extraction from a single page.
 
 For more information, see the [MrScraper documentation](https://docs.mrscraper.com).

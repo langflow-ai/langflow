@@ -56,18 +56,25 @@ from the generated aggregate extras because Langflow installs them directly.
 
 ## MrScraper
 
-Install `pip install "lfx-bundles[mrscraper]"` for the MrScraper SDK 0.6.x.
-The bundle exposes three components: **MrScraper Account** for subscription and
-usage, **MrScraper Scraper API** for HTML, Markdown, and screenshots, and
-**MrScraper Web Search** for Google results. Each accepts a secret API token
-from [the MrScraper app](https://app.mrscraper.com).
+Install `pip install "lfx-bundles[mrscraper]"` for the MrScraper SDK 0.14.x.
+The bundle exposes seven components that follow the MrScraper Scraper API
+reference: **MrScraper Status** for account usage and subscription status, **MrScraper Scrape
+HTML**, **MrScraper Scrape Markdown**, **MrScraper Get Screenshot**,
+**MrScraper Scrape Brand**, **MrScraper Scrape JSON**, and **MrScraper Web
+Search**. Each takes an API key from
+[the MrScraper app](https://app.mrscraper.com) in its secret
+**MrScraper API Token** field.
 
-The Scraper API retains the existing `MrscraperFetchHtml` identifier and plain
-text `html` output field. The seven legacy AI, crawling, batch, rerun, and
-results components have been removed. See the
-[component reference and migration guide](../../../docs/docs/Components/bundles-mrscraper.mdx)
-for parameters, output formats, and flow updates. Disable **Raw HTML** in Web
-Search to request structured JSON results.
+Scrape HTML, Scrape Markdown, Get Screenshot, and Scrape JSON share the page
+settings, including **Token Cap**, except as noted in the component reference.
+Scrape HTML, Scrape Markdown, and Get Screenshot also take **Cookies**, a
+password field. Its value is trimmed and sent as the last query parameter
+(`cookie_name=value` is sent as `cookies=cookie_name%3Dvalue`), and requests
+with cookies skip the result cache. Scrape HTML's **Screenshot** is an on/off
+switch. Status, Scrape HTML, and Web Search use the `MrscraperAccount`,
+`MrscraperFetchHtml`, and `MrscraperWebSearch` identifiers. See the
+[component reference](../../../docs/docs/Components/bundles-mrscraper.mdx)
+for parameters and output formats.
 
 ### OpenDsStar: manual installation only
 
