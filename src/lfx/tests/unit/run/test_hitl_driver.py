@@ -24,7 +24,7 @@ from lfx.run.hitl import run_graph_with_human_input
 from lfx.services.deps import get_settings_service
 from lfx.workflow.converters import _process_terminal_vertex
 
-from tests.unit.run._pause_flows import drive, graph_from, hitl_payload, two_decisions_payload
+from tests.unit.run._pause_flows import chat_outputs_payload, drive, graph_from, hitl_payload, two_decisions_payload
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "graph" / "checkpoint"))
 from _static_pauser import StaticPauser
@@ -284,6 +284,27 @@ async def test_a_resumed_run_reports_the_outputs_built_before_the_pause(early_fi
     # lfx run prints the first Chat Output it lists. A run that never paused builds out_early with the
     # Human Input, before out_approve, so it prints out_early whatever the node order.
     assert extract_structured_result(results)["component_id"] == "out_early"
+
+
+@pytest.mark.parametrize("where", ["before", "after", "beside"])
+async def test_a_resumed_run_lists_its_results_in_the_order_a_run_that_never_paused_builds_them(where, store) -> None:
+    approve = {"action_id": "approve", "values": {}}
+    never_paused = graph_from(chat_outputs_payload(where))
+    never_paused.set_run_id("job-1")
+    never_paused.human_input_decisions = {"hitl:job-1": approve}
+    expected = [step.vertex.id async for step in never_paused.async_start() if hasattr(step, "vertex")]
+    graph = graph_from(chat_outputs_payload(where))
+    graph.set_run_id("job-1")
+    asked: list[dict] = []
+
+    results = await run_graph_with_human_input(
+        graph, decision_provider=lambda request: asked.append(request) or approve, store=store, input_value="hello"
+    )
+
+    assert asked, "the run never paused"
+    assert [r.vertex.id for r in results] == expected
+    # lfx run prints the first Chat Output listed: out_a, which a run builds first though the nodes list out_b first.
+    assert extract_structured_result(results)["component_id"] == "out_a"
 
 
 def _two_hitl_graph(store, *, job_id="job-1"):

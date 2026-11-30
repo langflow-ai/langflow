@@ -200,9 +200,11 @@ def raise_if_nested_hitl_unsupported(graph: Graph) -> None:
 def _collect_results(graph: Graph) -> list[VertexBuildResult]:
     """Rebuild the per-vertex result list from a processed graph's built vertices."""
     results: list[VertexBuildResult] = []
-    # A vertex restored from a checkpoint was built before the pause, so before every vertex built after
-    # the decision. Listing it first keeps the order a run that never paused reports in.
-    for vertex in sorted(graph.vertices, key=lambda v: v.id not in graph.checkpoint_restored_built_ids):
+    # lfx run prints the first Chat Output listed. A run that never paused builds layer by layer, and the
+    # vertices that become runnable together in id order, so a resumed run lists them the same way.
+    layers = [graph.first_layer, *graph.vertices_layers]
+    depth = {vertex_id: index for index, layer in enumerate(layers) for vertex_id in layer}
+    for vertex in sorted(graph.vertices, key=lambda v: (depth.get(v.id, len(layers)), v.id)):
         if not vertex.built or vertex.result is None:
             continue
         results.append(
