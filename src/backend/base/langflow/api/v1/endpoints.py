@@ -929,7 +929,15 @@ async def run_flow_generator(
     except Exception as e:  # noqa: BLE001 - Catch ALL exceptions to ensure errors are propagated in streaming
         await logger.aerror(f"Error running flow: {e}")
         client_error = error_for_client(e, expose_details=expose_error_details)
-        event_manager.on_error(data={"error": str(client_error)})
+        error_data: dict[str, Any] = {"error": str(client_error)}
+        if (
+            not expose_error_details
+            and isinstance(client_error, HTTPException)
+            and isinstance(client_error.detail, dict)
+        ):
+            # Delegated HTTP errors retain dict details only for sanitized typed failures.
+            error_data.update(client_error.detail)
+        event_manager.on_error(data=error_data)
     finally:
         await event_manager.queue.put((None, None, time.time))
 

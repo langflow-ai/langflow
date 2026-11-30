@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import inspect
+import json
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from langflow.api.utils.execution_errors import (
     SAFE_WORKFLOW_ERROR_MESSAGE,
     error_details_for_client,
     error_for_client,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_delegated_error_details_hide_message_and_traceback() -> None:
@@ -125,3 +132,41 @@ def test_an_http_translation_still_hides_a_model_policy_cause() -> None:
 
     assert isinstance(sanitized, HTTPException)
     assert (sanitized.status_code, sanitized.detail) == (404, SAFE_WORKFLOW_ERROR_MESSAGE)
+
+
+async def test_delegated_run_stream_exposes_structured_model_policy_denial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from langflow.api.v1 import endpoints
+    from langflow.api.v1.schemas import SimplifiedAPIRequest
+
+    async def fail_run(**_kwargs):
+        raise _policy_failure_as_a_run_raises_it()
+
+    monkeypatch.setattr(endpoints, "simple_run_flow", fail_run)
+    monkeypatch.setattr(endpoints, "get_telemetry_service", lambda: None)
+
+    response = await endpoints._run_flow_internal(
+        flow=SimpleNamespace(id=uuid4(), user_id=uuid4()),
+        input_request=SimplifiedAPIRequest(input_value="hello"),
+        stream=True,
+        api_key_user=SimpleNamespace(id=uuid4()),
+        context=None,
+        http_request=Request({"type": "http", "headers": []}),
+    )
+    assert response.status_code == 200
+    [event] = [json.loads(chunk) async for chunk in response.body_iterator]
+    if response.background is not None:
+        await response.background()
+
+    assert event["event"] == "error"
+    assert "gpt-4.1-mini" not in json.dumps(event)
+    data = event["data"]
+    assert "This flow uses a model that is not enabled here." in data.pop("error")
+    assert data == {
+        "error_code": "policy-blocked",
+        "message": "This flow uses a model that is not enabled here.",
+        "hint": "Ask an administrator to enable the model.",
+        "provider": "openai",
+        "retryable": False,
+    }
