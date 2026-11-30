@@ -63,3 +63,65 @@ def test_delegated_http_error_preserves_status_while_redacting_detail() -> None:
     assert isinstance(sanitized, HTTPException)
     assert sanitized.status_code == 422
     assert sanitized.detail == SAFE_WORKFLOW_ERROR_MESSAGE
+
+
+def _policy_failure_as_a_run_raises_it() -> Exception:
+    """A blocked model as `/run` sees it: the policy error inside the vertex and graph wrappers."""
+    from lfx.exceptions.component import ComponentBuildError
+    from lfx.services.model_provider_policy import ModelProviderPolicyError, ModelProviderPolicyPurpose
+
+    try:
+        try:
+            try:
+                provider = "openai"
+                raise ModelProviderPolicyError(provider, ModelProviderPolicyPurpose.USE, model_name="gpt-4.1-mini")
+            except ModelProviderPolicyError as policy:
+                msg = "Error building Component Language Model"
+                raise ComponentBuildError(msg, "tb") from policy
+        except ComponentBuildError as build:
+            msg = "Error running graph"
+            raise ValueError(msg) from build
+    except ValueError as run:
+        return run
+
+
+def test_delegated_caller_gets_a_typed_model_policy_denial_without_the_model() -> None:
+    from langflow.api.utils.execution_errors import (
+        MODEL_POLICY_HINT,
+        SAFE_MODEL_POLICY_MESSAGE,
+        integration_http_error,
+    )
+
+    error = _policy_failure_as_a_run_raises_it()
+
+    details = error_details_for_client(error, expose_details=False, stack_trace="Traceback: gpt-4.1-mini")
+    typed = error_for_client(error, expose_details=False)
+
+    assert (details.code, details.provider, details.hint) == ("policy-blocked", "openai", MODEL_POLICY_HINT)
+    assert details.message == SAFE_MODEL_POLICY_MESSAGE
+    assert details.stack_trace == ""
+    assert "gpt-4.1-mini" not in repr(details)
+    assert isinstance(typed, HTTPException)
+    assert typed.status_code == 403
+    assert typed.detail == details.as_client_body()
+    assert integration_http_error(error, expose_details=False).detail["error_code"] == "policy-blocked"
+
+
+def test_owner_keeps_the_untyped_model_policy_message() -> None:
+    from langflow.api.utils.execution_errors import integration_http_error
+
+    error = _policy_failure_as_a_run_raises_it()
+
+    assert integration_http_error(error, expose_details=True) is None
+    assert error_for_client(error, expose_details=True) is error
+    assert error_details_for_client(error, expose_details=True).code is None
+
+
+def test_an_http_translation_still_hides_a_model_policy_cause() -> None:
+    error = HTTPException(status_code=404, detail="Flow not found")
+    error.__cause__ = _policy_failure_as_a_run_raises_it()
+
+    sanitized = error_for_client(error, expose_details=False)
+
+    assert isinstance(sanitized, HTTPException)
+    assert (sanitized.status_code, sanitized.detail) == (404, SAFE_WORKFLOW_ERROR_MESSAGE)
