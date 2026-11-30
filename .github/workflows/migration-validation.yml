@@ -19,6 +19,7 @@ on:
       - 'src/backend/base/langflow/services/job_queue/**'
       - 'src/backend/tests/unit/background_execution/**'
       - 'src/backend/tests/unit/services/database/models/flow_version/**'
+      - 'src/backend/tests/unit/services/database/models/api_key/**'
       - 'src/backend/tests/unit/services/jobs/**'
 
 permissions:
@@ -72,7 +73,8 @@ jobs:
           uv run pytest \
             src/backend/tests/unit/alembic/test_migration_revision_discovery.py \
             src/backend/tests/unit/alembic/test_migration_execution.py \
-            src/backend/tests/unit/alembic/test_message_history_index_migration.py -x -v
+            src/backend/tests/unit/alembic/test_message_history_index_migration.py \
+            src/backend/tests/unit/alembic/test_flow_description_index_migration.py -x -v
 
       - name: Check transaction flow indexes and retention on PostgreSQL
         env:
@@ -93,6 +95,12 @@ jobs:
           LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
         run: |
           uv run pytest -c pyproject.toml src/backend/tests/unit/services/jobs/test_jobs_dedupe_concurrency.py -x -v
+
+      - name: Check API key usage counter concurrency
+        env:
+          LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
+        run: |
+          uv run pytest -c pyproject.toml src/backend/tests/unit/services/database/models/api_key/test_usage_concurrency.py -x -v
 
       # Unit-test jobs have no database URI, so they run only the SQLite arm of
       # backend-parametrized migration tests. Partial unique indexes are written

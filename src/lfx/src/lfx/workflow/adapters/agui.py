@@ -65,6 +65,7 @@ class AGUIAdapter:
             run_id=context.run_id,
             thread_id=context.thread_id,
             expose_graph_state=context.expose_graph_state,
+            fail_run_on_component_error=context.fail_run_on_component_error,
         )
 
     def initial_events(self) -> Iterable[StreamEvent]:
@@ -86,7 +87,8 @@ class AGUIAdapter:
     def cancel_events(self, reason: str) -> Iterable[StreamEvent]:
         # AG-UI has no cancel primitive: close any open text lifecycle, emit a
         # CUSTOM cancel marker, then RUN_FINISHED. A user-stop must not replay as
-        # RUN_ERROR, which clients read as a genuine failure.
+        # RUN_ERROR, which clients read as a genuine failure. After RUN_ERROR the
+        # run is already closed, so this emits nothing.
         return [_to_stream_event(e) for e in self._translator.cancel(reason)]
 
     @property

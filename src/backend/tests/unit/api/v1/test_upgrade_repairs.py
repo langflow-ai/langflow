@@ -661,6 +661,26 @@ def _delegated_repair_fixture(kind, *, override=None, selection=None):
     return saved, {"models": {kind: entry}}
 
 
+async def test_empty_model_on_unchanged_flow_is_not_a_repair_blocker(client, active_user, repair_admin, monkeypatch):
+    _actor, headers = repair_admin
+    kind = "LanguageModelComponent"
+    data, target = _delegated_repair_fixture(kind)
+    template = data["nodes"][0]["data"]["node"]["template"]
+    template["code"]["value"] = target["models"][kind]["template"]["code"]["value"]
+    template["model"].update(value=[], required=True)
+    flow_id = await _flow(active_user.id, data=data)
+
+    async def load():
+        return target
+
+    monkeypatch.setattr(service, "target_registry", load)
+    response = await client.post(PREVIEW, json={"flow_ids": [str(flow_id)]}, headers=headers)
+    assert response.status_code == 200, response.text
+    [result] = response.json()["results"]
+    assert result["status"] == "unchanged"
+    assert result["reason_codes"] == []
+
+
 @pytest.mark.parametrize("kind", ["LanguageModelComponent", "EmbeddingModelComponent"])
 @pytest.mark.parametrize("override", [None, "Anthropic"])
 @pytest.mark.parametrize("allowed", [True, False])
@@ -771,10 +791,14 @@ async def test_delegated_repairs_enforce_actual_owner_policy_without_hydration(
     )
     assert active_user.id != actor_id
     if not allowed:
+        provider_name = override or "OpenAI"
+        detail = f"The flow owner's model provider policy does not allow {provider_name}."
+        assert result["reason_detail"] == applied["reason_detail"] == detail
         assert applied["reason_codes"] == ["owner_policy_denied"]
         assert await _read(flow_id) == before
         history = (await client.get(f"/api/v1/upgrade-reports/{report_id}/repairs", headers=headers)).json()
         assert [row["result"]["status"] for row in history["items"]] == ["manual"]
+        assert history["items"][0]["result"]["reason_detail"] == detail
 
 
 @pytest.mark.parametrize("dynamic", ["unknown", "malformed", "connected", "variable", "provider_variable", "override"])

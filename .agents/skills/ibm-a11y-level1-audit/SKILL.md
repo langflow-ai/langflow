@@ -55,12 +55,11 @@ Run **both** engines when the surface is interactive UI (see `ibm-a11y-testing-g
 
 ```bash
 # Playwright IBM scans (live DOM / stateful)
-cd src/frontend
-RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5
+(cd src/frontend && RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5)
 
 # Optional: HTML triage report
-npm run a11y:html-report --silent
-# → coverage/accessibility-reports/index.html
+(cd src/frontend && npm run a11y:html-report --silent)
+# → src/frontend/coverage/accessibility-reports/index.html
 
 # Ad-hoc route batch (default-loaded page only) — see ibm-a11y-route-scan for details
 uv run --with playwright python scripts/a11y/a11y_scan.py \
@@ -120,8 +119,7 @@ Confirm path: `src/frontend/tests/a11y/`.
 Commands:
 
 ```bash
-cd src/frontend
-RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<relevant>.a11y.spec.ts --project=chromium --workers=5
+(cd src/frontend && RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<relevant>.a11y.spec.ts --project=chromium --workers=5)
 ```
 
 If coverage is missing for a fixed state, add a scan (and keyboard test when custom keyboard behavior was fixed) following `files.a11y.spec.ts` / `api-keys.a11y.spec.ts` patterns.
