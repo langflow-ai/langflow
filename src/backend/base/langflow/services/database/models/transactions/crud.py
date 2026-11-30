@@ -30,16 +30,16 @@ async def get_transactions_by_flow_id(
 async def log_transaction(db: AsyncSession, transaction: TransactionBase) -> TransactionTable | None:
     """Log a transaction and maintain a maximum number of transactions in the database.
 
-    This function logs a new transaction into the database and ensures that the number of transactions
-    does not exceed the maximum limit specified in the settings. If the number of transactions exceeds
-    the limit, the oldest transactions are deleted to maintain the limit.
+    This function logs a new transaction into the database and ensures that the flow keeps at most
+    ``max_transactions_to_keep`` transactions, the new one included. The oldest are deleted first.
+    A negative setting keeps every transaction, and zero keeps none, so nothing is logged.
 
     Args:
         db: Database session
         transaction: Transaction data to log
 
     Returns:
-        The created TransactionTable entry
+        The created TransactionTable entry, or None when nothing is logged
 
     Raises:
         IntegrityError: If there is a database integrity error
@@ -50,23 +50,23 @@ async def log_transaction(db: AsyncSession, transaction: TransactionBase) -> Tra
     table = TransactionTable(**transaction.model_dump())
 
     try:
-        # Get max entries setting
         max_entries = get_settings_service().settings.max_transactions_to_keep
-
-        # Delete older entries in a single transaction
-        delete_older = delete(TransactionTable).where(
-            TransactionTable.flow_id == transaction.flow_id,
-            col(TransactionTable.id).in_(
-                select(TransactionTable.id)
-                .where(TransactionTable.flow_id == transaction.flow_id)
-                .order_by(col(TransactionTable.timestamp).desc(), col(TransactionTable.id).desc())
-                .offset(max_entries - 1)  # Keep newest max_entries-1 plus the one we're adding
-            ),
-        )
-
-        # Add new entry and execute delete in same transaction
+        if max_entries >= 0:
+            # Runs before the new row is added, so autoflush cannot count it among the rows to keep.
+            delete_older = delete(TransactionTable).where(
+                TransactionTable.flow_id == transaction.flow_id,
+                col(TransactionTable.id).in_(
+                    select(TransactionTable.id)
+                    .where(TransactionTable.flow_id == transaction.flow_id)
+                    .order_by(col(TransactionTable.timestamp).desc(), col(TransactionTable.id).desc())
+                    .offset(max(max_entries - 1, 0))
+                ),
+            )
+            await db.exec(delete_older)
+        if max_entries == 0:
+            await db.commit()
+            return None
         db.add(table)
-        await db.exec(delete_older)
         await db.commit()
 
     except Exception:

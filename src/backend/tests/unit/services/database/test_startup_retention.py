@@ -1,4 +1,7 @@
-"""Startup cleanup keeps the same history the runtime retention sweeper keeps."""
+"""Startup cleanup and the runtime paths keep the same history for the same caps.
+
+A negative cap keeps every row, and a cap of zero keeps none.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +15,8 @@ import pytest
 from alembic import command
 from langflow.services.database.models.transactions import crud as transaction_crud
 from langflow.services.database.models.transactions.model import TransactionBase, TransactionTable
-from langflow.services.database.models.vertex_builds.model import VertexBuildTable
+from langflow.services.database.models.vertex_builds import crud as vertex_build_crud
+from langflow.services.database.models.vertex_builds.model import VertexBuildBase, VertexBuildTable
 from langflow.services.telemetry_writer import service as writer_module
 from langflow.services.utils import clean_transactions, clean_vertex_builds
 from sqlalchemy import delete, select
@@ -203,12 +207,23 @@ async def test_should_keep_newest_builds_per_vertex_and_globally_when_startup_cl
 
 
 @pytest.mark.parametrize("tied", [False, True], ids=["distinct", "tied"])
-async def test_should_keep_same_rows_as_runtime_sweeper_when_caps_are_exceeded(maker, monkeypatch, tied):
+@pytest.mark.parametrize(
+    ("transactions", "builds", "per_vertex"),
+    [(3, 10, 2), (-1, 10, 2), (3, -1, 2), (3, 10, -1), (-1, -1, -1), (0, 0, 0), (0, 10, 0)],
+    ids=lambda v: str(v),
+)
+async def test_should_keep_same_rows_as_runtime_sweeper_for_the_same_caps(
+    maker, monkeypatch, transactions, builds, per_vertex, tied
+):
     async def not_paused() -> bool:
         return False
 
     monkeypatch.setattr(writer_module, "writes_paused", not_paused)
-    caps = {"max_transactions_to_keep": 3, "max_vertex_builds_to_keep": 10, "max_vertex_builds_per_vertex": 2}
+    caps = {
+        "max_transactions_to_keep": transactions,
+        "max_vertex_builds_to_keep": builds,
+        "max_vertex_builds_per_vertex": per_vertex,
+    }
     # Reverse insertion order so a tie can only resolve one way through the ordering, not the heap.
     transaction_rows = list(reversed(_transactions([5, 3, 2], tied=tied)))
     build_rows = list(reversed(_builds([4, 3, 2], tied=tied)))
@@ -223,7 +238,7 @@ async def test_should_keep_same_rows_as_runtime_sweeper_when_caps_are_exceeded(m
     runtime = await _surviving_ids(maker)
     assert runtime == (
         _expected_transactions(transaction_rows, caps["max_transactions_to_keep"]),
-        _expected_builds(build_rows, builds=caps["max_vertex_builds_to_keep"], per_vertex=2),
+        _expected_builds(build_rows, builds=builds, per_vertex=per_vertex),
     )
 
     async with maker() as session:
@@ -244,18 +259,57 @@ async def test_should_keep_same_rows_as_runtime_sweeper_when_caps_are_exceeded(m
     assert await _surviving_ids(maker) == runtime
 
 
-async def test_should_break_timestamp_ties_by_id_when_direct_write_path_prunes_transactions(maker, monkeypatch):
-    monkeypatch.setattr(transaction_crud, "get_settings_service", lambda: _settings(transactions=3))
-    await _seed(maker, list(reversed(_transactions([5, 0, 0], tied=True))))
+@pytest.mark.parametrize("tied", [False, True], ids=["distinct", "tied"])
+@pytest.mark.parametrize("limit", [-1, 0, 1, 3, 10], ids=lambda v: f"limit{v}")
+async def test_should_keep_newest_transactions_including_the_new_one_when_direct_write_prunes(
+    maker, monkeypatch, limit, tied
+):
+    monkeypatch.setattr(transaction_crud, "get_settings_service", lambda: _settings(transactions=limit))
+    rows = list(reversed(_transactions([5, 2, 0], tied=tied)))
+    await _seed(maker, [TransactionTable(**r.model_dump()) for r in rows])
     newest = TransactionBase(
-        flow_id=_FLOWS[0], vertex_id="Agent-def", status="success", timestamp=_STAMP + timedelta(seconds=1)
+        flow_id=_FLOWS[0], vertex_id="Agent-def", status="success", timestamp=_STAMP + timedelta(hours=1)
     )
 
     async with maker() as session:
-        logged = await transaction_crud.log_transaction(session, newest)
+        await transaction_crud.log_transaction(session, newest)
 
     transactions, _builds_left = await _surviving_ids(maker)
-    tied_survivors = transactions - {logged.id}
-    # Only the tie-break is asserted; how many rows this path keeps is its own existing contract.
-    assert tied_survivors
-    assert tied_survivors == {UUID(int=1004 - i) for i in range(len(tied_survivors))}
+    written = transactions - {row.id for row in rows}
+    flow_rows = [r for r in rows if r.flow_id == _FLOWS[0]]
+    kept_old = _expected_transactions(flow_rows, limit - 1 if limit > 0 else limit)
+    other_flows = {r.id for r in rows if r.flow_id != _FLOWS[0]}
+    assert transactions - written == kept_old | other_flows
+    assert len(written) == (0 if limit == 0 else 1)
+
+
+@pytest.mark.parametrize(
+    ("builds", "per_vertex"),
+    [(-1, -1), (-1, 2), (5, -1), (0, 50), (100, 0), (5, 2), (100, 50)],
+    ids=lambda v: str(v),
+)
+async def test_should_keep_newest_builds_including_the_new_one_when_direct_write_prunes(
+    maker, monkeypatch, builds, per_vertex
+):
+    monkeypatch.setattr(
+        vertex_build_crud, "get_settings_service", lambda: _settings(builds=builds, per_vertex=per_vertex)
+    )
+    rows = list(reversed(_builds([4, 3, 0], tied=False)))
+    await _seed(maker, [VertexBuildTable(**r.model_dump()) for r in rows])
+    new_build = VertexBuildBase(id="Agent-def", flow_id=_FLOWS[0], valid=True, timestamp=_STAMP + timedelta(hours=1))
+
+    async with maker() as session:
+        logged = await vertex_build_crud.log_vertex_build(session, new_build)
+
+    # The write prunes only its own vertex, then every build globally.
+    def newest_first(items):
+        return sorted(items, key=lambda r: (r.timestamp, r.build_id), reverse=True)
+
+    with_new = [*rows, logged]
+    same_vertex = newest_first(r for r in with_new if (r.flow_id, r.id) == (_FLOWS[0], "Agent-def"))
+    survivors = [r for r in with_new if r.build_id not in {v.build_id for v in same_vertex}]
+    survivors += same_vertex if per_vertex < 0 else same_vertex[:per_vertex]
+    if builds >= 0:
+        survivors = newest_first(survivors)[:builds]
+    _transactions_left, left = await _surviving_ids(maker)
+    assert left == {row.build_id for row in survivors}
