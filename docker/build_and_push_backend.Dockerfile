@@ -87,7 +87,7 @@ RUN microdnf update -y \
     && useradd --uid 1000 --gid 0 --no-create-home --home-dir /app/data user \
     && microdnf remove -y shadow-utils \
     && microdnf clean all
-RUN python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.1"
+RUN python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.2"
 COPY --from=builder /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=builder /usr/local/bin/uvx /usr/local/bin/uvx
 # Install Node.js (required for npx-based MCP stdio servers).

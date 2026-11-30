@@ -201,7 +201,7 @@ RUN microdnf update -y \
     && microdnf remove -y shadow-utils \
     && microdnf clean all
 
-RUN python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.1"
+RUN python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.2"
 
 COPY --from=builder-base /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=builder-base /usr/local/bin/uvx /usr/local/bin/uvx

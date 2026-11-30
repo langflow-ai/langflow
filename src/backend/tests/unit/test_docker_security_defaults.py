@@ -371,7 +371,7 @@ def test_published_images_pin_hardened_package_managers() -> None:
         "build_and_push_ep.Dockerfile",
     ):
         source = (REPO_ROOT / "docker" / dockerfile).read_text(encoding="utf-8")
-        assert 'python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.1"' in source
+        assert 'python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.2"' in source
         assert "sh /tmp/install_hardened_npm.sh" in source
 
     backend_project = tomllib.loads(
