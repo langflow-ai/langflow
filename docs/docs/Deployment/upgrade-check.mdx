@@ -6,9 +6,9 @@ slug: /upgrade-check
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-Run `langflow upgrade-check` from the release you are upgrading to, before you upgrade the server. You can run the command yourself, or start it from **Settings > Upgrade compatibility**. The command reads that server's database and names every saved flow that needs action, without changing the database.
+Run `langflow upgrade-check` from the release you are upgrading to, before you upgrade the server. The command reads that server's database and names every saved flow that needs action, without changing the database.
 
-Import the report on that page, preview the flows you select, and apply the safe updates during maintenance.
+**Settings > Upgrade compatibility** is available in Langflow 1.14, the first release that includes that page. For an upgrade from 1.13, run the 1.14 command-line check before you upgrade. After the server is on 1.14, import the report, preview the flows you select, and apply the safe updates during maintenance. On 1.14 or later, you can also start the check from that page.
 
 The command checks every flow and saved component, plus each saved flow version that a trigger pins or a deployment runs. Nodes inside groups are checked too, including nested groups.
 Starter projects are skipped.
@@ -18,7 +18,7 @@ For each node, the report gives a status, a dry run of the visual editor's **Upd
 | Node status | Meaning |
 |---|---|
 | `ok` | The node matches this release. |
-| `outdated_safe` | An update keeps every connection and saved value. |
+| `outdated_safe` | The compatibility rule found no breaking change. This status can remain when the dry run is `build_failed` or `could_not_verify`. |
 | `outdated_breaking` | An update would drop a connection or a saved value, or needs an input the flow does not have. |
 | `retired` | The component was retired and fails when the flow runs. |
 | `customized` | The component's code was edited, or an update was dismissed in the visual editor. |
@@ -123,16 +123,16 @@ For PostgreSQL, pass the database URL and no volume. With `--json`, a completed 
             - name: upgrade-check
               image: langflowai/langflow:1.14.0
               command: ["langflow", "upgrade-check"]
-              args: ["--database-url", "$(DATABASE_URL)", "--json"]
+              args: ["--json"]
               env:
-                - name: DATABASE_URL
+                - name: LANGFLOW_UPGRADE_CHECK_DATABASE_URL
                   valueFrom:
                     secretKeyRef:
                       name: langflow-upgrade-check
                       key: database-url
     ```
 
-    `backoffLimit: 0` keeps Kubernetes from running the check again when it exits with `1`. If the server loads custom components, mount the same folders and add `--components-path` for each one.
+    The Job reads the database URL from `LANGFLOW_UPGRADE_CHECK_DATABASE_URL`, so the password stays out of the process arguments. `backoffLimit: 0` keeps Kubernetes from running the check again when it exits with `1`. If the server loads custom components, mount the same folders and add `--components-path` for each one.
 
 3. After the Job reaches `Complete` or `Failed`, save its logs:
 
@@ -172,7 +172,7 @@ fi
 
 Without `--json`, the command prints counts, then each failing or warning flow. With `--json`, each flow is one JSON object as soon as it is checked, and the last line is the report. If the check cannot finish, the last line is an error event instead. `--output` writes the report as one JSON file.
 
-A node lists what it runs (`saved_code`, `server_code`, or `refused`) and a dry-run result of `keeps`, `loses`, `could_not_verify`, or `build_failed`.
+A node lists what it runs (`saved_code`, `server_code`, or `refused`) and a separate dry-run result of `keeps`, `loses`, `could_not_verify`, or `build_failed`. `keeps` confirms that the update preserves every connection and saved value. A dry run of `build_failed` or `could_not_verify` can leave an `outdated_safe` or `outdated_breaking` status in place.
 
 Zero retained executions does not mean a flow never ran. Job retention can remove records. Editor and Serving history stay separate. To include Serving history, pass `--serving-database-url`. Saved components have no execution history. Saved flow versions reuse their owning flow's counts, and those counts are not specific to one version.
 
