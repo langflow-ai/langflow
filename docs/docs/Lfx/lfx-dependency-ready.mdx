@@ -44,7 +44,7 @@ Setting the attribute means all of the following are true:
 - The component does not change an object shared with another branch in a way that requires one branch to run first.
 - The component finishes its own work before it returns. Await HTTP requests, callbacks, and thread work the framework hands you. Do not leave a task running after the method returns, and do not cancel the component's own task.
 
-LFX does not check that your clients or provider libraries are safe to run at the same time. Chat Input, Chat Output, and Language Model are not opted in. A graph that includes one of them keeps the layer-by-layer scheduler.
+LFX does not check that your clients or provider libraries are safe to run at the same time. No built-in component opts in yet, including Chat Input, Chat Output, and Language Model, so an eligible graph is made entirely of your own components.
 
 ## Run a graph with a local HTTP service
 
