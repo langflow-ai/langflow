@@ -39,11 +39,10 @@ pub enum FlowStr {
 ///    UTF-8 rust string.
 /// 2. a copy of the string
 ///    which escapes:
-///     - the characters that json strings
-///       can't have <`https://www.json.org/json-en.html`>.
+///     - non-json string characters <`https://www.json.org/json-en.html`>.
 ///     - non-ASCII characters.
 /// 3. a copy which escapes:
-///     - the characters that jsons can't have.
+///     - non-json string characters.
 ///
 /// Re-serializing the string
 /// uses the escaped form
