@@ -88,9 +88,9 @@
       "providers": [
         "lfx-ibm"
       ],
-      "requested": ">=0.3.2,<1.0.0",
-      "requirement": "lfx-ibm==0.3.2",
-      "resolved_version": "0.3.2"
+      "requested": ">=0.3.3,<1.0.0",
+      "requirement": "lfx-ibm==0.3.3",
+      "resolved_version": "0.3.3"
     },
     {
       "distribution": "lfx-microsoft",
@@ -180,7 +180,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:546df44f502c4e84",
+  "profile_digest": "sha256:469e7777823582a6",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
