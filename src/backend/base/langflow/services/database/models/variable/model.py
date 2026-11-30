@@ -3,7 +3,6 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from pydantic import ValidationInfo, field_validator
-from sqlalchemy import Index
 from sqlmodel import JSON, Column, DateTime, Field, Relationship, SQLModel, func
 
 from langflow.services.variable.constants import CREDENTIAL_TYPE
@@ -24,8 +23,6 @@ class VariableBase(SQLModel):
 
 
 class Variable(VariableBase, table=True):  # type: ignore[call-arg]
-    # Startup imports and flow runs look variables up by owner and name.
-    __table_args__ = (Index("ix_variable_user_id_name", "user_id", "name"),)
     id: UUID | None = Field(
         default_factory=uuid4,
         primary_key=True,
@@ -48,8 +45,8 @@ class Variable(VariableBase, table=True):  # type: ignore[call-arg]
         description="True for environment imports, False for user overrides, None for legacy rows",
     )
     default_fields: list[str] | None = Field(sa_column=Column(JSON))
-    # foreign key to user table
-    user_id: UUID = Field(description="User ID associated with this variable", foreign_key="user.id")
+    # foreign key to user table. The index leaves out name: PostgreSQL rejects a B-tree entry for a long name.
+    user_id: UUID = Field(description="User ID associated with this variable", foreign_key="user.id", index=True)
     user: "User" = Relationship(back_populates="variables")
 
 
