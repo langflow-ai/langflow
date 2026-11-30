@@ -382,10 +382,12 @@ class Vertex:
                 if key not in self.raw_params:
                     params_to_update.pop(key)
         params_to_update = ParameterHandler(self, storage_service=None).process_runtime_params(params_to_update)
+        # A vertex built without its init (tests, copies) has no bindings to drop.
+        bindings = getattr(self, "load_from_db_fields", [])
         for name in params_to_update:
             binding = f"dict:{name}"
-            if binding in self.load_from_db_fields:
-                self.load_from_db_fields.remove(binding)
+            if binding in bindings:
+                bindings.remove(binding)
                 self.raw_params.pop(f"{name}_load_from_db_keys", None)
         self.raw_params.update(params_to_update)
         self.params = self.raw_params.copy()
