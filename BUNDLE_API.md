@@ -224,6 +224,12 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Bound credentials in table and dict fields (2026-11-30).** A credential typed
+  into a table cell or dict entry is saved as a global variable and resolved when
+  the component loads, so the component receives the plain value as before.
+  `Component.register_secret_value()` records such a value so traces, logs and
+  outputs mask it. `BUNDLE_API_VERSION` remains `1`.
+
 - **Async component invocation callback scope (2026-11-27).** Custom component
   async invocations now keep callback context active through iterator
   consumption and close early-exited streams deterministically. Existing
