@@ -1392,6 +1392,54 @@ it("keeps the position and the pressed button while crossing history pages", asy
   expect(screen.getByRole("button", { name: "Next report" })).toBe(next);
 });
 
+it.each([
+  ["Next report", "22 of 25"],
+  ["Previous report", "20 of 25"],
+])(
+  "moves on without disabling the pager when %s is pressed as the next page lands",
+  async (name, lands) => {
+    let hold = false;
+    const release = pagedHistory(() => hold);
+    const { container } = open(true, "/settings/upgrade-reports?report=r19");
+    await screen.findByText("20 of 25");
+    hold = true;
+    const next = screen.getByRole("button", { name: "Next report" });
+    const previous = screen.getByRole("button", { name: "Previous report" });
+    await userEvent.click(next);
+    const records: MutationRecord[] = [];
+    let pressedAgain = false;
+    // Press in the render the page lands in, before the router commits the URL in its transition.
+    const watch = new MutationObserver((batch) => {
+      records.push(...batch);
+      if (!pressedAgain && screen.queryByText("21 of 25")) {
+        pressedAgain = true;
+        hold = false;
+        screen.getByRole("button", { name }).click();
+      }
+    });
+    watch.observe(container, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["disabled"],
+    });
+
+    await release();
+    expect(await screen.findByText(lands)).toBeVisible();
+    await act(async () => {});
+
+    records.push(...watch.takeRecords());
+    watch.disconnect();
+    expect(
+      records.filter(
+        (record) => record.target === next || record.target === previous,
+      ),
+    ).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Next report" })).toBe(next);
+  },
+);
+
 it("holds the chosen file while an import is in flight", async () => {
   let finish: (value: unknown) => void = () => {};
   jest.spyOn(api, "post").mockImplementation(
