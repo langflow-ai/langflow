@@ -355,6 +355,56 @@ async def test_update_variable__exception(client: AsyncClient, generic_variable,
 
 
 @pytest.mark.usefixtures("active_user")
+async def test_update_variable__rename_to_existing_name_returns_400(client: AsyncClient, logged_in_headers):
+    first = await client.post(
+        "api/v1/variables/",
+        json={"name": "first_variable", "value": "first-value", "type": GENERIC_TYPE, "default_fields": []},
+        headers=logged_in_headers,
+    )
+    assert first.status_code == status.HTTP_201_CREATED
+    second = await client.post(
+        "api/v1/variables/",
+        json={"name": "second_variable", "value": "second-value", "type": GENERIC_TYPE, "default_fields": []},
+        headers=logged_in_headers,
+    )
+    assert second.status_code == status.HTTP_201_CREATED
+
+    response = await client.patch(
+        f"api/v1/variables/{second.json()['id']}",
+        json={"id": second.json()["id"], "name": "first_variable"},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "Variable name already exists" in response.json()["detail"]
+
+    listed = await client.get("api/v1/variables/", headers=logged_in_headers)
+    names = [item["name"] for item in listed.json()]
+    assert names.count("first_variable") == 1
+    assert "second_variable" in names
+
+
+@pytest.mark.usefixtures("active_user")
+async def test_create_variable__concurrent_duplicate_returns_400(
+    client: AsyncClient, generic_variable, logged_in_headers
+):
+    created = await client.post("api/v1/variables/", json=generic_variable, headers=logged_in_headers)
+    assert created.status_code == status.HTTP_201_CREATED
+
+    # Simulate the race the pre-check cannot see: another writer created the
+    # row after list_variables ran, so the flush hits the unique key (#16683).
+    with mock.patch(
+        "langflow.services.variable.service.DatabaseVariableService.list_variables",
+        new_callable=mock.AsyncMock,
+        return_value=[],
+    ):
+        response = await client.post("api/v1/variables/", json=generic_variable, headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "Variable name already exists" in response.json()["detail"]
+
+
+@pytest.mark.usefixtures("active_user")
 async def test_delete_variable(client: AsyncClient, generic_variable, logged_in_headers):
     response = await client.post("api/v1/variables/", json=generic_variable, headers=logged_in_headers)
     saved = response.json()

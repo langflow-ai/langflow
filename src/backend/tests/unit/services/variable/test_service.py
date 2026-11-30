@@ -1389,3 +1389,43 @@ async def test_initialize_user_variables_issues_one_batched_select(service, sess
     ).get_secret_value() == "openai-key-rotated"
     assert (await service.get_variable(user_id, "ANTHROPIC_API_KEY", "", session)).get_secret_value() == "user-key"
     assert (await service.get_variable(user_id, "GEMINI_API_KEY", "", session)).get_secret_value() == "gemini-key"
+
+
+async def test_initialize_user_variables__conflict_keeps_earlier_imports(service, session: AsyncSession, monkeypatch):
+    """A concurrent insert mid-sweep must not discard rows imported earlier in the sweep (#16683).
+
+    The first batched lookup runs before the concurrent writer commits, so the
+    sweep tries to insert the row, hits the unique key, and retries once with
+    a fresh lookup that sees the concurrent row.
+    """
+    user_id = uuid4()
+    var_names = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    monkeypatch.setattr(service.settings_service.settings, "store_environment_variables", True)
+    monkeypatch.setattr(service.settings_service.settings, "variables_to_get_from_environment", var_names)
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-key")
+
+    # The second name already exists in the database, but the batched lookup
+    # ran before the concurrent writer committed it, so the sweep still tries
+    # to insert it.
+    await service.create_variable(user_id, "ANTHROPIC_API_KEY", "concurrent-key", session=session)
+    await session.commit()
+    original_load = service._load_existing_variables
+    load_calls = {"count": 0}
+
+    async def flaky_load(user_id, session):
+        load_calls["count"] += 1
+        if load_calls["count"] == 1:
+            return {}
+        return await original_load(user_id, session)
+
+    monkeypatch.setattr(service, "_load_existing_variables", flaky_load)
+
+    await service.initialize_user_variables(user_id, session)
+    await session.commit()
+
+    assert load_calls["count"] == 2
+    assert (await service.get_variable(user_id, "OPENAI_API_KEY", "", session)).get_secret_value() == "openai-key"
+    assert (
+        await service.get_variable(user_id, "ANTHROPIC_API_KEY", "", session)
+    ).get_secret_value() == "concurrent-key"

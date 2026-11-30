@@ -15,7 +15,7 @@ from lfx.base.models.unified_models import (
 )
 from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
 from lfx.services.settings.constants import AGENTIC_VARIABLES
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import IntegrityError, NoResultFound
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.api.v1.model_provider_policy_scope import ProviderPolicyAttributesDependency
@@ -261,6 +261,11 @@ async def create_variable(
             type_=variable.type or CREDENTIAL_TYPE,
             session=session,
         )
+    except IntegrityError as e:
+        # A concurrent create slipped past the list_variables pre-check and
+        # hit the (user_id, name) unique key: a client conflict, not a 500.
+        await session.rollback()
+        raise HTTPException(status_code=400, detail="Variable name already exists") from e
     except Exception as e:
         if isinstance(e, HTTPException):
             raise
@@ -490,6 +495,12 @@ async def update_variable(
         raise HTTPException(status_code=404, detail="Variable not found") from e
     except ValueError as e:
         raise HTTPException(status_code=404, detail="Variable not found") from e
+    except IntegrityError as e:
+        # Renaming onto a name this user already has hits the (user_id, name)
+        # unique key: report the same 400 the create endpoint uses, and roll
+        # back so the failed flush does not leave the session unusable.
+        await session.rollback()
+        raise HTTPException(status_code=400, detail="Variable name already exists") from e
     except Exception as e:
         if isinstance(e, HTTPException):
             raise
