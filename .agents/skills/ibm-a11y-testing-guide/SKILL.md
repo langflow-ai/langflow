@@ -42,8 +42,7 @@ A page that is green on axe is NOT done. When the change touches a table/tree/li
 Verify commands:
 
 ```bash
-cd src/frontend
-RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5
+(cd src/frontend && RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5)
 
 # The Python scanner's playwright deps are NOT in the default `uv sync`.
 # One-time: `uv run --with playwright playwright install chromium`
