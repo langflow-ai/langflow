@@ -22,7 +22,7 @@ from lfx.schema.data import Data
 from lfx_acedatacloud.client import normalize, post_json
 from lfx_acedatacloud.specs import FACE_PATHS, SERVICES, Field, Service
 
-TRACE_QUERY_SERVICES = frozenset({"gpt_image", "midjourney", "veo"})
+TRACE_QUERY_SERVICES = frozenset({"gpt_image", "veo"})
 MAX_WAIT_SECONDS = 240
 
 

@@ -254,19 +254,6 @@ SERVICES: dict[str, Service] = {
             "async",
         ),
     ),
-    "midjourney": Service(
-        "midjourney",
-        "Midjourney",
-        "/midjourney/imagine",
-        "/midjourney/tasks",
-        (
-            Field("prompt", "Prompt", "multiline", required=True),
-            Field("version", "Version", default="8.2"),
-            Field("mode", "Mode", default="fast", options=("fast", "relax", "turbo")),
-        ),
-        fixed=(("action", "generate"),),
-        advanced=("quality", "hd", "split_images", "callback_url", "async"),
-    ),
     "flux": Service(
         "flux",
         "Flux",

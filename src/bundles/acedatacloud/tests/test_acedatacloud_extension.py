@@ -22,9 +22,6 @@ from lfx_acedatacloud.components.acedatacloud.gpt_image import GPTImageGenerateC
 from lfx_acedatacloud.components.acedatacloud.gpt_image_task import (
     GPTImageRetrieveTaskComponent,
 )
-from lfx_acedatacloud.components.acedatacloud.midjourney_task import (
-    MidjourneyRetrieveTaskComponent,
-)
 from lfx_acedatacloud.components.acedatacloud.suno_task import SunoRetrieveTaskComponent
 from lfx_acedatacloud.components.base import _payload, generation_inputs
 from lfx_acedatacloud.provider import (
@@ -56,7 +53,7 @@ def test_manifest_loads_every_named_service_and_its_task_reader() -> None:
     result = load_extension(ROOT)
     assert not result.errors
     names = {component.class_name for component in result.components}
-    assert len(names) == 32
+    assert len(names) == 30
     for slug, spec in SERVICES.items():
         related = [component for component in result.components if component.klass.service_name == slug]
         assert len(related) == (2 if spec.task_path else 1), slug
@@ -349,12 +346,12 @@ def test_trace_recovery_reads_existing_task_without_resubmitting(
         }
 
     monkeypatch.setattr("lfx_acedatacloud.components.base.post_json", fake_post)
-    query = MidjourneyRetrieveTaskComponent()
+    query = GPTImageRetrieveTaskComponent()
     query.api_key = "test-secret"
     query.trace_id = "known-trace"
     query.wait_seconds = 0
     result = asyncio.run(query.run()).data
-    assert calls == [("/midjourney/tasks", {"action": "retrieve", "trace_id": "known-trace"})]
+    assert calls == [("/openai/tasks", {"action": "retrieve", "trace_id": "known-trace"})]
     assert result["task_id"] == "recovered-task"
     assert result["status"] == "succeeded"
     assert result["trace_id"] == "known-trace"
@@ -364,7 +361,7 @@ def test_trace_recovery_reads_existing_task_without_resubmitting(
 def test_pending_trace_without_task_id_remains_queryable() -> None:
     result = normalize(
         {"finished_at": None, "response": None},
-        service="midjourney",
+        service="gpt_image",
         retrieved=True,
         requested_trace_id="known-trace",
     )
