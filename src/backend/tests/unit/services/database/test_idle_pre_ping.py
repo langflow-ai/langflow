@@ -149,14 +149,16 @@ async def test_idle_pre_ping_invalidates_sibling_connections_in_pool(tmp_path):
         ):
             _configure_idle_pre_ping(engine, idle_seconds=5.0)
 
-            # Populate two physical connections in the pool and record their DBAPI wrappers.
+            # Populate two physical connections in the pool and keep references to their
+            # DBAPI wrappers so CPython cannot reuse their memory addresses after invalidation.
             async with engine.connect() as conn1, engine.connect() as conn2:
                 await conn1.execute(sa.text("SELECT 1"))
                 await conn2.execute(sa.text("SELECT 1"))
-                old_ids = {
-                    id((await conn1.get_raw_connection()).driver_connection),
-                    id((await conn2.get_raw_connection()).driver_connection),
-                }
+                old_conns = (
+                    (await conn1.get_raw_connection()).driver_connection,
+                    (await conn2.get_raw_connection()).driver_connection,
+                )
+            old_ids = {id(c) for c in old_conns}
             assert len(old_ids) == 2
 
             # Advance past idle window so the first checkout probes and fails.
@@ -164,11 +166,13 @@ async def test_idle_pre_ping_invalidates_sibling_connections_in_pool(tmp_path):
             async with engine.connect() as conn1, engine.connect() as conn2:
                 await conn1.execute(sa.text("SELECT 1"))
                 await conn2.execute(sa.text("SELECT 1"))
-                new_ids = {
-                    id((await conn1.get_raw_connection()).driver_connection),
-                    id((await conn2.get_raw_connection()).driver_connection),
-                }
+                new_conns = (
+                    (await conn1.get_raw_connection()).driver_connection,
+                    (await conn2.get_raw_connection()).driver_connection,
+                )
+            new_ids = {id(c) for c in new_conns}
             # Both the probed connection and its pooled sibling must be freshly created.
+            assert len(new_ids) == 2
             assert old_ids.isdisjoint(new_ids)
     finally:
         await engine.dispose()
