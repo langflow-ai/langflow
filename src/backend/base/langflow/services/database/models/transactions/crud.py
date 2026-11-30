@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from lfx.log.logger import logger
+from sqlalchemy import inspect
 from sqlmodel import col, delete, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -31,7 +32,7 @@ async def log_transaction(db: AsyncSession, transaction: TransactionBase) -> Tra
     """Log a transaction and maintain a maximum number of transactions in the database.
 
     This function logs a new transaction into the database and ensures that the flow keeps at most
-    ``max_transactions_to_keep`` transactions, the new one included. The oldest are deleted first.
+    ``max_transactions_to_keep`` transactions, ordered by timestamp and then ID, newest first.
     A negative setting keeps every transaction, and zero keeps none, so nothing is logged.
 
     Args:
@@ -39,7 +40,7 @@ async def log_transaction(db: AsyncSession, transaction: TransactionBase) -> Tra
         transaction: Transaction data to log
 
     Returns:
-        The created TransactionTable entry, or None when nothing is logged
+        The created TransactionTable entry if retained, otherwise None
 
     Raises:
         IntegrityError: If there is a database integrity error
@@ -47,26 +48,27 @@ async def log_transaction(db: AsyncSession, transaction: TransactionBase) -> Tra
     if not transaction.flow_id:
         await logger.adebug("Transaction flow_id is None")
         return None
-    table = TransactionTable(**transaction.model_dump())
-
     try:
         max_entries = get_settings_service().settings.max_transactions_to_keep
+        table = None
+        if max_entries != 0:
+            table = TransactionTable(**transaction.model_dump())
+            db.add(table)
         if max_entries >= 0:
-            # Runs before the new row is added, so autoflush cannot count it among the rows to keep.
+            if table is not None:
+                await db.flush()
             delete_older = delete(TransactionTable).where(
                 TransactionTable.flow_id == transaction.flow_id,
                 col(TransactionTable.id).in_(
                     select(TransactionTable.id)
                     .where(TransactionTable.flow_id == transaction.flow_id)
                     .order_by(col(TransactionTable.timestamp).desc(), col(TransactionTable.id).desc())
-                    .offset(max(max_entries - 1, 0))
+                    .offset(max_entries)
                 ),
             )
-            await db.exec(delete_older)
-        if max_entries == 0:
-            await db.commit()
-            return None
-        db.add(table)
+            await db.exec(delete_older.execution_options(synchronize_session="fetch"))
+            if table is not None and inspect(table).deleted:
+                table = None
         await db.commit()
 
     except Exception:

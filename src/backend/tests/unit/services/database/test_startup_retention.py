@@ -272,7 +272,7 @@ async def test_should_keep_newest_transactions_including_the_new_one_when_direct
     )
 
     async with maker() as session:
-        await transaction_crud.log_transaction(session, newest)
+        logged = await transaction_crud.log_transaction(session, newest)
 
     transactions, _builds_left = await _surviving_ids(maker)
     written = transactions - {row.id for row in rows}
@@ -280,7 +280,33 @@ async def test_should_keep_newest_transactions_including_the_new_one_when_direct
     kept_old = _expected_transactions(flow_rows, limit - 1 if limit > 0 else limit)
     other_flows = {r.id for r in rows if r.flow_id != _FLOWS[0]}
     assert transactions - written == kept_old | other_flows
-    assert len(written) == (0 if limit == 0 else 1)
+    if limit == 0:
+        assert logged is None
+        assert not written
+    else:
+        assert logged is not None
+        assert written == {logged.id}
+
+
+@pytest.mark.parametrize("seconds", [-1, 0], ids=["older", "tied_lower_id"])
+async def test_should_keep_existing_transaction_when_incoming_row_ranks_below_cap(maker, monkeypatch, seconds):
+    monkeypatch.setattr(transaction_crud, "get_settings_service", lambda: _settings(transactions=1))
+    # The maximum UUID outranks any generated UUID when the timestamps tie.
+    kept_id = UUID(int=2**128 - 1)
+    existing = TransactionTable(
+        id=kept_id, flow_id=_FLOWS[0], vertex_id="Agent-def", status="success", timestamp=_STAMP
+    )
+    await _seed(maker, [existing])
+    incoming = TransactionBase(
+        flow_id=_FLOWS[0], vertex_id="Agent-def", status="success", timestamp=_STAMP + timedelta(seconds=seconds)
+    )
+
+    async with maker() as session:
+        logged = await transaction_crud.log_transaction(session, incoming)
+
+    transactions, _builds_left = await _surviving_ids(maker)
+    assert transactions == {kept_id}
+    assert logged is None
 
 
 @pytest.mark.parametrize(
