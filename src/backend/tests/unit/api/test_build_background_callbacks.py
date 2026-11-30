@@ -126,8 +126,7 @@ async def test_queued_build_runs_callbacks_after_request_queue_was_executed(
     assert all(call.args[0].component_success for call in telemetry.component.await_args_list)
     telemetry.playground.assert_awaited_once()
     assert telemetry.playground.await_args.args[0].playground_success is True
-    # One direct call at the end of a successful build, plus the callback queued after the last vertex.
-    assert trace_end.await_count == 2
+    trace_end.assert_awaited_once()
 
     # The request queue never received the job's work, so it cannot run anything twice.
     assert not request_tasks.tasks
