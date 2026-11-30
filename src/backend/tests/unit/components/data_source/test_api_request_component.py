@@ -73,8 +73,10 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
 
         assert new_build_config["method"]["value"] == "GET"
         assert new_build_config["url_input"]["value"] == "https://example.com/api/test"
-        assert new_build_config["headers"]["value"] == [{"key": "Content-Type", "value": "application/json"}]
-        assert new_build_config["body"]["value"] == [{"key": "key", "value": "value"}]
+        # Rows from a cURL command are marked literal so a value is never looked up as a variable name.
+        literal = {"__load_from_db_fields": {"value": False}}
+        assert new_build_config["headers"]["value"] == [{"key": "Content-Type", "value": "application/json", **literal}]
+        assert new_build_config["body"]["value"] == [{"key": "key", "value": "value", **literal}]
 
     @respx.mock
     async def test_make_request_success(self, component):

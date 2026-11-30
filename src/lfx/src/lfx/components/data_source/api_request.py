@@ -74,6 +74,15 @@ REDIRECT_STATUS_CODES = frozenset(
 DEFAULT_SCHEME_PORTS = {"http": 80, "https": 443}
 
 
+def _literal_row(key: str, value: object) -> dict:
+    """A table row filled from a cURL command, marked literal like a value typed in the editor.
+
+    The value column can name a global variable; an unmarked row whose text matched one
+    would be swapped for that variable's value at run time.
+    """
+    return {"key": key, "value": value, "__load_from_db_fields": {"value": False}}
+
+
 class APIRequestComponent(Component):
     display_name = "API Request"
     description = "Make HTTP requests using URL or cURL commands."
@@ -298,7 +307,7 @@ class APIRequestComponent(Component):
             build_config["method"]["value"] = parsed.method.upper()
 
             # Process headers
-            headers_list = [{"key": k, "value": v} for k, v in parsed.headers.items()]
+            headers_list = [_literal_row(k, v) for k, v in parsed.headers.items()]
             build_config["headers"]["value"] = headers_list
 
             # Process body data
@@ -309,14 +318,14 @@ class APIRequestComponent(Component):
                     json_data = json.loads(parsed.data)
                     if isinstance(json_data, dict):
                         body_list = [
-                            {"key": k, "value": json.dumps(v) if isinstance(v, dict | list) else str(v)}
+                            _literal_row(k, json.dumps(v) if isinstance(v, dict | list) else str(v))
                             for k, v in json_data.items()
                         ]
                         build_config["body"]["value"] = body_list
                     else:
-                        build_config["body"]["value"] = [{"key": "data", "value": json.dumps(json_data)}]
+                        build_config["body"]["value"] = [_literal_row("data", json.dumps(json_data))]
                 except json.JSONDecodeError:
-                    build_config["body"]["value"] = [{"key": "data", "value": parsed.data}]
+                    build_config["body"]["value"] = [_literal_row("data", parsed.data)]
 
         except Exception as exc:
             msg = f"Error parsing curl: {exc}"
