@@ -9,6 +9,10 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from langchain_openai import ChatOpenAI
+from lfx.custom.utils import create_component_template
+from lfx.extension.loader import load_extension
+from lfx.extension.manifest import load_manifest
+from lfx.schema.data import Data
 from lfx_acedatacloud import provider as provider_module
 from lfx_acedatacloud.client import AceAPIError, normalize, post_json, scrub
 from lfx_acedatacloud.components.acedatacloud.acemusic import AceMusicGenerateComponent
@@ -32,11 +36,6 @@ from lfx_acedatacloud.provider import (
     load_catalog,
 )
 from lfx_acedatacloud.specs import SERVICES
-
-from lfx.custom.utils import create_component_template
-from lfx.extension.loader import load_extension
-from lfx.extension.manifest import load_manifest
-from lfx.schema.data import Data
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "lfx_acedatacloud"
 
