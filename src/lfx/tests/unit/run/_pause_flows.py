@@ -103,6 +103,33 @@ def hitl_payload(*, early: bool = False) -> dict:
     return payload(nodes, edges)
 
 
+def chat_outputs_payload(where: str) -> dict:
+    """Two Chat Outputs, out_a and out_b, listed in the reverse of the order a run builds them.
+
+    before: Chat Input -> out_a -> out_b -> Human Input -> out_approve, both built before the pause.
+    after: Chat Input -> Human Input -> out_a -> out_b, both built after the decision.
+    beside: Chat Input -> out_a, out_b and Human Input -> out_approve, both built with the Human Input.
+    """
+    links = {
+        "before": [("c_in", "out_a"), ("out_a", "out_b"), ("out_b", "hitl"), ("hitl", "out_approve")],
+        "after": [("c_in", "hitl"), ("hitl", "out_a"), ("out_a", "out_b")],
+        "beside": [("c_in", "out_a"), ("c_in", "out_b"), ("c_in", "hitl"), ("hitl", "out_approve")],
+    }[where]
+    outputs = [name for name in ("out_b", "out_a", "out_approve") if any(name in link for link in links)]
+    nodes = [node(ChatInput(_id="c_in", should_store_message=False)), node(HumanInput(_id="hitl"))]
+    nodes += [node(ChatOutput(_id=name, should_store_message=False)) for name in outputs]
+    edges = [
+        edge(
+            source,
+            target,
+            "branch_approve" if source == "hitl" else "message",
+            "prompt" if target == "hitl" else "input_value",
+        )
+        for source, target in links
+    ]
+    return payload(nodes, edges)
+
+
 def two_decisions_payload() -> dict:
     """Chat Input -> two Human Inputs side by side, each -> its Chat Output. Both ask in the same layer."""
     nodes = [node(ChatInput(_id="c_in", should_store_message=False))]
