@@ -10,7 +10,7 @@ Run `langflow upgrade-check` from the release you are upgrading to, before you u
 
 Import the report on that page, preview the flows you select, and apply the safe updates during maintenance.
 
-The command checks every flow, saved component, and saved flow version that a trigger pins or a deployment runs.
+The command checks every flow and saved component, plus each saved flow version that a trigger pins or a deployment runs. Nodes inside groups are checked too, including nested groups.
 Starter projects are skipped.
 
 For each node, the report gives a status, a dry run of the visual editor's **Update**, and what the upgraded server runs for that node. The dry run rebuilds the node from the new release with its saved values. Nothing is saved.
