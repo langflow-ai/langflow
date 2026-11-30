@@ -5,13 +5,20 @@ exercised through the FastAPI app, asserting the v2 ``WorkflowExecutionResponse`
 (sync) and the AG-UI / langflow SSE streams, plus the guard responses.
 """
 
+import asyncio
 import json
+from functools import partial
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from lfx.cli.serve_app import FlowMeta, FlowRegistry, create_multi_serve_app
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.graph import Graph
+from lfx.utils.constants import MESSAGE_SENDER_AI
+from lfx.workflow import router as workflow_router
+from lfx.workflow.adapters import StreamAdapterContext, get_stream_adapter
+from lfx.workflow.converters import ParsedWorkflowRun
 from lfx.workflow.router import _terminal_node_ids, _WorkflowEventQueue
 
 # WorkflowRunRequest requires flow_id to be a UUID (the v2 contract).
@@ -166,6 +173,32 @@ def test_valid_output_ids_accepted(client):
         headers=_HEADERS,
     )
     assert resp.status_code == 200, resp.text
+
+
+async def test_stream_delivers_scheduled_message_before_run_finished(monkeypatch):
+    async def emit_message_then_return(_graph, _input_value, *, event_manager, **_kwargs):
+        message = {"id": "reply", "sender": MESSAGE_SENDER_AI, "text": "hello"}
+        # Emulate the handoff from a component thread whose callback is queued on this loop.
+        asyncio.get_running_loop().call_soon(partial(event_manager.on_message, data=message))
+
+    monkeypatch.setattr(workflow_router, "execute_graph_with_capture", emit_message_then_return)
+    adapter = get_stream_adapter(
+        "agui", StreamAdapterContext(run_id="run", thread_id="thread", expose_graph_state=False)
+    )
+    parsed = ParsedWorkflowRun(flow_id=_FLOW_ID, input_value="", mode="stream")
+    frames = [
+        json.loads(frame.splitlines()[1].removeprefix(b"data: "))
+        async for frame in workflow_router.stream_workflow_frames(SimpleNamespace(context={}), parsed, adapter)
+    ]
+
+    assert [frame["type"] for frame in frames] == [
+        "RUN_STARTED",
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_END",
+        "RUN_FINISHED",
+    ]
+    assert frames[2]["delta"] == "hello"
 
 
 async def test_stream_event_queue_overflow_emits_error():
