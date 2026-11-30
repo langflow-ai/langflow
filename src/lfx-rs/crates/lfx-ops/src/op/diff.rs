@@ -25,12 +25,12 @@
 
 use std::borrow::Cow;
 
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObj, FlowStr, FlowValue};
 use crate::map::hash::{HashSet, IndexMap, State};
 
 use crate::compare::{KnownEqual, graphs_equal_given, values_equal};
 use crate::flow::deserialize::DeserializeError;
-use crate::flow::model::{FLOW_MODEL, KeySet, KeyedList, TEMPLATE_PATH};
+use crate::flow::model::{EntryExt, FLOW_MODEL, KeySet, KeyedList, TEMPLATE_PATH};
 use crate::flow::path::{Path, PathExt, Segment};
 use crate::json::is_row_position;
 use crate::op::ApplyOptions;
@@ -141,13 +141,13 @@ fn diff_proving(
 
 /// The ids in `base` that `target` drops or `replaced` names.
 fn gone(
-    base: &IndexMap<&str, &FlowObj>,
-    target: &IndexMap<&str, &FlowObj>,
-    replaced: &HashSet<&str>,
-) -> Vec<String> {
+    base: &IndexMap<&FlowStr, &FlowObj>,
+    target: &IndexMap<&FlowStr, &FlowObj>,
+    replaced: &HashSet<&FlowStr>,
+) -> Vec<FlowStr> {
     base.keys()
         .filter(|id| !target.contains_key(*id) || replaced.contains(*id))
-        .map(|id| (*id).to_owned())
+        .map(|id| (*id).clone())
         .collect()
 }
 
@@ -155,9 +155,9 @@ fn gone(
 /// `replaced` names, without their view state.
 fn added<T: TryFrom<FlowObj, Error = DeserializeError>>(
     root: &str,
-    base: &IndexMap<&str, &FlowObj>,
-    target: &IndexMap<&str, &FlowObj>,
-    replaced: &HashSet<&str>,
+    base: &IndexMap<&FlowStr, &FlowObj>,
+    target: &IndexMap<&FlowStr, &FlowObj>,
+    replaced: &HashSet<&FlowStr>,
     view_state: &KeySet,
 ) -> Result<Vec<T>> {
     target
@@ -209,14 +209,14 @@ fn derive_checked(base: FlowValue, target: &FlowValue) -> Result<Derived> {
 
 /// A validated graph's nodes or edges, by id, in the graph's
 /// order.
-fn by_id<'g>(graph: &'g FlowValue, key: &str) -> IndexMap<&'g str, &'g FlowObj> {
+fn by_id<'g>(graph: &'g FlowValue, key: &str) -> IndexMap<&'g FlowStr, &'g FlowObj> {
     graph
         .get(key)
         .and_then(FlowValue::as_array)
         .into_iter()
         .flatten()
         .filter_map(FlowValue::as_object)
-        .filter_map(|entry| Some((entry.get("id")?.as_str()?, entry)))
+        .map(|entry| (entry.id(), entry))
         .collect()
 }
 
@@ -232,7 +232,7 @@ fn without(map: &FlowObj, hidden: impl Fn(&str) -> bool) -> FlowObj {
 /// The writes that turn one node into another.
 #[derive(Debug)]
 struct NodeDiff<'a> {
-    id: &'a str,
+    id: &'a FlowStr,
     updates: &'a mut Vec<FieldUpdate>,
 }
 
@@ -242,7 +242,7 @@ impl NodeDiff<'_> {
     fn set(&mut self, path: Path, value: &FlowValue) -> Result<()> {
         let path = NodePath::try_from(path)?;
         self.updates
-            .push(FieldUpdate::set(self.id, path, value.clone()));
+            .push(FieldUpdate::set(self.id.clone(), path, value.clone()));
         Ok(())
     }
 
@@ -250,7 +250,8 @@ impl NodeDiff<'_> {
     /// like [`Self::set`].
     fn delete(&mut self, path: Path) -> Result<()> {
         let path = NodePath::try_from(path)?;
-        self.updates.push(FieldUpdate::delete(self.id, path));
+        self.updates
+            .push(FieldUpdate::delete(self.id.clone(), path));
         Ok(())
     }
 

@@ -6,7 +6,7 @@ pub(crate) mod serialize;
 
 pub(crate) use crate::types::finite_double;
 pub use crate::types::{
-    FlowObj, FlowStr, FlowValue, FlowValueIndex, NonFinite, NotANumber, Number, StringPool,
+    FlowObj, FlowStr, FlowValue, FlowValueIndex, Interner, NonFinite, NotANumber, Number,
     as_double, is_finite_number, is_row_position, utf16_cmp,
 };
 #[cfg(feature = "bindings")]

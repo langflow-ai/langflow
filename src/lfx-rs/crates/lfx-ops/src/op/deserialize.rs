@@ -4,7 +4,7 @@
 use std::str::FromStr;
 
 use crate::json::pointer::{PathPart, resolve};
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObj, FlowStr, FlowValue};
 use crate::map::hash::HashSet;
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue, missing, read, unexpected};
@@ -86,7 +86,7 @@ impl FromFlowValue for Operation {
 /// Fail when an id repeats in one operation. For example, the
 /// second of two nodes `a` fails with
 /// `[1].id: repeats the id 'a'`.
-fn no_repeated_ids<'a>(ids: impl Iterator<Item = &'a str>) -> Result<(), DeserializeError> {
+fn no_repeated_ids<'a>(ids: impl Iterator<Item = &'a FlowStr>) -> Result<(), DeserializeError> {
     let mut seen = HashSet::default();
     for (index, id) in ids.enumerate() {
         if !seen.insert(id) {
@@ -139,7 +139,7 @@ impl FromFlowValue for FieldUpdate {
                 return Err(DeserializeError::new("must be set_field or delete_field").at_key("op"));
             }
         };
-        let mut id: Option<String> = None;
+        let mut id: Option<FlowStr> = None;
         let mut path: Option<NodePath> = None;
         let mut written = None;
         for (name, value) in object {
@@ -231,8 +231,8 @@ mod text {
         no_repeated_ids, no_repeated_paths,
     };
     use crate::flow::deserialize::FromFlowValue;
-    use crate::json::{Builder, FiniteSeed, FlowValue};
-    use crate::types::{StringPool, StringSeed};
+    use crate::json::{Builder, FiniteSeed, FlowStr, FlowValue};
+    use crate::json::{Interner, deserialize::StringSeed};
 
     /// Any failure: the caller reads the text the general way.
     fn bail<E: de::Error>() -> E {
@@ -334,7 +334,7 @@ mod text {
         fn ops(&mut self, builder: &mut Builder<true>) -> Option<Operation>;
         fn value(&mut self, builder: &mut Builder<true>) -> Option<FlowValue>;
         fn text(&mut self) -> Option<String>;
-        fn segment(&mut self, strings: &mut StringPool) -> Option<Segment>;
+        fn segment(&mut self, strings: &mut Interner) -> Option<Segment>;
         fn update(&mut self, builder: &mut Builder<true>) -> Option<FieldUpdate>;
     }
 
@@ -370,7 +370,7 @@ mod text {
         fn text(&mut self) -> Option<String> {
             self.next(Text)
         }
-        fn segment(&mut self, strings: &mut StringPool) -> Option<Segment> {
+        fn segment(&mut self, strings: &mut Interner) -> Option<Segment> {
             self.next(SegmentSeed(strings))
         }
         fn update(&mut self, builder: &mut Builder<true>) -> Option<FieldUpdate> {
@@ -464,9 +464,11 @@ mod text {
 
     struct Ids;
     impl<'de> DeserializeSeed<'de> for Ids {
-        type Value = Vec<String>;
-        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<String>, D::Error> {
-            d.deserialize_seq(List(|reader: &mut dyn ItemReader<'de>| reader.text()))
+        type Value = Vec<FlowStr>;
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<FlowStr>, D::Error> {
+            d.deserialize_seq(List(|reader: &mut dyn ItemReader<'de>| {
+                reader.text().map(FlowStr::from)
+            }))
         }
     }
 
@@ -481,7 +483,7 @@ mod text {
         }
     }
 
-    struct Path<'a>(&'a mut StringPool);
+    struct Path<'a>(&'a mut Interner);
     impl<'de> DeserializeSeed<'de> for Path<'_> {
         type Value = Vec<Segment>;
         fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<Segment>, D::Error> {
@@ -494,7 +496,7 @@ mod text {
 
     /// A path segment: a string, or `{"key": ...}` with a
     /// non-empty key.
-    struct SegmentSeed<'a>(&'a mut StringPool);
+    struct SegmentSeed<'a>(&'a mut Interner);
     impl<'de> DeserializeSeed<'de> for SegmentSeed<'_> {
         type Value = Segment;
         fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Segment, D::Error> {
@@ -544,7 +546,9 @@ mod text {
             while let Some(key) = map.next_key_seed(KeySeed)? {
                 match key {
                     Key::Op if op.is_none() => op = Some(map.next_value_seed(Text)?),
-                    Key::Id if id.is_none() => id = Some(map.next_value_seed(Text)?),
+                    Key::Id if id.is_none() => {
+                        id = Some(map.next_value_seed(StringSeed(&mut self.0.strings))?);
+                    }
                     Key::Path if path.is_none() => {
                         path = Some(map.next_value_seed(Path(&mut self.0.strings))?);
                     }
@@ -554,7 +558,7 @@ mod text {
                     _ => return Err(bail()),
                 }
             }
-            let id = id.filter(|id: &String| !id.is_empty()).ok_or_else(bail)?;
+            let id = id.filter(|id: &FlowStr| !id.is_empty()).ok_or_else(bail)?;
             let path = NodePath::try_from(path.ok_or_else(bail)?).map_err(|_| bail())?;
             let change = match (op.as_deref(), value) {
                 (Some("set_field"), Some(value)) => Change::Set(value),
@@ -640,7 +644,7 @@ mod tests {
             );
             for operation in general(text).unwrap() {
                 let mut written = Vec::new();
-                operation.encode_json(&mut written, true);
+                operation.encode_json(&mut written);
                 let expected = crate::bindings::json_text(&operation.to_value());
                 assert_eq!(String::from_utf8(written).unwrap(), expected);
             }

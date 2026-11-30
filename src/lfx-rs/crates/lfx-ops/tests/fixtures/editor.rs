@@ -147,9 +147,9 @@ fn fixes(case: &FlowValue) -> Result<(), Failed> {
 fn for_edges(case: &FlowValue) -> Result<(), Failed> {
     let all =
         Operation::list_from_value(case["fixes"].clone()).map_err(|error| error.to_string())?;
-    let ids: Vec<String> = rows(case, "edge_ids")
+    let ids: Vec<_> = rows(case, "edge_ids")
         .iter()
-        .filter_map(|id| id.as_str().map(str::to_owned))
+        .filter_map(|id| id.as_str().map(Into::into))
         .collect();
     let kept = FlowValue::Array(
         fixes_for_edges(&all, &ids)

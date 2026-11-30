@@ -68,7 +68,10 @@ fn check_no_note(graph: &impl GraphRead, edge: &FlowObj) -> Result<()> {
     for end in ["source", "target"] {
         let node_id = endpoint(edge, end);
         if !graph.has_node(node_id) {
-            bail!("edge {}: {end} node does not exist", quoted(edge.id()));
+            bail!(
+                "edge {}: {end} node does not exist",
+                quoted(edge.id().as_str())
+            );
         }
         let node_type = graph.node_value(node_id, &["type"]);
         if node_type.as_deref().and_then(FlowValue::as_str) == Some(NOTE_NODE_TYPE) {
@@ -155,13 +158,17 @@ fn check_input_free(
     edge: &FlowObj,
     handles: &Handles,
 ) -> Result<()> {
-    let id = edge.id();
+    let id = edge.id().as_str();
     let target = endpoint(edge, "target");
     let taken = index
         .connections(graph, target)?
         .inputs
         .get(&handles.input)
-        .and_then(|ids| ids.iter().filter(|other| *other != id).min());
+        .and_then(|ids| {
+            ids.iter()
+                .filter(|other| **other != id)
+                .min_by_key(|other| other.as_str())
+        });
     let Some(other) = taken else {
         return Ok(());
     };
@@ -182,7 +189,7 @@ fn check_input_free(
 }
 
 fn error(edge: &FlowObj, code: ViolationCode, reason: impl std::fmt::Display) -> Error {
-    Error::edge(edge.id(), code, reason)
+    Error::edge(edge.id().as_str(), code, reason)
 }
 
 fn invalid(edge: &FlowObj, reason: impl std::fmt::Display) -> Error {

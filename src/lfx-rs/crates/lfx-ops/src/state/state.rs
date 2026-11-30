@@ -750,7 +750,7 @@ mod tests {
             .chain([64, 32])
             .map(|i| format!("n{i}"))
             .collect();
-        assert_eq!(ids, expected);
+        assert_eq!(ids, expected.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(before.to_json(), text);
     }
 
