@@ -485,6 +485,20 @@ class TestNonFiniteNumpySerialization:
         assert result == {"text": "abc", "values": [1.5, None]}
         json.dumps(result, allow_nan=False)
 
+    def test_multi_element_bool_array(self, serializer: Callable[..., Any]) -> None:
+        """Convert boolean arrays with several elements to lists of Python bools."""
+        result = serializer(np.array([True, False]))
+        assert result == [True, False]
+        assert all(type(value) is bool for value in result)
+        json.dumps(result)
+
+        matrix = serializer(np.array([[True, False], [False, True]]))
+        assert matrix == [[True, False], [False, True]]
+        json.dumps(matrix)
+
+        assert serializer(np.array([True])) is True
+        assert serializer(np.False_) is False
+
     def test_finite_numpy_array_truncation_is_preserved(self, serializer: Callable[..., Any]) -> None:
         """Keep the existing NumPy array output without introducing truncation."""
         result = serializer(np.array([1.5, 2.5, 3.5], dtype=np.float32), max_items=1)

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from lfx.helpers.data import safe_convert
 from lfx.schema.data import Data
+from lfx.serialization.serialization import serialize
 
 
 def _parse_json_block(output: str):
@@ -60,6 +61,16 @@ def test_should_serialize_numpy_int_bool_and_ndarray_when_nested_in_dicts_and_li
     }
     assert type(parsed["meta"]["kept"]) is bool
     assert type(parsed["meta"]["rank"]) is int
+
+
+def test_should_serialize_multi_element_bool_ndarray_as_list_of_bools():
+    result = serialize(np.array([True, False]))
+
+    assert result == [True, False]
+    assert all(type(value) is bool for value in result)
+    assert json.loads(json.dumps(result)) == [True, False]
+    assert serialize(np.array([True])) is True
+    assert serialize(np.False_) is False
 
 
 def test_should_serialize_empty_ndarray_as_empty_list():
