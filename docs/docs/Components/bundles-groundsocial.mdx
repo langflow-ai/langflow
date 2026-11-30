@@ -1,0 +1,81 @@
+---
+title: Groundsocial
+slug: /bundles-groundsocial
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Groundsocial** bundle.
+
+[Groundsocial](https://groundsocial.dev) is an API for public social and web data.
+It returns search results, posts with their comments, and video transcripts from platforms such as Reddit, YouTube, TikTok, and Hacker News, in each platform's own JSON shape.
+
+All components need a Groundsocial API key.
+[Sign up](https://groundsocial.dev/app/sign-in?new=1) to get one, then enter it in the **Groundsocial API Key** field, or store it in a [global variable](/configuration-global-variables) named `GROUNDSOCIAL_API_KEY`.
+
+Langflow only sends requests to `api.groundsocial.dev`.
+Each successful request uses Groundsocial credits.
+Failed requests are free.
+
+For more information, see the [Groundsocial documentation](https://groundsocial.dev/docs).
+
+## Groundsocial Search
+
+This component runs one search on Reddit, YouTube, TikTok, Hacker News, Bluesky, Google, or Google News.
+
+It outputs a [`Data`](/data-types#json) object that holds the platform's own search response, such as a Reddit `Listing`, Hacker News `hits`, or Google `organic` results.
+
+### Groundsocial Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Groundsocial API Key (`api_key`) | SecretString | Input parameter. Your Groundsocial API key. |
+| Platform (`platform`) | Dropdown | Input parameter. One of `reddit`, `youtube`, `tiktok`, `hackernews`, `bluesky`, `google`, or `google_news`. |
+| Query (`query`) | String | Input parameter. What to search for. Each platform's own search operators work. |
+| Max Results (`limit`) | Integer | Input parameter. How many results to ask for on Reddit, Hacker News, Bluesky, Google, and Google News. YouTube and TikTok return one page. Default: `10`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Groundsocial to answer. Default: `60`. |
+
+## Groundsocial Thread
+
+This component reads a post and its comments from the post's URL.
+It works for Reddit posts (the post with its full comment tree), Hacker News items, and YouTube and TikTok videos (the first page of comments).
+
+It outputs a [`Data`](/data-types#json) object that holds the platform's own JSON.
+
+### Groundsocial Thread parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Groundsocial API Key (`api_key`) | SecretString | Input parameter. Your Groundsocial API key. |
+| Post URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the post. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Groundsocial to answer. Default: `60`. |
+
+## Groundsocial Transcript
+
+This component gets the transcript of a YouTube video or Short, a TikTok video, or a Reddit video post from its URL.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the full transcript.
+The data also has the timestamped `segments` and the language, in the platform's own field names.
+
+### Groundsocial Transcript parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Groundsocial API Key (`api_key`) | SecretString | Input parameter. Your Groundsocial API key. |
+| Video URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the video. |
+| Language (`language`) | String | Input parameter. Language code of the transcript, such as `en`. Leave empty for the video's default. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Groundsocial to answer. Default: `60`. |
+
+## See also
+
+* [**Web Search** component](/web-search)
+* [**SocialScrape** bundle](./bundles-socialscrape)
