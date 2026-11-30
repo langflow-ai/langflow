@@ -77,7 +77,16 @@ lfx serve my-flow.json --upgrade-flow=safe
 
 ## Pin versions
 
-Pin `lfx~=1.14.0` in `requirements.txt` to track all patch releases for a given Langflow minor without crossing into the next minor automatically.
+Select the LFX minor that matches the Langflow minor used by your flow. Pin that release in `requirements.txt` to track its patch releases without crossing into the next minor automatically.
+
+For a flow exported from Langflow 1.13, pin LFX 1.13:
+
+```text
+# requirements.txt — allows 1.13.1, 1.13.2, … but not 1.14.0
+lfx~=1.13.0
+```
+
+For a flow exported from Langflow 1.14, pin LFX 1.14:
 
 ```text
 # requirements.txt — allows 1.14.1, 1.14.2, … but not 1.15.0

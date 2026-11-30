@@ -186,7 +186,7 @@ The page shows the source, target, report age, saved versions, deployments, find
 
 ## Repair selected flows {#repair-selected-flows}
 
-Select up to 100 flows and choose **Preview selected updates**. Preview reads the current database with the installed release and the flow owner's current policy. It does not use replacement code from the report. A customized or unsafe flow stays for manual repair. An update the checker could not verify stays separate from a confirmed loss.
+Select up to 100 flows and choose **Preview selected updates**. Preview reads the current database with the installed release and the flow owner's current policy. It does not use replacement code from the report. A customized component remains unchanged, while other independently verified safe updates in the same flow can proceed. An unsafe flow stays for manual repair. An update the checker could not verify stays separate from a confirmed loss.
 
 Before you apply updates, back up the database and turn on [maintenance mode](./maintenance-mode.mdx). Stop incoming traffic and wait for admitted work to finish. The instance migration pause must be off. Review the preview, then confirm. The server checks the target and each flow again before it writes. If a flow changed after the preview, preview it again. Each successful update keeps a recovery version the owner can see.
 
