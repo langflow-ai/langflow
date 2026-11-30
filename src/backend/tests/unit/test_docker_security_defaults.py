@@ -377,11 +377,11 @@ def test_published_images_pin_hardened_package_managers() -> None:
     backend_project = tomllib.loads(
         (REPO_ROOT / "src" / "backend" / "base" / "pyproject.toml").read_text(encoding="utf-8")
     )
-    assert "pip>=26.2.1,<27.0.0" in backend_project["project"]["dependencies"]
+    assert "pip>=26.2.2,<27.0.0" in backend_project["project"]["dependencies"]
 
     lockfile = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
     locked_pip_versions = {package["version"] for package in lockfile["package"] if package["name"] == "pip"}
-    assert locked_pip_versions == {"26.2.1"}
+    assert locked_pip_versions == {"26.2.2"}
 
 
 def _image_uid(dockerfile: str) -> int:
