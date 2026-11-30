@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from lfx.custom.custom_component.component import Component
-from lfx.events.event_manager import EventManager
+from lfx.events.event_manager import EventManager, create_default_event_manager
 from lfx.schema.content_block import ContentBlock
 from lfx.schema.content_types import TextContent, ToolContent
 from lfx.schema.data import Data
@@ -131,6 +131,67 @@ async def test_component_error_handling():
     # Verify error message
     assert sent_message is not None
     assert "Test error" in str(sent_message.text)
+
+
+def _queued_text(queue: asyncio.Queue) -> str:
+    items = []
+    while not queue.empty():
+        items.append(queue.get_nowait())
+    return " ".join(item[1].decode() if isinstance(item[1], bytes) else str(item[1]) for item in items)
+
+
+@pytest.mark.asyncio
+async def test_delegated_error_event_hides_the_blocked_model():
+    """A non-owner's stream gets the policy code and provider, not the model or a traceback."""
+    from lfx.services.model_provider_policy import ModelProviderPolicyError, ModelProviderPolicyPurpose
+
+    queue = asyncio.Queue()
+    component = ComponentForTesting()
+    component.set_event_manager(create_default_event_manager(queue))
+
+    try:
+        try:
+            provider = "openai"
+            raise ModelProviderPolicyError(provider, ModelProviderPolicyPurpose.USE, model_name="gpt-4.1-mini")
+        except ModelProviderPolicyError as policy:
+            msg = "Error building Component Language Model"
+            raise ValueError(msg) from policy
+    except ValueError as e:
+        await component.send_error(
+            exception=e,
+            session_id="test_session",
+            trace_name="test_trace",
+            source=Source(id="test_id", display_name="Language Model", source="Language Model"),
+        )
+
+    sent = _queued_text(queue)
+    assert "This flow uses a model that is not enabled here." in sent
+    assert "policy_blocked" in sent
+    assert "gpt-4.1-mini" not in sent
+    assert "Traceback" not in sent
+
+
+@pytest.mark.asyncio
+async def test_owner_error_event_keeps_the_blocked_model():
+    from lfx.services.model_provider_policy import ModelProviderPolicyError, ModelProviderPolicyPurpose
+
+    queue = asyncio.Queue()
+    component = ComponentForTesting()
+    component.set_event_manager(create_default_event_manager(queue))
+    component._vertex = MagicMock(graph=MagicMock(expose_error_details=True, flow_id=None), data=None)
+
+    try:
+        provider = "openai"
+        raise ModelProviderPolicyError(provider, ModelProviderPolicyPurpose.USE, model_name="gpt-4.1-mini")
+    except ModelProviderPolicyError as e:
+        await component.send_error(
+            exception=e,
+            session_id="test_session",
+            trace_name="test_trace",
+            source=Source(id="test_id", display_name="Language Model", source="Language Model"),
+        )
+
+    assert "gpt-4.1-mini" in _queued_text(queue)
 
 
 @pytest.mark.asyncio
