@@ -41,5 +41,12 @@ runs:
         vcpkg_root=$(cygpath -u "$VCPKG_INSTALLATION_ROOT")
         "$vcpkg_root/vcpkg.exe" install "libev:$triplet"
         libev_root="$VCPKG_INSTALLATION_ROOT\\installed\\$triplet"
-        printf 'CL=%s-I"%s\\include\\libev"\n' "${CL:+$CL }" "$libev_root" >> "$GITHUB_ENV"
-        printf 'LINK=%s-LIBPATH:"%s\\lib" ws2_32.lib\n' "${LINK:+$LINK }" "$libev_root" >> "$GITHUB_ENV"
+        uv_config_dir="$(cygpath -u "$APPDATA")/uv"
+        mkdir -p "$uv_config_dir"
+        # Keep these flags out of other packages' compiler probes.
+        cat >> "$uv_config_dir/uv.toml" <<EOF
+
+        [extra-build-variables.cassandra-driver]
+        CL = '${CL:+$CL }-I"$libev_root\include\libev"'
+        LINK = '${LINK:+$LINK }-LIBPATH:"$libev_root\lib" ws2_32.lib'
+        EOF
