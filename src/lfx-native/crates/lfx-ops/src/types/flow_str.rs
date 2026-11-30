@@ -26,7 +26,7 @@ use triomphe::{Arc, HeaderSlice};
 ///     - the characters that json strings
 ///       can't have <`https://www.json.org/json-en.html`>.
 ///     - non-ASCII characters.
-/// 3. a form which escapes:
+/// 3. a copy which escapes:
 ///     - the characters that jsons can't have.
 ///
 /// Re-serializing the string
