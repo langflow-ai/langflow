@@ -22,6 +22,10 @@ class dotdict(dict):  # noqa: N801
         Raises:
             AttributeError: If the attribute is not found in the dictionary.
         """
+        if attr.startswith("__") and attr.endswith("__") and attr not in self:
+            # Protocol lookups (e.g. __deepcopy__) must not fall back to __missing__.
+            msg = f"'dotdict' object has no attribute '{attr}'"
+            raise AttributeError(msg)
         try:
             value = self[attr]
             if isinstance(value, dict) and not isinstance(value, dotdict):
