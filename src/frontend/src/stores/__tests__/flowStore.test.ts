@@ -179,6 +179,7 @@ import { checkCodeValidity } from "@/CustomNodes/helpers/check-code-validity";
 import type {
   APIClassType,
   LogsLogType,
+  Users,
   VertexBuildTypeAPI,
 } from "@/types/api";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
@@ -2701,7 +2702,7 @@ describe("useFlowStore", () => {
       useAuthStore.setState({
         isAuthenticated: true,
         autoLogin: false,
-        userData: { id: "owner-1" },
+        userData: { id: "owner-1" } as Users,
       });
 
       await useFlowStore.getState().buildFlow({ session: "s1" });

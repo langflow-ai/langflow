@@ -341,7 +341,7 @@ async def run_flow(
 
     from lfx.run.hitl import raise_if_nested_hitl_unsupported
 
-    # A nested run cannot pause: a Human Input in here would silently not pause. Fail loud instead.
+    # Without checkpointing, a nested Human Input would silently not pause. Fail loud instead.
     raise_if_nested_hitl_unsupported(graph)
 
     return await graph.arun(
