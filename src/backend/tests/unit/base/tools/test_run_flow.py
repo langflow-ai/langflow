@@ -10,6 +10,7 @@ from lfx.base.tools.run_flow import RunFlowBaseComponent
 from lfx.components.flow_controls.run_flow import RunFlowComponent
 from lfx.components.input_output import TextInputComponent, TextOutputComponent
 from lfx.exceptions.tweaks import TweakRefusedError
+from lfx.graph.checkpoint.request_ids import nested_request_prefix
 from lfx.graph.graph.base import Graph
 from lfx.graph.vertex.base import Vertex
 from lfx.interface.components import component_cache
@@ -201,6 +202,42 @@ class TestRunFlowBaseComponentFlowRetrieval:
             assert result == mock_graph
             mock_cache_call.assert_called_once_with("get", flow_id=flow_id)
             mock_is_up_to_date.assert_called_once_with(mock_graph, updated_at)
+
+    @pytest.mark.asyncio
+    async def test_nested_resume_skips_the_cached_child_so_flow_changes_are_checked(self, target_flow):
+        component = RunFlowBaseComponent(_id="runner")
+        component._user_id = str(uuid4())
+        component.cache_flow = True
+        flow_id = str(uuid4())
+        old_timestamp = "2024-01-01T00:00:00Z"
+        parent = SimpleNamespace(
+            authorized_extra_file_scopes=frozenset(),
+            run_id="parent-run",
+            checkpointing_enabled=True,
+            runtime_candidate=None,
+            child_checkpoints={nested_request_prefix("runner", "parent-run"): object()},
+        )
+        component._vertex = SimpleNamespace(data={}, graph=parent)
+        cached = MagicMock(spec=Graph)
+        cached.flow_id = flow_id
+        cached.updated_at = old_timestamp
+        fresh = MagicMock(spec=Graph)
+        target_flow.updated_at = "2024-01-02T00:00:00Z"
+        target_flow.to_data.return_value = Data(
+            data={"data": {"nodes": [], "edges": []}, "description": "changed child"}
+        )
+
+        with (
+            patch.object(component, "_flow_cache_call", return_value=cached) as cache_call,
+            patch("lfx.base.tools.run_flow.Graph.from_payload", return_value=fresh) as from_payload,
+        ):
+            result = await component.get_graph(
+                flow_name_selected="child", flow_id_selected=flow_id, updated_at=old_timestamp
+            )
+
+        assert result is fresh
+        from_payload.assert_called_once()
+        cache_call.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_get_graph_fetches_and_caches_when_not_cached(self, target_flow):
