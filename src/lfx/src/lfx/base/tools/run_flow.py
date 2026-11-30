@@ -12,6 +12,7 @@ from lfx.custom import Component
 from lfx.custom.custom_component.component import get_component_toolkit
 from lfx.field_typing import Tool
 from lfx.graph.checkpoint.nested import NestedRunPaused, run_nested
+from lfx.graph.checkpoint.request_ids import nested_request_prefix
 from lfx.graph.graph.base import Graph
 from lfx.graph.vertex.base import Vertex
 
@@ -218,10 +219,18 @@ class RunFlowBaseComponent(Component):
             # A child of this run reads files with the run's own extra storage scopes (a plane may stamp them on the
             # parent graph). A graph built with them is for this run's user only, so it never enters the shared cache.
             extra_scopes = self._parent_extra_file_scopes()
-            parent = self.graph if target_flow is None else None
-            project_dir = parent.context.get("project_dir") if parent is not None else None
-            # The shared cache identifies database flows by user and flow ID, with no source directory.
-            uncacheable = admin_only or bool(extra_scopes) or bool(project_dir)
+            parent_graph = getattr(getattr(self, "_vertex", None), "graph", None)
+            parent_context = getattr(parent_graph, "context", None) or {}
+            project_dir = parent_context.get("project_dir") if target_flow is None else None
+            resume_prefix = (
+                nested_request_prefix(self.get_id(), parent_graph.run_id)
+                if parent_graph is not None and getattr(parent_graph, "checkpointing_enabled", False)
+                else None
+            )
+            # A cached child would hide edits from the resume-time payload check.
+            resume_pending = resume_prefix in getattr(parent_graph, "child_checkpoints", {}) if resume_prefix else False
+            # The shared cache keys database flows by user and flow ID alone.
+            uncacheable = admin_only or bool(extra_scopes) or bool(project_dir) or resume_pending
             if (source := await reviewed_flows.reviewed_source(self, flow_id_selected, flow_name_selected)) is not None:
                 # A fresh graph per invocation prevents tool arguments and build state
                 # leaking between calls. Its definition is fixed for this compiled run.
