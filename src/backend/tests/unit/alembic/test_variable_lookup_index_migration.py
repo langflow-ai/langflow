@@ -107,16 +107,19 @@ def test_variable_lookup_index_upgrade_is_idempotent(db_url):  # noqa: F811
 
 def test_variable_lookup_index_downgrade_drops_only_the_index(db_url):  # noqa: F811
     alembic_cfg = _make_alembic_cfg(db_url)
-    command.upgrade(alembic_cfg, "head")
+    command.upgrade(alembic_cfg, _PREVIOUS_REVISION)
     engine = create_engine(_engine_url(db_url))
     try:
+        with engine.connect() as connection:
+            before = _variable_indexes(connection)
+        command.upgrade(alembic_cfg, "head")
         with engine.begin() as connection:
             _, variable_id = _insert_variable(connection)
 
         command.downgrade(alembic_cfg, _PREVIOUS_REVISION)
 
         with engine.connect() as connection:
-            assert _INDEX not in _variable_indexes(connection)
+            assert _variable_indexes(connection) == before
             kept = connection.execute(
                 text("SELECT count(*) FROM variable WHERE id = :id"), {"id": variable_id}
             ).scalar()
