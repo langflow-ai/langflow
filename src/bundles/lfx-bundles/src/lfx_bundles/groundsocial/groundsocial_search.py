@@ -110,7 +110,7 @@ class GroundsocialSearchComponent(Component):
                 raise GroundsocialAPIError(msg)
             params: dict[str, object] = {target.query_param: query}
             if target.limit_param:
-                limit = int(self.limit or DEFAULT_LIMIT)
+                limit = DEFAULT_LIMIT if self.limit in (None, "") else int(self.limit)
                 params[target.limit_param] = max(1, min(limit, target.max_limit))
             data = await groundsocial_request(
                 target.path,

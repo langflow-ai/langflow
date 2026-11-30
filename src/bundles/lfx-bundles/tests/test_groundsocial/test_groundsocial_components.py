@@ -151,7 +151,7 @@ def test_every_platform_is_routed():
 
 
 @pytest.mark.parametrize(
-    ("platform", "limit", "sent"), [("google_news", 50, 10), ("reddit", 500, 100), ("reddit", -3, 1)]
+    ("platform", "limit", "sent"), [("google_news", 50, 10), ("reddit", 500, 100), ("reddit", -3, 1), ("reddit", 0, 1)]
 )
 async def test_search_clamps_limit_to_platform_range(platform, limit, sent):
     recorder = _Recorder(_response(json_body={}))
