@@ -177,8 +177,8 @@ impl From<&str> for FlowStr {
         write_ascii(&mut bytes, &json).expect("write char bytes");
 
         let utf8_start = bytes.len();
-
         bytes.extend_from_slice(json.as_bytes());
+
         let slice = std::str::from_utf8(&bytes).expect("the text and escaped forms are UTF-8");
 
         Self::Long(LongStr::from(&[text.len(), utf8_start], slice))
