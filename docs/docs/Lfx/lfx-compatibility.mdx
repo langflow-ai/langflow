@@ -14,6 +14,7 @@ The patches `.N` for LFX and `.M` for Langflow are released independently. An LF
 
 When LFX and a flow share the same `major` version but differ on `minor`, such as a flow exported from Langflow 1.13.x run with LFX 1.14.x, individual components may have been updated since the flow was saved.
 Use `lfx upgrade` to check compatibility and apply safe automatic fixes before running or serving such a flow.
+A flow from Langflow 1.9 or earlier maps to LFX 1.10. An LFX 0.5.x pin stays on that line and does not run a Langflow 1.10 or newer flow.
 
 ## Check and upgrade flows with `lfx upgrade`
 
@@ -77,16 +78,7 @@ lfx serve my-flow.json --upgrade-flow=safe
 
 ## Pin versions
 
-Select the LFX minor that matches the Langflow minor used by your flow. Pin that release in `requirements.txt` to track its patch releases without crossing into the next minor automatically.
-
-For a flow exported from Langflow 1.13, pin LFX 1.13:
-
-```text
-# requirements.txt — allows 1.13.1, 1.13.2, … but not 1.14.0
-lfx~=1.13.0
-```
-
-For a flow exported from Langflow 1.14, pin LFX 1.14:
+Pin `lfx~=1.14.0` in `requirements.txt` to track all patch releases for a given Langflow minor without crossing into the next minor automatically.
 
 ```text
 # requirements.txt — allows 1.14.1, 1.14.2, … but not 1.15.0

@@ -154,7 +154,7 @@ Cancelling the run, or a component raising an error, stops LFX from starting mor
 
 :::
 
-When several components finish together and one of them failed, the reported error is the error that comes first in graph order. The other components in that group finish, and LFX discards their results. Components that had not started do not run. Cancelling the run reports a component's failure only if the scheduler has observed that failure before the cancellation.
+When several components finish together and one of them failed, the reported error is the error that comes first in graph order. The other components in that group finish, and LFX discards their results. Components that had not started do not run. Once LFX has recorded a component's failure, cancelling the run doesn't replace that error.
 
 A request that a remote service has already accepted keeps running on that service.
 
