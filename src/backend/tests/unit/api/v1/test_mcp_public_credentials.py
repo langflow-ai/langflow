@@ -265,3 +265,30 @@ def test_shared_mcp_call_rejects_flow_that_forwards_callers_auth_header(header_n
         endpoints._reject_shared_secret_variable_overrides(flow, public_execution_user(), request_variables)
 
     assert error.value.status_code == 400
+
+
+def test_shared_mcp_call_with_a_header_named_x_api_key_in_a_key_value_box_runs() -> None:
+    # The Headers box saves rows as {"key": name, "value": value}; the name is not a reference.
+    flow = _mcp_tools_flow({})
+    flow.data["nodes"][0]["data"]["node"]["template"]["headers"] = {
+        "type": "dict",
+        "value": [{"key": "x-api-key", "value": "MY_SERVER_KEY"}],
+    }
+    request_variables = extract_global_variables_from_headers({"x-api-key": "sk-caller"}, include_auth_headers=True)
+
+    endpoints._reject_shared_secret_variable_overrides(flow, public_execution_user(), request_variables)
+
+
+def test_shared_mcp_call_refuses_a_forwarding_flow_even_without_a_hidden_secret() -> None:
+    # Nothing in this flow is hidden, so the scrub alone would let an authenticated non-owner run it
+    # and pass the key on. (An anonymous caller of a public flow is allowed to; see #15917 tests.)
+    flow = _mcp_tools_flow({})
+    flow.data["nodes"][0]["data"]["node"]["template"].pop("mcp_server", None)
+    flow.data["nodes"][0]["data"]["node"]["template"]["note"] = {"type": "str", "value": "{{x-api-key}}"}
+    request_variables = extract_global_variables_from_headers({"x-api-key": "sk-caller"}, include_auth_headers=True)
+
+    service_account = SimpleNamespace(id=uuid4(), is_superuser=False)
+    with pytest.raises(HTTPException, match="forwards the caller's own credentials") as error:
+        endpoints._reject_shared_secret_variable_overrides(flow, service_account, request_variables)
+
+    assert error.value.status_code == 400

@@ -418,6 +418,8 @@ def custom_params(page: PageQuery = None, size: SizeQuery = None):
 # lowercase header names so that nested server configs can reference them
 # directly, e.g. ``{"x-api-key": "x-api-key"}`` in the MCP server headers config.
 _AUTH_HEADERS_TO_PROPAGATE = frozenset({"x-api-key", "authorization"})
+# The request-variable names MCP gives the caller's own credentials.
+AUTH_HEADER_VARIABLE_NAMES = _AUTH_HEADERS_TO_PROPAGATE
 
 
 def extract_global_variables_from_headers(headers, *, include_auth_headers: bool = False) -> dict[str, str]:
@@ -476,7 +478,10 @@ def _referenced_auth_header_variables(value: object) -> set[str]:
         names.add(value)
         return names & _AUTH_HEADERS_TO_PROPAGATE
     if isinstance(value, dict):
-        return set().union(*(_referenced_auth_header_variables(child) for child in value.values()))
+        # In a key/value row (``[{"key": "x-api-key", "value": ...}]``) the key is the header's
+        # name, not a variable it reads; only the value can reference one.
+        skip = "key" if "key" in value and "value" in value else None
+        return set().union(*(_referenced_auth_header_variables(child) for name, child in value.items() if name != skip))
     if isinstance(value, list):
         return set().union(*(_referenced_auth_header_variables(child) for child in value))
     return set()
