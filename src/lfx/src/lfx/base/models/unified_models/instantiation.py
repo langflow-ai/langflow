@@ -128,6 +128,39 @@ def _protect_model_connection(
     validate_url_for_ssrf_or_raise(effective_url)
 
 
+# Model classes built on the official ``openai`` Python SDK. Their clients send
+# ``User-Agent: OpenAI/Python <version>`` unless ``default_headers`` overrides it.
+_OPENAI_SDK_MODEL_CLASSES = frozenset({"ChatOpenAI", "OpenAIEmbeddings"})
+
+
+def _apply_user_agent(kwargs: dict[str, Any], *, model_class_name: str) -> None:
+    """Identify Langflow in the ``User-Agent`` of OpenAI SDK-based model clients.
+
+    Uses the existing ``user_agent`` setting (``LANGFLOW_USER_AGENT``, default
+    ``langflow``) that web and URL loaders already send, and keeps the SDK token
+    so the header reads ``langflow OpenAI/Python <version>``. A ``User-Agent``
+    already present in ``default_headers`` (any casing) is left untouched, and
+    the caller's dict is copied rather than mutated.
+    """
+    if model_class_name not in _OPENAI_SDK_MODEL_CLASSES:
+        return
+    headers = dict(kwargs.get("default_headers") or {})
+    if any(str(name).lower() == "user-agent" for name in headers):
+        return
+
+    from lfx.utils.request_utils import get_user_agent
+
+    user_agent = get_user_agent()
+    try:
+        from openai import __version__ as openai_version
+    except ImportError:
+        openai_version = None
+    if openai_version:
+        user_agent = f"{user_agent} OpenAI/Python {openai_version}"
+    headers["User-Agent"] = user_agent
+    kwargs["default_headers"] = headers
+
+
 def get_llm(
     model,
     user_id: UUID | str | None,
@@ -529,6 +562,7 @@ def get_llm(
     elif model_class_name == "ChatWatsonx" and kwargs.get("url"):
         ensure_watsonx_credential_endpoint_allowed(kwargs.get("api_key", kwargs.get("apikey")), kwargs["url"])
 
+    _apply_user_agent(kwargs, model_class_name=model_class_name)
     _protect_model_connection(
         kwargs,
         model_class_name=model_class_name,
@@ -884,6 +918,7 @@ def _compose_embedding_kwargs(
     elif embedding_class_name == "WatsonxEmbeddings" and kwargs.get("url"):
         ensure_watsonx_credential_endpoint_allowed(kwargs.get("api_key", kwargs.get("apikey")), kwargs["url"])
 
+    _apply_user_agent(kwargs, model_class_name=embedding_class_name)
     _protect_model_connection(
         kwargs,
         model_class_name=embedding_class_name,
