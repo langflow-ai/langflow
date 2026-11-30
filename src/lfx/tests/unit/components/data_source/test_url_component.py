@@ -121,3 +121,21 @@ class TestHeadersForRedirect:
     def test_explicit_default_port_is_same_origin(self, url_component):
         result = url_component._headers_for_redirect(self.HEADERS, "https://a.test/x", "https://a.test:443/y")
         assert result == self.HEADERS
+
+
+def test_a_hop_httpx_builds_without_ssrf_protection_drops_credentials_across_origins(url_component):
+    """With SSRF protection off the URL component follows ``next_request``; httpx keeps X-API-Key there."""
+    import httpx
+
+    headers = {"X-API-Key": "k", "Accept": "text/html"}  # pragma: allowlist secret
+    component = url_component()
+    moved = component._without_credentials_across_origins(
+        httpx.Request("GET", "https://b.test/x", headers=headers), "https://a.test/x"
+    )
+    stayed = component._without_credentials_across_origins(
+        httpx.Request("GET", "https://a.test/y", headers=headers), "https://a.test/x"
+    )
+
+    assert "x-api-key" not in moved.headers
+    assert moved.headers["accept"] == "text/html"
+    assert stayed.headers["x-api-key"] == "k"  # pragma: allowlist secret

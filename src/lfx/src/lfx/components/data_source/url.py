@@ -389,6 +389,14 @@ class URLComponent(Component):
         # carries the real value, and ``X-API-Key`` is as much the caller's secret.
         return {k: v for k, v in headers.items() if not is_credential_header_name(k)}
 
+    def _without_credentials_across_origins(self, request: httpx.Request, previous_url: str) -> httpx.Request:
+        """Apply ``_headers_for_redirect`` to a hop httpx built; it keeps ``X-API-Key`` across origins."""
+        allowed = self._headers_for_redirect(dict(request.headers), previous_url, str(request.url)) or {}
+        for name in list(request.headers.keys()):
+            if name not in allowed:
+                del request.headers[name]
+        return request
+
     @staticmethod
     def _resolve_byte_limit(env_var: str, setting_name: str, fallback: int) -> int:
         """Resolve one byte cap from settings, or the environment when no service is available.
@@ -666,7 +674,7 @@ class URLComponent(Component):
                     try:
                         if not (self.follow_redirects and response.next_request):
                             return await self._process_response(response)
-                        request = response.next_request
+                        request = self._without_credentials_across_origins(response.next_request, str(request.url))
                     finally:
                         await response.aclose()
             msg = "Exceeded maximum allowed redirects."

@@ -1059,3 +1059,33 @@ async def test_a_bound_header_is_revealed_only_on_the_request_and_a_null_one_is_
     sent = route.calls.last.request.headers
     assert sent["x-api-key"] == "real-key"  # pragma: allowlist secret
     assert "x-dropped" not in sent
+
+
+@pytest.mark.asyncio
+async def test_without_ssrf_protection_a_cross_origin_redirect_does_not_carry_the_api_key():
+    """Httpx follows these hops itself and keeps X-API-Key; the hook must drop it, same origin keeps it."""
+    component = APIRequestComponent(
+        url_input="http://origin.test/start",
+        method="GET",
+        follow_redirects=True,
+        headers=[
+            {"key": "X-API-Key", "value": "real-key"},  # pragma: allowlist secret
+            {"key": "Accept", "value": "application/json"},
+        ],
+    )
+    with (
+        patch.dict(os.environ, {"LANGFLOW_SSRF_PROTECTION_ENABLED": "false"}),
+        respx.mock,
+    ):
+        respx.get("http://origin.test/start").mock(
+            return_value=Response(302, headers={"Location": "http://origin.test/same"})
+        )
+        same = respx.get("http://origin.test/same").mock(
+            return_value=Response(302, headers={"Location": "http://other.test/end"})
+        )
+        end = respx.get("http://other.test/end").mock(return_value=Response(200, json={"ok": True}))
+        await component.make_api_request()
+
+    assert same.calls.last.request.headers["x-api-key"] == "real-key"  # pragma: allowlist secret
+    assert "x-api-key" not in end.calls.last.request.headers
+    assert end.calls.last.request.headers["accept"] == "application/json"

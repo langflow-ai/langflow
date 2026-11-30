@@ -605,6 +605,9 @@ class APIRequestComponent(Component):
             # DNS pinning still applies to the single request when protection is enabled
             # and the host resolved to validated IPs.
             async with self._build_http_client(url, validated_ips) as client:
+                if follow_redirects:
+                    # httpx follows these hops itself and keeps X-API-Key across origins.
+                    client.event_hooks["request"].append(self._credential_header_guard(url))
                 result = await self.make_request(
                     client,
                     method,
@@ -619,6 +622,17 @@ class APIRequestComponent(Component):
 
         self.status = result
         return result
+
+    def _credential_header_guard(self, original_url: str):
+        """An httpx request hook dropping credential headers on a hop that left ``original_url``'s origin."""
+
+        async def guard(request: httpx.Request) -> None:
+            allowed = self._headers_for_redirect(dict(request.headers), original_url, str(request.url)) or {}
+            for name in list(request.headers.keys()):
+                if name not in allowed:
+                    del request.headers[name]
+
+        return guard
 
     def _build_http_client(self, url: str, validated_ips: list[str]) -> httpx.AsyncClient:
         """Create an HTTP client, pinning DNS to validated IPs when SSRF protection applies.
