@@ -33,7 +33,7 @@ pub(crate) fn changed_edges(base: &FlowValue, target: &FlowValue) -> Result<Vec<
         let Some(edge) = edge.as_object() else {
             continue;
         };
-        let changed = match stored.get(edge.id()) {
+        let changed = match stored.get(edge.id().as_str()) {
             None => true,
             Some(before) => edge_changed(before, edge)? || is_cut(edge, &removed),
         };
@@ -56,14 +56,14 @@ fn removed_ends(base: &FlowValue, target: &FlowValue) -> Result<HashMap<String, 
     let stored: HashMap<&str, &FlowObj> = list(base, "nodes")
         .iter()
         .filter_map(FlowValue::as_object)
-        .map(|node| (node.id(), node))
+        .map(|node| (node.id().as_str(), node))
         .collect();
     let mut removed = HashMap::default();
     for node in list(target, "nodes")
         .iter()
         .filter_map(FlowValue::as_object)
     {
-        let Some(stored) = stored.get(node.id()) else {
+        let Some(stored) = stored.get(node.id().as_str()) else {
             continue;
         };
         let stored = NodeRef::new(stored).map_err(|error| error.into_error("node"))?;
@@ -144,7 +144,7 @@ pub(crate) fn find_edge_violations(base: &FlowValue, target: &FlowValue) -> Resu
     let index_of: HashMap<&str, usize> = edges
         .iter()
         .enumerate()
-        .filter_map(|(index, edge)| Some((edge.as_object().map(EntryExt::id)?, index)))
+        .filter_map(|(index, edge)| Some((edge.as_object()?.id().as_str(), index)))
         .collect();
     let mut violations: IndexMap<String, Violation> = IndexMap::default();
     for index in indexes {

@@ -20,8 +20,8 @@
 //! forward operations always replay to the same flow.
 
 use crate::flow::edge::Edge;
-use crate::json::FlowValue;
 use crate::json::serialize::quoted;
+use crate::json::{FlowStr, FlowValue};
 use crate::map::hash::IndexSet;
 use crate::op::field_update::{
     AddedEdges, FieldBackward, SeqNum, SequencedUpdate, require_path, written_value,
@@ -102,8 +102,8 @@ impl GraphState {
 
     /// Delete nodes, each of which must exist. Their edges
     /// stay.
-    fn replay_delete_nodes(&mut self, ids: &[String], report: &mut Report) -> Result<()> {
-        let ids: IndexSet<&str> = ids.iter().map(String::as_str).collect();
+    fn replay_delete_nodes(&mut self, ids: &[FlowStr], report: &mut Report) -> Result<()> {
+        let ids: IndexSet<&FlowStr> = ids.iter().collect();
         for id in &ids {
             if !self.graph.has_node(id) {
                 bail!("delete_nodes: node does not exist: {}", quoted(id));

@@ -4,8 +4,8 @@ use std::fmt;
 
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use crate::json::{FlowObj, FlowStr, FlowValue, Number, StringPool};
-use crate::types::{Entries, StringSeed, entries_of, small_and_unique};
+use crate::json::{FlowObj, FlowStr, FlowValue, Interner, Number};
+use crate::types::{Entries, entries_of, small_and_unique};
 
 /// The key of the one-key map that holds a number's text
 /// (`arbitrary_precision`).
@@ -34,12 +34,30 @@ impl<'de> Deserialize<'de> for FiniteFlowValue {
     }
 }
 
+/// Reads a JSON string as a [`FlowStr`] shared through a [`Interner`].
+pub(crate) struct StringSeed<'a>(pub(crate) &'a mut Interner);
+impl<'de> DeserializeSeed<'de> for StringSeed<'_> {
+    type Value = FlowStr;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<FlowStr, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+impl Visitor<'_> for StringSeed<'_> {
+    type Value = FlowStr;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a string")
+    }
+    fn visit_str<E>(self, text: &str) -> Result<FlowStr, E> {
+        Ok(self.0.intern(text))
+    }
+}
+
 /// The stacks of members and items that a parse holds for open
 /// objects and arrays. A closed one moves its members into a
 /// collection of exact size.
 #[derive(Debug, Default)]
 pub(crate) struct Builder<const FINITE: bool> {
-    pub(crate) strings: StringPool,
+    pub(crate) strings: Interner,
     entries: Vec<(FlowStr, FlowValue)>,
     items: Vec<FlowValue>,
 }
@@ -184,5 +202,24 @@ mod tests {
     fn json_text_reads_back_as_written() {
         let text = r#"{"x":[null,true,"é",{"k":-3}],"y":2.5}"#;
         assert_eq!(parse(text).to_string(), text);
+    }
+
+    #[test]
+    fn parsed_keys_and_values_share_text_within_one_input() {
+        let value: FlowValue = serde_json::from_str(
+            r#"[{"repeated key, longer than inline text":"shared text, longer than inline"},{"repeated key, longer than inline text":"sh\u0061red text, longer than inline"}]"#,
+        ).unwrap();
+        let a = value[0].as_object().unwrap();
+        let b = value[1].as_object().unwrap();
+        let (ka, va) = a.iter().next().unwrap();
+        let (kb, vb) = b.iter().next().unwrap();
+        let key = ka.as_str();
+        let original = va.as_str().unwrap();
+        assert!(std::ptr::eq(key, kb.as_str()));
+        assert!(std::ptr::eq(original, vb.as_str().unwrap()));
+        let mut copied = value.clone();
+        copied[0][key] = FlowValue::from("changed");
+        assert_eq!(value[0][key].as_str(), Some(original));
+        assert!(std::ptr::eq(original, copied[1][key].as_str().unwrap()));
     }
 }

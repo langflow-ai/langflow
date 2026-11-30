@@ -16,7 +16,7 @@ use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{LazyLock, PoisonError, RwLock, RwLockWriteGuard, TryLockError};
 
 use lfx_ops::bindings::{self, BindingError, BindingResult, Input};
-use lfx_ops::json::{FlowObj, FlowValue, Number, StringPool};
+use lfx_ops::json::{FlowObj, FlowValue, Interner, Number};
 use lfx_ops::{
     Applied, ApplyOptions, Change, Entry, Error, FieldUpdate, Operation, ReplayOptions, Segment,
 };
@@ -66,7 +66,7 @@ fn input<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Input<'a>> {
             .map(Input::Text)
             .map_err(|error| PyValueError::new_err(error.to_string()));
     }
-    Ok(Input::Value(read(object, 0, &mut StringPool::default())?))
+    Ok(Input::Value(read(object, 0, &mut Interner::default())?))
 }
 
 fn optional_input<'a>(object: Option<&'a Bound<'_, PyAny>>) -> PyResult<Option<Input<'a>>> {
@@ -86,7 +86,7 @@ fn not_json(object: &Bound<'_, PyAny>, why: &str) -> PyErr {
 /// Read a Python value as JSON, with the limits of the JSON
 /// parser. A key that is not a `str`, or a value of another
 /// type, is a `TypeError`.
-fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut StringPool) -> PyResult<FlowValue> {
+fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut Interner) -> PyResult<FlowValue> {
     if let Ok(string) = object.cast::<PyString>() {
         return Ok(FlowValue::String(strings.intern(text_of(string)?)));
     }

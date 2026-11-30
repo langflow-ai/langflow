@@ -155,7 +155,7 @@ impl GraphState {
         if let Some(backward) = backward {
             backward.record(report);
         }
-        self.remove_edges(cascaded.iter().map(String::as_str), report);
+        self.remove_edges(&cascaded, report);
         Ok(())
     }
 
@@ -173,7 +173,7 @@ impl GraphState {
         &mut self,
         update: &FieldUpdate,
         before: Option<&FlowValue>,
-    ) -> Result<IndexSet<String>> {
+    ) -> Result<IndexSet<FlowStr>> {
         let node_id = update.id.as_str();
         let graph = &self.graph;
         let removed = removed_endpoints(
@@ -194,8 +194,8 @@ impl GraphState {
             .collect())
     }
 
-    fn delete_nodes(&mut self, ids: &[String], report: &mut Report) -> Result<()> {
-        let ids: IndexSet<&str> = ids.iter().map(String::as_str).collect();
+    fn delete_nodes(&mut self, ids: &[FlowStr], report: &mut Report) -> Result<()> {
+        let ids: IndexSet<&FlowStr> = ids.iter().collect();
         for id in &ids {
             if !self.is_base_node(id) {
                 bail!(
@@ -205,7 +205,7 @@ impl GraphState {
             }
         }
         let incident = self.remove_nodes(&ids, report);
-        self.remove_edges(incident.iter().map(FlowStr::as_str), report);
+        self.remove_edges(&incident, report);
         Ok(())
     }
 
@@ -213,7 +213,7 @@ impl GraphState {
     /// edges, which stay: apply removes them, and replay does not.
     pub(crate) fn remove_nodes(
         &mut self,
-        ids: &IndexSet<&str>,
+        ids: &IndexSet<&FlowStr>,
         report: &mut Report,
     ) -> IndexSet<FlowStr> {
         let mut removed = Vec::new();
@@ -231,7 +231,7 @@ impl GraphState {
             self.remove_node(id);
             changed = true;
             if report.options.forward {
-                removed.push(id.to_owned());
+                removed.push(id.clone());
             }
         }
         if changed {
@@ -294,13 +294,17 @@ impl GraphState {
     }
 
     /// Delete the edges among `ids` that exist.
-    pub(crate) fn delete_edges(&mut self, ids: &[String], report: &mut Report) {
-        self.remove_edges(ids.iter().map(String::as_str), report);
+    pub(crate) fn delete_edges(&mut self, ids: &[FlowStr], report: &mut Report) {
+        self.remove_edges(ids, report);
     }
 
     /// Remove the edges among `ids` that exist, each once, and record them as
     /// a `delete_edges`.
-    fn remove_edges<'i>(&mut self, ids: impl IntoIterator<Item = &'i str>, report: &mut Report) {
+    fn remove_edges<'i>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'i FlowStr>,
+        report: &mut Report,
+    ) {
         let mut removed = Vec::new();
         let mut copies = Vec::new();
         let mut changed = false;
@@ -314,7 +318,7 @@ impl GraphState {
             self.remove_edge(id);
             changed = true;
             if report.options.forward {
-                removed.push(id.to_owned());
+                removed.push(id.clone());
             }
         }
         if !changed {

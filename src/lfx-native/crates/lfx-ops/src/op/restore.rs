@@ -4,7 +4,7 @@
 //! back with other handles. It may also delete any edge into an input that
 //! accepts only one edge.
 
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObj, FlowStr, FlowValue};
 use crate::map::hash::{HashMap, HashSet};
 
 use crate::compare::values_equal;
@@ -73,7 +73,10 @@ impl<'r> AllowedFixes<'r> {
             .flatten()
             .filter_map(FlowValue::as_object)
             .collect();
-        let by_id: HashMap<&str, &FlowObj> = edges.iter().map(|edge| (edge.id(), *edge)).collect();
+        let by_id: HashMap<&str, &FlowObj> = edges
+            .iter()
+            .map(|edge| (edge.id().as_str(), *edge))
+            .collect();
         let mut deletable: HashSet<String> = HashSet::default();
         let mut rewritable: HashSet<String> = HashSet::default();
         for violation in find_graph_violations(revision, Numbers::Check, Some(stored))? {
@@ -108,17 +111,17 @@ impl<'r> AllowedFixes<'r> {
     fn check<'f>(&self, fix: &'f Operation, deleted: &mut HashSet<&'f str>) -> Result<()> {
         match fix {
             Operation::DeleteEdges(ids) => {
-                if let Some(id) = ids.iter().find(|id| !self.deletable.contains(*id)) {
+                if let Some(id) = ids.iter().find(|id| !self.deletable.contains(id.as_str())) {
                     return Err(refused(
                         id,
                         " breaks no edge rule the client may fix by deleting it",
                     ));
                 }
-                deleted.extend(ids.iter().map(String::as_str));
+                deleted.extend(ids.iter().map(FlowStr::as_str));
             }
             Operation::AddEdges(added) => {
                 for edge in added {
-                    let id = edge.id();
+                    let id = edge.id().as_str();
                     if !self.rewritable.contains(id) {
                         return Err(refused(id, " has no handles the client may rewrite"));
                     }
@@ -158,7 +161,7 @@ fn edges_into_the_same_input(edges: &[&FlowObj], edge: &FlowObj) -> Result<HashS
         .filter(|other| endpoint(other, "target") == target)
         // An edge with broken handles goes into no input. Its own violation covers it.
         .filter(|other| read_handles(other).is_ok_and(|handles| handles.input == taken))
-        .map(|other| other.id().to_owned())
+        .map(|other| other.id().as_str().to_owned())
         .collect())
 }
 
@@ -204,14 +207,14 @@ pub fn edge_fixes(read: &[FlowValue], shown: &[FlowValue]) -> Result<Vec<Operati
     let shown_by_id: HashMap<&str, &FlowObj> = shown
         .iter()
         .filter_map(FlowValue::as_object)
-        .map(|edge| (edge.id(), edge))
+        .map(|edge| (edge.id().as_str(), edge))
         .collect();
     let mut deleted = Vec::new();
     let mut added = Vec::new();
     for edge in read.iter().filter_map(FlowValue::as_object) {
         let id = edge.id();
-        let Some(fixed) = shown_by_id.get(id) else {
-            deleted.push(id.to_owned());
+        let Some(fixed) = shown_by_id.get(id.as_str()) else {
+            deleted.push(id.clone());
             continue;
         };
         let rewritten = with_handles_of(edge, fixed);
@@ -219,7 +222,7 @@ pub fn edge_fixes(read: &[FlowValue], shown: &[FlowValue]) -> Result<Vec<Operati
             &FlowValue::Object(edge.clone()),
             &FlowValue::Object(rewritten.clone()),
         )? {
-            deleted.push(id.to_owned());
+            deleted.push(id.clone());
             added.push(Edge::try_from(rewritten).map_err(|error| error.into_error("edge"))?);
         }
     }
@@ -260,13 +263,13 @@ fn with_handles_of(edge: &FlowObj, shown: &FlowObj) -> FlowObj {
 ///
 /// The preview also respells valid handles. The server refuses those as fixes.
 #[must_use]
-pub fn fixes_for_edges(fixes: &[Operation], edge_ids: &[String]) -> Vec<Operation> {
-    let edge_ids: HashSet<&str> = edge_ids.iter().map(String::as_str).collect();
+pub fn fixes_for_edges(fixes: &[Operation], edge_ids: &[FlowStr]) -> Vec<Operation> {
+    let edge_ids: HashSet<&str> = edge_ids.iter().map(FlowStr::as_str).collect();
     let mut kept = Vec::new();
     for fix in fixes {
         match fix {
             Operation::DeleteEdges(ids) => {
-                let ids: Vec<String> = ids
+                let ids: Vec<FlowStr> = ids
                     .iter()
                     .filter(|id| edge_ids.contains(id.as_str()))
                     .cloned()
@@ -278,7 +281,7 @@ pub fn fixes_for_edges(fixes: &[Operation], edge_ids: &[String]) -> Vec<Operatio
             Operation::AddEdges(edges) => {
                 let edges: Vec<Edge> = edges
                     .iter()
-                    .filter(|edge| edge_ids.contains(edge.id()))
+                    .filter(|edge| edge_ids.contains(edge.id().as_str()))
                     .cloned()
                     .collect();
                 if !edges.is_empty() {

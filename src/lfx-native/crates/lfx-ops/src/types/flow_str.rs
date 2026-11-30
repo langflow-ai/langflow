@@ -5,52 +5,80 @@
 //! that are deserialized from flow jsons
 //! (e.g., the keys in a json).
 
-
 use std::borrow::Borrow;
 use std::fmt;
+use std::io::{self, Write};
 
-use ahash::RandomState as State;
-use hashbrown::HashSet;
-use serde::de::{DeserializeSeed, Deserializer, Visitor};
 use triomphe::{Arc, HeaderSlice};
-
-use crate::json::serialize::encode_str;
 
 /// Uses [`compact_str`] to store
 /// strings with length <= 24 bytes
-/// on the stack. Stores larger
-/// strings in a single inline
-/// heap allocated string slice
-/// containing both the
-/// decoded and unescaped utf-8
-/// form of the string, and
-/// the original encoded and escaped
-/// form encountered during deserialization.
-/// By storing the latter, re-serialization
-/// can use it directly and thus skip
-/// re-encoding the rust representation.
-/// Further, strings can be cached
-/// in the [`StringPool`] so that
-/// deserialization of json strings
-/// can skip creating new [`FlowStr`]s
-/// when the contents match
-/// an already-allocated [`FlowStr`].
+/// on the stack.
+///
+/// Stores larger strings
+/// in a heap allocated
+/// string slice containing
+/// the following 3 subslices:
+/// 1. the standard decoded and unescaped
+///    UTF-8 rust string.
+/// 2. a copy of the string
+///    which escapes:
+///     - the characters that json strings
+///       can't have <`https://www.json.org/json-en.html`>.
+///     - non-ASCII characters.
+/// 3. a form which escapes:
+///     - the characters that jsons can't have.
+///
+/// Re-serializing the string
+/// uses the escaped form
+/// directly (e.g., 2. as above
+/// if it needs an ASCII string)
+/// which speeds up serialization.
 #[derive(Debug, Clone)]
 pub enum FlowStr {
-    /// Short text stored inline.
+    /// when <= 24 bytes
     Inline(compact_str::CompactString),
-    /// Original text, UTF-8 JSON, and optional ASCII JSON in one allocation.
-    /// The header holds the end offsets of the first two sections.
-    Shared(Arc<HeaderSlice<[usize; 2], str>>),
+    /// when > 24 bytes
+    Long(Arc<HeaderSlice<[usize; 2], str>>),
 }
 
-/// The longest text held inline: what `CompactString` holds
-/// without allocating.
-const INLINE: usize = std::mem::size_of::<String>();
+/// Write `text` to `buf` as a quoted, escaped JSON string, with
+/// non-ASCII characters also escaped if `ensure_ascii` is `true`.
+fn write(buf: &mut Vec<u8>, text: &str, ensure_ascii: bool) {
+    if ensure_ascii && !text.is_ascii() {
+        let json = serde_json::to_string(text).expect("a string serializes");
+        write_ascii(buf, &json).expect("writing to a Vec cannot fail");
+    } else {
+        serde_json::to_writer(buf, text).expect("writing to a Vec cannot fail");
+    }
+}
+
+/// Write `fragment` to `dst` with each non-ASCII character as `\u` escapes.
+fn write_ascii(dst: &mut Vec<u8>, fragment: &str) -> io::Result<()> {
+    for ch in fragment.chars() {
+        if ch.is_ascii() {
+            dst.write_all(ch.encode_utf8(&mut [0; 4]).as_bytes())?;
+        } else {
+            for escape in ch.encode_utf16(&mut [0; 2]) {
+                write!(dst, "\\u{escape:04x}")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The longest text held inline
+pub(super) const INLINE: usize = std::mem::size_of::<String>();
+
+/// The number of sections in [`FlowStr::Long`]'s string slice.
+const BUF_COUNT: usize = 3;
+
+/// The number of quotes needed to enclose two strings.
+const QUOTE_COUNT: usize = 4;
 
 impl PartialEq for FlowStr {
     fn eq(&self, other: &Self) -> bool {
-        matches!((self, other), (Self::Shared(a), Self::Shared(b)) if Arc::ptr_eq(a, b))
+        matches!((self, other), (Self::Long(a), Self::Long(b)) if Arc::ptr_eq(a, b))
             || self.as_str() == other.as_str()
     }
 }
@@ -67,23 +95,24 @@ impl FlowStr {
     pub fn as_str(&self) -> &str {
         match self {
             Self::Inline(text) => text.as_str(),
-            Self::Shared(text) => &text.slice[..text.header[0]],
+            Self::Long(text) => &text.slice[..text.header[0]],
         }
     }
 
-    /// Append a quoted JSON string, reusing the shared bytes when available.
-    pub(crate) fn encode_json(&self, buf: &mut Vec<u8>, escape_non_ascii: bool) {
+    /// Write the text to `dst` as a quoted, escaped JSON string.
+    pub(crate) fn write(&self, dst: &mut Vec<u8>) {
         match self {
-            Self::Inline(text) => encode_str(buf, text.as_str(), escape_non_ascii),
-            Self::Shared(text) => {
-                let [text_end, utf8_end] = text.header;
-                let bytes = text.slice.as_bytes();
-                let json = if escape_non_ascii && utf8_end < bytes.len() {
-                    &bytes[utf8_end..]
-                } else {
-                    &bytes[text_end..utf8_end]
-                };
-                buf.extend_from_slice(json);
+            Self::Inline(text) => write(dst, text, false),
+            Self::Long(text) => dst.extend_from_slice(&text.slice.as_bytes()[text.header[1]..]),
+        }
+    }
+
+    /// [`Self::write`] with non-ASCII characters also escaped.
+    pub(crate) fn write_ascii(&self, dst: &mut Vec<u8>) {
+        match self {
+            Self::Inline(text) => write(dst, text, true),
+            Self::Long(text) => {
+                dst.extend_from_slice(&text.slice.as_bytes()[text.header[0]..text.header[1]]);
             }
         }
     }
@@ -117,15 +146,13 @@ impl From<&str> for FlowStr {
             return Self::Inline(compact_str::CompactString::new(text));
         }
 
-        let mut bytes = Vec::with_capacity(text.len() * 2 + 2);
+        let mut bytes = Vec::with_capacity(text.len() * BUF_COUNT + QUOTE_COUNT);
         bytes.extend_from_slice(text.as_bytes());
-        encode_str(&mut bytes, text, false);
-        let utf8_end = bytes.len();
-        if !text.is_ascii() {
-            encode_str(&mut bytes, text, true);
-        }
-        let contents = std::str::from_utf8(&bytes).expect("the text and JSON are valid UTF-8");
-        Self::Shared(Arc::from_header_and_str([text.len(), utf8_end], contents))
+        write(&mut bytes, text, true);
+        let utf8_start = bytes.len();
+        write(&mut bytes, text, false);
+        let contents = std::str::from_utf8(&bytes).expect("the text and escaped forms are UTF-8");
+        Self::Long(Arc::from_header_and_str([text.len(), utf8_start], contents))
     }
 }
 impl From<String> for FlowStr {
@@ -149,59 +176,6 @@ impl PartialEq<&str> for FlowStr {
     }
 }
 
-/// Text shared within one input. Separate inputs never share
-/// text.
-#[derive(Debug, Default)]
-pub struct StringPool {
-    // Small inputs fit here, with no hash table to allocate.
-    small: [Option<FlowStr>; 16],
-    large: Option<HashSet<FlowStr, State>>,
-}
-
-impl StringPool {
-    /// Reuse equal text, or allocate its first copy.
-    pub fn intern(&mut self, text: &str) -> FlowStr {
-        // Short text is inline: a copy costs no more than a
-        // shared reference.
-        if text.len() <= INLINE {
-            return FlowStr::from(text);
-        }
-        if let Some(strings) = &mut self.large {
-            return strings
-                .get_or_insert_with(text, |text| FlowStr::from(text))
-                .clone();
-        }
-        for entry in &mut self.small {
-            match entry {
-                Some(shared) if shared.as_str() == text => return shared.clone(),
-                None => return entry.insert(FlowStr::from(text)).clone(),
-                Some(_) => {}
-            }
-        }
-        let mut strings = HashSet::with_capacity_and_hasher(self.small.len() * 2, State::default());
-        strings.extend(self.small.iter_mut().filter_map(Option::take));
-        self.large = Some(strings);
-        self.intern(text)
-    }
-}
-
-pub(crate) struct StringSeed<'a>(pub(crate) &'a mut StringPool);
-impl<'de> DeserializeSeed<'de> for StringSeed<'_> {
-    type Value = FlowStr;
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<FlowStr, D::Error> {
-        deserializer.deserialize_str(self)
-    }
-}
-impl Visitor<'_> for StringSeed<'_> {
-    type Value = FlowStr;
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a string")
-    }
-    fn visit_str<E>(self, text: &str) -> Result<FlowStr, E> {
-        Ok(self.0.intern(text))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,21 +188,7 @@ mod tests {
         let inline = FlowStr::from(text.as_str());
         assert!(matches!(inline, FlowStr::Inline(_)));
         assert_eq!(inline.as_str(), text);
-        assert!(matches!(FlowStr::from(text + "!"), FlowStr::Shared(_)));
-    }
-
-    #[test]
-    fn a_pool_keeps_shared_text_when_it_grows_beyond_small_inputs() {
-        let text = "first text, longer than inline text";
-        let mut pool = StringPool::default();
-        let first = pool.intern(text);
-        for i in 0..32 {
-            pool.intern(&format!("key-{i}, longer than inline text"));
-        }
-        let again = pool.intern(text);
-        drop(pool);
-        assert!(std::ptr::eq(first.as_str(), again.as_str()));
-        assert_eq!(again.as_str(), text);
+        assert!(matches!(FlowStr::from(text + "!"), FlowStr::Long(_)));
     }
 
     #[test]
@@ -256,38 +216,19 @@ mod tests {
     }
 
     #[test]
-    fn json_reuses_one_quoted_string_for_ascii_text() {
+    fn ascii_text_has_one_escaped_form() {
         let text = "\"".repeat(INLINE + 1);
         let flow_str = FlowStr::from(text.as_str());
-        let FlowStr::Shared(shared) = &flow_str else {
-            panic!("expected shared text");
+        let FlowStr::Long(long) = &flow_str else {
+            panic!("expected long text");
         };
         let expected = serde_json::to_string(&text).unwrap();
-        assert_eq!(shared.header, [text.len(), shared.slice.len()]);
-        assert_eq!(&shared.slice[text.len()..], expected);
-        for escape_non_ascii in [false, true] {
+        assert_eq!(long.header, [text.len(), text.len() + expected.len()]);
+        assert_eq!(&long.slice[text.len()..], expected.repeat(2));
+        for write in [FlowStr::write, FlowStr::write_ascii] {
             let mut buf = Vec::new();
-            flow_str.encode_json(&mut buf, escape_non_ascii);
+            write(&flow_str, &mut buf);
             assert_eq!(buf, expected.as_bytes());
         }
-    }
-
-    #[test]
-    fn parsed_keys_and_values_share_text_within_one_input() {
-        let value: FlowValue = serde_json::from_str(
-            r#"[{"repeated key, longer than inline text":"shared text, longer than inline"},{"repeated key, longer than inline text":"sh\u0061red text, longer than inline"}]"#,
-        ).unwrap();
-        let a = value[0].as_object().unwrap();
-        let b = value[1].as_object().unwrap();
-        let (ka, va) = a.iter().next().unwrap();
-        let (kb, vb) = b.iter().next().unwrap();
-        let key = ka.as_str();
-        let original = va.as_str().unwrap();
-        assert!(std::ptr::eq(key, kb.as_str()));
-        assert!(std::ptr::eq(original, vb.as_str().unwrap()));
-        let mut copied = value.clone();
-        copied[0][key] = FlowValue::from("changed");
-        assert_eq!(value[0][key].as_str(), Some(original));
-        assert!(std::ptr::eq(original, copied[1][key].as_str().unwrap()));
     }
 }

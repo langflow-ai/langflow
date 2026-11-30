@@ -134,7 +134,7 @@ impl HashWriter {
 
 /// Write a stored string as RFC 8785 does.
 fn write_string(value: &FlowStr, out: &mut HashWriter) {
-    serialize::encode_str(&mut out.buf, value.as_str(), false);
+    value.write(&mut out.buf);
 }
 
 fn write_canonical(value: &FlowValue, out: &mut HashWriter) -> Result<()> {
@@ -196,7 +196,7 @@ pub(super) enum HashPart<'a> {
 }
 
 /// An object's members in canonical form, in no order.
-type HashParts<'a> = Vec<(&'a str, HashPart<'a>)>;
+type HashParts<'a> = Vec<(FlowStr, HashPart<'a>)>;
 
 /// An edge as a graph holds it: an item of its list, or a loaded edge's object.
 #[derive(Debug, Clone, Copy)]
@@ -209,15 +209,15 @@ pub(super) enum EdgeIn<'a> {
 fn visible(map: &FlowObj, hidden: impl Fn(&str) -> bool) -> HashParts<'_> {
     map.iter()
         .filter(|(key, _)| !hidden(key))
-        .map(|(key, value)| (key.as_str(), HashPart::Raw(value)))
+        .map(|(key, value)| (key.clone(), HashPart::Raw(value)))
         .collect()
 }
 
 /// Set a member: in its place when the object has it, last otherwise.
-fn set<'a>(parts: &mut HashParts<'a>, key: &'a str, part: HashPart<'a>) {
-    match parts.iter_mut().find(|(at, _)| *at == key) {
+fn set<'a>(parts: &mut HashParts<'a>, key: &str, part: HashPart<'a>) {
+    match parts.iter_mut().find(|(at, _)| at == key) {
         Some(existing) => existing.1 = part,
-        None => parts.push((key, part)),
+        None => parts.push((key.into(), part)),
     }
 }
 
@@ -226,7 +226,7 @@ fn graph_parts(flow: &FlowObj) -> HashParts<'_> {
     let mut parts = visible(flow, |key| FLOW_MODEL.is_flow_view_state(key));
     for (key, part) in &mut parts {
         if let HashPart::Raw(FlowValue::Array(entries)) = part {
-            match *key {
+            match key.as_str() {
                 "nodes" => *part = HashPart::Nodes(entries.iter().map(Cow::Borrowed).collect()),
                 "edges" => *part = HashPart::Edges(entries.iter().map(EdgeIn::Value).collect()),
                 _ => {}
@@ -271,7 +271,7 @@ fn node_part(node: &FlowValue) -> HashPart<'_> {
         let fields = template
             .iter()
             .filter(|(key, _)| !FLOW_MODEL.template_view_state.contains(key.as_str()))
-            .map(|(key, field)| (key.as_str(), field_part(node, key, field)))
+            .map(|(key, field)| (key.clone(), field_part(node, key, field)))
             .collect();
         set(&mut body_parts, "template", HashPart::Object(fields));
     }
@@ -335,9 +335,9 @@ pub(super) fn write_part(part: HashPart<'_>, out: &mut HashWriter) -> Result<()>
         HashPart::Raw(value) => write_canonical(value, out),
         HashPart::Owned(value) => write_canonical(&value, out),
         HashPart::Object(mut parts) => {
-            parts.sort_by(|a, b| utf16_cmp(a.0, b.0));
+            parts.sort_by(|a, b| utf16_cmp(&a.0, &b.0));
             write_list(out, (b'{', b'}'), parts, |(key, part), out| {
-                serialize::encode_str(&mut out.buf, key, false);
+                key.write(&mut out.buf);
                 out.put(b":");
                 write_part(part, out)
             })

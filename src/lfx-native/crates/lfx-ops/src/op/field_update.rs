@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use crate::json::FlowValue;
+use crate::json::{FlowStr, FlowValue};
 use crate::map::hash::HashSet;
 
 use crate::flow::edge::Edge;
@@ -45,7 +45,7 @@ pub(crate) struct AddedEdges {
     /// With `forward`: the added edges.
     pub(crate) edges: Vec<Edge>,
     /// With `backward`: their ids.
-    pub(crate) ids: Vec<String>,
+    pub(crate) ids: Vec<FlowStr>,
     /// How many edges were added.
     pub(crate) count: usize,
 }
@@ -224,10 +224,13 @@ impl FieldBackward {
     pub(crate) fn add(&mut self, update: &FieldUpdate, current: Option<&FlowValue>) {
         let path = update.path.clone();
         match current {
-            Some(current) => self
+            Some(current) => {
+                self.entries
+                    .push(FieldUpdate::set(update.id.clone(), path, current.clone()));
+            }
+            None if !update.is_delete() => self
                 .entries
-                .push(FieldUpdate::set(&update.id, path, current.clone())),
-            None if !update.is_delete() => self.entries.push(FieldUpdate::delete(&update.id, path)),
+                .push(FieldUpdate::delete(update.id.clone(), path)),
             // A delete that finds nothing writes nothing to
             // undo.
             None => {}
@@ -238,7 +241,7 @@ impl FieldBackward {
     /// operation, last write first.
     pub(crate) fn record(self, report: &mut Report) {
         let mut batch: Vec<FieldUpdate> = Vec::new();
-        let mut written: HashSet<(String, NodePath)> = HashSet::default();
+        let mut written: HashSet<(FlowStr, NodePath)> = HashSet::default();
         for entry in self.entries.into_iter().rev() {
             let key = (entry.id.clone(), entry.path.clone());
             if written.contains(&key) {
