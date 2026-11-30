@@ -171,12 +171,15 @@ impl From<&str> for FlowStr {
         }
 
         let mut bytes = Vec::with_capacity(text.len() * BUF_COUNT + QUOTE_COUNT);
+        // section 1. decoded and unescaped
         bytes.extend_from_slice(text.as_bytes());
 
         let json = serde_json::to_string(text).expect("a string serializes");
+        // section 2. escape non-ascii and non-json chars
         write_ascii(&mut bytes, &json).expect("write char bytes");
 
         let utf8_start = bytes.len();
+        // section 3. escape non-json chars
         bytes.extend_from_slice(json.as_bytes());
 
         let slice = std::str::from_utf8(&bytes).expect("the text and escaped forms are UTF-8");
