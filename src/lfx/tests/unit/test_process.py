@@ -16,7 +16,7 @@ import pytest
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph import Graph
 from lfx.graph.vertex.base import ParameterHandler, Vertex
-from lfx.processing.process import apply_tweaks, process_tweaks, process_tweaks_on_graph
+from lfx.processing.process import apply_tweaks, apply_tweaks_on_vertex, process_tweaks, process_tweaks_on_graph
 from lfx.utils.flow_validation import CODE_EXECUTION_COMPONENT_TYPES, CODE_EXECUTION_FIELD_NAMES
 
 
@@ -43,6 +43,31 @@ def test_apply_tweaks_applies_ordinary_field():
     node = _template_node({"param1": {"value": "old", "type": "str"}})
     apply_tweaks(node, {"param1": "new"})
     assert node["data"]["node"]["template"]["param1"]["value"] == "new"
+
+
+@pytest.mark.parametrize("field_type", ["dict", "NestedDict"])
+def test_dict_tweak_replaces_the_binding_with_a_literal(field_type):
+    field = {
+        "type": field_type,
+        "value": {"Authorization": "BOUND_HEADER"},
+        "load_from_db_keys": ["Authorization"],
+    }
+    node = _template_node({"headers": field})
+    vertex = Vertex.__new__(Vertex)
+    vertex.data = node["data"]
+    vertex.raw_params = {"headers": field["value"], "headers_load_from_db_keys": ["Authorization"]}
+    vertex.params = vertex.raw_params.copy()
+    vertex.load_from_db_fields = ["dict:headers"]
+    override = {"headers": {"Authorization": "request-value"}}
+
+    assert apply_tweaks_on_vertex(vertex, override) == []
+    assert vertex.raw_params == override
+    assert vertex.load_from_db_fields == []
+    assert field["load_from_db_keys"] == ["Authorization"]
+
+    assert apply_tweaks(node, override) == []
+    assert field["value"] == override["headers"]
+    assert "load_from_db_keys" not in field
 
 
 def test_apply_tweaks_blocks_sql_connection_and_query():

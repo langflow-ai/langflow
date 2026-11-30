@@ -478,7 +478,8 @@ async def test_cancelled_package_waits_for_archive_worker_before_releasing_capac
 
 
 @pytest.mark.asyncio
-async def test_build_project_artifact_scrubs_secret_fields_without_resolving_references() -> None:
+@pytest.mark.parametrize("field_name", ["password", "client_secret", "curl_input"])
+async def test_build_project_artifact_refuses_unbound_secret_fields(field_name: str) -> None:
     actor_id = uuid4()
     project_id = uuid4()
     project = Folder(id=project_id, name="Secrets", user_id=actor_id)
@@ -489,13 +490,15 @@ async def test_build_project_artifact_scrubs_secret_fields_without_resolving_ref
                 "data": {
                     "node": {
                         "template": {
-                            "password": {"name": "password", "password": True, "value": "raw-password"},
-                            "client_secret": {"name": "client_secret", "value": "raw-client-secret"},
-                            "headers": {
-                                "name": "headers",
-                                "value": {"safe": "kept"},
+                            field_name: {
+                                "name": field_name,
+                                "password": field_name == "password",
+                                "value": (
+                                    "curl https://example.test -H 'Authorization: fixture-value'"
+                                    if field_name == "curl_input"
+                                    else "fixture-value"
+                                ),
                             },
-                            "variable": {"name": "model", "value": "${MODEL_NAME}"},
                         }
                     }
                 }
@@ -506,17 +509,9 @@ async def test_build_project_artifact_scrubs_secret_fields_without_resolving_ref
     session = _session_with_flows([flow])
     user = SimpleNamespace(id=actor_id, is_superuser=False)
 
-    artifact, *_ = await _build_authorized(session=session, user=user, project=project)
-
-    assert b"raw-password" not in artifact.content
-    assert b"raw-client-secret" not in artifact.content
-    with zipfile.ZipFile(io.BytesIO(artifact.content)) as archive:
-        exported = json.loads(archive.read(f"flows/{flow.id}.json"))
-    template = exported["data"]["nodes"][0]["data"]["node"]["template"]
-    assert template["password"]["value"] is None
-    assert template["client_secret"]["value"] is None
-    assert template["headers"]["value"] == {"safe": "kept"}
-    assert template["variable"]["value"] == "${MODEL_NAME}"
+    with pytest.raises(ProjectArtifactVariableBindingError, match=rf"'{field_name}'.*holds a credential") as raised:
+        await _build_authorized(session=session, user=user, project=project)
+    assert "fixture-value" not in str(raised.value)
 
 
 @pytest.mark.asyncio
@@ -620,15 +615,12 @@ async def test_strict_snapshot_refuses_graph_changes_from_secret_scrubbing() -> 
     }
     user = SimpleNamespace(id=actor_id, is_superuser=False)
 
-    ordinary, *_ = await _build_authorized(session=_session_with_flows([flow]), user=user, project=project)
-    assert b"literal-secret" not in ordinary.content
-
     with (
         patch(f"{MODULE}.authorized_or_owner_scoped", new_callable=AsyncMock, return_value=project),
         patch(f"{MODULE}.ensure_project_permission", new_callable=AsyncMock),
         patch(f"{MODULE}.ensure_flows_permission", new_callable=AsyncMock),
         patch(f"{MODULE}._known_variable_names", new_callable=AsyncMock, return_value=frozenset()),
-        pytest.raises(ProjectArtifactError, match="cannot be safely captured"),
+        pytest.raises(ProjectArtifactVariableBindingError, match="holds a credential"),
     ):
         await build_project_artifact(
             _session_with_flows([flow]),
@@ -656,7 +648,7 @@ async def test_build_project_artifact_preserves_variable_references_and_lists_re
                                 "load_from_db": True,
                                 "value": "OPENAI_API_KEY",
                             },
-                            "password": {"name": "password", "password": True, "value": "raw-password"},
+                            "password": {"name": "password", "password": True, "value": None},
                             "endpoint": {"name": "endpoint", "load_from_db": True, "value": "MY_INTERNAL_API_URL"},
                         }
                     }
@@ -675,7 +667,6 @@ async def test_build_project_artifact_preserves_variable_references_and_lists_re
         known_variable_names=frozenset({"OPENAI_API_KEY", "MY_INTERNAL_API_URL"}),
     )
 
-    assert b"raw-password" not in artifact.content
     assert artifact.flows[0].required_variables == ("MY_INTERNAL_API_URL", "OPENAI_API_KEY")
     with zipfile.ZipFile(io.BytesIO(artifact.content)) as archive:
         exported = json.loads(archive.read(f"flows/{flow.id}.json"))
@@ -988,7 +979,7 @@ def test_secret_scrub_uses_bounded_memory_for_wide_deep_structured_value() -> No
                         "data": {
                             "node": {
                                 "template": {
-                                    "malformed": {"name": None, "password": True, "value": "retained"},
+                                    "malformed": {"name": None, "password": True, "value": None},
                                 }
                             }
                         }
@@ -1041,7 +1032,7 @@ def test_normalized_flow_bytes_does_not_mutate_shared_flow_data() -> None:
                 "data": {
                     "node": {
                         "template": {
-                            "password": {"name": "password", "password": True, "value": "raw-password"},
+                            "password": {"name": "password", "password": True, "value": None},
                         }
                     }
                 },

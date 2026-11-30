@@ -611,10 +611,15 @@ async def test_update_table_params_reveals_a_bound_credential_for_component_code
 @pytest.mark.asyncio
 async def test_update_dict_params_resolves_only_the_bound_entries():
     """A dict entry bound at save resolves to its variable's value; the rest stay as typed."""
+    from lfx.custom.custom_component.component import Component
     from lfx.interface.initialize.loading import update_dict_params_with_load_from_db_keys
+    from lfx.io import DictInput
     from pydantic import SecretStr
 
-    custom_component = MagicMock()
+    class HeaderComponent(Component):
+        inputs = [DictInput(name="headers", display_name="Headers")]
+
+    custom_component = HeaderComponent()
     custom_component.get_variable = AsyncMock(return_value=SecretStr("real-token"))  # pragma: allowlist secret
     params = {
         "headers": {"Authorization": "DICT_HEADERS_AUTHORIZATION_VALUE_X", "Accept": "application/json"},
@@ -627,3 +632,8 @@ async def test_update_dict_params_resolves_only_the_bound_entries():
     assert result["headers"]["Accept"] == "application/json"
     assert "headers_load_from_db_keys" not in result
     custom_component.get_variable.assert_awaited_once()
+    custom_component.set_attributes(result)
+    assert custom_component.get_trace_as_inputs()["headers"] == {
+        "Authorization": "**********",
+        "Accept": "application/json",
+    }

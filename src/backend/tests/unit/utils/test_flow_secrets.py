@@ -1360,6 +1360,10 @@ def test_resaving_a_bound_dict_entry_keeps_its_name_and_a_new_literal_rebinds_it
     assert bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID) == {}
     assert field[DICT_LOAD_FROM_DB_KEYS] == ["Authorization"]
 
+    copied = deepcopy(flow_data)
+    assert bind_table_credentials_in_place(copied, flow_id=UUID(int=2)) == {}
+    assert _template(copied)["headers"]["value"]["Authorization"] == name
+
     field["value"]["Authorization"] = "Bearer second"  # pragma: allowlist secret
     assert bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID) == {name: "Bearer second"}
 
@@ -1384,6 +1388,14 @@ def test_packaging_declares_a_bound_dict_entry_with_and_without_an_owner_manifes
         ({"headers": {"name": "headers", "type": "dict", "value": {"Authorization": "Bearer raw"}}}, "headers"),
         ({"url_input": {"name": "url_input", "value": _URL_WITH_CREDENTIALS}}, "url_input"),
         (
+            {"curl_input": {"name": "curl_input", "value": "curl https://example.test -H 'Cookie: fixture=one'"}},
+            "curl_input",
+        ),
+        (
+            {"curl_input": {"name": "curl_input", "value": "curl https://example.test --data=password=fixture"}},
+            "curl_input",
+        ),
+        (
             {
                 "headers": {
                     "name": "headers",
@@ -1395,7 +1407,7 @@ def test_packaging_declares_a_bound_dict_entry_with_and_without_an_owner_manifes
             "headers",
         ),
     ],
-    ids=["unbound-dict-entry", "url-with-credentials", "table-saved-before-binding"],
+    ids=["unbound-dict-entry", "url-with-credentials", "curl-cookie", "curl-body", "table-saved-before-binding"],
 )
 def test_deploy_packaging_refuses_a_credential_it_would_drop(template, field) -> None:
     flow_data = _flow_data(template)
@@ -1404,6 +1416,15 @@ def test_deploy_packaging_refuses_a_credential_it_would_drop(template, field) ->
         strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
 
     assert str(raised.value) == f"'{field}'"
+
+
+def test_packaging_keeps_a_curl_command_with_ordinary_headers() -> None:
+    command = "curl https://example.test --header='Accept: application/json'"
+    flow_data = _flow_data({"curl_input": {"name": "curl_input", "value": command}})
+
+    strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(flow_data)["curl_input"]["value"] == command
 
 
 def test_other_scrubs_still_empty_a_credential_without_refusing() -> None:

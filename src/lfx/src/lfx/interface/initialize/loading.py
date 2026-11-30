@@ -16,7 +16,7 @@ from lfx.services.session import NoopSession
 from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.env_var_security import safe_getenv
 from lfx.utils.flow_validation import is_protected_tweak_field
-from lfx.utils.secrets import unwrap_secret_value
+from lfx.utils.secrets import is_secret_value, unwrap_secret_value
 
 TABLE_LOAD_FROM_DB_FIELDS = "__load_from_db_fields"
 
@@ -234,6 +234,16 @@ def load_from_env_vars(params, load_from_db_fields, context=None, *, component_t
     return params
 
 
+def _unwrap_bound_secret(custom_component: CustomComponent, value: Any) -> Any:
+    raw_value = unwrap_secret_value(value)
+    if isinstance(raw_value, str) and is_secret_value(value):
+        from lfx.custom.custom_component.component import Component
+
+        if isinstance(custom_component, Component):
+            custom_component.register_secret_value(raw_value)
+    return raw_value
+
+
 async def update_table_params_with_load_from_db_fields(
     custom_component: CustomComponent,
     params: dict,
@@ -352,9 +362,8 @@ async def update_table_params_with_load_from_db_fields(
                 else:
                     # Revealed here, not at the component: a deployed flow runs the component code it
                     # was saved with, and code older than this binding sends the cell as-is, so a
-                    # SecretStr would reach the HTTP client and fail. A typed value sat here as plain
-                    # text before binding existed, so this exposes nothing new.
-                    updated_row[column_name] = unwrap_secret_value(key)
+                    # SecretStr would reach the HTTP client and fail. Register the value for redaction.
+                    updated_row[column_name] = _unwrap_bound_secret(custom_component, key)
 
             updated_table_data.append(updated_row)
 
@@ -387,7 +396,7 @@ async def update_dict_params_with_load_from_db_keys(
         if value is None:
             logger.warning(f"Could not get value for {name} in dict entry {dict_field_name}.{key}. Setting it to None.")
         # Revealed for the same reason as a table cell; see update_table_params_with_load_from_db_fields.
-        resolved[key] = unwrap_secret_value(value)
+        resolved[key] = _unwrap_bound_secret(custom_component, value)
     params[dict_field_name] = resolved
     return params
 

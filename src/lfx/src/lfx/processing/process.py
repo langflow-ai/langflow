@@ -231,6 +231,8 @@ def apply_tweaks(
         if tweak_name in refused:
             continue
         field_type = field.get("type", "")
+        if field_type in {"dict", "NestedDict"}:
+            field.pop("load_from_db_keys", None)
         if field_type == "NestedDict":
             value = validate_and_repair_json(tweak_value)
             template_data[tweak_name]["value"] = value
@@ -496,6 +498,8 @@ def apply_tweaks_on_vertex(
             continue
 
         accepted[tweak_name] = tweak_value
+        if field.get("type") in {"dict", "NestedDict"}:
+            continue
 
         if tweak_name and tweak_value and tweak_name in vertex.params:
             vertex.params[tweak_name] = tweak_value

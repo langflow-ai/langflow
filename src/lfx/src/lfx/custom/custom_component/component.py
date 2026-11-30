@@ -1357,12 +1357,16 @@ class Component(CustomComponent):
             setattr(self, output.name, output)
             self._outputs_map[output.name] = output
 
-    @staticmethod
-    def _get_trace_value(input_: Any) -> Any:
+    def register_secret_value(self, value: str) -> None:
+        """Keep a runtime credential out of traces, logs, and outputs."""
+        if value:
+            self._secret_values.add(value)
+
+    def _get_trace_value(self, input_: Any) -> Any:
         """Return an input value safe to send to tracing providers."""
         if getattr(input_, "password", False):
             return "**********"
-        return _mask_secret_value(input_.value)
+        return self._sanitize_secret_values(input_.value)
 
     def get_trace_as_inputs(self):
         predefined_inputs = {

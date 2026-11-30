@@ -1121,9 +1121,10 @@ def _normalized_flow_data(
     except UncarriedCredentialError as exc:
         msg = (
             f"Field {exc} in flow '{snapshot.name}' ({snapshot.flow_id}) holds a credential the deploy "
-            "cannot carry. Open the flow, update the component if it offers an update, then retype the "
-            "credential or pick a global variable for it, and save. A credential inside a URL has to "
-            "move into a header."
+            "cannot carry. Bind the field to a global variable and save the flow. For table or dict entries, "
+            "update the component if available and re-enter the credential before saving. "
+            "Move credentials from URLs into headers. For cURL, clear the original command after retaining "
+            "the parsed request fields."
         )
         raise ProjectArtifactVariableBindingError(msg) from exc
     except UnresolvedVariableBindingError as exc:

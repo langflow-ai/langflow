@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 from copy import deepcopy
+from json import JSONDecodeError, loads
+from shlex import split
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4, uuid5
@@ -539,6 +541,73 @@ def _contains_url_credentials(value: str) -> bool:
     )
 
 
+def _curl_contains_credentials(command: str) -> bool:
+    from lfx.base.curl.parse import normalize_newlines
+
+    try:
+        tokens = split(normalize_newlines(command.strip()))
+    except ValueError:
+        return True
+    if not tokens or "curl" not in tokens[0]:
+        return True
+
+    header_options = {"-H", "--header"}
+    body_options = {"-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "--url-query"}
+    url_options = {"-x", "--proxy", "--url"}
+    credential_options = {
+        "-b",
+        "-u",
+        "-U",
+        "--cookie",
+        "--user",
+        "--proxy-user",
+        "--oauth2-bearer",
+        "--pass",
+        "--proxy-pass",
+        "--proxy-header",
+    }
+    value_options = header_options | body_options | url_options
+    short_options = value_options | credential_options
+    arguments = iter(tokens[1:])
+    for token in arguments:
+        option, separator, value = token.partition("=")
+        if token[2:] and token[:2] in short_options:
+            option, separator, value = token[:2], "=", token[2:]
+        if option in credential_options:
+            return True
+        if option not in value_options:
+            if _curl_url_contains_credentials(token):
+                return True
+            continue
+        if not separator:
+            value = next(arguments, "")
+        if option in header_options:
+            name, _, header_value = value.partition(":")
+            if header_value.strip() and _is_secret_name(name):
+                return True
+        elif option in body_options:
+            if _curl_body_contains_credentials(value):
+                return True
+        elif _curl_url_contains_credentials(value):
+            return True
+    return False
+
+
+def _curl_url_contains_credentials(value: str) -> bool:
+    candidate = value if "://" in value or value.startswith("//") else f"//{value}"
+    return _contains_url_credentials(candidate)
+
+
+def _curl_body_contains_credentials(body: str) -> bool:
+    try:
+        structured = loads(body)
+        return _strip_structured_secret_values_in_place(deepcopy(structured)) != structured
+    except JSONDecodeError:
+        return any(_is_secret_name(key) for key, _ in parse_qsl(body)) or _contains_url_credentials(body)
+    except RecursionError:
+        return True
+
+
 def _structured_container_frame(value: object):
     """Prepare one mutable container for bounded, in-place traversal."""
     if isinstance(value, dict):
@@ -776,6 +845,7 @@ def _strip_template_field_value(
     *,
     keep_mcp_config: bool = False,
     required_field: str | None = None,
+    field_name: str = "",
 ) -> None:
     """Strip a template field according to metadata and value shape."""
     field_type = str(field.get("type") or "").lower()
@@ -808,12 +878,21 @@ def _strip_template_field_value(
         if required_field is not None and value:
             raise UnresolvedVariableBindingError(required_field)
 
+    value = field.get("value")
+    if field_name == "curl_input" and isinstance(value, str) and value.strip() and _curl_contains_credentials(value):
+        if required_field is not None:
+            raise UncarriedCredentialError(required_field)
+        field["value"] = None
+        return
+
     if field.get("password") or _is_secret_name(field.get("name")):
         # An already-empty or absent value carries no secret. Nulling it
         # anyway would turn a missing ``value`` key into an explicit ``None``
         # one, or ``""`` into ``None`` - a shape change a strict snapshot
         # reads as scrubbing having removed something and refuses to capture.
         if field.get("value") not in (None, ""):
+            if required_field is not None:
+                raise UncarriedCredentialError(required_field)
             field["value"] = None
         return
 
@@ -1071,6 +1150,7 @@ def _strip_secrets_from_nodes(
                         known_variable_names,
                         keep_mcp_config=keep_mcp_config,
                         required_field=f"'{key}'{node_location}" if reject_unknown_bindings else None,
+                        field_name=key,
                     )
 
         flow = node_inner.get("flow")
@@ -1159,6 +1239,7 @@ def _mark_cell_bound(row: dict, column: str) -> None:
 # Namespace for variables minted from a dict entry (Cloudflare or Kafka headers, Kafka client
 # config), kept apart from table and MCP names for the same reason those are kept apart.
 DICT_VARIABLE_PREFIX = "DICT_"
+_DICT_VARIABLE_REFERENCE = re.compile(rf"{DICT_VARIABLE_PREFIX}[A-Z0-9_]+_[0-9A-F]{{8}}_[0-9A-F]{{32}}")
 
 # Field-level record of which entries of a dict field name a variable. A dict entry has no
 # room for a per-entry marker the way a table row does, so the field carries the list.
@@ -1200,22 +1281,19 @@ def _dict_variable_name(field_name: str, entry: str, scope: UUID) -> str:
 def _bind_dict_credentials(field_name: str, field: dict, scope: UUID) -> dict[str, str]:
     """Move a literal typed under a credential-named dict key into a variable, as a table cell is.
 
-    The minted name is deterministic, so an entry already holding it is recognised as bound
-    on every later save even if the editor dropped the field-level marker, and a new literal
-    typed over it is bound again (the existing variable's value is replaced, not duplicated).
+    Recognize generated references even if the editor dropped the marker or the flow was copied.
+    A new literal is stored under the current node's deterministic name.
     """
     variables: dict[str, str] = {}
     bound: set[str] = set()
     for container, slot, entry in _dict_entries(field.get("value")):
         cell = container.get(slot)
-        if not isinstance(cell, str) or not cell.strip():
+        if not isinstance(cell, str) or not cell.strip() or not _is_secret_name(entry):
             continue
-        name = _dict_variable_name(field_name, entry, scope)
-        if cell == name:
+        if _DICT_VARIABLE_REFERENCE.fullmatch(cell):
             bound.add(entry)
             continue
-        if not _is_secret_name(entry):
-            continue
+        name = _dict_variable_name(field_name, entry, scope)
         variables[name] = cell
         container[slot] = name
         bound.add(entry)
