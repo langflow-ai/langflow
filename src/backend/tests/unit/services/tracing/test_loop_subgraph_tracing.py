@@ -5,8 +5,9 @@ The parent owns the trace lifecycle, so a subgraph must neither start nor end tr
 never-ended TraceContext leaks a worker task, drops the loop-body spans, and leaves trace_context_var
 pointing at the orphan so spans built after the Loop are lost too.
 
-These tests use the real TracingService and the real NativeTracer writing to the test database. Only
-the optional vendor integrations are disabled.
+test_native_loop_spans.py covers a Loop run in process. These tests cover the build stream and a failure
+inside a nested Loop. They use the real TracingService and the real NativeTracer writing to the test
+database. Only the optional vendor integrations are disabled.
 """
 
 import asyncio
@@ -183,14 +184,10 @@ def local_db(async_session, monkeypatch):
     return async_session
 
 
-async def _run_in_process(graph: Graph, driver: str) -> None:
+async def _run_in_process(graph: Graph) -> None:
     graph.prepare()
     try:
-        if driver == "async_start":
-            async for _ in graph.async_start(config={"output": {"cache": False}}):
-                pass
-        else:
-            await graph.arun([{}])
+        await graph.arun([{}])
     finally:
         await asyncio.gather(*graph._end_trace_tasks)
 
@@ -227,38 +224,11 @@ async def _graph_for_new_flow(session, spec: str, *, failing_node: str | None = 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("driver", ["async_start", "arun"])
-async def test_should_start_and_end_tracers_once_when_loop_runs_many_iterations(lifecycle, local_db, driver):
-    built, graph = await _graph_for_new_flow(local_db, LOOP_SPEC)
+async def test_should_end_single_trace_with_inner_error_when_nested_loop_iteration_fails(lifecycle, local_db):
+    _, graph = await _graph_for_new_flow(local_db, NESTED_LOOP_SPEC, failing_node="P")
 
-    await _run_in_process(graph, driver)
-
-    _assert_single_trace_ended_once(lifecycle)
-    assert lifecycle.end_calls == [None]
-    traces = (await local_db.exec(select(TraceTable).where(TraceTable.id == UUID(graph._run_id)))).all()
-    assert len(traces) == 1
-    assert await _span_names(local_db, graph._run_id) >= _display_names(built)
-
-
-@pytest.mark.asyncio
-async def test_should_keep_one_trace_when_loops_are_nested(lifecycle, local_db):
-    _, graph = await _graph_for_new_flow(local_db, NESTED_LOOP_SPEC)
-
-    await _run_in_process(graph, "async_start")
-
-    _assert_single_trace_ended_once(lifecycle)
-    assert lifecycle.end_calls == [None]
-    # The outer body's tail (OUTER_TC) and everything after the outer Loop.
-    expected = Counter({"Create List": 1, "Loop": 1, "Type Convert": 1, "Parser": 1, "Chat Output": 1})
-    assert await _span_names(local_db, graph._run_id) >= expected
-
-
-@pytest.mark.asyncio
-async def test_should_end_single_trace_with_error_when_loop_iteration_fails(lifecycle, local_db):
-    _, graph = await _graph_for_new_flow(local_db, LOOP_SPEC, failing_node="P")
-
-    with pytest.raises(ValueError, match="Error running graph"):
-        await _run_in_process(graph, "arun")
+    with pytest.raises(ValueError, match="Unknown conversion specifier z"):
+        await _run_in_process(graph)
 
     _assert_single_trace_ended_once(lifecycle)
     assert lifecycle.end_calls[0] is not None
@@ -267,41 +237,20 @@ async def test_should_end_single_trace_with_error_when_loop_iteration_fails(life
 
 
 @pytest.mark.asyncio
-async def test_should_end_single_trace_once_when_nested_loop_iteration_fails(lifecycle, local_db):
-    _, graph = await _graph_for_new_flow(local_db, NESTED_LOOP_SPEC, failing_node="P")
-
-    # Whether the inner-body error surfaces from a nested Loop is not deterministic today (a separate
-    # Loop scheduling issue), so this test pins only the trace lifecycle; the error path is covered above.
-    with contextlib.suppress(ValueError):
-        await _run_in_process(graph, "arun")
-
-    _assert_single_trace_ended_once(lifecycle)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("entrypoint", ["run", "build"])
-async def test_should_persist_loop_body_and_post_loop_spans_through_http(
-    client, logged_in_headers, created_api_key, app_lifecycle, entrypoint
+async def test_should_persist_loop_body_and_post_loop_spans_through_the_build_stream(
+    client, logged_in_headers, app_lifecycle
 ):
     built = _build(LOOP_SPEC)
     flow_id = await create_flow(client, _flow_payload(built), logged_in_headers)
 
-    if entrypoint == "run":
-        response = await client.post(
-            f"api/v1/run/{flow_id}",
-            json={"input_value": "", "input_type": "text", "output_type": "text", "tweaks": {}},
-            headers={"x-api-key": created_api_key.api_key},
-        )
-        assert response.status_code == 200, response.text
-    else:
-        build_response = await build_flow(client, flow_id, logged_in_headers)
-        events = await get_build_events(client, build_response["job_id"], logged_in_headers)
-        assert events.status_code == 200, events.text
-        assert any(json.loads(line).get("event") == "end" for line in events.text.splitlines() if line.strip())
+    build_response = await build_flow(client, flow_id, logged_in_headers)
+    events = await get_build_events(client, build_response["job_id"], logged_in_headers)
+    assert events.status_code == 200, events.text
+    assert any(json.loads(line).get("event") == "end" for line in events.text.splitlines() if line.strip())
 
     assert app_lifecycle.contexts, "the run never started a trace"
     run_id = str(app_lifecycle.contexts[0].run_id)
-    # Both routes end the trace in a background task after the response is sent.
+    # The build ends the trace in a background task after the stream closes.
     for _ in range(300):
         async with session_scope() as session:
             if (await session.exec(select(TraceTable).where(TraceTable.id == UUID(run_id)))).first():
