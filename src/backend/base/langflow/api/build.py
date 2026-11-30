@@ -980,9 +980,6 @@ async def _generate_flow_events(
             if graph.stop_vertex and graph.stop_vertex in next_runnable_vertices:
                 next_runnable_vertices = [graph.stop_vertex]
 
-            if not graph.run_manager.vertices_being_run and not next_runnable_vertices:
-                background_tasks.add_task(graph.end_all_traces_in_context())
-
             build_response = VertexBuildResponse(
                 inactivated_vertices=list(set(inactivated_vertices)),
                 branch_skips=branch_skips or None,
