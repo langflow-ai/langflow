@@ -2,10 +2,10 @@
 //!
 //! Each type moves the parts it keeps out of an owned
 //! [`FlowValue`], so parsing copies nothing. Example:
-//! `Vec<String>` refuses `["a", 5]`.
+//! `Vec<FlowStr>` refuses `["a", 5]`.
 
 use crate::flow::path::Segment;
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObj, FlowStr, FlowValue};
 
 use crate::json::serialize::quoted;
 
@@ -66,10 +66,10 @@ impl FromFlowValue for FlowValue {
     }
 }
 
-impl FromFlowValue for String {
+impl FromFlowValue for FlowStr {
     fn from_value(value: FlowValue) -> Result<Self, DeserializeError> {
         match value {
-            FlowValue::String(string) => Ok(string.to_string()),
+            FlowValue::String(string) => Ok(string),
             _ => Err(DeserializeError::new("must be a string")),
         }
     }
@@ -152,18 +152,18 @@ mod tests {
     #[test]
     fn errors_name_the_place_that_failed() {
         assert_eq!(
-            message::<Vec<String>>(flow_value!(["a", 5])),
+            message::<Vec<FlowStr>>(flow_value!(["a", 5])),
             "root[1]: must be a string"
         );
         assert_eq!(
-            message::<Vec<String>>(flow_value!({})),
+            message::<Vec<FlowStr>>(flow_value!({})),
             "root: must be a list"
         );
     }
 
     #[test]
     fn keys_name_themselves_in_errors() {
-        let error = read::<Vec<String>>(flow_value!(["a", null]), "ids").unwrap_err();
+        let error = read::<Vec<FlowStr>>(flow_value!(["a", null]), "ids").unwrap_err();
         assert_eq!(
             error.into_error("root").message,
             "root.ids[1]: must be a string"

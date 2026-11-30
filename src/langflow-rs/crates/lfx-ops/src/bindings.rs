@@ -5,7 +5,7 @@
 
 use crate::flow_value;
 use crate::json::serialize;
-use crate::json::{FiniteFlowValue, FlowObj, FlowValue, NonFinite};
+use crate::json::{FiniteFlowValue, FlowObj, FlowStr, FlowValue, NonFinite};
 
 use crate::compare;
 use crate::flow::deserialize::FromFlowValue;
@@ -220,7 +220,7 @@ pub fn applied_json(applied: Applied, options: ApplyOptions) -> FlowObj {
 /// `buf` holds. A caller reuses `buf` for many operations.
 pub fn encode_operation_json(buf: &mut Vec<u8>, operation: &Operation) {
     buf.clear();
-    operation.encode_json(buf, true);
+    operation.encode_json(buf);
 }
 
 /// Apply operations to a graph: `{"flow_data", ...}` and what [`applied_json`] lists.
@@ -502,7 +502,7 @@ pub fn edge_fixes(read: Input<'_>, shown: Input<'_>) -> BindingResult<FlowValue>
 ///
 /// The inputs do not parse, or `edge_ids` is not a list of strings.
 pub fn fixes_for_edges(fixes: Input<'_>, edge_ids: Input<'_>) -> BindingResult<FlowValue> {
-    let ids: Vec<String> = list(edge_ids, "edge_ids")?;
+    let ids: Vec<FlowStr> = list(edge_ids, "edge_ids")?;
     Ok(operations_json(restore::fixes_for_edges(
         &operations(fixes)?,
         &ids,

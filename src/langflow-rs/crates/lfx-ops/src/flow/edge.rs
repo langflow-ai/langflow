@@ -1,6 +1,6 @@
 //! [`Edge`]: an edge object that passed its checks.
 
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObj, FlowStr, FlowValue};
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue};
 use crate::flow::model::EntryExt;
@@ -18,7 +18,7 @@ pub struct Edge(FlowObj);
 impl Edge {
     /// The edge's id.
     #[must_use]
-    pub fn id(&self) -> &str {
+    pub fn id(&self) -> &FlowStr {
         self.0.id()
     }
 
