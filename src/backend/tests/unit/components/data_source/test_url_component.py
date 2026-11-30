@@ -691,3 +691,34 @@ def test_header_value_column_is_bindable_to_a_global_variable():
     value_column = next(c for c in field.table_schema if (c.get("name") if isinstance(c, dict) else c.name) == "value")
     loads = value_column.get("load_from_db") if isinstance(value_column, dict) else value_column.load_from_db
     assert loads is True, "headers.value is no longer bindable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ssrf_enabled", ["true", "false"])
+async def test_crawled_links_get_credentials_only_on_the_requested_origin(monkeypatch, ssrf_enabled):
+    """A page reached through a redirect, and its links, must not receive the X-API-Key sent to the start URL."""
+    monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", ssrf_enabled)
+    component = URLComponent()
+    component.set_attributes({"urls": ["https://a.test/"], "max_depth": 3, "format": "HTML", "prevent_outside": True})
+    sent: dict[str, dict] = {}
+    pages = {
+        # a.test redirects to b.test, whose page links to another b.test page.
+        "https://a.test/": ('<a href="https://b.test/next">n</a>', "https://b.test/"),
+        "https://b.test/next": ("<p>done</p>", "https://b.test/next"),
+    }
+
+    async def fetch(url, _ips, headers):
+        sent[url] = dict(headers)
+        html, source = pages[url]
+        return html, {"source": source}
+
+    monkeypatch.setattr(component, "_fetch_url_with_pinning", fetch)
+    monkeypatch.setattr(component, "ensure_url", lambda url: (url, []))
+    component._bytes_remaining = 10**6
+    headers = {"X-API-Key": "real-key", "Accept": "text/html"}  # pragma: allowlist secret
+
+    await component._crawl_recursive("https://a.test/", [], headers, set())
+
+    assert sent["https://a.test/"]["X-API-Key"] == "real-key"  # pragma: allowlist secret
+    assert "X-API-Key" not in sent["https://b.test/next"]
+    assert sent["https://b.test/next"]["Accept"] == "text/html"

@@ -767,8 +767,11 @@ class URLComponent(Component):
                     # Validate and crawl the linked URL
                     try:
                         _, link_validated_ips = self.ensure_url(absolute_url)
+                        # Credentials go only where they were sent: a page reached through a
+                        # redirect, or a link to another origin, gets the request without them.
+                        link_headers = self._headers_for_redirect(headers, start_url, absolute_url)
                         sub_docs = await self._crawl_recursive(
-                            absolute_url, link_validated_ips, headers, visited, depth + 1
+                            absolute_url, link_validated_ips, link_headers, visited, depth + 1
                         )
                         documents.extend(sub_docs)
                     except (ValueError, SSRFProtectionError) as e:
