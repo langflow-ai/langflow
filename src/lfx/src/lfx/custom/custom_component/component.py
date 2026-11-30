@@ -2553,8 +2553,8 @@ class Component(CustomComponent):
         first_chunk = True
         usage_data: Usage | None = None
         # Async iteration does not automatically call ``aclose`` when a consumer
-        # breaks early. Close the iterator so scoped tracing callbacks and provider
-        # stream resources are released on every exit path.
+        # breaks early.  Close the iterator here so scoped tracing callbacks (and
+        # any provider-owned stream resources) are released on every exit path.
         async with aclosing(iterator):
             async for chunk in iterator:
                 complete_message = await self._process_chunk(
