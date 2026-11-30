@@ -1,5 +1,5 @@
 import { keepPreviousData } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -58,17 +58,22 @@ function UpgradeReports() {
     heading?.focus({ preventScroll: true });
     setFocusReport(null);
   }, [id, report.data?.id, focusReport]);
+  // The router updates the URL in a transition. Pager state changes go in one too, so no render pairs them with the old URL.
   useEffect(() => {
-    // Pick from fresh data, and keep the pick until the URL shows it: the router updates the URL in a transition.
     if (!landed || history.isFetching) return;
-    if (picked && params.get("report") !== picked.id)
-      setParams({ report: picked.id });
-    else setPickAfterPageLoad(null);
-  }, [landed, history.isFetching, picked?.id, params]);
+    startTransition(() => {
+      setPickAfterPageLoad(null);
+      if (picked) setParams({ report: picked.id });
+    });
+  }, [landed, history.isFetching, picked?.id]);
   const select = (reportId: string, focus = false) => {
-    setPickAfterPageLoad(null);
     setFocusReport(focus ? reportId : null);
-    setParams({ report: reportId });
+    // Until the page lands, drop its pick now so the landing can't override this choice.
+    if (!landed) setPickAfterPageLoad(null);
+    startTransition(() => {
+      setPickAfterPageLoad(null);
+      setParams({ report: reportId });
+    });
   };
   const index = items.findIndex((item) => item.id === id);
   const position = index >= 0 ? shownOffset + index + 1 : null;
@@ -81,8 +86,10 @@ function UpgradeReports() {
     if (history.isFetching) return;
     const next = items[index + by];
     if (next) return select(next.id);
-    setOffset(offset + by * UPGRADE_REPORTS_PAGE_SIZE);
-    setPickAfterPageLoad(by < 0 ? "last" : "first");
+    startTransition(() => {
+      setOffset(offset + by * UPGRADE_REPORTS_PAGE_SIZE);
+      setPickAfterPageLoad(by < 0 ? "last" : "first");
+    });
   };
   const importLink = (label: string) => (
     <Button
