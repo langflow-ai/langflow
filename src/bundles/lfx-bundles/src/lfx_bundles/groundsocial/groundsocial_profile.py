@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from lfx.custom.custom_component.component import Component
 from lfx.io import DropdownInput, FloatInput, MessageTextInput, Output, SecretStrInput
@@ -38,8 +38,12 @@ _BIO_KEYS = ("description", "bio", "biography", "signature", "about", "public_de
 def profile_handle(value: Any) -> str:
     """Return a path-safe handle; a profile URL becomes its last path segment."""
     handle = bare_handle(value)
-    if "/" in handle:
-        handle = bare_handle(handle.split("?")[0].rstrip("/").rsplit("/", 1)[-1])
+    if "/" in handle or "?" in handle or "#" in handle:
+        # A host without a scheme (x.com/NASA) must be read as a host, not as the first path segment.
+        if "://" not in handle and "." in handle.split("/", 1)[0]:
+            handle = f"//{handle}"
+        segments = [segment for segment in urlsplit(handle).path.split("/") if segment]
+        handle = bare_handle(segments[-1] if segments else "")
     return quote(handle, safe="@._-~")
 
 

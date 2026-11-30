@@ -172,6 +172,21 @@ class TestProfile:
         assert get.call_args.args[0] == f"{API_BASE_URL}/v1/linkedin/companies/microsoft"
         assert result.text == "Every company has a mission."
 
+    @pytest.mark.parametrize(
+        ("handle", "expected"),
+        [
+            ("https://x.com/NASA#bio", "NASA"),
+            ("https://x.com/NASA?lang=en", "NASA"),
+            ("x.com/NASA/", "NASA"),
+            ("NASA#bio", "NASA"),
+        ],
+    )
+    async def test_query_and_fragment_are_dropped_from_handles(self, handle: str, expected: str) -> None:
+        with patch("httpx.AsyncClient.get", return_value=_response(json_body=X_PROFILE)) as get:
+            await _profile(handle=handle).get_profile()
+
+        assert get.call_args.args[0] == f"{API_BASE_URL}/v1/x/users/{expected}"
+
     @pytest.mark.parametrize("handle", ["..", "."])
     async def test_traversal_handles_make_no_request(self, handle: str) -> None:
         with patch("httpx.AsyncClient.get") as get:
