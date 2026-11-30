@@ -11,14 +11,30 @@ use std::io::{self, Write};
 
 use triomphe::{Arc, HeaderSlice};
 
+/// The longest text held inline
+pub(super) const INLINE: usize = std::mem::size_of::<String>();
+
+/// The number of sections in [`FlowStr::Long`]'s string slice.
+const BUF_COUNT: usize = 3;
+
+/// The number of quotes needed to enclose two strings.
+const QUOTE_COUNT: usize = 4;
+
 /// Uses [`compact_str`] to store
 /// strings with length <= 24 bytes
 /// on the stack.
-///
 /// Stores larger strings
 /// in a heap allocated
-/// string slice containing
-/// the following 3 subslices:
+/// string slice.
+#[derive(Debug, Clone)]
+pub enum FlowStr {
+    /// when <= 24 bytes
+    Inline(compact_str::CompactString),
+    /// when > 24 bytes
+    Long(LongStr),
+}
+/// The long (>24 bytes) string.
+/// Contains the following 3 subslices:
 /// 1. the standard decoded and unescaped
 ///    UTF-8 rust string.
 /// 2. a copy of the string
@@ -35,22 +51,28 @@ use triomphe::{Arc, HeaderSlice};
 /// if it needs an ASCII string)
 /// which speeds up serialization.
 #[derive(Debug, Clone)]
-pub enum FlowStr {
-    /// when <= 24 bytes
-    Inline(compact_str::CompactString),
-    /// when > 24 bytes
-    Long(Arc<HeaderSlice<[usize; 2], str>>),
+pub struct LongStr(Arc<HeaderSlice<[usize; 2], str>>);
+impl LongStr {
+    fn from(header: &[usize; 2], s: &str) -> Self {
+        Self(Arc::from_header_and_str(*header, s))
+    }
+
+    fn as_str(&self) -> &str {
+        return &self.0.slice[..self.0.header[0]];
+    }
+
+    fn as_ascii_bytes(&self) -> &[u8] {
+        return &self.0.slice.as_bytes()[self.0.header[0]..self.0.header[1]];
+    }
+
+    fn as_json_bytes(&self) -> &[u8] {
+        return &self.0.slice.as_bytes()[self.0.header[1]..];
+    }
 }
 
-/// Write `text` to `buf` as a quoted, escaped JSON string, with
-/// non-ASCII characters also escaped if `ensure_ascii` is `true`.
-fn write(buf: &mut Vec<u8>, text: &str, ensure_ascii: bool) {
-    if ensure_ascii && !text.is_ascii() {
-        let json = serde_json::to_string(text).expect("a string serializes");
-        write_ascii(buf, &json).expect("writing to a Vec cannot fail");
-    } else {
-        serde_json::to_writer(buf, text).expect("writing to a Vec cannot fail");
-    }
+/// Write `text` to `buf` as a quoted, escaped JSON string.
+fn write(buf: &mut Vec<u8>, text: &str) {
+    serde_json::to_writer(buf, text).expect("write char bytes");
 }
 
 /// Write `fragment` to `dst` with each non-ASCII character as `\u` escapes.
@@ -66,19 +88,20 @@ fn write_ascii(dst: &mut Vec<u8>, fragment: &str) -> io::Result<()> {
     }
     Ok(())
 }
+/// write the bytes of fragment
+/// with both non-json and
+/// non-ASCII characters escaped
+fn write_ascii_json(dst: &mut Vec<u8>, fragment: &str) -> io::Result<()> {
+    return write_ascii(dst, &serde_json::to_string(fragment)?);
+}
 
-/// The longest text held inline
-pub(super) const INLINE: usize = std::mem::size_of::<String>();
-
-/// The number of sections in [`FlowStr::Long`]'s string slice.
-const BUF_COUNT: usize = 3;
-
-/// The number of quotes needed to enclose two strings.
-const QUOTE_COUNT: usize = 4;
+//
+// ----------------- impls -------------------
+//
 
 impl PartialEq for FlowStr {
     fn eq(&self, other: &Self) -> bool {
-        matches!((self, other), (Self::Long(a), Self::Long(b)) if Arc::ptr_eq(a, b))
+        matches!((self, other), (Self::Long(a), Self::Long(b)) if Arc::ptr_eq(&a.0, &b.0))
             || self.as_str() == other.as_str()
     }
 }
@@ -95,24 +118,26 @@ impl FlowStr {
     pub fn as_str(&self) -> &str {
         match self {
             Self::Inline(text) => text.as_str(),
-            Self::Long(text) => &text.slice[..text.header[0]],
+            Self::Long(text) => text.as_str(),
         }
     }
 
     /// Write the text to `dst` as a quoted, escaped JSON string.
     pub(crate) fn write(&self, dst: &mut Vec<u8>) {
         match self {
-            Self::Inline(text) => write(dst, text, false),
-            Self::Long(text) => dst.extend_from_slice(&text.slice.as_bytes()[text.header[1]..]),
+            Self::Inline(text) => write(dst, text),
+            Self::Long(text) => dst.extend_from_slice(text.as_json_bytes()),
         }
     }
 
     /// [`Self::write`] with non-ASCII characters also escaped.
     pub(crate) fn write_ascii(&self, dst: &mut Vec<u8>) {
         match self {
-            Self::Inline(text) => write(dst, text, true),
+            Self::Inline(text) => {
+                write_ascii_json(dst, text).expect("writing to a Vec cannot fail");
+            }
             Self::Long(text) => {
-                dst.extend_from_slice(&text.slice.as_bytes()[text.header[0]..text.header[1]]);
+                dst.extend_from_slice(text.as_ascii_bytes());
             }
         }
     }
@@ -148,11 +173,16 @@ impl From<&str> for FlowStr {
 
         let mut bytes = Vec::with_capacity(text.len() * BUF_COUNT + QUOTE_COUNT);
         bytes.extend_from_slice(text.as_bytes());
-        write(&mut bytes, text, true);
+
+        let json = serde_json::to_string(text).expect("a string serializes");
+        write_ascii(&mut bytes, &json).expect("write char bytes");
+
         let utf8_start = bytes.len();
-        write(&mut bytes, text, false);
-        let contents = std::str::from_utf8(&bytes).expect("the text and escaped forms are UTF-8");
-        Self::Long(Arc::from_header_and_str([text.len(), utf8_start], contents))
+
+        bytes.extend_from_slice(json.as_bytes());
+        let slice = std::str::from_utf8(&bytes).expect("the text and escaped forms are UTF-8");
+
+        Self::Long(LongStr::from(&[text.len(), utf8_start], slice))
     }
 }
 impl From<String> for FlowStr {
@@ -223,8 +253,8 @@ mod tests {
             panic!("expected long text");
         };
         let expected = serde_json::to_string(&text).unwrap();
-        assert_eq!(long.header, [text.len(), text.len() + expected.len()]);
-        assert_eq!(&long.slice[text.len()..], expected.repeat(2));
+        assert_eq!(long.0.header, [text.len(), text.len() + expected.len()]);
+        assert_eq!(&long.0.slice[text.len()..], expected.repeat(2));
         for write in [FlowStr::write, FlowStr::write_ascii] {
             let mut buf = Vec::new();
             write(&flow_str, &mut buf);
