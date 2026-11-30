@@ -168,7 +168,7 @@ fi
 | `0` | Every checked flow is OK, and no source blocker was found. |
 | `1` | At least one flow needs review, or the database has a problem that stops the upgraded server from starting. A report that contains only warnings also exits 1. |
 | `2` | The check could not finish. The last line says what to change. |
-| `130` or `143` | The check was stopped by `SIGINT` or `SIGTERM`. Run it again. |
+| `130` or `143` | The check was stopped by `SIGINT` or `SIGTERM`. Nothing changed, so it is safe to run again. |
 
 Without `--json`, the command prints counts, then each failing or warning flow. With `--json`, each flow is one JSON object as soon as it is checked, and the last line is the report. If the check cannot finish, the last line is an error event instead. `--output` writes the report as one JSON file.
 
