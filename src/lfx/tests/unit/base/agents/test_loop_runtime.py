@@ -461,7 +461,22 @@ async def test_retried_handler_replaces_its_commands_like_create_agent():
     assert [m.content for m in r_messages].count("tagged") == 1
 
 
-@pytest.mark.parametrize("command", [Command(goto="x"), Command(resume="x"), Command(graph=Command.PARENT)])
+class EndThroughModelCommand(AgentMiddleware):
+    async def awrap_model_call(self, request, handler):
+        return ExtendedModelResponse(model_response=await handler(request), command=Command(update={"jump_to": "end"}))
+
+
+async def test_model_command_jump_to_end_stops_like_create_agent():
+    (p_model, _, p_messages), (r_model, _, r_messages) = await both_paths(lambda _log: [EndThroughModelCommand()])
+
+    assert len(r_model.seen) == len(p_model.seen) == 1
+    assert [m.content for m in r_messages] == [m.content for m in p_messages]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [Command(goto="x"), Command(resume="x"), Command(graph=Command.PARENT), Command(update={"jump_to": "model"})],
+)
 async def test_unsupported_model_commands_raise(command):
     class Bad(AgentMiddleware):
         async def awrap_model_call(self, request, handler):

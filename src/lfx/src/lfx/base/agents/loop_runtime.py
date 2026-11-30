@@ -262,7 +262,12 @@ class HarnessLoopRuntime:
                 self._check_command(command)
             _apply(state, changes, {"messages": response.result})
             for command in commands:
-                _apply(state, changes, command.update)
+                jump = _apply(state, changes, command.update)
+                if jump == "end":
+                    self._stopped = True
+                elif jump:
+                    msg = f"jump_to {jump!r} is not supported by HarnessLoopRuntime. Only 'end' is."
+                    raise NotImplementedError(msg)
             if await self._run_hooks(self._after, state, changes, runtime):
                 self._stopped = True
         self._state.update(changes)
