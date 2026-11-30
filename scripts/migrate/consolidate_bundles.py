@@ -149,7 +149,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "olostep": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     "socialscrape": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     # webrouter needs Python 3.11+; new in 1.14.0, never lived under lfx.components
-    "webrouter": ["webrouter>=0.16.0,<1.0.0; python_version >= '3.11'"],
+    "webrouter": ["webrouter>=0.17.0,<1.0.0; python_version >= '3.11'"],
     # --- tranche 7: google family + agent SDKs (markers preserved from base) ---
     # "google" graduated to the standalone lfx-google bundle so Gemini is
     # available in every default Langflow install.

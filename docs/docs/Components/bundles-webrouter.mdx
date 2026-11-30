@@ -14,18 +14,19 @@ import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-ins
 This page describes the components that are available in the **WebRouter** bundle.
 
 [WebRouter](https://github.com/Nimbleway/webrouter) is an open-source Python library that puts one interface in front of several web search and page extraction providers.
-Each call goes to one provider, and if that call fails, WebRouter falls back to the next one.
-The bundle requires Python 3.11 or later.
+With automatic routing, WebRouter tries providers in order until one serves the call.
+The bundle requires Python 3.11 or later and WebRouter 0.17 or later.
 
 Both components work without an API key.
 With no key, WebRouter uses the providers' keyless tiers: Nimble, Tavily, You.com, Exa, Parallel and Keenable for search, and Nimble, Tavily, Jina Reader, Firecrawl and Keenable for extraction.
 
-To add a provider to the routing, set its API key, such as `TAVILY_API_KEY`, `EXA_API_KEY`, or `FIRECRAWL_API_KEY`, in the environment of the Langflow server.
-Calls that provider serves are billed to that key.
-For the list of variables, see the [WebRouter configuration reference](https://docs.webrouter.net/configuration).
+Both components ignore credentials and provider settings in the Langflow server's environment.
+Leave **Provider** and **Provider API Key** empty to use automatic keyless routing.
 
 To send every call from a component to one provider, enter the provider's name in **Provider**.
-You can also enter that provider's key in **Provider API Key**, or store it in a [global variable](/configuration-global-variables), instead of setting it in the server environment.
+If that provider requires a key, enter it in **Provider API Key**, or select a [global variable](/configuration-global-variables) in that field.
+Only the key selected in the component is passed to the named provider, and calls to that provider use that account.
+A key without a provider is refused. A provider without a key can be used only if it supports keyless operation.
 
 For more information, see the [WebRouter documentation](https://docs.webrouter.net).
 

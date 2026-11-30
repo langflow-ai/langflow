@@ -139,7 +139,7 @@ class TestWebRouterSearch:
         method, args, kwargs = _only_call(fake_router)
         assert (method, args) == ("search", ("langflow agents",))
         assert kwargs == {"provider": None, "max_results": 5, "include_domains": None, "timeout": 30.0}
-        assert fake_router.instances[0].init_kwargs == {"provider_config": None}
+        assert fake_router.instances[0].init_kwargs == {"provider_config": None, "use_environment": False}
         assert [d.data["url"] for d in data] == ["https://www.langflow.org/", "https://example.com/"]
         assert data[0].data["provider"] == "nimble"
         assert data[0].text == "Langflow is a low-code tool for building AI agents."
@@ -168,13 +168,16 @@ class TestWebRouterSearch:
         _search(provider=" Tavily ", api_key=API_KEY).search()
 
         assert _only_call(fake_router)[2]["provider"] == "tavily"
-        assert fake_router.instances[0].init_kwargs == {"provider_config": {"tavily": {"api_key": API_KEY}}}
+        assert fake_router.instances[0].init_kwargs == {
+            "provider_config": {"tavily": {"api_key": API_KEY}},
+            "use_environment": False,
+        }
 
-    def test_named_provider_without_key_uses_environment(self, fake_router) -> None:
+    def test_named_provider_without_key_ignores_environment(self, fake_router) -> None:
         _search(provider="exa").search()
 
         assert _only_call(fake_router)[2]["provider"] == "exa"
-        assert fake_router.instances[0].init_kwargs == {"provider_config": None}
+        assert fake_router.instances[0].init_kwargs == {"provider_config": None, "use_environment": False}
 
     def test_key_without_provider_is_refused_before_any_call(self, fake_router) -> None:
         data = _search(api_key=API_KEY).search()
@@ -293,7 +296,10 @@ class TestWebRouterExtract:
         kwargs = _only_call(fake_router)[2]
         assert kwargs["provider"] == "firecrawl"
         assert kwargs["timeout"] == 45.0
-        assert fake_router.instances[0].init_kwargs == {"provider_config": {"firecrawl": {"api_key": API_KEY}}}
+        assert fake_router.instances[0].init_kwargs == {
+            "provider_config": {"firecrawl": {"api_key": API_KEY}},
+            "use_environment": False,
+        }
 
     @pytest.mark.parametrize(
         "urls",

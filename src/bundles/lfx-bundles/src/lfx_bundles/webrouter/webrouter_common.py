@@ -2,10 +2,8 @@
 
 WebRouter is an open-source library that puts one interface in front of several
 web search and page extraction providers and falls back between them. With no
-key set it uses the providers' keyless tiers. A provider key in the Langflow
-server's environment, such as ``TAVILY_API_KEY`` or ``EXA_API_KEY``, adds that
-provider to the routing; a key entered in a component goes to the provider named
-in the same component.
+key set it uses the providers' keyless tiers. Only a key explicitly entered in
+the component is used, for the provider named in the same component.
 """
 
 from __future__ import annotations
@@ -26,8 +24,8 @@ PROVIDER_INFO = (
     "Leave empty to let WebRouter pick one and fall back to the next if a call fails."
 )
 API_KEY_INFO = (
-    "Optional. An API key for the provider named in Provider. Without one, WebRouter uses the "
-    "keyless tiers and any provider keys set in the Langflow server's environment."
+    "Optional. An API key for the provider named in Provider; supports Langflow global variables. "
+    "Server environment credentials are ignored. Leave both fields empty for keyless routing."
 )
 
 _INSTALL_HINT = 'WebRouter is not installed. Install it with: pip install "lfx-bundles[webrouter]" (Python 3.11+).'
@@ -81,7 +79,7 @@ def call_router(provider: Any, api_key: Any, action: Callable[[WebRouter, str | 
         raise WebRouterComponentError(msg)
     provider_config = {name: {"api_key": key}} if key and name else None
     try:
-        with WebRouter(provider_config=provider_config) as router:
+        with WebRouter(provider_config=provider_config, use_environment=False) as router:
             return action(router, name)
     except WebRouterError as exc:
         detail = redact_error(str(exc), key)
