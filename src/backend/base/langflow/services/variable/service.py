@@ -317,9 +317,7 @@ class DatabaseVariableService(VariableService, Service):
                         f"concurrent import conflicted twice for {exc}."
                     )
                     break
-                await logger.adebug(
-                    f"Retrying environment variable import after concurrent conflict for {exc}."
-                )
+                await logger.adebug(f"Retrying environment variable import after concurrent conflict for {exc}.")
                 continue
             break
 
