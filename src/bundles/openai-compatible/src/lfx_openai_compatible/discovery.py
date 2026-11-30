@@ -12,6 +12,7 @@ provider is actually used.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import httpx
 from lfx.base.models.model_metadata import create_model_metadata
@@ -28,8 +29,12 @@ _ICON = "Plug"
 
 
 def _has_api_version_suffix(url: str) -> bool:
-    """Return True when the URL's last path segment is an API version such as v1 or v2."""
-    last = url.rstrip("/").rsplit("/", 1)[-1]
+    """Return True when the URL's last path segment is an API version such as v1 or v2.
+
+    Only the path is inspected, so a bare host named like a version (``http://v2``)
+    still counts as having no version.
+    """
+    last = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
     if not last:
         return False
     return last[0] in "vV" and last[1:].isdigit()
