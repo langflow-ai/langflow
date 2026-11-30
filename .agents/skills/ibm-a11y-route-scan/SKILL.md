@@ -12,6 +12,8 @@ Use this skill when asked to scan Langflow frontend pages for accessibility issu
 Use the Python script:
 
 ```bash
+# The scanner's playwright deps are NOT in the default `uv sync`.
+# One-time: `uv run --with playwright playwright install chromium`
 uv run --with playwright python scripts/a11y/a11y_scan.py \
   --url http://localhost:3000 \
   --routes-file scripts/a11y/a11y_routes.json \

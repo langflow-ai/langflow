@@ -100,8 +100,7 @@ uv run --with playwright python scripts/a11y/a11y_scan.py \
 For component-only changes:
 
 ```bash
-cd src/frontend
-npx jest path/to/<name>.a11y.test.tsx --runInBand
+(cd src/frontend && npx jest path/to/<name>.a11y.test.tsx --runInBand)
 ```
 
 Do not invent findings — prefer scanner output plus manual Level 1 spot checks scanners miss (keyboard trap both ways, focus restore, 320px reflow, color-not-only).

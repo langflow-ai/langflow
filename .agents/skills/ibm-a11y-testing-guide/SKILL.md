@@ -166,8 +166,7 @@ it("should_have_no_axe_violations", async () => {
 Notes: `a11y-test.ts` disables `color-contrast` (jsdom can't measure layout). Prefer role/label/text queries. Assert accessible names explicitly for icon-only / visually-hidden / generated labels. Put tests at `__tests__/<name>.a11y.test.tsx`.
 
 ```bash
-cd src/frontend
-npx jest path/to/<name>.a11y.test.tsx --runInBand
+(cd src/frontend && npx jest path/to/<name>.a11y.test.tsx --runInBand)
 ```
 
 ### Playwright + `page.runA11yScan`
@@ -189,10 +188,9 @@ test("scans populated state", { tag: ["@release", "@api"] }, async ({ page }) =>
 Rules: put specs under `tests/a11y/<feature>.a11y.spec.ts`; import `test`/`expect` from `../fixtures`; tag every test `@release` plus a domain tag (`@workspace`/`@api`/`@database`/`@components`/`@starter-projects`); stable scan names (lowercase, feature-first, state-specific); mock API for deterministic states; disable animations for focus assertions; use explicit interactions (no random clicking of destructive controls). If the route belongs in static coverage, update `scripts/a11y/a11y_routes.json`.
 
 ```bash
-cd src/frontend
-RUN_A11Y=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5
-RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5
-npm run a11y:html-report --silent
+(cd src/frontend && RUN_A11Y=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5)
+(cd src/frontend && RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5)
+(cd src/frontend && npm run a11y:html-report --silent)
 ```
 
 ## IBM baselines (accepting known debt)
