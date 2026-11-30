@@ -17,7 +17,7 @@ from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
 from lfx.services.deps import get_settings_service
 from lfx.utils.request_utils import get_user_agent
-from lfx.utils.secrets import unwrap_secret_value
+from lfx.utils.secrets import is_credential_header_name, unwrap_secret_value
 from lfx.utils.ssrf_protection import SSRFProtectionError, is_ssrf_protection_enabled, validate_and_resolve_url
 from lfx.utils.ssrf_transport import create_ssrf_protected_client, pin_host_for_url
 
@@ -385,8 +385,9 @@ class URLComponent(Component):
         )
         if same_origin or https_upgrade:
             return headers
-        sensitive = {"authorization", "proxy-authorization", "cookie"}
-        return {k: v for k, v in headers.items() if k.lower() not in sensitive}
+        # Any credential-named header, not only Authorization: a header bound to a variable
+        # carries the real value, and ``X-API-Key`` is as much the caller's secret.
+        return {k: v for k, v in headers.items() if not is_credential_header_name(k)}
 
     @staticmethod
     def _resolve_byte_limit(env_var: str, setting_name: str, fallback: int) -> int:

@@ -1445,3 +1445,49 @@ def test_saving_binds_a_credential_in_a_nested_dict_field_too() -> None:
 
     assert list(variables.values()) == ["raw-key"]  # pragma: allowlist secret
     assert _template(flow_data)["headers"][DICT_LOAD_FROM_DB_KEYS] == ["api_key"]
+
+
+def test_deploy_packaging_keeps_an_unmarked_number_in_a_bindable_column() -> None:
+    """A body row like count=3 is not a credential and not a name; it ships as typed and refuses nothing."""
+    flow_data = _flow_data(
+        {
+            "body": {
+                "name": "body",
+                "type": "table",
+                "table_schema": [{"name": "key"}, {"name": "value", "load_from_db": True}],
+                "value": [{"key": "count", "value": 3}],
+            }
+        }
+    )
+
+    strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(flow_data)["body"]["value"] == [{"key": "count", "value": 3}]
+
+
+def test_deploy_packaging_still_refuses_a_credential_beside_an_empty_container() -> None:
+    """An emptied entry that held nothing must not end the search for one that held a key."""
+    flow_data = _flow_data(
+        {
+            "headers": {
+                "name": "headers",
+                "type": "dict",
+                "value": {"Authorization": "Bearer raw", "client_secret": {}},  # pragma: allowlist secret
+            }
+        }
+    )
+
+    with pytest.raises(UncarriedCredentialError):
+        strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_a_copied_flow_keeps_its_dict_reference_instead_of_storing_the_name_as_a_secret() -> None:
+    """A duplicate is saved without the original's id, so its scope differs; the name must survive."""
+    original = _dict_flow({"Authorization": "Bearer raw"})  # pragma: allowlist secret
+    (name,) = bind_table_credentials_in_place(original, flow_id=_FLOW_ID)
+
+    copy = deepcopy(original)
+    _template(copy)["headers"].pop(DICT_LOAD_FROM_DB_KEYS)
+    assert bind_table_credentials_in_place(copy, flow_id=None) == {}
+    assert _template(copy)["headers"]["value"]["Authorization"] == name
+    assert _template(copy)["headers"][DICT_LOAD_FROM_DB_KEYS] == ["Authorization"]

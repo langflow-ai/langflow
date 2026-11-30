@@ -732,7 +732,8 @@ def _strip_table_rows_in_place(
                 # A row marked literal goes to the row scrub too. The editor marks every value
                 # typed into the cell that way, ``Accept: application/json`` included, and a
                 # literal credential was already bound to a variable when the flow was saved.
-                or (bound is None and not _is_variable_reference(cell))
+                # Only a string can be a credential or a name; a number or flag stays as typed.
+                or (bound is None and isinstance(cell, str) and not _is_variable_reference(cell))
             ):
                 preserved[column] = None
         _strip_structured_secret_values_in_place(row)
@@ -974,14 +975,18 @@ def _emptied_a_value(before: object, after: object) -> bool:
     pairs = [(before, after)]
     while pairs:
         old, new = pairs.pop()
+        # Keep walking past an emptied container that held nothing: a credential beside it
+        # still has to be found.
         if isinstance(old, dict):
-            if not isinstance(new, dict):
-                return new is None and any(old.values())
-            pairs.extend((value, new.get(key)) for key, value in old.items())
+            if isinstance(new, dict):
+                pairs.extend((value, new.get(key)) for key, value in old.items())
+            elif new is None and any(old.values()):
+                return True
         elif isinstance(old, list):
-            if not isinstance(new, list) or len(new) != len(old):
-                return new is None and bool(old)
-            pairs.extend(zip(old, new, strict=True))
+            if isinstance(new, list) and len(new) == len(old):
+                pairs.extend(zip(old, new, strict=True))
+            elif new is None and old:
+                return True
         # A credential is never falsy, so an empty string, 0 or False dropped is no loss.
         elif old and new is None:
             return True

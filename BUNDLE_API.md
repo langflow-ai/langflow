@@ -224,6 +224,12 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Bound credentials in table and dict fields (2026-11-30).** A credential typed
+  into a table cell or dict entry is saved as a global variable and resolved when
+  the component loads, so the component receives the plain value as before.
+  `Component.register_secret_value()` records such a value so traces, logs and
+  outputs mask it. `BUNDLE_API_VERSION` remains `1`.
+
 - **AG-UI background streaming (2026-11-17).** Components that stream message
   text from an iterator now wait for space when the background event queue
   fills. Both synchronous and asynchronous iterators use the existing component API.

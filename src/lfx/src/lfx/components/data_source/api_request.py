@@ -27,7 +27,7 @@ from lfx.io import (
 from lfx.schema.data import Data
 from lfx.schema.dotdict import dotdict
 from lfx.utils.component_utils import set_current_fields, set_field_advanced, set_field_display
-from lfx.utils.secrets import unwrap_secret_value
+from lfx.utils.secrets import is_credential_header_name, unwrap_secret_value
 
 # SSRF Protection imports - for preventing Server-Side Request Forgery attacks
 from lfx.utils.ssrf_protection import (
@@ -683,8 +683,9 @@ class APIRequestComponent(Component):
         )
         if same_origin or https_upgrade:
             return headers
-        sensitive = {"authorization", "proxy-authorization", "cookie"}
-        return {k: v for k, v in headers.items() if k.lower() not in sensitive}
+        # Any credential-named header, not only Authorization: a header bound to a variable
+        # carries the real value, and ``X-API-Key`` is as much the caller's secret.
+        return {k: v for k, v in headers.items() if not is_credential_header_name(k)}
 
     async def _follow_redirects_with_validation(
         self,

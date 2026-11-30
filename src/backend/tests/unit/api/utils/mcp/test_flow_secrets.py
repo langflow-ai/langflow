@@ -93,8 +93,8 @@ class TestVariableNameIsInjective:
     def test_should_still_separate_names_that_share_a_truncated_slug(self):
         """Truncation must not reintroduce the collision the digest exists to prevent."""
         names = {
-            variable_name_for("s" * 300 + "alpha", "x-api-key"),
-            variable_name_for("s" * 300 + "beta", "x-api-key"),
+            variable_name_for("s" * 300 + "alpha", "x-api-key", max_slug=MAX_SLUG_LENGTH),
+            variable_name_for("s" * 300 + "beta", "x-api-key", max_slug=MAX_SLUG_LENGTH),
         }
 
         assert len(names) == 2, f"names collapsed to {names}"
@@ -847,5 +847,9 @@ def test_mcp_headers_box_keeps_mcp_names_not_the_generic_dict_binding():
 
     _, variables = extract_and_strip_mcp_secrets(flow_data)
 
-    assert all(name.startswith("MCP_") for name in variables), variables
-    assert "load_from_db_keys" not in flow_data["nodes"][0]["data"]["node"]["template"]["headers"]
+    headers = flow_data["nodes"][0]["data"]["node"]["template"]["headers"]
+    ((name, value),) = variables.items()
+    assert name.startswith("MCP_")
+    assert value == "raw-key"  # pragma: allowlist secret
+    assert name in repr(headers["value"])
+    assert "load_from_db_keys" not in headers

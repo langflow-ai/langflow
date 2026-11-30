@@ -153,7 +153,8 @@ class ConfluentKafkaProducerComponent(Component):
         if not isinstance(raw, dict) or not raw:
             return None
         # A Credential-bound entry is SecretStr; ``str()`` of it is the mask, so reveal it here.
-        return [(str(k), str(unwrap_secret_value(v)).encode("utf-8")) for k, v in raw.items() if k]
+        # A header whose bound variable did not resolve is left out, not published as b"None".
+        return [(str(k), str(unwrap_secret_value(v)).encode("utf-8")) for k, v in raw.items() if k and v is not None]
 
     # -------------------------------------------------------------- produce
     def _produce_sync(

@@ -637,3 +637,49 @@ async def test_update_dict_params_resolves_only_the_bound_entries():
         "Authorization": "**********",
         "Accept": "application/json",
     }
+
+
+@pytest.mark.asyncio
+async def test_update_dict_params_falls_back_to_the_environment_like_a_table_cell(monkeypatch):
+    from lfx.interface.initialize.loading import update_dict_params_with_load_from_db_keys
+
+    monkeypatch.setenv("DICT_HEADERS_AUTHORIZATION_X", "Bearer from-env")  # pragma: allowlist secret
+    custom_component = MagicMock()
+    custom_component.get_variable = AsyncMock(side_effect=ValueError("variable not found."))
+    custom_component.graph.context = {}
+    params = {
+        "headers": {"Authorization": "DICT_HEADERS_AUTHORIZATION_X"},
+        "headers_load_from_db_keys": ["Authorization"],
+    }
+
+    result = await update_dict_params_with_load_from_db_keys(
+        custom_component, params, "headers", MagicMock(), fallback_to_env_vars=True
+    )
+
+    assert result["headers"]["Authorization"] == "Bearer from-env"  # pragma: allowlist secret
+
+
+def test_without_a_database_bound_table_cells_and_dict_entries_resolve_from_the_request():
+    """No database (lfx serve): a saved flow's bound cell must send the value, not the variable's name."""
+    from lfx.interface.initialize.loading import load_from_env_vars
+
+    context = {"request_variables": {"TABLE_KEY": "real-key", "DICT_KEY": "real-token"}, "no_env_fallback": True}
+    params = {
+        "headers": [
+            {"key": "x-api-key", "value": "TABLE_KEY", "__load_from_db_fields": {"value": True}},
+            {"key": "Accept", "value": "application/json", "__load_from_db_fields": {"value": False}},
+        ],
+        "headers_load_from_db_columns": ["value"],
+        "search_params": {"api_key": "DICT_KEY", "engine": "google"},  # pragma: allowlist secret
+        "search_params_load_from_db_keys": ["api_key"],
+    }
+
+    result = load_from_env_vars(params, ["table:headers", "dict:search_params"], context=context)
+
+    assert result["headers"] == [
+        {"key": "x-api-key", "value": "real-key"},  # pragma: allowlist secret
+        {"key": "Accept", "value": "application/json"},
+    ]
+    assert result["search_params"] == {"api_key": "real-token", "engine": "google"}  # pragma: allowlist secret
+    assert "headers_load_from_db_columns" not in result
+    assert "search_params_load_from_db_keys" not in result

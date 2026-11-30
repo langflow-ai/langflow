@@ -216,3 +216,9 @@ def test_record_headers_reveal_a_bound_credential(component):
 
     component.headers = {"Authorization": SecretStr("Bearer real")}  # pragma: allowlist secret
     assert component._record_headers() == [("Authorization", b"Bearer real")]
+
+
+def test_record_headers_leave_out_a_bound_header_that_did_not_resolve(component):
+    """A bound header whose variable was missing must not be published as b"None"."""
+    component.headers = {"Authorization": None, "source": "langflow"}
+    assert component._record_headers() == [("source", b"langflow")]
