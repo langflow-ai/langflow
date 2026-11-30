@@ -3,7 +3,7 @@
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -11,6 +11,7 @@ from langflow.api.utils.core import extract_global_variables_from_headers
 from langflow.api.v1 import endpoints, mcp_utils
 from langflow.services.authorization.public_access import public_execution_user
 from langflow.services.database.models.flow.model import Flow
+from lfx.components.models_and_agents.mcp_component import MCPToolsComponent
 from lfx.custom.custom_component.custom_component import CustomComponent
 
 
@@ -21,11 +22,11 @@ def _flow_data(template: dict) -> dict:
     }
 
 
-async def _call_public_tool(
-    monkeypatch, flow: Flow, request_variables: dict
+async def _call_mcp_tool(
+    monkeypatch, flow: Flow, request_variables: dict, *, caller_id: UUID | None = None
 ) -> tuple[list, MagicMock, SimpleNamespace]:
-    """Dispatch a public MCP tool call with graph building and job execution stubbed."""
-    graph = SimpleNamespace(vertices=[], set_run_id=MagicMock())
+    """Dispatch an MCP tool call with graph building and job execution stubbed."""
+    graph = SimpleNamespace(vertices=[], run_id=None, set_run_id=MagicMock())
     build_graph = MagicMock(return_value=graph)
     jobs = SimpleNamespace(
         create_job=AsyncMock(),
@@ -43,8 +44,8 @@ async def _call_public_tool(
     monkeypatch.setattr(endpoints.Graph, "from_payload", build_graph)
     monkeypatch.setattr(endpoints, "get_job_service", lambda: jobs)
 
-    user_token = mcp_utils.current_user_ctx.set(SimpleNamespace(id=flow.user_id, is_superuser=False))
-    caller_token = mcp_utils.authenticated_caller_ctx.set(None)
+    user_token = mcp_utils.current_user_ctx.set(SimpleNamespace(id=caller_id or flow.user_id, is_superuser=False))
+    caller_token = mcp_utils.authenticated_caller_ctx.set(caller_id)
     variables_token = mcp_utils.current_request_variables_ctx.set(request_variables)
     headers_token = mcp_utils.current_request_headers_ctx.set(None)
     try:
@@ -90,7 +91,7 @@ async def test_public_mcp_executes_with_caller_supplied_credentials(
     request_variables = extract_global_variables_from_headers(
         {header_name: "caller-only-value"}, include_auth_headers=True
     )
-    result, build_graph, jobs = await _call_public_tool(monkeypatch, flow, request_variables)
+    result, build_graph, jobs = await _call_mcp_tool(monkeypatch, flow, request_variables)
 
     assert result == []
     jobs.execute_with_status.assert_awaited_once()
@@ -123,7 +124,7 @@ async def test_public_mcp_request_variables_keep_plain_bindings(monkeypatch, flo
         include_auth_headers=True,
     )
 
-    result, build_graph, jobs = await _call_public_tool(monkeypatch, flow, request_variables)
+    result, build_graph, jobs = await _call_mcp_tool(monkeypatch, flow, request_variables)
 
     assert result == []
     jobs.execute_with_status.assert_awaited_once()
@@ -182,6 +183,41 @@ def _mcp_tools_flow(headers: dict, *, owner_secret: bool = False) -> Flow:
     if owner_secret:
         template["api_key"] = {"name": "api_key", "password": True, "load_from_db": True, "value": "OPENAI_API_KEY"}
     return Flow(id=uuid4(), name="Shared MCP tool", user_id=uuid4(), data=_flow_data(template))
+
+
+@pytest.mark.parametrize("owns_flow", [False, True], ids=["shared", "owner"])
+async def test_authenticated_mcp_transport_credentials_at_server_discovery(monkeypatch, active_user, owns_flow) -> None:
+    flow = _mcp_tools_flow({})
+    flow.folder_id = uuid4()
+    if owns_flow:
+        flow.user_id = active_user.id
+    transport_headers = {"x-api-key": "test-api-key", "authorization": "Bearer test-token"}
+    request_variables = extract_global_variables_from_headers(transport_headers, include_auth_headers=True)
+
+    result, build_graph, jobs = await _call_mcp_tool(monkeypatch, flow, request_variables, caller_id=active_user.id)
+
+    assert result == []
+    jobs.execute_with_status.assert_awaited_once()
+    server_config = {"url": "https://orders.example.invalid/mcp", "headers": {"X-Server": "orders"}}
+    get_server = AsyncMock(return_value=server_config)
+    update_tools = AsyncMock(return_value=("Streamable_HTTP", [], {}))
+    monkeypatch.setattr("langflow.api.v2.mcp.get_server", get_server)
+    monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.update_tools", update_tools)
+    monkeypatch.setattr("lfx.services.deps.get_variable_service", lambda: None)
+    component = MCPToolsComponent(mcp_server="orders", use_cache=False)
+    component.set_vertex(
+        SimpleNamespace(
+            graph=SimpleNamespace(user_id=str(active_user.id), context=build_graph.call_args.kwargs["context"])
+        )
+    )
+
+    await component.update_tool_list()
+
+    get_server.assert_awaited_once()
+    update_tools.assert_awaited_once()
+    assert update_tools.call_args.kwargs["server_config"]["headers"] == server_config["headers"]
+    assert update_tools.call_args.kwargs["request_variables"] == (transport_headers if owns_flow else None)
+    assert request_variables == transport_headers
 
 
 @pytest.mark.parametrize("header_name", ["x-api-key", "Authorization"])

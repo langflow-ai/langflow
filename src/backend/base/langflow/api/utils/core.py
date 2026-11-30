@@ -24,6 +24,8 @@ from langflow.utils import flow_secrets as _flow_secrets
 from langflow.utils.constants import LANGFLOW_GLOBAL_VAR_HEADER_PREFIX
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from langflow.services.store.schema import StoreComponentCreate
 
 
@@ -481,16 +483,14 @@ def _referenced_auth_header_variables(value: object) -> set[str]:
 
 
 def without_unreferenced_auth_header_variables(flow_data: object, variables: dict[str, str]) -> dict[str, str]:
-    """Drop the caller's captured auth headers unless the flow itself reads them.
-
-    MCP routes put the caller's own ``x-api-key`` / ``authorization`` into the request
-    variables on every call. A flow that never names them cannot use them, so they are
-    the caller's credential, not an override of the owner's, and must not trip the
-    shared-flow override check. A flow that does name them would forward the caller's
-    key to wherever it connects, so those stay in and the check still applies.
-    """
+    """Ignore auth headers in the override check unless the saved graph references them."""
     unreferenced = _AUTH_HEADERS_TO_PROPAGATE - _referenced_auth_header_variables(flow_data)
     return {name: value for name, value in variables.items() if name not in unreferenced}
+
+
+def without_auth_header_variables(variables: Mapping[str, str]) -> dict[str, str]:
+    """Keep captured transport credentials out of the execution variables."""
+    return {name: value for name, value in variables.items() if name not in _AUTH_HEADERS_TO_PROPAGATE}
 
 
 def raise_error_if_astra_cloud_env():
