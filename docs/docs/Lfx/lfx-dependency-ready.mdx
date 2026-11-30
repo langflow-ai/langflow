@@ -7,7 +7,7 @@ LFX normally runs a graph one layer at a time. Every component in a layer finish
 
 Pass `dag_max_concurrency` when you want a component to start as soon as its own inputs are ready, while an unrelated branch is still running. The value is the maximum number of components that run at the same time.
 
-Use this when you build a `Graph` in Python and call `Graph.arun()` or `Graph.process()`. [`lfx run`](./lfx-run) and [`lfx serve`](./lfx-serve) do _not_ accept `dag_max_concurrency`. Omit the argument, or pass `None`, and those Python calls keep the layer-by-layer scheduler too.
+Use this when you build a `Graph` in Python and call `Graph.arun()` or `Graph.process()`. [`lfx run`](./lfx-run.mdx) and [`lfx serve`](./lfx-serve.mdx) do _not_ accept `dag_max_concurrency`. Omit the argument, or pass `None`, and those Python calls keep the layer-by-layer scheduler too.
 
 ## Run a graph
 
