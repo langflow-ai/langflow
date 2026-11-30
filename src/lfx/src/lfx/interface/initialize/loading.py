@@ -16,7 +16,7 @@ from lfx.services.session import NoopSession
 from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.env_var_security import safe_getenv
 from lfx.utils.flow_validation import is_protected_tweak_field
-from lfx.utils.secrets import is_secret_value, unwrap_secret_value
+from lfx.utils.secrets import unwrap_secret_value
 
 TABLE_LOAD_FROM_DB_FIELDS = "__load_from_db_fields"
 
@@ -223,7 +223,7 @@ def _bound_value_without_database(name: str, context, *, no_env_fallback: bool):
     return None if no_env_fallback else safe_getenv(name)
 
 
-def _load_structured_from_env_vars(params, field: str, context, *, no_env_fallback: bool):
+def _load_structured_from_env_vars(params, field: str, context, *, no_env_fallback: bool, custom_component=None):
     """Resolve the cells a saved flow bound in a table or dict field when no database is configured.
 
     Saving a flow moves a typed credential into a variable and leaves its name in the cell, so
@@ -249,7 +249,7 @@ def _load_structured_from_env_vars(params, field: str, context, *, no_env_fallba
                     continue
                 value = _bound_value_without_database(name, context, no_env_fallback=no_env_fallback)
                 if value is not None:
-                    updated[column] = unwrap_secret_value(value)
+                    updated[column] = _unwrap_bound_secret(custom_component, value)
                 elif bound is True:
                     updated[column] = None
             resolved_rows.append(updated)
@@ -263,16 +263,20 @@ def _load_structured_from_env_vars(params, field: str, context, *, no_env_fallba
                 name = resolved.get(key)
                 if isinstance(name, str) and name:
                     value = _bound_value_without_database(name, context, no_env_fallback=no_env_fallback)
-                    resolved[key] = unwrap_secret_value(value)
+                    resolved[key] = _unwrap_bound_secret(custom_component, value)
             params[field_name] = resolved
     return params
 
 
-def load_from_env_vars(params, load_from_db_fields, context=None, *, component_type: str | None = None):
+def load_from_env_vars(
+    params, load_from_db_fields, context=None, *, component_type: str | None = None, custom_component=None
+):
     no_env_fallback = bool(context and context.get("no_env_fallback"))
     for field in load_from_db_fields:
         if field.startswith(("table:", "dict:")):
-            params = _load_structured_from_env_vars(params, field, context, no_env_fallback=no_env_fallback)
+            params = _load_structured_from_env_vars(
+                params, field, context, no_env_fallback=no_env_fallback, custom_component=custom_component
+            )
             continue
         if field not in params or not params[field]:
             continue
@@ -306,9 +310,11 @@ def load_from_env_vars(params, load_from_db_fields, context=None, *, component_t
     return params
 
 
-def _unwrap_bound_secret(custom_component: CustomComponent, value: Any) -> Any:
+def _unwrap_bound_secret(custom_component: CustomComponent | None, value: Any) -> Any:
+    # Every value a binding resolves is registered for masking: the environment and the
+    # request hand back a plain str, not SecretStr, and a credential is no less one for that.
     raw_value = unwrap_secret_value(value)
-    if isinstance(raw_value, str) and is_secret_value(value):
+    if isinstance(raw_value, str) and raw_value:
         from lfx.custom.custom_component.component import Component
 
         if isinstance(custom_component, Component):
@@ -492,7 +498,11 @@ async def update_params_with_load_from_db_fields(
             if hasattr(custom_component, "graph") and hasattr(custom_component.graph, "context"):
                 context = custom_component.graph.context
             return load_from_env_vars(
-                params, load_from_db_fields, context=context, component_type=type(custom_component).__name__
+                params,
+                load_from_db_fields,
+                context=context,
+                component_type=type(custom_component).__name__,
+                custom_component=custom_component,
             )
         for field in load_from_db_fields:
             # Check if this is a table field (using our naming convention)

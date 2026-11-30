@@ -695,3 +695,26 @@ def test_no_unclaimed_code_execution_field_names():
         f"CODE_EXECUTION_FIELD_NAMES has entries {sorted(unclaimed)} not claimed by any code-execution "
         "component type. Remove them or register the owning type in _EXPECTED_CODE_FIELDS_BY_TYPE."
     )
+
+
+def test_table_tweak_rows_are_literal_so_a_value_is_not_resolved_as_a_variable():
+    """A tweak row naming a variable must be sent as typed, not swapped for the owner's secret."""
+    field = {
+        "type": "table",
+        "table_schema": [{"name": "key"}, {"name": "value", "load_from_db": True}],
+        "value": [{"key": "User-Agent", "value": "Langflow/1.0"}],
+    }
+    node = _template_node({"headers": field})
+    vertex = Vertex.__new__(Vertex)
+    vertex.data = node["data"]
+    vertex.raw_params = {"headers": field["value"], "headers_load_from_db_columns": ["value"]}
+    vertex.params = vertex.raw_params.copy()
+    vertex.load_from_db_fields = ["table:headers"]
+    override = {"headers": [{"key": "X", "value": "OPENAI_API_KEY"}]}
+    literal = [{"key": "X", "value": "OPENAI_API_KEY", "__load_from_db_fields": {"value": False}}]
+
+    assert apply_tweaks_on_vertex(vertex, override) == []
+    assert vertex.raw_params["headers"] == literal
+
+    assert apply_tweaks(node, override) == []
+    assert field["value"] == literal

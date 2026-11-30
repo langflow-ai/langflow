@@ -683,3 +683,20 @@ def test_without_a_database_bound_table_cells_and_dict_entries_resolve_from_the_
     assert result["search_params"] == {"api_key": "real-token", "engine": "google"}  # pragma: allowlist secret
     assert "headers_load_from_db_columns" not in result
     assert "search_params_load_from_db_keys" not in result
+
+
+def test_without_a_database_a_resolved_bound_value_is_registered_for_masking():
+    """Lfx serve resolves a bound header from the request; traces must still mask it."""
+    from lfx.components.data_source.api_request import APIRequestComponent
+    from lfx.interface.initialize.loading import load_from_env_vars
+
+    component = APIRequestComponent()
+    params = {
+        "headers": [{"key": "x-api-key", "value": "TABLE_KEY", "__load_from_db_fields": {"value": True}}],
+        "headers_load_from_db_columns": ["value"],
+    }
+    context = {"request_variables": {"TABLE_KEY": "real-key"}}  # pragma: allowlist secret
+
+    load_from_env_vars(params, ["table:headers"], context=context, custom_component=component)
+
+    assert "real-key" in component._secret_values  # pragma: allowlist secret

@@ -1491,3 +1491,31 @@ def test_a_copied_flow_keeps_its_dict_reference_instead_of_storing_the_name_as_a
     assert bind_table_credentials_in_place(copy, flow_id=None) == {}
     assert _template(copy)["headers"]["value"]["Authorization"] == name
     assert _template(copy)["headers"][DICT_LOAD_FROM_DB_KEYS] == ["Authorization"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl -F api_key=sk-abc https://x.io",
+        "curl --form 'token=abc' https://x.io",
+        "curl --data-ascii 'password=abc' https://x.io",
+        "curl -E cert.pem:pass https://x.io",
+        "curl -H 'X-Custom-Auth: abc' https://x.io",
+        "curl --netrc-file creds https://x.io",
+    ],
+)
+def test_deploy_packaging_refuses_a_curl_command_carrying_a_credential(command) -> None:
+    """Unknown or credential-bearing cURL options fail closed instead of shipping the command."""
+    flow_data = _flow_data({"curl_input": {"name": "curl_input", "value": command}})
+
+    with pytest.raises(UncarriedCredentialError):
+        strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_deploy_packaging_keeps_a_curl_command_with_only_safe_options() -> None:
+    command = "curl -sSL -X POST -H 'Accept: application/json' -d 'q=1' https://x.io"
+    flow_data = _flow_data({"curl_input": {"name": "curl_input", "value": command}})
+
+    strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(flow_data)["curl_input"]["value"] == command

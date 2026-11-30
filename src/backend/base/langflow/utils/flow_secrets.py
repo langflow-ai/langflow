@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4, uuid5
 
+from lfx.utils.secrets import is_credential_header_name
+
 from langflow.utils import mcp_config_secrets as _mcp_config_secrets
 
 if TYPE_CHECKING:
@@ -552,38 +554,53 @@ def _curl_contains_credentials(command: str) -> bool:
         return True
 
     header_options = {"-H", "--header"}
-    body_options = {"-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "--url-query"}
-    url_options = {"-x", "--proxy", "--url"}
-    credential_options = {
-        "-b",
-        "-u",
-        "-U",
-        "--cookie",
-        "--user",
-        "--proxy-user",
-        "--oauth2-bearer",
-        "--pass",
-        "--proxy-pass",
-        "--proxy-header",
+    body_options = {
+        "-d",
+        "--data",
+        "--data-raw",
+        "--data-binary",
+        "--data-ascii",
+        "--data-urlencode",
+        "--json",
+        "--url-query",
+        "-F",
+        "--form",
+        "--form-string",
     }
+    url_options = {"-x", "--proxy", "--url"}
+    # Options known to carry nothing secret; a value-taking one consumes its argument.
+    safe_value_options = {"-X", "--request", "-A", "--user-agent", "-e", "--referer", "-m", "--max-time"}
+    safe_value_options |= {"--connect-timeout", "--retry", "--max-redirs", "-o", "--output"}
+    safe_flags = set("sSLkivfGIN") | {"--location", "--silent", "--show-error", "--insecure", "--include"}
+    safe_flags |= {"--verbose", "--fail", "--get", "--head", "--compressed", "--http1.1", "--http2"}
     value_options = header_options | body_options | url_options
-    short_options = value_options | credential_options
+    short_options = value_options | {"-X", "-A", "-e", "-m", "-o"}
     arguments = iter(tokens[1:])
     for token in arguments:
-        option, separator, value = token.partition("=")
-        if token[2:] and token[:2] in short_options:
-            option, separator, value = token[:2], "=", token[2:]
-        if option in credential_options:
-            return True
-        if option not in value_options:
+        if not token.startswith("-"):
             if _curl_url_contains_credentials(token):
                 return True
             continue
+        option, separator, value = token.partition("=")
+        if token[2:] and token[:2] in short_options:
+            option, separator, value = token[:2], "=", token[2:]
+        if option in safe_value_options:
+            if not separator:
+                next(arguments, "")
+            continue
+        if option in safe_flags or (
+            not token.startswith("--") and len(token) > 1 and all(flag in safe_flags for flag in token[1:])
+        ):
+            continue
+        if option not in value_options:
+            # Fail closed: an option this check does not know may carry a credential
+            # (-u, -E cert:pass, --oauth2-bearer, a netrc file), so the command is refused.
+            return True
         if not separator:
             value = next(arguments, "")
         if option in header_options:
             name, _, header_value = value.partition(":")
-            if header_value.strip() and _is_secret_name(name):
+            if header_value.strip() and (_is_secret_name(name) or is_credential_header_name(name)):
                 return True
         elif option in body_options:
             if _curl_body_contains_credentials(value):
