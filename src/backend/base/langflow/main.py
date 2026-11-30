@@ -802,6 +802,13 @@ def get_lifespan(*, fix_migration=False, version=None):
             # queue and database they use are still up. Bounded by background_shutdown_grace_s
             # (0 skips it), which gunicorn's graceful timeout already includes.
             try:
+                # Once requests stop, the trigger dispatcher is the only thing left that submits
+                # background jobs, so stop it first: a job it submitted after the drain would not
+                # be waited for. Stopping it also hands its lease back, so another replica takes
+                # over without waiting out the TTL.
+                if trigger_dispatcher is not None:
+                    with suppress(Exception):
+                        await trigger_dispatcher.stop()
                 await get_background_execution_service().drain()
             except Exception as exc:  # noqa: BLE001 -- a failed drain must not stop the shutdown
                 await logger.awarning(f"Draining background jobs failed: {exc}")
@@ -949,11 +956,6 @@ def get_lifespan(*, fix_migration=False, version=None):
                     if trigger_listeners is not None:
                         with suppress(Exception):
                             await trigger_listeners.stop()
-                    # Stops the loop AND hands the lease back, so another
-                    # replica takes over without waiting out the TTL.
-                    if trigger_dispatcher is not None:
-                        with suppress(Exception):
-                            await trigger_dispatcher.stop()
                     if tasks_to_cancel:
                         # Wait for all tasks to complete, capturing exceptions
                         results = await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
