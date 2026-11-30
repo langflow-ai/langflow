@@ -114,6 +114,33 @@ def test_delegated_caller_gets_a_typed_model_policy_denial_without_the_model() -
     assert integration_http_error(error, expose_details=False).detail["error_code"] == "policy-blocked"
 
 
+def test_v2_sync_error_entry_carries_the_typed_model_policy_fields() -> None:
+    from langflow.api.utils.execution_errors import MODEL_POLICY_HINT, SAFE_MODEL_POLICY_MESSAGE
+    from lfx.workflow.converters import create_error_response
+
+    client_error = error_for_client(_policy_failure_as_a_run_raises_it(), expose_details=False)
+
+    entry = create_error_response(flow_id="f1", job_id=str(uuid4()), inputs={}, error=client_error).errors[0]
+
+    assert entry.code == "policy-blocked"
+    assert entry.error == SAFE_MODEL_POLICY_MESSAGE
+    assert entry.details["provider"] == "openai"
+    assert entry.details["hint"] == MODEL_POLICY_HINT
+    assert entry.details["status_code"] == 403
+    assert "gpt-4.1-mini" not in entry.model_dump_json()
+
+
+def test_v2_sync_error_entry_for_an_untyped_failure_is_unchanged() -> None:
+    from lfx.workflow.converters import create_error_response
+
+    entry = create_error_response(
+        flow_id="f1", job_id=str(uuid4()), inputs={}, error=RuntimeError(SAFE_WORKFLOW_ERROR_MESSAGE)
+    ).errors[0]
+
+    assert (entry.code, entry.error) == ("EXECUTION_ERROR", SAFE_WORKFLOW_ERROR_MESSAGE)
+    assert entry.details == {"flow_id": "f1", "error_type": "RuntimeError"}
+
+
 def test_owner_keeps_the_untyped_model_policy_message() -> None:
     from langflow.api.utils.execution_errors import integration_http_error
 
