@@ -17,6 +17,7 @@ from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
 from lfx.services.deps import get_settings_service
 from lfx.utils.request_utils import get_user_agent
+from lfx.utils.secrets import unwrap_secret_value
 from lfx.utils.ssrf_protection import SSRFProtectionError, is_ssrf_protection_enabled, validate_and_resolve_url
 from lfx.utils.ssrf_transport import create_ssrf_protected_client, pin_host_for_url
 
@@ -208,9 +209,15 @@ class URLComponent(Component):
                     "display_name": "Value",
                     "type": "str",
                     "description": "Header value",
+                    # Lets a row bind this cell to a global variable instead of holding the
+                    # literal. Packaging then keeps the variable name and declares it, so a
+                    # deploy is refused until the target has it. Rows default to off.
+                    "load_from_db": True,
                 },
             ],
-            value=[{"key": "User-Agent", "value": USER_AGENT}],
+            # Marked literal: a plain value is name-shaped, and an unmarked row would be read as a
+            # variable reference wherever no owner manifest exists (serving re-deriving a deploy).
+            value=[{"key": "User-Agent", "value": USER_AGENT, "__load_from_db_fields": {"value": False}}],
             advanced=True,
             input_types=["DataFrame", "Table"],
         ),
@@ -828,7 +835,12 @@ class URLComponent(Component):
                 raise ValueError(msg)
 
             # Prepare headers
-            headers_dict = {header["key"]: header["value"] for header in self.headers if header["value"] is not None}
+            # A value set on the component directly can be a SecretStr; see APIRequestComponent.
+            headers_dict = {
+                header["key"]: unwrap_secret_value(header["value"])
+                for header in self.headers
+                if header["value"] is not None
+            }
 
             # Crawl all URLs
             all_docs = []

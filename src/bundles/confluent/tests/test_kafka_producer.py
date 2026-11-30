@@ -208,3 +208,11 @@ async def test_produce_requires_topic(component):
     component.topic = "  "
     with pytest.raises(ValueError, match="Topic is required"):
         await component.produce()
+
+
+def test_record_headers_reveal_a_bound_credential(component):
+    """``str()`` of a SecretStr is the mask, so a bound header must be revealed before encoding."""
+    from pydantic import SecretStr
+
+    component.headers = {"Authorization": SecretStr("Bearer real")}  # pragma: allowlist secret
+    assert component._record_headers() == [("Authorization", b"Bearer real")]

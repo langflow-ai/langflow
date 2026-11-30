@@ -16,6 +16,7 @@ from lfx.services.session import NoopSession
 from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.env_var_security import safe_getenv
 from lfx.utils.flow_validation import is_protected_tweak_field
+from lfx.utils.secrets import unwrap_secret_value
 
 TABLE_LOAD_FROM_DB_FIELDS = "__load_from_db_fields"
 
@@ -349,12 +350,46 @@ async def update_table_params_with_load_from_db_fields(
                             "Setting it to None."
                         )
                 else:
-                    updated_row[column_name] = key
+                    # Revealed here, not at the component: a deployed flow runs the component code it
+                    # was saved with, and code older than this binding sends the cell as-is, so a
+                    # SecretStr would reach the HTTP client and fail. A typed value sat here as plain
+                    # text before binding existed, so this exposes nothing new.
+                    updated_row[column_name] = unwrap_secret_value(key)
 
             updated_table_data.append(updated_row)
 
         params[table_field_name] = updated_table_data
         return params
+
+
+async def update_dict_params_with_load_from_db_keys(
+    custom_component: CustomComponent, params: dict, dict_field_name: str, session
+) -> dict:
+    """Resolve the dict entries a saved flow bound to a variable, as table cells are resolved."""
+    keys = params.pop(f"{dict_field_name}_load_from_db_keys", [])
+    entries = params.get(dict_field_name)
+    if not isinstance(entries, dict) or not keys:
+        return params
+    resolved = dict(entries)
+    for key in keys:
+        name = resolved.get(key)
+        if not isinstance(name, str) or not name:
+            continue
+        try:
+            value = await custom_component.get_variable(name=name, field=f"{dict_field_name}.{key}", session=session)
+        except RuntimeVariableError:
+            raise
+        except ValueError as e:
+            if "User id is not set" in str(e):
+                raise
+            logger.debug(str(e))
+            value = None
+        if value is None:
+            logger.warning(f"Could not get value for {name} in dict entry {dict_field_name}.{key}. Setting it to None.")
+        # Revealed for the same reason as a table cell; see update_table_params_with_load_from_db_fields.
+        resolved[key] = unwrap_secret_value(value)
+    params[dict_field_name] = resolved
+    return params
 
 
 async def update_params_with_load_from_db_fields(
@@ -380,7 +415,9 @@ async def update_params_with_load_from_db_fields(
             )
         for field in load_from_db_fields:
             # Check if this is a table field (using our naming convention)
-            if field.startswith("table:"):
+            if field.startswith("dict:"):
+                params = await update_dict_params_with_load_from_db_keys(custom_component, params, field[5:], session)
+            elif field.startswith("table:"):
                 table_field_name = field[6:]  # Remove "table:" prefix
                 params = await update_table_params_with_load_from_db_fields(
                     custom_component,

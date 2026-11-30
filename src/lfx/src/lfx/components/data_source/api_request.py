@@ -27,6 +27,7 @@ from lfx.io import (
 from lfx.schema.data import Data
 from lfx.schema.dotdict import dotdict
 from lfx.utils.component_utils import set_current_fields, set_field_advanced, set_field_display
+from lfx.utils.secrets import unwrap_secret_value
 
 # SSRF Protection imports - for preventing Server-Side Request Forgery attacks
 from lfx.utils.ssrf_protection import (
@@ -137,6 +138,10 @@ class APIRequestComponent(Component):
                     "name": "value",
                     "display_name": "Value",
                     "description": "Parameter value",
+                    # Lets a row bind this cell to a global variable instead of holding the
+                    # literal. Packaging then keeps the variable name and declares it, so a
+                    # deploy is refused until the target has it. Rows default to off.
+                    "load_from_db": True,
                 },
             ],
             value=[],
@@ -160,9 +165,15 @@ class APIRequestComponent(Component):
                     "display_name": "Value",
                     "type": "str",
                     "description": "Header value",
+                    # Lets a row bind this cell to a global variable instead of holding the
+                    # literal. Packaging then keeps the variable name and declares it, so a
+                    # deploy is refused until the target has it. Rows default to off.
+                    "load_from_db": True,
                 },
             ],
-            value=[{"key": "User-Agent", "value": "Langflow/1.0"}],
+            # Marked literal: a plain value is name-shaped, and an unmarked row would be read as a
+            # variable reference wherever no owner manifest exists (serving re-deriving a deploy).
+            value=[{"key": "User-Agent", "value": "Langflow/1.0", "__load_from_db_fields": {"value": False}}],
             advanced=True,
             input_types=["Data", "JSON"],
             real_time_refresh=True,
@@ -561,8 +572,10 @@ class APIRequestComponent(Component):
             query_params = self.query_params.data if self.query_params else {}
 
         # Process headers and body into proper format
-        headers = self._process_headers(headers)
-        body = self._process_body(body)
+        # The loader reveals a bound cell, but a value set on the component directly can still be
+        # a SecretStr, which the HTTP client rejects. A null cell is left out, not sent empty.
+        headers = {k: unwrap_secret_value(v) for k, v in self._process_headers(headers).items() if v is not None}
+        body = {k: unwrap_secret_value(v) for k, v in self._process_body(body).items()}
         url = self.add_query_params(url, query_params)
 
         # ============================================================================

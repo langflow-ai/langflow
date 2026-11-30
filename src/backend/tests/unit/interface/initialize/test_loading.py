@@ -587,3 +587,43 @@ async def test_update_table_params_handles_user_id_not_set_error():
             await update_table_params_with_load_from_db_fields(
                 custom_component, params, "table_data", fallback_to_env_vars=True
             )
+
+
+@pytest.mark.asyncio
+async def test_update_table_params_reveals_a_bound_credential_for_component_code_of_any_age():
+    """A deployed flow runs the component code it was saved with, so the cell must already be a string."""
+    from pydantic import SecretStr
+
+    custom_component = MagicMock()
+    custom_component.get_variable = AsyncMock(return_value=SecretStr("real-key"))  # pragma: allowlist secret
+    params = {
+        "headers": [{"key": "x-api-key", "value": "TABLE_KEY", "__load_from_db_fields": {"value": True}}],
+        "headers_load_from_db_columns": ["value"],
+    }
+
+    with patch("lfx.interface.initialize.loading.session_scope") as mock_session_scope:
+        mock_session_scope.return_value.__aenter__.return_value = MagicMock()
+        result = await update_table_params_with_load_from_db_fields(custom_component, params, "headers")
+
+    assert result["headers"][0]["value"] == "real-key"  # pragma: allowlist secret
+
+
+@pytest.mark.asyncio
+async def test_update_dict_params_resolves_only_the_bound_entries():
+    """A dict entry bound at save resolves to its variable's value; the rest stay as typed."""
+    from lfx.interface.initialize.loading import update_dict_params_with_load_from_db_keys
+    from pydantic import SecretStr
+
+    custom_component = MagicMock()
+    custom_component.get_variable = AsyncMock(return_value=SecretStr("real-token"))  # pragma: allowlist secret
+    params = {
+        "headers": {"Authorization": "DICT_HEADERS_AUTHORIZATION_VALUE_X", "Accept": "application/json"},
+        "headers_load_from_db_keys": ["Authorization"],
+    }
+
+    result = await update_dict_params_with_load_from_db_keys(custom_component, params, "headers", MagicMock())
+
+    assert result["headers"]["Authorization"] == "real-token"  # pragma: allowlist secret
+    assert result["headers"]["Accept"] == "application/json"
+    assert "headers_load_from_db_keys" not in result
+    custom_component.get_variable.assert_awaited_once()

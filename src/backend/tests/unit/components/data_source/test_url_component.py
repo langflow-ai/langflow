@@ -681,3 +681,13 @@ class TestURLComponentByteLimitEnvVars:
             url_module.FALLBACK_MAX_RESPONSE_BYTES,
             url_module.FALLBACK_MAX_TOTAL_BYTES,
         )
+
+
+def test_header_value_column_is_bindable_to_a_global_variable():
+    """See the same test on API Request: without this the deployed flow fetches unauthenticated."""
+    from lfx.components.data_source.url import URLComponent
+
+    field = next(i for i in URLComponent.inputs if getattr(i, "name", "") == "headers")
+    value_column = next(c for c in field.table_schema if (c.get("name") if isinstance(c, dict) else c.name) == "value")
+    loads = value_column.get("load_from_db") if isinstance(value_column, dict) else value_column.load_from_db
+    assert loads is True, "headers.value is no longer bindable"

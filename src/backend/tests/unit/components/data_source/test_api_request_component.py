@@ -1016,3 +1016,46 @@ class TestAPIRequestRedirectSSRFProtection:
         assert APIRequestComponent._method_for_redirect("POST", 307) == "POST"
         assert APIRequestComponent._method_for_redirect("POST", 308) == "POST"
         assert APIRequestComponent._method_for_redirect("GET", 302) == "GET"
+
+
+def test_value_columns_are_bindable_to_a_global_variable():
+    """Both tables must let a row hold a variable name rather than the credential.
+
+    Without the flag the packaging scrubber nulls a secret-named row and declares
+    nothing, so the deployed flow calls the endpoint with no auth and the deploy
+    check still reports ready.
+    """
+    from lfx.components.data_source.api_request import APIRequestComponent
+
+    for field_name in ("headers", "body"):
+        field = next(i for i in APIRequestComponent.inputs if getattr(i, "name", "") == field_name)
+        value_column = next(
+            c for c in field.table_schema if (c.get("name") if isinstance(c, dict) else c.name) == "value"
+        )
+        loads = value_column.get("load_from_db") if isinstance(value_column, dict) else value_column.load_from_db
+        assert loads is True, f"{field_name}.value is no longer bindable"
+
+
+@pytest.mark.asyncio
+async def test_a_bound_header_is_revealed_only_on_the_request_and_a_null_one_is_left_out():
+    """A Credential-bound cell reaches the component as SecretStr; the request must carry its value."""
+    from pydantic import SecretStr
+
+    component = APIRequestComponent(
+        url_input="http://127.0.0.1:8080/orders",
+        method="GET",
+        headers=[
+            {"key": "x-api-key", "value": SecretStr("real-key")},  # pragma: allowlist secret
+            {"key": "X-Dropped", "value": None},
+        ],
+    )
+    with (
+        patch.dict(os.environ, {"LANGFLOW_SSRF_PROTECTION_ENABLED": "false"}),
+        respx.mock,
+    ):
+        route = respx.get("http://127.0.0.1:8080/orders").mock(return_value=Response(200, json={"ok": True}))
+        await component.make_api_request()
+
+    sent = route.calls.last.request.headers
+    assert sent["x-api-key"] == "real-key"  # pragma: allowlist secret
+    assert "x-dropped" not in sent

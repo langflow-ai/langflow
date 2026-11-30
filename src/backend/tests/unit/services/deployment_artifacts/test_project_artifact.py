@@ -493,7 +493,7 @@ async def test_build_project_artifact_scrubs_secret_fields_without_resolving_ref
                             "client_secret": {"name": "client_secret", "value": "raw-client-secret"},
                             "headers": {
                                 "name": "headers",
-                                "value": {"Authorization": "Bearer raw-token", "safe": "kept"},
+                                "value": {"safe": "kept"},
                             },
                             "variable": {"name": "model", "value": "${MODEL_NAME}"},
                         }
@@ -510,14 +510,50 @@ async def test_build_project_artifact_scrubs_secret_fields_without_resolving_ref
 
     assert b"raw-password" not in artifact.content
     assert b"raw-client-secret" not in artifact.content
-    assert b"raw-token" not in artifact.content
     with zipfile.ZipFile(io.BytesIO(artifact.content)) as archive:
         exported = json.loads(archive.read(f"flows/{flow.id}.json"))
     template = exported["data"]["nodes"][0]["data"]["node"]["template"]
     assert template["password"]["value"] is None
     assert template["client_secret"]["value"] is None
-    assert template["headers"]["value"] == {"Authorization": None, "safe": "kept"}
+    assert template["headers"]["value"] == {"safe": "kept"}
     assert template["variable"]["value"] == "${MODEL_NAME}"
+
+
+@pytest.mark.asyncio
+async def test_build_project_artifact_refuses_a_credential_it_would_drop() -> None:
+    """A literal credential the package cannot carry refuses the deploy and names the field.
+
+    Emptying it and reporting ready shipped a flow that called its API unauthenticated.
+    """
+    actor_id = uuid4()
+    project_id = uuid4()
+    project = Folder(id=project_id, name="Secrets", user_id=actor_id)
+    flow = _flow(owner_id=actor_id, project_id=project_id)
+    flow.data = {
+        "nodes": [
+            {
+                "id": "Cloudflare-1",
+                "data": {
+                    "node": {
+                        "template": {
+                            "headers": {
+                                "name": "headers",
+                                "type": "dict",
+                                "value": {"Authorization": "Bearer raw-token", "safe": "kept"},
+                            },
+                        }
+                    }
+                },
+            }
+        ],
+        "edges": [],
+    }
+    session = _session_with_flows([flow])
+    user = SimpleNamespace(id=actor_id, is_superuser=False)
+
+    with pytest.raises(ProjectArtifactError, match=r"'headers' on node 'Cloudflare-1'.*holds a credential") as raised:
+        await _build_authorized(session=session, user=user, project=project)
+    assert "raw-token" not in str(raised.value)
 
 
 @pytest.mark.asyncio
