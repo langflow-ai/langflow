@@ -96,6 +96,22 @@
       "distribution": "langflow",
       "source_version": "1.13.4",
       "target_version": "1.14.0"
+    },
+    {
+      "id": "da63e16020ac5baf02dfa18846873ba0c2b5fa221923a85acbc9f5f2ba9d98dc",
+      "reason": "Document this intentional removal from the public bundle and the corresponding saved-flow migration.",
+      "release_note": "docs/release_notes/compatibility/lfx-acedatacloud-da63e16020ac.md",
+      "distribution": "lfx-acedatacloud",
+      "source_version": "0.1.7",
+      "target_version": "0.2.0.dev0"
+    },
+    {
+      "id": "7ee4cb76eb1c1703320104c827f08a61ef9724c31a72998fe1bfa3fab1286ced",
+      "reason": "Document this intentional removal from the public bundle and the corresponding saved-flow migration.",
+      "release_note": "docs/release_notes/compatibility/lfx-acedatacloud-7ee4cb76eb1c.md",
+      "distribution": "lfx-acedatacloud",
+      "source_version": "0.1.7",
+      "target_version": "0.2.0.dev0"
     }
   ]
 }

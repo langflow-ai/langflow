@@ -1,4 +1,4 @@
-"""Reviewed first-run routes and fields for the 17 submitted service families.
+"""Reviewed first-run routes and fields for the submitted service families.
 
 The public Dify plugins and Ace Data Cloud API guides are the protocol sources.
 This bundle intentionally exposes one common first-run action per family; the
@@ -61,6 +61,20 @@ SERVICES: dict[str, Service] = {
             "callback_url",
             "async",
         ),
+    ),
+    "acemusic": Service(
+        "acemusic",
+        "ACE Music",
+        "/acemusic/audios",
+        "/acemusic/tasks",
+        (
+            Field("prompt", "Music idea", "multiline", required=True),
+            Field("model", "Model", default="acemusic-v1.1", options=("acemusic-v1.1", "acemusic-v1")),
+            Field("asset_id", "Reference asset ID"),
+            Field("asset_type", "Reference asset type", options=("", "midi", "image", "video")),
+        ),
+        fixed=(("action", "generate"), ("custom", False)),
+        advanced=("async",),
     ),
     "suno": Service(
         "suno",

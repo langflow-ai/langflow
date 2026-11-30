@@ -9,12 +9,11 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from langchain_openai import ChatOpenAI
-from lfx.custom.utils import create_component_template
-from lfx.extension.loader import load_extension
-from lfx.extension.manifest import load_manifest
-from lfx.schema.data import Data
 from lfx_acedatacloud import provider as provider_module
 from lfx_acedatacloud.client import AceAPIError, normalize, post_json, scrub
+from lfx_acedatacloud.components.acedatacloud.acemusic import AceMusicGenerateComponent
+from lfx_acedatacloud.components.acedatacloud.acemusic_assets import AceMusicAssetsComponent
+from lfx_acedatacloud.components.acedatacloud.acemusic_task import AceMusicRetrieveTaskComponent
 from lfx_acedatacloud.components.acedatacloud.fish_audio_task import (
     FishAudioRetrieveTaskComponent,
 )
@@ -33,6 +32,11 @@ from lfx_acedatacloud.provider import (
     load_catalog,
 )
 from lfx_acedatacloud.specs import SERVICES
+
+from lfx.custom.utils import create_component_template
+from lfx.extension.loader import load_extension
+from lfx.extension.manifest import load_manifest
+from lfx.schema.data import Data
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "lfx_acedatacloud"
 
@@ -53,10 +57,18 @@ def test_manifest_loads_every_named_service_and_its_task_reader() -> None:
     result = load_extension(ROOT)
     assert not result.errors
     names = {component.class_name for component in result.components}
-    assert len(names) == 30
+    assert len(names) == 33
+    assert all("midjourney" not in name.lower() for name in names)
     for slug, spec in SERVICES.items():
         related = [component for component in result.components if component.klass.service_name == slug]
-        assert len(related) == (2 if spec.task_path else 1), slug
+        if slug == "acemusic":
+            assert {component.class_name for component in related} == {
+                "AceMusicAssetsComponent",
+                "AceMusicGenerateComponent",
+                "AceMusicRetrieveTaskComponent",
+            }
+        else:
+            assert len(related) == (2 if spec.task_path else 1), slug
         assert all(component.bundle == "ace_data_cloud" for component in related)
 
 
@@ -304,6 +316,70 @@ def test_task_reader_rejects_cross_service_task_before_http() -> None:
     query.submitted_task = Data(data={"service": "suno", "task_id": "task-1"})
     with pytest.raises(ValueError, match="different"):
         asyncio.run(query.run())
+
+
+def test_acemusic_preserves_asset_generation_and_original_task_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict]] = []
+
+    async def fake_post(path: str, key: str, body: dict, *, headers: dict | None = None) -> dict:
+        assert key == "test-secret"
+        assert not headers
+        calls.append((path, body))
+        if path == "/acemusic/assets":
+            return {"data": [{"id": "asset-1", "type": "midi"}]}
+        if path == "/acemusic/audios":
+            return {"task_id": "ace-task-1"}
+        assert path == "/acemusic/tasks"
+        return {
+            "id": "ace-task-1",
+            "response": {
+                "status": "partial_failed",
+                "data": [
+                    {"state": "succeeded", "audio_url": "https://example.org/result.mp3"},
+                    {"state": "failed", "audio_url": "https://example.org/discard.mp3"},
+                ],
+            },
+        }
+
+    monkeypatch.setattr("lfx_acedatacloud.components.base.post_json", fake_post)
+    monkeypatch.setattr("lfx_acedatacloud.components.acedatacloud.acemusic_assets.post_json", fake_post)
+    assets = AceMusicAssetsComponent()
+    assets.api_key = "test-secret"
+    assets.asset_type = "midi"
+    available = asyncio.run(assets.run())
+    assert calls == [("/acemusic/assets", {"action": "retrieve", "type": "midi", "page": 1, "page_size": 20})]
+
+    generate = AceMusicGenerateComponent()
+    generate.api_key = "test-secret"
+    generate.prompt = "An instrumental melody"
+    generate.asset_id = available.data["data"][0]["id"]
+    with pytest.raises(ValueError, match="requires both an asset ID and type"):
+        asyncio.run(generate.run())
+    assert len(calls) == 1
+    generate.asset_type = "midi"
+    submitted = asyncio.run(generate.run())
+    assert submitted.data["status"] == "pending"
+    assert calls[-1] == (
+        "/acemusic/audios",
+        {
+            "action": "generate",
+            "custom": False,
+            "model": "acemusic-v1.1",
+            "prompt": "An instrumental melody",
+            "asset_id": "asset-1",
+            "asset_type": "midi",
+            "async": True,
+        },
+    )
+    retrieve = AceMusicRetrieveTaskComponent()
+    retrieve.api_key = "test-secret"
+    retrieve.submitted_task = submitted
+    result = asyncio.run(retrieve.run()).data
+    assert calls[-1] == ("/acemusic/tasks", {"action": "retrieve", "id": "ace-task-1"})
+    assert len(calls) == 3
+    assert result["status"] == "partial_failed"
+    assert result["success"] is False
+    assert result["media_urls"] == ["https://example.org/result.mp3"]
 
 
 def test_completed_synchronous_fish_result_passes_through_without_task_lookup(

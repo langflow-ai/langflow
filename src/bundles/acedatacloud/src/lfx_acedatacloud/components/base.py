@@ -18,12 +18,12 @@ from lfx.io import (
     SecretStrInput,
 )
 from lfx.schema.data import Data
-
 from lfx_acedatacloud.client import normalize, post_json
 from lfx_acedatacloud.specs import FACE_PATHS, SERVICES, Field, Service
 
 TRACE_QUERY_SERVICES = frozenset({"gpt_image", "veo"})
 MAX_WAIT_SECONDS = 240
+MAX_ACEMUSIC_PROMPT_LENGTH = 20_000
 
 
 def _key(value: Any) -> str:
@@ -129,6 +129,20 @@ def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any
         raise ValueError(msg)
     body.update({k: v for k, v in extra.items() if v is not None})
     path = service.path
+    if service.name == "acemusic":
+        if ("asset_id" in body or "asset_type" in body) and not (
+            body.get("asset_id")
+            and body.get("asset_type") in {"midi", "image", "video"}
+            and body.get("model") == "acemusic-v1.1"
+        ):
+            msg = "Reference generation requires both an asset ID and type with acemusic-v1.1."
+            raise ValueError(msg)
+        if len(body["prompt"]) > MAX_ACEMUSIC_PROMPT_LENGTH:
+            msg = "ACE Music accepts up to 20000 characters in a music idea."
+            raise ValueError(msg)
+        if body.get("model") not in {"acemusic-v1.1", "acemusic-v1"}:
+            msg = "Choose a supported ACE Music model."
+            raise ValueError(msg)
     if service.prompt_as_content:
         body["content"] = [{"type": "text", "text": body.pop("prompt")}]
     if service.name == "face_transform":
