@@ -232,6 +232,18 @@ the deserialize half is covered by
   the stored message are unchanged. No public symbol or signature changes;
   `BUNDLE_API_VERSION` remains `1`.
 
+- **Bound credentials in table and dict fields (2026-11-30).** A credential typed
+  into a table cell or dict entry is saved as a global variable and resolved when
+  the component loads, so the component receives the plain value as before.
+  `Component.register_secret_value()` records such a value so traces, logs and
+  outputs mask it. `BUNDLE_API_VERSION` remains `1`.
+
+- **Async component invocation callback scope (2026-11-27).** Custom component
+  async invocations now keep callback context active through iterator
+  consumption and close early-exited streams deterministically. Existing
+  component execution and public API semantics remain unchanged, so
+  `BUNDLE_API_VERSION` remains `1`.
+
 - **AG-UI background streaming (2026-11-17).** Components that stream message
   text from an iterator now wait for space when the background event queue
   fills. Both synchronous and asynchronous iterators use the existing component API.

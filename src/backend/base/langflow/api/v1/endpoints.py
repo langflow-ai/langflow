@@ -31,6 +31,7 @@ from lfx.log.logger import logger
 from lfx.observability import execution_protocol
 from lfx.schema.legacy_render import project_payload_to_v1
 from lfx.schema.schema import InputValueRequest
+from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
 from lfx.services.integration_policy import IntegrationPolicyError
 from lfx.services.model_provider_policy import (
     ModelProviderPolicyError,
@@ -61,9 +62,15 @@ from langflow.api.utils import (
     parse_value,
     release_db_transaction,
 )
+from langflow.api.utils.core import (
+    AUTH_HEADER_VARIABLE_NAMES,
+    without_auth_header_variables,
+    without_unreferenced_auth_header_variables,
+)
 from langflow.api.utils.execution_errors import caller_owns_flow as _caller_owns_flow
 from langflow.api.utils.execution_errors import error_for_client, integration_http_error
 from langflow.api.utils.execution_principal import (
+    FAMILY_MCP_PROJECTS,
     FAMILY_V1_RUN,
     FAMILY_WEBHOOK,
     execution_principal_for,
@@ -171,6 +178,21 @@ def _reject_shared_secret_variable_overrides(
     """Keep request variables from redirecting a shared flow's hidden credential."""
     if not variables or _caller_owns_flow(flow, user):
         return
+    if isinstance(variables, Mapping):
+        # Keep the refusal for references visible in the saved graph.
+        variables = without_unreferenced_auth_header_variables(flow.data, dict(variables))
+        if not variables:
+            return
+        # A flow that reads an authenticated caller's own key would send it on to whatever it
+        # connects to, and the run strips that key anyway, so refuse it outright rather than run
+        # with the literal name. An anonymous caller of a public flow supplies the key for the
+        # flow to use, which is the point of that flow (#15917).
+        is_anonymous = user is not None and str(user.id) == str(PUBLIC_ANONYMOUS_ACTOR_ID)
+        if not is_anonymous and variables.keys() & AUTH_HEADER_VARIABLE_NAMES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot override variables in a shared flow that forwards the caller's own credentials.",
+            )
     scrubbed_data = strip_secret_field_values(flow.data)
     if isinstance(variables, Mapping):
         # Request-backed references resolve to the caller's value rather than an owner's
@@ -461,7 +483,18 @@ async def simple_run_flow(
     silently gaining owner credentials.
     """
     validate_input_and_tweaks(input_request)
-    _reject_shared_secret_variable_overrides(flow, api_key_user, (context or {}).get("request_variables"))
+    request_variables = (context or {}).get("request_variables")
+    _reject_shared_secret_variable_overrides(flow, api_key_user, request_variables)
+    if (
+        execution_family == FAMILY_MCP_PROJECTS
+        and api_key_user is not None
+        and api_key_user.id != PUBLIC_ANONYMOUS_ACTOR_ID
+        and not _caller_owns_flow(flow, api_key_user)
+        and context is not None
+        and isinstance(request_variables, Mapping)
+    ):
+        # MCP Tools can load new server settings when the shared graph runs.
+        context = {**context, "request_variables": without_auth_header_variables(request_variables)}
     policy_context_token = set_current_model_provider_policy_context(
         user_id=getattr(api_key_user, "id", None),
         attributes=provider_policy_attributes_for_flow(

@@ -27,6 +27,7 @@ from lfx.io import (
 from lfx.schema.data import Data
 from lfx.schema.dotdict import dotdict
 from lfx.utils.component_utils import set_current_fields, set_field_advanced, set_field_display
+from lfx.utils.secrets import is_credential_header_name, unwrap_secret_value
 
 # SSRF Protection imports - for preventing Server-Side Request Forgery attacks
 from lfx.utils.ssrf_protection import (
@@ -71,6 +72,15 @@ REDIRECT_STATUS_CODES = frozenset(
 
 # Default ports per scheme, used to compare redirect origins.
 DEFAULT_SCHEME_PORTS = {"http": 80, "https": 443}
+
+
+def _literal_row(key: str, value: object) -> dict:
+    """A table row filled from a cURL command, marked literal like a value typed in the editor.
+
+    The value column can name a global variable; an unmarked row whose text matched one
+    would be swapped for that variable's value at run time.
+    """
+    return {"key": key, "value": value, "__load_from_db_fields": {"value": False}}
 
 
 class APIRequestComponent(Component):
@@ -137,6 +147,10 @@ class APIRequestComponent(Component):
                     "name": "value",
                     "display_name": "Value",
                     "description": "Parameter value",
+                    # Lets a row bind this cell to a global variable instead of holding the
+                    # literal. Packaging then keeps the variable name and declares it, so a
+                    # deploy is refused until the target has it. Rows default to off.
+                    "load_from_db": True,
                 },
             ],
             value=[],
@@ -160,9 +174,15 @@ class APIRequestComponent(Component):
                     "display_name": "Value",
                     "type": "str",
                     "description": "Header value",
+                    # Lets a row bind this cell to a global variable instead of holding the
+                    # literal. Packaging then keeps the variable name and declares it, so a
+                    # deploy is refused until the target has it. Rows default to off.
+                    "load_from_db": True,
                 },
             ],
-            value=[{"key": "User-Agent", "value": "Langflow/1.0"}],
+            # Marked literal: a plain value is name-shaped, and an unmarked row would be read as a
+            # variable reference wherever no owner manifest exists (serving re-deriving a deploy).
+            value=[{"key": "User-Agent", "value": "Langflow/1.0", "__load_from_db_fields": {"value": False}}],
             advanced=True,
             input_types=["Data", "JSON"],
             real_time_refresh=True,
@@ -287,7 +307,7 @@ class APIRequestComponent(Component):
             build_config["method"]["value"] = parsed.method.upper()
 
             # Process headers
-            headers_list = [{"key": k, "value": v} for k, v in parsed.headers.items()]
+            headers_list = [_literal_row(k, v) for k, v in parsed.headers.items()]
             build_config["headers"]["value"] = headers_list
 
             # Process body data
@@ -298,14 +318,14 @@ class APIRequestComponent(Component):
                     json_data = json.loads(parsed.data)
                     if isinstance(json_data, dict):
                         body_list = [
-                            {"key": k, "value": json.dumps(v) if isinstance(v, dict | list) else str(v)}
+                            _literal_row(k, json.dumps(v) if isinstance(v, dict | list) else str(v))
                             for k, v in json_data.items()
                         ]
                         build_config["body"]["value"] = body_list
                     else:
-                        build_config["body"]["value"] = [{"key": "data", "value": json.dumps(json_data)}]
+                        build_config["body"]["value"] = [_literal_row("data", json.dumps(json_data))]
                 except json.JSONDecodeError:
-                    build_config["body"]["value"] = [{"key": "data", "value": parsed.data}]
+                    build_config["body"]["value"] = [_literal_row("data", parsed.data)]
 
         except Exception as exc:
             msg = f"Error parsing curl: {exc}"
@@ -561,8 +581,10 @@ class APIRequestComponent(Component):
             query_params = self.query_params.data if self.query_params else {}
 
         # Process headers and body into proper format
-        headers = self._process_headers(headers)
-        body = self._process_body(body)
+        # The loader reveals a bound cell, but a value set on the component directly can still be
+        # a SecretStr, which the HTTP client rejects. A null cell is left out, not sent empty.
+        headers = {k: unwrap_secret_value(v) for k, v in self._process_headers(headers).items() if v is not None}
+        body = {k: unwrap_secret_value(v) for k, v in self._process_body(body).items()}
         url = self.add_query_params(url, query_params)
 
         # ============================================================================
@@ -592,6 +614,9 @@ class APIRequestComponent(Component):
             # DNS pinning still applies to the single request when protection is enabled
             # and the host resolved to validated IPs.
             async with self._build_http_client(url, validated_ips) as client:
+                if follow_redirects:
+                    # httpx follows these hops itself and keeps X-API-Key across origins.
+                    client.event_hooks["request"].append(self._credential_header_guard(url))
                 result = await self.make_request(
                     client,
                     method,
@@ -606,6 +631,17 @@ class APIRequestComponent(Component):
 
         self.status = result
         return result
+
+    def _credential_header_guard(self, original_url: str):
+        """An httpx request hook dropping credential headers on a hop that left ``original_url``'s origin."""
+
+        async def guard(request: httpx.Request) -> None:
+            allowed = self._headers_for_redirect(dict(request.headers), original_url, str(request.url)) or {}
+            for name in list(request.headers.keys()):
+                if name not in allowed:
+                    del request.headers[name]
+
+        return guard
 
     def _build_http_client(self, url: str, validated_ips: list[str]) -> httpx.AsyncClient:
         """Create an HTTP client, pinning DNS to validated IPs when SSRF protection applies.
@@ -670,8 +706,9 @@ class APIRequestComponent(Component):
         )
         if same_origin or https_upgrade:
             return headers
-        sensitive = {"authorization", "proxy-authorization", "cookie"}
-        return {k: v for k, v in headers.items() if k.lower() not in sensitive}
+        # Any credential-named header, not only Authorization: a header bound to a variable
+        # carries the real value, and ``X-API-Key`` is as much the caller's secret.
+        return {k: v for k, v in headers.items() if not is_credential_header_name(k)}
 
     async def _follow_redirects_with_validation(
         self,
