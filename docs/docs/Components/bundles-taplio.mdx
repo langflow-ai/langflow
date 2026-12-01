@@ -1,0 +1,124 @@
+---
+title: Taplio
+slug: /bundles-taplio
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Taplio** bundle.
+
+[Taplio](https://taplio.com) is a LinkedIn growth platform.
+The components write and schedule LinkedIn posts, read account and post analytics, search high-performing posts for inspiration, find posts and comments worth engaging with, and prepare comment drafts.
+
+All components need a personal Taplio API key, available on paid plans.
+Find it in Taplio under **Settings** > **Integrations**, then enter it in the **Taplio API Key** field, or store it in a [global variable](/configuration-global-variables) named `TAPLIO_API_KEY`.
+Langflow only sends requests to `api.taplio.com`.
+
+Some features need a specific Taplio plan: scheduling and publishing need the Starter plan or above, and the engagement and comment components need the Growth plan or above.
+A component returns an `error` field when the plan does not include its feature, when the key is wrong, or when Taplio cannot find an item.
+
+For more information, see the [Taplio API reference](https://api.taplio.com/v1.json).
+
+## Components that act on LinkedIn
+
+**Taplio Schedule Post**, **Taplio Publish Post Now**, and **Taplio Send Comment Draft** publish content on LinkedIn under the user's name.
+Their descriptions tell agents to call them only when the user explicitly asks.
+To let an agent prepare content without posting anything, give it only the draft, list, analytics, and search components.
+The user can then review the drafts in Taplio before they go out.
+
+## Post drafts
+
+These components manage LinkedIn post drafts.
+Nothing is published until a draft is scheduled or published.
+
+* **Taplio Create Post Draft** creates a draft from the post text, up to 3,000 characters.
+To attach one image, video, GIF, or PDF, enter its public `https://` URL in **Media URL**. Taplio downloads the file on its own servers.
+* **Taplio Update Post Draft** replaces the text of a draft.
+* **Taplio List Post Drafts** returns the drafts as a [`Table`](/data-types#table), newest first.
+* **Taplio Delete Post Draft** deletes a draft.
+
+The draft components output a [`Data`](/data-types#json) object with the draft's `id`, `status`, `content`, and `media`.
+
+### Post draft parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Taplio API Key (`api_key`) | SecretString | Input parameter. Your personal Taplio API key. |
+| Post Text (`content`) | String | Input parameter. The text of the post. |
+| Media URL (`media_url`) | String | Input parameter. Create only. Optional public `https://` URL of the media to attach. |
+| Document Title (`document_title`) | String | Input parameter. Create only. Optional title that LinkedIn shows for a PDF. |
+| Draft ID (`draft_id`) | String | Input parameter. Update and delete only. The ID of the draft. |
+| Max Results (`limit`) | Integer | Input parameter. List only. The number of drafts to return, from 1 to 50. Default: `10`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Taplio to answer. Default: `30`. |
+
+## Scheduling and publishing
+
+* **Taplio Schedule Post** schedules a draft. Taplio publishes it on LinkedIn at the chosen time.
+* **Taplio Unschedule Post** takes a scheduled post out of the queue and turns it back into a draft.
+* **Taplio Publish Post Now** publishes a draft on LinkedIn within minutes.
+* **Taplio List Posts** returns the scheduled, sending, and published posts as a `Table`, with their status, dates, URL, and metrics.
+
+### Scheduling and publishing parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Draft ID (`draft_id`) | String | Input parameter. Schedule and publish only. The ID of the draft. |
+| Publish At (`scheduled_for`) | String | Input parameter. Schedule only. The publish time in ISO 8601 with a time zone, such as `2027-01-15T08:00:00Z`. |
+| Scheduled Post ID (`post_id`) | String | Input parameter. Unschedule only. The ID of the scheduled post. |
+| Status (`post_status`) | String | Input parameter. List only. `any`, `scheduled`, `sending`, or `sent` (published). Default: `any`. |
+| From (`date_from`) | String | Input parameter. List only. Optional start date, in `YYYY-MM-DD` format. |
+| To (`date_to`) | String | Input parameter. List only. Optional end date, in `YYYY-MM-DD` format. |
+| Max Results (`limit`) | Integer | Input parameter. List only. The number of posts to return, from 1 to 50. Default: `10`. |
+
+## Analytics
+
+* **Taplio Account Analytics** returns one row per day with the account's `impressions`, `likes`, `comments`, `shares`, `followers`, `connections`, and `profile_views`. It defaults to the last 30 days.
+* **Taplio Post Analytics** returns one row per published post with its `impressions`, `likes`, `comments`, and `shares`.
+
+Both accept optional **From** (`date_from`) and **To** (`date_to`) dates in `YYYY-MM-DD` format.
+**Taplio Post Analytics** also accepts **Max Results** (`limit`).
+
+## Taplio Search Inspiration
+
+This component searches high-performing LinkedIn posts by other creators in the Taplio inspiration library.
+It returns one row per post with its `content`, `url`, `author`, `language`, `metrics`, and `published_at`.
+Each search counts toward a daily allowance that depends on the Taplio plan.
+
+### Taplio Search Inspiration parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Keywords (`query`) | String | Input parameter. What the posts should be about. |
+| Author (`author`) | String | Input parameter. Optional. Only posts by this member, as a `linkedin.com/in/` URL or username. |
+| Language (`language`) | String | Input parameter. Optional language code, such as `en` or `fr`. |
+| Minimum Likes (`min_likes`) | Integer | Input parameter. Optional. `0` means no minimum. |
+| Maximum Age in Days (`max_days_old`) | Integer | Input parameter. Optional, up to 365. `0` means any age. |
+| Max Results (`limit`) | Integer | Input parameter. The number of posts to return, from 1 to 50. Default: `10`. |
+
+## Engagement
+
+* **Taplio Find Posts to Comment On** returns posts worth engaging with, each with its `post_urn`, `url`, `text`, `author`, and `metrics`. Set **Source** (`source`) to `my_posts` for the user's own recent posts, `for_you` for the user's For You selection, or `curated_feed` with a **Curated Feed ID** (`feed_id`).
+* **Taplio List Curated Feeds** returns the curated creator feeds, with their `id` and `name`.
+* **Taplio Find Comments to Reply To** returns the comments that are still worth a reply on 1 to 10 posts, entered as LinkedIn post URLs or URNs separated by commas in **Posts** (`post_ids`). The user's own comments and the comments already answered are left out.
+
+## Comment drafts
+
+* **Taplio Create Comment Draft** creates a comment on a post, or a reply to a comment, as a draft. Enter the post's `post_urn` in **Post URN** (`post_urn`), the text in **Comment Text** (`content`), and, for a reply, the comment's `comment_urn` in **Reply to Comment** (`reply_to`). Nothing is posted until the draft is sent. The user can review it in Taplio under **Engage** > **Comment drafts**.
+* **Taplio List Comment Drafts** returns the comment drafts with their status: `draft`, `pending` (queued), `posted`, `failed`, or `cancelled`.
+* **Taplio Send Comment Draft** queues a comment draft. Taplio posts it on LinkedIn minutes to hours later, and the user can cancel it in Taplio until then.
+* **Taplio Delete Comment Draft** deletes a comment draft that has not been sent.
+
+The send and delete components take the draft's ID in **Comment Draft ID** (`comment_draft_id`).
+
+## See also
+
+* [Configure tools for agents](/agents-tools)
+* [**SocialScrape** bundle](./bundles-socialscrape)

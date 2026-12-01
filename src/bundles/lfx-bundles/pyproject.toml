@@ -95,6 +95,7 @@ serpapi = ["google-search-results>=2.4.1,<3.0.0", "langchain-community>=0.4.1,<1
 socialscrape = []
 spider = ["spider-client>=0.0.27,<1.0.0"]
 supabase = ["supabase>=2.6.0,<3.0.0", "langchain-community>=0.4.1,<1.0.0"]
+taplio = []
 tavily = []
 twelvelabs = ["twelvelabs>=0.4.7,<1.0.0"]
 unstructured = ["langchain-unstructured~=1.0.0"]
@@ -171,6 +172,7 @@ all = [
     "lfx-bundles[socialscrape]",
     "lfx-bundles[spider]",
     "lfx-bundles[supabase]",
+    "lfx-bundles[taplio]",
     "lfx-bundles[tavily]",
     "lfx-bundles[twelvelabs]",
     "lfx-bundles[unstructured]",
@@ -246,6 +248,7 @@ all-no-torch = [
     "lfx-bundles[socialscrape]",
     "lfx-bundles[spider]",
     "lfx-bundles[supabase]",
+    "lfx-bundles[taplio]",
     "lfx-bundles[tavily]",
     "lfx-bundles[twelvelabs]",
     "lfx-bundles[unstructured]",
