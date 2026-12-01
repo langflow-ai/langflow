@@ -128,3 +128,27 @@ async def test_standalone_sibling_graph_still_passes_component_policy(tmp_path, 
     monkeypatch.setattr(module, "prepare_flow_build_for_user", deny_build)
     with pytest.raises(CustomComponentValidationError, match="restricted by component policy"):
         await component.get_graph(flow_name_selected="child")
+
+
+@pytest.mark.usefixtures("langflow_blocked")
+async def test_standalone_child_can_load_another_flow_from_the_project_directory(tmp_path):
+    from lfx.graph.graph.base import Graph
+
+    module = importlib.import_module("lfx.base.tools.run_flow")
+    for name in ("child", "grandchild"):
+        (tmp_path / f"{name}.json").write_text(
+            json.dumps({"name": name, "data": {"nodes": [], "edges": []}}), encoding="utf-8"
+        )
+    parent = Graph()
+    parent.context["project_dir"] = str(tmp_path)
+    first_run_flow = module.RunFlowBaseComponent()
+    first_run_flow._vertex = SimpleNamespace(graph=parent)
+    child = await first_run_flow.get_graph(flow_name_selected="child")
+    assert child is not None
+
+    child_run_flow = module.RunFlowBaseComponent()
+    child_run_flow._vertex = SimpleNamespace(graph=child)
+    grandchild = await child_run_flow.get_graph(flow_name_selected="grandchild")
+
+    assert grandchild is not None
+    assert grandchild.flow_name == "grandchild"
