@@ -288,6 +288,14 @@ The MCP server configuration already includes the headers you configured earlier
 
     Langflow automatically resolves `TEST_BEARER_TOKEN` to its actual value before sending the request to the MCP server. When your MCP server receives the request, the `Authorization` header contains the resolved token value.
 
+### Verify a tool call
+
+Some remote MCP servers publish their tool catalog before checking credentials on individual calls. After saving the server, select a read-only tool and run a small request in the **Playground** to verify access.
+
+For example, set the **Streamable HTTP/SSE URL** to `https://cloudbrowser.tv/mcp` and select `list_browsers` in the **MCP Tools** component. Use the credential variable from the previous steps as the **Authorization** header value. Store the full `Bearer <token>` value in that variable. The token needs the `browsers:read` scope. See the [Cloudbrowser API token guide](https://cloudbrowser.tv/docs/api-tokens).
+
+Ask the agent to call `list_browsers` with `limit` set to `1`. An empty `browsers` list is a successful response for a workspace with no browsers. If the tool returns HTTP 401, check that the credential variable contains an active token and includes the `Bearer` prefix. If the tool returns HTTP 403, check its required scope.
+
 ## Propagate `x-api-key` to nested MCP servers {#propagate-x-api-key}
 
 When Langflow runs as an MCP server and a flow contains an [**MCP Tools** component](/mcp-tools) that calls an external server, you can forward the outer client's `x-api-key` or `Authorization` header at runtime.
