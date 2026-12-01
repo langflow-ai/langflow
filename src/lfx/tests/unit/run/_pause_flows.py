@@ -16,6 +16,7 @@ from langchain_core.tools import tool
 from lfx.base.tools.run_flow import RunFlowBaseComponent
 from lfx.components.flow_controls.human_input import HumanInput
 from lfx.components.flow_controls.loop import LoopComponent
+from lfx.components.flow_controls.pass_message import PassMessageComponent
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.components.models_and_agents.agent import AgentComponent
 from lfx.custom import Component
@@ -105,26 +106,38 @@ def hitl_payload(*, early: bool = False) -> dict:
 
 
 def chat_outputs_payload(where: str) -> dict:
-    """Two Chat Outputs, out_a and out_b, listed in the reverse of the order a run builds them.
+    """Two Chat Outputs at different positions relative to the pause.
 
     before: Chat Input -> out_a -> out_b -> Human Input -> out_approve, both built before the pause.
     after: Chat Input -> Human Input -> out_a -> out_b, both built after the decision.
     beside: Chat Input -> out_a, out_b and Human Input -> out_approve, both built with the Human Input.
+    parallel: a_pass queues out_b before z_pass queues out_a, in the same layer after the decision.
     """
+    pass_ids = ("a_pass", "z_pass") if where == "parallel" else ()
     links = {
         "before": [("c_in", "out_a"), ("out_a", "out_b"), ("out_b", "hitl"), ("hitl", "out_approve")],
         "after": [("c_in", "hitl"), ("hitl", "out_a"), ("out_a", "out_b")],
         "beside": [("c_in", "out_a"), ("c_in", "out_b"), ("c_in", "hitl"), ("hitl", "out_approve")],
+        "parallel": [
+            ("c_in", "hitl"),
+            ("hitl", "a_pass"),
+            ("hitl", "z_pass"),
+            ("a_pass", "out_b"),
+            ("z_pass", "out_a"),
+        ],
     }[where]
     outputs = [name for name in ("out_b", "out_a", "out_approve") if any(name in link for link in links)]
     nodes = [node(ChatInput(_id="c_in", should_store_message=False)), node(HumanInput(_id="hitl"))]
     nodes += [node(ChatOutput(_id=name, should_store_message=False)) for name in outputs]
+    nodes += [node(PassMessageComponent(_id=name)) for name in pass_ids]
+    source_handles = {"hitl": "branch_approve", **dict.fromkeys(pass_ids, "output_message")}
+    target_fields = {"hitl": "prompt", **dict.fromkeys(pass_ids, "input_message")}
     edges = [
         edge(
             source,
             target,
-            "branch_approve" if source == "hitl" else "message",
-            "prompt" if target == "hitl" else "input_value",
+            source_handles.get(source, "message"),
+            target_fields.get(target, "input_value"),
         )
         for source, target in links
     ]

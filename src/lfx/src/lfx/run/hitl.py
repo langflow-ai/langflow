@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import inspect
 import sys
+from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -199,13 +200,37 @@ def raise_if_nested_hitl_unsupported(graph: Graph) -> None:
 
 def _collect_results(graph: Graph) -> list[VertexBuildResult]:
     """Rebuild the per-vertex result list from a processed graph's built vertices."""
+    built = {vertex.id: vertex for vertex in graph.vertices if vertex.built}
+    successors = {vertex_id: sorted(built.keys() & vertex.successors_ids) for vertex_id, vertex in built.items()}
+    remaining = dict.fromkeys(built, 0)
+    for children in successors.values():
+        for child_id in children:
+            remaining[child_id] += 1
+
+    # Each build appends its newly runnable successors to the CLI queue. Two branches can
+    # reach the same depth through different predecessors and still enqueue in different batches.
+    queue = deque(sorted(built.keys() & graph.first_layer))
+    queued = set(queue)
+    ordered_ids: list[str] = []
+    while queue:
+        vertex_id = queue.popleft()
+        ordered_ids.append(vertex_id)
+        for child_id in successors[vertex_id]:
+            remaining[child_id] -= 1
+            if remaining[child_id] == 0 and child_id not in queued:
+                queue.append(child_id)
+                queued.add(child_id)
+
+    # Keep the layer order when cycles or runtime activation prevent a full traversal.
+    if len(ordered_ids) < len(built):
+        layers = [graph.first_layer, *graph.vertices_layers]
+        depth = {vertex_id: index for index, layer in enumerate(layers) for vertex_id in layer}
+        ordered_ids = sorted(built, key=lambda v: (depth.get(v, len(layers)), v))
+
     results: list[VertexBuildResult] = []
-    # lfx run prints the first Chat Output listed. A run that never paused builds layer by layer, and the
-    # vertices that become runnable together in id order, so a resumed run lists them the same way.
-    layers = [graph.first_layer, *graph.vertices_layers]
-    depth = {vertex_id: index for index, layer in enumerate(layers) for vertex_id in layer}
-    for vertex in sorted(graph.vertices, key=lambda v: (depth.get(v.id, len(layers)), v.id)):
-        if not vertex.built or vertex.result is None:
+    for vertex_id in ordered_ids:
+        vertex = built[vertex_id]
+        if vertex.result is None:
             continue
         results.append(
             VertexBuildResult(
