@@ -71,7 +71,7 @@ def topological_sort_spans(
     """
     batch_ids = {span_uuid for _, span_uuid, _ in resolved}
     sorted_spans: list[tuple[dict[str, Any], UUID, UUID | None]] = []
-    deferred: list[tuple[dict[str, Any], UUID, UUID | None]] = []
+    deferred: list[tuple[dict[str, Any], UUID, UUID]] = []
     inserted: set[UUID] = set()
     missing_parent_count = 0
 
@@ -81,7 +81,7 @@ def topological_sort_spans(
             sorted_spans.append((span_data, span_uuid, None))
             missing_parent_count += 1
         elif parent_uuid is not None and parent_uuid not in inserted:
-            deferred.append(item)
+            deferred.append((span_data, span_uuid, parent_uuid))
             continue
         else:
             sorted_spans.append(item)
@@ -99,7 +99,7 @@ def topological_sort_spans(
     ready: list[tuple[int, int]] = []
     waiting: dict[UUID, list[int]] = defaultdict(list)
     for position, (_, _, parent_uuid) in enumerate(deferred):
-        if parent_uuid is not None and parent_uuid not in inserted:
+        if parent_uuid not in inserted:
             waiting[parent_uuid].append(position)
         else:
             ready.append((0, position))
