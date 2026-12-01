@@ -7,6 +7,8 @@ Tests marked with requires_api_key are skipped in CI unless
 OPENAI_API_KEY is set.
 """
 
+import re
+
 import pytest
 from langflow.agentic.flows.flow_builder_assistant import FLOW_BUILDER_PROMPT, get_graph
 from langflow.agentic.flows.translation_flow import TRANSLATION_PROMPT
@@ -23,6 +25,28 @@ class TestFlowBuilderPrompt:
 
     def test_should_mention_search_components_tool(self):
         assert "search_components" in FLOW_BUILDER_PROMPT
+
+    async def test_should_name_only_tools_the_toolkit_has(self):
+        """The model fails when it calls a tool it was told about but does not have.
+
+        Checks the tool list, and any lfx MCP server tool the toolkit lacks, wherever the
+        prompt mentions it, since the two tool sets share names and the prompt once
+        borrowed `disconnect_components`. The check runs one way: toolkit tools missing
+        from the prompt are fine.
+        """
+        from langflow.agentic.flows.flow_builder_assistant import build_toolkit
+        from lfx.mcp.server import mcp
+
+        toolkit = {tool.name for tool in await build_toolkit()}
+        listed = set(re.findall(r"^- \*\*([a-z_]+)\*\*", FLOW_BUILDER_PROMPT, re.MULTILINE))
+        mcp_tools = {tool.name for tool in await mcp.list_tools()}
+        borrowed = {
+            name for name in mcp_tools - toolkit if "_" in name and re.search(rf"\b{name}\b", FLOW_BUILDER_PROMPT)
+        }
+
+        assert listed
+        assert listed <= toolkit
+        assert not borrowed
 
     def test_should_mention_describe_component_tool(self):
         assert "describe_component" in FLOW_BUILDER_PROMPT
