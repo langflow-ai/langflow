@@ -258,6 +258,17 @@ def _extract_vertex_error(build_data: dict[str, Any]) -> str:
     return "Unknown error"
 
 
+def _extract_build_error(data: dict[str, Any]) -> str:
+    """Reason from the `error` event of a failed build.
+
+    The build sends an ErrorMessage, whose reason is in "text" ("error" is only
+    its boolean flag). A task that fails outside the build sends {"error": reason}.
+    A blank reason falls back to a generic string.
+    """
+    reason = data.get("text") or data.get("error")
+    return reason.strip() if isinstance(reason, str) and reason.strip() else "Build error"
+
+
 # ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------
@@ -1287,11 +1298,10 @@ async def validate_flow(flow_id: str) -> dict[str, Any]:
 
             elif event_type == "error":
                 # Top-level build failure (e.g. graph could not be constructed).
-                message = data.get("exception") or data.get("reason") or data.get("error") or "Build error"
                 return {
                     "valid": False,
                     "component_count": len(completed),
-                    "errors": [{"component_id": "flow", "error": str(message)}],
+                    "errors": [{"component_id": "flow", "error": _extract_build_error(data)}],
                 }
 
             elif event_type == "end":
