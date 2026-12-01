@@ -35,35 +35,33 @@ def test_release_and_nightly_use_current_python_matrix() -> None:
     for name, job_name in [("release.yml", "ci"), ("nightly_build.yml", "backend-unit-tests")]:
         jobs = yaml.safe_load((WORKFLOWS_DIR / name).read_text())["jobs"]
         versions = ast.literal_eval(jobs[job_name]["with"]["python-versions"])
-        assert set(versions) == {"3.11", "3.12", "3.13", "3.14", "3.15"}, name
+        assert set(versions) == {"3.11", "3.12", "3.13", "3.14"}, name
 
 
-def test_installation_gate_requires_stable_python_and_isolates_preview() -> None:
+def test_application_installation_gate_requires_only_supported_python() -> None:
     jobs = yaml.safe_load(CROSS_PLATFORM_WORKFLOW_PATH.read_text())["jobs"]
     stable = jobs["test-installation-stable"]
-    preview = jobs["test-installation-experimental"]
+    assert "test-installation-experimental" not in jobs
     assert not stable.get("continue-on-error", False)
-    assert preview["continue-on-error"] is True
-    assert preview["strategy"]["fail-fast"] is False
     for os_name in ("linux", "macos", "windows"):
         versions = {leg["python-version"] for leg in stable["strategy"]["matrix"]["include"] if leg["os"] == os_name}
         assert versions == {"3.11", "3.12", "3.13", "3.14"}, os_name
-    assert {leg["python-version"] for leg in preview["strategy"]["matrix"]["include"]} == {"3.15"}
+    assert {"test-installation-stable", "test-base-runtime"} <= set(jobs["test-summary"]["needs"])
+    assert "test-installation-experimental" not in jobs["test-summary"]["needs"]
 
 
-def test_release_python_preview_failures_cannot_cancel_required_jobs() -> None:
+def test_workspace_python_jobs_preserve_required_failures() -> None:
     matrix_jobs = {
         "backend-unit-tests.yml": ["test", "report"],
         "python_test.yml": ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"],
-        "release-inventory-gate.yml": ["python-base-inventory", "python-inventory"],
         "release-lfx.yml": ["run-tests"],
-        "release_bundles.yml": ["test-install"],
     }
     for name, job_names in matrix_jobs.items():
         jobs = yaml.safe_load((WORKFLOWS_DIR / name).read_text())["jobs"]
         for job_name in job_names:
             job = jobs[job_name]
-            assert job["continue-on-error"] == "${{ matrix.python-version == '3.15' }}", (name, job_name)
+            assert not job.get("continue-on-error", False), (name, job_name)
+            assert "3.15" not in str(job["strategy"]["matrix"]), (name, job_name)
             assert job["strategy"]["fail-fast"] is False, (name, job_name)
 
 
