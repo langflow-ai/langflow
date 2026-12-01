@@ -17,7 +17,6 @@ from langflow.services.database.models.transactions import crud
 from langflow.services.database.models.transactions.model import TransactionBase, TransactionTable
 from langflow.services.telemetry_writer import service as writer_module
 from sqlalchemy import delete, select, text
-from sqlalchemy.exc import DataError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -98,21 +97,15 @@ def test_real_read_and_retention_parity(db_url, monkeypatch, limit, ties):  # no
                         assert {row.id for row in ascending} <= set(ids[0])
                     else:
                         assert [row.vertex_id for row in ascending] == ["v0", "v1", "v2", "v3"]
-                    expected_crud_error = engine.dialect.name == "postgresql" and limit <= 0
-                    try:
-                        await crud.log_transaction(
-                            session,
-                            TransactionBase(
-                                flow_id=flow_ids[0],
-                                vertex_id="new",
-                                status="success",
-                                timestamp=stamp + timedelta(seconds=20),
-                            ),
-                        )
-                    except DataError:
-                        assert expected_crud_error
-                    else:
-                        assert not expected_crud_error
+                    await crud.log_transaction(
+                        session,
+                        TransactionBase(
+                            flow_id=flow_ids[0],
+                            vertex_id="new",
+                            status="success",
+                            timestamp=stamp + timedelta(seconds=20),
+                        ),
+                    )
                     retained = list(
                         (
                             await session.exec(
@@ -162,18 +155,11 @@ def test_real_read_and_retention_parity(db_url, monkeypatch, limit, ties):  # no
                         after_failure = set((await session.exec(select(TransactionTable.id))).scalars())
                         assert after_failure == {row["id"] for row in rows}
                     writer._session_maker = maker
-                try:
-                    await writer._run_retention_pass()
-                except DataError:
-                    assert engine.dialect.name == "postgresql"
-                    assert limit < 0
-                    assert writer._dirty_tx_flows == {str(flow) for flow in flow_ids}
-                else:
-                    assert not (engine.dialect.name == "postgresql" and limit < 0)
+                await writer._run_retention_pass()
                 async with maker() as session:
                     survivors = set((await session.exec(select(TransactionTable.id))).scalars())
                 # New random CRUD ID is intentionally normalized; distinct-time
-                # ordering and existing max-1/autoflush semantics are compared.
+                # ordering and the retention cap are compared.
                 if ties:
                     assert survivors <= {row["id"] for row in rows}
                     payload["items"] = len(payload["items"])

@@ -106,6 +106,23 @@ async def test_create_flow(client: AsyncClient, logged_in_headers):
     assert "webhook" in result, "The result must have a 'webhook' key"
 
 
+async def test_create_flow_binds_dict_credentials_under_the_assigned_flow_id(client: AsyncClient, logged_in_headers):
+    data = _catalog_flow_data("ChatInput")
+    node = data["nodes"][0]
+    node["data"]["node"] = {"template": {"headers": {"type": "dict", "value": {"Authorization": "fixture-value"}}}}
+
+    created = await client.post("api/v1/flows/", json={"name": "Bound dict", "data": data}, headers=logged_in_headers)
+    assert created.status_code == status.HTTP_201_CREATED
+    flow = created.json()
+    scope = uuid.uuid5(UUID(flow["id"]), node["id"])
+    template = flow["data"]["nodes"][0]["data"]["node"]["template"]
+    assert template["headers"]["value"]["Authorization"].endswith(scope.hex.upper())
+
+    updated = await client.patch(f"api/v1/flows/{flow['id']}", json={"data": flow["data"]}, headers=logged_in_headers)
+    assert updated.status_code == status.HTTP_200_OK
+    assert updated.json()["data"]["nodes"][0]["data"]["node"]["template"] == template
+
+
 async def test_flow_create_and_update_normalize_exported_code(client: AsyncClient, logged_in_headers):
     code = "def build(self):\n    return 'exported'\n"
     data = _catalog_flow_data("ChatInput")
