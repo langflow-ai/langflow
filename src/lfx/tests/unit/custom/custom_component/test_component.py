@@ -409,6 +409,24 @@ def test_trace_masks_credential_headers():
     }
 
 
+def test_trace_masks_credential_header_values_repeated_in_other_inputs():
+    class TraceComponent(Component):
+        inputs = [DictInput(name="headers", is_list=True), StrInput(name="curl")]
+
+    component = TraceComponent()
+    component.set_attributes(
+        {
+            "headers": {"Authorization": "Bearer runtime-sentinel", "X-Tenant": "acme"},
+            "curl": "curl -H 'Authorization: Bearer runtime-sentinel' -H 'X-Tenant: acme' https://example.com",
+        }
+    )
+
+    assert component.get_trace_as_inputs() == {
+        "headers": {"Authorization": "**********", "X-Tenant": "acme"},
+        "curl": "curl -H 'Authorization: **********' -H 'X-Tenant: acme' https://example.com",
+    }
+
+
 def test_trace_masks_headers_in_configured_log_redact_keys(monkeypatch):
     monkeypatch.setenv("LANGFLOW_LOG_REDACT_KEYS", "x-company-credential, X-Company-Signature")
 

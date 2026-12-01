@@ -1456,7 +1456,7 @@ class Component(CustomComponent):
         # Header inputs are plain dicts or tables, so mask credential headers by name.
         if "header" in input_.name.lower():
             value = _mask_credential_headers(value)
-        return self._sanitize_secret_values(value)
+        return self._sanitize_trace_value(value)
 
     def get_trace_as_inputs(self):
         predefined_inputs = {
