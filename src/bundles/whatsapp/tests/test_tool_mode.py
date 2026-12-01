@@ -6,12 +6,13 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from conftest import DEBUG, PHONES, TOKEN, GraphTransport, Resolver
 from langchain_core.tools import ToolException
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx.services.connection.base import BaseConnectionResolverService, ConnectionAccessPolicy
 from lfx_whatsapp import WhatsAppReplyComponent, WhatsAppSendTemplateComponent, WhatsAppSendTextComponent
 from pydantic import TypeAdapter
+
+from conftest import DEBUG, PHONES, TOKEN, GraphTransport, Resolver
 
 EVENT = {
     "provider": "whatsapp",

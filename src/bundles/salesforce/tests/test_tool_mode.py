@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import ORG, RECORD, Resolver, credential, metadata
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_salesforce.base import SalesforceActionComponent
 from lfx_salesforce.components.salesforce import (
@@ -16,6 +15,8 @@ from lfx_salesforce.components.salesforce import (
 )
 from lfx_salesforce.schema import API_ROOT, FIELDS
 from pydantic import ValidationError
+
+from conftest import ORG, RECORD, Resolver, credential, metadata
 
 SECOND_RECORD = "001000000000002AAA"
 

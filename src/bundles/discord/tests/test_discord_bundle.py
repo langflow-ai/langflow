@@ -5,7 +5,6 @@ from pathlib import Path
 
 import lfx_discord
 import pytest
-from conftest import APP, BOT, CHANNEL, TOKEN, BotTransport, component, lease
 from lfx.extension import load_extension, validate_extension
 from lfx.integrations.errors import (
     AuthExpiredError,
@@ -23,6 +22,8 @@ from lfx_discord import (
     DiscordSendMessageComponent,
 )
 from lfx_discord._client import DiscordClient, redact, snowflake
+
+from conftest import APP, BOT, CHANNEL, TOKEN, BotTransport, component, lease
 
 ROOT = Path(lfx_discord.__file__).parent
 

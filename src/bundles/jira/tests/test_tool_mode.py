@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import Resolver, credential, issue
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_jira.base import JiraActionComponent
 from lfx_jira.client import JiraClient
@@ -16,6 +15,8 @@ from lfx_jira.components.jira import (
     JiraTransitionIssueComponent,
     JiraUpdateIssueComponent,
 )
+
+from conftest import Resolver, credential, issue
 
 
 def tool_component(component_class):

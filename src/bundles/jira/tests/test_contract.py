@@ -10,7 +10,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import SITE, credential, issue, lease_for
 from lfx.extension import load_extension, validate_extension
 from lfx.integrations.errors import (
     AuthExpiredError,
@@ -37,6 +36,8 @@ from lfx_jira.components.jira import (
 )
 from lfx_jira.manifest import load_manifest
 from lfx_jira.schema import cloud_id, issue_key, numeric_id, project_key, search_body
+
+from conftest import SITE, credential, issue, lease_for
 
 
 async def run(monkeypatch, cls, method, handler, **inputs):
