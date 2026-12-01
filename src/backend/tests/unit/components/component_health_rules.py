@@ -28,6 +28,8 @@ _MAPPING_GET = "get"
 _NEAR_MISS_RATIO = 0.8
 _NAMESPACE_ORIGINS = (None, "namespace")
 _IMPORT_ERROR_NAMES = frozenset({"ImportError", "ModuleNotFoundError", "Exception", "BaseException"})
+# The OS could not load a native library an extension module links to (Linux, macOS, Windows).
+_NATIVE_LOAD_ERRORS = ("cannot open shared object file", "Library not loaded", "image not found", "DLL load failed")
 
 
 @functools.cache
@@ -234,7 +236,7 @@ def find_rejected_component_kwargs(component_cls: type) -> list[str]:
 
 def is_missing_dependency(exc: ImportError) -> bool:
     """True when an optional package is not installed, False when an installed one lacks a module or name."""
-    if not exc.name:
+    if not exc.name or any(marker in str(exc) for marker in _NATIVE_LOAD_ERRORS):
         return True
     if not isinstance(exc, ModuleNotFoundError):
         return False

@@ -237,8 +237,28 @@ def test_import_check_should_ignore_absent_packages_fallbacks_and_present_names(
         (ImportError("Please install the extra"), True),
         (ImportError("cannot import name 'Client' from 'json'", name="json"), False),
         (ModuleNotFoundError("No module named 'json.gone'", name="json.gone"), False),
+        (
+            ImportError("libxml2.so.2: cannot open shared object file: No such file or directory", name="json"),
+            True,
+        ),
+        (ImportError("dlopen(json.so, 0x0002): Library not loaded: @rpath/libxml2.2.dylib", name="json"), True),
+        (ImportError("dlopen(json.so, 2): image not found", name="json"), True),
+        (
+            ImportError("DLL load failed while importing json: The specified module could not be found.", name="json"),
+            True,
+        ),
     ],
-    ids=["absent-package", "absent-parent", "custom-message", "removed-name", "removed-submodule"],
+    ids=[
+        "absent-package",
+        "absent-parent",
+        "custom-message",
+        "removed-name",
+        "removed-submodule",
+        "native-lib-linux",
+        "native-lib-macos",
+        "native-lib-macos-legacy",
+        "native-lib-windows",
+    ],
 )
 def test_is_missing_dependency_should_separate_absent_packages_from_broken_ones(error, expected):
     assert is_missing_dependency(error) is expected

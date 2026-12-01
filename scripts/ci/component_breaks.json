@@ -136,6 +136,14 @@
       "distribution": "lfx-datastax",
       "source_version": "0.3.2",
       "target_version": "0.3.4"
+    },
+    {
+      "id": "1d8dd1a5516ed76927c4af08e95783bc1cdeaead0168051f4be50f39e945a812",
+      "reason": "Accept the documented Astra DB Graph retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/lfx-datastax-1d8dd1a5516e.md",
+      "distribution": "lfx-datastax",
+      "source_version": "0.3.3",
+      "target_version": "0.3.4"
     }
   ]
 }
