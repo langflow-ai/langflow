@@ -40,7 +40,7 @@ const DropdownControlButton: React.FC<DropdownControlButtonProps> = ({
         <ForwardedIconComponent
           name={iconName}
           aria-hidden="true"
-          className="text-muted-foreground group-hover:text-primary"
+          className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary"
         />
       )}
       <div className="flex flex-row items-center justify-between w-full h-full">
@@ -61,7 +61,7 @@ const DropdownControlButton: React.FC<DropdownControlButtonProps> = ({
             <ForwardedIconComponent
               name="external-link"
               aria-hidden="true"
-              className="text-muted-foreground group-hover:text-primary opacity-0 group-hover:opacity-100"
+              className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary opacity-0 group-hover:opacity-100"
             />
           )}
         </div>
@@ -78,7 +78,8 @@ const DropdownControlButton: React.FC<DropdownControlButtonProps> = ({
       <DropdownMenuCheckboxItem
         data-testid={testId}
         className={cn(
-          "group flex items-center justify-center !py-1.5 !px-2 hover:bg-accent h-full rounded-none",
+          // The check indicator is the item's first child; move it to the end so it never covers the icon.
+          "group flex items-center justify-center gap-2 !py-1.5 !pl-2 !pr-8 hover:bg-accent h-full rounded-none [&>span:first-child]:left-auto [&>span:first-child]:right-2",
           disabled && "cursor-not-allowed opacity-50",
         )}
         checked={toggleValue}
@@ -97,7 +98,7 @@ const DropdownControlButton: React.FC<DropdownControlButtonProps> = ({
     <DropdownMenuItem
       data-testid={testId}
       className={cn(
-        "group flex items-center justify-center !py-1.5 !px-2 hover:bg-accent h-full rounded-none",
+        "group flex items-center justify-center gap-2 !py-1.5 !px-2 hover:bg-accent h-full rounded-none",
         disabled && "cursor-not-allowed opacity-50",
       )}
       onClick={onClick}
