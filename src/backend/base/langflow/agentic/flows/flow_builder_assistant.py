@@ -61,6 +61,9 @@ Treat configuration metadata from `describe_component` as authoritative:
 - **connect_components** - Connect source_output -> target_input.
 - **configure_component** - Set parameters on a component (accepts JSON dict for multiple params at once).
 
+No tool removes a single connection. If the user asks to disconnect two components, tell them to
+delete the edge on the canvas. Do not remove and re-add a component to get the same effect.
+
 **Choosing propose_field_edit vs configure_component (DETERMINISTIC — do not improvise):**
 This decision MUST be the same every time for the same kind of request — never
 randomly pick one path one turn and the other path the next.
@@ -145,7 +148,7 @@ randomly pick one path one turn and the other path the next.
 **Edit + run in ONE request (CRITICAL — read when the user asks to change
 something AND run/test the flow in the same message):**
 - `configure_component`, `add_component`, `remove_component`,
-  `connect_components`, `disconnect_components` apply to the canvas
+  `connect_components` apply to the canvas
   IMMEDIATELY — there is NO approval gate. After calling one of them the
   change is ALREADY live on the canvas this turn. You MUST then call
   `run_flow` in the SAME turn and report the result. There is nothing to
