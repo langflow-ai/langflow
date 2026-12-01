@@ -19,6 +19,7 @@ from lfx.components.flow_controls.human_input import HumanInput
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.graph import Graph
 from lfx.graph.checkpoint.store import set_default_checkpoint_store
+from lfx.services.deps import get_settings_service
 
 _ECHO_FLOW_ID = "67ccd2be-17f0-4190-81ff-3bb2cf6508e6"
 _HITL_FLOW_ID = "aaccd2be-17f0-4190-81ff-3bb2cf6508e6"
@@ -158,6 +159,57 @@ def _read_events(client: TestClient, job_id: str, *, last_event_id: str | None =
         if data_line:
             events.append(json.loads(data_line[len("data:") :].strip()))
     return events
+
+
+def test_restart_fails_stale_running_job_and_closes_events(durable_db):
+    job_id = "fb2bd060-4b29-4ff7-8263-aceb35a6740a"
+    # An old database can contain an in-progress row without a lease.
+    stale = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    with contextlib.closing(sqlite3.connect(durable_db)) as conn, conn:
+        conn.execute(
+            "CREATE TABLE jobs (job_id TEXT PRIMARY KEY, flow_id TEXT NOT NULL, user_id TEXT NOT NULL, "
+            "job_type TEXT NOT NULL, status TEXT NOT NULL, result TEXT, error TEXT, "
+            "job_metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO jobs (job_id, flow_id, user_id, job_type, status, created_at, updated_at) "
+            "VALUES (?, ?, '', 'workflow', 'in_progress', ?, ?)",
+            (job_id, _ECHO_FLOW_ID, stale, stale),
+        )
+
+    with TestClient(create_multi_serve_app(registry=_build_registry())) as client:
+        body = _get_status(client, job_id)
+        assert body["status"] == "failed"
+        assert body["errors"][0]["code"] == "worker_lost"
+        assert [event["event"] for event in _read_events(client, job_id)] == ["error", "end"]
+
+
+def test_watchdog_fails_a_job_whose_lease_expires_after_startup(durable_db, monkeypatch):
+    settings = get_settings_service().settings
+    monkeypatch.setattr(settings, "background_lease_ttl_s", 1.0)
+    monkeypatch.setattr(settings, "background_watchdog_interval_s", 0.05)
+    job_id = "d5de845d-b2fc-46d5-83a9-65781ff1306c"
+
+    with TestClient(create_multi_serve_app(registry=_build_registry())) as client:
+        # Simulate a lost peer by planting a fresh lease after the startup sweep.
+        now = datetime.now(timezone.utc).isoformat()
+        with contextlib.closing(sqlite3.connect(durable_db)) as conn, conn:
+            conn.execute(
+                "INSERT INTO jobs (job_id, flow_id, user_id, job_type, status, "
+                "created_at, updated_at, owner, heartbeat_at) "
+                "VALUES (?, ?, '', 'workflow', 'in_progress', ?, ?, 'lost-worker', ?)",
+                (job_id, _ECHO_FLOW_ID, now, now, now),
+            )
+
+        assert _get_status(client, job_id)["status"] == "in_progress"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            body = _get_status(client, job_id)
+            if body["status"] == "failed":
+                break
+            time.sleep(0.05)
+        assert body["status"] == "failed"
+        assert body["errors"][0]["code"] == "worker_lost"
 
 
 def test_background_echo_completes_with_execution_response(client):
