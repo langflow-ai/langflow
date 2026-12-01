@@ -95,7 +95,7 @@
     "bn.js@^5": "^5.2.3",
     "body-parser": "^1.20.9",
     "fflate": "^0.4.9",
-    "http-proxy-middleware": "^2.0.10",
+    "http-proxy-middleware": "^2.0.12",
     "launch-editor": "^2.14.1",
     "minimatch@^8": "^11.0.8",
     "minimatch@^9": "^11.0.8",
