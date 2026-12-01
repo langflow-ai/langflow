@@ -96,6 +96,46 @@
       "distribution": "langflow",
       "source_version": "1.13.4",
       "target_version": "1.14.0"
+    },
+    {
+      "id": "a4aefd14fced5d06c4305c252a4e5cfd299824ca74c82513cbd97d7456d07485",
+      "reason": "Accept the documented Astra DB Graph retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-a4aefd14fced.md",
+      "distribution": "langflow",
+      "source_version": "1.13.3",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "541fb46b5ee78b423c6835d8bd1f6e52a55b131c402442ade8b26aaa98f8c80a",
+      "reason": "Accept the documented Merge Flows input rename with manual edge reconnection guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-541fb46b5ee7.md",
+      "distribution": "langflow",
+      "source_version": "1.13.3",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "ca81b6e1d06f6af802982190b6e4520f58153788b13720caaa756a66d6d162da",
+      "reason": "Accept the documented Astra DB Graph retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-ca81b6e1d06f.md",
+      "distribution": "langflow",
+      "source_version": "1.13.4",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "ecb2d9b24855ccca501e61f14e7d4bd093b791ad64f390e8e6b56f72cfe41d5d",
+      "reason": "Accept the documented Merge Flows input rename with manual edge reconnection guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-ecb2d9b24855.md",
+      "distribution": "langflow",
+      "source_version": "1.13.4",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "dfbc0a791d5b2cab00d4b658e0b6124322ecb330ca014435944967034a745723",
+      "reason": "Accept the documented Astra DB Graph retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/lfx-datastax-dfbc0a791d5b.md",
+      "distribution": "lfx-datastax",
+      "source_version": "0.3.2",
+      "target_version": "0.3.4"
     }
   ]
 }

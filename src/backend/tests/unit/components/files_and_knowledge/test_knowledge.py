@@ -366,6 +366,41 @@ class TestLegacySubclassesPinMode:
         assert _parse_metadata_filter(None) == {}
         assert _chunk_matches_filter(None, {}) is True
 
+    @pytest.mark.parametrize(
+        ("component_class", "pinned", "flipped"),
+        [
+            (KnowledgeBaseComponent, MODE_RETRIEVE, MODE_INGEST),
+            (KnowledgeIngestionComponent, MODE_INGEST, MODE_RETRIEVE),
+        ],
+    )
+    def test_legacy_subclass_keeps_pinned_mode_when_saved_mode_differs(self, component_class, pinned, flipped) -> None:
+        """A flipped Mode tab saved on a legacy node used to fail every run with "reserved word"."""
+        component = component_class()
+
+        component.set_attributes({"mode": flipped, "knowledge_base": "kb"})
+
+        assert component.mode == pinned
+        assert component.knowledge_base == "kb"
+
+    @pytest.mark.parametrize("component_class", [KnowledgeBaseComponent, KnowledgeIngestionComponent])
+    async def test_legacy_subclass_hides_mode_tab_after_canvas_load(self, component_class) -> None:
+        component = component_class()
+        template = _build_config_from_inputs(component)
+        frontend_node = {"template": template, "outputs": []}
+
+        await component.update_frontend_node(frontend_node, {"template": dict(template)})
+
+        assert frontend_node["template"]["mode"]["show"] is False
+        assert frontend_node["template"]["knowledge_base"]["show"] is True
+
+    def test_merged_component_still_switches_mode(self) -> None:
+        component = KnowledgeComponent()
+
+        component.set_attributes({"mode": MODE_RETRIEVE})
+
+        assert component.mode == MODE_RETRIEVE
+        assert next(i for i in KnowledgeComponent.inputs if i.name == "mode").show is True
+
 
 # ---------------------------------------------------------------------------
 # Knowledge Base path isolation

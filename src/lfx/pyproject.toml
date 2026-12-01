@@ -103,7 +103,7 @@ sandbox = [
 # install degrades to a clear "pip install ..." error, not an import-time crash).
 # Relocated out of langflow-base[complete], where they were the de-facto provider
 # for these components after the bundle split.
-cassandra = ["lfx-datastax>=0.3.3,<1.0.0"]  # First 1.14-compatible bundle with Dotenv retired
+cassandra = ["lfx-datastax>=0.3.4,<1.0.0"]  # First 1.14-compatible bundle with Dotenv retired
 toolguard = ["lfx-toolguard>=0.3.5.dev0,<1.0.0"]  # Compatibility alias for the Policies extension
 # Application observability: OTLP export of traces, metrics and logs for ``lfx serve`` / ``lfx
 # run``. lfx.observability guards every import, so a bare ``pip install lfx`` skips these and
@@ -149,7 +149,7 @@ testpaths = ["tests"]
 python_files = "test_*.py"
 python_classes = "Test*"
 python_functions = "test_*"
-addopts = "-v --tb=short --strict-markers --disable-warnings --color=yes"
+addopts = "-v --tb=short --strict-markers --disable-warnings --color=yes -p lfx.testing.strict_mocks"
 markers = [
     "unit: Unit tests",
     "integration: Integration tests",

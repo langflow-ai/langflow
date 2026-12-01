@@ -87,13 +87,11 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
             repeat_last_n=64,
             repeat_penalty=1.1,
             temperature=0.1,
-            system="",
             tfs_z=1.0,
-            timeout=30,
             top_k=40,
             top_p=0.9,
             verbose=False,
-            template="",
+            client_kwargs={"timeout": 30},
         )
         assert model == mock_instance
 

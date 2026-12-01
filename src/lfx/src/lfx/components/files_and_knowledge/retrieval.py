@@ -50,6 +50,8 @@ class KnowledgeBaseComponent(KnowledgeComponent):
     legacy = True
     replacement = ["files_and_knowledge.Knowledge"]
 
+    # Mode stays hidden on canvas load: this legacy node runs one mode only.
+    default_keys: list[str] = ["knowledge_base"]
     # Pin the mode-default visibility at the class level so the canvas
     # renders the legacy "retrieve-only" shape on first load.
     inputs = _inputs_for_mode(MODE_RETRIEVE)
@@ -67,3 +69,7 @@ class KnowledgeBaseComponent(KnowledgeComponent):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.mode = MODE_RETRIEVE
+
+    def set_attributes(self, params: dict) -> None:
+        # A saved or flipped Mode value would hit the reserved-word guard on the pinned attribute.
+        super().set_attributes({**params, "mode": MODE_RETRIEVE})

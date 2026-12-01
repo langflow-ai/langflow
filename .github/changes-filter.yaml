@@ -8,6 +8,7 @@ python:
   # backend suite entirely, including the bundle's own tests.
   - "src/bundles/**"
   - "pyproject.toml"
+  - "conftest.py"
   - "uv.lock"
   - "src/backend/base/pyproject.toml"
   - "src/lfx/pyproject.toml"

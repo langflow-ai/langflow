@@ -1,0 +1,413 @@
+"""Tests for the strict-mock guard (lfx.testing.strict_mocks) and its signature checks."""
+
+from __future__ import annotations
+
+import sys
+import textwrap
+import types
+from pathlib import Path
+from unittest import mock
+
+import pytest
+from lfx.testing import strict_mocks
+from lfx.testing.call_signatures import build_call_checker, find_rejected_kwargs, is_third_party
+from lfx.testing.strict_mocks import is_guarded_test, record_violations
+
+pytest_plugins = ["pytester"]
+
+_FAKELIB_SOURCE = """
+from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, model_validator
+
+
+def graph_store(embedding, *, table_name=""):
+    return embedding
+
+
+class Client:
+    def __init__(self, base_url):
+        self.base_url = base_url
+
+    def get(self, url, *, timeout=None):
+        return url
+
+    @staticmethod
+    def make(base_url):
+        return Client(base_url)
+
+    @classmethod
+    def from_url(cls, base_url):
+        return cls(base_url)
+
+
+class SubClient(Client):
+    pass
+
+
+class ChatModel(BaseModel):
+    model: str = ""
+    base_url: str | None = None
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = ""
+
+
+class AliasedModel(BaseModel):
+    api_key: str = Field(default="", alias="openai_api_key")
+    org: str = Field(default="", validation_alias=AliasChoices("organization", AliasPath("org_info", 0)))
+    region: str = Field(default="", validation_alias="location")
+
+
+class PopulateByNameModel(AliasedModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class ValidateByNameModel(AliasedModel):
+    model_config = ConfigDict(validate_by_name=True)
+
+
+class RemapByValidatorModel(AliasedModel):
+    @model_validator(mode="before")
+    @classmethod
+    def map_field_names(cls, values):
+        return {"openai_api_key": values.pop("api_key", ""), **values}
+
+
+class PassThroughModel(BaseModel):
+    model: str = ""
+    model_kwargs: dict = {}
+
+
+class BuildExtraModel(BaseModel):
+    model: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def build_extra(cls, values):
+        return values
+
+
+class AllowModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+"""
+
+
+@pytest.fixture
+def fakelib(monkeypatch):
+    """A module whose callables count as third-party (its root is not Langflow, tests or stdlib)."""
+    module = types.ModuleType("strict_mock_fakelib")
+    exec(textwrap.dedent(_FAKELIB_SOURCE), module.__dict__)  # noqa: S102
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return module
+
+
+@pytest.fixture(autouse=True)
+def _guard_installed():
+    strict_mocks.install()
+
+
+def test_should_flag_renamed_kwarg_when_function_mock_has_no_spec(fakelib):
+    with record_violations() as violations, mock.patch("strict_mock_fakelib.graph_store") as graph_store:
+        fakelib.graph_store("emb", node_table="nodes")
+
+    assert graph_store.call_count == 1
+    assert len(violations) == 1
+    violation = violations[0]
+    assert violation.target == "strict_mock_fakelib.graph_store"
+    assert "node_table" in violation.problem
+    assert violation.call_site.startswith(f"{__file__}:")
+
+
+def test_should_flag_cassandra_graph_node_table_kwarg_against_the_real_class():
+    store_module = pytest.importorskip("langchain_community.graph_vectorstores")
+    with record_violations() as violations, mock.patch.object(store_module, "CassandraGraphVectorStore") as store:
+        store_module.CassandraGraphVectorStore(embedding=object(), node_table="graph")
+
+    assert store.call_count == 1
+    assert [v.target for v in violations] == ["langchain_community.graph_vectorstores.CassandraGraphVectorStore"]
+    assert "node_table" in violations[0].problem
+
+
+def test_should_accept_valid_calls_when_function_mock_has_no_spec(fakelib):
+    with record_violations() as violations, mock.patch("strict_mock_fakelib.graph_store"):
+        fakelib.graph_store("emb", table_name="nodes")
+
+    assert violations == []
+
+
+def test_should_not_wrap_returned_instance_when_class_is_mocked(fakelib):
+    with record_violations() as violations, mock.patch("strict_mock_fakelib.Client") as client_cls:
+        client = fakelib.Client("http://x")
+        client.anything(bogus=1)
+
+    assert client is client_cls.return_value
+    assert violations == []
+
+
+def test_should_flag_kwargs_a_pydantic_model_silently_drops(fakelib):
+    with record_violations() as violations, mock.patch.object(fakelib, "ChatModel"):
+        fakelib.ChatModel(model="llama3", base_url="http://x", system="be brief", timeout=5)
+
+    assert len(violations) == 1
+    assert "silently drops unknown kwargs ['system', 'timeout']" in violations[0].problem
+
+
+def test_should_flag_dropped_chat_ollama_kwargs_against_the_real_class():
+    ollama = pytest.importorskip("langchain_ollama")
+    with record_violations() as violations, mock.patch.object(ollama, "ChatOllama"):
+        ollama.ChatOllama(model="llama3", system="be brief", template="{x}", timeout=5)
+
+    assert len(violations) == 1
+    assert "['system', 'template', 'timeout']" in violations[0].problem
+
+
+def test_should_report_rejection_when_pydantic_model_forbids_extra(fakelib):
+    with record_violations() as violations, mock.patch.object(fakelib, "StrictModel"):
+        fakelib.StrictModel(model="m", other=1)
+
+    assert "(extra='forbid') rejects unknown kwargs ['other']" in violations[0].problem
+
+
+def test_should_accept_every_alias_kind(fakelib):
+    with record_violations() as violations, mock.patch.object(fakelib, "AliasedModel"):
+        fakelib.AliasedModel(openai_api_key="k", organization="o", location="eu")
+        fakelib.AliasedModel(org_info=["o"])
+
+    assert violations == []
+
+
+def test_should_flag_field_names_of_aliased_fields_when_model_lacks_populate_by_name(fakelib):
+    assert fakelib.AliasedModel(api_key="k").api_key == ""  # the real model drops it
+
+    with record_violations() as violations, mock.patch.object(fakelib, "AliasedModel"):
+        fakelib.AliasedModel(api_key="k", org="o", region="eu")
+
+    assert len(violations) == 1
+    assert "silently drops unknown kwargs ['api_key', 'org', 'region']" in violations[0].problem
+
+
+@pytest.mark.parametrize("model_name", ["PopulateByNameModel", "ValidateByNameModel", "RemapByValidatorModel"])
+def test_should_accept_field_names_and_aliases_when_model_validates_by_name(fakelib, model_name):
+    assert getattr(fakelib, model_name)(api_key="k").api_key == "k"  # the real model keeps it
+
+    with record_violations() as violations, mock.patch.object(fakelib, model_name):
+        getattr(fakelib, model_name)(api_key="k", org="o", region="eu")
+        getattr(fakelib, model_name)(openai_api_key="k", organization="o", location="eu")
+
+    assert violations == []
+
+
+@pytest.mark.parametrize("model_name", ["PassThroughModel", "BuildExtraModel", "AllowModel"])
+def test_should_accept_unknown_kwargs_when_model_passes_extras_through(fakelib, model_name):
+    with record_violations() as violations, mock.patch.object(fakelib, model_name):
+        getattr(fakelib, model_name)(model="m", top_p=0.5, n=2)
+
+    assert violations == []
+
+
+def test_should_drop_self_when_instance_method_is_patched_on_the_class(fakelib):
+    with record_violations() as violations, mock.patch("strict_mock_fakelib.Client.get"):
+        client = fakelib.Client("http://x")
+        client.get("/path", timeout=3)
+        client.get("/path", retries=2)
+
+    assert len(violations) == 1
+    assert "retries" in violations[0].problem
+    assert violations[0].target == "strict_mock_fakelib.Client.get"
+
+
+@pytest.mark.parametrize("owner_name", ["Client", "SubClient"])
+@pytest.mark.parametrize("method_name", ["make", "from_url"])
+def test_should_keep_first_parameter_for_static_and_class_methods(fakelib, owner_name, method_name):
+    owner = getattr(fakelib, owner_name)
+    with record_violations() as violations, mock.patch.object(owner, method_name):
+        getattr(owner, method_name)("http://x")
+        getattr(owner, method_name)("http://x", "extra")
+
+    assert len(violations) == 1
+    assert "too many positional arguments" in violations[0].problem
+
+
+def test_should_check_inherited_instance_method_patched_on_subclass(fakelib):
+    with record_violations() as violations, mock.patch.object(fakelib.SubClient, "get"):
+        fakelib.SubClient("http://x").get("/path", retries=2)
+
+    assert len(violations) == 1
+
+
+def test_should_check_async_mock_from_new_callable(fakelib):
+    with record_violations() as violations, mock.patch.object(fakelib, "graph_store", new_callable=mock.AsyncMock):
+        coroutine = fakelib.graph_store("emb", node_table="nodes")
+        coroutine.close()
+
+    assert len(violations) == 1
+
+
+@pytest.mark.parametrize(
+    "patch_kwargs",
+    [{"autospec": True}, {"spec": True}, {"new": mock.MagicMock(spec=lambda _embedding: None)}],
+    ids=["autospec", "spec", "specced-new"],
+)
+def test_should_leave_specced_mocks_untouched(fakelib, patch_kwargs):
+    # Only autospec enforces the signature itself; spec= mocks are the test author's explicit choice.
+    with record_violations() as violations, mock.patch.object(fakelib, "graph_store", **patch_kwargs):
+        try:
+            fakelib.graph_store("emb", node_table="nodes")
+        except TypeError:
+            assert "autospec" in patch_kwargs
+
+    assert violations == []
+
+
+def test_should_check_unspecced_mock_installed_with_monkeypatch_object_form(fakelib, monkeypatch):
+    with record_violations() as violations:
+        monkeypatch.setattr(fakelib, "graph_store", mock.MagicMock())
+        fakelib.graph_store("emb", node_table="nodes")
+
+    assert len(violations) == 1
+
+
+def test_should_check_unspecced_mock_installed_with_monkeypatch_string_form(fakelib, monkeypatch):
+    with record_violations() as violations:
+        monkeypatch.setattr("strict_mock_fakelib.Client.get", mock.MagicMock())
+        fakelib.Client("http://x").get("/path", retries=2)
+
+    assert len(violations) == 1
+
+
+def test_should_ignore_monkeypatch_with_a_plain_function(fakelib, monkeypatch):
+    with record_violations() as violations:
+        monkeypatch.setattr(fakelib, "graph_store", lambda *_a, **_k: None)
+        fakelib.graph_store("emb", node_table="nodes")
+
+    assert violations == []
+
+
+@pytest.mark.parametrize("target", ["lfx.testing.call_signatures.is_third_party", "os.getcwd"])
+def test_should_ignore_first_party_and_stdlib_originals(target):
+    module_name, attribute = target.rsplit(".", 1)
+    with record_violations() as violations, mock.patch(target):
+        getattr(sys.modules[module_name], attribute)("unexpected", bogus=1)
+
+    assert violations == []
+
+
+def test_should_ignore_attributes_created_by_the_patch(fakelib):
+    with record_violations() as violations, mock.patch.object(fakelib, "brand_new", create=True):
+        fakelib.brand_new(anything=1)
+
+    assert violations == []
+
+
+def test_should_not_record_when_no_test_is_being_guarded(fakelib):
+    with mock.patch("strict_mock_fakelib.graph_store") as graph_store:
+        fakelib.graph_store("emb", node_table="nodes")
+
+    with record_violations() as violations:
+        graph_store("emb", node_table="nodes")
+
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src/backend/tests/unit/components/vectorstores/test_x.py", True),
+        ("src/lfx/tests/unit/components/test_x.py", True),
+        ("src/bundles/slack/tests/test_x.py", True),
+        ("src/bundles/lfx-bundles/tests/notion/test_x.py", True),
+        ("src/backend/tests/unit/api/test_x.py", False),
+        ("src/lfx/tests/unit/testing/test_x.py", False),
+        ("src/bundles/slack/src/lfx_slack/component.py", False),
+        ("tests", False),
+    ],
+)
+def test_is_guarded_test_should_match_component_and_bundle_tests_only(path, expected):
+    assert is_guarded_test(Path(path)) is expected
+
+
+@pytest.mark.parametrize(
+    ("module", "expected"),
+    [
+        ("langchain_ollama.chat_models", True),
+        ("lfx.components.x", False),
+        ("langflow.api", False),
+        ("lfx_slack.component", False),
+        ("_lfx_ext.official.slack", False),
+        ("tests.unit.x", False),
+        ("json.decoder", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_is_third_party_should_classify_by_module_root(module, expected):
+    def func():
+        return None
+
+    func.__module__ = module
+    assert is_third_party(func) is expected
+
+
+def test_should_skip_callables_without_an_inspectable_signature():
+    class Opaque:
+        __signature__ = "not a signature"
+
+        def __call__(self):
+            return None
+
+    assert build_call_checker(Opaque(), drop_first=False) is None
+    assert find_rejected_kwargs(Opaque(), ["x"]) == []
+
+
+def test_find_rejected_kwargs_should_accept_anything_when_function_takes_var_kwargs():
+    def takes_kwargs(a, **kwargs):
+        return a, kwargs
+
+    def takes_named(a, *, b):
+        return a, b
+
+    assert find_rejected_kwargs(takes_kwargs, ["x", "y"]) == []
+    assert find_rejected_kwargs(takes_named, ["a", "b", "c"]) == ["c"]
+
+
+_GUARDED_TEST_FILE = """
+import sys
+import types
+from unittest import mock
+
+fakelib = types.ModuleType("strict_mock_e2e_lib")
+exec("def connect(host, *, table_name=''):\\n    return host", fakelib.__dict__)
+sys.modules["strict_mock_e2e_lib"] = fakelib
+
+
+def test_swallowed_bad_call():
+    with mock.patch("strict_mock_e2e_lib.connect"):
+        try:
+            fakelib.connect("h", node_table="t")
+        except Exception:
+            pass
+"""
+
+
+@pytest.mark.parametrize(
+    ("subdir", "outcome"),
+    [("tests/unit/components", {"failed": 1}), ("tests/unit/api", {"passed": 1})],
+    ids=["guarded", "unguarded"],
+)
+def test_plugin_should_fail_only_guarded_tests_with_target_args_and_call_site(pytester, subdir, outcome):
+    test_file = pytester.path / subdir / "test_guard_e2e.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text(_GUARDED_TEST_FILE)
+
+    # A subprocess: an in-process run would uninstall the guard from this session on exit.
+    result = pytester.runpytest_subprocess("-p", "lfx.testing.strict_mocks", "-p", "no:cacheprovider", str(test_file))
+
+    result.assert_outcomes(**outcome)
+    if outcome.get("failed"):
+        result.stdout.fnmatch_lines(
+            [
+                "*Strict-mock guard*",
+                "*strict_mock_e2e_lib.connect called at *test_guard_e2e.py:14*node_table*",
+            ]
+        )

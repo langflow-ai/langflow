@@ -18,7 +18,8 @@ class MergeFlowsComponent(Component):
 
     inputs = [
         HandleInput(
-            name="inputs",
+            # Not "inputs": Component reserves that attribute for its input definitions.
+            name="merge_inputs",
             display_name="Inputs",
             input_types=["Data", "DataFrame", "Message", "Tool", "JSON", "Table"],
             is_list=True,
@@ -35,5 +36,5 @@ class MergeFlowsComponent(Component):
     ]
 
     def run(self) -> Message:
-        count = len(self.inputs) if self.inputs else 0
+        count = len(self.merge_inputs or [])
         return Message(text=f"Merged {count} flows")

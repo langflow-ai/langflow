@@ -82,7 +82,7 @@ class GoogleSerperAPIComponent(LCToolComponent):
             name="google_search",
             description="Search Google for recent results.",
             func=self._search,
-            args_schema=self.QuerySchema,
+            args_schema=QuerySchema,
         )
 
     def _build_wrapper(

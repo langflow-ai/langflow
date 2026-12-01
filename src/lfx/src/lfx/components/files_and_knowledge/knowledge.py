@@ -91,6 +91,7 @@ def _inputs_for_mode(default_mode: str) -> list:
         clone = inp.model_copy(deep=True) if hasattr(inp, "model_copy") else inp
         if clone.name == "mode":
             clone.value = default_mode
+            clone.show = False
         else:
             clone.show = clone.name in always_visible
         inputs_copy.append(clone)

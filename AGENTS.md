@@ -173,6 +173,13 @@ Tests go in `src/backend/tests/unit/components/`. Use base classes:
 
 Required fixtures: `component_class`, `default_kwargs`, `file_names_mapping`
 
+#### Mocking third-party libraries
+A plain `MagicMock` accepts any arguments, so a test that mocks a library class keeps passing after the library renames a parameter (Cassandra Graph stayed broken from 1.1.2 to 1.14 this way).
+- Mock a third-party class or function only with `autospec=True` or `create_autospec(...)`, or use the real class and stub only network/I/O (for example `requests.adapters.HTTPAdapter.send`, `respx`).
+- A fix to a component needs a test that runs against the real library class.
+- The **strict-mock guard** (`lfx.testing.strict_mocks`, registered by the repo-root `conftest.py`, by `-p` in the `src/lfx` pytest config, and for bundle tests by `make bundle_tests` and the cross-bundle CI job) enforces this in `src/backend/tests/unit/components`, `src/lfx/tests/unit/components` and `src/bundles/*/tests`. Calls to an unspecced mock of a third-party callable are checked against the real signature, and kwargs a pydantic model would silently drop fail the test.
+- The **component health test** instantiates every component that imports, builds its frontend node, and checks dropdown labels, kwargs to third-party callables, and method-level imports. Run it with `uv run pytest src/backend/tests/unit/components/test_component_health.py`, or a single component with `-k <ComponentClass>`.
+
 ## Frontend Development
 
 - **React 19** + TypeScript + Vite
