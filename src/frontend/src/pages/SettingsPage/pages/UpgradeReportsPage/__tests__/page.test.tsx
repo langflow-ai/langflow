@@ -1320,11 +1320,13 @@ it("shows each flow as a table row with its compatibility", async () => {
   ).toBeEnabled();
 });
 
-it("keeps history paging when the selected report is on another page", async () => {
+/** Serves 25 reports in pages of 20, holding each history page for which `hold` returns true until released. */
+function pagedHistory(hold: (offset: number) => boolean = () => false) {
   const all = Array.from({ length: 25 }, (_, i) => ({
     ...report,
     id: `r${i}`,
   }));
+  let release = () => {};
   jest.spyOn(api, "get").mockImplementation(async (url, config) => {
     if (url.endsWith("/maintenance/status"))
       return {
@@ -1335,25 +1337,108 @@ it("keeps history paging when the selected report is on another page", async () 
     if (id) return { data: { ...report, id } };
     const offset =
       (config as { params?: { offset?: number } })?.params?.offset ?? 0;
+    if (hold(offset))
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
     return {
-      data: { ...history, items: all.slice(offset, offset + 20), total: 25 },
+      data: {
+        ...history,
+        items: all.slice(offset, offset + 20),
+        total: 25,
+        offset,
+      },
     };
   });
+  return () => act(async () => release());
+}
+
+it("keeps history paging when the selected report is on another page", async () => {
+  pagedHistory();
   open(true, "/settings/upgrade-reports?report=r22");
   const next = await screen.findByRole("button", { name: "Next report" });
   expect(next).toBeEnabled();
   await userEvent.click(next);
   expect(await screen.findByText("1 of 25")).toBeVisible();
-  for (let step = 1; step < 20; step++)
-    await userEvent.click(screen.getByRole("button", { name: "Next report" }));
-  expect(await screen.findByText("20 of 25")).toBeVisible();
-  const boundary = screen.getByRole("button", { name: "Next report" });
-  boundary.focus();
-  await userEvent.keyboard("{Enter}");
-  expect(await screen.findByText("21 of 25")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Next report" })).toBe(boundary);
-  expect(boundary).toHaveFocus();
 });
+
+it("keeps the position and the pressed button while crossing history pages", async () => {
+  let hold = false;
+  const release = pagedHistory(() => hold);
+  open(true, "/settings/upgrade-reports?report=r19");
+  await screen.findByText("20 of 25");
+  hold = true;
+  const next = screen.getByRole("button", { name: "Next report" });
+  const previous = screen.getByRole("button", { name: "Previous report" });
+  // Disabling the pressed button drops its keyboard focus in the browser, so neither may toggle.
+  const toggles: MutationRecord[] = [];
+  const watch = new MutationObserver((records) => toggles.push(...records));
+  for (const button of [next, previous])
+    watch.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+
+  await userEvent.click(next);
+  expect(screen.getByText("20 of 25")).toBeVisible();
+  await release();
+  expect(await screen.findByText("21 of 25")).toBeVisible();
+  await userEvent.click(previous);
+  expect(screen.getByText("21 of 25")).toBeVisible();
+  await release();
+  expect(await screen.findByText("20 of 25")).toBeVisible();
+  await act(async () => {});
+
+  toggles.push(...watch.takeRecords());
+  watch.disconnect();
+  expect(toggles).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Next report" })).toBe(next);
+});
+
+it.each([
+  ["Next report", "22 of 25"],
+  ["Previous report", "20 of 25"],
+])(
+  "moves on without disabling the pager when %s is pressed as the next page lands",
+  async (name, lands) => {
+    let hold = false;
+    const release = pagedHistory(() => hold);
+    const { container } = open(true, "/settings/upgrade-reports?report=r19");
+    await screen.findByText("20 of 25");
+    hold = true;
+    const next = screen.getByRole("button", { name: "Next report" });
+    const previous = screen.getByRole("button", { name: "Previous report" });
+    await userEvent.click(next);
+    const records: MutationRecord[] = [];
+    let pressedAgain = false;
+    // Press in the render the page lands in, before the router commits the URL in its transition.
+    const watch = new MutationObserver((batch) => {
+      records.push(...batch);
+      if (!pressedAgain && screen.queryByText("21 of 25")) {
+        pressedAgain = true;
+        hold = false;
+        screen.getByRole("button", { name }).click();
+      }
+    });
+    watch.observe(container, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["disabled"],
+    });
+
+    await release();
+    expect(await screen.findByText(lands)).toBeVisible();
+    await act(async () => {});
+
+    records.push(...watch.takeRecords());
+    watch.disconnect();
+    expect(
+      records.filter(
+        (record) => record.target === next || record.target === previous,
+      ),
+    ).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Next report" })).toBe(next);
+  },
+);
 
 it("holds the chosen file while an import is in flight", async () => {
   let finish: (value: unknown) => void = () => {};
@@ -1385,34 +1470,12 @@ it("holds the chosen file while an import is in flight", async () => {
 });
 
 it("keeps a report the admin picks while the next history page loads", async () => {
-  const all = Array.from({ length: 25 }, (_, i) => ({
-    ...report,
-    id: `r${i}`,
-  }));
-  let releaseSecondPage: () => void = () => {};
-  jest.spyOn(api, "get").mockImplementation(async (url, config) => {
-    if (url.endsWith("/maintenance/status"))
-      return {
-        data: { maintenance: false, migration: false, running_jobs: 0 },
-      };
-    if (url.endsWith("/repairs")) return { data: { items: [], total: 0 } };
-    const id = /\/(r\d+)$/.exec(url)?.[1];
-    if (id) return { data: { ...report, id } };
-    const offset =
-      (config as { params?: { offset?: number } })?.params?.offset ?? 0;
-    if (offset)
-      await new Promise<void>((resolve) => {
-        releaseSecondPage = resolve;
-      });
-    return {
-      data: { ...history, items: all.slice(offset, offset + 20), total: 25 },
-    };
-  });
+  const releaseSecondPage = pagedHistory((offset) => offset > 0);
   open(true, "/settings/upgrade-reports?report=r19");
   await screen.findByText("20 of 25");
   await userEvent.click(screen.getByRole("button", { name: "Next report" }));
   await userEvent.selectOptions(screen.getByLabelText("Choose a report"), "r3");
-  await act(async () => releaseSecondPage());
+  await releaseSecondPage();
   await screen.findByRole("option", { name: /r20$/ });
   await act(async () => {});
   expect(screen.getByLabelText("Choose a report")).not.toHaveValue("r20");
