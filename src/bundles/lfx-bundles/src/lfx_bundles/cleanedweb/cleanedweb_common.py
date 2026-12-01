@@ -22,5 +22,5 @@ def error_message(error: Exception) -> str:
     return str(error)
 
 
-def error_rows(message: str) -> list[Data]:
-    return [Data(text=message, data={"error": message})]
+def error_rows(message: str, **extra: str) -> list[Data]:
+    return [Data(text=message, data={"error": message, **extra})]

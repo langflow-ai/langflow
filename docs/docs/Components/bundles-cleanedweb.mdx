@@ -34,10 +34,12 @@ In [tool mode](/agents-tools), the component exposes a tool named `cleanedweb_fi
 
 ## CleanedWeb Run API
 
-This component runs one endpoint of a CleanedWeb API and returns its records. Get an API key with the `run` scope from the [CleanedWeb console](https://app.cleanedweb.com); enter it in the **CleanedWeb API Key** field, or store it in a [global variable](/configuration-global-variables) named `CLEANEDWEB_API_KEY`. Runs are charged per record delivered; new accounts get 5,000 free records.
+This component runs one endpoint of a CleanedWeb API and returns its records. Get an API key with the `run` scope from the [CleanedWeb console](https://app.cleanedweb.com); enter it in the **CleanedWeb API Key** field, or store it in a [global variable](/configuration-global-variables) and select that variable in the field. When the field is empty, the component uses the `CLEANEDWEB_API_KEY` environment variable of the Langflow server. Runs are charged per record delivered; new accounts get 5,000 free records.
 
 It outputs the records as a [`Table`](/data-types#table) whose columns are the API's output fields.
 If the run fails, for example because the key is missing or the input is invalid, the table contains a single row with an `error` column that describes the problem.
+A run that ended partial, out of scope or aborted also returns an error row, unless **Accept Partial Results** is on.
+When a run did not finish or its response was lost, the error row also has an `idempotency_key` column: set **Idempotency Key** to that value and run again to get the same run without a second charge.
 
 In [tool mode](/agents-tools), the component exposes a tool named `cleanedweb_run_api`. An [**Agent** component](/agents) can call `cleanedweb_find_api` first and then run the API it found.
 
@@ -49,7 +51,9 @@ In [tool mode](/agents-tools), the component exposes a tool named `cleanedweb_ru
 | Endpoint (`endpoint_id`) | String | Input parameter. The endpoint to run. Leave empty to use the API's first endpoint. |
 | Run Input (`run_input`) | String | Input parameter. The endpoint's input as a JSON object, for example `{"search": "http"}`. |
 | Max Records (`max_items`) | Integer | Input parameter. The maximum number of records to return, from `1` to `1000`. Default: `5`. |
-| CleanedWeb API Key (`api_key`) | SecretString | Input parameter. Your CleanedWeb API key. |
+| CleanedWeb API Key (`api_key`) | SecretString | Input parameter. Your CleanedWeb API key. When empty, the `CLEANEDWEB_API_KEY` environment variable is used. |
+| Idempotency Key (`idempotency_key`) | String | Input parameter. Advanced. Leave empty for a new run; set it to the key from an error row to recover that run without a second charge. |
+| Accept Partial Results (`accept_partial`) | Boolean | Input parameter. Advanced. Return the records of a run that ended partial, out of scope or aborted instead of an error row. Default: `false`. |
 
 ## See also
 

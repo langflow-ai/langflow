@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
 
 from lfx.custom.custom_component.component import Component
 from lfx.field_typing.range_spec import RangeSpec
-from lfx.inputs.inputs import IntInput, MessageTextInput, SecretStrInput
+from lfx.inputs.inputs import BoolInput, IntInput, MessageTextInput, SecretStrInput
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.template.field.base import Output
@@ -27,6 +29,10 @@ def _parse_input(raw: object) -> dict | None:
             return value
     msg = 'Run Input must be a JSON object, for example {"search": "python"}.'
     raise ValueError(msg)
+
+
+def _recover_hint(key: str) -> str:
+    return f"Set Idempotency Key to {key} and run again to get this run without a second charge."
 
 
 class CleanedWebRunAPIComponent(Component):
@@ -70,9 +76,30 @@ class CleanedWebRunAPIComponent(Component):
         SecretStrInput(
             name="api_key",
             display_name="CleanedWeb API Key",
-            required=True,
-            info="A key with the run scope. Create one at https://app.cleanedweb.com (5,000 free records).",
+            info=(
+                "A key with the run scope. Create one at https://app.cleanedweb.com (5,000 free records). "
+                "When empty, the CLEANEDWEB_API_KEY environment variable is used."
+            ),
             password=True,
+        ),
+        MessageTextInput(
+            name="idempotency_key",
+            display_name="Idempotency Key",
+            info=(
+                "Leave empty for a new run. To recover a run that did not finish or whose response was lost, "
+                "paste the key from its error row: the same run is returned without a second charge."
+            ),
+            advanced=True,
+        ),
+        BoolInput(
+            name="accept_partial",
+            display_name="Accept Partial Results",
+            value=False,
+            info=(
+                "Return the records of a run that ended partial, out of scope or aborted. When off, such a run "
+                "returns an error row with its reason and idempotency key."
+            ),
+            advanced=True,
         ),
     ]
 
@@ -86,27 +113,42 @@ class CleanedWebRunAPIComponent(Component):
         return max(1, min(requested, MAX_ITEMS))
 
     def fetch_content(self) -> list[Data]:
-        if not self.api_key:
-            return error_rows("CleanedWeb API key is required. Set the CleanedWeb API Key input.")
+        if not (self.api_key or os.environ.get("CLEANEDWEB_API_KEY")):
+            return error_rows(
+                "CleanedWeb API key is required. Set the CleanedWeb API Key input "
+                "or the CLEANEDWEB_API_KEY environment variable."
+            )
         api = (self.api or "").strip()
         if not api:
             return error_rows("Set the API input to an API id or slug from CleanedWeb Find API.")
+        # Chosen before submission so a lost response can still be recovered with the same key.
+        idempotency_key = (self.idempotency_key or "").strip() or f"langflow-{uuid.uuid4().hex}"
         try:
             run_input = _parse_input(self.run_input)
-            with make_client(self.api_key) as client:
+            with make_client(self.api_key or None) as client:
                 contract = client.catalog.get(api)
                 endpoint_id = (self.endpoint_id or "").strip()
                 if not endpoint_id:
                     if not contract.endpoints:
                         return error_rows(f"CleanedWeb API {api} has no endpoints.")
                     endpoint_id = contract.endpoints[0].endpoint_id
-                result = client.catalog.run(contract.api_id, endpoint_id, run_input, max_items=self._max_items())
+                result = client.catalog.run(
+                    contract.api_id,
+                    endpoint_id,
+                    run_input,
+                    max_items=self._max_items(),
+                    idempotency_key=idempotency_key,
+                )
         except Exception as e:  # noqa: BLE001 - surfaced as an error row, never raised into the flow
+            # A run may have started even though no response arrived; its key recovers it.
+            key = getattr(e, "idempotency_key", None)
+            if key:
+                return error_rows(f"{error_message(e)} {_recover_hint(key)}", idempotency_key=key)
             return error_rows(error_message(e))
         if not result.complete:
             return error_rows(
-                f"The CleanedWeb run has not finished yet (idempotency key {result.idempotency_key}). "
-                "Run again with the same inputs later."
+                f"The CleanedWeb run has not finished yet. {_recover_hint(result.idempotency_key)}",
+                idempotency_key=result.idempotency_key,
             )
         rows = [
             Data(text=json.dumps(record, ensure_ascii=False, default=str), data=record)
@@ -115,7 +157,13 @@ class CleanedWebRunAPIComponent(Component):
         ]
         if not result.is_usable:
             reason = result.stop_reason or result.summary.get("status") or "unknown"
-            self.log(f"CleanedWeb run returned {len(rows)} records but is not fully usable: {reason}")
+            message = f"The CleanedWeb run returned {len(rows)} records but is not usable: {reason}."
+            if not self.accept_partial:
+                return error_rows(
+                    f"{message} Turn on Accept Partial Results to use them; {_recover_hint(result.idempotency_key)}",
+                    idempotency_key=result.idempotency_key,
+                )
+            self.log(message)
         self.status = rows
         return rows
 

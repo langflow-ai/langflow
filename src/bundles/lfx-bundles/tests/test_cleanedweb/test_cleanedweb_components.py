@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from cleanedweb.exceptions import AuthenticationError
+from cleanedweb.exceptions import APIConnectionError, AuthenticationError
 from lfx_bundles.cleanedweb import CleanedWebFindAPIComponent, CleanedWebRunAPIComponent
 
 FIND_CLIENT = "lfx_bundles.cleanedweb.cleanedweb_find_api.make_client"
@@ -123,7 +123,8 @@ def run_component() -> CleanedWebRunAPIComponent:
     )
 
 
-def test_run_requires_api_key(run_component):
+def test_run_requires_api_key(run_component, monkeypatch):
+    monkeypatch.delenv("CLEANEDWEB_API_KEY", raising=False)
     run_component.api_key = ""
     with patch(RUN_CLIENT) as make_client:
         rows = run_component.fetch_content()
@@ -137,7 +138,10 @@ def test_run_resolves_slug_and_first_endpoint(run_component):
     with patch(RUN_CLIENT, return_value=client) as make_client:
         frame = run_component.cleanedweb_run_api()
     make_client.assert_called_once_with("test-key")
-    client.catalog.run.assert_called_once_with("api_1", "ep_search", {"search": "http"}, max_items=5)
+    client.catalog.run.assert_called_once()
+    assert client.catalog.run.call_args.args == ("api_1", "ep_search", {"search": "http"})
+    assert client.catalog.run.call_args.kwargs["max_items"] == 5
+    assert client.catalog.run.call_args.kwargs["idempotency_key"].startswith("langflow-")
     assert len(frame) == 1
     assert frame.iloc[0]["title"] == "httparty"
 
@@ -172,6 +176,45 @@ def test_run_incomplete_reports_idempotency_key(run_component):
     with patch(RUN_CLIENT, return_value=client):
         rows = run_component.fetch_content()
     assert "key-1" in rows[0].data["error"]
+
+
+def test_run_uses_environment_key_when_field_is_empty(run_component, monkeypatch):
+    monkeypatch.setenv("CLEANEDWEB_API_KEY", "env-key")  # pragma: allowlist secret
+    run_component.api_key = ""
+    client = _client(get=MagicMock(return_value=CONTRACT), run=MagicMock(return_value=_result([{"title": "a"}])))
+    with patch(RUN_CLIENT, return_value=client) as make_client:
+        rows = run_component.fetch_content()
+    make_client.assert_called_once_with(None)
+    assert rows[0].data["title"] == "a"
+
+
+def test_run_lost_response_reports_key_to_recover(run_component):
+    error = APIConnectionError("connection reset", idempotency_key="langflow-abc")
+    client = _client(get=MagicMock(return_value=CONTRACT), run=MagicMock(side_effect=error))
+    with patch(RUN_CLIENT, return_value=client):
+        rows = run_component.fetch_content()
+    assert rows[0].data["idempotency_key"] == "langflow-abc"
+    assert "Set Idempotency Key to langflow-abc" in rows[0].data["error"]
+
+
+def test_run_reuses_given_idempotency_key(run_component):
+    run_component.idempotency_key = " langflow-abc "
+    client = _client(get=MagicMock(return_value=CONTRACT), run=MagicMock(return_value=_result([])))
+    with patch(RUN_CLIENT, return_value=client):
+        run_component.fetch_content()
+    assert client.catalog.run.call_args.kwargs["idempotency_key"] == "langflow-abc"
+
+
+def test_run_unusable_returns_error_row_unless_partial_accepted(run_component):
+    records = [{"title": "a"}]
+    client = _client(get=MagicMock(return_value=CONTRACT), run=MagicMock(return_value=_result(records, usable=False)))
+    with patch(RUN_CLIENT, return_value=client):
+        rows = run_component.fetch_content()
+        assert "not usable: time_budget" in rows[0].data["error"]
+        assert rows[0].data["idempotency_key"] == "key-1"
+        run_component.accept_partial = True
+        rows = run_component.fetch_content()
+    assert [row.data["title"] for row in rows] == ["a"]
 
 
 def test_tool_names_are_provider_specific():
