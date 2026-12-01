@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 from urllib.parse import quote, unquote, urlparse
 from uuid import UUID, uuid4
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, status
 from lfx.base.mcp.util import build_mcp_tool_name_map, get_flow_snake_case
 from lfx.log.logger import logger
 from lfx.observability import execution_protocol
@@ -50,7 +50,7 @@ from langflow.services.auth.context import (
 )
 from langflow.services.authorization import FileAction, FlowAction, ensure_file_permission, ensure_flow_permission
 from langflow.services.authorization.credentials import ensure_mcp_credential_file_access, is_mcp_credential_file
-from langflow.services.authorization.fetch import cross_user_fetch_enabled
+from langflow.services.authorization.fetch import cross_user_fetch_enabled, deny_to_404_unless_readable
 from langflow.services.authorization.guards import _resolve_flow_domain
 from langflow.services.authorization.listing import filter_visible_resources
 from langflow.services.authorization.public_access import public_execution_user
@@ -639,14 +639,26 @@ async def handle_call_tool(
         # Enforce execute permission (owner override + external access ceiling)
         # before running the flow. Without this an external "viewer" could run a
         # flow as a tool, escaping the deny-only access ceiling.
-        await ensure_flow_permission(
-            current_user,
-            FlowAction.EXECUTE,
-            flow_id=flow.id,
-            flow_user_id=flow.user_id,
-            workspace_id=flow.workspace_id,
-            folder_id=flow.folder_id,
-        )
+        flow_guard = {
+            "flow_id": flow.id,
+            "flow_user_id": flow.user_id,
+            "workspace_id": flow.workspace_id,
+            "folder_id": flow.folder_id,
+        }
+        try:
+            await ensure_flow_permission(current_user, FlowAction.EXECUTE, **flow_guard)
+        except HTTPException as exc:
+            refusal = await deny_to_404_unless_readable(
+                exc,
+                lambda: ensure_flow_permission(current_user, FlowAction.READ, **flow_guard),
+                denied_detail="You don't have permission to execute this flow.",
+            )
+            if refusal.status_code == status.HTTP_404_NOT_FOUND:
+                # A tool the caller may not see answers exactly like a name that does not exist,
+                # so an admitted caller cannot learn the project's other tool names.
+                msg = f"Flow with name '{name}' not found"
+                raise ValueError(msg) from None
+            raise refusal from exc
 
         if flow_requires_hitl(flow.data or {}):
             raise RuntimeError(HITL_UNSUPPORTED_DETAIL)
