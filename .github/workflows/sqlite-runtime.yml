@@ -6,6 +6,10 @@ on:
     paths:
       - .github/workflows/sqlite-runtime.yml
       - .github/workflows/release.yml
+      - .github/workflows/release-inventory-gate.yml
+      - .github/workflows/backend-unit-tests.yml
+      - .github/workflows/python_test.yml
+      - scripts/ci/test_python_support.py
       - scripts/ci/test_release_inventory.py
       - scripts/ci/test_release_workflow.py
       - scripts/ci/check_sqlite_runtime.py
@@ -152,6 +156,7 @@ jobs:
         run: |
           uv run --no-sync pytest -q \
             scripts/ci/test_release_workflow.py \
+            scripts/ci/test_python_support.py \
             scripts/ci/test_release_inventory.py
       - name: Test saved component source and exported dependency compatibility
         run: |

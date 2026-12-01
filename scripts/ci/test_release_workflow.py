@@ -55,7 +55,6 @@ def test_release_python_preview_failures_cannot_cancel_required_jobs() -> None:
     matrix_jobs = {
         "backend-unit-tests.yml": ["test", "report"],
         "python_test.yml": ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"],
-        "release-inventory-gate.yml": ["python-base-inventory", "python-inventory"],
         "release-lfx.yml": ["run-tests"],
         "release_bundles.yml": ["test-install"],
     }

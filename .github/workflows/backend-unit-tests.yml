@@ -90,11 +90,12 @@ jobs:
           path: ci-durations/durations.json
           retention-days: 7
   test:
-    name: Unit Tests - Python ${{ matrix.python-version }} - Group ${{ matrix.group }}
+    name: Unit Tests - Python ${{ matrix.python-version }} - Group ${{ matrix.group }} ${{ matrix.python-version == '3.15' && '(Experimental)' || '' }}
     needs: [plan, baseline]
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
     timeout-minutes: 60
-    # Python 3.15 is a preview lane: it reports ecosystem readiness without failing the run.
+    # Python 3.15 is experimental and non-blocking. Application metadata excludes it;
+    # workspace installation refusal is not runtime or standalone LFX validation.
     continue-on-error: ${{ matrix.python-version == '3.15' }}
     strategy:
       fail-fast: false
@@ -182,7 +183,7 @@ jobs:
           fail_ci_if_error: false
           directory: ./
   report:
-    name: Backend performance - Python ${{ matrix.python-version }}
+    name: Backend performance - Python ${{ matrix.python-version }} ${{ matrix.python-version == '3.15' && '(Experimental)' || '' }}
     needs: [plan, test]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest

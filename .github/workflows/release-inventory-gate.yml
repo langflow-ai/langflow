@@ -77,12 +77,10 @@ jobs:
     name: Python ${{ matrix.python-version }} / python-base
     if: ${{ inputs.base-artifact-name != '' }}
     runs-on: ubuntu-latest
-    # Python 3.15 is a preview lane: it reports ecosystem readiness without failing the run.
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - name: Check out release contract
         uses: actions/checkout@v7
@@ -100,10 +98,6 @@ jobs:
         with:
           version: latest-known
           enable-cache: false
-
-      - name: Set up Python preview builds
-        if: matrix.python-version == '3.15'
-        uses: ./.github/actions/setup-python-preview
 
       - name: Download SDK wheel
         if: ${{ inputs.sdk-artifact-name != '' }}
@@ -189,12 +183,10 @@ jobs:
     name: Python ${{ matrix.python-version }} / ${{ matrix.profile }}
     if: ${{ inputs.main-artifact-name != '' }}
     runs-on: ubuntu-latest
-    # Python 3.15 is a preview lane: it reports ecosystem readiness without failing the run.
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         profile: [python-default, python-full]
     steps:
       - name: Check out release contract
@@ -213,10 +205,6 @@ jobs:
         with:
           version: latest-known
           enable-cache: false
-
-      - name: Set up Python preview builds
-        if: matrix.python-version == '3.15'
-        uses: ./.github/actions/setup-python-preview
 
       - name: Download SDK wheel
         if: ${{ inputs.sdk-artifact-name != '' }}
@@ -324,6 +312,129 @@ jobs:
           name: inventory-${{ matrix.profile }}-py${{ matrix.python-version }}
           path: inventory-reports/*.json
           if-no-files-found: warn
+
+  python-experimental-install:
+    name: Experimental Python ${{ matrix.python-version }} / ${{ matrix.profile }} (unsupported install probe)
+    if: ${{ inputs.base-artifact-name != '' || inputs.main-artifact-name != '' }}
+    runs-on: ubuntu-latest
+    # Keep failures visible without weakening the supported inventory or image gates.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.15"]
+        profile: [python-base, python-default, python-full]
+    env:
+      PROBE_AVAILABLE: ${{ (matrix.profile == 'python-base' && inputs.base-artifact-name != '') || (matrix.profile != 'python-base' && inputs.main-artifact-name != '') }}
+    steps:
+      - name: Set up experimental Python
+        if: env.PROBE_AVAILABLE == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up uv
+        if: env.PROBE_AVAILABLE == 'true'
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: latest-known
+          enable-cache: false
+
+      - name: Download SDK wheel
+        if: env.PROBE_AVAILABLE == 'true' && inputs.sdk-artifact-name != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.sdk-artifact-name }}
+          path: sdk-dist
+
+      - name: Download LFX wheel
+        if: env.PROBE_AVAILABLE == 'true' && inputs.lfx-artifact-name != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.lfx-artifact-name }}
+          path: lfx-dist
+
+      - name: Download base wheel
+        if: env.PROBE_AVAILABLE == 'true' && inputs.base-artifact-name != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.base-artifact-name }}
+          path: base-dist
+
+      - name: Download main wheel
+        if: env.PROBE_AVAILABLE == 'true' && matrix.profile != 'python-base'
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.main-artifact-name }}
+          path: main-dist
+
+      - name: Download bundle wheels
+        if: env.PROBE_AVAILABLE == 'true' && matrix.profile != 'python-base' && inputs.bundles-artifact-name != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.bundles-artifact-name }}
+          path: bundles-dist
+
+      - name: Probe normal candidate installation without overriding Python requirements
+        id: install
+        if: env.PROBE_AVAILABLE == 'true'
+        env:
+          PROFILE: ${{ matrix.profile }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          uv venv experimental-env --seed --python "$PYTHON_VERSION"
+
+          INSTALL_TARGETS=()
+          for wheel_dir in sdk-dist lfx-dist base-dist; do
+            if [ ! -d "$wheel_dir" ]; then
+              continue
+            fi
+            WHEELS=("$wheel_dir"/*.whl)
+            if [ ${#WHEELS[@]} -ne 1 ]; then
+              echo "Expected exactly one wheel in $wheel_dir, found ${#WHEELS[@]}"
+              exit 1
+            fi
+            INSTALL_TARGETS+=("${WHEELS[0]}")
+          done
+
+          if [ "$PROFILE" = "python-base" ]; then
+            BASE_WHEELS=(base-dist/*.whl)
+            [ ${#BASE_WHEELS[@]} -eq 1 ]
+          else
+            MAIN_WHEELS=(main-dist/langflow-*.whl)
+            [ ${#MAIN_WHEELS[@]} -eq 1 ]
+            MAIN_TARGET="${MAIN_WHEELS[0]}"
+            if [ "$PROFILE" = "python-full" ]; then
+              MAIN_TARGET="langflow[bundles] @ file://${PWD}/${MAIN_WHEELS[0]}"
+            fi
+            INSTALL_TARGETS+=("$MAIN_TARGET")
+          fi
+          mkdir -p bundles-dist
+
+          # pip's resolver enforces Requires-Python on directly requested wheels;
+          # uv can install them despite that metadata, and pip check does not catch it.
+          # Preserve the expected metadata rejection and any unrelated failures.
+          experimental-env/bin/python -m pip install --pre \
+            --find-links bundles-dist \
+            "${INSTALL_TARGETS[@]}"
+
+      - name: Report unsupported experimental installation outcome
+        if: always()
+        env:
+          PROFILE: ${{ matrix.profile }}
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+        run: |
+          {
+            echo "### Experimental Python 3.15 / $PROFILE"
+            echo "Candidate install step outcome: $INSTALL_OUTCOME."
+            echo "Langflow and Langflow Base support Python >=3.11,<3.15."
+            echo "Normal pip candidate installation is expected to reject Requires-Python <3.15."
+            echo "Inspect the log for the actual failure reason; setup or artifact failures are not evidence of metadata rejection."
+            echo "Unavailable artifact profiles skip the probe. No distribution inventory, application startup, or Python 3.15 support was validated by this job."
+            echo "This experimental result is non-blocking. Supported Python inventory and image gates remain required."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   image-inventory:
     name: Images / ${{ matrix.arch }}

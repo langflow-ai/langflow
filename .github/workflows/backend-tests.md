@@ -2,9 +2,11 @@
 
 `python_test.yml` delegates the complete backend unit suite to
 `backend-unit-tests.yml`. Integration, LFX, bundle and CLI jobs remain separate.
-The supported Python endpoints and experimental Python 3.15 run the full unit
-selection. Python 3.11 also collects coverage and publishes the existing Codecov
-report.
+The supported Python endpoints run the full unit selection. Python 3.11 also
+collects coverage and publishes the existing Codecov report. Python 3.15 jobs
+remain explicitly experimental and non-blocking; the application metadata caps
+Python at `<3.15`, so workspace installation refuses before tests run. This is
+not evidence of runtime or standalone LFX compatibility.
 
 ## Timing baselines
 
