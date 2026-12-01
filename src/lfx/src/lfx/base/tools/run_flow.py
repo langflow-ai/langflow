@@ -204,7 +204,10 @@ class RunFlowBaseComponent(Component):
             # A child of this run reads files with the run's own extra storage scopes (a plane may stamp them on the
             # parent graph). A graph built with them is for this run's user only, so it never enters the shared cache.
             extra_scopes = self._parent_extra_file_scopes()
-            uncacheable = admin_only or bool(extra_scopes)
+            parent = self.graph if target_flow is None else None
+            project_dir = parent.context.get("project_dir") if parent is not None else None
+            # The shared cache identifies database flows by user and flow ID, with no source directory.
+            uncacheable = admin_only or bool(extra_scopes) or bool(project_dir)
             if (
                 not uncacheable
                 and flow_id_selected
@@ -235,6 +238,8 @@ class RunFlowBaseComponent(Component):
                 user_id=self.user_id,
                 authorized_extra_file_scopes=extra_scopes,
             )
+            if project_dir:
+                graph.context["project_dir"] = project_dir
             graph.description = flow.data.get("description", None)
             graph.updated_at = flow.data.get("updated_at", None)
 
