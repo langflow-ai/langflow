@@ -2601,8 +2601,6 @@ class Component(CustomComponent):
         source: Source,
     ) -> Message | None:
         """Send an error message to the frontend."""
-        from lfx.integrations.errors import IntegrationError, _iter_errors
-
         flow_id = self.graph.flow_id if hasattr(self, "graph") else None
         if not session_id:
             return None
@@ -2628,29 +2626,17 @@ class Component(CustomComponent):
             source=source,
             context_note=context_note,
         )
-        integration_error = next(
-            (error for error in _iter_errors(exception) if isinstance(error, IntegrationError)), None
-        )
-        if (
-            integration_error is not None
-            and self._event_manager is not None
-            and not getattr(getattr(self, "graph", None), "expose_error_details", False)
-        ):
+        client_error = None
+        if self._event_manager is not None and not getattr(getattr(self, "graph", None), "expose_error_details", False):
+            client_error = _delegated_client_error(exception)
+        if client_error is not None:
             # Keep the durable owner diagnostic, but never send its policy keys,
-            # connection handles or traceback to delegated/public consumers.
+            # connection handles, blocked model or traceback to delegated/public consumers.
             if self._should_skip_message(error_message):
                 return None
             self._ensure_message_required_fields(error_message)
             stored_message = await self._store_message(error_message)
             self._stored_message_id = stored_message.get_id()
-            client_error = IntegrationError(
-                "This flow could not use one of its connections.",
-                hint=integration_error.hint,
-                provider=integration_error.provider,
-                http_status=integration_error.http_status,
-                retryable=integration_error.retryable,
-            )
-            client_error.code = integration_error.code
             client_message = ErrorMessage(
                 flow_id=flow_id,
                 exception=client_error,
@@ -2756,6 +2742,38 @@ class Component(CustomComponent):
             str: The formatted error message with component display name.
         """
         return f"[Component: {self.display_name or self.__class__.__name__}] {message}"
+
+
+def _delegated_client_error(exception: BaseException) -> BaseException | None:
+    """The redacted error a delegated/public consumer sees, or ``None`` to send the original.
+
+    Mirrors the API error policy (``langflow.api.utils.execution_errors``): the
+    typed code, provider and hint cross; the connection handle, the blocked model
+    and the traceback do not.
+    """
+    from lfx.integrations.errors import IntegrationError, _iter_errors
+    from lfx.services.model_provider_policy import ModelProviderPolicyError
+
+    errors = list(_iter_errors(exception))
+    integration_error = next((error for error in errors if isinstance(error, IntegrationError)), None)
+    if integration_error is not None:
+        client_error = IntegrationError(
+            "This flow could not use one of its connections.",
+            hint=integration_error.hint,
+            provider=integration_error.provider,
+            http_status=integration_error.http_status,
+            retryable=integration_error.retryable,
+        )
+        client_error.code = integration_error.code
+        return client_error
+    policy_error = next((error for error in errors if isinstance(error, ModelProviderPolicyError)), None)
+    if policy_error is not None:
+        return ModelProviderPolicyError(
+            policy_error.provider_id,
+            policy_error.purpose,
+            message="This flow uses a model that is not enabled here. Ask an administrator to enable the model.",
+        )
+    return None
 
 
 def _get_component_toolkit():
