@@ -98,7 +98,7 @@ STANDARD_TEXTS = {
         "Return a cached result of the same request when it is newer than the selected age. Set to 0 to always "
         "fetch fresh results. A cached result costs the same tokens as the original scrape."
     ),
-    "max_retries": "Maximum number of retries, as a nonnegative integer. Omit this parameter for no limit.",
+    "max_retries": "Maximum number of retries, as a non-negative integer. Omit this parameter for no limit.",
     "token_cap": (
         "Maximum total tokens the scrape and its retries can use. Automatic retries are bounded by this cap, "
         "so the total tokens for a single run stay at or below the value you set. Omit for no limit."

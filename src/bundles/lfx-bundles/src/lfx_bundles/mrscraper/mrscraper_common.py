@@ -303,7 +303,7 @@ def max_retries_input() -> StrInput:
         display_name="Max Retries",
         value="",
         advanced=True,
-        info="Maximum number of retries, as a nonnegative integer. Omit this parameter for no limit.",
+        info="Maximum number of retries, as a non-negative integer. Omit this parameter for no limit.",
     )
 
 
