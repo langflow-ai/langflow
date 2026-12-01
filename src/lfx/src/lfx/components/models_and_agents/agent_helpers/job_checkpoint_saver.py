@@ -31,12 +31,15 @@ LoadBlob = Callable[[str, str], Awaitable[str | None]]
 
 
 class JobCheckpointSaver(BaseCheckpointSaver):
-    def __init__(self, job_id: str, save_blob: SaveBlob, load_blob: LoadBlob) -> None:
+    def __init__(self, job_id: str, save_blob: SaveBlob, load_blob: LoadBlob, *, resume: bool = True) -> None:
         super().__init__()
         self._job_id = job_id
         self._save_blob = save_blob
         self._load_blob = load_blob
         self._lock = asyncio.Lock()
+        # The store holds one thread per run, and a Loop body runs the same Agent many times in one run.
+        # A run that is not resuming starts a new thread, so it reads only what it saved itself.
+        self._reads_stored_thread = resume
 
     def _encode(self, value: Any) -> list[str]:
         type_, data = self.serde.dumps_typed(value)
@@ -47,6 +50,8 @@ class JobCheckpointSaver(BaseCheckpointSaver):
         return self.serde.loads_typed((type_, base64.b64decode(b64)))
 
     async def _read(self) -> dict[str, Any]:
+        if not self._reads_stored_thread:
+            return {}
         raw = await self._load_blob(self._job_id, _KIND)
         return json.loads(raw) if raw else {}
 
@@ -75,6 +80,7 @@ class JobCheckpointSaver(BaseCheckpointSaver):
                 "writes": [],
             }
             await self._save_blob(self._job_id, _KIND, json.dumps(blob))
+            self._reads_stored_thread = True
         return self._result_config(blob)
 
     async def aput_writes(self, config, writes: Sequence[tuple[str, Any]], task_id: str, task_path: str = "") -> None:  # noqa: ARG002
