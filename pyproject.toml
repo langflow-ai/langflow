@@ -304,7 +304,7 @@ constraint-dependencies = [
     # Security floors for every workspace dependency path, including optional bundles.
     "oauthlib>=4.0.1,<5.0.0",  # CVE-2026-49264, CVE-2026-49265, CVE-2026-49272
     "pyarrow>=26.0.1,<27.0.0; python_version >= '3.11'",
-    "pymongo>=4.20.1,<5.0.0",  # CVE-2026-129926, CVE-2026-129927
+    "pymongo>=4.20.2,<5.0.0",  # CVE-2026-129926, CVE-2026-129927, CVE-2026-135898, CVE-2026-135146
     "pyasn1>=0.6.5,<0.7.0",
     "setuptools>=84.1.0,<85.0.0",
     "tornado>=6.6.1,<7.0.0; python_version >= '3.11'",
