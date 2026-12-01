@@ -1376,17 +1376,19 @@ it.each([
     const button = await screen.findByRole("button", { name });
     let position = Number(start.slice(1)) + 1;
     await screen.findByText(`${position} of 25`);
+    button.focus();
     while (position !== end) {
-      await userEvent.click(button);
+      await userEvent.keyboard("{Enter}");
       position += Math.sign(end - position);
       await screen.findByText(`${position} of 25`);
     }
+    expect(button).toHaveFocus();
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).not.toBeDisabled();
-    button.focus();
     await userEvent.keyboard("{Enter}");
     await act(async () => {});
     expect(screen.getByText(`${end} of 25`)).toBeVisible();
+    expect(button).toHaveFocus();
   },
 );
 
