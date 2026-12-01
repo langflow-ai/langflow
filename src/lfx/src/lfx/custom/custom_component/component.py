@@ -5,6 +5,7 @@ import asyncio
 import inspect
 import logging
 from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import aclosing
 from copy import deepcopy
 from functools import WRAPPER_ASSIGNMENTS, update_wrapper
 from pathlib import Path
@@ -1357,12 +1358,16 @@ class Component(CustomComponent):
             setattr(self, output.name, output)
             self._outputs_map[output.name] = output
 
-    @staticmethod
-    def _get_trace_value(input_: Any) -> Any:
+    def register_secret_value(self, value: str) -> None:
+        """Keep a runtime credential out of traces, logs, and outputs."""
+        if value:
+            self._secret_values.add(value)
+
+    def _get_trace_value(self, input_: Any) -> Any:
         """Return an input value safe to send to tracing providers."""
         if getattr(input_, "password", False):
             return "**********"
-        return _mask_secret_value(input_.value)
+        return self._sanitize_secret_values(input_.value)
 
     def get_trace_as_inputs(self):
         predefined_inputs = {
@@ -1666,6 +1671,16 @@ class Component(CustomComponent):
         from lfx.services.integration_policy import IntegrationPolicyPurpose
         from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
 
+        running_output = self.__dict__.get("_running_output")
+        if running_output is not None:
+            # Raised before the error-reporting block so the outer build reports it exactly once.
+            msg = (
+                f'Output "{running_output.name}" of "{self.display_name}" uses method "{running_output.method}", '
+                f'which runs the component again instead of returning a value. Define "{running_output.method}" '
+                "on the component."
+            )
+            raise RuntimeError(msg)
+
         self.require_model_provider_policy(ModelProviderPolicyPurpose.USE)
 
         if hasattr(self, "graph"):
@@ -1800,10 +1815,21 @@ class Component(CustomComponent):
             msg = f'Output "{output.name}" does not have a method defined.'
             raise ValueError(msg)
 
-        method = getattr(self, output.method)
+        try:
+            method = getattr(self, output.method)
+        except AttributeError as e:
+            if hasattr(type(self), output.method):
+                raise
+            msg = (
+                f'Output "{output.name}" of "{self.display_name}" uses method "{output.method}", '
+                "which the component does not define."
+            )
+            raise AttributeError(msg) from e
         # A sync output method that merely wraps a coroutine (``delegates_to``) is awaited
         # directly instead of running in a thread that would spin up its own event loop.
         async_method = async_delegate_target(self, output.method)
+        previous_running_output = self.__dict__.get("_running_output")
+        self._running_output = output
         try:
             if async_method is not None:
                 result = await async_method()
@@ -1814,6 +1840,8 @@ class Component(CustomComponent):
         except TypeError as e:
             msg = f'Error running method "{output.method}": {e}'
             raise TypeError(msg) from e
+        finally:
+            self._running_output = previous_running_output
 
         if (
             self._vertex is not None
@@ -2528,17 +2556,21 @@ class Component(CustomComponent):
         complete_message = ""
         first_chunk = True
         usage_data: Usage | None = None
-        async for chunk in iterator:
-            complete_message = await self._process_chunk(
-                chunk.text if isinstance(chunk, BaseMessage) else chunk.content,
-                complete_message,
-                message_id,
-                message,
-                first_chunk=first_chunk,
-            )
-            first_chunk = False
-            chunk_usage = extract_usage_from_chunk(chunk)
-            usage_data = accumulate_usage(usage_data, chunk_usage)
+        # Async iteration does not automatically call ``aclose`` when a consumer
+        # breaks early.  Close the iterator here so scoped tracing callbacks (and
+        # any provider-owned stream resources) are released on every exit path.
+        async with aclosing(iterator):
+            async for chunk in iterator:
+                complete_message = await self._process_chunk(
+                    chunk.text if isinstance(chunk, BaseMessage) else chunk.content,
+                    complete_message,
+                    message_id,
+                    message,
+                    first_chunk=first_chunk,
+                )
+                first_chunk = False
+                chunk_usage = extract_usage_from_chunk(chunk)
+                usage_data = accumulate_usage(usage_data, chunk_usage)
         return complete_message, usage_data
 
     async def _process_chunk(
