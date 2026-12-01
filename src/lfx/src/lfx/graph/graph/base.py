@@ -2743,8 +2743,10 @@ class Graph:
         await self.initialize_run()
         lock = asyncio.Lock()
         while to_process:
+            current_batch = list(to_process)
+            # Log before spawning tasks so cancellation reaches them through the gather.
+            await logger.adebug(f"Running layer {layer_index} with {len(current_batch)} tasks, {current_batch}")
             await self.check_and_handle_pause()
-            current_batch = list(to_process)  # Copy current deque items to a list
             to_process.clear()  # Clear the deque for new items
             tasks = []
             for vertex_id in current_batch:
@@ -2764,7 +2766,6 @@ class Graph:
                 tasks.append(task)
                 vertex_task_run_count[vertex_id] = vertex_task_run_count.get(vertex_id, 0) + 1
 
-            await logger.adebug(f"Running layer {layer_index} with {len(tasks)} tasks, {current_batch}")
             try:
                 next_runnable_vertices = await self._execute_tasks(
                     tasks, lock=lock, has_webhook_component=has_webhook_component

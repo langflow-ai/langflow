@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from lfx.base.mcp.uvx import mcp_sdk_constraint_args
 from lfx.log.logger import logger
 from lfx.services.mcp_composer.service import MCPComposerService
+from sqlalchemy.exc import SQLAlchemyError
 
 from langflow.api.utils.mcp.config_utils import (
     mcp_server_config_has_project_api_key,
@@ -320,34 +321,25 @@ async def handle_mcp_server_rename(
         await logger.awarning("Failed to handle MCP server name update for project rename: %s", e)
 
 
-async def cleanup_mcp_on_delete(
-    project,
-    project_id: UUID,
-    current_user,
-    session,
-) -> None:
-    """Clean up MCP resources when a project is deleted.
+async def stop_deleted_project_composer(project_id: UUID, project_name: str) -> None:
+    """Stop the OAuth composer after its project deletion commits."""
+    try:
+        mcp_composer_service: MCPComposerService = cast(
+            MCPComposerService, get_service(ServiceType.MCP_COMPOSER_SERVICE)
+        )
+        await mcp_composer_service.stop_project_composer(str(project_id))
+        await logger.adebug("Stopped MCP Composer for deleted OAuth project %s (%s)", project_name, project_id)
+    except Exception as e:  # noqa: BLE001
+        await logger.aerror("Failed to stop MCP Composer for deleted project %s: %s", project_id, e)
 
-    Stops the MCP Composer if the project uses OAuth, and removes the
-    corresponding MCP server entry if auto-add was enabled.
-    """
-    # Stop MCP Composer if project used OAuth
-    if project.auth_settings and project.auth_settings.get("auth_type") == "oauth":
-        try:
-            mcp_composer_service: MCPComposerService = cast(
-                MCPComposerService, get_service(ServiceType.MCP_COMPOSER_SERVICE)
-            )
-            await mcp_composer_service.stop_project_composer(str(project_id))
-            await logger.adebug("Stopped MCP Composer for deleted OAuth project %s (%s)", project.name, project_id)
-        except Exception as e:  # noqa: BLE001
-            await logger.aerror("Failed to stop MCP Composer for deleted project %s: %s", project_id, e)
 
-    # Delete corresponding MCP server if auto-add was enabled
+async def delete_project_mcp_registration(project_name: str, project_id: UUID, current_user, session) -> None:
+    """Remove the auto-added MCP registration in the project deletion transaction."""
     if get_settings_service().settings.add_projects_to_mcp_servers:
         try:
             validation_result = await validate_mcp_server_for_project(
                 project_id,
-                project.name,
+                project_name,
                 current_user,
                 session,
                 get_storage_service(),
@@ -364,11 +356,12 @@ async def cleanup_mcp_on_delete(
                     get_storage_service(),
                     get_settings_service(),
                     delete=True,
+                    owns_transaction=False,
                 )
                 await logger.adebug(
                     "Deleted MCP server %s for deleted project %s (%s)",
                     validation_result.server_name,
-                    project.name,
+                    project_name,
                     project_id,
                 )
             elif validation_result.server_exists and not validation_result.project_id_matches:
@@ -377,7 +370,9 @@ async def cleanup_mcp_on_delete(
                     validation_result.server_name,
                 )
             else:
-                await logger.adebug("No MCP server found for deleted project %s (%s)", project.name, project_id)
+                await logger.adebug("No MCP server found for deleted project %s (%s)", project_name, project_id)
 
+        except SQLAlchemyError:
+            raise
         except Exception as e:  # noqa: BLE001
             await logger.awarning("Failed to handle MCP server cleanup for deleted project %s: %s", project_id, e)
