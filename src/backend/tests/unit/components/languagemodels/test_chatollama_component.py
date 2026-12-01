@@ -1,6 +1,7 @@
 import re
 import sys
-from unittest.mock import AsyncMock, MagicMock, mock_open, patch
+from functools import partial
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, mock_open, patch
 
 import pytest
 
@@ -11,6 +12,7 @@ from langchain_ollama import ChatOllama
 from lfx.base.models.ollama_constants import DEFAULT_OLLAMA_API_URL
 from lfx.components.ollama.ollama import ChatOllamaComponent
 from lfx.schema import Data, DataFrame
+from lfx.testing.call_signatures import find_rejected_kwargs
 
 from tests.base import ComponentTestBaseWithoutClient
 
@@ -21,6 +23,19 @@ from tests.base import ComponentTestBaseWithoutClient
 # "lfx.components.ollama.ollama.ChatOllama" misses (mock "called 0 times") when an earlier
 # test in the suite causes the class to resolve to a different identity.
 _OLLAMA_MODULE = sys.modules[ChatOllamaComponent.__module__]
+
+
+def _accept_only_chat_ollama_fields(**kwargs):
+    # autospec only checks ChatOllama.__init__(**data), and the strict-mock guard skips specced mocks.
+    if rejected := find_rejected_kwargs(ChatOllama, kwargs):
+        msg = f"ChatOllama silently drops {rejected}"
+        raise TypeError(msg)
+    return DEFAULT
+
+
+_patch_chat_ollama = partial(
+    patch.object, _OLLAMA_MODULE, "ChatOllama", autospec=True, side_effect=_accept_only_chat_ollama_fields
+)
 
 
 class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
@@ -69,7 +84,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
             "sends the prompt to a running Ollama server",
         )
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     async def test_build_model(self, mock_chat_ollama, component_class, default_kwargs):
         mock_instance = MagicMock()
         mock_chat_ollama.return_value = mock_instance
@@ -95,7 +110,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         )
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     async def test_build_model_missing_base_url(self, mock_chat_ollama, component_class, default_kwargs):
         # Make the mock raise an exception to simulate connection failure
         mock_chat_ollama.side_effect = Exception("connection error")
@@ -104,7 +119,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         with pytest.raises(ValueError, match=re.escape("Unable to connect to the Ollama API.")):
             component.build_model()
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     async def test_build_model_with_mirostat_enabled(self, mock_chat_ollama, component_class):
         """Test that mirostat parameters are included when Mirostat is enabled."""
         mock_instance = MagicMock()
@@ -127,7 +142,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_kwargs["mirostat_tau"] == 5.0
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     async def test_build_model_with_mirostat_2_enabled(self, mock_chat_ollama, component_class):
         """Test that mirostat parameters are included when Mirostat 2.0 is enabled."""
         mock_instance = MagicMock()
@@ -360,6 +375,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
     @pytest.mark.integration
     @patch(
         "langchain_ollama.ChatOllama",
+        autospec=True,
         return_value=ChatOllama(base_url="http://localhost:11434", model="llama3.1"),
     )
     def test_build_model_integration(self, _mock_chat_ollama):  # noqa: PT019
@@ -378,7 +394,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
 
     @patch("socket.getaddrinfo")
     @patch("lfx.utils.util.Path")
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_transforms_localhost_in_docker_container(
         self, mock_chat_ollama, mock_path_class, mock_getaddrinfo
     ):
@@ -414,7 +430,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert model == mock_model
 
     @patch("lfx.utils.util.Path")
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_no_transform_outside_container(self, mock_chat_ollama, mock_path_class):
         """Test that localhost URLs are NOT transformed when running outside a container."""
         # Mock no container environment
@@ -439,7 +455,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
 
     @patch("socket.getaddrinfo")
     @patch("lfx.utils.util.Path")
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_transforms_localhost_in_podman_container(
         self, mock_chat_ollama, mock_path_class, mock_getaddrinfo
     ):
@@ -481,7 +497,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
 
     @patch("socket.getaddrinfo")
     @patch("lfx.utils.util.Path")
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_transforms_127_0_0_1_in_container(self, mock_chat_ollama, mock_path_class, mock_getaddrinfo):
         """Test that 127.0.0.1 URLs are also transformed in container."""
 
@@ -514,7 +530,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_args["base_url"] == "http://host.docker.internal:11434"
         assert model == mock_model
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     @patch.object(_OLLAMA_MODULE, "logger")
     def test_build_model_strips_v1_suffix_and_logs_warning(self, mock_logger, mock_chat_ollama):
         """Test that /v1 suffix is automatically stripped and a warning is logged."""
@@ -539,7 +555,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_args["base_url"] == "http://localhost:11434"
         assert model == mock_model
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     @patch.object(_OLLAMA_MODULE, "logger")
     def test_build_model_strips_v1_trailing_slash(self, mock_logger, mock_chat_ollama):
         """Test that /v1/ suffix is also automatically stripped."""
@@ -630,7 +646,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         updated_config = await component.update_build_config(build_config, field_value, field_name)
         assert updated_config["model_name"]["options"] == []
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_json_format_string(self, mock_chat_ollama, component_class, default_kwargs):
         """Test that the format field works with 'json' string value (backward compatibility)."""
         mock_instance = MagicMock()
@@ -645,7 +661,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_args["format"] == "json"
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_json_schema_dict(self, mock_chat_ollama, component_class, default_kwargs):
         """Test that the format field works with a JSON schema dictionary."""
         mock_instance = MagicMock()
@@ -674,7 +690,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_args["format"]["required"] == ["name"]
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_complex_json_schema(self, mock_chat_ollama, component_class, default_kwargs):
         """Test that the format field works with a complex/realistic JSON schema (e.g., from Pydantic)."""
         mock_instance = MagicMock()
@@ -719,7 +735,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_args["format"]["additionalProperties"] is False
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_pydantic_model_json_schema(self, mock_chat_ollama, component_class, default_kwargs):
         """Test that the format field works with a schema generated from Pydantic's model_json_schema() method.
 
@@ -954,7 +970,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         headers = component.headers
         assert headers is None
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_cloud_api_and_headers(self, mock_chat_ollama):
         """Test that build_model passes headers for cloud API with API key."""
         mock_model = MagicMock()
@@ -977,7 +993,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_args["base_url"] == DEFAULT_OLLAMA_API_URL
         assert model == mock_model
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_cloud_api_no_headers(self, mock_chat_ollama):
         """Test that build_model works for cloud API without API key."""
         mock_model = MagicMock()
@@ -996,7 +1012,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert "client_kwargs" not in call_args
         assert model == mock_model
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_local_no_headers(self, mock_chat_ollama):
         """Test that build_model doesn't pass headers for local instances."""
         mock_model = MagicMock()
@@ -1141,7 +1157,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         result = transform_localhost_url(DEFAULT_OLLAMA_API_URL)
         assert result == DEFAULT_OLLAMA_API_URL
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_cloud_with_v1_suffix_stripped(self, mock_chat_ollama):
         """Test that /v1 suffix is stripped from cloud URL."""
         mock_model = MagicMock()
@@ -1161,7 +1177,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert "/v1" not in call_args["base_url"]
         assert model == mock_model
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_structured_output_disabled(self, mock_chat_ollama, component_class, default_kwargs):
         """Test that format field is NOT passed when enable_structured_output is False (default)."""
         mock_instance = MagicMock()
@@ -1180,7 +1196,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert "format" not in call_args, "format should not be passed when enable_structured_output is False"
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_structured_output_enabled_string_format(
         self, mock_chat_ollama, component_class, default_kwargs
     ):
@@ -1201,7 +1217,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_args["format"] == "json"
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_structured_output_enabled_dict_format(
         self, mock_chat_ollama, component_class, default_kwargs
     ):
@@ -1229,7 +1245,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert call_args["format"]["type"] == "object"
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_with_structured_output_enabled_no_format(
         self, mock_chat_ollama, component_class, default_kwargs
     ):
@@ -1249,7 +1265,7 @@ class TestChatOllamaComponent(ComponentTestBaseWithoutClient):
         assert "format" not in call_args, "format should not be passed when it's None"
         assert model == mock_instance
 
-    @patch.object(_OLLAMA_MODULE, "ChatOllama")
+    @_patch_chat_ollama()
     def test_build_model_structured_output_toggle_behavior(self, mock_chat_ollama, component_class, default_kwargs):
         """Test toggling enable_structured_output affects format parameter passing."""
         mock_instance = MagicMock()

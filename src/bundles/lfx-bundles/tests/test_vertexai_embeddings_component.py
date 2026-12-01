@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import create_autospec
+
 import pytest
 from google.oauth2 import service_account
 from google.oauth2.credentials import Credentials
@@ -91,8 +93,8 @@ def test_should_mark_input_not_used_when_embeddings_class_has_no_such_field(name
     ],
 )
 def test_should_refuse_retired_gecko_model_before_any_client_is_built(monkeypatch, retired_model):
-    clients: list[dict] = []
-    monkeypatch.setattr(vertexai_embeddings_module.genai, "Client", lambda **kwargs: clients.append(kwargs))
+    client_class = create_autospec(vertexai_embeddings_module.genai.Client)
+    monkeypatch.setattr(vertexai_embeddings_module.genai, "Client", client_class)
 
     with pytest.raises(ValueError, match="is retired") as raised:
         VertexAIEmbeddingsComponent(project="p", model_name=retired_model).build_embeddings()
@@ -101,7 +103,7 @@ def test_should_refuse_retired_gecko_model_before_any_client_is_built(monkeypatc
     assert retired_model in message
     assert "gemini-embedding-001" in message
     assert "re-embed existing vector stores" in message
-    assert clients == []
+    client_class.assert_not_called()
 
 
 @pytest.mark.parametrize("model", ["text-embedding-005", "text-multilingual-embedding-002", "gemini-embedding-001"])
