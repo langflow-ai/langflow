@@ -35,7 +35,7 @@ dependencies = [
     "langchain-community~=0.4.1",
     "langchain-mongodb>=0.11.0",
     # langchain-mongodb always installs pymongo; publish the patched floor on this unconditional path.
-    "pymongo>=4.20.1,<5.0.0",  # CVE-2026-129926, CVE-2026-129927
+    "pymongo>=4.20.2,<5.0.0",  # CVE-2026-129926, CVE-2026-129927, CVE-2026-135898, CVE-2026-135146
     # Publish transitive DNS and JOSE floors for fresh base wheel installs.
     "dnspython>=2.9.2,<3.0.0; python_version >= '3.11'",
     "joserfc>=1.7.6,<2.0.0",
@@ -102,7 +102,7 @@ dependencies = [
     "aiofiles>=24.1.0,<25.0.0",
     "aiohttp>=3.14.4,<4.0.0",
     "certifi>=2026.10.19",
-    "pip>=26.2.1,<27.0.0",
+    "pip>=26.2.2,<27.0.0",
     "setuptools>=84.1.0,<85.0.0",
     "nanoid>=2.0.0,<3.0.0",
     "filelock>=4.1.0,<4.2.0; python_version < '3.11'",
@@ -251,7 +251,7 @@ cassandra = ["lfx[cassandra]==1.14.0"]  # Compatibility spelling for the lfx-dat
 clickhouse = ["clickhouse-connect==0.7.19"]
 
 
-mongodb = ["pymongo>=4.20.1,<5.0.0"]
+mongodb = ["pymongo>=4.20.2,<5.0.0"]
 supabase = ["supabase>=2.6.0,<3.0.0"]
 redis = ["redis>=7.4.0,<8.0.0"]
 elasticsearch = ["elasticsearch~=8.19", "langchain-elasticsearch~=1.0.0"]
