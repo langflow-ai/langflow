@@ -108,35 +108,79 @@ def test_native_messages_uses_bearer_and_existing_tool_adapter(monkeypatch: pyte
     assert body["tools"][0]["name"] == "lookup"
 
 
-def test_catalog_is_dynamic_typed_public_and_retains_last_good(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_static_seed_survives_outage_and_live_discovery_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+
+    from lfx.base.models import provider_registry
+    from lfx.base.models.model_utils import replace_with_live_models
+    from lfx.extension.loader import load_extension
+
+    clock = [0.0]
+    monkeypatch.setattr(provider, "monotonic", lambda: clock[0])
+    monkeypatch.setitem(provider._catalog_state, "expires", 0)
+    monkeypatch.setitem(provider._catalog_state, "rows", {})
+    monkeypatch.setattr(provider, "get_provider_variable_value", lambda *_: "test-key")
+    calls: list[str] = []
+
+    def get(url: str, **kwargs: object) -> httpx.Response:
+        calls.append(url)
+        if url == provider.PUBLIC_CHAT_CATALOG:
+            if clock[0] < 31:
+                msg = "catalog unavailable"
+                raise httpx.ConnectError(msg)
+            rows = [row("future-model"), {**row("image-only"), "type": "image"}]
+        else:
+            assert url == f"{provider.API_BASE}/models"
+            assert kwargs["headers"] == {"Authorization": "Bearer test-key"}
+            rows = [{"id": "future-model"}, {"id": "account-only-model"}]
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"data": rows})
+
+    monkeypatch.setattr(provider.httpx, "get", get)
+    provider_registry.clear()
+    try:
+        root = Path(__file__).resolve().parents[1] / "src" / "lfx_acedatacloud"
+        loaded = load_extension(root)
+        assert not loaded.errors
+        groups = provider_registry.get_registered_model_catalogs()
+        seeds = next(group for group in groups if group and group[0]["provider"] == provider.PROVIDER)
+        assert {item["name"] for item in seeds} == set(provider._STARTER_MODELS)
+        assert all("tool_calling" not in item and "reasoning" not in item for item in seeds)
+        assert not calls  # LFX may cache this static catalog, including during an outage.
+
+        def options() -> list[dict]:
+            return [{"provider": provider.PROVIDER, "models": [], "num_models": 0}]
+
+        unavailable = replace_with_live_models(options(), "user-1", {provider.PROVIDER}, model_type="llm")
+        assert unavailable[0]["models"] == []
+        assert provider._catalog_state["rows"] == {}
+        clock[0] = 31
+        recovered = replace_with_live_models(options(), "user-1", {provider.PROVIDER}, model_type="llm")
+        assert [item["model_name"] for item in recovered[0]["models"]] == ["future-model"]
+        assert provider_registry.get_registered_model_catalogs() == groups
+    finally:
+        provider_registry.clear()
+
+
+def test_live_catalog_keeps_last_valid_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(provider._catalog_state, "expires", 0)
     monkeypatch.setitem(provider._catalog_state, "rows", {})
     calls = []
 
-    def get(url: str, **kwargs) -> httpx.Response:
+    def get(url: str, **kwargs: object) -> httpx.Response:
         calls.append((url, kwargs))
         return httpx.Response(
             200,
             request=httpx.Request("GET", url),
-            json={
-                "data": [
-                    row("future-model"),
-                    {**row("gpt-4o-image"), "capabilities": ["image_generation"]},
-                    {**row("image-only"), "type": "image"},
-                    {"id": "untyped", "type": "chat"},
-                ]
-            },
+            json={"data": [row("future-model"), {**row("gpt-4o-image"), "capabilities": ["image_generation"]}]},
         )
 
     monkeypatch.setattr(provider.httpx, "get", get)
-    models = provider.load_catalog()
-    assert [model["name"] for model in models] == ["future-model", "gpt-4o-image"]
-    assert all("tool_calling" not in model for model in models)
+    assert sorted(provider._public_catalog()) == ["future-model", "gpt-4o-image"]
     assert "headers" not in calls[0][1]
-    provider.load_catalog()
+    provider._public_catalog()
     assert len(calls) == 1
     monkeypatch.setitem(provider._catalog_state, "expires", 0)
     monkeypatch.setattr(
         provider.httpx, "get", lambda *_args, **_kwargs: (_ for _ in ()).throw(httpx.ConnectError("unavailable"))
     )
-    assert provider.load_catalog() == models
+    assert sorted(provider._public_catalog()) == ["future-model", "gpt-4o-image"]

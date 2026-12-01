@@ -120,14 +120,6 @@
       "distribution": "langflow",
       "source_version": "1.13.5",
       "target_version": "1.14.0"
-    },
-    {
-      "id": "f533e2e4321cd09b6aaf75d62f7aad28fa9bc073f7f20197d46a903cf00cbb9c",
-      "reason": "Document this intentional removal from the public bundle and the corresponding saved-flow migration.",
-      "release_note": "docs/release_notes/compatibility/lfx-acedatacloud-f533e2e4321c.md",
-      "distribution": "lfx-acedatacloud",
-      "source_version": "0.1.7",
-      "target_version": "0.2.0.dev0"
     }
   ]
 }

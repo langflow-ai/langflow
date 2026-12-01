@@ -58,10 +58,9 @@ def test_manifest_loads_every_named_service_and_its_task_reader() -> None:
     result = load_extension(ROOT)
     assert not result.errors
     names = {component.class_name for component in result.components}
-    assert len(names) == 34
-    assert len(SERVICES) == 17
-    assert {"MidjourneyGenerateComponent", "MidjourneyRetrieveTaskComponent"} <= names
-    assert "FaceTransformComponent" not in names
+    assert len(names) == 35
+    assert len(SERVICES) == 18
+    assert {"MidjourneyGenerateComponent", "MidjourneyRetrieveTaskComponent", "FaceTransformComponent"} <= names
     for slug, spec in SERVICES.items():
         related = [component for component in result.components if component.klass.service_name == slug]
         if slug == "acemusic":
@@ -474,6 +473,93 @@ def test_midjourney_original_task_and_trace_recovery(monkeypatch: pytest.MonkeyP
     assert calls[-1] == ("/midjourney/tasks", {"action": "retrieve", "trace_id": "original-trace"})
     assert recovered["task_id"] == "midjourney-task-1"
     assert len(calls) == 3
+
+
+def test_task_reader_stops_at_deadline_without_an_extra_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict] = []
+
+    async def pending(_path: str, _key: str, body: dict, **_kwargs: object) -> dict:
+        calls.append(body)
+        return {"finished_at": None, "response": {"image_url": "https://example.org/preview.png"}}
+
+    monkeypatch.setattr("lfx_acedatacloud.components.base.post_json", pending)
+    query = GPTImageRetrieveTaskComponent()
+    query.api_key = "test-secret"
+    query.task_id = "task-1"
+    query.wait_seconds = 1
+    result = asyncio.run(query.run()).data
+    assert calls == [{"action": "retrieve", "id": "task-1"}]
+    assert result["status"] == "pending"
+    assert result["media_urls"] == []
+
+    query.wait_seconds = 0
+    calls.clear()
+    assert asyncio.run(query.run()).data["status"] == "pending"
+    assert len(calls) == 1
+
+
+def test_task_reader_bounds_slow_poll_and_retains_original_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_sleep = asyncio.sleep
+    calls: list[dict] = []
+
+    async def slow_second(_path: str, _key: str, body: dict, **_kwargs: object) -> dict:
+        calls.append(body)
+        if len(calls) == 1:
+            return {"finished_at": None, "response": {"image_url": "https://example.org/preview.png"}}
+        await original_sleep(3)
+        msg = "the slow polling request should be cancelled"
+        raise AssertionError(msg)
+
+    async def fast_poll_interval(_seconds: float) -> None:
+        await original_sleep(0)
+
+    monkeypatch.setattr("lfx_acedatacloud.components.base.post_json", slow_second)
+    monkeypatch.setattr("lfx_acedatacloud.components.base.asyncio.sleep", fast_poll_interval)
+    query = GPTImageRetrieveTaskComponent()
+    query.api_key = "test-secret"
+    query.task_id = "task-1"
+    query.wait_seconds = 1
+    result = asyncio.run(query.run()).data
+    assert len(calls) == 2
+    assert result["status"] == "pending"
+    assert result["task_id"] == "task-1"
+    assert result["media_urls"] == []
+
+
+def test_initial_poll_deadline_preserves_trace_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict] = []
+
+    async def slow(_path: str, _key: str, body: dict, **_kwargs: object) -> dict:
+        calls.append(body)
+        await asyncio.sleep(3)
+        msg = "the timed-out lookup should be cancelled"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("lfx_acedatacloud.components.base.post_json", slow)
+    query = GPTImageRetrieveTaskComponent()
+    query.api_key = "test-secret"
+    query.trace_id = "original-trace"
+    query.wait_seconds = 1
+    result = asyncio.run(query.run()).data
+    assert calls == [{"action": "retrieve", "trace_id": "original-trace"}]
+    assert result["status"] == "pending"
+    assert result["trace_id"] == "original-trace"
+    assert result["media_urls"] == []
+
+
+def test_lookup_timeout_before_deadline_is_not_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fail(*_args: object, **_kwargs: object) -> dict:
+        msg = "unexpected early timeout"
+        raise TimeoutError(msg)
+
+    monkeypatch.setattr("lfx_acedatacloud.components.base.post_json", fail)
+    query = GPTImageRetrieveTaskComponent()
+    query.api_key = "test-secret"
+    query.task_id = "task-1"
+    for wait_seconds in (0, 1):
+        query.wait_seconds = wait_seconds
+        with pytest.raises(TimeoutError, match="unexpected early timeout"):
+            asyncio.run(query.run())
 
 
 def test_pending_trace_without_task_id_remains_queryable() -> None:

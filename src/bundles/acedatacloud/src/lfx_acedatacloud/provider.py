@@ -20,6 +20,15 @@ API_BASE = "https://api.acedata.cloud/v1"
 PUBLIC_CHAT_CATALOG = "https://platform.acedata.cloud/api/v1/models/"
 PROVIDER = "Ace Data Cloud"
 ICON = "Bot"
+# Stable suggestions also shipped by the published 0.1.7 package. Account-specific
+# availability and protocols are determined only by the live catalogs.
+_STARTER_MODELS = (
+    "gpt-4.1-mini",
+    "gpt-5.4-mini",
+    "claude-sonnet-4-6",
+    "gemini-3.1-flash-lite",
+    "deepseek-v4-flash",
+)
 _catalog_state: dict[str, Any] = {"rows": {}, "expires": 0.0}
 _catalog_lock = Lock()
 
@@ -146,8 +155,14 @@ def _metadata(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_catalog() -> list[dict[str, Any]]:
-    """Discover every published chat model even before an API key is entered."""
-    return [_metadata(row) for _, row in sorted(_public_catalog().items())]
+    """Return offline starter suggestions; live discovery supplies the current catalog."""
+    models = []
+    for name in _STARTER_MODELS:
+        model = _metadata({"id": name})
+        model.pop("reasoning")  # The seed does not claim current model capabilities.
+        model["default"] = name == "gpt-4.1-mini"
+        models.append(model)
+    return models
 
 
 def fetch_live_models(user_id: Any, model_type: str = "llm") -> list[dict[str, Any]]:

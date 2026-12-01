@@ -20,11 +20,13 @@ from lfx.io import (
 from lfx.schema.data import Data
 
 from lfx_acedatacloud.client import normalize, post_json
-from lfx_acedatacloud.specs import SERVICES, Field, Service
+from lfx_acedatacloud.specs import FACE_PARAMETERS, FACE_PATHS, SERVICES, Field, Service
 
 TRACE_QUERY_SERVICES = frozenset({"gpt_image", "midjourney", "veo"})
 MAX_WAIT_SECONDS = 240
 MAX_ACEMUSIC_PROMPT_LENGTH = 20_000
+MIN_FACE_AGE = 10
+MAX_FACE_AGE = 80
 
 
 def _key(value: Any) -> str:
@@ -61,7 +63,12 @@ def generation_inputs(service_name: str) -> list[Any]:
             display_name="Additional route parameters",
             value={"async": True} if service.task_path else {},
             advanced=True,
-            info="Only published fields for this action are accepted. Async media tasks default to true.",
+            info=(
+                "Age needs age_infos, and gender needs gender_infos. "
+                "Use the fields for the selected Face Transform action."
+                if service_name == "face_transform"
+                else "Only published fields for this action are accepted. Async media tasks default to true."
+            ),
         ),
     ]
 
@@ -106,6 +113,62 @@ def task_inputs(service_name: str) -> list[Any]:
     return inputs
 
 
+def _face_payload(body: dict[str, Any], extra: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, str]]:
+    action = body.pop("action", "keypoints")
+    if action not in FACE_PATHS:
+        msg = "Unsupported face action."
+        raise ValueError(msg)
+
+    parameters = {key: value for key, value in extra.items() if value is not None}
+    if action in {"age", "gender"}:
+        info_key = f"{action}_infos"
+        if action in parameters:
+            if info_key in parameters:
+                msg = f"Use either {info_key} or the legacy {action} field."
+                raise ValueError(msg)
+            parameters[info_key] = [{action: parameters.pop(action)}]
+        items = parameters.get(info_key)
+        if not isinstance(items, list) or not items:
+            msg = f"{info_key} must be a non-empty list of objects."
+            raise ValueError(msg)
+        for item in items:
+            value = item.get(action) if isinstance(item, dict) else None
+            if action == "age":
+                if type(value) not in (int, float) or not MIN_FACE_AGE <= value <= MAX_FACE_AGE:
+                    msg = "Each age_infos item needs a numeric age from 10 to 80."
+                    raise ValueError(msg)
+            else:
+                if type(value) not in (int, float) or value not in (0, 1):
+                    msg = "Each gender_infos item needs gender 0 or 1."
+                    raise ValueError(msg)
+                rect = item.get("face_rect")
+                if rect is not None and (
+                    not isinstance(rect, dict)
+                    or set(rect) - {"x", "y", "width", "height"}
+                    or any(type(coordinate) not in (int, float) for coordinate in rect.values())
+                ):
+                    msg = "face_rect must be an object with numeric x, y, width, or height values."
+                    raise ValueError(msg)
+
+    unsupported = set(parameters) - set(FACE_PARAMETERS[action])
+    if unsupported:
+        msg = f"Unsupported additional parameter for {action}: {min(unsupported)}."
+        raise ValueError(msg)
+    if action == "swap":
+        if not body.get("source_image_url") or not body.get("target_image_url"):
+            msg = "Face swap requires both source and target image URLs."
+            raise ValueError(msg)
+        body.pop("image_url", None)
+    else:
+        if not body.get("image_url"):
+            msg = "Image URL is required for this face action."
+            raise ValueError(msg)
+        body.pop("source_image_url", None)
+        body.pop("target_image_url", None)
+    body.update(parameters)
+    return FACE_PATHS[action], body, {}
+
+
 def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any], dict[str, str]]:
     body = dict(service.fixed)
     for field in service.fields:
@@ -121,6 +184,8 @@ def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any
     if not isinstance(extra, dict):
         msg = "Additional route parameters must be an object."
         raise TypeError(msg)
+    if service.name == "face_transform":
+        return _face_payload(body, extra)
     unknown = set(extra) - set(service.advanced)
     if unknown:
         msg = f"Unsupported additional parameter: {min(unknown)}."
@@ -199,14 +264,26 @@ class AceTaskComponent(Component):
         if not 0 <= wait_seconds <= MAX_WAIT_SECONDS:
             msg = "Wait seconds must be from 0 to 240."
             raise ValueError(msg)
-        deadline = asyncio.get_running_loop().time() + wait_seconds
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait_seconds
         lookup = {"action": "retrieve", "id": task_id} if task_id else {"action": "retrieve", "trace_id": trace_id}
+        result = normalize(
+            {}, service=self.service_name, retrieved=True, requested_task_id=task_id, requested_trace_id=trace_id
+        )
         while True:
-            payload = await post_json(
-                service.task_path,
-                _key(self.api_key),
-                lookup,
-            )
+            remaining = deadline - loop.time()
+            if wait_seconds and remaining <= 0:
+                return Data(data=result)
+            if wait_seconds:
+                try:
+                    async with asyncio.timeout(remaining) as window:
+                        payload = await post_json(service.task_path, _key(self.api_key), lookup)
+                except TimeoutError:
+                    if not window.expired():
+                        raise
+                    return Data(data=result)
+            else:
+                payload = await post_json(service.task_path, _key(self.api_key), lookup)
             resolved_id = task_id or (
                 str(payload.get("id") or payload.get("task_id") or "") if isinstance(payload, dict) else ""
             )
@@ -217,6 +294,9 @@ class AceTaskComponent(Component):
                 requested_task_id=resolved_id,
                 requested_trace_id=trace_id,
             )
-            if result["status"] != "pending" or asyncio.get_running_loop().time() >= deadline:
+            if result["status"] != "pending" or not wait_seconds:
                 return Data(data=result)
-            await asyncio.sleep(min(5, max(0, deadline - asyncio.get_running_loop().time())))
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return Data(data=result)
+            await asyncio.sleep(min(5, remaining))

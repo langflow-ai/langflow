@@ -25,7 +25,7 @@ The bundle in this checkout, 0.2.0.dev0, adds protocol-aware model selection. To
 
 ## Model provider
 
-After installation, open **Settings → Model Providers → Ace Data Cloud**. Create an application API key in the [Ace Data Cloud Console](https://platform.acedata.cloud/console/applications?utm_source=langflow&utm_medium=referral&utm_campaign=evergreen&utm_content=langflow_bundle_docs_api_key), then save it as a Langflow **Credential** global variable named `ACEDATACLOUD_API_KEY`. In the published 0.1.4 package, choose a model that supports Chat Completions. The initial picker contains five suggestions. The development bundle discovers the current public chat catalog and selects the published Chat Completions, Responses, or Messages endpoint. With a saved key, discovery intersects that catalog with the models visible to your account. New models can appear without a bundle update. Chat models with image-generation capabilities remain selectable; image-only APIs use the separate components below. The development bundle caches the public catalog for five minutes and retains the last valid data during a temporary outage. Select a model your account may use; availability and price can change. When the catalog omits tool capability, the model remains available in the general picker. Tool-capability filters continue to require declared support.
+After installation, open **Settings → Model Providers → Ace Data Cloud**. Create an application API key in the [Ace Data Cloud Console](https://platform.acedata.cloud/console/applications?utm_source=langflow&utm_medium=referral&utm_campaign=evergreen&utm_content=langflow_bundle_docs_api_key), then save it as a Langflow **Credential** global variable named `ACEDATACLOUD_API_KEY`. In the published 0.1.4 package, choose a model that supports Chat Completions. The initial picker contains five suggestions. The development bundle starts with bundled model suggestions. With a saved key, live discovery intersects the current public chat catalog with the models visible to your account; the selected model uses its published Chat Completions, Responses, or Messages endpoint. New models can appear without a bundle update. Chat models with image-generation capabilities remain selectable; image-only APIs use the separate components below. The development bundle caches the public catalog for five minutes and retains the last valid data during a temporary outage. Select a model your account may use; availability and price can change. When the catalog omits tool capability, the model remains available in the general picker. Tool-capability filters continue to require declared support.
 
 The [no-key chat model flow](https://github.com/AceDataCloud/LangflowAceDataCloud/blob/main/examples/chat_model.json) selects `gpt-4.1-mini` and connects Language Model to Chat Output. Configure the Credential variable before running it.
 
@@ -50,6 +50,7 @@ Every service has a named first-run action. An asynchronous action has a separat
 | Suno | Generate audio | Yes |
 | Seedance | Generate video | Yes |
 | Fish Audio | Text-to-speech | Yes, when run asynchronously |
+| Face Transform | Analyze or transform an image | Not provided by this component |
 | Seedream | Generate an image | Yes |
 | Happy Horse | Generate video | Yes |
 | Qwen Image | Generate an image | Yes |
@@ -63,7 +64,7 @@ Every service has a named first-run action. An asynchronous action has a separat
 | Kling | Generate video | Yes |
 | Nano Banana | Generate an image | Yes |
 
-To use a service component, bind its **Ace Data Cloud API key** field to the Credential global variable. Ensure the key is allowed to call both the selected service's submit route and its task-query route. Midjourney requires an Ace Data Cloud application with existing Midjourney API access. Inspect current pricing and balance before running a paid action.
+To use a service component, bind its **Ace Data Cloud API key** field to the Credential global variable. Ensure the key is allowed to call both the selected service's submit route and its task-query route. Midjourney requires an Ace Data Cloud application with existing Midjourney API access. Face Transform actions require a key allowed to call the selected API; age and gender options use `age_infos` and `gender_infos` respectively. Inspect current pricing and balance before running a paid action.
 
 For a first image, import the [no-key GPT Image flow](https://github.com/AceDataCloud/LangflowAceDataCloud/blob/main/examples/gpt_image.json). It connects **GPT Image Generate → GPT Image Retrieve Task → Chat Output**. Media generation components prefill `{"async": true}` in **Additional route parameters** so the submit call can return a task ID promptly. Run Chat Output once. The query component uses the returned task ID and waits up to 240 seconds. A pending result is not a completed image. If it remains pending, import the separate [retrieve-only flow](https://github.com/AceDataCloud/LangflowAceDataCloud/blob/main/examples/retrieve_only/gpt_image.json) and query the same ID without submitting another generation.
 
