@@ -7,6 +7,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
@@ -75,6 +76,21 @@ async def test_auto_mode_falls_back_to_last_n_without_session_memory():
     result, last_n, _ = await _history(_component(CHAT_HISTORY_AUTO), loaded=None)
     assert [m.text for m in result] == ["earlier"]
     last_n.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("input_id", "loaded_none", "reason"),
+    [(None, False, "input_not_stored"), (uuid.uuid4(), True, "no_session_memory")],
+)
+async def test_auto_mode_logs_why_it_falls_back_to_last_n(input_id, loaded_none, reason):
+    component = _component(CHAT_HISTORY_AUTO)
+    component.input_value = Message(text="now", sender=MESSAGE_SENDER_USER, id=input_id)
+    loaded = None if loaded_none else AutoHistory(history=[], state=SessionMemoryState())
+    with patch.object(agent_module.logger, "ainfo", new=AsyncMock()) as info:
+        result, last_n, _ = await _history(component, loaded=loaded)
+    assert [m.text for m in result] == ["earlier"]
+    last_n.assert_awaited_once()
+    info.assert_awaited_once_with(f"session_memory_auto_skipped reason={reason}")
 
 
 async def test_auto_mode_loads_once_per_input_and_folds_beside_the_run():

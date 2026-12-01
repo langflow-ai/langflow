@@ -1132,11 +1132,17 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
 
         Auto mode reads the session notes and the unfolded messages under the token budget of `llm`, and
         stages a fold when one is due. It uses the Last N read when the input is not stored, messages are not
-        persisted, or the store has no session memory (standalone lfx).
+        persisted, or the store has no session memory (standalone lfx), and logs the reason at info level.
         """
-        input_id = getattr(self.input_value, "id", None)
-        if not (self._auto_mode() and input_id and should_persist_messages() and not is_evals_memory_isolated()):
+        if not self._auto_mode():
             return await self.get_memory_data()
+        input_id = getattr(self.input_value, "id", None)
+        if not input_id:
+            return await self._last_n_fallback("input_not_stored")
+        if not should_persist_messages():
+            return await self._last_n_fallback("not_persisted")
+        if is_evals_memory_isolated():
+            return await self._last_n_fallback("evals_isolated")
 
         # get_agent_requirements() runs again on remediation retries and in json_response; load once per turn.
         cached = getattr(self, "_auto_history_memo", None)
@@ -1151,7 +1157,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         budget = budget_for_window(self._model_window(llm))
         loaded = await load_auto_history(scope=scope, current_input_id=input_id, budget=budget)
         if loaded is None:
-            return await self.get_memory_data()
+            return await self._last_n_fallback("no_session_memory")
         # Staged, not started: `_start_fold` runs it where the Agent really uses the history.
         self._staged_fold = (
             {"scope": scope, "state": loaded.state, "batch": loaded.fold_batch, "budget": budget}
@@ -1160,6 +1166,11 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         )
         self._auto_history_memo = (input_id, loaded.history)
         return loaded.history
+
+    async def _last_n_fallback(self, reason: str):
+        """Log why Auto mode uses the Last N read for this turn, then run it."""
+        await logger.ainfo(f"session_memory_auto_skipped reason={reason}")
+        return await self.get_memory_data()
 
     def _start_fold(self) -> None:
         """Start the staged fold beside the run. No-op if none is staged or one is already pending.
