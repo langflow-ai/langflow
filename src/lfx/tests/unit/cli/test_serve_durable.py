@@ -6,6 +6,7 @@ into the SQLite job store, and ``POST /{job_id}/resume`` completes the chosen br
 including after a "process restart" (a fresh app + host on the same DB file).
 """
 
+import asyncio
 import contextlib
 import json
 import sqlite3
@@ -212,6 +213,79 @@ def test_watchdog_fails_a_job_whose_lease_expires_after_startup(durable_db, monk
         assert body["errors"][0]["code"] == "worker_lost"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("detect_at", ["heartbeat", "layer_boundary"])
+async def test_live_worker_stops_after_peer_sweeps_its_lease(durable_db, monkeypatch, detect_at):
+    from lfx.cli.serve_durable import DurableServeWorkflowHost
+    from lfx.services.durable.models import JobStatus as DurableJobStatus
+    from lfx.services.durable.sqlite_store import SqliteDurableJobStore
+    from lfx.workflow.converters import ParsedWorkflowRun
+    from lfx.workflow.host import ResolvedFlow
+
+    host = DurableServeWorkflowHost(FlowRegistry(), lambda: None, db_path=durable_db)
+    peer = SqliteDurableJobStore(durable_db)
+    monkeypatch.setattr(get_settings_service().settings, "background_heartbeat_interval_s", 0.01)
+    graph = _echo_graph()
+    input_started = asyncio.Event()
+    release_input = asyncio.Event()
+    input_exited = asyncio.Event()
+    release_heartbeat = asyncio.Event()
+    started_vertices = []
+    build_vertex = graph.build_vertex
+    heartbeat = host.jobs.heartbeat
+
+    async def hold_input(vertex_id, **kwargs):
+        started_vertices.append(vertex_id)
+        if vertex_id == "chat_input":
+            input_started.set()
+            try:
+                await release_input.wait()
+            finally:
+                input_exited.set()
+        return await build_vertex(vertex_id=vertex_id, **kwargs)
+
+    async def hold_heartbeat(job_id, *, owner):
+        await release_heartbeat.wait()
+        return await heartbeat(job_id, owner=owner)
+
+    monkeypatch.setattr(graph, "build_vertex", hold_input)
+    monkeypatch.setattr(host.jobs, "heartbeat", hold_heartbeat)
+    response = await host.submit_background(
+        ParsedWorkflowRun(flow_id=_ECHO_FLOW_ID, input_value="hello", mode="background"),
+        ResolvedFlow(flow_id=_ECHO_FLOW_ID, graph=graph),
+        None,
+        stream_protocol="legacy",
+    )
+    job_id = str(response.job_id)
+    task = host._tasks[job_id]
+    try:
+        await asyncio.wait_for(input_started.wait(), timeout=_WAIT_S)
+        stale = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        with contextlib.closing(sqlite3.connect(durable_db)) as conn, conn:
+            conn.execute("UPDATE jobs SET heartbeat_at = ? WHERE job_id = ?", (stale, job_id))
+        await peer.sweep_orphans(lease_ttl_s=45)
+        assert (await peer.get_job(job_id)).error["code"] == "worker_lost"
+
+        if detect_at == "heartbeat":
+            release_heartbeat.set()
+        else:
+            release_input.set()
+        done, _ = await asyncio.wait({task}, timeout=2)
+        assert task in done, "the original worker kept running after its lease was swept"
+        assert input_exited.is_set()
+        assert started_vertices == ["chat_input"]
+        assert task.cancelled()
+        job = await peer.get_job(job_id)
+        assert job.status == DurableJobStatus.FAILED
+        assert job.error["code"] == "worker_lost"
+        assert [event.event_type for event in await peer.read_events(job_id)] == ["error", "end"]
+    finally:
+        release_input.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 def test_background_echo_completes_with_execution_response(client):
     job_id = _submit(client, _ECHO_FLOW_ID)
     body = _wait_for_status(client, job_id, "completed")
@@ -298,8 +372,6 @@ def test_supersede_does_not_clobber_a_run_claimed_for_resume(tmp_path):
 
     No CANCELLED write, no lingering STOP signal, pending metadata intact.
     """
-    import asyncio
-
     from lfx.cli.serve_durable import DurableServeWorkflowHost
     from lfx.services.durable.models import JobStatus as DurableJobStatus
 

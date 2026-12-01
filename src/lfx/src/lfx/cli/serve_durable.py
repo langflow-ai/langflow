@@ -9,8 +9,8 @@ the human decision, and re-runs only what the approved branch needs.
 
 Opt-in via ``LFX_SERVE_DURABLE_DB=<path>``: without it serve stays stateless and
 ``mode="background"`` keeps its 422. Multi-worker deployments share the DB file
-(WAL + single-flight claims), but a stop only cancels a run executing in the
-worker that received it; the durable STOP signal is still recorded.
+(WAL + single-flight claims). A worker stops its graph when a layer check or
+heartbeat detects that it lost the lease.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from starlette.responses import StreamingResponse
 
 from lfx.cli.serve_workflow import ServeWorkflowHost
+from lfx.graph.checkpoint.probe import CANCEL, RUN, PauseDecision
 from lfx.graph.checkpoint.resume import _unbuild_needed_dropped_producers
 from lfx.graph.checkpoint.store import set_default_checkpoint_store
 from lfx.graph.exceptions import GraphPausedException
@@ -150,11 +151,12 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
             except sqlite3.Error as exc:
                 logger.warning(f"Durable background job sweep failed: {exc}")
 
-    async def _heartbeat(self, job_id: str, *, owner: str) -> None:
+    async def _heartbeat(self, job_id: str, *, owner: str, run_task: asyncio.Task[Graph]) -> None:
         while True:
             await asyncio.sleep(self._settings.background_heartbeat_interval_s)
             try:
                 if not await self.jobs.heartbeat(job_id, owner=owner):
+                    run_task.cancel()
                     return
             except sqlite3.Error as exc:
                 logger.warning(f"Durable background job {job_id} heartbeat failed: {exc}")
@@ -374,16 +376,22 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
         """Run the graph to its next terminal state and persist it on the job row."""
         from lfx.cli.runtime_variables import build_request_variables_from_global_vars
 
+        async def check_lease(job_id: str) -> PauseDecision:
+            return RUN if await self.jobs.owns_run(job_id, owner=owner) else CANCEL
+
+        graph.pause_probe = check_lease
         scope_vars = build_request_variables_from_global_vars(graph.context.get("request_variables"))
         scope_token = activate_request_variables(scope_vars or None)
         no_env_token = activate_no_env_fallback(disabled=bool(graph.context.get("no_env_fallback")))
-        heartbeat = asyncio.create_task(self._heartbeat(job_id, owner=owner))
+        heartbeat = None
         try:
             # Graph.process is a third entry point alongside async_start and arun, and the one the
             # durable/background path uses, so it needs its own application span or every job run
             # here is invisible to the operator's APM.
             with execution_protocol("lfx.serve"), graph.flow_execution_span():
-                await graph.process(fallback_to_env_vars=False)
+                run_task = asyncio.create_task(graph.process(fallback_to_env_vars=False))
+                heartbeat = asyncio.create_task(self._heartbeat(job_id, owner=owner, run_task=run_task))
+                await run_task
         except GraphPausedException as pause:
             data = pause.data or {}
             await self.jobs.finish_run(
@@ -408,9 +416,10 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
         else:
             await self._complete(job_id, graph, owner=owner)
         finally:
-            heartbeat.cancel()
-            with suppress(asyncio.CancelledError):
-                await heartbeat
+            if heartbeat is not None:
+                heartbeat.cancel()
+                with suppress(asyncio.CancelledError):
+                    await heartbeat
             reset_no_env_fallback(no_env_token)
             reset_request_variables(scope_token)
 

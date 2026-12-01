@@ -145,6 +145,20 @@ class SqliteDurableJobStore:
 
         return await self._run(op)
 
+    async def owns_run(self, job_id: str, *, owner: str) -> bool:
+        """Check whether the owner still holds the running job in SQLite."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM jobs WHERE job_id = ? AND status = ? AND owner = ?",
+                    (job_id, JobStatus.IN_PROGRESS.value, owner),
+                ).fetchone()
+                is not None
+            )
+
+        return await self._run(op)
+
     async def finish_run(
         self,
         job_id: str,
