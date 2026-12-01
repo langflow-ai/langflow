@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Path, Query
 from fastapi_pagination import Params
+from lfx.base.mcp.constants import GLOBAL_VARIABLE_PLACEHOLDER_PATTERN
 from lfx.log.logger import logger
 from lfx.services.deps import injectable_session_scope, injectable_session_scope_readonly
 from lfx.utils import flow_code as _flow_code
@@ -23,6 +24,8 @@ from langflow.utils import flow_secrets as _flow_secrets
 from langflow.utils.constants import LANGFLOW_GLOBAL_VAR_HEADER_PREFIX
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from langflow.services.store.schema import StoreComponentCreate
 
 
@@ -415,6 +418,8 @@ def custom_params(page: PageQuery = None, size: SizeQuery = None):
 # lowercase header names so that nested server configs can reference them
 # directly, e.g. ``{"x-api-key": "x-api-key"}`` in the MCP server headers config.
 _AUTH_HEADERS_TO_PROPAGATE = frozenset({"x-api-key", "authorization"})
+# The request-variable names MCP gives the caller's own credentials.
+AUTH_HEADER_VARIABLE_NAMES = _AUTH_HEADERS_TO_PROPAGATE
 
 
 def extract_global_variables_from_headers(headers, *, include_auth_headers: bool = False) -> dict[str, str]:
@@ -464,6 +469,33 @@ def extract_global_variables_from_headers(headers, *, include_auth_headers: bool
         logger.exception("Failed to extract global variables from headers: %s", exc)
 
     return variables
+
+
+def _referenced_auth_header_variables(value: object) -> set[str]:
+    """Auth-header variable names a flow reads, as a whole value or a ``{{name}}`` placeholder."""
+    if isinstance(value, str):
+        names = {match.group(1) for match in GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.finditer(value)}
+        names.add(value)
+        return names & _AUTH_HEADERS_TO_PROPAGATE
+    if isinstance(value, dict):
+        # In a key/value row (``[{"key": "x-api-key", "value": ...}]``) the key is the header's
+        # name, not a variable it reads; only the value can reference one.
+        skip = "key" if "key" in value and "value" in value else None
+        return set().union(*(_referenced_auth_header_variables(child) for name, child in value.items() if name != skip))
+    if isinstance(value, list):
+        return set().union(*(_referenced_auth_header_variables(child) for child in value))
+    return set()
+
+
+def without_unreferenced_auth_header_variables(flow_data: object, variables: dict[str, str]) -> dict[str, str]:
+    """Ignore auth headers in the override check unless the saved graph references them."""
+    unreferenced = _AUTH_HEADERS_TO_PROPAGATE - _referenced_auth_header_variables(flow_data)
+    return {name: value for name, value in variables.items() if name not in unreferenced}
+
+
+def without_auth_header_variables(variables: Mapping[str, str]) -> dict[str, str]:
+    """Keep captured transport credentials out of the execution variables."""
+    return {name: value for name, value in variables.items() if name not in _AUTH_HEADERS_TO_PROPAGATE}
 
 
 def raise_error_if_astra_cloud_env():

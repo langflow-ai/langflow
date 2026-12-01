@@ -25,3 +25,13 @@ def secret_value_to_str(value: Any, *, strip: bool = False) -> str | None:
         return None
     text = value if isinstance(value, str) else str(value)
     return text.strip() if strip else text
+
+
+# Name fragments of a header that carries a credential. Broad on purpose: this decides what is
+# dropped when a redirect leaves the origin, and dropping a plain header there costs nothing.
+_CREDENTIAL_HEADER_PARTS = ("auth", "key", "token", "secret", "password", "cookie", "credential", "session")
+
+
+def is_credential_header_name(name: object) -> bool:
+    """Whether a header's name says it carries a credential (``X-API-Key``, ``X-Auth-Token``)."""
+    return isinstance(name, str) and any(part in name.lower() for part in _CREDENTIAL_HEADER_PARTS)
