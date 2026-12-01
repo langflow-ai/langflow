@@ -313,128 +313,75 @@ jobs:
           path: inventory-reports/*.json
           if-no-files-found: warn
 
-  python-experimental-install:
-    name: Experimental Python ${{ matrix.python-version }} / ${{ matrix.profile }} (unsupported install probe)
+  python-metadata-exclusion:
+    name: Python 3.15 metadata exclusion / ${{ matrix.distribution }}
     if: ${{ inputs.base-artifact-name != '' || inputs.main-artifact-name != '' }}
     runs-on: ubuntu-latest
-    # Keep failures visible without weakening the supported inventory or image gates.
-    continue-on-error: true
+    # This required packaging contract runs on supported Python and verifies that
+    # pip rejects 3.15. Independent experimental runtime coverage lives elsewhere.
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.15"]
-        profile: [python-base, python-default, python-full]
+        distribution: [langflow-base, langflow]
     env:
-      PROBE_AVAILABLE: ${{ (matrix.profile == 'python-base' && inputs.base-artifact-name != '') || (matrix.profile != 'python-base' && inputs.main-artifact-name != '') }}
+      CANDIDATE_ARTIFACT: ${{ matrix.distribution == 'langflow-base' && inputs.base-artifact-name || matrix.distribution == 'langflow' && inputs.main-artifact-name || '' }}
     steps:
-      - name: Set up experimental Python
-        if: env.PROBE_AVAILABLE == 'true'
+      - name: Check out metadata exclusion contract
+        if: env.CANDIDATE_ARTIFACT != ''
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - name: Set up supported Python
+        if: env.CANDIDATE_ARTIFACT != ''
         uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.14"
 
-      - name: Set up uv
-        if: env.PROBE_AVAILABLE == 'true'
-        uses: astral-sh/setup-uv@v10.0.0
-        with:
-          version: latest-known
-          enable-cache: false
+      - name: Install metadata validator dependency
+        if: env.CANDIDATE_ARTIFACT != ''
+        run: python -m pip install --disable-pip-version-check packaging
 
-      - name: Download SDK wheel
-        if: env.PROBE_AVAILABLE == 'true' && inputs.sdk-artifact-name != ''
+      - name: Download candidate wheel
+        if: env.CANDIDATE_ARTIFACT != ''
         uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.sdk-artifact-name }}
-          path: sdk-dist
+          name: ${{ env.CANDIDATE_ARTIFACT }}
+          path: candidate-dist
 
-      - name: Download LFX wheel
-        if: env.PROBE_AVAILABLE == 'true' && inputs.lfx-artifact-name != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.lfx-artifact-name }}
-          path: lfx-dist
-
-      - name: Download base wheel
-        if: env.PROBE_AVAILABLE == 'true' && inputs.base-artifact-name != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.base-artifact-name }}
-          path: base-dist
-
-      - name: Download main wheel
-        if: env.PROBE_AVAILABLE == 'true' && matrix.profile != 'python-base'
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.main-artifact-name }}
-          path: main-dist
-
-      - name: Download bundle wheels
-        if: env.PROBE_AVAILABLE == 'true' && matrix.profile != 'python-base' && inputs.bundles-artifact-name != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.bundles-artifact-name }}
-          path: bundles-dist
-
-      - name: Probe normal candidate installation without overriding Python requirements
-        id: install
-        if: env.PROBE_AVAILABLE == 'true'
+      - name: Require exact metadata and expected Python 3.15 rejection
+        id: exclusion
+        if: env.CANDIDATE_ARTIFACT != ''
         env:
-          PROFILE: ${{ matrix.profile }}
-          PYTHON_VERSION: ${{ matrix.python-version }}
+          DISTRIBUTION: ${{ matrix.distribution }}
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          uv venv experimental-env --seed --python "$PYTHON_VERSION"
+          python scripts/ci/check_python_exclusion.py \
+            --wheel-dir candidate-dist \
+            --distribution "$DISTRIBUTION" \
+            --output "metadata-reports/$DISTRIBUTION.json"
 
-          INSTALL_TARGETS=()
-          for wheel_dir in sdk-dist lfx-dist base-dist; do
-            if [ ! -d "$wheel_dir" ]; then
-              continue
-            fi
-            WHEELS=("$wheel_dir"/*.whl)
-            if [ ${#WHEELS[@]} -ne 1 ]; then
-              echo "Expected exactly one wheel in $wheel_dir, found ${#WHEELS[@]}"
-              exit 1
-            fi
-            INSTALL_TARGETS+=("${WHEELS[0]}")
-          done
-
-          if [ "$PROFILE" = "python-base" ]; then
-            BASE_WHEELS=(base-dist/*.whl)
-            [ ${#BASE_WHEELS[@]} -eq 1 ]
-          else
-            MAIN_WHEELS=(main-dist/langflow-*.whl)
-            [ ${#MAIN_WHEELS[@]} -eq 1 ]
-            MAIN_TARGET="${MAIN_WHEELS[0]}"
-            if [ "$PROFILE" = "python-full" ]; then
-              MAIN_TARGET="langflow[bundles] @ file://${PWD}/${MAIN_WHEELS[0]}"
-            fi
-            INSTALL_TARGETS+=("$MAIN_TARGET")
-          fi
-          mkdir -p bundles-dist
-
-          # pip's resolver enforces Requires-Python on directly requested wheels;
-          # uv can install them despite that metadata, and pip check does not catch it.
-          # Preserve the expected metadata rejection and any unrelated failures.
-          experimental-env/bin/python -m pip install --pre \
-            --find-links bundles-dist \
-            "${INSTALL_TARGETS[@]}"
-
-      - name: Report unsupported experimental installation outcome
+      - name: Report metadata exclusion outcome
         if: always()
         env:
-          PROFILE: ${{ matrix.profile }}
-          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          DISTRIBUTION: ${{ matrix.distribution }}
+          EXCLUSION_OUTCOME: ${{ steps.exclusion.outcome }}
         run: |
           {
-            echo "### Experimental Python 3.15 / $PROFILE"
-            echo "Candidate install step outcome: $INSTALL_OUTCOME."
-            echo "Langflow and Langflow Base support Python >=3.11,<3.15."
-            echo "Normal pip candidate installation is expected to reject Requires-Python <3.15."
-            echo "Inspect the log for the actual failure reason; setup or artifact failures are not evidence of metadata rejection."
-            echo "Unavailable artifact profiles skip the probe. No distribution inventory, application startup, or Python 3.15 support was validated by this job."
-            echo "This experimental result is non-blocking. Supported Python inventory and image gates remain required."
+            echo "### Python 3.15 metadata exclusion / $DISTRIBUTION"
+            echo "Contract step outcome: $EXCLUSION_OUTCOME."
+            echo "Success requires the candidate range >=3.11,<3.15 and pip's exact Python-version rejection."
+            echo "Unexpected acceptance, missing artifacts and unrelated resolver errors fail the contract."
+            echo "An unrequested distribution skips its contract. No Python 3.15 application runtime was tested."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload metadata exclusion evidence
+        if: always() && env.CANDIDATE_ARTIFACT != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: metadata-exclusion-${{ matrix.distribution }}
+          path: metadata-reports/*.json
+          if-no-files-found: warn
 
   image-inventory:
     name: Images / ${{ matrix.arch }}

@@ -3,10 +3,16 @@
 `python_test.yml` delegates the complete backend unit suite to
 `backend-unit-tests.yml`. Integration, LFX, bundle and CLI jobs remain separate.
 The supported Python endpoints run the full unit selection. Python 3.11 also
-collects coverage and publishes the existing Codecov report. Python 3.15 jobs
-remain explicitly experimental and non-blocking; the application metadata caps
-Python at `<3.15`, so workspace installation refuses before tests run. This is
-not evidence of runtime or standalone LFX compatibility.
+collects coverage and publishes the existing Codecov report. Application and
+workspace test matrices run Python 3.11-3.14; they require every selected version
+to pass. Python 3.15 is excluded because the application metadata caps Python at
+`<3.15`, which prevents workspace setup before tests can run.
+
+Python 3.15 remains an independent, non-blocking experimental signal in the
+native SQLite and clean-environment LFX/bundle jobs. The release metadata
+exclusion contract separately verifies that built Langflow and Langflow Base
+wheels reject Python 3.15. That contract tests the installation boundary and
+does not claim application startup or runtime compatibility.
 
 ## Timing baselines
 

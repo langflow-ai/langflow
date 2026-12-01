@@ -11,10 +11,10 @@ on:
         required: false
     inputs:
       python-versions:
-        description: "(Optional) Python versions to test"
+        description: "Supported application Python versions (3.11-3.14)"
         required: false
         type: string
-        default: "['3.11', '3.12', '3.13', '3.14', '3.15']"
+        default: "['3.11', '3.12', '3.13', '3.14']"
       ref:
         description: "(Optional) ref to checkout"
         required: false
@@ -32,10 +32,10 @@ on:
   workflow_dispatch:
     inputs:
       python-versions:
-        description: "(Optional) Python versions to test"
+        description: "Supported application Python versions (3.11-3.14)"
         required: true
         type: string
-        default: "['3.11', '3.12', '3.13', '3.14', '3.15']"
+        default: "['3.11', '3.12', '3.13', '3.14']"
       runs-on:
         description: "Runner to use for the tests"
         required: false
@@ -58,7 +58,7 @@ jobs:
   build:
     uses: ./.github/workflows/backend-unit-tests.yml
     with:
-      python-versions: ${{ inputs.python-versions || '["3.11", "3.14", "3.15"]' }}
+      python-versions: ${{ inputs.python-versions || '["3.11", "3.14"]' }}
       ref: ${{ inputs.ref || github.ref }}
       runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
     secrets:
@@ -77,16 +77,13 @@ jobs:
     # version-compatibility harness (tests.constants + tests.integration.utils), which is
     # langflow-specific and cannot follow them into the bundle's lfx-only venv. This job is
     # their home -- same suite, bundles installed.
-    name: Unit Tests (bundles installed) - Python ${{ matrix.python-version }} ${{ matrix.python-version == '3.15' && '(Experimental)' || '' }}
-    # Python 3.15 is experimental and non-blocking. Application metadata excludes it;
-    # workspace installation refusal is not runtime or standalone LFX validation.
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
+    name: Unit Tests (bundles installed) - Python ${{ matrix.python-version }}
     runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         # Cost control: oldest + newest supported Python, matching cross-bundle-test.yml.
-        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.14", "3.15"]') }}
+        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.14"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -95,15 +92,12 @@ jobs:
       - name: "Setup Environment"
         uses: astral-sh/setup-uv@v10.0.0
         with:
-          version: ${{ matrix.python-version == '3.15' && '0.13.0' || 'latest-known' }}
+          version: latest-known
           enable-cache: true
           cache-dependency-glob: "uv.lock"
           python-version: ${{ matrix.python-version }}
           prune-cache: false
 
-      - name: Set up Python preview builds
-        if: matrix.python-version == '3.15'
-        uses: ./.github/actions/setup-python-preview
       - name: Install the project with the bundles extra
         run: uv sync --extra bundles
 
@@ -167,15 +161,12 @@ jobs:
           uv run --no-sync pytest "${guarded[@]}" -v -m "not api_key_required"
 
   integration-tests:
-    name: Integration Tests - Python ${{ matrix.python-version }} ${{ matrix.python-version == '3.15' && '(Experimental)' || '' }}
-    # Python 3.15 is experimental and non-blocking. Application metadata excludes it;
-    # workspace installation refusal is not runtime or standalone LFX validation.
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
+    name: Integration Tests - Python ${{ matrix.python-version }}
     runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.12", "3.13", "3.14", "3.15"]') }}
+        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -183,16 +174,11 @@ jobs:
       - name: "Setup Environment"
         uses: astral-sh/setup-uv@v10.0.0
         with:
-          # The uv bundled with this setup-uv only knows CPython 3.15 release candidates;
-          # uv 0.13.0 is the first release that installs 3.15.0 final.
-          version: ${{ matrix.python-version == '3.15' && '0.13.0' || 'latest-known' }}
+          version: latest-known
           enable-cache: true
           cache-dependency-glob: "uv.lock"
           python-version: ${{ matrix.python-version }}
           prune-cache: false
-      - name: Set up Python preview builds
-        if: matrix.python-version == '3.15'
-        uses: ./.github/actions/setup-python-preview
       - name: Install the project
         run: uv sync
       - name: Run integration tests
@@ -202,15 +188,12 @@ jobs:
           DO_NOT_TRACK: true # disable telemetry reporting
 
   lfx-tests:
-    name: LFX Tests - Python ${{ matrix.python-version }} ${{ matrix.python-version == '3.15' && '(Experimental)' || '' }}
-    # Python 3.15 is experimental and non-blocking. Application metadata excludes it;
-    # workspace installation refusal is not runtime or standalone LFX validation.
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
+    name: LFX Tests - Python ${{ matrix.python-version }}
     runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.12", "3.13", "3.14", "3.15"]') }}
+        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -218,16 +201,11 @@ jobs:
       - name: "Setup Environment"
         uses: astral-sh/setup-uv@v10.0.0
         with:
-          # The uv bundled with this setup-uv only knows CPython 3.15 release candidates;
-          # uv 0.13.0 is the first release that installs 3.15.0 final.
-          version: ${{ matrix.python-version == '3.15' && '0.13.0' || 'latest-known' }}
+          version: latest-known
           enable-cache: true
           cache-dependency-glob: "uv.lock"
           python-version: ${{ matrix.python-version }}
           prune-cache: false
-      - name: Set up Python preview builds
-        if: matrix.python-version == '3.15'
-        uses: ./.github/actions/setup-python-preview
       # The compatibility tests read historical flows and component indexes from these tags.
       - name: Fetch source release tags
         run: git fetch --depth=1 --force origin tag v1.12.6 tag v1.13.0
@@ -273,15 +251,12 @@ jobs:
           retention-days: 30
 
   test-cli:
-    name: Test CLI - Python ${{ matrix.python-version }} ${{ matrix.python-version == '3.15' && '(Experimental)' || '' }}
-    # Python 3.15 is experimental and non-blocking. Application metadata excludes it;
-    # workspace installation refusal is not runtime or standalone LFX validation.
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
+    name: Test CLI - Python ${{ matrix.python-version }}
     runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.12", "3.13", "3.14", "3.15"]') }}
+        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.12", "3.13", "3.14"]') }}
     steps:
       - name: Check out the code at a specific ref
         uses: actions/checkout@v7
@@ -290,9 +265,7 @@ jobs:
       - name: "Setup Environment"
         uses: astral-sh/setup-uv@v10.0.0
         with:
-          # The uv bundled with this setup-uv only knows CPython 3.15 release candidates;
-          # uv 0.13.0 is the first release that installs 3.15.0 final.
-          version: ${{ matrix.python-version == '3.15' && '0.13.0' || 'latest-known' }}
+          version: latest-known
           enable-cache: true
           cache-dependency-glob: "uv.lock"
           python-version: ${{ matrix.python-version }}

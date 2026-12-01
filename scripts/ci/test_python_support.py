@@ -45,48 +45,69 @@ def test_workspace_lock_and_application_profiles_exclude_unsupported_python() ->
         assert SpecifierSet(profile["python"]) == SpecifierSet(">=3.11,<3.15")
 
 
-@pytest.mark.parametrize("name", ["ci.yml", "python_test.yml", "backend-unit-tests.yml", "store_pytest_durations.yml"])
-def test_default_ci_includes_floor_stable_and_experimental_python(name: str) -> None:
+@pytest.mark.parametrize(
+    "name",
+    ["ci.yml", "python_test.yml", "backend-unit-tests.yml", "store_pytest_durations.yml", "integration_tests.yml"],
+)
+def test_workspace_ci_defaults_use_only_supported_python(name: str) -> None:
     for event in workflow(name)[True].values():
         if not isinstance(event, dict):
             continue
         inputs = event.get("inputs", {})
         if "python-versions" in inputs:
             versions = set(ast.literal_eval(inputs["python-versions"]["default"]))
-            assert {"3.11", "3.14", EXPERIMENTAL} <= versions
-            assert "3.10" not in versions
+            assert {"3.11", "3.14"} <= versions <= SUPPORTED
 
 
 @pytest.mark.parametrize(("name", "job"), [("release.yml", "ci"), ("nightly_build.yml", "backend-unit-tests")])
-def test_release_and_nightly_request_every_python_version(name: str, job: str) -> None:
+def test_release_and_nightly_request_every_supported_python_version(name: str, job: str) -> None:
     versions = ast.literal_eval(workflow(name)["jobs"][job]["with"]["python-versions"])
-    assert set(versions) == SUPPORTED | {EXPERIMENTAL}
+    assert set(versions) == SUPPORTED
 
 
-def test_installation_gate_requires_stable_versions_and_allows_only_315_to_fail() -> None:
+def test_application_installation_gate_runs_only_supported_versions() -> None:
     jobs = workflow("cross-platform-test.yml")["jobs"]
     stable = jobs["test-installation-stable"]
-    preview = jobs["test-installation-experimental"]
+    assert "test-installation-experimental" not in jobs
     assert not stable.get("continue-on-error", False)
-    assert preview["continue-on-error"] is True
     for os_name in ("linux", "macos", "windows"):
         assert {
             leg["python-version"] for leg in stable["strategy"]["matrix"]["include"] if leg["os"] == os_name
         } == SUPPORTED
-    assert {leg["python-version"] for leg in preview["strategy"]["matrix"]["include"]} == {EXPERIMENTAL}
+    summary = jobs["test-summary"]
+    assert "test-installation-stable" in summary["needs"]
+    assert "test-base-runtime" in summary["needs"]
+    assert "test-installation-experimental" not in summary["needs"]
+    assert "3.15" not in str(summary)
     for name in ("release.yml", "release_nightly.yml"):
         assert workflow(name)["jobs"]["test-cross-platform"]["uses"] == "./.github/workflows/cross-platform-test.yml"
 
 
-@pytest.mark.parametrize("job_name", ["test", "report"])
-def test_backend_preview_does_not_block_required_versions(job_name: str) -> None:
-    job = workflow("backend-unit-tests.yml")["jobs"][job_name]
-    assert job["continue-on-error"] == "${{ matrix.python-version == '3.15' }}"
-    assert job["strategy"]["fail-fast"] is False
-    assert "matrix.python-version == '3.15' && '(Experimental)'" in job["name"]
+@pytest.mark.parametrize(
+    ("name", "job_names"),
+    [
+        ("backend-unit-tests.yml", ["test", "report"]),
+        ("python_test.yml", ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"]),
+        ("integration_tests.yml", ["integration-tests"]),
+        ("release-lfx.yml", ["run-tests"]),
+        ("lint-py.yml", ["lint"]),
+    ],
+)
+def test_workspace_test_jobs_have_no_unsupported_or_optional_legs(name: str, job_names: list[str]) -> None:
+    jobs = workflow(name)["jobs"]
+    for job_name in job_names:
+        job = jobs[job_name]
+        assert not job.get("continue-on-error", False), (name, job_name)
+        assert job["strategy"]["fail-fast"] is False, (name, job_name)
+        assert EXPERIMENTAL not in str(job["strategy"]["matrix"]), (name, job_name)
+        assert "Experimental" not in job["name"], (name, job_name)
+        assert not any(step.get("uses") == "./.github/actions/setup-python-preview" for step in job["steps"]), (
+            name,
+            job_name,
+        )
 
 
-def test_release_inventory_separates_required_checks_from_unsupported_install_probes() -> None:
+def test_release_inventory_requires_runtime_checks_and_metadata_exclusion() -> None:
     jobs = workflow("release-inventory-gate.yml")["jobs"]
     for name in ("python-base-inventory", "python-inventory"):
         job = jobs[name]
@@ -96,24 +117,19 @@ def test_release_inventory_separates_required_checks_from_unsupported_install_pr
     for name in ("downstream-bundle-profiles", "image-inventory"):
         assert not jobs[name].get("continue-on-error", False)
 
-    probe = jobs["python-experimental-install"]
-    assert "Experimental" in probe["name"]
-    assert "unsupported install probe" in probe["name"]
-    assert probe["continue-on-error"] is True
-    assert probe["strategy"]["fail-fast"] is False
-    assert probe["strategy"]["matrix"]["python-version"] == [EXPERIMENTAL]
-    assert set(probe["strategy"]["matrix"]["profile"]) == {"python-base", "python-default", "python-full"}
-    install = next(step for step in probe["steps"] if step.get("id") == "install")
-    assert "continue-on-error" not in install
-    assert "experimental-env/bin/python -m pip install" in install["run"]
-    assert "set -euo pipefail" in install["run"]
-    for bypass in ("--ignore-requires-python", "--no-deps", "|| true"):
-        assert bypass not in install["run"]
-    summary = probe["steps"][-1]
-    assert summary["if"] == "always()"
-    assert summary["env"]["INSTALL_OUTCOME"] == "${{ steps.install.outcome }}"
-    assert "No distribution inventory, application startup, or Python 3.15 support was validated" in summary["run"]
-    assert "check_release_inventory.py" not in str(probe)
+    assert "python-experimental-install" not in jobs
+    contract = jobs["python-metadata-exclusion"]
+    assert "metadata exclusion" in contract["name"]
+    assert not contract.get("continue-on-error", False)
+    assert contract["strategy"]["fail-fast"] is False
+    assert set(contract["strategy"]["matrix"]["distribution"]) == {"langflow-base", "langflow"}
+    setup = next(step for step in contract["steps"] if step.get("uses") == "actions/setup-python@v7")
+    assert setup["with"]["python-version"] in SUPPORTED
+    check = next(step for step in contract["steps"] if step.get("id") == "exclusion")
+    assert "continue-on-error" not in check
+    assert "check_python_exclusion.py" in check["run"]
+    assert "--wheel-dir candidate-dist" in check["run"]
+    assert "check_release_inventory.py" not in str(contract)
 
 
 def test_python_support_contract_runs_in_pr_ci() -> None:
@@ -136,25 +152,19 @@ def test_backend_coverage_follows_the_supported_floor() -> None:
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("name", "job_name", "version_key"),
     [
-        "python_test.yml",
-        "release-lfx.yml",
-        "release-inventory-gate.yml",
-        "sqlite-runtime.yml",
-        "release_bundles.yml",
-        "integration_tests.yml",
+        ("sqlite-runtime.yml", "native-wheels", "python"),
+        ("cross-bundle-test.yml", "bundle", "python-version"),
+        ("release_bundles.yml", "test-install", "python-version"),
     ],
 )
-def test_experimental_matrix_failures_cannot_cancel_stable_versions(name: str) -> None:
-    for job in workflow(name)["jobs"].values():
-        if "strategy" in job and "3.15" in str(job["strategy"]["matrix"]):
-            if job["continue-on-error"] is True:
-                assert job["strategy"]["matrix"]["python-version"] == [EXPERIMENTAL]
-                assert job["strategy"]["fail-fast"] is False
-                continue
-            assert job["continue-on-error"] in {
-                "${{ matrix.python-version == '3.15' }}",
-                "${{ matrix.python == '3.15' }}",
-            }
-            assert job["strategy"]["fail-fast"] is False
+def test_independent_experimental_runtime_signals_remain_nonblocking(
+    name: str, job_name: str, version_key: str
+) -> None:
+    job = workflow(name)["jobs"][job_name]
+    assert EXPERIMENTAL in str(job["strategy"]["matrix"])
+    assert job["continue-on-error"] == f"${{{{ matrix.{version_key} == '3.15' }}}}"
+    assert job["name"].startswith(f"${{{{ matrix.{version_key} == '3.15' && 'Experimental / ' || '' }}}}")
+    assert job["strategy"]["fail-fast"] is False
+    assert not any("uv sync" in step.get("run", "") for step in job["steps"])
