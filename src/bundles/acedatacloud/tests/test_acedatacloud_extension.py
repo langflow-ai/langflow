@@ -25,6 +25,8 @@ from lfx_acedatacloud.components.acedatacloud.gpt_image import GPTImageGenerateC
 from lfx_acedatacloud.components.acedatacloud.gpt_image_task import (
     GPTImageRetrieveTaskComponent,
 )
+from lfx_acedatacloud.components.acedatacloud.midjourney import MidjourneyGenerateComponent
+from lfx_acedatacloud.components.acedatacloud.midjourney_task import MidjourneyRetrieveTaskComponent
 from lfx_acedatacloud.components.acedatacloud.suno_task import SunoRetrieveTaskComponent
 from lfx_acedatacloud.components.base import _payload, generation_inputs
 from lfx_acedatacloud.provider import (
@@ -56,9 +58,10 @@ def test_manifest_loads_every_named_service_and_its_task_reader() -> None:
     result = load_extension(ROOT)
     assert not result.errors
     names = {component.class_name for component in result.components}
-    assert len(names) == 32
-    assert len(SERVICES) == 16
-    assert not {"MidjourneyGenerateComponent", "MidjourneyRetrieveTaskComponent", "FaceTransformComponent"} & names
+    assert len(names) == 34
+    assert len(SERVICES) == 17
+    assert {"MidjourneyGenerateComponent", "MidjourneyRetrieveTaskComponent"} <= names
+    assert "FaceTransformComponent" not in names
     for slug, spec in SERVICES.items():
         related = [component for component in result.components if component.klass.service_name == slug]
         if slug == "acemusic":
@@ -425,6 +428,54 @@ def test_trace_recovery_reads_existing_task_without_resubmitting(
     assert "trace_id" not in {field.name for field in SunoRetrieveTaskComponent.inputs}
 
 
+def test_midjourney_original_task_and_trace_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict]] = []
+
+    async def fake_post(path: str, key: str, body: dict, *, headers: dict | None = None) -> dict:
+        assert key == "test-secret"
+        assert headers in (None, {})
+        calls.append((path, body))
+        if path == "/midjourney/imagine":
+            return {"task_id": "midjourney-task-1"}
+        assert path == "/midjourney/tasks"
+        return {
+            "id": "midjourney-task-1",
+            "finished_at": "2026-10-09T00:00:00Z",
+            "response": {"status": "succeeded", "data": {"image_url": "https://example.org/result.png"}},
+        }
+
+    monkeypatch.setattr("lfx_acedatacloud.components.base.post_json", fake_post)
+    generate = MidjourneyGenerateComponent()
+    generate.api_key = "test-secret"
+    generate.prompt = "A mountain landscape"
+    generate.version = "8.2"
+    generate.mode = "fast"
+    submitted = asyncio.run(generate.run())
+    assert calls == [
+        (
+            "/midjourney/imagine",
+            {"action": "generate", "prompt": "A mountain landscape", "version": "8.2", "mode": "fast", "async": True},
+        )
+    ]
+    retrieve = MidjourneyRetrieveTaskComponent()
+    retrieve.api_key = "test-secret"
+    retrieve.submitted_task = submitted
+    retrieve.wait_seconds = 0
+    result = asyncio.run(retrieve.run()).data
+    assert calls[-1] == ("/midjourney/tasks", {"action": "retrieve", "id": "midjourney-task-1"})
+    assert result["media_urls"] == ["https://example.org/result.png"]
+    assert result["status"] == "succeeded"
+
+    trace_reader = MidjourneyRetrieveTaskComponent()
+    trace_reader.api_key = "test-secret"
+    trace_reader.trace_id = "original-trace"
+    trace_reader.wait_seconds = 0
+    recovered = asyncio.run(trace_reader.run()).data
+    assert calls[-1] == ("/midjourney/tasks", {"action": "retrieve", "trace_id": "original-trace"})
+    assert recovered["task_id"] == "midjourney-task-1"
+    assert len(calls) == 3
+
+
 def test_pending_trace_without_task_id_remains_queryable() -> None:
     result = normalize(
         {"finished_at": None, "response": None},
@@ -435,6 +486,41 @@ def test_pending_trace_without_task_id_remains_queryable() -> None:
     assert result["status"] == "pending"
     assert result["task_id"] == ""
     assert result["trace_id"] == "known-trace"
+
+
+def test_midjourney_preview_requires_a_terminal_marker() -> None:
+    preview = {"id": "task-1", "response": {"raw_image_url": "https://example.org/preview.png"}}
+    pending = normalize(preview, service="midjourney", retrieved=True, requested_task_id="task-1")
+    assert pending["status"] == "pending"
+    assert pending["media_urls"] == []
+
+    preview["finished_at"] = 1791504000
+    completed = normalize(preview, service="midjourney", retrieved=True, requested_task_id="task-1")
+    assert completed["status"] == "succeeded"
+    assert completed["media_urls"] == ["https://example.org/preview.png"]
+
+
+def test_midjourney_restricted_access_returns_403_without_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def reject(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        assert request.headers["authorization"] == "Bearer test-secret"
+        return httpx.Response(403, json={"message": "test-secret should stay private"})
+
+    transport = httpx.MockTransport(reject)
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "lfx_acedatacloud.client.httpx.AsyncClient",
+        lambda **kwargs: original_client(transport=transport, **kwargs),
+    )
+    generate = MidjourneyGenerateComponent()
+    generate.api_key = "test-secret"
+    generate.prompt = "A mountain landscape"
+    with pytest.raises(AceAPIError, match="403") as caught:
+        asyncio.run(generate.run())
+    assert calls == ["/midjourney/imagine"]
+    assert "test-secret" not in str(caught.value)
 
 
 def test_pending_preview_is_not_a_completed_result() -> None:

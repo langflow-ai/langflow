@@ -175,7 +175,8 @@ def normalize(
     urls = media_urls(safe)
     completed_by_state = bool(states) and all(state in _DONE for state in states)
     completed_by_record = bool(retrieved and isinstance(body, dict) and body.get("finished_at") and response)
-    completed_by_url = bool(retrieved and urls and not states)
+    # Midjourney may return a preview URL before a terminal marker is present.
+    completed_by_url = bool(retrieved and service != "midjourney" and urls and not states)
     if (
         service == "acemusic"
         and isinstance(response, dict)

@@ -98,20 +98,28 @@
       "target_version": "1.14.0"
     },
     {
-      "id": "da63e16020ac5baf02dfa18846873ba0c2b5fa221923a85acbc9f5f2ba9d98dc",
-      "reason": "Document this intentional removal from the public bundle and the corresponding saved-flow migration.",
-      "release_note": "docs/release_notes/compatibility/lfx-acedatacloud-da63e16020ac.md",
-      "distribution": "lfx-acedatacloud",
-      "source_version": "0.1.7",
-      "target_version": "0.2.0.dev0"
+      "id": "9892bb6df3c4ef762a3e4a9a96e224d3fefeda2d144a29879aff4153fb70d736",
+      "reason": "Accept the documented ALTK Agent retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-9892bb6df3c4.md",
+      "distribution": "langflow",
+      "source_version": "1.13.5",
+      "target_version": "1.14.0"
     },
     {
-      "id": "7ee4cb76eb1c1703320104c827f08a61ef9724c31a72998fe1bfa3fab1286ced",
-      "reason": "Document this intentional removal from the public bundle and the corresponding saved-flow migration.",
-      "release_note": "docs/release_notes/compatibility/lfx-acedatacloud-7ee4cb76eb1c.md",
-      "distribution": "lfx-acedatacloud",
-      "source_version": "0.1.7",
-      "target_version": "0.2.0.dev0"
+      "id": "8579fefbbf758ed944afdb98f22947ce966725e2e853993fff6790975c1bea74",
+      "reason": "Accept the documented Chroma Vector Store retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-8579fefbbf75.md",
+      "distribution": "langflow",
+      "source_version": "1.13.5",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "0580e2ab8062f159f6f31c0a5fded5181f1c08a92bf16c214b70daf79f9b1310",
+      "reason": "Accept the documented Local DB retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-0580e2ab8062.md",
+      "distribution": "langflow",
+      "source_version": "1.13.5",
+      "target_version": "1.14.0"
     },
     {
       "id": "f533e2e4321cd09b6aaf75d62f7aad28fa9bc073f7f20197d46a903cf00cbb9c",
