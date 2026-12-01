@@ -286,8 +286,12 @@ async def test_a_resumed_run_reports_the_outputs_built_before_the_pause(early_fi
     assert extract_structured_result(results)["component_id"] == "out_early"
 
 
-@pytest.mark.parametrize("where", ["before", "after", "beside"])
-async def test_a_resumed_run_lists_its_results_in_the_order_a_run_that_never_paused_builds_them(where, store) -> None:
+@pytest.mark.parametrize(
+    ("where", "first_output"), [("before", "out_a"), ("after", "out_a"), ("beside", "out_a"), ("parallel", "out_b")]
+)
+async def test_a_resumed_run_lists_its_results_in_the_order_a_run_that_never_paused_builds_them(
+    where, first_output, store
+) -> None:
     approve = {"action_id": "approve", "values": {}}
     never_paused = graph_from(chat_outputs_payload(where))
     never_paused.set_run_id("job-1")
@@ -303,8 +307,7 @@ async def test_a_resumed_run_lists_its_results_in_the_order_a_run_that_never_pau
 
     assert asked, "the run never paused"
     assert [r.vertex.id for r in results] == expected
-    # lfx run prints the first Chat Output listed: out_a, which a run builds first though the nodes list out_b first.
-    assert extract_structured_result(results)["component_id"] == "out_a"
+    assert extract_structured_result(results)["component_id"] == first_output
 
 
 def _two_hitl_graph(store, *, job_id="job-1"):
