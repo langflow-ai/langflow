@@ -1,0 +1,89 @@
+---
+title: Groundsocial
+slug: /bundles-groundsocial
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Groundsocial** bundle.
+
+[Groundsocial](https://groundsocial.dev) is a social and web data API.
+It returns public posts, comments, profiles and search results from Reddit, X, TikTok, Instagram, YouTube, Threads, Bluesky, LinkedIn, Hacker News and more than 70 other platforms, mostly in each platform's own JSON shape.
+
+All components need a Groundsocial API key.
+[Sign in](https://groundsocial.dev/app) to create one (new accounts get 100 free credits), then enter it in the **Groundsocial API Key** field, or store it in a [global variable](/configuration-global-variables) named `GROUNDSOCIAL_API_KEY`.
+
+Langflow only sends requests to `api.groundsocial.dev`.
+Each successful request uses Groundsocial credits; most cost 1 credit.
+Not-found targets and failed requests are free.
+The price of every endpoint is listed in the [Groundsocial API reference](https://groundsocial.dev/docs/api).
+
+For more information, see the [Groundsocial documentation](https://groundsocial.dev/docs).
+
+## Groundsocial Social Search
+
+This component searches one query across several platforms at once and merges the answers into one list.
+
+It outputs a [`Table`](/data-types#table) with one row per post.
+The `text` is the post's text, or its title for Reddit and Hacker News stories.
+The other columns include `platform`, `id`, `url`, `title`, `author`, `created_at`, `likes`, `comments`, `shares`, and `views`.
+
+Each platform that answers is charged at its own price. For example, Reddit search is 2 credits and X search is 10 credits.
+
+### Groundsocial Social Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Groundsocial API Key (`api_key`) | SecretString | Input parameter. Your Groundsocial API key. |
+| Query (`query`) | String | Input parameter. The words to search for. |
+| Platforms (`platforms`) | Multiselect | Input parameter. Any of `reddit`, `x`, `bluesky`, `threads`, `tiktok`, `youtube`, `hackernews`, `pinterest`, `stackoverflow`, `github`, `facebook`, `rumble`, and `polymarket`. Default: `reddit`, `hackernews`, `bluesky`, `threads`, `youtube`. |
+| Since (`since`) | String | Input parameter. Only posts on or after this date, as `YYYY-MM-DD` or ISO 8601. |
+| Sort (`sort`) | Dropdown | Input parameter. `relevance` (each platform's own ranking), `date` (newest first), or `engagement`. Default: `relevance`. |
+| Max Results (`limit`) | Integer | Input parameter. Rows to return, from 1 to 500. Default: `25`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Groundsocial to answer. Default: `60`. |
+
+## Groundsocial Profile
+
+This component gets one public account's profile on X, TikTok, Instagram, Threads, Reddit, Bluesky, YouTube, or a LinkedIn company page.
+
+It outputs a [`Data`](/data-types#json) object in the platform's own shape, such as follower counts, verification and links.
+The `text` is the account's bio or description when it has one.
+
+### Groundsocial Profile parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Groundsocial API Key (`api_key`) | SecretString | Input parameter. Your Groundsocial API key. |
+| Platform (`platform`) | Dropdown | Input parameter. One of `x`, `tiktok`, `instagram`, `threads`, `reddit`, `bluesky`, `youtube`, or `linkedin_company`. A LinkedIn company page costs 5 credits; the others cost 1. |
+| Handle (`handle`) | String | Input parameter. The handle, username, channel, or company page name, with or without a leading `@`, or the profile URL. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Groundsocial to answer. Default: `60`. |
+
+## Groundsocial API Request
+
+This component calls any Groundsocial read endpoint by its path, such as `/v1/reddit/posts/1y1u285` for a Reddit thread with its comments or `/v1/youtube/videos/dQw4w9WgXcQ/transcript` for a YouTube transcript.
+
+It outputs the endpoint's JSON answer as a [`Data`](/data-types#json) object.
+
+The path must start with `/v1/`. Every endpoint, its parameters and its price are listed in the [Groundsocial API reference](https://groundsocial.dev/docs/api).
+
+### Groundsocial API Request parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Groundsocial API Key (`api_key`) | SecretString | Input parameter. Your Groundsocial API key. |
+| Endpoint Path (`path`) | String | Input parameter. The endpoint path with its values filled in. |
+| Query Parameters (`params`) | Dict | Input parameter. Optional query parameters, such as `sort` set to `new` and `limit` set to `25`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Groundsocial to answer. Default: `60`. |
+
+## See also
+
+* [**SocialScrape** bundle](./bundles-socialscrape)
+* [**Olostep** bundle](./bundles-olostep)

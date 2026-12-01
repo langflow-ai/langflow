@@ -5325,6 +5325,21 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "GroundsocialProfileComponent",
+      "target": "ext:groundsocial:GroundsocialProfileComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "GroundsocialRequestComponent",
+      "target": "ext:groundsocial:GroundsocialRequestComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "GroundsocialSearchComponent",
+      "target": "ext:groundsocial:GroundsocialSearchComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [

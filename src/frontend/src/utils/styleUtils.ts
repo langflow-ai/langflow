@@ -480,6 +480,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Glean", name: "glean", icon: "Glean" },
   { display_name: "Google", name: "google", icon: "Google" },
   { display_name: "Groq", name: "groq", icon: "Groq" },
+  { display_name: "Groundsocial", name: "groundsocial", icon: "Share2" },
   {
     display_name: "Home Assistant",
     name: "homeassistant",
