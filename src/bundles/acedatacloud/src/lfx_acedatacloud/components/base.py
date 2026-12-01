@@ -20,7 +20,7 @@ from lfx.io import (
 from lfx.schema.data import Data
 
 from lfx_acedatacloud.client import normalize, post_json
-from lfx_acedatacloud.specs import FACE_PATHS, SERVICES, Field, Service
+from lfx_acedatacloud.specs import SERVICES, Field, Service
 
 TRACE_QUERY_SERVICES = frozenset({"gpt_image", "veo"})
 MAX_WAIT_SECONDS = 240
@@ -146,23 +146,6 @@ def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any
             raise ValueError(msg)
     if service.prompt_as_content:
         body["content"] = [{"type": "text", "text": body.pop("prompt")}]
-    if service.name == "face_transform":
-        action = body.pop("action", "keypoints")
-        if action not in FACE_PATHS:
-            msg = "Unsupported face action."
-            raise ValueError(msg)
-        path = FACE_PATHS[action]
-        if action == "swap":
-            if not body.get("source_image_url") or not body.get("target_image_url"):
-                msg = "Face swap requires both source and target image URLs."
-                raise ValueError(msg)
-            body.pop("image_url", None)
-        else:
-            if not body.get("image_url"):
-                msg = "Image URL is required for this face action."
-                raise ValueError(msg)
-            body.pop("source_image_url", None)
-            body.pop("target_image_url", None)
     if service.name == "google_search" and body.get("image_size") and body.get("type") != "images":
         msg = "Image size applies only to image search."
         raise ValueError(msg)

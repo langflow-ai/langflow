@@ -234,40 +234,6 @@ SERVICES: dict[str, Service] = {
         ),
         advanced=("image_url", "aspect_ratio", "callback_url", "async"),
     ),
-    "face_transform": Service(
-        "face_transform",
-        "Face Transform",
-        "/face/analyze",
-        None,
-        (
-            Field(
-                "action",
-                "Action",
-                default="keypoints",
-                options=(
-                    "keypoints",
-                    "beautify",
-                    "age",
-                    "gender",
-                    "swap",
-                    "cartoon",
-                    "liveness",
-                ),
-            ),
-            Field("image_url", "Image URL"),
-            Field("source_image_url", "Source face URL"),
-            Field("target_image_url", "Target image URL"),
-        ),
-        advanced=(
-            "mode",
-            "face_model_version",
-            "need_rotate_detection",
-            "age",
-            "gender",
-            "callback_url",
-            "async",
-        ),
-    ),
     "flux": Service(
         "flux",
         "Flux",
@@ -354,14 +320,4 @@ SERVICES: dict[str, Service] = {
         fixed=(("action", "generate"),),
         advanced=("callback_url", "async"),
     ),
-}
-
-FACE_PATHS = {
-    "keypoints": "/face/analyze",
-    "beautify": "/face/beautify",
-    "age": "/face/change-age",
-    "gender": "/face/change-gender",
-    "swap": "/face/swap",
-    "cartoon": "/face/cartoon",
-    "liveness": "/face/detect-live",
 }

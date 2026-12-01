@@ -56,8 +56,9 @@ def test_manifest_loads_every_named_service_and_its_task_reader() -> None:
     result = load_extension(ROOT)
     assert not result.errors
     names = {component.class_name for component in result.components}
-    assert len(names) == 33
-    assert all("midjourney" not in name.lower() for name in names)
+    assert len(names) == 32
+    assert len(SERVICES) == 16
+    assert not {"MidjourneyGenerateComponent", "MidjourneyRetrieveTaskComponent", "FaceTransformComponent"} & names
     for slug, spec in SERVICES.items():
         related = [component for component in result.components if component.klass.service_name == slug]
         if slug == "acemusic":
@@ -249,15 +250,6 @@ def test_protocol_special_cases() -> None:
     assert body["model"] == "wan3.0-video"
     assert body["audio"] is False
     assert body["ratio"] == "16:9"
-    path, body, _ = sample(
-        "face_transform",
-        action="swap",
-        source_image_url="https://example.org/a.png",
-        target_image_url="https://example.org/b.png",
-    )
-    assert path == "/face/swap"
-    assert "action" not in body
-    assert "image_url" not in body
     with pytest.raises(ValueError, match="Image size applies only"):
         sample("google_search", query="test", extra_parameters={"image_size": "large"})
     with pytest.raises(ValueError, match="Unsupported additional parameter"):
