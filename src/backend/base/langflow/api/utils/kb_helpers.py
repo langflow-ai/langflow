@@ -138,6 +138,15 @@ def _coerce_backend_config_value(value: Any) -> dict[str, Any]:
     return {}
 
 
+def normalize_kb_name(name: str) -> str:
+    """The name a knowledge base is stored under: trimmed, with spaces as underscores.
+
+    One rule for every way to create one (the API and the component's create dialog), so a base made in the canvas can
+    be deployed: a name with a space is refused downstream, where resource names are a run of non-space characters.
+    """
+    return name.strip().replace(" ", "_")
+
+
 def validate_kb_name(kb_name: str) -> None:
     """Reject a KB name that could escape the per-user KB namespace.
 

@@ -657,8 +657,13 @@ class KnowledgeComponent(Component):
                     field_value.get("03_knowledge_backend")
                 )
                 ensure_storage_routing_allowed(backend_config, is_superuser=bool(current_user.is_superuser))
-                new_kb_name = field_value["01_new_kb_name"]
-                from langflow.api.utils.kb_helpers import local_chroma_rejection_reason, validate_kb_name
+                from langflow.api.utils.kb_helpers import (
+                    local_chroma_rejection_reason,
+                    normalize_kb_name,
+                    validate_kb_name,
+                )
+
+                new_kb_name = normalize_kb_name(field_value["01_new_kb_name"])
 
                 validate_kb_name(new_kb_name)
                 rejection = local_chroma_rejection_reason(backend_type, backend_config)
@@ -685,7 +690,7 @@ class KnowledgeComponent(Component):
                 build_config["knowledge_base"]["value"] = new_kb_name
                 await self._create_knowledge_base_record(
                     user_id=self.user_id,
-                    name=field_value["01_new_kb_name"],
+                    name=new_kb_name,
                     model_selection=model_selection,
                     backend_type=backend_type,
                     backend_config=backend_config,
