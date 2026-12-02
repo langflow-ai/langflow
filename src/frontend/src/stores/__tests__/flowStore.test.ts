@@ -179,6 +179,7 @@ import { checkCodeValidity } from "@/CustomNodes/helpers/check-code-validity";
 import type {
   APIClassType,
   LogsLogType,
+  Users,
   VertexBuildTypeAPI,
 } from "@/types/api";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
@@ -2617,6 +2618,97 @@ describe("useFlowStore", () => {
         error: ["humanInput.sharedPlaygroundUnsupported"],
       });
       expect(useFlowStore.getState().isBuilding).toBe(false);
+    });
+  });
+
+  describe("buildFlow — a Run Flow whose child may ask for a decision", () => {
+    const runFlowNode = {
+      ...mockNode,
+      id: "RunFlow-1",
+      data: { ...mockNode.data, id: "RunFlow-1", type: "RunFlow" },
+    } as AllNodeType;
+    let runFlowHITL: jest.Mock;
+    let runFlowAGUI: jest.Mock;
+
+    beforeAll(() => {
+      const bridge = jest.requireMock(
+        "@/controllers/API/agui/run-flow-bridge",
+      ) as { runFlowAGUI: jest.Mock; runFlowHITL: jest.Mock };
+      runFlowHITL = bridge.runFlowHITL;
+      runFlowAGUI = bridge.runFlowAGUI;
+      const flowsManager = jest.requireMock("../flowsManagerStore") as {
+        default: {
+          __setCurrentFlow: (flow: {
+            id: string;
+            name: string;
+            user_id: string;
+          }) => void;
+        };
+      };
+      flowsManager.default.__setCurrentFlow({
+        id: "flow-parent",
+        name: "Parent",
+        user_id: "owner-1",
+      });
+    });
+
+    beforeEach(() => {
+      runFlowHITL.mockReset();
+      runFlowAGUI.mockReset();
+      act(() => {
+        useFlowStore.setState({
+          nodes: [runFlowNode],
+          edges: [],
+          buildInfo: null,
+          flowBuildStatus: {},
+          isBuilding: false,
+          componentsToUpdate: [],
+        });
+      });
+    });
+
+    it("runs through the background path, which can pause for the child", async () => {
+      act(() => {
+        useFlowStore.setState({ playgroundPage: false });
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowHITL).toHaveBeenCalled();
+      expect(runFlowAGUI).not.toHaveBeenCalled();
+    });
+
+    it("still streams for a visitor of the shareable playground", async () => {
+      act(() => {
+        useFlowStore.setState({ playgroundPage: true });
+      });
+      useUtilityStore.setState({ clientId: "client-123" });
+      useAuthStore.setState({
+        isAuthenticated: false,
+        autoLogin: false,
+        userData: null,
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowAGUI).toHaveBeenCalled();
+      expect(runFlowHITL).not.toHaveBeenCalled();
+    });
+
+    it("runs the shareable playground's signed-in owner through the background path", async () => {
+      act(() => {
+        useFlowStore.setState({ playgroundPage: true });
+      });
+      useAuthStore.setState({
+        isAuthenticated: true,
+        autoLogin: false,
+        userData: { id: "owner-1" } as Users,
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowHITL).toHaveBeenCalled();
+      expect(runFlowAGUI).not.toHaveBeenCalled();
     });
   });
 
