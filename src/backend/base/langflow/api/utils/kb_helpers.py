@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import shutil
 import time
 import uuid
@@ -139,12 +140,13 @@ def _coerce_backend_config_value(value: Any) -> dict[str, Any]:
 
 
 def normalize_kb_name(name: str) -> str:
-    """The name a knowledge base is stored under: trimmed, with spaces as underscores.
+    """The name a knowledge base is stored under: trimmed, with every whitespace character as an underscore.
 
     One rule for every way to create one (the API and the component's create dialog), so a base made in the canvas can
-    be deployed: a name with a space is refused downstream, where resource names are a run of non-space characters.
+    be deployed: a name with a space or a tab is refused downstream, where resource names are a run of non-space
+    characters. Each character becomes one underscore, so a name the API stored before keeps its spelling.
     """
-    return name.strip().replace(" ", "_")
+    return re.sub(r"\s", "_", name.strip())
 
 
 def validate_kb_name(kb_name: str) -> None:

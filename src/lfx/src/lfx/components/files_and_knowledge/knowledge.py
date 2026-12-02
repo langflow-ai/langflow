@@ -666,6 +666,11 @@ class KnowledgeComponent(Component):
                 new_kb_name = normalize_kb_name(field_value["01_new_kb_name"])
 
                 validate_kb_name(new_kb_name)
+                # The name is normalized, so "Support Docs" may already exist as "Support_Docs": say so before the
+                # embedding check, in the API's words, instead of failing on the database's unique name.
+                if await self._knowledge_base_exists(user_id=self.user_id, name=new_kb_name):
+                    msg = f"Knowledge base '{new_kb_name}' already exists"
+                    raise ValueError(msg)
                 rejection = local_chroma_rejection_reason(backend_type, backend_config)
                 if rejection:
                     raise ValueError(rejection)
@@ -929,6 +934,14 @@ class KnowledgeComponent(Component):
             return backend_type, backend_config
         msg = "Chroma is retired. Choose SQLite, pgVector, or OpenSearch for a new knowledge base."
         raise ValueError(msg)
+
+    async def _knowledge_base_exists(self, *, user_id: Any, name: str) -> bool:
+        """Whether this user already has a knowledge base of that name."""
+        from uuid import UUID
+
+        from langflow.api.utils import knowledge_base_service
+
+        return await knowledge_base_service.get_by_user_and_name(UUID(str(user_id)), name) is not None
 
     async def _create_knowledge_base_record(
         self,
