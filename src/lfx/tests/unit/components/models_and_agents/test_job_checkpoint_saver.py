@@ -23,6 +23,7 @@ from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.types import Command
 from lfx.components.models_and_agents.agent_helpers.job_checkpoint_saver import (
     JobCheckpointSaver,
+    agent_state_kind,
 )
 
 
@@ -53,6 +54,9 @@ class ScriptedModel(BaseChatModel):
             )
         )
         return ChatResult(generations=[ChatGeneration(message=msg)])
+
+
+KIND = agent_state_kind("job-1", "Agent")
 
 
 def _store(*, delayed=False):
@@ -97,14 +101,14 @@ async def test_durable_saver_round_trip_pauses_persists_and_resumes() -> None:
     config = {"configurable": {"thread_id": "job-1"}}
 
     # Run 1: pauses at the gated tool; the paused thread is persisted to the blob store.
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     async for _ in _agent(saver).astream_events({"messages": [("user", "send 200")]}, version="v2", config=config):
         pass
 
-    assert ("job-1", "agent") in blobs, "paused thread was not persisted"
+    assert ("job-1", KIND) in blobs, "paused thread was not persisted"
 
     # Rebuild a FRESH saver from the stored blob alone (simulates a restart).
-    saver2 = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver2 = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     restored = await saver2.aget_tuple(config)
     assert restored is not None
     assert any(channel == "__interrupt__" for _task, channel, _value in restored.pending_writes)
@@ -132,12 +136,12 @@ async def test_saver_that_is_not_resuming_starts_a_new_thread_over_the_stored_on
     blobs, save_blob, load_blob = _store()
     config = {"configurable": {"thread_id": "job-1"}}
     # An earlier run of the Agent under this job id left its thread in the store.
-    async for _ in _agent(JobCheckpointSaver("job-1", save_blob, load_blob)).astream_events(
+    async for _ in _agent(JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)).astream_events(
         {"messages": [("user", "send 200")]}, version="v2", config=config
     ):
         pass
 
-    fresh = JobCheckpointSaver("job-1", save_blob, load_blob, resume=False)
+    fresh = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND, resume=False)
     assert await fresh.aget_tuple(config) is None
 
     agent = _agent(fresh)
@@ -148,13 +152,13 @@ async def test_saver_that_is_not_resuming_starts_a_new_thread_over_the_stored_on
     assert [m.content for m in state.values["messages"] if isinstance(m, HumanMessage)] == ["send 300"]
     # After its first save the saver reads its own thread, so its pause is found.
     assert state.interrupts
-    assert ("job-1", "agent") in blobs
+    assert ("job-1", KIND) in blobs
 
 
 @pytest.mark.asyncio
 async def test_durable_saver_async_only() -> None:
     _blobs, save_blob, load_blob = _store()
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     with pytest.raises(NotImplementedError):
         saver.get_tuple({"configurable": {"thread_id": "job-1"}})
 
@@ -163,7 +167,7 @@ async def test_durable_saver_async_only() -> None:
 @pytest.mark.parametrize("with_parent", [False, True])
 async def test_writes_before_checkpoint_are_restored_by_fresh_saver(with_parent):
     blobs, save_blob, load_blob = _store()
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     config = {"configurable": {"thread_id": "job-1", "checkpoint_ns": ""}}
     if with_parent:
         config = await saver.aput(config, empty_checkpoint(), {"source": "input", "step": -1}, {})
@@ -172,18 +176,18 @@ async def test_writes_before_checkpoint_are_restored_by_fresh_saver(with_parent)
     target = {"configurable": {**config["configurable"], "checkpoint_id": checkpoint["id"]}}
     await saver.aput_writes(target, [("__interrupt__", "new-approval")], "task-1")
     # Rebuild before the checkpoint arrives: future writes must be durable too.
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     await saver.aput(config, checkpoint, {"source": "loop", "step": 0}, {})
-    restored = await JobCheckpointSaver("job-1", save_blob, load_blob).aget_tuple(target)
+    restored = await JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND).aget_tuple(target)
     assert restored is not None
     assert restored.pending_writes == [("task-1", "__interrupt__", "new-approval")]
-    assert ("job-1", "agent") in blobs
+    assert ("job-1", KIND) in blobs
 
 
 @pytest.mark.asyncio
 async def test_writes_are_scoped_to_target_checkpoint_and_retired():
     _blobs, save_blob, load_blob = _store()
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     config = {"configurable": {"thread_id": "job-1", "checkpoint_ns": ""}}
     first, second, third = empty_checkpoint(), empty_checkpoint(), empty_checkpoint()
     first_config = await saver.aput(config, first, {"source": "input", "step": -1}, {})
@@ -204,7 +208,7 @@ async def test_writes_are_scoped_to_target_checkpoint_and_retired():
 @pytest.mark.asyncio
 async def test_checkpoint_advances_do_not_retain_historical_write_payloads():
     blobs, save_blob, load_blob = _store()
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     config = {"configurable": {"thread_id": "job-1", "checkpoint_ns": ""}}
     first_size = None
     for step in range(50):
@@ -214,7 +218,7 @@ async def test_checkpoint_advances_do_not_retain_historical_write_payloads():
         config = await saver.aput(config, checkpoint, {"source": "loop", "step": step}, {})
         latest = await saver.aget_tuple(config)
         assert latest.pending_writes == [("task-1", "__interrupt__", "x" * 100)]
-        size = len(blobs[("job-1", "agent")])
+        size = len(blobs[("job-1", KIND)])
         first_size = size if first_size is None else first_size
         assert size <= first_size + 256
 
@@ -222,15 +226,15 @@ async def test_checkpoint_advances_do_not_retain_historical_write_payloads():
 @pytest.mark.asyncio
 async def test_legacy_blob_and_multiple_writes_for_same_checkpoint():
     blobs, save_blob, load_blob = _store()
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     config = await saver.aput(
         {"configurable": {"thread_id": "job-1"}}, empty_checkpoint(), {"source": "input", "step": -1}, {}
     )
     await saver.aput_writes(config, [("__interrupt__", "legacy-approval")], "task-1")
-    legacy = json.loads(blobs[("job-1", "agent")])
+    legacy = json.loads(blobs[("job-1", KIND)])
     legacy.pop("future_writes", None)
-    blobs[("job-1", "agent")] = json.dumps(legacy)
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    blobs[("job-1", KIND)] = json.dumps(legacy)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     restored = await saver.aget_tuple(config)
     assert restored.pending_writes == [("task-1", "__interrupt__", "legacy-approval")]
     await saver.aput_writes(config, [("channel", "another-write")], "task-2")
@@ -258,13 +262,13 @@ async def test_delayed_store_restores_interrupt_and_honors_decision(decision):
         return f"transferred {amount}"
 
     config = {"configurable": {"thread_id": "job-1"}}
-    saver = JobCheckpointSaver("job-1", save_blob, load_blob)
+    saver = JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND)
     async for _ in _agent(saver, [tracked_transfer]).astream_events(
         {"messages": [("user", "send 200")]}, version="v2", config=config
     ):
         pass
     assert executed == []
-    agent = _agent(JobCheckpointSaver("job-1", save_blob, load_blob), [tracked_transfer])
+    agent = _agent(JobCheckpointSaver("job-1", save_blob, load_blob, kind=KIND), [tracked_transfer])
     pending = await agent.aget_state(config)
     assert pending.interrupts
     async for _ in agent.astream_events(
