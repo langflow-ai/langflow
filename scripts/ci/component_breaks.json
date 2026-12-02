@@ -96,6 +96,30 @@
       "distribution": "langflow",
       "source_version": "1.13.4",
       "target_version": "1.14.0"
+    },
+    {
+      "id": "9892bb6df3c4ef762a3e4a9a96e224d3fefeda2d144a29879aff4153fb70d736",
+      "reason": "Accept the documented ALTK Agent retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-9892bb6df3c4.md",
+      "distribution": "langflow",
+      "source_version": "1.13.5",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "8579fefbbf758ed944afdb98f22947ce966725e2e853993fff6790975c1bea74",
+      "reason": "Accept the documented Chroma Vector Store retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-8579fefbbf75.md",
+      "distribution": "langflow",
+      "source_version": "1.13.5",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "0580e2ab8062f159f6f31c0a5fded5181f1c08a92bf16c214b70daf79f9b1310",
+      "reason": "Accept the documented Local DB retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-0580e2ab8062.md",
+      "distribution": "langflow",
+      "source_version": "1.13.5",
+      "target_version": "1.14.0"
     }
   ]
 }

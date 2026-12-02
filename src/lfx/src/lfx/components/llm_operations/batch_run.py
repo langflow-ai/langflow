@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import toml  # type: ignore[import-untyped]
 
+from lfx.base.models.model import _normalize_message_content
 from lfx.base.models.unified_models import (
     get_llm,
     handle_model_input_update,
@@ -30,6 +31,7 @@ from lfx.io import (
 from lfx.log.logger import logger
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.token_usage import accumulate_usage, extract_usage_from_message
+from lfx.services.tracing.base import callback_invocation_scope
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -163,6 +165,23 @@ class BatchRunComponent(Component):
         """Convert a dictionary (row) into a TOML-formatted string."""
         formatted_dict = {str(col): {"value": str(val)} for col, val in row.items()}
         return toml.dumps(formatted_dict)
+
+    @staticmethod
+    def _normalize_response_content(content: str | list[str | dict[str, Any]]) -> str:
+        """Keep provider refusal text in the response column."""
+        if not isinstance(content, list):
+            return content
+
+        blocks = []
+        for block in content:
+            provider_block = block
+            if isinstance(block, dict) and block.get("type") == "non_standard":
+                provider_block = block.get("value")
+            if isinstance(provider_block, dict) and provider_block.get("type") == "refusal":
+                blocks.append({"type": "text", "text": provider_block.get("refusal")})
+            else:
+                blocks.append(block)
+        return _normalize_message_content(blocks)
 
     def _create_base_row(
         self, original_row: dict[str, Any], model_response: str = "", batch_index: int = -1
@@ -393,12 +412,13 @@ class BatchRunComponent(Component):
             # Configure the model with project info and callbacks
             # Some models (e.g., ChatWatsonx) may have serialization issues with with_config()
             # due to SecretStr or other non-serializable attributes
+            callbacks = self.get_langchain_callbacks()
             try:
                 model = model.with_config(
                     {
                         "run_name": self.display_name,
                         "project_name": self.get_project_name(),
-                        "callbacks": self.get_langchain_callbacks(),
+                        "callbacks": callbacks,
                     }
                 )
             except (TypeError, ValueError, AttributeError) as e:
@@ -409,8 +429,9 @@ class BatchRunComponent(Component):
                 )
             # Process bounded batches and track progress. Provider rate-limit responses
             # shrink the active batch size and retry only the requests that were limited.
-            batch_responses = await self._run_conversations(model, conversations)
-            responses_with_idx = list(zip(range(len(conversations)), batch_responses, strict=True))
+            with callback_invocation_scope(callbacks):
+                batch_responses = await self._run_conversations(model, conversations)
+                responses_with_idx = list(zip(range(len(conversations)), batch_responses, strict=True))
 
             # Sort by index to maintain order
             responses_with_idx.sort(key=lambda x: x[0])
@@ -422,7 +443,8 @@ class BatchRunComponent(Component):
             ):
                 response_msg = response[1]
                 self._token_usage = accumulate_usage(self._token_usage, extract_usage_from_message(response_msg))
-                response_text = response_msg.content if hasattr(response_msg, "content") else str(response_msg)
+                response_content = response_msg.content if hasattr(response_msg, "content") else str(response_msg)
+                response_text = self._normalize_response_content(response_content)
                 row = self._create_base_row(
                     cast("dict[str, Any]", original_row), model_response=response_text, batch_index=idx
                 )
