@@ -166,6 +166,23 @@ class BatchRunComponent(Component):
         formatted_dict = {str(col): {"value": str(val)} for col, val in row.items()}
         return toml.dumps(formatted_dict)
 
+    @staticmethod
+    def _normalize_response_content(content: str | list[str | dict[str, Any]]) -> str:
+        """Keep provider refusal text in the response column."""
+        if not isinstance(content, list):
+            return content
+
+        blocks = []
+        for block in content:
+            provider_block = block
+            if isinstance(block, dict) and block.get("type") == "non_standard":
+                provider_block = block.get("value")
+            if isinstance(provider_block, dict) and provider_block.get("type") == "refusal":
+                blocks.append({"type": "text", "text": provider_block.get("refusal")})
+            else:
+                blocks.append(block)
+        return _normalize_message_content(blocks)
+
     def _create_base_row(
         self, original_row: dict[str, Any], model_response: str = "", batch_index: int = -1
     ) -> dict[str, Any]:
@@ -427,7 +444,7 @@ class BatchRunComponent(Component):
                 response_msg = response[1]
                 self._token_usage = accumulate_usage(self._token_usage, extract_usage_from_message(response_msg))
                 response_content = response_msg.content if hasattr(response_msg, "content") else str(response_msg)
-                response_text = _normalize_message_content(response_content)
+                response_text = self._normalize_response_content(response_content)
                 row = self._create_base_row(
                     cast("dict[str, Any]", original_row), model_response=response_text, batch_index=idx
                 )
