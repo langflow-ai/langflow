@@ -245,7 +245,6 @@
         "GET|/{project_id}/flow-outputs|read_project_flow_outputs|read|authenticated",
         "POST|/{project_id}/flow-baseline|prepare_project_flow_baseline|read|authenticated",
         "POST|/{project_id}/flow-outputs/validate|validate_project_flow_outputs|read|authenticated",
-        "GET|/{project_id}/tool-definitions|read_local_tool_definitions|read|authenticated",
         "PATCH|/{project_id}|update_project|write|authenticated",
         "PUT|/{project_id}|upsert_project|write|authenticated",
         "DELETE|/{project_id}|delete_project|delete|authenticated",
@@ -292,6 +291,23 @@
       "routes": [
         "GET|/{project_id}/tool-pack|read_tool_pack|read|authenticated",
         "GET|/{project_id}/skill-pack|read_skill_pack|read|authenticated"
+      ]
+    },
+    {
+      "family": "project_harness",
+      "source": "api/v1/project_harness.py",
+      "resource": "project",
+      "domain": "workspace, then global",
+      "privacy": "another user's project and a denied project are returned as 404; flows whose bindings the caller cannot read are omitted",
+      "side_effects": "read-only; load only the caller's own Agent Harness project, authorize it, then authorize every flow binding before returning definitions",
+      "frontend": "the agent harness reviews local tool definitions through this route; a project the caller cannot read answers 404",
+      "personas": "canonical_v1",
+      "test_references": [
+        "src/backend/tests/unit/api/v1/test_local_harness_tools.py::test_tool_definitions_hide_other_users_projects",
+        "src/backend/tests/unit/api/v1/test_project_save_hooks.py::test_shared_type_guard_authorizes_before_revealing_type"
+      ],
+      "routes": [
+        "GET|/{project_id}/tool-definitions|read_local_tool_definitions|read|authenticated"
       ]
     },
     {
