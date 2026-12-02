@@ -143,7 +143,7 @@ class TestLangfuseTracerV4:
                 handler._detach_observation(runs[name])
         assert context.get_current() is initial
 
-    def test_callback_scope_handles_completion_after_sibling_removed_state(self):
+    def test_callback_scope_handles_completion_after_sibling_removed_state(self, caplog):
         import contextvars
 
         from langflow.services.tracing.langfuse import _langchain_handler_cls
@@ -170,31 +170,33 @@ class TestLangfuseTracerV4:
         class Observation:
             _otel_span = trace.INVALID_SPAN
 
-        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={})
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "sync-user"})
         first_run, second_run = uuid.uuid4(), uuid.uuid4()
         initial_context = context.get_current()
 
         from lfx.services.tracing.base import callback_invocation_scope
 
-        with callback_invocation_scope([handler]):
+        with caplog.at_level("ERROR", logger="opentelemetry.context"), callback_invocation_scope([handler]):
             handler._attach_observation(first_run, Observation())
             handler._attach_observation(second_run, Observation())
 
             # LangChain can invoke a sibling's completion callback from a
-            # copied ContextVar context. Complete the older run first while
-            # the newer run is active, then complete the newer run in the
-            # original context.
+            # copied ContextVar context. Complete the active run there;
+            # the remaining run must stay attached for the delayed owner
+            # callback in the original context.
             copied_context = contextvars.copy_context()
-            copied_context.run(handler._detach_observation, first_run)
+            copied_context.run(handler._detach_observation, second_run)
 
-            assert first_run not in handler._runs
-            assert second_run in handler._runs
-            assert handler._states_by_run[second_run].scopes.keys() == {second_run}
+            assert second_run not in handler._runs
+            assert first_run in handler._runs
+            assert handler._states_by_run[first_run].scopes.keys() == {first_run}
+            assert context.get_value("langfuse.propagated.user_id") == "sync-user"
 
-            handler._detach_observation(second_run)
+            handler._detach_observation(first_run)
 
         assert not handler._runs
         assert context.get_current() is initial_context
+        assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
 
     def test_vendor_session_normalization_preserves_short_and_hashes_invalid_ids(self):
         from langflow.services.tracing.langfuse import LangFuseTracer

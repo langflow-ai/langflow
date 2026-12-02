@@ -63,6 +63,14 @@ def _context_without_langfuse_attributes(context: Any) -> Any:
     return clean_context
 
 
+def _detach_context_token_safely(token: Any) -> None:
+    """Detach an OTel token without logging when a copied context owns it."""
+    from opentelemetry.context import _RUNTIME_CONTEXT
+
+    with contextlib.suppress(Exception):
+        _RUNTIME_CONTEXT.detach(token)
+
+
 @dataclass
 class _CallbackPropagationScope:
     """One callback observation's active propagation context."""
@@ -374,13 +382,10 @@ def _langchain_handler_cls(base_cls: type) -> type:
                 state.active_run_id = None
                 return
             if scope.context_token is not None:
-                from opentelemetry import context
-
                 # AsyncCallbackManager may run start/end in different copied
                 # contextvars contexts. Detach only in the owning context; the
                 # lexical invocation scope owns caller-task restoration.
-                with contextlib.suppress(Exception):
-                    context.detach(scope.context_token)
+                _detach_context_token_safely(scope.context_token)
                 scope.context_token = None
             state.active_run_id = None
 
