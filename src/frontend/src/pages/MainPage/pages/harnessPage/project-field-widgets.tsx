@@ -69,6 +69,31 @@ export function renderProjectField({
   updateBinding,
   syntheticNodeClass,
 }: ProjectFieldContext): ReactNode {
+  const flowPicker = (extra: {
+    initialValue?: string;
+    initialConfig?: Record<string, unknown>;
+  }) => (
+    <HarnessFlowPicker
+      key={`${projectId}:${selectedAgentId}:${fieldName}`}
+      projectId={projectId}
+      fieldName={fieldName}
+      contract={field.flow_contract}
+      agentId={selectedAgentId}
+      value={
+        Array.isArray(bindings[fieldName]) ? undefined : bindings[fieldName]
+      }
+      disabled={isPending}
+      onChange={(binding) => updateBinding(fieldName, binding)}
+      {...extra}
+    />
+  );
+  // The form values a contract's baseline starts from, such as the Agent's iteration limit.
+  const initialConfig = Object.fromEntries(
+    (field.flow_contract?.binding?.initial_config_fields ?? []).map((name) => [
+      name,
+      values[name],
+    ]),
+  );
   const widgets: Record<string, () => ReactNode> = {
     long_text: () => (
       <>
@@ -87,24 +112,8 @@ export function renderProjectField({
             }
           />
         )}
-        {(field as { supports_flow_binding?: boolean })
-          .supports_flow_binding && (
-          <HarnessFlowPicker
-            key={`${projectId}:${selectedAgentId}:${fieldName}`}
-            projectId={projectId}
-            fieldName={fieldName}
-            contract={field.flow_contract}
-            agentId={selectedAgentId}
-            value={
-              Array.isArray(bindings[fieldName])
-                ? undefined
-                : bindings[fieldName]
-            }
-            initialValue={String(values[fieldName] ?? "")}
-            disabled={isPending}
-            onChange={(binding) => updateBinding(fieldName, binding)}
-          />
-        )}
+        {field.supports_flow_binding &&
+          flowPicker({ initialValue: String(values[fieldName] ?? "") })}
       </>
     ),
     skill_definitions: () => (
@@ -149,6 +158,16 @@ export function renderProjectField({
           }))
         }
       />
+    ),
+    loop_flow: () => (
+      <>
+        {!bindings[fieldName] && (
+          <p className="text-sm text-muted-foreground">
+            {i18n.t("harness.loopBuiltInHelp")}
+          </p>
+        )}
+        {flowPicker({ initialConfig })}
+      </>
     ),
     hook_flows: () => (
       <HookFlowPicker
@@ -229,25 +248,7 @@ export function renderProjectField({
           }
         />
       )}
-      {field.supports_flow_binding && (
-        <HarnessFlowPicker
-          key={`${projectId}:${selectedAgentId}:${fieldName}`}
-          projectId={projectId}
-          fieldName={fieldName}
-          contract={field.flow_contract}
-          agentId={selectedAgentId}
-          value={
-            Array.isArray(bindings[fieldName]) ? undefined : bindings[fieldName]
-          }
-          initialConfig={Object.fromEntries(
-            (field.flow_contract?.binding?.initial_config_fields ?? []).map(
-              (name) => [name, values[name]],
-            ),
-          )}
-          disabled={isPending}
-          onChange={(binding) => updateBinding(fieldName, binding)}
-        />
-      )}
+      {field.supports_flow_binding && flowPicker({ initialConfig })}
     </>
   ) : (
     <ParameterRenderComponent
@@ -277,4 +278,43 @@ export function renderProjectField({
       providerScope={{ projectId }}
     />
   );
+}
+
+/** What the summary shows for a field, keyed by the widget that renders it like `renderProjectField`. */
+export function summarizeProjectField({
+  fieldName,
+  field,
+  values,
+  bindings,
+  flows,
+}: Pick<
+  ProjectFieldContext,
+  "fieldName" | "field" | "values" | "bindings" | "flows"
+>): string {
+  const value = values[fieldName];
+  const binding = bindings[fieldName];
+  const bound =
+    binding && !Array.isArray(binding)
+      ? i18n.t("harness.flowImplementation", {
+          name:
+            flows.find((flow) => flow.id === binding.flow_id)?.name ??
+            i18n.t("harness.boundFlowUnavailable"),
+        })
+      : undefined;
+  const count = () => String(Array.isArray(value) ? value.length : 0);
+  const summaries: Record<string, () => string> = {
+    skill_pack_refs: count,
+    skill_definitions: count,
+    hook_flows: () =>
+      i18n.t("harness.hookCount", {
+        count: Array.isArray(binding) ? binding.length : 0,
+      }),
+    loop_flow: () => bound ?? i18n.t("harness.loopBuiltInSummary"),
+  };
+  const key = field.renders ?? "";
+  if (Object.hasOwn(summaries, key)) return summaries[key]();
+  if (bound) return bound;
+  return value === undefined || value === ""
+    ? "—"
+    : (field.option_labels?.[String(value)] ?? String(value));
 }

@@ -166,6 +166,7 @@ def test_registered_vocabulary_does_not_claim_unbuilt_baseline_flows():
         "ContextManager": "builtin:context",
         "Compactor": "builtin:compaction",
         "PermissionGate": "builtin:permission",
+        "AgenticLoop": "builtin:loop",
     }
     # These contracts are ready for runtime adapters; no inert fields are added to the form.
     assert set(get_project_type("agent-harness").field_names()) == {
@@ -183,6 +184,7 @@ def test_registered_vocabulary_does_not_claim_unbuilt_baseline_flows():
         "compaction_trigger_tokens",
         "compaction_keep_messages",
         "max_iterations",
+        "agentic_loop",
     }
 
 

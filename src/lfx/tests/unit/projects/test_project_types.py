@@ -106,11 +106,12 @@ class TestAgentHarness:
             "compaction_keep_messages",
             "max_iterations",
             "hooks",
+            "agentic_loop",
         )
 
     def test_the_form_reads_as_sections(self, harness):
         """The type decides how its own form is grouped, so the UI does not hardcode the order."""
-        assert harness.sections() == ("Instructions", "Model", "Tools", "Runtime", "Skills", "Hooks")
+        assert harness.sections() == ("Instructions", "Model", "Tools", "Runtime", "Skills", "Hooks", "Loop")
 
     def test_every_field_belongs_to_a_section(self, harness):
         assert all(field.section for field in harness.fields)
@@ -133,6 +134,7 @@ class TestAgentHarness:
             "tool_packs": "project_refs",
             "skill_packs": "skill_pack_refs",
             "hooks": "hook_flows",
+            "agentic_loop": "loop_flow",
         }
 
     def test_every_field_renders_with_a_shipped_widget(self, harness):

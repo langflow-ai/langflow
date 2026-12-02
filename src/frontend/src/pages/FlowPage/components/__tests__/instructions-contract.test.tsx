@@ -242,3 +242,37 @@ it.each([true, false])(
     );
   },
 );
+
+it.each([true, false])(
+  "validates a Loop flow from its marker or return URL (marker=%s)",
+  async (marked) => {
+    state.currentFlow = {
+      id: "loop",
+      folder_id: "project",
+      data: marked ? { harness_contract: { slot: "AgenticLoop" } } : {},
+    };
+    searchParams = new URLSearchParams(
+      marked ? "" : "harnessField=agentic_loop",
+    );
+    post.mockResolvedValue({ data: { valid: false, outputs: [] } });
+    render(<HarnessFlowContract />);
+    await tick();
+    expect(post).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.any(Object),
+      expect.objectContaining({ params: { field_name: "agentic_loop" } }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Loop output needs attention",
+    );
+    expect(
+      screen.getByText(/feed Execute Tool’s New Messages/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Return to Loop" }),
+    ).toHaveAttribute(
+      "href",
+      "/all/folder/project?tab=harness&field=agentic_loop",
+    );
+  },
+);

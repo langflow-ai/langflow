@@ -28,6 +28,75 @@ import {
 } from "../flow-binding";
 import { FlowBindingDependencies } from "./flow-binding-dependencies";
 
+/** Translation keys for each binding kind the contract names. Unknown kinds read as instructions. */
+const COPY = {
+  permission: {
+    title: "permissionFromFlow",
+    choose: "choosePermissionFlow",
+    create: "createPermissionFlow",
+    creating: "creatingPermissionFlow",
+    failed: "createPermissionFailed",
+    baseline: "permissionBaselineHelp",
+    empty: "noPermissionOutputs",
+    open: "openPermissionFlow",
+    version: "permissionBindingVersionHelp",
+    reset: "useFormValue",
+    unavailable: "bindingUnavailableHelp",
+  },
+  context: {
+    title: "contextFromFlow",
+    choose: "chooseContextFlow",
+    create: "createContextFlow",
+    creating: "creatingContextFlow",
+    failed: "createContextFailed",
+    baseline: "contextBaselineHelp",
+    empty: "noContextOutputs",
+    open: "openContextFlow",
+    version: "contextBindingVersionHelp",
+    reset: "useFormValue",
+    unavailable: "bindingUnavailableHelp",
+  },
+  compaction: {
+    title: "compactionFromFlow",
+    choose: "chooseCompactionFlow",
+    create: "createCompactionFlow",
+    creating: "creatingCompactionFlow",
+    failed: "createCompactionFailed",
+    baseline: "compactionBaselineHelp",
+    empty: "noCompactionOutputs",
+    open: "openCompactionFlow",
+    version: "compactionBindingVersionHelp",
+    reset: "useFormValue",
+    unavailable: "bindingUnavailableHelp",
+  },
+  instructions: {
+    title: "instructionsFromFlow",
+    choose: "chooseInstructionsFlow",
+    create: "createInstructionsFlow",
+    creating: "creatingInstructionsFlow",
+    failed: "createInstructionsFailed",
+    baseline: "instructionsBaselineHelp",
+    empty: "noInstructionOutputs",
+    open: "openInstructionsFlow",
+    version: "bindingVersionHelp",
+    reset: "useFormValue",
+    unavailable: "bindingUnavailableHelp",
+  },
+  loop: {
+    title: "loopFromFlow",
+    choose: "chooseLoopFlow",
+    create: "createLoopFlow",
+    creating: "creatingLoopFlow",
+    failed: "createLoopFailed",
+    baseline: "loopBaselineHelp",
+    empty: "noLoopOutputs",
+    open: "openLoopFlow",
+    version: "loopBindingVersionHelp",
+    reset: "useBuiltInLoop",
+    unavailable: "loopBindingUnavailableHelp",
+  },
+};
+
 export function HarnessFlowPicker({
   projectId,
   fieldName,
@@ -52,10 +121,8 @@ export function HarnessFlowPicker({
   const { t } = useTranslation();
   const options = contract?.binding;
   const kind =
-    options?.kind === "compaction" ||
-    options?.kind === "permission" ||
-    options?.kind === "context"
-      ? options.kind
+    options?.kind && Object.hasOwn(COPY, options.kind)
+      ? (options.kind as keyof typeof COPY)
       : "instructions";
   const isCompaction = options?.defaults.trigger_tokens !== undefined;
   const timed = options?.defaults.timeout_seconds !== undefined;
@@ -69,52 +136,7 @@ export function HarnessFlowPicker({
         initialConfig?.compaction_trigger_tokens ??
           options?.defaults.trigger_tokens,
       );
-  const copy = {
-    permission: {
-      title: "permissionFromFlow",
-      choose: "choosePermissionFlow",
-      create: "createPermissionFlow",
-      creating: "creatingPermissionFlow",
-      failed: "createPermissionFailed",
-      baseline: "permissionBaselineHelp",
-      empty: "noPermissionOutputs",
-      open: "openPermissionFlow",
-      version: "permissionBindingVersionHelp",
-    },
-    context: {
-      title: "contextFromFlow",
-      choose: "chooseContextFlow",
-      create: "createContextFlow",
-      creating: "creatingContextFlow",
-      failed: "createContextFailed",
-      baseline: "contextBaselineHelp",
-      empty: "noContextOutputs",
-      open: "openContextFlow",
-      version: "contextBindingVersionHelp",
-    },
-    compaction: {
-      title: "compactionFromFlow",
-      choose: "chooseCompactionFlow",
-      create: "createCompactionFlow",
-      creating: "creatingCompactionFlow",
-      failed: "createCompactionFailed",
-      baseline: "compactionBaselineHelp",
-      empty: "noCompactionOutputs",
-      open: "openCompactionFlow",
-      version: "compactionBindingVersionHelp",
-    },
-    instructions: {
-      title: "instructionsFromFlow",
-      choose: "chooseInstructionsFlow",
-      create: "createInstructionsFlow",
-      creating: "creatingInstructionsFlow",
-      failed: "createInstructionsFailed",
-      baseline: "instructionsBaselineHelp",
-      empty: "noInstructionOutputs",
-      open: "openInstructionsFlow",
-      version: "bindingVersionHelp",
-    },
-  }[kind];
+  const copy = COPY[kind];
   const createFlow = useCreateInstructionsFlow();
   const [creating, setCreating] = useState(false);
   const [creationError, setCreationError] = useState(false);
@@ -175,7 +197,7 @@ export function HarnessFlowPicker({
             setChoosing(false);
           }}
         >
-          {t("harness.useFormValue")}
+          {t(`harness.${copy.reset}`)}
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -298,7 +320,7 @@ export function HarnessFlowPicker({
           )}
           {!isLoading && value && !selected && (
             <p role="status" className="text-sm text-muted-foreground">
-              {t("harness.bindingUnavailableHelp")}
+              {t(`harness.${copy.unavailable}`)}
             </p>
           )}
           {value && selected && !sameBindingDefinition(value, selected) && (

@@ -64,6 +64,11 @@ const permissionBinding = {
   output_name: "permission",
   timeout_seconds: 2.5,
 };
+const loopBinding = {
+  ...instructionsBinding,
+  flow_id: "loop-source",
+  output_name: "last_message",
+};
 const hookBinding: HookBinding = {
   flow_id: "hook-source",
   node_id: "hook",
@@ -110,82 +115,74 @@ jest.mock("../components/instructions-flow-picker", () => ({
     onChange: (value: unknown) => void;
     fieldName: string;
     initialConfig?: unknown;
-  }) => (
-    <>
-      <button
-        type="button"
-        data-testid={
-          fieldName === "context_strategy"
-            ? "bind-context"
-            : fieldName === "compaction"
-              ? "bind-compaction"
-              : fieldName === "tool_policy"
-                ? "bind-permission"
-                : "bind-instructions"
-        }
-        data-initial-config={JSON.stringify(initialConfig)}
-        onClick={() =>
-          onChange(
-            value
-              ? undefined
-              : fieldName === "context_strategy"
-                ? contextBinding
-                : fieldName === "compaction"
-                  ? compactionBinding
-                  : fieldName === "tool_policy"
-                    ? permissionBinding
-                    : instructionsBinding,
-          )
-        }
-      >
-        {value ? "Unbind" : "Bind"}
-      </button>
-      {fieldName === "tool_policy" && (
-        <>
-          <button
-            data-testid="invalidate-permission"
-            onClick={() =>
-              onChange({ ...permissionBinding, timeout_seconds: NaN })
-            }
-          >
-            Invalid permission timeout
-          </button>
-        </>
-      )}
-      {fieldName === "context_strategy" && (
-        <>
-          <button
-            data-testid="invalidate-context"
-            onClick={() =>
-              onChange({ ...contextBinding, timeout_seconds: NaN })
-            }
-          >
-            Invalid context timeout
-          </button>
-        </>
-      )}
-      {fieldName === "compaction" && (
-        <>
-          <button
-            data-testid="invalidate-compaction-threshold"
-            onClick={() =>
-              onChange({ ...compactionBinding, trigger_tokens: 1.5 })
-            }
-          >
-            Invalid threshold
-          </button>
-          <button
-            data-testid="invalidate-compaction-timeout"
-            onClick={() =>
-              onChange({ ...compactionBinding, timeout_seconds: NaN })
-            }
-          >
-            Invalid timeout
-          </button>
-        </>
-      )}
-    </>
-  ),
+  }) => {
+    const pickers: Record<string, [string, unknown]> = {
+      context_strategy: ["bind-context", contextBinding],
+      compaction: ["bind-compaction", compactionBinding],
+      tool_policy: ["bind-permission", permissionBinding],
+      agentic_loop: ["bind-loop", loopBinding],
+    };
+    const [testId, binding] = pickers[fieldName] ?? [
+      "bind-instructions",
+      instructionsBinding,
+    ];
+    return (
+      <>
+        <button
+          type="button"
+          data-testid={testId}
+          data-initial-config={JSON.stringify(initialConfig)}
+          onClick={() => onChange(value ? undefined : binding)}
+        >
+          {value ? "Unbind" : "Bind"}
+        </button>
+        {fieldName === "tool_policy" && (
+          <>
+            <button
+              data-testid="invalidate-permission"
+              onClick={() =>
+                onChange({ ...permissionBinding, timeout_seconds: NaN })
+              }
+            >
+              Invalid permission timeout
+            </button>
+          </>
+        )}
+        {fieldName === "context_strategy" && (
+          <>
+            <button
+              data-testid="invalidate-context"
+              onClick={() =>
+                onChange({ ...contextBinding, timeout_seconds: NaN })
+              }
+            >
+              Invalid context timeout
+            </button>
+          </>
+        )}
+        {fieldName === "compaction" && (
+          <>
+            <button
+              data-testid="invalidate-compaction-threshold"
+              onClick={() =>
+                onChange({ ...compactionBinding, trigger_tokens: 1.5 })
+              }
+            >
+              Invalid threshold
+            </button>
+            <button
+              data-testid="invalidate-compaction-timeout"
+              onClick={() =>
+                onChange({ ...compactionBinding, timeout_seconds: NaN })
+              }
+            >
+              Invalid timeout
+            </button>
+          </>
+        )}
+      </>
+    );
+  },
 }));
 
 jest.mock("@/controllers/API/queries/folders/use-get-project-types", () => ({
@@ -1297,6 +1294,59 @@ const enablePermissionFields = () => {
     description: "",
   } as FlowType);
 };
+
+it("runs the built-in loop until a loop flow is bound, then names that flow", () => {
+  projectTypes = [
+    {
+      ...HARNESS,
+      template: {
+        ...HARNESS.template,
+        max_iterations: {
+          ...HARNESS.template.n_messages,
+          name: "max_iterations",
+          display_name: "Agent iterations per run",
+          value: 60,
+        },
+        agentic_loop: {
+          name: "agentic_loop",
+          flow_contract: slotContracts.agentic_loop,
+          display_name: "Loop",
+          type: "str",
+          section: "Loop",
+          renders: "loop_flow",
+          supports_flow_binding: true,
+          value: "",
+        },
+      },
+    },
+  ];
+  projectFlows!.push({
+    id: "loop-source",
+    name: "Research loop",
+    description: "",
+  } as FlowType);
+  renderPage();
+  const field = screen.getByTestId("harness-field-agentic_loop");
+  const summary = screen.getByTestId("harness-summary-detail-agentic_loop");
+  expect(field).toHaveTextContent("The agent uses its built-in loop");
+  expect(summary).toHaveTextContent("Built-in");
+  // The baseline's While Loop cap starts above the Agent's iteration limit.
+  expect(screen.getByTestId("bind-loop")).toHaveAttribute(
+    "data-initial-config",
+    JSON.stringify({ max_iterations: 60 }),
+  );
+
+  fireEvent.click(screen.getByTestId("bind-loop"));
+  expect(field).not.toHaveTextContent("The agent uses its built-in loop");
+  expect(summary).toHaveTextContent("Research loop · flow");
+  fireEvent.click(screen.getByTestId("harness-save-btn"));
+  expect(mockPatch.mock.lastCall[0].data.project_config.flow_bindings).toEqual({
+    agentic_loop: loopBinding,
+  });
+
+  fireEvent.click(screen.getByTestId("bind-loop"));
+  expect(summary).toHaveTextContent("Built-in");
+});
 
 it("creates Permissions from the current policy and restores that policy when unbound", () => {
   enablePermissionFields();
