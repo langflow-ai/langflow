@@ -85,7 +85,7 @@ async def initialize_agentic_global_variables(session: AsyncSession) -> None:
             if not await env_import_allowed(user.id):
                 # An account an extension keeps out of the automatic defaults (a serving plane's deployers and service
                 # accounts, whose variables are theirs to create) gets none of these either.
-                await logger.adebug(f"Skipping agentic variables for user: {user.username}")
+                await logger.adebug(f"Skipping agentic variables for user id {user.id}")
                 continue
             try:
                 await logger.adebug(f"Initializing agentic variables for user: {user.username}")
