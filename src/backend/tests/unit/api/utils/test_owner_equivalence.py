@@ -87,3 +87,30 @@ class TestWebhookGate:
         with patch(self._LOADER, AsyncMock(side_effect=HTTPException(status_code=404))):
             assert await equivalence.webhook_caller_may_act_as_owner("missing", CALLER_USER) is False
         predicate.assert_not_awaited()
+
+
+def test_a_webhook_run_by_its_owner_resolves_the_owners_connections_unattended() -> None:
+    from langflow.api.utils.execution_principal import FAMILY_WEBHOOK, execution_principal_for
+
+    owner = uuid.uuid4()
+    principal = execution_principal_for(
+        FAMILY_WEBHOOK,
+        user=SimpleNamespace(id=owner),
+        flow_owner_id=equivalence.webhook_connection_owner_id(owner, owner),
+    )
+    assert (principal.user_id, principal.interactive) == (str(owner), False)
+
+
+def test_an_equivalent_webhook_caller_resolves_its_own_connections_never_the_owners() -> None:
+    """Equivalence opens the webhook to the caller; it does not lend the owner's unattended connections. The run stays
+    non-interactive, so the caller's own connections still need the per-connection opt-in."""
+    from langflow.api.utils.execution_principal import FAMILY_WEBHOOK, execution_principal_for
+
+    owner, caller = uuid.uuid4(), uuid.uuid4()
+    principal = execution_principal_for(
+        FAMILY_WEBHOOK,
+        user=SimpleNamespace(id=caller),
+        flow_owner_id=equivalence.webhook_connection_owner_id(owner, caller),
+    )
+    assert (principal.user_id, principal.actor_id, principal.interactive) == (str(caller), str(caller), False)
+    assert principal.kind == "flow_owner"

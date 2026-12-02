@@ -79,7 +79,7 @@ from langflow.api.utils.execution_principal import (
 )
 from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
 from langflow.api.utils.migration_pause import writing_on
-from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
+from langflow.api.utils.owner_equivalence import caller_may_act_as_owner, webhook_connection_owner_id
 from langflow.api.v1.custom_component_policy import (
     CatalogPolicyHTTPException,
     enforce_catalog_policy_for_component_type,
@@ -533,7 +533,10 @@ async def simple_run_flow(
         execution_principal = execution_principal_for(
             execution_family,
             user=api_key_user,
-            flow_owner_id=flow.user_id,
+            # A webhook caller is the owner, or one the owner-equivalence seam admitted, which resolves its own.
+            flow_owner_id=webhook_connection_owner_id(flow.user_id, user_id)
+            if execution_family == FAMILY_WEBHOOK
+            else flow.user_id,
             interactive=interactive,
             end_user_id=getattr(input_request, "end_user_id", None),
         )

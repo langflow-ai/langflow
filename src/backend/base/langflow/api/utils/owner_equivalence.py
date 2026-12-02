@@ -79,10 +79,21 @@ async def webhook_caller_may_act_as_owner(flow_id_or_name: str, user: object) ->
     return await caller_may_act_as_owner(flow, user, "webhook")
 
 
+def webhook_connection_owner_id(flow_owner_id: object, caller_id: object) -> object:
+    """Whose connections a webhook run resolves: the owner's when the owner called, the caller's otherwise.
+
+    The webhook runs unattended under the owner's identity because in OSS only the owner may call it. A caller admitted
+    through this seam acts as the owner for the gate only: it is never lent the owner's connections, and resolves its
+    own under the same unattended (per-connection non-interactive opt-in) rule.
+    """
+    return caller_id if caller_id is not None else flow_owner_id
+
+
 __all__ = [
     "OWNER_EQUIVALENCE_PURPOSES",
     "OwnerEquivalencePurpose",
     "caller_may_act_as_owner",
     "register_owner_equivalence",
     "webhook_caller_may_act_as_owner",
+    "webhook_connection_owner_id",
 ]
