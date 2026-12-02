@@ -708,11 +708,12 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             update={"max_iterations": max(1, int(max_iterations if max_iterations is not None else 15))}
         )
         evidence.configuration = capture_agent_configuration(self, llm, policy)
-        from lfx.projects.compaction import CompactionFlowRunner, parse_compaction_binding
-        from lfx.projects.context import ContextFlowRunner, parse_context_binding
+        from lfx.projects.builtin_slots import COMPACTOR, CONTEXT_MANAGER, PERMISSION_GATE
+        from lfx.projects.compaction import CompactionFlowRunner
+        from lfx.projects.context import ContextFlowRunner
 
-        context_binding = parse_context_binding(getattr(self, "context_binding", ""))
-        compaction_binding = parse_compaction_binding(getattr(self, "compaction_binding", ""))
+        context_binding = CONTEXT_MANAGER.parse_binding(getattr(self, "context_binding", ""))
+        compaction_binding = COMPACTOR.parse_binding(getattr(self, "compaction_binding", ""))
         if compaction_binding or context_binding or policy.context_strategy != "all" or policy.compaction != "off":
             from lfx.components.models_and_agents.agent_helpers.harness_middleware import (
                 HarnessCompactionMiddleware,
@@ -738,9 +739,8 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             DenyToolsMiddleware,
             ToolApprovalMiddleware,
         )
-        from lfx.projects.permissions import parse_permission_binding
 
-        permission_binding = parse_permission_binding(getattr(self, "permission_binding", ""))
+        permission_binding = PERMISSION_GATE.parse_binding(getattr(self, "permission_binding", ""))
         if not permission_binding and policy.tool_policy == "deny" and (self.tools or skills.packs):
             middleware.append(DenyToolsMiddleware())
         interrupt_on = self._gated_interrupt_on()
