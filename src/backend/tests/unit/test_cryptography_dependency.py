@@ -65,13 +65,16 @@ def test_published_core_packages_require_patched_cryptography() -> None:
         assert _requires_at_least(cryptography[0], CRYPTOGRAPHY_FLOOR)
 
 
-def test_uv_overrides_enforce_the_security_floor_and_compatibility_valve() -> None:
+def test_uv_resolution_enforces_the_security_floor_and_compatibility_valve() -> None:
     """Universal uv resolution must not retain a vulnerable or incompatible fork."""
-    overrides = _load_toml(REPO_ROOT / "pyproject.toml")["tool"]["uv"]["override-dependencies"]
+    uv_settings = _load_toml(REPO_ROOT / "pyproject.toml")["tool"]["uv"]
+    overrides = uv_settings["override-dependencies"]
 
-    cryptography = _requirements(overrides, "cryptography")
+    cryptography = _requirements(uv_settings["constraint-dependencies"], "cryptography")
     assert len(cryptography) == 1
     assert _requires_at_least(cryptography[0], CRYPTOGRAPHY_FLOOR)
+    # An override would also erase dependents' upper bounds, such as msal's cryptography<51.
+    assert not _requirements(overrides, "cryptography")
 
     langchain_litellm = _requirements(overrides, "langchain-litellm")
     assert len(langchain_litellm) == 1
