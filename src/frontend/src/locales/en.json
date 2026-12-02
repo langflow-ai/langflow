@@ -555,6 +555,7 @@
   "sidebar.projectCreateError": "Unable to create project.",
   "sidebar.downloadError": "An error occurred while downloading your project.",
   "sidebar.renameError": "An error occurred while renaming your project.",
+  "sidebar.projectNameAlreadyExists": "Project name already exists",
   "sidebar.emptyMessage": "Start creating a project or flow",
   "sidebar.bundles.reload.action": "Reload",
   "sidebar.bundles.reload.overflowAria": "Open actions for {{bundle}}",

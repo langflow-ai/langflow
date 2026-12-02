@@ -2421,6 +2421,7 @@
   "sidebar.download": "ダウンロード",
   "sidebar.downloadError": "プロジェクトのダウンロード中にエラーが発生しました。",
   "sidebar.renameError": "プロジェクトの名前変更中にエラーが発生しました。",
+  "sidebar.projectNameAlreadyExists": "そのプロジェクト名はすでに存在します",
   "sidebar.emptyMessage": "プロジェクトまたはフローの作成を開始する",
   "sidebar.bundles.reload.action": "再読み込み",
   "sidebar.bundles.reload.overflowAria": "{{bundle}} のアクションを開く",

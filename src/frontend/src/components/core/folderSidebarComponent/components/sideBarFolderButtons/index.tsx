@@ -66,7 +66,9 @@ import { SidebarFolderSkeleton } from "../sidebarFolderSkeleton";
 import { HeaderButtons } from "./components/header-buttons";
 import { InputEditFolderName } from "./components/input-edit-folder-name";
 import { MCPServerNotice } from "./components/mcp-server-notice";
+import { ProjectNameTakenMessage } from "./components/project-name-taken-message";
 import { SelectOptions } from "./components/select-options";
+import { isProjectNameTaken } from "./helpers/is-project-name-taken";
 
 type SideBarFoldersButtonsComponentProps = {
   handleChangeFolder?: (id: string) => void;
@@ -340,7 +342,10 @@ const SideBarFoldersButtonsComponent = ({
       return { id: obj.id, edit: false };
     });
     setEditFolderName(newEditFolders);
-    if (foldersNames[item.id].trim() !== "") {
+    const newName = foldersNames[item.id];
+    // A taken name is cancelled here instead of sent: the input already shows
+    // why, and the 409 toast stays as the fallback for names this list misses.
+    if (newName.trim() !== "" && !isProjectNameTaken(folders, item, newName)) {
       setFoldersNames((old) => ({
         ...old,
         [item.id]: foldersNames[item.id],
@@ -446,6 +451,10 @@ const SideBarFoldersButtonsComponent = ({
       );
     }
     if (e.key === "Enter") {
+      // Keep the field open so the inline message stays next to the name.
+      if (isProjectNameTaken(folders, item, foldersNames[item.id])) {
+        return;
+      }
       refInput.current?.blur();
     }
   };
@@ -546,6 +555,15 @@ const SideBarFoldersButtonsComponent = ({
                       const editFolderName = editFolders?.filter(
                         (folder) => folder.id === item.id,
                       )[0];
+                      const isRenaming =
+                        !!editFolderName?.edit && !isUpdatingFolder;
+                      const nameTaken =
+                        isRenaming &&
+                        isProjectNameTaken(
+                          folders,
+                          item,
+                          foldersNames[item.id!],
+                        );
                       return (
                         <SidebarMenuItem
                           key={item.id}
@@ -582,8 +600,7 @@ const SideBarFoldersButtonsComponent = ({
                                 >
                                   <div className="flex w-full items-center justify-between gap-2">
                                     <div className="flex flex-1 items-center gap-2">
-                                      {editFolderName?.edit &&
-                                      !isUpdatingFolder ? (
+                                      {isRenaming ? (
                                         <InputEditFolderName
                                           handleEditFolderName={
                                             handleEditFolderName
@@ -596,6 +613,7 @@ const SideBarFoldersButtonsComponent = ({
                                           }
                                           editFolderName={editFolderName}
                                           foldersNames={foldersNames}
+                                          nameTaken={nameTaken}
                                           handleKeyDown={handleKeyDown}
                                         />
                                       ) : (
@@ -645,6 +663,9 @@ const SideBarFoldersButtonsComponent = ({
                               />
                             </div>
                           </div>
+                          {nameTaken && (
+                            <ProjectNameTakenMessage projectId={item.id!} />
+                          )}
                         </SidebarMenuItem>
                       );
                     })
