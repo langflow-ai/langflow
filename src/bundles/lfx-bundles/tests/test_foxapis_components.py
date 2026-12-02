@@ -98,7 +98,6 @@ def test_http_error_names_the_status():
 
 
 def test_missing_key_is_a_plain_error_and_makes_no_request():
-    with patch(REQUEST) as req:
-        with pytest.raises(FoxAPIsError, match="API key"):
-            call("", "GET", "/v1/layoffs/list")
+    with patch(REQUEST) as req, pytest.raises(FoxAPIsError, match="API key"):
+        call("", "GET", "/v1/layoffs/list")
     req.assert_not_called()
