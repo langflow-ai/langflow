@@ -8,6 +8,7 @@ from sqlmodel import SQLModel
 
 from langflow.services.database.models.flow.model import FlowCreate, FlowRead
 from langflow.services.database.models.folder.model import FolderRead
+from langflow.utils.flow_secrets import strip_secret_field_values
 
 
 class ReplacementFlowCreate(FlowCreate):
@@ -73,6 +74,9 @@ class ProjectReplacementRequest(SQLModel):
     # the activation extension may also prepare declared empty Memory Bases.
     dependencies: dict[str, Any] | None = None
     variables: ReplacementVariables | None = None
+    # Validated by registered replacement hooks (see langflow.services.replacement_hooks) and ignored otherwise.
+    # Part of the request digest, so a retry that names a different value is refused like any other changed body.
+    execution_principal_id: UUID | None = None
     # Explicit capability requirement: older serving versions reject this field.
     # The activation extension creates missing empty Memory Bases in this transaction.
     prepare_memory_bases: bool = False
@@ -93,3 +97,9 @@ class ProjectReplacementResult(SQLModel):
     flows: list[FlowRead]
     # Optional for receipts written before dependency snapshots were introduced.
     dependencies: dict[str, Any] | None = None
+
+    @field_validator("flows")
+    @classmethod
+    def redact_flow_graphs(cls, flows: list[FlowRead]) -> list[FlowRead]:
+        """Keep persisted secrets out of new receipts and responses from older receipts."""
+        return [flow.model_copy(update={"data": strip_secret_field_values(flow.data)}) for flow in flows]

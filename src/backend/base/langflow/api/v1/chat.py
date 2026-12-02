@@ -17,8 +17,10 @@ from lfx.schema.schema import InputValueRequest, OutputValue
 from lfx.services.cache.utils import CacheMiss
 from lfx.utils.flow_validation import (
     PUBLIC_CATALOG_POLICY_UNAVAILABLE_MESSAGE,
+    PUBLIC_CUSTOM_COMPONENTS_BLOCKED_MESSAGE,
     CatalogPolicyIdentityUnavailableError,
     CustomComponentValidationError,
+    PublicCustomComponentBlockedError,
     prepare_flow_build_for_user,
     prepare_public_flow_build,
     validate_catalog_policy_for_flow,
@@ -528,6 +530,18 @@ async def _build_flow_impl(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    if flow.access_type == AccessTypeEnum.PUBLIC and flow.user_id != current_user.id:
+        # Match anonymous public execution and pass a detached graph so the
+        # worker cannot fall back to the unsanitized database payload.
+        public_data = strip_secret_field_values(data.model_dump() if data is not None else flow.data)
+        if public_data is None:
+            raise HTTPException(status_code=400, detail="Public flow has no executable data")
+        data = FlowDataRequest(
+            nodes=public_data.get("nodes", []),
+            edges=public_data.get("edges", []),
+            viewport=public_data.get("viewport"),
+        )
 
     # v1.build, not "playground": the canvas moved to POST /api/v2/workflows and the frontend
     # has no reference to this route left (15 hits for api/v2/workflows, 0 for api/v1/build).
@@ -1294,6 +1308,8 @@ async def build_public_tmp(
     except CatalogPolicyIdentityUnavailableError as exc:
         await logger.awarning("Public flow component identities are temporarily unavailable")
         raise HTTPException(status_code=503, detail=PUBLIC_CATALOG_POLICY_UNAVAILABLE_MESSAGE) from exc
+    except PublicCustomComponentBlockedError as exc:
+        raise HTTPException(status_code=400, detail=PUBLIC_CUSTOM_COMPONENTS_BLOCKED_MESSAGE) from exc
     except CustomComponentValidationError as exc:
         await logger.awarning(f"Public flow validation failed: {exc}")
         raise HTTPException(status_code=400, detail="This flow cannot be executed.") from exc

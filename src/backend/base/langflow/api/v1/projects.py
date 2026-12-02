@@ -27,6 +27,7 @@ from langflow.api.utils import (
     cascade_delete_flow,
     custom_params,
 )
+from langflow.api.utils.flow_utils import begin_flow_deletion_transaction
 from langflow.api.utils.mcp.flow_secrets import extract_and_strip_mcp_secrets, mcp_server_names, stage_mcp_secrets
 from langflow.api.v1.auth_helpers import get_default_project_auth_settings, handle_auth_settings_update
 from langflow.api.v1.flows import (
@@ -42,10 +43,11 @@ from langflow.api.v1.mappers.deployments.sync import (
 from langflow.api.v1.mcp_projects import register_project_with_composer
 from langflow.api.v1.projects_files import download_project_flows, upload_project_flows
 from langflow.api.v1.projects_mcp_helpers import (
-    cleanup_mcp_on_delete,
+    delete_project_mcp_registration,
     handle_mcp_server_rename,
     reconcile_mcp_server_for_auth_update,
     register_mcp_servers_for_project,
+    stop_deleted_project_composer,
 )
 from langflow.api.v1.schemas.deployment_snapshot import (
     DeploymentSnapshot,
@@ -124,6 +126,7 @@ from langflow.services.database.models.folder.model import (
 from langflow.services.database.models.folder.pagination_model import FolderWithPaginatedFlows
 from langflow.services.database.models.project_replacement_operation import ProjectReplacementOperation
 from langflow.services.database.models.user.model import User
+from langflow.services.deletion_hooks import DeletionContext, run_post_deletion_after_commit, run_pre_deletion_hooks
 from langflow.services.deployment_artifacts import (
     EmptyProjectArtifactError,
     ProjectArtifactError,
@@ -139,6 +142,13 @@ from langflow.services.deps import (
     get_storage_service,
 )
 from langflow.services.evaluations.cleanup import delete_project_evaluations
+from langflow.services.replacement_hooks import (
+    ReplacementCommittedContext,
+    ReplacementContext,
+    registered_replacement_committed_hooks,
+    run_replacement_committed_hooks,
+    run_replacement_hooks,
+)
 from langflow.services.schema import ServiceType
 from langflow.services.storage.service import StorageService
 from langflow.services.triggers.reconciliation import reconcile_flow_triggers_safely
@@ -863,6 +873,9 @@ def _replacement_request_digest(request_body: ProjectReplacementRequest) -> str:
         normalized.pop("dependencies", None)
     if request_body.variables is None:
         normalized.pop("variables", None)
+    # Same for the optional hook carrier: absent and explicit null mean the same thing, so old digests stay unchanged.
+    if request_body.execution_principal_id is None:
+        normalized.pop("execution_principal_id", None)
     if not request_body.prepare_memory_bases:
         normalized.pop("prepare_memory_bases", None)
     try:
@@ -1212,6 +1225,23 @@ async def _replace_project_operation_once(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Operation ID already used with a different request",
                     headers={ERROR_CODE_HEADER: "replacement_operation_id_conflict"},
+                )
+            if registered_replacement_committed_hooks():
+                # Nothing was written, but the project lock is still held. Release it before the hooks, which open
+                # their own sessions (SQLite would otherwise refuse their writes). Without hooks nothing changes.
+                await session.commit()
+                mark_committed()
+                await run_replacement_committed_hooks(
+                    ReplacementCommittedContext(
+                        current_user=current_user,
+                        project_id=project_id,
+                        project_user_id=receipt.project_user_id,
+                        operation_id=operation_id,
+                        request=activation_request,
+                        flows_before=None,
+                        flows_after={flow.id: flow.name for flow in saved_result.flows},
+                        replayed=True,
+                    )
                 )
             return saved_result
 
@@ -1640,6 +1670,29 @@ async def _replace_project_operation_once(
             request=activation_request,
         )
 
+        flows_after = {flow.id: flow.name for flow in result_flows}
+        await run_replacement_hooks(
+            ReplacementContext(
+                session=session,
+                current_user=current_user,
+                project=project,
+                created=newly_created_project is not None,
+                request=activation_request,
+                flows_before=membership_before,
+                flows_after=flows_after,
+            )
+        )
+        committed_context = ReplacementCommittedContext(
+            current_user=current_user,
+            project_id=project_id,
+            project_user_id=project.user_id,
+            operation_id=operation_id,
+            request=activation_request,
+            flows_before=membership_before,
+            flows_after=flows_after,
+            replayed=False,
+        )
+
         result = ProjectReplacementResult(
             project=FolderRead.model_validate(project, from_attributes=True, update={"auth_settings": None}),
             flows=result_flows,
@@ -1729,7 +1782,7 @@ async def _replace_project_operation_once(
             project_name=result.project.name,
             description=result.project.description,
             flows_before=membership_before,
-            flows_after={flow.id: flow.name for flow in result_flows},
+            flows_after=flows_after,
         )
         await flush_audit_event_batch(session)
         await session.commit()
@@ -1772,6 +1825,9 @@ async def _replace_project_operation_once(
             await logger.awarning(
                 "Failed to clear MCP server cache for %s after replacement commit", server_name, exc_info=True
             )
+    # Last, so a failing hook cannot skip the best-effort cleanup above. The replacement is durable; a failure here
+    # answers an error and the caller's retry replays the receipt and runs the hooks again.
+    await run_replacement_committed_hooks(committed_context)
     return result
 
 
@@ -2387,16 +2443,13 @@ async def delete_project(
             detail=msg,
         )
 
-    # Cascade and deployment guards operate over the project owner's flows —
-    # a non-owner with a delete share must remove the owner's resources, not
-    # only their own (which is the empty set for a non-owner).
     project_owner_id = project.user_id
 
     from langflow.services.memory_base.flow_cleanup import FlowMemoryBaseCleanup, finalize_flow_memory_base_cleanup
 
     memory_base_cleanups: list[FlowMemoryBaseCleanup] = []
 
-    def _make_delete_operation(target: Folder):
+    def _make_delete_operation(target: Folder, context: DeletionContext):
         async def _delete_project_operation() -> None:
             memory_base_cleanups.clear()
             await _lock_project_for_delete(session, project_id)
@@ -2407,17 +2460,17 @@ async def delete_project(
                 raise HTTPException(
                     status_code=400, detail="UUID5 flow IDs are reserved for public execution histories."
                 )
-            flows = [flow for flow in flows if flow.user_id == project_owner_id]
             removed_flows = {flow.id: flow.name for flow in flows}
-            if len(flows) > 0:
-                for flow in flows:
-                    await cascade_delete_flow(session, flow.id, memory_base_cleanups=memory_base_cleanups)
+            for flow in flows:
+                await cascade_delete_flow(session, flow.id, memory_base_cleanups=memory_base_cleanups)
 
             await check_project_has_deployments(session, project_id=project_id)
             await delete_project_evaluations(session, project_id)
             await session.delete(target)
             # Flush eagerly so guard/constraint errors surface in-request rather than at teardown commit.
             await session.flush()
+            # Dropped with the attempt if the transaction rolls back (a lock retry), run once when it commits.
+            run_post_deletion_after_commit(session, context)
             for flow_id, flow_name in removed_flows.items():
                 await stage_flow_succeeded(
                     session,
@@ -2443,7 +2496,7 @@ async def delete_project(
     # precedes it expires every instance loaded so far. The user and the row are
     # therefore re-read with awaits — a plain attribute read on expired state
     # would lazy-load outside the greenlet context and raise MissingGreenlet.
-    async def _delete_attempt(attempt: int) -> None:
+    async def _delete_attempt(attempt: int) -> str | None:
         # LE-2020 follow-up: a prior attempt may have populated memory_base_cleanups
         # before hitting a lock error. If this attempt short-circuits below (target
         # is None — the project was already deleted by a concurrent request), the
@@ -2459,21 +2512,36 @@ async def delete_project(
                 await session.refresh(current_user)
             target = await _load_project()
         if target is None:
-            return
-        await cleanup_mcp_on_delete(target, project_id, current_user, session)
+            return None
+        context = DeletionContext(
+            resource=RESOURCE_PROJECT,
+            resource_id=project_id,
+            owner_id=target.user_id,
+            name=target.name,
+            session=session,
+        )
+        await run_pre_deletion_hooks(context)
+        await begin_flow_deletion_transaction(session)
+        target_name = target.name
+        uses_composer = target.auth_settings and target.auth_settings.get("auth_type") == "oauth"
         await retry_project_operation_on_deployment_guard(
             db=session,
             user_id=project_owner_id,
             project_id=project_id,
-            operation=_make_delete_operation(target),
+            operation=_make_delete_operation(target, context),
         )
+        await delete_project_mcp_registration(target_name, project_id, current_user, session)
+        # Commit before best-effort external teardown.
+        await session.commit()
+        return target_name if uses_composer else None
 
     try:
-        await run_with_lock_retry(_delete_attempt, session=session, description=f"delete_project {project_id}")
-        # Commit the deletions before the best-effort external teardown so a
-        # Memory Base's remote collection is dropped only for flows that are gone.
-        await session.commit()
+        composer_project_name = await run_with_lock_retry(
+            _delete_attempt, session=session, description=f"delete_project {project_id}"
+        )
         mark_committed()
+        if composer_project_name is not None:
+            await stop_deleted_project_composer(project_id, composer_project_name)
         await finalize_flow_memory_base_cleanup(memory_base_cleanups)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except HTTPException:

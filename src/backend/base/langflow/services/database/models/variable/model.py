@@ -45,8 +45,8 @@ class Variable(VariableBase, table=True):  # type: ignore[call-arg]
         description="True for environment imports, False for user overrides, None for legacy rows",
     )
     default_fields: list[str] | None = Field(sa_column=Column(JSON))
-    # foreign key to user table
-    user_id: UUID = Field(description="User ID associated with this variable", foreign_key="user.id")
+    # foreign key to user table. The index leaves out name: PostgreSQL rejects a B-tree entry for a long name.
+    user_id: UUID = Field(description="User ID associated with this variable", foreign_key="user.id", index=True)
     user: "User" = Relationship(back_populates="variables")
 
 
