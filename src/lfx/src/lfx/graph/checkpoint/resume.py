@@ -17,11 +17,12 @@ if TYPE_CHECKING:
 
 
 def compute_resume_layer(graph: Graph) -> list[str]:
-    """Next runnable vertex ids: unbuilt, non-inactivated vertices whose predecessors are all built.
+    """Next runnable vertex ids: unbuilt, non-inactivated vertices of the run whose predecessors are all built.
 
     Recomputed from restored per-vertex state instead of a full re-sort, so already-built vertices
     are never queued (and never re-executed) on resume. Inactivated vertices (a branch a
     ConditionalRouter stopped before the pause) are excluded so resume doesn't revive a dead branch.
+    Vertices outside the run's scope (a run up to one component) stay out too.
     """
     inactivated = graph.inactivated_vertices | graph.conditionally_excluded_vertices | graph._orphaned_tool_vertex_ids()  # noqa: SLF001
     built_ids = {vertex.id for vertex in graph.vertices if vertex.built}
@@ -29,6 +30,7 @@ def compute_resume_layer(graph: Graph) -> list[str]:
         vertex.id
         for vertex in graph.vertices
         if not vertex.built
+        and vertex.id in graph.vertices_to_run
         and vertex.id not in inactivated
         and all(pred in built_ids for pred in graph.predecessor_map.get(vertex.id, []))
     ]
@@ -54,6 +56,9 @@ def _restore_run_manager(graph: Graph, checkpoint: GraphCheckpoint) -> None:
     # from_dict omits cycle_vertices; without this a resumed Loop flow never schedules its loop vertex and hangs.
     manager.cycle_vertices = set(graph.cycle_vertices)
     graph.run_manager = manager
+    # The graph and its manager share one scope set, as in a live run. prepare() left the graph's set at
+    # every vertex, and a branch decision merges it into the manager's, which would run past the scope.
+    graph.vertices_to_run = manager.vertices_to_run
 
 
 def _restore_or_none(wire: dict[str, Any] | None, vertex_id: str, field: str, unrestorable: set[str]) -> Any:
