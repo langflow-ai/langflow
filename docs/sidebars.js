@@ -604,6 +604,7 @@ module.exports = {
             "Components/bundles-milvus",
             "Components/bundles-mistralai",
             "Components/bundles-mongodb",
+            "Components/bundles-morse",
             "Components/bundles-mrscraper",
             "Components/bundles-nextplaid",
             "Components/bundles-notion",

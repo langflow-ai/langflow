@@ -1,0 +1,39 @@
+---
+title: Morse
+slug: /bundles-morse
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Morse** bundle.
+
+To configure Morse once for all flows, you can also use the [**OpenAI Compatible**](./bundles-openai-compatible) model provider with the base URL `https://inference.trymorse.ai/v1`.
+
+For more information about Morse features and functionality used by Morse components, see the [Morse documentation](https://trymorse.ai/inference/docs).
+
+## Morse text generation
+
+This component generates text using Morse's OpenAI-compatible API for open-weight models such as DeepSeek, GLM, Qwen, Kimi and Gemma. Every model in the Morse catalog runs with zero data retention.
+
+It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)).
+
+Use the **Language Model** output when you want to use a Morse model as the LLM for another LLM-driven component, such as an **Agent** or **Smart Transform** component.
+
+For more information, see [Language model components](/components-models).
+
+### Morse text generation parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Input parameter. Your Morse API key for authentication. Create one in the [Morse console](https://console.trymorse.ai). You can also store it in a [global variable](/configuration-global-variables) named `MORSE_API_KEY`. |
+| model_name | Dropdown | Input parameter. The model to use for chat completion. Options are fetched live from Morse's public model list. |
+| temperature | Float | Input parameter. Controls randomness in the output. Range: [0.0, 2.0]. Default: 0.7. |
+| max_tokens | Integer | Input parameter. The maximum number of tokens to generate. |

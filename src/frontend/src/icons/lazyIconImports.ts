@@ -381,6 +381,8 @@ export const lazyIconsMapping = {
     import("@/icons/mistral").then((mod) => ({ default: mod.MistralIcon })),
   MongoDB: () =>
     import("@/icons/MongoDB").then((mod) => ({ default: mod.MongoDBIcon })),
+  Morse: () =>
+    import("@/icons/Morse").then((mod) => ({ default: mod.MorseIcon })),
   Mrscraper: () =>
     import("@/icons/Mrscraper").then((mod) => ({
       default: mod.MrscraperIcon,
