@@ -925,6 +925,17 @@ async def get_workflow_status(
     # Store context for exception handling scope
     flow_id_str = str(job.flow_id)
     job_id_str = str(job_id)
+
+    def _with_created(resp):
+        # Poll responses must echo the job's real creation time. Without this the response
+        # models' created_timestamp default_factory stamps "now" on every poll (BUG-08).
+        # The timestamp is cosmetic, so a missing value must never fail the status call.
+        created = getattr(job, "created_timestamp", None)
+        stamp = created.isoformat() if hasattr(created, "isoformat") else created
+        if not isinstance(stamp, str):
+            return resp
+        return resp.model_copy(update={"created_timestamp": stamp})
+
     try:
         # If job is completed, reconstruct full workflow response from vertex_builds
         if job.status == JobStatus.COMPLETED:
@@ -966,13 +977,15 @@ async def get_workflow_status(
             partial_stored_response: WorkflowExecutionResponse | None = None
             if isinstance(output_events, list) and output_events:
                 try:
-                    return workflow_response_from_output_events(
-                        output_events,
-                        flow_id=flow_id_str,
-                        job_id=job_id_str,
-                        session_id=effective_session_id,
-                        fail_on_rejected=True,
-                    ).model_copy(update={"warnings": warnings})
+                    return _with_created(
+                        workflow_response_from_output_events(
+                            output_events,
+                            flow_id=flow_id_str,
+                            job_id=job_id_str,
+                            session_id=effective_session_id,
+                            fail_on_rejected=True,
+                        ).model_copy(update={"warnings": warnings})
+                    )
                 except ValueError:
                     # Preserve every decodable capture in case the legacy
                     # vertex-build fallback is also unavailable.
@@ -996,17 +1009,19 @@ async def get_workflow_status(
                 )
             except ValueError:
                 if partial_stored_response is not None:
-                    return partial_stored_response
-                return workflow_response_from_output_events(
-                    [],
-                    flow_id=flow_id_str,
-                    job_id=job_id_str,
-                    session_id=effective_session_id,
-                ).model_copy(update={"warnings": warnings})
+                    return _with_created(partial_stored_response)
+                return _with_created(
+                    workflow_response_from_output_events(
+                        [],
+                        flow_id=flow_id_str,
+                        job_id=job_id_str,
+                        session_id=effective_session_id,
+                    ).model_copy(update={"warnings": warnings})
+                )
             else:
                 if reconstructed.session_id is None:
                     reconstructed = reconstructed.model_copy(update={"session_id": effective_session_id})
-                return reconstructed.model_copy(update={"warnings": warnings})
+                return _with_created(reconstructed.model_copy(update={"warnings": warnings}))
 
         if job.status == JobStatus.FAILED:
             # Surface the durable error JSON the runner persisted, additively.
@@ -1036,10 +1051,12 @@ async def get_workflow_status(
             )
 
         # Default response for active statuses (QUEUED, IN_PROGRESS, etc.)
-        return WorkflowJobResponse(
-            flow_id=flow_id_str,
-            job_id=job_id_str,
-            status=job.status,
+        return _with_created(
+            WorkflowJobResponse(
+                flow_id=flow_id_str,
+                job_id=job_id_str,
+                status=job.status,
+            )
         )
 
     except HTTPException:

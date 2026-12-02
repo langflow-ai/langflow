@@ -8,16 +8,17 @@ def format_syntax_error_message(exc: SyntaxError) -> str:
 def get_causing_exception(exc: BaseException) -> BaseException:
     """Get the causing exception from an exception.
 
-    Walks the ``__cause__`` chain to the root cause, with one stop condition: a
-    bundle-shim ``ModuleNotFoundError`` carries a curated "components moved to
-    ..." message and is itself raised ``from`` the raw ``No module named '<x>'``
-    import error it wraps. Stop at that curated error so its actionable message
-    wins instead of unwrapping past it to the bare cause underneath.
+    Walks the explicit cause chain to the root. A curated bundle import error
+    stops the walk so its installation guidance is preserved. In a cycle,
+    returns the last distinct exception encountered.
     """
-    if _is_curated_module_not_found(exc):
-        return exc
-    if getattr(exc, "__cause__", None):
-        return get_causing_exception(exc.__cause__)
+    seen: set[int] = set()
+    while not _is_curated_module_not_found(exc):
+        seen.add(id(exc))
+        cause = exc.__cause__
+        if cause is None or id(cause) in seen:
+            break
+        exc = cause
     return exc
 
 
