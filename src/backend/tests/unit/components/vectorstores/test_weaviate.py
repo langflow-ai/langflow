@@ -40,6 +40,17 @@ def test_build_vector_store_requires_capitalized_index():
         component.build_vector_store()
 
 
+def test_build_vector_store_preserves_mixed_case_collection_name(mocker):
+    client = MagicMock()
+    client.collections.exists.return_value = True
+    mocker.patch.object(WeaviateVectorStoreComponent, "_connect_client", return_value=client)
+    component = WeaviateVectorStoreComponent(url="http://localhost:8080", index_name="SupportArticles")
+
+    component.build_vector_store()
+
+    client.collections.get.assert_called_once_with("SupportArticles")
+
+
 def test_connect_client_custom(mocker):
     """A self-hosted URL routes to the v4 connect_to_custom with derived host/port."""
     mock_connect = mocker.patch("weaviate.connect_to_custom", return_value=MagicMock())
