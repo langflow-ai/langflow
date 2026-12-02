@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import hashlib
@@ -360,8 +361,6 @@ def _langchain_handler_cls(base_cls: type) -> type:
         @staticmethod
         def _execution_owner() -> Any:
             try:
-                import asyncio
-
                 return asyncio.current_task()
             except RuntimeError:
                 return threading.get_ident()
@@ -499,13 +498,23 @@ def _langchain_handler_cls(base_cls: type) -> type:
             if state.owner != owner:
                 # A completion callback in a copied task may finish the SDK
                 # observation, but only its owner can detach the OTel token.
-                # Leave the scope for the owner's lexical cleanup.
                 scope = state.scopes.get(run_id)
                 if scope is not None:
                     scope.completed = True
                 result = super()._detach_observation(run_id)
-                if scope is not None and scope.context_token is None:
+                if scope is None:
+                    return result
+                owner_task = state.owner if isinstance(state.owner, asyncio.Task) else None
+                if scope.context_token is None or (owner_task is not None and owner_task.done()):
                     self._remove_scope(state, run_id)
+                elif owner_task is not None:
+                    # A child task may exit outside the lexical invocation that created this scope.
+                    def discard_when_done(_task: asyncio.Task) -> None:
+                        self._remove_scope(state, run_id)
+
+                    owner_task.get_loop().call_soon_threadsafe(
+                        owner_task.add_done_callback, discard_when_done, context=contextvars.Context()
+                    )
                 return result
             deactivated = True
             was_active = state.active_run_id == run_id

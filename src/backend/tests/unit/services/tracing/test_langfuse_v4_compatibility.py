@@ -370,6 +370,46 @@ class TestLangfuseTracerV4:
         assert context.get_current() is initial_context
         assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("finish_before_owner_exits", [False, True])
+    async def test_foreign_completion_discards_scope_after_owner_task_exits(
+        self, finish_before_owner_exits, monkeypatch
+    ):
+        import asyncio
+
+        from langchain_core.callbacks import AsyncCallbackManager
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from langfuse.langchain import CallbackHandler
+        from lfx.services.tracing.base import callback_invocation_scope
+
+        monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "false")
+        handler = _langchain_handler_cls(CallbackHandler)(trace_attributes={"user_id": "async-user"})
+        manager = AsyncCallbackManager([handler])
+        started = asyncio.get_running_loop().create_future()
+        release_owner = asyncio.Event()
+
+        async def start_run():
+            started.set_result(await manager.on_chain_start({"id": ["test", "Chain"]}, {"input": "hello"}))
+            await release_owner.wait()
+
+        with callback_invocation_scope([handler]):
+            owner = asyncio.create_task(start_run())
+            try:
+                run = await started
+                assert handler._states_by_run[run.run_id].owner is owner
+                if not finish_before_owner_exits:
+                    release_owner.set()
+                    await owner
+
+                await run.on_chain_end({"output": "hello"})
+                if finish_before_owner_exits:
+                    assert run.run_id in handler._states_by_run
+            finally:
+                release_owner.set()
+                await owner
+
+        assert not handler._states_by_run
+
     def test_nested_invocation_cleanup_does_not_reactivate_outer_scope(self, caplog):
         import contextvars
 
