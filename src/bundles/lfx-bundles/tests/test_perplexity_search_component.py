@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 from lfx_bundles.perplexity import PerplexitySearchComponent
-from lfx_bundles.perplexity.perplexity_search import INVALID_KEY_FORMAT_MESSAGE, REDACTED
+from lfx_bundles.perplexity.perplexity_search import INVALID_KEY_FORMAT_MESSAGE, REDACTED, UNEXPECTED_RESPONSE_MESSAGE
 
 SEARCH_ENDPOINT = "https://api.perplexity.ai/search"
 
@@ -195,9 +195,10 @@ def test_fetch_content_maps_results(component):
     assert results[1].data["last_updated"] is None
 
 
-def test_fetch_content_handles_empty_results(component):
-    """A payload with no results yields an empty list, not an error."""
-    mock_post = _mock_post({"id": "search-empty", "results": []})
+@pytest.mark.parametrize("payload", [{"results": []}, {"results": None}, {"id": "search-empty"}])
+def test_fetch_content_handles_empty_results(component, payload):
+    """An empty, null, or missing results list yields an empty list, not an error."""
+    mock_post = _mock_post(payload)
     with patch(POST_PATCH_TARGET, mock_post):
         assert component.fetch_content() == []
 
@@ -210,13 +211,17 @@ def test_fetch_content_skips_malformed_results(component):
     assert [r.data["title"] for r in results] == ["Result one"]
 
 
-def test_fetch_content_rejects_non_object_payload(component):
-    """A JSON body that is not an object becomes an error row, not an AttributeError."""
-    mock_post = _mock_post(["unexpected"])
-    with patch(POST_PATCH_TARGET, mock_post):
+@pytest.mark.parametrize(
+    "payload",
+    [["unexpected"], {"results": 1}, {"results": "unexpected"}, {"results": {"title": "Result one"}}],
+)
+def test_fetch_content_rejects_unexpected_payload_shape(component, payload):
+    """A body that is not an object, or a results value that is not a list, becomes one error row."""
+    mock_post = _mock_post(payload)
+    with patch(POST_PATCH_TARGET, mock_post), patch("lfx_bundles.perplexity.perplexity_search.logger") as mock_logger:
         results = component.fetch_content()
-    assert len(results) == 1
-    assert "unexpected response" in results[0].data["error"]
+    assert [r.data["error"] for r in results] == [UNEXPECTED_RESPONSE_MESSAGE]
+    assert mock_logger.error.call_count == 1
 
 
 def test_fetch_content_wraps_timeout(component):
