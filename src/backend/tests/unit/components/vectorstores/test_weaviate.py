@@ -127,6 +127,24 @@ def test_build_vector_store_with_documents_uses_from_documents(mocker):
     assert kwargs["embedding"] is fake_embedding
 
 
+def test_ingests_documents_with_a_server_side_vectorizer(mocker):
+    client = MagicMock()
+    client.collections.exists.return_value = True
+    client.batch.failed_objects = []
+    mocker.patch.object(WeaviateVectorStoreComponent, "_connect_client", return_value=client)
+    component = WeaviateVectorStoreComponent(url="http://localhost:8080", index_name="Test")
+    component.ingest_data = [Data(data={"text": "server-vectorized document"})]
+
+    component.build_vector_store()
+
+    batch = client.batch.dynamic.return_value.__enter__.return_value
+    batch.add_object.assert_called_once()
+    kwargs = batch.add_object.call_args.kwargs
+    assert kwargs["collection"] == "Test"
+    assert kwargs["properties"]["text"] == "server-vectorized document"
+    assert kwargs["vector"] is None
+
+
 def test_search_documents_empty_query_returns_empty(mocker):
     mocker.patch.object(WeaviateVectorStoreComponent, "build_vector_store", return_value=MagicMock())
     component = WeaviateVectorStoreComponent(url="http://localhost:8080", index_name="Test")
