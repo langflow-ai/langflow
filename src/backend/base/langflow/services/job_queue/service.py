@@ -466,22 +466,28 @@ class JobQueueService(Service):
         Args:
             job_id (str): Unique identifier for the job to be cleaned up.
         """
+        await self._cleanup_job(job_id, notify_reader=False)
+
+    async def _cleanup_job(self, job_id: str, *, notify_reader: bool) -> None:
         if job_id not in self._queues:
             await logger.adebug(f"No queue found for job_id {job_id} during cleanup.")
             return
 
-        await logger.adebug(f"Commencing cleanup for job_id {job_id}")
         main_queue, _event_manager, task, _ = self._queues[job_id]
 
         # Cancel the associated task if it is still running.
         if task and not task.done():
-            await logger.adebug(f"Cancelling active task for job_id {job_id}")
+            notify_reader = notify_reader and not task.cancelling()
             task.cancel()
             try:
+                await logger.adebug(f"Cancelling active task for job_id {job_id}")
                 await task
             except asyncio.CancelledError as exc:
                 # Check if this was a user-initiated cancellation (user called task.cancel())
                 if task.cancelled():
+                    if notify_reader and (current := self._queues.get(job_id)) and current[2] is task:
+                        # A replacement producer shares the queue and must keep its stream open.
+                        main_queue.put_nowait((None, None, time.time()))
                     # User-initiated cancellation so we explicitly called task.cancel() above
                     await logger.adebug(f"Task for job_id {job_id} was successfully cancelled.")
                     # Re-raise with user cancellation message code
@@ -516,11 +522,9 @@ class JobQueueService(Service):
     async def cancel_job(self, job_id: str) -> None:
         """Cancel an active job and release its resources.
 
-        The in-memory backend can use the normal cleanup path directly. Backends
-        with cross-worker consumers can override this hook when cancellation needs
-        extra coordination before resource teardown.
+        Wake an event reader that is still waiting on the producer's queue.
         """
-        await self.cleanup_job(job_id)
+        await self._cleanup_job(job_id, notify_reader=True)
 
     async def _periodic_cleanup(self) -> None:
         """Execute a periodic task that cleans up completed or cancelled job queues.
