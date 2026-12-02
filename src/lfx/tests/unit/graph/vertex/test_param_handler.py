@@ -1,5 +1,6 @@
 """Tests for parameter handler table load_from_db functionality."""
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -269,3 +270,46 @@ class Uploader:
 
     def test_invalid_source_has_no_names(self):
         assert ParameterHandler._file_input_names_from_code("def broken(:\n") == frozenset()
+
+
+class TestMachineWrittenStringFields:
+    """Harness bindings are JSON written by Langflow, so the build must pass them through unchanged."""
+
+    @staticmethod
+    def _params(template: dict) -> dict:
+        vertex = SimpleNamespace(
+            data={"node": {"template": template}},
+            display_name="Agent",
+            get_incoming_edge_by_target_param=lambda _: None,
+        )
+        params, _ = ParameterHandler(vertex, storage_service=None).process_field_parameters()
+        return params
+
+    def test_agent_reads_back_multiline_skills_the_harness_wrote(self):
+        from uuid import uuid4
+
+        from lfx.components.models_and_agents.agent import AgentComponent
+        from lfx.projects.skills import HarnessSkills, compose_skills, parse_harness_skills, skill_pack_manifest
+
+        node = AgentComponent().to_frontend_node()
+        pack = skill_pack_manifest(
+            uuid4(),
+            "Triage",
+            {"skills": [{"name": "triage", "description": "d", "instructions": "Step one.\nSplit on a literal \\n."}]},
+        )
+        skills = HarnessSkills(packs=(pack,))
+        composed = compose_skills(
+            {"nodes": [{"id": "agent", "data": node["data"]}], "edges": []},
+            project_id="p1",
+            agent_id="agent",
+            skills=skills,
+        )
+
+        params = self._params(composed["nodes"][0]["data"]["node"]["template"])
+
+        assert parse_harness_skills(params["skill_bindings"]) == skills
+
+    def test_typed_text_still_turns_backslash_n_into_a_newline(self):
+        params = self._params({"separator": {"type": "str", "show": True, "value": "a\\nb"}})
+
+        assert params["separator"] == "a\nb"

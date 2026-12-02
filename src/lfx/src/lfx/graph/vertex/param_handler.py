@@ -657,6 +657,9 @@ class ParameterHandler:
                     params[field_name] = val
             case "str":
                 match val:
+                    # Langflow writes override_skip values (harness binding JSON), so they pass through as is.
+                    case str() if field.get("override_skip"):
+                        params[field_name] = val
                     case list():
                         params[field_name] = [_coerce_str_value(v) for v in val]
                     case str():
