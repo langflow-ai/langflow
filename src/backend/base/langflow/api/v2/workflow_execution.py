@@ -548,7 +548,15 @@ async def _stream_event_frames(
                 seq += 1
 
             for event in adapter.translate(event_type, event_data):
-                if terminal_error_type is not None and event.type == terminal_error_type:
+                # A component may emit a non-fatal ``error`` notice (``data.error`` explicitly
+                # falsy); only a fatal error ends the run, matching the background runner
+                # (BUG-01). An error whose data omits the flag is an unexpected shape and
+                # defaults to fatal so a real error is never missed.
+                if (
+                    terminal_error_type is not None
+                    and event.type == terminal_error_type
+                    and not ("error" in event_data and not event_data["error"])
+                ):
                     terminal_error_seen = True
                 frame_bytes, frame_type = _frame(event, seq)
                 # Runner detects a pause by the langflow-side type; agui maps it to CUSTOM.

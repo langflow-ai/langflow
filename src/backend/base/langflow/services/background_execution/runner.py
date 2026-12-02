@@ -370,7 +370,10 @@ class JobRunner:
                     # the stream still ended with ``end`` (BUG-01). Default to fatal when
                     # the shape is unexpected so a real error is never swallowed.
                     err_data = payload.get("data") if isinstance(payload, dict) else None
-                    is_fatal = bool(err_data.get("error")) if isinstance(err_data, dict) else True
+                    # Fatal unless ``data.error`` is explicitly present and falsy. A dict with
+                    # no ``error`` key is an unexpected shape, so it defaults to fatal too — a
+                    # real error is never swallowed.
+                    is_fatal = not (isinstance(err_data, dict) and "error" in err_data and not err_data["error"])
                     if is_fatal:
                         errored_payload = payload
             else:

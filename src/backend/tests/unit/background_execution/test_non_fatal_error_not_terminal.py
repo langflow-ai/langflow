@@ -73,3 +73,19 @@ async def test_fatal_error_event_still_fails(real_services_job_service):
         ],
     )
     assert status == JobStatus.FAILED
+
+
+@pytest.mark.real_services
+async def test_error_event_without_error_key_is_fatal(real_services_job_service):
+    """An error event with no ``error`` key is an unexpected shape -> fatal.
+
+    This keeps a real error from being silently swallowed as COMPLETED.
+    """
+    status = await _run(
+        real_services_job_service,
+        [
+            _frame("add_message", {"text": "working…"}),
+            _frame("error", {"text": "error with no error flag"}),
+        ],
+    )
+    assert status == JobStatus.FAILED

@@ -41,5 +41,8 @@ async def test_enabled_developer_api_lets_requests_through(client, created_api_k
     body = {"flow_id": str(uuid4()), "mode": "sync", "input_value": "hi"}
 
     execute = await client.post("api/v2/workflows", json=body, headers=_headers(created_api_key))
-    # The unknown flow_id yields 404/422, never the 403 DEVELOPER_API_DISABLED gate.
-    assert execute.status_code != 403, execute.text
+    # The gate passes, so the request reaches flow resolution: an unknown flow_id yields
+    # 404 FLOW_NOT_FOUND, never the 403 DEVELOPER_API_DISABLED gate. Asserting the exact
+    # 404 (not merely "!= 403") keeps the test from passing on an unrelated 500/401.
+    assert execute.status_code == 404, execute.text
+    assert execute.json()["detail"]["code"] == "FLOW_NOT_FOUND"
