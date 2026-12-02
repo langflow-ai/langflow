@@ -68,6 +68,7 @@ class _CallbackPropagationScope:
     """One callback observation's active propagation context."""
 
     observation: Any
+    invocation_marker: object | None = None
     context_token: Any = None
     guard_token: Any = None
 
@@ -322,6 +323,9 @@ def _langchain_handler_cls(base_cls: type) -> type:
             self._context_guard: contextvars.ContextVar[object | None] = contextvars.ContextVar(
                 "langflow_langfuse_context_guard", default=None
             )
+            self._invocation_marker: contextvars.ContextVar[object | None] = contextvars.ContextVar(
+                "langflow_langfuse_invocation_marker", default=None
+            )
             self._states_by_run: dict[UUID, _CallbackPropagationState] = {}
 
         def __deepcopy__(self, memo: dict[int, Any]) -> Any:
@@ -341,10 +345,14 @@ def _langchain_handler_cls(base_cls: type) -> type:
             clean_context = _context_without_langfuse_attributes(context.get_current())
             clean_context = trace.set_span_in_context(trace.INVALID_SPAN, clean_context)
             token = context.attach(clean_context)
+            invocation_marker = object()
+            marker_token = self._invocation_marker.set(invocation_marker)
             try:
                 with propagate_attributes(**self._trace_attributes):
                     yield
             finally:
+                self._cleanup_invocation_scopes(invocation_marker)
+                self._invocation_marker.reset(marker_token)
                 context.detach(token)
 
         @staticmethod
@@ -396,6 +404,25 @@ def _langchain_handler_cls(base_cls: type) -> type:
             state.active_run_id = None
             return True
 
+        def _cleanup_invocation_scopes(self, invocation_marker: object) -> None:
+            """Release callback scopes left by completions in copied contexts."""
+            owner = self._execution_owner()
+            for run_id, state in tuple(self._states_by_run.items()):
+                scope = state.scopes.get(run_id)
+                if scope is None or scope.invocation_marker is not invocation_marker or state.owner != owner:
+                    continue
+
+                was_active = state.active_run_id == run_id
+                if was_active and not self._deactivate_attribute_scope(state):
+                    continue
+
+                self._states_by_run.pop(run_id, None)
+                state.scopes.pop(run_id, None)
+                if was_active and state.scopes:
+                    self._activate_attribute_scope(next(reversed(state.scopes)))
+                elif not state.scopes:
+                    self._attribute_state.set(None)
+
         def _activate_attribute_scope(self, run_id: UUID) -> None:
             from opentelemetry import context, trace
 
@@ -436,7 +463,10 @@ def _langchain_handler_cls(base_cls: type) -> type:
             # cannot be detached safely.
             self._deactivate_attribute_scope(state)
             super()._attach_observation(run_id, observation)
-            state.scopes[run_id] = _CallbackPropagationScope(observation=observation)
+            state.scopes[run_id] = _CallbackPropagationScope(
+                observation=observation,
+                invocation_marker=self._invocation_marker.get(),
+            )
             self._states_by_run[run_id] = state
             self._activate_attribute_scope(run_id)
 
@@ -444,9 +474,14 @@ def _langchain_handler_cls(base_cls: type) -> type:
             # Deactivate before the base handler detaches its observation token;
             # this keeps the SDK token and attribute scope paired.
             state = self._states_by_run.get(run_id) or self._state()
+            owner = self._execution_owner()
+            if state.owner != owner:
+                # A completion callback in a copied task may finish the SDK
+                # observation, but only its owner can detach the OTel token.
+                # Leave the scope for the owner's lexical cleanup.
+                return super()._detach_observation(run_id)
             deactivated = True
-            if state.owner == self._execution_owner():
-                deactivated = self._deactivate_attribute_scope(state)
+            deactivated = self._deactivate_attribute_scope(state)
             result = super()._detach_observation(run_id)
             if not deactivated and state.active_run_id == run_id:
                 # The foreign callback completed the SDK observation, but the
