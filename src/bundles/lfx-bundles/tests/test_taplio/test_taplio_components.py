@@ -197,6 +197,9 @@ class TestPostDrafts:
 
         assert "The draft 01a2-draft was created" in result.data["error"]
         assert "cannot fetch content" in result.data["error"]
+        # The created draft stays readable, so a flow can reuse or delete it instead of creating another.
+        assert result.data["id"] == "01a2-draft"
+        assert result.data["content"] == DRAFT["content"]
 
     @pytest.mark.parametrize(("content", "media_url"), [("", ""), ("Hello", "http://example.com/x.png")])
     async def test_create_draft_rejects_bad_input_without_a_request(self, content: str, media_url: str) -> None:

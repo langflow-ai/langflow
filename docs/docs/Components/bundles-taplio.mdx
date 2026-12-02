@@ -43,7 +43,9 @@ To attach one image, video, GIF, or PDF, enter its public `https://` URL in **Me
 * **Taplio List Post Drafts** returns the drafts as a [`Table`](/data-types#table), newest first.
 * **Taplio Delete Post Draft** deletes a draft.
 
-The draft components output a [`Data`](/data-types#json) object with the draft's `id`, `status`, `content`, and `media`.
+**Taplio Create Post Draft** and **Taplio Update Post Draft** output a [`Data`](/data-types#json) object with the draft's `id`, `status`, `content`, and `media`.
+If the draft is created but its media can't be attached, the output also has an `error` field, and the draft's `id` stays available so a later step can update or delete it.
+**Taplio Delete Post Draft** outputs a [`Data`](/data-types#json) object with the draft's `id` and `deleted` set to `true`.
 
 ### Post draft parameters
 

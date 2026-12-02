@@ -87,8 +87,11 @@ class TaplioCreateDraftComponent(Component):
                         )
                     )
                 except TaplioAPIError as exc:
+                    # The draft exists: keep its fields next to the error so a flow can reuse or delete it.
                     msg = f"The draft {draft.get('id')} was created, but the media could not be attached. {exc}"
-                    raise TaplioAPIError(msg) from exc
+                    result = await error_data(self, TaplioAPIError(msg))
+                    result.data = {**draft, **result.data}
+                    return result
         except TaplioAPIError as exc:
             return await error_data(self, exc)
 
