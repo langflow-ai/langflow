@@ -26,6 +26,10 @@ INVALID_KEY_FORMAT_MESSAGE = (
     "Perplexity API Key contains characters that cannot be sent in an HTTP header "
     "(for example a newline). Paste the key again without extra whitespace."
 )
+UNEXPECTED_RESPONSE_MESSAGE = (
+    "Perplexity Search API returned an unexpected response. "
+    "Retry the request; contact Perplexity API support if it persists."
+)
 
 
 class PerplexitySearchComponent(Component):
@@ -169,12 +173,8 @@ class PerplexitySearchComponent(Component):
 
         response.raise_for_status()
         body = response.json()
-        if not isinstance(body, dict):
-            msg = (
-                "Perplexity Search API returned an unexpected response. "
-                "Retry the request; contact Perplexity API support if it persists."
-            )
-            raise TypeError(msg)
+        if not isinstance(body, dict) or not isinstance(body.get("results"), list | None):
+            raise TypeError(UNEXPECTED_RESPONSE_MESSAGE)
         return body
 
     def fetch_content(self) -> list[Data]:
