@@ -7,7 +7,10 @@ from lfx.schema.dataframe import DataFrame
 
 class AgentContextComponent(Component):
     display_name = "Agent Context"
-    description = "Messages supplied by the harness before a model call, after any compaction."
+    description = (
+        "Messages supplied by the harness: before each model call in a context flow, after any compaction, "
+        "or the Agent's whole turn in a loop flow."
+    )
     icon = "MessagesSquare"
     name = "AgentContext"
     inputs = [
