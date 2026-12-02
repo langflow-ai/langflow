@@ -76,3 +76,20 @@ async def test_security_headers_keep_the_voice_assistant_microphone(client: Asyn
 
     assert response.status_code == 200, response.text
     assert response.headers["permissions-policy"] == PERMISSIONS_POLICY
+
+
+@pytest.fixture
+def blocked_ip_with_cors(monkeypatch):
+    monkeypatch.setenv("LANGFLOW_CORS_ORIGINS", "https://client.example")
+    monkeypatch.setenv("LANGFLOW_GUARD_BLOCKED_IPS", "127.0.0.1")
+
+
+@pytest.mark.usefixtures("blocked_ip_with_cors")
+async def test_guard_errors_keep_cors_and_health_honors_ip_blocks(client: AsyncClient):
+    response = await client.get("/health", headers={"Origin": "https://client.example"})
+    assert response.status_code == 403, response.text
+    assert response.headers["access-control-allow-origin"] == "https://client.example"
+
+    response = await client.get("/health", headers={"Origin": "https://other.example"})
+    assert response.status_code == 403, response.text
+    assert "access-control-allow-origin" not in response.headers

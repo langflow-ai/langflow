@@ -52,7 +52,7 @@ test.use({
   permissions: ["microphone"],
 });
 
-async function microphoneAccessUnder(
+async function applyDocumentHeaders(
   page: Page,
   securityHeaders: Record<string, string>,
 ) {
@@ -67,7 +67,14 @@ async function microphoneAccessUnder(
       headers: { ...response.headers(), ...securityHeaders },
     });
   });
-  await awaitBootstrapTest(page);
+  await awaitBootstrapTest(page, { skipModal: true, seedFlowIfEmpty: false });
+}
+
+async function microphoneAccessUnder(
+  page: Page,
+  securityHeaders: Record<string, string>,
+) {
+  await applyDocumentHeaders(page, securityHeaders);
   // The same call the voice assistant makes (use-start-recording.ts).
   return page.evaluate(async () => {
     try {
@@ -101,5 +108,34 @@ test(
       "permissions-policy": "geolocation=(), microphone=(), camera=()",
     };
     expect(await microphoneAccessUnder(page, headers)).toBe("NotAllowedError");
+  },
+);
+
+test(
+  "guard security headers allow cross-origin images in chat",
+  { tag: ["@release", "@workspace"] },
+  async ({ page }) => {
+    const headers = guardSecurityHeaders();
+    expect(headers["cross-origin-embedder-policy"]).toBe("unsafe-none");
+    await applyDocumentHeaders(page, headers);
+
+    const imageUrl = "https://images.example.test/pixel.gif";
+    await page.route(imageUrl, (route) =>
+      route.fulfill({
+        contentType: "image/gif",
+        body: Buffer.from(
+          "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+          "base64",
+        ),
+      }),
+    );
+
+    const imageWidth = await page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return image.naturalWidth;
+    }, imageUrl);
+    expect(imageWidth).toBe(1);
   },
 );
