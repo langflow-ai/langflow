@@ -143,6 +143,27 @@ class TestLangfuseTracerV4:
                 handler._detach_observation(runs[name])
         assert context.get_current() is initial
 
+    def test_callback_scope_handles_completion_after_sibling_removed_state(self):
+        from langflow.services.tracing.langfuse import _CallbackPropagationState, _langchain_handler_cls
+        from opentelemetry import context
+
+        class BaseHandler:
+            def __init__(self, **kwargs):
+                pass
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={})
+        state = _CallbackPropagationState(
+            owner=handler._execution_owner(),
+            caller_context=context.get_current(),
+            scopes={},
+            active_run_id=uuid.uuid4(),
+        )
+        handler._attribute_state.set(state)
+
+        handler._deactivate_attribute_scope(state)
+
+        assert state.active_run_id is None
+
     def test_vendor_session_normalization_preserves_short_and_hashes_invalid_ids(self):
         from langflow.services.tracing.langfuse import LangFuseTracer
 

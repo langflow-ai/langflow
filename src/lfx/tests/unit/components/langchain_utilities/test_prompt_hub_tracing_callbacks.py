@@ -25,3 +25,19 @@ async def test_prompt_hub_keeps_workflow_callback(monkeypatch):
 
     assert result.text == "Hello"
     assert len(callback.prompt_runs) == 1
+
+
+def test_prompt_hub_uses_langchain_classic_hub(monkeypatch):
+    template = PromptTemplate.from_template("Hello {name}")
+    component = LangChainHubPromptComponent()
+    component.langchain_api_key = "test-key"  # pragma: allowlist secret
+    component.langchain_hub_prompt = "example/prompt"
+
+    def fake_pull(prompt_name, *, api_key):
+        assert prompt_name == "example/prompt"
+        assert api_key == "test-key"  # pragma: allowlist secret
+        return template
+
+    monkeypatch.setattr("langchain_classic.hub.pull", fake_pull)
+
+    assert component._fetch_langchain_hub_template() is template

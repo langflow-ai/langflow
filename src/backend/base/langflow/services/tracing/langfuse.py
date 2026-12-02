@@ -362,11 +362,17 @@ def _langchain_handler_cls(base_cls: type) -> type:
                 self._attribute_state.set(state)
             return state
 
-        def _deactivate_attribute_scope(self) -> None:
-            state = self._state()
+        def _deactivate_attribute_scope(self, state: _CallbackPropagationState | None = None) -> None:
+            state = state or self._state()
             if state.active_run_id is None:
                 return
-            scope = state.scopes[state.active_run_id]
+            scope = state.scopes.get(state.active_run_id)
+            if scope is None:
+                # LangChain may deliver callbacks from copied execution contexts;
+                # a sibling can have already removed this run from the shared
+                # state before its completion callback arrives.
+                state.active_run_id = None
+                return
             if scope.context_token is not None:
                 from opentelemetry import context
 
@@ -415,7 +421,7 @@ def _langchain_handler_cls(base_cls: type) -> type:
             # Keep one SDK propagation token active at a time. LangChain can
             # complete sibling runs out of order, for which nested SDK tokens
             # cannot be detached safely.
-            self._deactivate_attribute_scope()
+            self._deactivate_attribute_scope(state)
             super()._attach_observation(run_id, observation)
             state.scopes[run_id] = _CallbackPropagationScope(observation=observation)
             self._states_by_run[run_id] = state
@@ -426,7 +432,7 @@ def _langchain_handler_cls(base_cls: type) -> type:
             # this keeps the SDK token and attribute scope paired.
             state = self._states_by_run.pop(run_id, None) or self._state()
             if state.owner == self._execution_owner():
-                self._deactivate_attribute_scope()
+                self._deactivate_attribute_scope(state)
             result = super()._detach_observation(run_id)
             state.scopes.pop(run_id, None)
             if state.scopes and state.owner == self._execution_owner():
