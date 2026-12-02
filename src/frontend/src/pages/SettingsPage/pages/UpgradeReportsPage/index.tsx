@@ -44,7 +44,7 @@ function UpgradeReports() {
   const total = history.data?.total ?? 0;
   const shownOffset = history.data?.offset ?? offset;
   const landed = pickAfterPageLoad !== null && history.data?.offset === offset;
-  // Pick during the render the page lands in. A render with no report selected disables the pressed button, which drops its focus.
+  // Pick during the render the page lands in. A render with no report selected marks the pressed button unavailable and loses the position.
   const picked = landed
     ? items[pickAfterPageLoad === "first" ? 0 : items.length - 1]
     : undefined;
@@ -83,7 +83,7 @@ function UpgradeReports() {
       ? shownOffset + UPGRADE_REPORTS_PAGE_SIZE >= total
       : position >= total;
   const step = (by: -1 | 1) => {
-    if (history.isFetching) return;
+    if (history.isFetching || (by < 0 ? firstOnPage : lastOnPage)) return;
     const next = items[index + by];
     if (next) return select(next.id);
     startTransition(() => {
@@ -150,11 +150,12 @@ function UpgradeReports() {
           </div>
           {items.length > 0 && (
             <div className="flex items-center gap-2">
+              {/* aria-disabled at either end: native disabled drops the pressed button's focus. */}
               <Button
                 variant="outline"
                 size="sm"
                 aria-label={t("settings.upgrade.previousReport")}
-                disabled={firstOnPage}
+                aria-disabled={firstOnPage}
                 onClick={() => step(-1)}
                 ignoreTitleCase
               >
@@ -169,7 +170,7 @@ function UpgradeReports() {
                 variant="outline"
                 size="sm"
                 aria-label={t("settings.upgrade.nextReport")}
-                disabled={lastOnPage}
+                aria-disabled={lastOnPage}
                 onClick={() => step(1)}
                 ignoreTitleCase
               >
