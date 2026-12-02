@@ -94,6 +94,8 @@ class PineconeVectorStoreComponent(LCVectorStoreComponent):
         """Search documents in the vector store."""
         try:
             if not self.search_query or not isinstance(self.search_query, str) or not self.search_query.strip():
+                if self.ingest_data:
+                    self.build_vector_store()
                 return []
 
             vector_store = self.build_vector_store()
