@@ -269,8 +269,8 @@ class Graph:
         self.reviewed_harness_flows: dict[str, dict] = {}
         self.frozen_tool_flows: Mapping[str, dict] | None = None
         self.runtime_candidate: RuntimeCandidate | None = None
-        # Vertices already built at checkpoint time: on resume their async generators are exhausted,
-        # so the output-collection loop must NOT re-consume them. Empty for fresh (non-resume) runs.
+        # Vertices already built at checkpoint time, which a resume must not run again (is_vertex_runnable).
+        # Empty for fresh (non-resume) runs.
         self.checkpoint_restored_built_ids: set[str] = set()
         # Built vertices whose live output (Tool/model client) was opaque-dropped to None in the
         # checkpoint: only these re-run on resume to regenerate the object, so producers whose output
@@ -1365,14 +1365,7 @@ class Graph:
                     msg = f"Vertex {vertex_id} not found"
                     raise ValueError(msg)
 
-                if (
-                    not vertex.result
-                    and not stream
-                    and vertex.id not in self.checkpoint_restored_built_ids
-                    and hasattr(vertex, "consume_async_generator")
-                ):
-                    # A vertex restored from a checkpoint already consumed its generator in the original
-                    # run; re-consuming here would re-iterate an exhausted/absent iterator and raise.
+                if not vertex.result and not stream and hasattr(vertex, "consume_async_generator"):
                     await vertex.consume_async_generator()
                 if (not outputs and vertex.is_output) or (vertex.display_name in outputs or vertex.id in outputs):
                     vertex_outputs.append(vertex.result)

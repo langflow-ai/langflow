@@ -24,6 +24,9 @@ class VertexCheckpointData(BaseModel):
     state: str = "ACTIVE"
     results: dict[str, Any] = Field(default_factory=dict)
     artifacts: dict[str, Any] = Field(default_factory=dict)
+    # What each output reports. The build derives it from the component, which a checkpoint does not keep.
+    # A checkpoint written before this field restores with none.
+    outputs_logs: dict[str, Any] = Field(default_factory=dict)
     built_object: Any = None
     built_result: Any = None
 
