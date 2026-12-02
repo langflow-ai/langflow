@@ -68,7 +68,7 @@ jobs:
           echo "Discovered bundles: $json"
 
   bundle:
-    name: ${{ matrix.bundle }} (py${{ matrix.python-version }})
+    name: ${{ matrix.python-version == '3.15' && 'Experimental / ' || '' }}${{ matrix.bundle }} (py${{ matrix.python-version }})
     needs: discover
     if: needs.discover.outputs.bundles != '[]'
     # The DB2 driver needs libxml2.so.2, which Ubuntu 26.04 no longer ships.
