@@ -418,9 +418,7 @@ def _langchain_handler_cls(base_cls: type) -> type:
 
                 self._states_by_run.pop(run_id, None)
                 state.scopes.pop(run_id, None)
-                if was_active and state.scopes:
-                    self._activate_attribute_scope(next(reversed(state.scopes)))
-                elif not state.scopes:
+                if not state.scopes:
                     self._attribute_state.set(None)
 
         def _activate_attribute_scope(self, run_id: UUID) -> None:

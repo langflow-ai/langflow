@@ -281,6 +281,56 @@ class TestLangfuseTracerV4:
         assert context.get_current() is initial_context
         assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
 
+    def test_nested_invocation_cleanup_does_not_reactivate_outer_scope(self, caplog):
+        import contextvars
+
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from lfx.services.tracing.base import callback_invocation_scope
+        from opentelemetry import context, trace
+
+        class BaseHandler:
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                self._context_tokens[run_id] = context.attach(trace.set_span_in_context(observation._otel_span))
+
+            def _detach_observation(self, run_id):
+                self._runs.pop(run_id, None)
+                return self._context_tokens.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "nested-user"})
+        outer_run = uuid.uuid4()
+        inner_run = uuid.uuid4()
+        initial_context = context.get_current()
+
+        with caplog.at_level("ERROR", logger="opentelemetry.context"), callback_invocation_scope([handler]):
+            handler._attach_observation(outer_run, Observation())
+
+            with callback_invocation_scope([handler]):
+                handler._attach_observation(inner_run, Observation())
+                copied_context = contextvars.copy_context()
+                copied_context.run(handler._detach_observation, inner_run)
+
+                assert inner_run in handler._states_by_run
+                assert handler._states_by_run[inner_run].active_run_id == inner_run
+
+            assert inner_run not in handler._states_by_run
+            assert outer_run in handler._states_by_run
+            assert handler._states_by_run[outer_run].active_run_id is None
+
+            handler._detach_observation(outer_run)
+
+        assert not handler._runs
+        assert not handler._states_by_run
+        assert context.get_current() is initial_context
+        assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
+
     def test_vendor_session_normalization_preserves_short_and_hashes_invalid_ids(self):
         from langflow.services.tracing.langfuse import LangFuseTracer
 
