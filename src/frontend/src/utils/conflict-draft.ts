@@ -60,6 +60,7 @@ const scrubDraftData = (data: FlowType["data"] | undefined): boolean => {
       ) {
         const cleaned = cleanMcpConfig(
           cloneDeep(field.value as MCPServerValue),
+          { forDraft: true },
         );
         if (!isEqual(cleaned, field.value)) {
           field.value = cleaned;
