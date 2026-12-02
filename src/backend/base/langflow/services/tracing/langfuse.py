@@ -485,10 +485,15 @@ def _langchain_handler_cls(base_cls: type) -> type:
                 # The foreign callback completed the SDK observation, but the
                 # OTel token remains owned by the original context.
                 return result
+            scope = state.scopes.get(run_id)
+            invocation_marker = scope.invocation_marker if scope is not None else None
             self._states_by_run.pop(run_id, None)
             state.scopes.pop(run_id, None)
             if state.scopes and state.owner == self._execution_owner() and deactivated:
-                self._activate_attribute_scope(next(reversed(state.scopes)))
+                next_run_id = next(reversed(state.scopes))
+                next_scope = state.scopes[next_run_id]
+                if next_scope.invocation_marker is invocation_marker:
+                    self._activate_attribute_scope(next_run_id)
             elif state.owner == self._execution_owner():
                 self._attribute_state.set(None)
             return result
