@@ -8456,7 +8456,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.135.0,<1.0.0" },
     { name = "filelock", marker = "python_full_version < '3.11'", specifier = ">=4.1.0,<4.2.0" },
     { name = "filelock", marker = "python_full_version >= '3.11'", specifier = ">=4.2.1,<5.0.0" },
-    { name = "gunicorn", marker = "sys_platform != 'win32'", specifier = ">=22.0" },
+    { name = "gunicorn", marker = "sys_platform != 'win32'", specifier = ">=27.0.0,<28.0.0" },
     { name = "h2", specifier = ">=4.4.1" },
     { name = "httpx", extras = ["http2"], specifier = ">=0.24.0,<1.0.0" },
     { name = "json-repair", specifier = ">=0.30.3,<1.0.0" },
