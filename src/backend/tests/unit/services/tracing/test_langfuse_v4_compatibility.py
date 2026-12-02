@@ -144,25 +144,57 @@ class TestLangfuseTracerV4:
         assert context.get_current() is initial
 
     def test_callback_scope_handles_completion_after_sibling_removed_state(self):
-        from langflow.services.tracing.langfuse import _CallbackPropagationState, _langchain_handler_cls
-        from opentelemetry import context
+        import contextvars
+
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from opentelemetry import context, trace
+        from opentelemetry.context import _RUNTIME_CONTEXT
 
         class BaseHandler:
-            def __init__(self, **kwargs):
-                pass
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                span_context = trace.set_span_in_context(observation._otel_span)
+                self._context_tokens[run_id] = context.attach(span_context)
+
+            def _detach_observation(self, run_id):
+                token = self._context_tokens.pop(run_id, None)
+                if token is not None:
+                    with contextlib.suppress(Exception):
+                        _RUNTIME_CONTEXT.detach(token)
+                return self._runs.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
 
         handler = _langchain_handler_cls(BaseHandler)(trace_attributes={})
-        state = _CallbackPropagationState(
-            owner=handler._execution_owner(),
-            caller_context=context.get_current(),
-            scopes={},
-            active_run_id=uuid.uuid4(),
-        )
-        handler._attribute_state.set(state)
+        first_run, second_run = uuid.uuid4(), uuid.uuid4()
+        initial_context = context.get_current()
 
-        handler._deactivate_attribute_scope(state)
+        from lfx.services.tracing.base import callback_invocation_scope
 
-        assert state.active_run_id is None
+        with callback_invocation_scope([handler]):
+            handler._attach_observation(first_run, Observation())
+            handler._attach_observation(second_run, Observation())
+
+            # LangChain can invoke a sibling's completion callback from a
+            # copied ContextVar context. Complete the older run first while
+            # the newer run is active, then complete the newer run in the
+            # original context.
+            copied_context = contextvars.copy_context()
+            copied_context.run(handler._detach_observation, first_run)
+
+            assert first_run not in handler._runs
+            assert second_run in handler._runs
+            assert handler._states_by_run[second_run].scopes.keys() == {second_run}
+
+            handler._detach_observation(second_run)
+
+        assert not handler._runs
+        assert context.get_current() is initial_context
 
     def test_vendor_session_normalization_preserves_short_and_hashes_invalid_ids(self):
         from langflow.services.tracing.langfuse import LangFuseTracer
