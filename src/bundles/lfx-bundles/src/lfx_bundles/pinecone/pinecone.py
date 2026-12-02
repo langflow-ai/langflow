@@ -55,9 +55,12 @@ class PineconeVectorStoreComponent(LCVectorStoreComponent):
             # Wrap the embedding model to ensure float32 output
             wrapped_embeddings = Float32Embeddings(self.embedding)
 
-            # Convert distance strategy
-            distance_strategy = self.distance_strategy.replace(" ", "_").upper()
-            distance_strategy = DistanceStrategy[distance_strategy]
+            strategy_name = self.distance_strategy.replace(" ", "_").upper()
+            strategy_name = {
+                "EUCLIDEAN": "EUCLIDEAN_DISTANCE",
+                "DOT_PRODUCT": "MAX_INNER_PRODUCT",
+            }.get(strategy_name, strategy_name)
+            distance_strategy = DistanceStrategy[strategy_name]
 
             # Initialize Pinecone instance with wrapped embeddings
             pinecone = PineconeVectorStore(
