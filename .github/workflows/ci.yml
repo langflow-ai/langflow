@@ -298,6 +298,23 @@ jobs:
     with:
       allow-failure: ${{ inputs.release == true }}
 
+  lint-backend:
+    needs: [path-filter, set-ci-condition]
+    name: Lint Backend
+    # Not gated on the python filter: SDK and baseline changes also move ty's result.
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.set-ci-condition.outputs.should-run-ci == 'true' &&
+      (
+        inputs.run-all-tests ||
+        (needs.path-filter.result != 'skipped' &&
+        needs.path-filter.outputs.docs-only != 'true')
+      )
+    uses: ./.github/workflows/lint-py.yml
+    with:
+      ref: ${{ inputs.ref || github.ref }}
+
   test-frontend-unit:
     needs: [path-filter, set-ci-condition]
     name: Run Frontend Unit Tests
@@ -541,6 +558,7 @@ jobs:
         test-docker,
         test-object-storage,
         lint-design-md,
+        lint-backend,
         set-ci-condition,
         path-filter,
         check-nightly-status,
@@ -607,6 +625,8 @@ jobs:
                   "  - Object Storage Tests: Check S3 storage and file relocation against a real S3 server"
                 elif $job == "lint-design-md" then
                   "  - DESIGN.md Lint: Check token references, WCAG contrast, and spec compliance"
+                elif $job == "lint-backend" then
+                  "  - Backend Lint: Run make lint locally and fix the new ty diagnostics"
                 elif $job == "path-filter" then
                   "  - Path Filter: File path filtering failed"
                 elif $job == "set-ci-condition" then
