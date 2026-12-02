@@ -1,9 +1,11 @@
 from base64 import b64encode
+from http import HTTPStatus
 from unittest.mock import MagicMock
 from uuid import UUID
 
 import pytest
 from kubernetes.client import V1ObjectMeta, V1Secret
+from kubernetes.client.rest import ApiException
 from langflow.services.variable.kubernetes_secrets import KubernetesSecretManager, encode_user_id
 
 
@@ -105,3 +107,16 @@ def test_uuid_case_insensitivity():
     result_upper = encode_user_id(uuid_upper)
     result_lower = encode_user_id(uuid_lower)
     assert result_upper == result_lower
+
+
+def test_delete_secret_key_raises_not_found_for_missing_key(secret_manager, mocker):
+    mocker.patch.object(
+        secret_manager.core_api,
+        "read_namespaced_secret",
+        return_value=V1Secret(data={"other": b64encode(b"value").decode()}),
+    )
+
+    with pytest.raises(ApiException) as exc_info:
+        secret_manager.delete_secret_key(name="test-secret", key="missing")
+
+    assert exc_info.value.status == HTTPStatus.NOT_FOUND

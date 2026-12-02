@@ -108,8 +108,6 @@ class KubernetesSecretManager:
         """
         # Get the existing secret
         secret = self.core_api.read_namespaced_secret(name, self.namespace)
-        if secret is None:
-            raise ApiException(status=404, reason="Not Found", msg="Secret not found")
 
         # Update the secret data
         encoded_data = {k: b64encode(v.encode()).decode() for k, v in data.items()}
@@ -130,14 +128,12 @@ class KubernetesSecretManager:
         """
         # Get the existing secret
         secret = self.core_api.read_namespaced_secret(name, self.namespace)
-        if secret is None:
-            raise ApiException(status=404, reason="Not Found", msg="Secret not found")
 
         # Delete the key from the secret data
         if key in secret.data:
             del secret.data[key]
         else:
-            raise ApiException(status=404, reason="Not Found", msg="Key not found in the secret")
+            raise ApiException(status=404, reason="Key not found in the secret")
 
         # Update the secret in Kubernetes
         return self.core_api.replace_namespaced_secret(name, self.namespace, secret)
