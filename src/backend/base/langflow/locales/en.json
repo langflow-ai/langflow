@@ -2652,7 +2652,7 @@
   "components.parsercomponent.inputs.mode.display_name.5e23ec6a": "Mode",
   "components.parsercomponent.inputs.mode.info.fe5e29c9": "Convert into raw string instead of using a template.",
   "components.parsercomponent.inputs.pattern.display_name.0575f29d": "Template",
-  "components.parsercomponent.inputs.pattern.info.d99193f1": "Use variables within curly brackets to extract column values for DataFrames or key values for Data.For example: `Name: {Name}, Age: {Age}, Country: {Country}`",
+  "components.parsercomponent.inputs.pattern.info.f7a0934a": "Use top-level JSON keys or Table column names in curly braces. For example: `Name: {Name}, Age: {Age}, Country: {Country}`",
   "components.parsercomponent.inputs.sep.display_name.be237eda": "Separator",
   "components.parsercomponent.inputs.sep.info.23a2f39d": "String used to separate rows/items.",
   "components.parsercomponent.outputs.parsed_text.display_name.7b957096": "Parsed Text",
