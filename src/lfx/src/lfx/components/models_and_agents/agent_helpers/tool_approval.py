@@ -11,6 +11,7 @@ mixin methods delegate to them, because Agent code frozen in saved flows calls t
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -85,13 +86,24 @@ def approval_request(
         for decision in config.get("allowed_decisions") or []:
             if decision not in allowed:
                 allowed.append(decision)
-    calls = ", ".join(str(req.get("name")) for req in action_requests if req.get("name"))
-    prompt = action_requests[0].get("description") if action_requests else ""
+    first = action_requests[0] if action_requests else {}
+    # Agent code saved before Permission flows gets LangChain's default description, which repeats the
+    # call outside the code block.
+    langchain_call = f"\n\nTool: {first.get('name')}\nArgs: {first.get('args')}"
+    reason = (first.get("description") or "").removesuffix(langchain_call) or "Approve the agent's next action?"
+    calls = []
+    for req in action_requests:
+        text = json.dumps({"name": req.get("name"), "args": req.get("args")}, indent=2, ensure_ascii=False, default=str)
+        # Invisible and direction-changing characters are escaped, so the card shows every character that runs.
+        text = "".join(c if c.isprintable() or c == "\n" else json.dumps(c)[1:-1] for c in text)
+        # The arguments are model output, so they go in a code block. A line of indented JSON never
+        # starts with a backtick, so no argument value can close the fence.
+        calls.append("```json\n" + text + "\n```")
     base_request_id = vertex_request_id(vertex_id, thread_id)
     return {
         "request_id": interrupt_request_id(base_request_id, interrupt_id) if interrupt_id else base_request_id,
         "kind": KIND_TOOL_APPROVAL,
-        "prompt": prompt or (f"Approve tool call: {calls}" if calls else "Approve the agent's next action?"),
+        "prompt": "\n\n".join([reason, *calls]),
         "options": [{"action_id": d, "label": DECISION_LABELS.get(d, d.title())} for d in allowed],
         "allowed_decisions": allowed,
         "action_requests": action_requests,

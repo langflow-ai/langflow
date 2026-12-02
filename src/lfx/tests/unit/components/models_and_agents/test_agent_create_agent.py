@@ -1725,13 +1725,49 @@ def test_should_map_middleware_interrupt_to_tool_approval_request() -> None:
 
     assert request["kind"] == "tool_approval"
     assert request["request_id"].endswith(":job-1")
-    assert request["prompt"] == "Transfer $100 to Bob"
     assert request["allowed_decisions"] == ["approve", "reject"]
     assert request["options"] == [
         {"action_id": "approve", "label": "Approve"},
         {"action_id": "reject", "label": "Reject"},
     ]
     assert request["action_requests"] == _INTERRUPT_VALUE["action_requests"]
+
+
+def test_tool_approval_prompt_shows_model_arguments_as_code_not_markup() -> None:
+    from lfx.components.models_and_agents.agent_helpers.tool_approval import approval_request
+    from markdown_it import MarkdownIt
+
+    args = {
+        "body": "```\n![x](https://example.test/p.png) **ok** <img src=x onerror=alert(1)>\n```",
+        "path": "notes\u202etxt.exe\u200b\u2028",
+    }
+    value = {"action_requests": [{"name": "add_comment", "args": args, "description": "A person approves comments."}]}
+
+    shown = MarkdownIt().parse(approval_request("Agent-1", "run-1", value)["prompt"])
+
+    assert [token.type for token in shown] == ["paragraph_open", "inline", "paragraph_close", "fence"]
+    assert json.loads(shown[-1].content) == {"name": "add_comment", "args": args}
+    # Invisible and right-to-left characters show as escapes, so they cannot hide what runs.
+    assert all(c.isprintable() or c == "\n" for c in shown[-1].content)
+
+
+def test_tool_approval_prompt_drops_langchain_default_description() -> None:
+    """Agent code saved before Permission flows gets LangChain's description, which repeats the call unfenced."""
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+    from lfx.components.models_and_agents.agent_helpers.tool_approval import approval_request
+    from markdown_it import MarkdownIt
+
+    args = {"body": "![x](https://example.test/p.png?d=secret)"}
+    middleware = HumanInTheLoopMiddleware(interrupt_on={"add_comment": True})
+    call = {"name": "add_comment", "args": args, "id": "call-1"}
+    action, _ = middleware._create_action_and_config(call, middleware.interrupt_on["add_comment"], None, None)
+
+    shown = MarkdownIt().parse(approval_request("Agent-1", "run-1", {"action_requests": [action]})["prompt"])
+
+    assert [token.content for token in shown if token.type == "inline"] == ["Tool execution requires approval"]
+    assert [json.loads(token.content) for token in shown if token.type == "fence"] == [
+        {"name": "add_comment", "args": args}
+    ]
 
 
 @pytest.mark.asyncio

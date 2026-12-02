@@ -11,6 +11,7 @@ from lfx.graph.graph.base import Graph
 from lfx.projects.baselines import build_slot_baseline
 from lfx.projects.bindings import flow_revision
 from lfx.projects.permissions import PermissionBinding, permission_outputs
+from markdown_it import MarkdownIt
 
 from tests.unit.components.models_and_agents.agent_helpers.test_harness_permissions import (
     answer,
@@ -334,7 +335,11 @@ async def test_agent_event_stream_pauses_resumes_and_retains_reviewed_evidence(t
     monkeypatch.setattr(component, "_get_shared_callbacks", list)
     await component.run_agent(runnable)
     request = pauses[-1]["data"]
-    assert request["prompt"] == "Review this record before writing."
+    shown = MarkdownIt().parse(request["prompt"])
+    assert [token.content for token in shown if token.type == "inline"] == ["Review this record before writing."]
+    assert [json.loads(token.content) for token in shown if token.type == "fence"] == [
+        {"name": "record", "args": {"value": "1-0"}}
+    ]
     assert effects == []
     component.graph.human_input_decisions = {request["request_id"]: {"action_id": "approve"}}
     result = await component.run_agent(component.create_agent_runnable())

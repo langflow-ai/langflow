@@ -1,5 +1,6 @@
 """Execute permission policies with real agent graphs, tools, and persisted checkpoints."""
 
+import json
 import sys
 from copy import deepcopy
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from lfx.components.models_and_agents.agent import AgentComponent
 from lfx.graph.checkpoint.store import InMemoryCheckpointStore
+from markdown_it import MarkdownIt
 from pydantic import Field
 
 requires_interrupts = pytest.mark.skipif(
@@ -139,6 +141,21 @@ async def test_tool_decisions_preserve_existing_vocabulary(setup_agent, policy, 
     assert effects == expected
     assert len(model.seen) == 2
     assert (await component._read_pending_interrupt(runnable, config))[0] is None
+
+
+@pytest.mark.parametrize("policy", ["tool_defaults", "ask"])
+@requires_interrupts
+async def test_approval_without_a_reason_shows_the_call_once_as_code(setup_agent, policy):
+    component, runnable, config, _, _ = setup_agent(policy, actions=["approve"])
+    await begin(runnable, config)
+    request = await pending(component, runnable, config)
+    # API clients read action_requests too, so the call stays out of the description there as well.
+    assert request["action_requests"][0]["description"] == "Tool execution requires approval"
+    shown = MarkdownIt().parse(request["prompt"])
+    assert [token.content for token in shown if token.type == "inline"] == ["Tool execution requires approval"]
+    assert [json.loads(token.content) for token in shown if token.type == "fence"] == [
+        {"name": "record", "args": {"value": "1-0"}}
+    ]
 
 
 @requires_interrupts
