@@ -79,7 +79,11 @@ from langflow.api.utils.execution_principal import (
 )
 from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
 from langflow.api.utils.migration_pause import writing_on
-from langflow.api.utils.owner_equivalence import caller_may_act_as_owner, webhook_connection_owner_id
+from langflow.api.utils.owner_equivalence import (
+    caller_may_act_as_owner,
+    resolve_webhook_flow,
+    webhook_connection_owner_id,
+)
 from langflow.api.v1.custom_component_policy import (
     CatalogPolicyHTTPException,
     enforce_catalog_policy_for_component_type,
@@ -1051,9 +1055,10 @@ async def get_webhook_auth(
     Centralizes the security logic for webhook run endpoints.
     """
     webhook_user = await get_webhook_user(flow_id_or_name, request)
-    # Webhook route also calls ``ensure_flow_permission`` after, so widening
-    # for shared resources is acceptable here.
-    flow = await get_flow_by_id_or_endpoint_name(flow_id_or_name, user_id=webhook_user.id, widen_for_shares=True)
+    # The very row the gate accepted for this caller: its own flow, or the one flow the owner-equivalence seam
+    # accepts. Resolving it again with a "first match" could land on another user's flow of the same endpoint name.
+    # The route still calls ``ensure_flow_permission`` on it.
+    flow = await resolve_webhook_flow(flow_id_or_name, webhook_user)
     # Only flows with a Webhook component run here. Any other flow answers like a missing one.
     # Trigger nodes, such as the Inbound Webhook trigger, have their own route and don't count.
     if not get_all_webhook_components_in_flow(flow.data):

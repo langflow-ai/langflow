@@ -69,24 +69,73 @@ async def test_a_flow_or_caller_without_an_id_is_never_equivalent() -> None:
 
 class TestWebhookGate:
     _LOADER = "langflow.helpers.flow.get_flow_by_id_or_endpoint_name"
+    _CANDIDATES = "langflow.api.utils.owner_equivalence._flows_with_id_or_endpoint_name"
+    _NOT_OWNED = HTTPException(status_code=404, detail="not found")
 
     async def test_with_nothing_registered_no_flow_is_loaded(self) -> None:
         with patch(self._LOADER, AsyncMock(side_effect=AssertionError("loaded"))):
             assert await equivalence.webhook_caller_may_act_as_owner(str(FLOW.id), CALLER_USER) is False
 
-    async def test_the_flow_is_loaded_share_aware_and_the_predicate_decides(self) -> None:
-        equivalence.register_owner_equivalence(AsyncMock(return_value=True))
-        loader = AsyncMock(return_value=FLOW)
-        with patch(self._LOADER, loader):
-            assert await equivalence.webhook_caller_may_act_as_owner("my-flow", CALLER_USER) is True
-        loader.assert_awaited_once_with("my-flow", user_id=CALLER, widen_for_shares=True)
-
-    async def test_a_flow_that_cannot_be_resolved_is_not_an_equivalence(self) -> None:
+    async def test_the_callers_own_flow_comes_first_and_the_predicate_is_not_asked(self) -> None:
         predicate = AsyncMock(return_value=True)
         equivalence.register_owner_equivalence(predicate)
-        with patch(self._LOADER, AsyncMock(side_effect=HTTPException(status_code=404))):
-            assert await equivalence.webhook_caller_may_act_as_owner("missing", CALLER_USER) is False
+        own = SimpleNamespace(id=uuid.uuid4(), user_id=CALLER)
+        loader = AsyncMock(return_value=own)
+        with patch(self._LOADER, loader):
+            assert await equivalence.resolve_webhook_flow("support", CALLER_USER) is own
+        loader.assert_awaited_once_with("support", user_id=CALLER)  # owner-scoped, never widened
         predicate.assert_not_awaited()
+
+    async def test_a_same_named_flow_is_the_one_whose_owner_the_plane_accepts_whatever_the_row_order(self) -> None:
+        """Endpoint names are unique per user: two deployers may both deploy ``support``."""
+        other = SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4())
+        ours = SimpleNamespace(id=uuid.uuid4(), user_id=OWNER)
+        equivalence.register_owner_equivalence(AsyncMock(side_effect=lambda owner, _caller, _purpose: owner == OWNER))
+        for rows in ([other, ours], [ours, other]):
+            with (
+                patch(self._LOADER, AsyncMock(side_effect=self._NOT_OWNED)),
+                patch(self._CANDIDATES, AsyncMock(return_value=rows)),
+            ):
+                assert await equivalence.resolve_webhook_flow("support", CALLER_USER) is ours
+                assert await equivalence.webhook_caller_may_act_as_owner("support", CALLER_USER) is True
+
+    @pytest.mark.parametrize("accepted", [0, 2])
+    async def test_no_accepted_flow_or_more_than_one_is_a_404(self, accepted) -> None:
+        rows = [SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4()) for _ in range(2)]
+        accepting = {row.user_id for row in rows[:accepted]}
+        equivalence.register_owner_equivalence(AsyncMock(side_effect=lambda owner, _c, _p: owner in accepting))
+        with (
+            patch(self._LOADER, AsyncMock(side_effect=self._NOT_OWNED)),
+            patch(self._CANDIDATES, AsyncMock(return_value=rows)),
+            pytest.raises(HTTPException) as refused,
+        ):
+            await equivalence.resolve_webhook_flow("support", CALLER_USER)
+        assert refused.value.status_code == 404
+        with (
+            patch(self._LOADER, AsyncMock(side_effect=self._NOT_OWNED)),
+            patch(self._CANDIDATES, AsyncMock(return_value=rows)),
+        ):
+            assert await equivalence.webhook_caller_may_act_as_owner("support", CALLER_USER) is False
+
+    async def test_a_caller_without_an_id_never_gets_an_unscoped_lookup(self) -> None:
+        equivalence.register_owner_equivalence(AsyncMock(return_value=True))
+        with patch(self._LOADER, AsyncMock(side_effect=AssertionError("loaded"))), pytest.raises(HTTPException):
+            await equivalence.resolve_webhook_flow("support", SimpleNamespace(id=None))
+
+    async def test_the_route_runs_the_row_the_gate_resolved(self) -> None:
+        """The check and the run are about the same flow: the route does not look the identifier up again."""
+        from langflow.api.v1 import endpoints
+
+        resolved = SimpleNamespace(id=uuid.uuid4(), user_id=OWNER, data={"nodes": []})
+        with (
+            patch.object(endpoints, "get_webhook_user", AsyncMock(return_value=CALLER_USER)),
+            patch.object(endpoints, "resolve_webhook_flow", AsyncMock(return_value=resolved)) as resolve,
+            patch.object(endpoints, "get_flow_by_id_or_endpoint_name", AsyncMock(side_effect=AssertionError("again"))),
+            patch.object(endpoints, "get_all_webhook_components_in_flow", return_value=[{"id": "w"}]),
+        ):
+            auth = await endpoints.get_webhook_auth("support", SimpleNamespace())
+        resolve.assert_awaited_once_with("support", CALLER_USER)
+        assert auth.flow is resolved
 
 
 def test_a_webhook_run_by_its_owner_resolves_the_owners_connections_unattended() -> None:

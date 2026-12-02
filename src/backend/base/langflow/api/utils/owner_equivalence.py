@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from uuid import UUID
 
+    from langflow.services.database.models.flow.model import FlowRead
+
 OwnerEquivalencePurpose = Literal["webhook", "memory_base_capture"]
 OWNER_EQUIVALENCE_PURPOSES = frozenset(get_args(OwnerEquivalencePurpose))
 
@@ -58,28 +60,74 @@ async def caller_may_act_as_owner(flow: object, user: object, purpose: OwnerEqui
         return False
 
 
-async def webhook_caller_may_act_as_owner(flow_id_or_name: str, user: object) -> bool:
-    """The webhook gate for a caller that is not the owner: resolve the flow the way the route will, then ask.
+async def resolve_webhook_flow(flow_id_or_name: str, user: object) -> FlowRead:
+    """The one flow a webhook call means for this caller, or a 404. The route runs the row returned here.
 
-    Resolution is the share-aware loader the webhook route itself uses next, so the two cannot disagree on which flow is
-    meant. A flow that cannot be resolved is not an equivalence, and nothing is looked up when no predicate is set.
+    The caller's own flow comes first, owner-scoped as the strict gate is. Otherwise, when a plane registered a
+    predicate, every row with that id or endpoint name is a candidate and the predicate is asked about each one's
+    owner: an endpoint name is unique per user, not per plane, so "the first match" could be another owner's flow.
+    No accepted row, or more than one, is the same 404 a non-owner gets. Because the route runs this very row, the
+    equivalence check and the run cannot be about different flows.
+    """
+    from fastapi import HTTPException, status
+
+    from langflow.helpers.flow import get_flow_by_id_or_endpoint_name
+
+    caller_id = getattr(user, "id", None)
+    not_found = HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail=f"Flow identifier {flow_id_or_name} not found"
+    )
+    if caller_id is None:  # never an unscoped lookup: user_id=None would resolve any user's flow
+        raise not_found
+    try:
+        return await get_flow_by_id_or_endpoint_name(flow_id_or_name, user_id=caller_id)
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_404_NOT_FOUND or _predicate is None:
+            raise
+    accepted = [
+        flow
+        for flow in await _flows_with_id_or_endpoint_name(flow_id_or_name)
+        if await caller_may_act_as_owner(flow, user, "webhook")
+    ]
+    if len(accepted) != 1:
+        raise not_found
+    return accepted[0]
+
+
+async def webhook_caller_may_act_as_owner(flow_id_or_name: str, user: object) -> bool:
+    """The webhook gate for a caller that is not the owner: does exactly one flow it means accept it as the owner?
+
+    Nothing is looked up when no predicate is set. The route then resolves the same row with ``resolve_webhook_flow``.
     """
     if _predicate is None:
         return False
     from fastapi import HTTPException
 
-    from langflow.helpers.flow import get_flow_by_id_or_endpoint_name
-
     try:
-        flow = await get_flow_by_id_or_endpoint_name(
-            flow_id_or_name, user_id=getattr(user, "id", None), widen_for_shares=True
-        )
+        await resolve_webhook_flow(flow_id_or_name, user)
     except HTTPException:
         return False
-    return await caller_may_act_as_owner(flow, user, "webhook")
+    return True
 
 
-def webhook_connection_owner_id(flow_owner_id: object, caller_id: object) -> object:
+async def _flows_with_id_or_endpoint_name(flow_id_or_name: str) -> list[FlowRead]:
+    from uuid import UUID
+
+    from lfx.services.deps import session_scope_readonly
+    from sqlmodel import select
+
+    from langflow.services.database.models.flow.model import Flow, FlowRead
+
+    try:
+        condition = Flow.id == UUID(flow_id_or_name)
+    except ValueError:
+        condition = Flow.endpoint_name == flow_id_or_name
+    async with session_scope_readonly() as session:
+        rows = (await session.exec(select(Flow).where(condition).order_by(Flow.id))).all()
+    return [FlowRead.model_validate(row, from_attributes=True) for row in rows]
+
+
+def webhook_connection_owner_id(flow_owner_id: str | UUID | None, caller_id: str | UUID | None) -> str | UUID | None:
     """Whose connections a webhook run resolves: the owner's when the owner called, the caller's otherwise.
 
     The webhook runs unattended under the owner's identity because in OSS only the owner may call it. A caller admitted
@@ -94,6 +142,7 @@ __all__ = [
     "OwnerEquivalencePurpose",
     "caller_may_act_as_owner",
     "register_owner_equivalence",
+    "resolve_webhook_flow",
     "webhook_caller_may_act_as_owner",
     "webhook_connection_owner_id",
 ]
