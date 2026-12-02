@@ -72,8 +72,8 @@ Highlights of this release include the following changes. For all changes, see t
 
 - Workflow API: Human Input flows require background mode
 
-    Running a flow that contains a Human Input component in `sync` mode now returns `400 HITL_REQUIRES_BACKGROUND` instead of running both branches unapproved. Run such flows with `mode: background` and resume them with the chosen decision.
-    For more information, see [Workflow API](/workflow-api).
+    Running a flow that contains a Human Input component in `sync` or `stream` mode now returns `400 HITL_REQUIRES_BACKGROUND` instead of running both branches unapproved. Run such flows with `mode: background` and resume them with the chosen decision.
+    For more information, see [Workflow API](./workflow-api).
 
 ### New features
 

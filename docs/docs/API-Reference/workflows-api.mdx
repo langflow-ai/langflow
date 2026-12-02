@@ -526,7 +526,7 @@ Returns the suspended jobs for a flow and their pending request. Each entry incl
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `request_id` | `string` | Yes | The `request_id` from the pending entry. Single-use. |
-| `decision` | `object` | No | The chosen decision, for example `{"action_id": "approve"}`. Its `action_id` must be one of the request's `allowed_decisions`. |
+| `decision` | `object` | Conditional | The chosen decision, for example `{"action_id": "approve"}`. Required when the pending request lists `allowed_decisions`: `action_id` must be one of them, or the resume returns `422 INVALID_DECISION`. |
 
 ```bash
 curl -X POST "http://localhost:7860/api/v2/workflows/<job_id>/resume" \
