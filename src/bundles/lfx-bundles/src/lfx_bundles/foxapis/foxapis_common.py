@@ -59,11 +59,18 @@ def call(
 
 def _wait_for_job(api_key: str, job_id: str, timeout: float, poll_seconds: float) -> Any:
     deadline = time.monotonic() + poll_seconds
-    last: Any = None
     while time.monotonic() < deadline:
         last = call(api_key, "GET", "/v1/jobs/" + quote(job_id, safe=""), timeout=timeout)
         state = last.get("status") if isinstance(last, dict) else None
+        if state == "error":
+            detail = str(last.get("error") or last.get("detail") or "no reason given")[:200]
+            msg = f"FoxAPIs job {job_id} failed: {detail}"
+            raise FoxAPIsError(msg)
         if state not in _PENDING:
             return last
         time.sleep(3)
-    return last
+    msg = (
+        f"FoxAPIs job {job_id} was still running after {poll_seconds:.0f} seconds. "
+        "It keeps running: read it later with GET /v1/jobs/{job_id} instead of submitting it again."
+    )
+    raise FoxAPIsError(msg)

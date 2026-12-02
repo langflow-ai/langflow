@@ -5325,6 +5325,41 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "FoxAPIsCompanySnapshotComponent",
+      "target": "ext:foxapis:FoxAPIsCompanySnapshotComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "FoxAPIsEnrichPersonComponent",
+      "target": "ext:foxapis:FoxAPIsEnrichPersonComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "FoxAPIsExecutiveChangesComponent",
+      "target": "ext:foxapis:FoxAPIsExecutiveChangesComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "FoxAPIsFederalContractAwardsComponent",
+      "target": "ext:foxapis:FoxAPIsFederalContractAwardsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "FoxAPIsFindWorkEmailComponent",
+      "target": "ext:foxapis:FoxAPIsFindWorkEmailComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "FoxAPIsFormDRaisesComponent",
+      "target": "ext:foxapis:FoxAPIsFormDRaisesComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "FoxAPIsLayoffsComponent",
+      "target": "ext:foxapis:FoxAPIsLayoffsComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [

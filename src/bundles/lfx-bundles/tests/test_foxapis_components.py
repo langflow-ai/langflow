@@ -92,12 +92,39 @@ def test_company_snapshot_waits_for_the_job():
 
 
 def test_http_error_names_the_status():
-    with patch(REQUEST, return_value=reply(status=401, text='{"detail": "bad key"}')):
-        with pytest.raises(FoxAPIsError, match="401"):
-            call(KEY, "GET", "/v1/layoffs/list")
+    with (
+        patch(REQUEST, return_value=reply(status=401, text='{"detail": "bad key"}')),
+        pytest.raises(FoxAPIsError, match="401"),
+    ):
+        call(KEY, "GET", "/v1/layoffs/list")
 
 
 def test_missing_key_is_a_plain_error_and_makes_no_request():
     with patch(REQUEST) as req, pytest.raises(FoxAPIsError, match="API key"):
         call("", "GET", "/v1/layoffs/list")
     req.assert_not_called()
+
+
+def test_a_job_that_ends_in_error_raises_with_its_id_and_reason():
+    answers = [
+        reply(status=202, payload={"job_id": "j9"}),
+        reply(payload={"status": "error", "error": "no such company", "credits_used": 0}),
+    ]
+    component = FoxAPIsCompanySnapshotComponent(api_key=KEY, angle="supplier_contract", company_name="Example")
+    with (
+        patch(REQUEST, side_effect=answers),
+        patch("lfx_bundles.foxapis.foxapis_common.time.sleep"),
+        pytest.raises(FoxAPIsError, match=r"j9.*no such company"),
+    ):
+        component.run()
+
+
+def test_a_job_still_running_at_the_deadline_raises_and_names_the_job():
+    answers = [reply(status=202, payload={"job_id": "j7"})] + [reply(payload={"status": "running"})] * 5
+    with (
+        patch(REQUEST, side_effect=answers),
+        patch("lfx_bundles.foxapis.foxapis_common.time.sleep"),
+        patch("lfx_bundles.foxapis.foxapis_common.time.monotonic", side_effect=[0, 1, 2, 100, 100, 100]),
+        pytest.raises(FoxAPIsError, match=r"j7.*still running"),
+    ):
+        call(KEY, "POST", "/v1/get_company_snapshot", body={"angle": "supplier_contract"}, poll_seconds=10)

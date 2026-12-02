@@ -39,7 +39,7 @@ class FoxAPIsFormDRaisesComponent(Component):
         IntInput(
             name="amount_min",
             display_name="Minimum Amount (USD)",
-            info="Smallest offering amount in US dollars.",
+            info="Smallest amount sold, in US dollars.",
             tool_mode=True,
         ),
         MessageTextInput(
