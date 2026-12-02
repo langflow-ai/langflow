@@ -854,7 +854,7 @@
             "legacy": false,
             "lf_version": "1.10.0",
             "metadata": {
-              "code_hash": "57fc24f21243",
+              "code_hash": "838798f2343a",
               "component_class_name": "BatchRunComponent",
               "dependencies": {
                 "dependencies": [
