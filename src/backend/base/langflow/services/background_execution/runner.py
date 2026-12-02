@@ -364,7 +364,15 @@ class JobRunner:
                     if isinstance(output_data, dict):
                         output_events.append(output_data)
                 if event_type == self._adapter.terminal_error_type:
-                    errored_payload = payload
+                    # Only a FATAL error terminates the run. A component may emit an
+                    # ``error`` event that is a non-fatal notice (``data.error`` falsy);
+                    # treating that as terminal recorded a completed run as FAILED while
+                    # the stream still ended with ``end`` (BUG-01). Default to fatal when
+                    # the shape is unexpected so a real error is never swallowed.
+                    err_data = payload.get("data") if isinstance(payload, dict) else None
+                    is_fatal = bool(err_data.get("error")) if isinstance(err_data, dict) else True
+                    if is_fatal:
+                        errored_payload = payload
             else:
                 await self._bus.publish(
                     str(job_id),

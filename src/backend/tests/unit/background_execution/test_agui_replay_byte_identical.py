@@ -30,8 +30,8 @@ def _live_agui_run_started_bytes(seq: int) -> bytes:
     return format_sse_event(data_str=run_started.data_json, id=str(seq))
 
 
-def _row(seq: int, payload: dict):
-    return type("JobEvent", (), {"seq": seq, "payload": payload})()
+def _row(seq: int, payload: dict, event_type: str = "milestone"):
+    return type("JobEvent", (), {"seq": seq, "payload": payload, "event_type": event_type})()
 
 
 def test_agui_replay_bytes_equal_live_bytes():
@@ -56,3 +56,38 @@ def test_langflow_replay_bytes_equal_live_bytes():
     persisted_payload = json.loads(json.dumps(payload, default=str))
     replay = BackgroundExecutionService._row_to_frame(_row(seq, persisted_payload), protocol="langflow")
     assert replay == live, f"langflow replay not byte-identical:\n live  ={live!r}\n replay={replay!r}"
+
+
+def test_langflow_worker_lost_terminal_is_wrapped_in_the_event_envelope():
+    """A lost run's bare terminal marker replays as a documented langflow error frame (BUG-01).
+
+    The watchdog persists ``run_failed`` with a protocol-agnostic payload
+    (``{"type": "worker_lost"}``) because the run's pod is gone. On a langflow
+    reattach it must come out as ``{"event": "error", "data": {...}}`` so the
+    client sees a recognizable terminal event, not a bare ``{"type": ...}``.
+    """
+    row = _row(5, {"type": "worker_lost"}, event_type="run_failed")
+    frame = BackgroundExecutionService._row_to_frame(row, protocol="langflow")
+
+    data_json = frame.decode("utf-8").split("data: ", 1)[1].split("\n", 1)[0]
+    payload = json.loads(data_json)
+    assert payload == {"event": "error", "data": {"type": "worker_lost"}}
+
+
+def test_run_failed_already_enveloped_is_not_double_wrapped():
+    """A run_failed row whose payload is already an {event, data} frame is left as-is."""
+    enveloped = {"event": "error", "data": {"error": True, "text": "boom"}}
+    row = _row(6, enveloped, event_type="run_failed")
+    frame = BackgroundExecutionService._row_to_frame(row, protocol="langflow")
+
+    data_json = frame.decode("utf-8").split("data: ", 1)[1].split("\n", 1)[0]
+    assert json.loads(data_json) == enveloped
+
+
+def test_agui_worker_lost_terminal_is_left_untouched():
+    """AG-UI keeps its own RUN_ERROR terminal; the langflow wrap must not touch it."""
+    row = _row(7, {"type": "worker_lost"}, event_type="run_failed")
+    frame = BackgroundExecutionService._row_to_frame(row, protocol="agui")
+
+    data_json = frame.decode("utf-8").split("data: ", 1)[1].split("\n", 1)[0]
+    assert json.loads(data_json) == {"type": "worker_lost"}
