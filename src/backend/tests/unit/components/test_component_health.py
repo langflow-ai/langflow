@@ -10,13 +10,18 @@ are missing are skipped with the reason.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import pkgutil
+from pathlib import Path
+from typing import TYPE_CHECKING
+from unittest import mock
 
 import lfx.components as components_pkg
 import pytest
 from lfx.custom.utils import create_component_template
-from lfx.extension.loader import load_installed_extensions, load_lfx_bundles_extensions
+from lfx.extension.loader import _orchestrator as loader_orchestrator
+from lfx.extension.loader import load_inline_bundle, load_installed_extensions, load_lfx_bundles_extensions
 from lfx.interface.components import (
     _claimed_official_bundles,
     _discover_component_skip_dirs,
@@ -30,8 +35,11 @@ from tests.unit.components.component_health_rules import (
     is_missing_dependency,
 )
 
-_IMPORT_FAILED = "module-import-failed"
-_MISSING_MODULE_PREFIX = "ModuleNotFoundError:"
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from lfx.extension.loader import LoadResult
+
 _CATEGORY_INDEX = 2
 
 
@@ -68,20 +76,39 @@ def _in_tree_cases() -> list:
     return cases
 
 
+@contextlib.contextmanager
+def _capture_import_causes() -> Iterator[dict[str, BaseException]]:
+    """Keep the exception behind each bundle import failure; the loader's errors carry only its text."""
+    causes: dict[str, BaseException] = {}
+    import_bundle_module = loader_orchestrator.import_bundle_module
+
+    def capture(module_name: str, file_path: Path):
+        module, error, cause = import_bundle_module(module_name, file_path)
+        if cause is not None:
+            causes[str(file_path)] = cause
+        return module, error, cause
+
+    with mock.patch.object(loader_orchestrator, "import_bundle_module", capture):
+        yield causes
+
+
+def _bundle_result_cases(result: LoadResult, causes: dict[str, BaseException]) -> list:
+    cases = [pytest.param(loaded.klass, loaded.module_name, id=loaded.namespaced_id) for loaded in result.components]
+    for error in result.errors:
+        case_id = f"ext:{result.bundle}:{error.code}"
+        # Same classification as the in-tree walk: only an ImportError for an absent package skips.
+        cause = causes.get(error.location or "")
+        is_missing = isinstance(cause, ImportError) and is_missing_dependency(cause)
+        marks = [pytest.mark.skip(reason=f"missing optional dependency: {error.message}")] if is_missing else []
+        cases.append(pytest.param(RuntimeError(str(error)), case_id, id=case_id, marks=marks))
+    return cases
+
+
 def _bundle_cases() -> tuple[list, int]:
-    installed = load_installed_extensions()
-    metapackage = load_lfx_bundles_extensions(claimed_bundles=_claimed_official_bundles(installed, []))
-    cases = []
-    for result in [*installed, *metapackage]:
-        cases.extend(
-            pytest.param(loaded.klass, loaded.module_name, id=loaded.namespaced_id) for loaded in result.components
-        )
-        for error in result.errors:
-            case_id = f"ext:{result.bundle}:{error.code}"
-            # The loader records the cause as "<ExceptionType>: <message>".
-            is_missing = error.code == _IMPORT_FAILED and error.message.startswith(_MISSING_MODULE_PREFIX)
-            marks = [pytest.mark.skip(reason=f"missing optional dependency: {error.message}")] if is_missing else []
-            cases.append(pytest.param(RuntimeError(str(error)), case_id, id=case_id, marks=marks))
+    with _capture_import_causes() as causes:
+        installed = load_installed_extensions()
+        metapackage = load_lfx_bundles_extensions(claimed_bundles=_claimed_official_bundles(installed, []))
+    cases = [case for result in [*installed, *metapackage] for case in _bundle_result_cases(result, causes)]
     metapackage_count = sum(len(result.components) for result in metapackage)
     return cases, metapackage_count
 
@@ -119,3 +146,21 @@ def test_discovery_should_include_metapackage_components_when_lfx_bundles_is_ins
     # This importorskip also enrolls the file in CI's bundles-installed job (python_test.yml).
     pytest.importorskip("lfx_bundles")
     assert _METAPACKAGE_COMPONENT_COUNT > 0
+
+
+def test_bundle_import_failures_should_skip_absent_packages_but_fail_removed_submodules(tmp_path):
+    bundle_root = tmp_path / "health_probe"
+    bundle_root.mkdir()
+    (bundle_root / "absent.py").write_text("import surely_not_an_installed_package_xyz\n")
+    (bundle_root / "removed.py").write_text("import json.gone\n")
+    (bundle_root / "renamed.py").write_text("from json import NoSuchName\n")
+    (bundle_root / "crashes.py").write_text("raise ValueError('boom')\n")
+
+    with _capture_import_causes() as causes:
+        result = load_inline_bundle(bundle_root, module_namespace="_lfx_health_probe")
+    skipped = {
+        Path(error.location).name: bool(case.marks)
+        for error, case in zip(result.errors, _bundle_result_cases(result, causes), strict=True)
+    }
+
+    assert skipped == {"absent.py": True, "removed.py": False, "renamed.py": False, "crashes.py": False}

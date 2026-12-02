@@ -69,6 +69,25 @@ def test_label_check_should_flag_literals_and_mapping_keys_missing_from_options(
     assert "mapping indexed by self.search_type uses keys ['MMR traversal']" in joined
 
 
+class NonLiteralCases:
+    def match(self):
+        match self.search_type:
+            case -1:
+                return -1
+            case SEARCH_INPUTS.__class__:
+                return 0
+            case "Traversal" | "Similarity":
+                return 1
+        return 2
+
+
+def test_label_check_should_skip_non_literal_match_values_and_still_flag_string_cases():
+    problems = find_label_mismatches(NonLiteralCases, SEARCH_INPUTS)
+
+    assert len(problems) == 1
+    assert "self.search_type compared with ['Similarity']" in problems[0]
+
+
 def test_label_check_should_accept_exact_normalized_empty_and_fallthrough_comparisons():
     inputs = [*SEARCH_INPUTS, DropdownInput(name="provider", options=["OpenAI", "Custom"], value="OpenAI")]
 

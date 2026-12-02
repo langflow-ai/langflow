@@ -199,6 +199,8 @@ class KnowledgeComponent(Component):
     # ``mode_config`` lists the inputs unique to each mode; everything outside
     # this set is hidden when its mode is not selected.
     default_keys: list[str] = ["mode", "knowledge_base"]
+    # Legacy single-mode subclasses set this; it wins over a saved ``mode`` value everywhere.
+    _pinned_mode: str | None = None
     mode_config: dict[str, list[str]] = {
         MODE_INGEST: [
             "input_df",
@@ -268,7 +270,7 @@ class KnowledgeComponent(Component):
                 return ()
             provider = self._embedding_provider_from_selection(knowledge_value.get("02_embedding_model"))
         elif isinstance(knowledge_value, str) and knowledge_value.strip():
-            mode = effective_parameters.get("mode", getattr(self, "mode", MODE_INGEST))
+            mode = self._pinned_mode or effective_parameters.get("mode", getattr(self, "mode", MODE_INGEST))
             metadata = await self._get_kb_metadata(knowledge_value.strip(), mode=mode)
             if not metadata:
                 # No row this run may read, e.g. another user's KB in a shared playground.
@@ -546,6 +548,7 @@ class KnowledgeComponent(Component):
         """
         await super().update_frontend_node(new_frontend_node, current_frontend_node)
         template = new_frontend_node.get("template", {})
+        self._normalize_pinned_mode(template)
         mode_value = template.get("mode", {}).get("value", MODE_INGEST)
         self.update_outputs(new_frontend_node, "mode", mode_value)
         # The rebuilt template carries class-default (Ingest) ``show`` flags,
@@ -553,6 +556,11 @@ class KnowledgeComponent(Component):
         # silently dropped the edge feeding it.
         self._apply_mode_visibility(template)
         return new_frontend_node
+
+    def _normalize_pinned_mode(self, build_config) -> None:
+        """Overwrite a saved conflicting ``mode`` so the canvas shows what the legacy node runs."""
+        if self._pinned_mode and isinstance(build_config.get("mode"), dict):
+            build_config["mode"]["value"] = self._pinned_mode
 
     def _apply_mode_visibility(self, build_config, field_name: str | None = None, field_value: Any = None):
         """Show only the inputs that belong to the effective mode."""
@@ -615,6 +623,9 @@ class KnowledgeComponent(Component):
         """Refresh KB options, drive the create-KB dialog, and hide off-mode fields."""
         # Astra-cloud gate covers both ingest and retrieve paths.
         raise_error_if_astra_cloud_disable_component(astra_error_msg)
+        self._normalize_pinned_mode(build_config)
+        if self._pinned_mode and field_name == "mode":
+            field_value = self._pinned_mode
 
         # Always populate the create-KB dialog's embedding-model options so the
         # ModelInput renders correctly regardless of which input triggered the

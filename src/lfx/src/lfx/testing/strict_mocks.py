@@ -72,7 +72,8 @@ def record_violations() -> Iterator[list[MockCallViolation]]:
     try:
         yield recorded
     finally:
-        _recorders.remove(recorded)
+        # Identity, not list.remove: nested empty recorders compare equal.
+        _recorders[:] = [r for r in _recorders if r is not recorded]
 
 
 def _owner_name(owner: object) -> str:
@@ -158,18 +159,31 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None) -> 
         return (yield)
 
 
+def _fail_on_recorded_violations() -> None:
+    """Fail the current phase for violations recorded since the last check, reporting each once."""
+    if not _recorders or not _recorders[-1]:
+        return
+    details = "\n".join(f"  - {violation}" for violation in _recorders[-1])
+    _recorders[-1].clear()
+    pytest.fail(
+        "Strict-mock guard: a mock without spec/autospec was called with arguments the real "
+        f"callable does not accept.\n{details}\n"
+        "Mock third-party classes with autospec=True / create_autospec, or use the real class "
+        "and stub only network/I/O.",
+        pytrace=False,
+    )
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Any:  # noqa: ARG001
-    # shortcut: calls made during teardown are not reported; check in pytest_runtest_teardown if one matters.
     result = yield
-    violations = _recorders[-1] if _recorders else []
-    if violations:
-        details = "\n".join(f"  - {violation}" for violation in violations)
-        pytest.fail(
-            "Strict-mock guard: a mock without spec/autospec was called with arguments the real "
-            f"callable does not accept.\n{details}\n"
-            "Mock third-party classes with autospec=True / create_autospec, or use the real class "
-            "and stub only network/I/O.",
-            pytrace=False,
-        )
+    _fail_on_recorded_violations()
+    return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> Any:  # noqa: ARG001
+    # Fixture finalizers run inside this hook, so a bad call after a fixture's yield lands here.
+    result = yield
+    _fail_on_recorded_violations()
     return result

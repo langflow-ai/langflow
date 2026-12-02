@@ -78,14 +78,92 @@ class PassThroughModel(BaseModel):
     model: str = ""
     model_kwargs: dict = {}
 
+    @model_validator(mode="before")
+    @classmethod
+    def build_extra(cls, values):
+        extra = {k: values.pop(k) for k in list(values) if k not in cls.model_fields}
+        return {**values, "model_kwargs": {**values.get("model_kwargs", {}), **extra}}
 
-class BuildExtraModel(BaseModel):
+
+class ModelKwargsValidatorModel(BaseModel):
+    model_path: str = ""
+    model_kwargs: dict = {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def build_model_kwargs(cls, values):
+        extra = {k: values.pop(k) for k in list(values) if k not in cls.model_fields}
+        return {**values, "model_kwargs": extra}
+
+
+class KwargsInitModel(BaseModel):
+    server_url: str = ""
+    model_kwargs: dict = {}
+
+    def __init__(self, server_url="", **model_kwargs):
+        super().__init__(server_url=server_url, model_kwargs=model_kwargs)
+
+
+class ForwardingInitModel(BaseModel):
     model: str = ""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+
+class ForwardingBase(BaseModel):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+
+class ForwardedChatModel(ForwardingBase):
+    model: str = ""
+
+
+class ForbidKwargsInitModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    server_url: str = ""
+
+    def __init__(self, server_url="", **kwargs):
+        super().__init__(server_url=server_url, **kwargs)
+
+
+def _deprecation_style_init(init):
+    def wrapper(self, /, **data):
+        init(self, **data)
+
+    return wrapper
+
+
+class WrappedInitModel(BaseModel):
+    model: str = ""
+
+
+WrappedInitModel.__init__ = _deprecation_style_init(BaseModel.__init__)
+
+
+class ForbidRoutedModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = ""
+    model_kwargs: dict = {}
 
     @model_validator(mode="before")
     @classmethod
     def build_extra(cls, values):
-        return values
+        extra = {k: values.pop(k) for k in list(values) if k not in cls.model_fields}
+        return {**values, "model_kwargs": extra}
+
+
+class DropsExtrasModel(BaseModel):
+    model: str = ""
+    model_kwargs: dict = {}
+
+
+class PositionalInitModel(BaseModel):
+    model: str = ""
+
+    def __init__(self, model, **data):
+        super().__init__(model=model, **data)
 
 
 class AllowModel(BaseModel):
@@ -198,12 +276,116 @@ def test_should_accept_field_names_and_aliases_when_model_validates_by_name(fake
     assert violations == []
 
 
-@pytest.mark.parametrize("model_name", ["PassThroughModel", "BuildExtraModel", "AllowModel"])
+@pytest.mark.parametrize(
+    "model_name", ["PassThroughModel", "ModelKwargsValidatorModel", "KwargsInitModel", "AllowModel"]
+)
 def test_should_accept_unknown_kwargs_when_model_passes_extras_through(fakelib, model_name):
+    if model_name != "AllowModel":
+        assert getattr(fakelib, model_name)(top_p=0.5).model_kwargs == {"top_p": 0.5}  # the real model keeps it
+
     with record_violations() as violations, mock.patch.object(fakelib, model_name):
         getattr(fakelib, model_name)(model="m", top_p=0.5, n=2)
 
     assert violations == []
+
+
+def test_should_flag_unknown_kwargs_when_model_kwargs_field_has_no_validator_routing_extras(fakelib):
+    assert fakelib.DropsExtrasModel(top_p=0.5).model_kwargs == {}  # the real model drops it
+
+    with record_violations() as violations, mock.patch.object(fakelib, "DropsExtrasModel"):
+        fakelib.DropsExtrasModel(model="m", top_p=0.5, n=2)
+
+    assert len(violations) == 1
+    assert "silently drops unknown kwargs ['n', 'top_p']" in violations[0].problem
+
+
+@pytest.mark.parametrize(
+    ("model_name", "verb"),
+    [("ForbidKwargsInitModel", "rejects"), ("WrappedInitModel", "silently drops")],
+)
+def test_should_flag_unknown_kwargs_when_custom_init_cannot_keep_them(fakelib, model_name, verb):
+    with record_violations() as violations, mock.patch.object(fakelib, model_name):
+        getattr(fakelib, model_name)(foo=1)
+
+    assert len(violations) == 1
+    assert f"{verb} unknown kwargs ['foo']" in violations[0].problem
+
+
+def test_should_accept_unknown_kwargs_when_routing_validator_runs_before_forbid(fakelib):
+    assert fakelib.ForbidRoutedModel(foo=1).model_kwargs == {"foo": 1}  # the real model keeps it
+
+    with record_violations() as violations, mock.patch.object(fakelib, "ForbidRoutedModel"):
+        fakelib.ForbidRoutedModel(foo=1)
+
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    ("module_name", "model_name"),
+    [("langchain_community.embeddings", "OllamaEmbeddings"), ("langchain_google_genai", "GoogleGenerativeAI")],
+)
+def test_should_flag_unknown_kwargs_to_real_models_that_drop_or_reject_them(module_name, model_name):
+    module = pytest.importorskip(module_name)
+    with record_violations() as violations, mock.patch.object(module, model_name):
+        getattr(module, model_name)(model="m", foo=1)
+
+    assert len(violations) == 1
+    assert "unknown kwargs ['foo']" in violations[0].problem
+
+
+def test_should_flag_unknown_kwargs_when_init_only_forwards_them(fakelib):
+    assert not hasattr(fakelib.ForwardingInitModel(top_p=0.5), "top_p")  # the real model drops it
+
+    with record_violations() as violations, mock.patch.object(fakelib, "ForwardingInitModel"):
+        fakelib.ForwardingInitModel(model="m", top_p=0.5)
+
+    assert len(violations) == 1
+    assert "silently drops unknown kwargs ['top_p']" in violations[0].problem
+
+
+@pytest.mark.parametrize("model_name", ["LlamaCpp", "Xinference"])
+def test_should_accept_extras_kept_by_real_langchain_community_models(model_name):
+    llms = pytest.importorskip("langchain_community.llms")
+    with record_violations() as violations, mock.patch.object(llms, model_name):
+        getattr(llms, model_name)(model_path="x", top_p=0.5, n_threads=2, foo=1)
+
+    assert violations == []
+
+
+@pytest.mark.parametrize("model_name", ["ChatModel", "ForwardedChatModel"])
+def test_should_flag_positional_args_when_pydantic_model_takes_keywords_only(fakelib, model_name):
+    with pytest.raises(TypeError):
+        getattr(fakelib, model_name)("llama3")  # the real model rejects it
+
+    with record_violations() as violations, mock.patch.object(fakelib, model_name):
+        getattr(fakelib, model_name)("llama3")
+        getattr(fakelib, model_name)(model="llama3")
+
+    assert len(violations) == 1
+    assert f"pydantic model {model_name} takes no positional arguments, got 1" in violations[0].problem
+
+
+def test_should_flag_positional_args_to_the_real_chat_ollama():
+    ollama = pytest.importorskip("langchain_ollama")
+    with pytest.raises(TypeError):
+        ollama.ChatOllama("llama3")  # the real model rejects it
+
+    with record_violations() as violations, mock.patch.object(ollama, "ChatOllama"):
+        ollama.ChatOllama("llama3")
+
+    assert len(violations) == 1
+    assert "takes no positional arguments" in violations[0].problem
+
+
+def test_should_accept_positional_args_a_custom_model_init_declares(fakelib):
+    assert fakelib.PositionalInitModel("llama3").model == "llama3"
+
+    with record_violations() as violations, mock.patch.object(fakelib, "PositionalInitModel"):
+        fakelib.PositionalInitModel("llama3")
+        fakelib.PositionalInitModel("llama3", "extra")
+
+    assert len(violations) == 1
+    assert "too many positional arguments" in violations[0].problem
 
 
 def test_should_drop_self_when_instance_method_is_patched_on_the_class(fakelib):
@@ -310,6 +492,17 @@ def test_should_not_record_when_no_test_is_being_guarded(fakelib):
     assert violations == []
 
 
+def test_should_keep_recording_into_outer_block_when_empty_inner_block_exits(fakelib):
+    with record_violations() as outer, mock.patch("strict_mock_fakelib.graph_store"):
+        with record_violations() as inner:
+            pass
+        fakelib.graph_store("emb", node_table="nodes")
+
+    assert inner == []
+    assert len(outer) == 1
+    assert "node_table" in outer[0].problem
+
+
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
@@ -388,6 +581,51 @@ def test_swallowed_bad_call():
         except Exception:
             pass
 """
+
+
+_TEARDOWN_TEST_FILE = """
+import sys
+import types
+from unittest import mock
+
+import pytest
+
+fakelib = types.ModuleType("strict_mock_teardown_lib")
+exec("def connect(host, *, table_name=''):\\n    return host", fakelib.__dict__)
+sys.modules["strict_mock_teardown_lib"] = fakelib
+
+
+@pytest.fixture
+def connection():
+    with mock.patch("strict_mock_teardown_lib.connect"):
+        yield
+        fakelib.connect("h", node_table="teardown")
+
+
+def test_bad_call_in_fixture_teardown(connection):
+    pass
+
+
+def test_bad_call_in_test_body_reported_once(connection):
+    fakelib.connect("h", node_table="body")
+"""
+
+
+def test_plugin_should_report_teardown_violations_once_and_call_violations_in_the_call_phase(pytester):
+    test_file = pytester.path / "tests/unit/components" / "test_guard_teardown.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text(_TEARDOWN_TEST_FILE)
+
+    result = pytester.runpytest_subprocess(
+        "-p", "lfx.testing.strict_mocks", "-p", "no:cacheprovider", "-rN", str(test_file)
+    )
+
+    # Each test errors in teardown for its fixture's bad call; the body call fails the call phase only.
+    result.assert_outcomes(passed=1, failed=1, errors=2)
+    violation_lines = [line for line in result.outlines if "strict_mock_teardown_lib.connect called at" in line]
+    assert sum("test_guard_teardown.py:17" in line for line in violation_lines) == 2
+    assert sum("test_guard_teardown.py:25" in line for line in violation_lines) == 1
+    assert len(violation_lines) == 3
 
 
 @pytest.mark.parametrize(

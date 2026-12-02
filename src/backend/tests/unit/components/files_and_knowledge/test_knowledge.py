@@ -393,6 +393,97 @@ class TestLegacySubclassesPinMode:
         assert frontend_node["template"]["mode"]["show"] is False
         assert frontend_node["template"]["knowledge_base"]["show"] is True
 
+    @pytest.mark.parametrize(
+        ("component_class", "pinned", "flipped"),
+        [
+            (KnowledgeBaseComponent, MODE_RETRIEVE, MODE_INGEST),
+            (KnowledgeIngestionComponent, MODE_INGEST, MODE_RETRIEVE),
+        ],
+    )
+    @pytest.mark.parametrize("path", ["vertex-parameters", "decorator-parameters"])
+    async def test_legacy_subclass_policy_lookup_uses_pinned_mode_over_saved_mode(
+        self, monkeypatch, component_class, pinned, flipped, path
+    ) -> None:
+        from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
+
+        component = component_class(_user_id="3f1c9c1e-6d2a-4a53-8a4e-9c0b1d2e3f40")
+        saved = {"knowledge_base": "support_docs", "mode": flipped}
+        component.set_parameters(dict(saved))
+        metadata_lookup = AsyncMock(return_value={"model_selection": {"name": "m", "provider": "OpenAI"}})
+        monkeypatch.setattr(component, "_get_kb_metadata", metadata_lookup)
+        resolve_policy = AsyncMock(return_value=SimpleNamespace(require=Mock()))
+        monkeypatch.setattr("lfx.services.model_provider_policy.aresolve_model_provider_policy", resolve_policy)
+
+        await component.arequire_model_provider_policy(
+            ModelProviderPolicyPurpose.USE,
+            user_id="policy-actor",
+            parameters=saved if path == "vertex-parameters" else None,
+        )
+
+        metadata_lookup.assert_awaited_once_with("support_docs", mode=pinned)
+
+    @pytest.mark.parametrize(
+        ("component_class", "pinned", "flipped"),
+        [
+            (KnowledgeBaseComponent, MODE_RETRIEVE, MODE_INGEST),
+            (KnowledgeIngestionComponent, MODE_INGEST, MODE_RETRIEVE),
+        ],
+    )
+    async def test_legacy_subclass_canvas_load_shows_pinned_mode_when_saved_mode_differs(
+        self, component_class, pinned, flipped
+    ) -> None:
+        component = component_class()
+        template = _build_config_from_inputs(component)
+        template["mode"]["value"] = flipped
+        frontend_node = {"template": template, "outputs": []}
+
+        await component.update_frontend_node(frontend_node, {"template": dict(template)})
+
+        assert frontend_node["template"]["mode"]["value"] == pinned
+        assert [output.name for output in frontend_node["outputs"]] == [component_class.outputs[0].name]
+        for fname in component.mode_config[pinned]:
+            assert frontend_node["template"][fname]["show"] is True, f"{fname} must show for {pinned}"
+        for fname in component.mode_config[flipped]:
+            assert frontend_node["template"][fname]["show"] is False, f"{fname} must hide for {pinned}"
+
+    @pytest.mark.parametrize(
+        ("component_class", "pinned", "flipped"),
+        [
+            (KnowledgeBaseComponent, MODE_RETRIEVE, MODE_INGEST),
+            (KnowledgeIngestionComponent, MODE_INGEST, MODE_RETRIEVE),
+        ],
+    )
+    @pytest.mark.parametrize("trigger", [None, "mode"])
+    async def test_legacy_subclass_build_config_refresh_keeps_pinned_mode(
+        self, component_class, pinned, flipped, trigger
+    ) -> None:
+        component = component_class()
+        build_config = _build_config_from_inputs(component)
+        build_config["mode"]["value"] = flipped
+
+        with patch("lfx.components.files_and_knowledge.knowledge.raise_error_if_astra_cloud_disable_component"):
+            updated = await component.update_build_config(build_config, flipped if trigger else None, trigger)
+
+        assert updated["mode"]["value"] == pinned
+        for fname in component.mode_config[pinned]:
+            assert updated[fname]["show"] is True, f"{fname} must show for {pinned}"
+        for fname in component.mode_config[flipped]:
+            assert updated[fname]["show"] is False, f"{fname} must hide for {pinned}"
+
+    async def test_merged_component_policy_lookup_still_follows_saved_mode(self, monkeypatch) -> None:
+        from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
+
+        component = KnowledgeComponent(_user_id="3f1c9c1e-6d2a-4a53-8a4e-9c0b1d2e3f40")
+        component.set_parameters({"knowledge_base": "support_docs", "mode": MODE_RETRIEVE})
+        metadata_lookup = AsyncMock(return_value={"model_selection": {"name": "m", "provider": "OpenAI"}})
+        monkeypatch.setattr(component, "_get_kb_metadata", metadata_lookup)
+        resolve_policy = AsyncMock(return_value=SimpleNamespace(require=Mock()))
+        monkeypatch.setattr("lfx.services.model_provider_policy.aresolve_model_provider_policy", resolve_policy)
+
+        await component.arequire_model_provider_policy(ModelProviderPolicyPurpose.USE, user_id="policy-actor")
+
+        metadata_lookup.assert_awaited_once_with("support_docs", mode=MODE_RETRIEVE)
+
     def test_merged_component_still_switches_mode(self) -> None:
         component = KnowledgeComponent()
 

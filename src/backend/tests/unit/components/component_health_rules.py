@@ -93,7 +93,9 @@ def _match_literals(node: ast.Match) -> list[tuple[str, list[str]]]:
     for case in node.cases:
         patterns = case.pattern.patterns if isinstance(case.pattern, ast.MatchOr) else [case.pattern]
         literals += [
-            p.value.value for p in patterns if isinstance(p, ast.MatchValue) and isinstance(p.value.value, str)
+            p.value.value
+            for p in patterns
+            if isinstance(p, ast.MatchValue) and isinstance(p.value, ast.Constant) and isinstance(p.value.value, str)
         ]
     return [(field, literals)]
 

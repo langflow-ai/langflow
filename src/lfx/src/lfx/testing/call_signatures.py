@@ -16,8 +16,7 @@ from pydantic import AliasChoices, AliasPath, BaseModel
 CallChecker = Callable[[tuple[Any, ...], dict[str, Any]], "str | None"]
 
 _FIRST_PARTY_ROOTS = frozenset({"lfx", "langflow", "tests", "_lfx_ext", "conftest", "pytest", "_pytest", "pluggy"})
-_EXTRA_KWARGS_FIELD = "model_kwargs"
-_EXTRA_KWARGS_VALIDATOR = "build_extra"
+_EXTRA_KWARGS_VALIDATORS = frozenset({"build_extra", "build_model_kwargs"})
 
 
 def is_third_party(obj: object) -> bool:
@@ -54,11 +53,46 @@ def _is_pydantic_model(obj: object) -> bool:
     return inspect.isclass(obj) and issubclass(obj, BaseModel)
 
 
+def _is_generic_forwarder(init: object) -> bool:
+    """True when ``__init__`` names no parameter after ``self`` (only ``*args``/``**kwargs``).
+
+    Covers langchain's ``Serializable.__init__(self, *args, **kwargs)``, its deprecation wrapper
+    ``(self, /, **data)`` and ``__init__(self, **kwargs)`` overrides that hand everything to pydantic.
+    """
+    kinds = [p.kind for p in inspect.signature(init).parameters.values()][1:]
+    return all(kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) for kind in kinds)
+
+
+def _custom_inits(model: type[BaseModel]) -> list[Any]:
+    """``__init__``s in ``model``'s MRO that do real work, most derived first (not BaseModel's, not forwarders)."""
+    inits = (vars(klass)["__init__"] for klass in model.__mro__ if "__init__" in vars(klass))
+    return [init for init in inits if init is not BaseModel.__init__ and not _is_generic_forwarder(init)]
+
+
+def _passes_extras_through(model: type[BaseModel]) -> bool:
+    """True when ``model`` keeps unknown kwargs instead of dropping them."""
+    # A model_kwargs field alone does not keep extras (HuggingFaceEmbeddings forbids them); these validators move
+    # them in before extra="forbid" is checked (OpenAIEmbeddings), so they win over forbid.
+    # shortcut: matches the langchain validator names, not their behavior; add a name if a real router is flagged.
+    if any(
+        name in _EXTRA_KWARGS_VALIDATORS and decorator.info.mode == "before"
+        for name, decorator in model.__pydantic_decorators__.model_validators.items()
+    ):
+        return True
+    extra = model.model_config.get("extra")
+    if extra in ("allow", "forbid"):
+        return extra == "allow"
+    # An __init__ naming its own parameters before **kwargs (Xinference) may keep extras; a forwarder does not.
+    # shortcut: such an __init__ counts as keeping extras without reading its body; one that drops them is missed.
+    return any(
+        any(p.kind is p.VAR_KEYWORD for p in inspect.signature(init).parameters.values())
+        for init in _custom_inits(model)
+    )
+
+
 def _pydantic_accepted_names(model: type[BaseModel]) -> set[str] | None:
     """Keyword names ``model`` keeps, or None when it passes unknown kwargs through."""
-    if model.model_config.get("extra") == "allow":
-        return None
-    if _EXTRA_KWARGS_FIELD in model.model_fields or hasattr(model, _EXTRA_KWARGS_VALIDATOR):
+    if _passes_extras_through(model):
         return None
     config = model.model_config
     # pydantic only accepts the field name of an aliased field when the model opts in, or when a
@@ -102,6 +136,16 @@ def _describe_dropped(model: type[BaseModel], names: Iterable[str]) -> str:
     return f"pydantic model {model.__qualname__} (extra={extra!r}) {verb} unknown kwargs {sorted(names)}"
 
 
+def _describe_bind_failure(
+    signature: inspect.Signature, args: tuple[Any, ...], kwargs: dict[str, Any], *, partial: bool
+) -> str | None:
+    try:
+        (signature.bind_partial if partial else signature.bind)(*args, **kwargs)
+    except TypeError as exc:
+        return f"real signature {signature} rejects the call: {exc}"
+    return None
+
+
 def find_rejected_kwargs(target: object, names: Iterable[str]) -> list[str]:
     """Return the keyword names ``target`` would reject or silently drop."""
     names = list(names)
@@ -120,23 +164,29 @@ def find_rejected_kwargs(target: object, names: Iterable[str]) -> list[str]:
 
 def build_call_checker(target: object, *, drop_first: bool) -> CallChecker | None:
     """Return a function that explains why a call would fail on ``target``, or None if unknowable."""
+    signature = _signature_of(target, drop_first=drop_first)
     if _is_pydantic_model(target):
 
-        def check_model_call(_args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
+        def check_model_call(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
+            if args:
+                # The class signature copies a forwarder's *args (langchain's Serializable); the first
+                # real __init__ decides, and BaseModel.__init__ takes no positional data.
+                inits = _custom_inits(target)
+                if not inits:
+                    return f"pydantic model {target.__qualname__} takes no positional arguments, got {len(args)}"
+                init_signature = _signature_of(inits[0], drop_first=True)
+                problem = _describe_bind_failure(init_signature, args, {}, partial=True) if init_signature else None
+                if problem:
+                    return problem
             dropped = find_rejected_kwargs(target, kwargs)
             return _describe_dropped(target, dropped) if dropped else None
 
         return check_model_call
 
-    signature = _signature_of(target, drop_first=drop_first)
     if signature is None:
         return None
 
     def check_call(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
-        try:
-            signature.bind(*args, **kwargs)
-        except TypeError as exc:
-            return f"real signature {signature} rejects the call: {exc}"
-        return None
+        return _describe_bind_failure(signature, args, kwargs, partial=False)
 
     return check_call

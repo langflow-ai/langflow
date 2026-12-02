@@ -186,7 +186,9 @@ bundle_tests: ## run each bundle's own tests with the strict-mock guard, as cros
 	@failed=""; \
 	for dir in $(if $(bundle),src/bundles/$(bundle)/tests,src/bundles/*/tests); do \
 		echo "Running $$dir"; \
-		uv run python -m pytest "$$dir" -q -m "not api_key_required" -p lfx.testing.strict_mocks $(args) || failed="$$failed $$dir"; \
+		bundle_pkg="./$${dir%/tests}"; \
+		if [ "$$dir" = "src/bundles/lfx-bundles/tests" ]; then bundle_pkg="$$bundle_pkg[all-no-torch]"; fi; \
+		uv run --with "$$bundle_pkg" python -m pytest "$$dir" -q -m "not api_key_required" -p lfx.testing.strict_mocks $(args) || failed="$$failed $$dir"; \
 	done; \
 	if [ -n "$$failed" ]; then echo "Bundle tests failed in:$$failed"; exit 1; fi
 
