@@ -645,7 +645,7 @@ class TestV2WorkflowDelegatedErrorPolicy:
             assert sensitive_detail not in error_text
             assert error_text == "Workflow execution failed."
 
-    @pytest.mark.parametrize("caller_kind", ["owner", "delegate", "public"])
+    @pytest.mark.parametrize("caller_kind", ["owner", "delegate", "public", "equivalent"])
     async def test_sync_memory_auto_capture_requires_owner_execution_principal(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -661,7 +661,14 @@ class TestV2WorkflowDelegatedErrorPolicy:
             "owner": owner_id,
             "delegate": uuid4(),
             "public": PUBLIC_ANONYMOUS_ACTOR_ID,
+            "equivalent": uuid4(),
         }[caller_kind]
+        if caller_kind == "equivalent":
+            # A plane that registered an owner equivalent (a service account of the deployer that owns the flow).
+            async def _plane_accepts(_owner, caller, purpose):
+                return caller == caller_id and purpose == "memory_base_capture"
+
+            monkeypatch.setattr("langflow.api.utils.owner_equivalence._predicate", _plane_accepts)
         flow = SimpleNamespace(
             id=uuid4(),
             user_id=owner_id,
@@ -699,7 +706,7 @@ class TestV2WorkflowDelegatedErrorPolicy:
 
         assert response is expected_response
         assert graph_factory.call_args.kwargs["user_id"] == str(caller_id)
-        if caller_kind == "owner":
+        if caller_kind in {"owner", "equivalent"}:
             task_service.fire_and_forget_task.assert_awaited_once_with(
                 hook,
                 flow_id=flow.id,

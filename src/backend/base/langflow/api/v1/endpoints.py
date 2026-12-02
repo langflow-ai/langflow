@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncGenerator, Collection, Mapping
 from copy import deepcopy
 from http import HTTPStatus
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID, uuid4
 
@@ -78,6 +79,7 @@ from langflow.api.utils.execution_principal import (
 )
 from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
 from langflow.api.utils.migration_pause import writing_on
+from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
 from langflow.api.v1.custom_component_policy import (
     CatalogPolicyHTTPException,
     enforce_catalog_policy_for_component_type,
@@ -704,7 +706,7 @@ async def simple_run_flow(
 
         # Memory-base auto-capture resolves the flow owner's private credentials.
         # Delegated/public executions must never trigger that owner-scoped side effect.
-        if flow.user_id is not None and str(flow.user_id) == str(user_id):
+        if await caller_may_act_as_owner(flow, SimpleNamespace(id=user_id), "memory_base_capture"):
             try:
                 _run_id_uuid = UUID(graph.run_id) if graph.run_id else None  # type-cast only
                 await get_task_service().fire_and_forget_task(

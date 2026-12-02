@@ -66,6 +66,7 @@ from sqlalchemy.exc import OperationalError
 
 from langflow.api.utils.execution_errors import caller_owns_flow
 from langflow.api.utils.execution_principal import FAMILY_WORKFLOW_HITL_V2, FAMILY_WORKFLOW_V2
+from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
 from langflow.api.v2.workflow_execution import (
     _execute_streaming_workflow,
     _resolve_execution_timeout,
@@ -739,7 +740,7 @@ def _default_frame_source_factory(*, request, flow_id, user, adapter, **_extra):
             # callback cannot derail the run.
             with contextlib.suppress(Exception):
                 await fresh_background_tasks()
-            if not errored and caller_owns_flow(flow, user):
+            if not errored and await caller_may_act_as_owner(flow, user, "memory_base_capture"):
                 try:
                     await get_task_service().fire_and_forget_task(
                         get_memory_base_service().on_flow_output,
