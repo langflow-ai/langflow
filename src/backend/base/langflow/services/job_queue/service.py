@@ -474,6 +474,9 @@ class JobQueueService(Service):
             return
 
         main_queue, _event_manager, task, _ = self._queues[job_id]
+        if notify_reader and task is not None and task.cancelled():
+            # A retry must leave unread events, including the end marker, for the reader.
+            return
 
         # Cancel the associated task if it is still running.
         if task and not task.done():

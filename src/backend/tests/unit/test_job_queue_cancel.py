@@ -68,3 +68,26 @@ async def test_cancel_notifies_only_once_for_the_current_producer(*, replace):
     if not replace:
         assert queue.get_nowait()[:2] == (None, None)
     assert queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_retry_after_cancellation_keeps_unread_events():
+    service = JobQueueService()
+    queue, _ = service.create_queue("build")
+    running = asyncio.Event()
+    event = ("progress", b"working", 1.0)
+
+    async def build():
+        queue.put_nowait(event)
+        running.set()
+        await asyncio.Event().wait()
+
+    service.start_job("build", build())
+    await running.wait()
+    with pytest.raises(asyncio.CancelledError):
+        await service.cancel_job("build")
+    await service.cancel_job("build")
+
+    assert queue.get_nowait() == event
+    assert queue.get_nowait()[:2] == (None, None)
+    assert queue.empty()
