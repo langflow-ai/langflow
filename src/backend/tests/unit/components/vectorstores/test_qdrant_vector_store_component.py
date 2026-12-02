@@ -17,8 +17,10 @@ pytest.importorskip("lfx_bundles")
 
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
+from langchain_core.embeddings.fake import DeterministicFakeEmbedding
 from lfx.components.qdrant import QdrantVectorStoreComponent
 from lfx.schema.data import Data
+from qdrant_client import QdrantClient, models
 
 
 def _make_component(documents: list[Document]) -> QdrantVectorStoreComponent:
@@ -89,3 +91,37 @@ def test_qdrant_ids_handle_non_primitive_metadata() -> None:
 
     assert first == second
     uuid.UUID(first[0])  # raises if not a valid UUID
+
+
+@pytest.mark.parametrize(
+    ("distance_label", "distance"),
+    [("Cosine", models.Distance.COSINE), ("Euclidean", models.Distance.EUCLID), ("Dot Product", models.Distance.DOT)],
+)
+@pytest.mark.parametrize("ingest", [False, True], ids=["search-only", "ingest-and-search"])
+def test_search_uses_the_configured_collection_distance(distance_label, distance, ingest) -> None:
+    embedding = DeterministicFakeEmbedding(size=3)
+    client = QdrantClient(":memory:")
+    collection = "support_articles"
+    text = "The return window is 30 days."
+    try:
+        client.create_collection(collection, vectors_config=models.VectorParams(size=3, distance=distance))
+        if not ingest:
+            client.upsert(
+                collection,
+                points=[models.PointStruct(id=1, vector=embedding.embed_query(text), payload={"page_content": text})],
+            )
+        component = QdrantVectorStoreComponent().set(
+            collection_name=collection,
+            embedding=embedding,
+            host="",
+            search_query="return window",
+            distance_func=distance_label,
+            ingest_data=[Data(data={"text": text})] if ingest else [],
+        )
+        with (
+            patch("qdrant_client.QdrantClient", return_value=client),
+            patch("langchain_qdrant.qdrant.QdrantClient", return_value=client),
+        ):
+            assert [document.text for document in component.search_documents()] == [text]
+    finally:
+        client.close()
