@@ -928,7 +928,12 @@ async def get_workflow_status(
     def _with_created(resp):
         # Poll responses must echo the job's real creation time. Without this the response
         # models' created_timestamp default_factory stamps "now" on every poll (BUG-08).
-        return resp.model_copy(update={"created_timestamp": job.created_timestamp.isoformat()})
+        # The timestamp is cosmetic, so a missing value must never fail the status call.
+        created = getattr(job, "created_timestamp", None)
+        stamp = created.isoformat() if hasattr(created, "isoformat") else created
+        if not isinstance(stamp, str):
+            return resp
+        return resp.model_copy(update={"created_timestamp": stamp})
 
     try:
         # If job is completed, reconstruct full workflow response from vertex_builds
@@ -1045,11 +1050,12 @@ async def get_workflow_status(
             )
 
         # Default response for active statuses (QUEUED, IN_PROGRESS, etc.)
-        return WorkflowJobResponse(
-            flow_id=flow_id_str,
-            job_id=job_id_str,
-            status=job.status,
-            created_timestamp=job.created_timestamp.isoformat(),
+        return _with_created(
+            WorkflowJobResponse(
+                flow_id=flow_id_str,
+                job_id=job_id_str,
+                status=job.status,
+            )
         )
 
     except HTTPException:
