@@ -63,20 +63,13 @@ def _context_without_langfuse_attributes(context: Any) -> Any:
     return clean_context
 
 
-def _detach_context_token_safely(token: Any) -> None:
-    """Detach an OTel token without logging when a copied context owns it."""
-    from opentelemetry.context import _RUNTIME_CONTEXT
-
-    with contextlib.suppress(Exception):
-        _RUNTIME_CONTEXT.detach(token)
-
-
 @dataclass
 class _CallbackPropagationScope:
     """One callback observation's active propagation context."""
 
     observation: Any
     context_token: Any = None
+    guard_token: Any = None
 
 
 @dataclass
@@ -326,6 +319,9 @@ def _langchain_handler_cls(base_cls: type) -> type:
             self._attribute_state: contextvars.ContextVar[_CallbackPropagationState | None] = contextvars.ContextVar(
                 "langflow_langfuse_callback_state", default=None
             )
+            self._context_guard: contextvars.ContextVar[object | None] = contextvars.ContextVar(
+                "langflow_langfuse_context_guard", default=None
+            )
             self._states_by_run: dict[UUID, _CallbackPropagationState] = {}
 
         def __deepcopy__(self, memo: dict[int, Any]) -> Any:
@@ -370,24 +366,35 @@ def _langchain_handler_cls(base_cls: type) -> type:
                 self._attribute_state.set(state)
             return state
 
-        def _deactivate_attribute_scope(self, state: _CallbackPropagationState | None = None) -> None:
+        def _deactivate_attribute_scope(self, state: _CallbackPropagationState | None = None) -> bool:
             state = state or self._state()
             if state.active_run_id is None:
-                return
+                return True
             scope = state.scopes.get(state.active_run_id)
             if scope is None:
                 # LangChain may deliver callbacks from copied execution contexts;
                 # a sibling can have already removed this run from the shared
                 # state before its completion callback arrives.
                 state.active_run_id = None
-                return
+                return True
             if scope.context_token is not None:
                 # AsyncCallbackManager may run start/end in different copied
                 # contextvars contexts. Detach only in the owning context; the
                 # lexical invocation scope owns caller-task restoration.
-                _detach_context_token_safely(scope.context_token)
+                try:
+                    self._context_guard.reset(scope.guard_token)
+                except (RuntimeError, ValueError):
+                    # A copied ContextVar context cannot reset the guard token
+                    # created by its owner. Leave the token and scope intact so
+                    # the owner can detach them when its callback arrives.
+                    return False
+                from opentelemetry import context
+
+                context.detach(scope.context_token)
                 scope.context_token = None
+                scope.guard_token = None
             state.active_run_id = None
+            return True
 
         def _activate_attribute_scope(self, run_id: UUID) -> None:
             from opentelemetry import context, trace
@@ -418,6 +425,7 @@ def _langchain_handler_cls(base_cls: type) -> type:
                     observation_span.set_attribute("langfuse.trace.name", trace_name)
                 for key, value in (metadata or {}).items():
                     observation_span.set_attribute(f"langfuse.observation.metadata.{key}", str(value))
+            scope.guard_token = self._context_guard.set(object())
             scope.context_token = context.attach(base_context)
             state.active_run_id = run_id
 
@@ -435,12 +443,18 @@ def _langchain_handler_cls(base_cls: type) -> type:
         def _detach_observation(self, run_id: UUID) -> Any:
             # Deactivate before the base handler detaches its observation token;
             # this keeps the SDK token and attribute scope paired.
-            state = self._states_by_run.pop(run_id, None) or self._state()
+            state = self._states_by_run.get(run_id) or self._state()
+            deactivated = True
             if state.owner == self._execution_owner():
-                self._deactivate_attribute_scope(state)
+                deactivated = self._deactivate_attribute_scope(state)
             result = super()._detach_observation(run_id)
+            if not deactivated and state.active_run_id == run_id:
+                # The foreign callback completed the SDK observation, but the
+                # OTel token remains owned by the original context.
+                return result
+            self._states_by_run.pop(run_id, None)
             state.scopes.pop(run_id, None)
-            if state.scopes and state.owner == self._execution_owner():
+            if state.scopes and state.owner == self._execution_owner() and deactivated:
                 self._activate_attribute_scope(next(reversed(state.scopes)))
             elif state.owner == self._execution_owner():
                 self._attribute_state.set(None)

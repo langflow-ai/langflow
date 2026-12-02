@@ -181,17 +181,20 @@ class TestLangfuseTracerV4:
             handler._attach_observation(second_run, Observation())
 
             # LangChain can invoke a sibling's completion callback from a
-            # copied ContextVar context. Complete the active run there;
-            # the remaining run must stay attached for the delayed owner
-            # callback in the original context.
+            # copied ContextVar context. Complete the active run there; its
+            # OTel token must stay attached for the delayed owner callback in
+            # the original context, while the older observation is restored.
             copied_context = contextvars.copy_context()
             copied_context.run(handler._detach_observation, second_run)
 
             assert second_run not in handler._runs
             assert first_run in handler._runs
-            assert handler._states_by_run[first_run].scopes.keys() == {first_run}
+            assert handler._states_by_run[second_run].active_run_id == second_run
             assert context.get_value("langfuse.propagated.user_id") == "sync-user"
 
+            handler._detach_observation(second_run)
+            assert context.get_value("langfuse.propagated.user_id") == "sync-user"
+            assert handler._states_by_run[first_run].active_run_id == first_run
             handler._detach_observation(first_run)
 
         assert not handler._runs
