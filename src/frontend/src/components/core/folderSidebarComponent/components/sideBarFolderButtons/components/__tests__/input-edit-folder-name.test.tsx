@@ -57,11 +57,18 @@ describe("InputEditFolderName duplicate name state", () => {
 });
 
 describe("ProjectNameTakenMessage", () => {
-  it("announces the message under the id the input refers to", () => {
-    render(<ProjectNameTakenMessage projectId={ITEM.id} />);
+  it("shows the message in a polite status region under the id the input refers to", () => {
+    render(<ProjectNameTakenMessage projectId={ITEM.id} nameTaken={true} />);
 
-    const message = screen.getByRole("alert");
+    const message = screen.getByRole("status");
     expect(message).toHaveTextContent("sidebar.projectNameAlreadyExists");
     expect(message).toHaveAttribute("id", projectNameTakenMessageId(ITEM.id));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the region mounted but empty while the name is free", () => {
+    render(<ProjectNameTakenMessage projectId={ITEM.id} nameTaken={false} />);
+
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 });

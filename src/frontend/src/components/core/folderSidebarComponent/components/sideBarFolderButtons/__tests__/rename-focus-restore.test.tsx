@@ -371,18 +371,32 @@ describe("project rename duplicate name", () => {
 
   it("flags the name while typing when another project of the owner uses it", () => {
     const input = startRenaming();
+    // The status region is mounted, empty, before any clash so screen readers
+    // pick up the text change instead of a newly inserted alert.
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
 
     fireEvent.change(input, { target: { value: SIBLING.name } });
 
     expect(input).toHaveAttribute("data-name-taken", "true");
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "sidebar.projectNameAlreadyExists",
-    );
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("sidebar.projectNameAlreadyExists");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: "Something Free" } });
 
     expect(input).toHaveAttribute("data-name-taken", "false");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it("removes the status region when renaming ends", () => {
+    const input = startRenaming();
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("does not flag a name that only a project shared by someone else uses", () => {

@@ -663,8 +663,11 @@ const SideBarFoldersButtonsComponent = ({
                               />
                             </div>
                           </div>
-                          {nameTaken && (
-                            <ProjectNameTakenMessage projectId={item.id!} />
+                          {isRenaming && (
+                            <ProjectNameTakenMessage
+                              projectId={item.id!}
+                              nameTaken={nameTaken}
+                            />
                           )}
                         </SidebarMenuItem>
                       );
