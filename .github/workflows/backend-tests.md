@@ -2,17 +2,8 @@
 
 `python_test.yml` delegates the complete backend unit suite to
 `backend-unit-tests.yml`. Integration, LFX, bundle and CLI jobs remain separate.
-The supported Python endpoints run the full unit selection. Python 3.11 also
-collects coverage and publishes the existing Codecov report. Application and
-workspace test matrices run Python 3.11-3.14; they require every selected version
-to pass. Python 3.15 is excluded because the application metadata caps Python at
-`<3.15`, which prevents workspace setup before tests can run.
-
-Python 3.15 remains an independent, non-blocking experimental signal in the
-native SQLite and clean-environment LFX/bundle jobs. The release metadata
-exclusion contract separately verifies that built Langflow and Langflow Base
-wheels reject Python 3.15. That contract tests the installation boundary and
-does not claim application startup or runtime compatibility.
+Both supported Python endpoints run the full unit selection. Python 3.10 also
+collects coverage and publishes the existing Codecov report.
 
 ## Timing baselines
 
@@ -84,9 +75,9 @@ Dispatch `Store pytest durations` with `shards`, `workers` and `distribution`:
 
 ```bash
 gh workflow run store_pytest_durations.yml --ref YOUR_BRANCH \
-  -f python-versions='["3.11"]' -f shards=5 -f workers=2 -f distribution=load
+  -f python-versions='["3.10"]' -f shards=5 -f workers=2 -f distribution=load
 gh workflow run store_pytest_durations.yml --ref YOUR_BRANCH \
-  -f python-versions='["3.11"]' -f shards=5 -f workers=4 -f distribution=worksteal
+  -f python-versions='["3.10"]' -f shards=5 -f workers=4 -f distribution=worksteal
 ```
 
 Compare elapsed time, summed phase time, total runner minutes, memory pressure,
