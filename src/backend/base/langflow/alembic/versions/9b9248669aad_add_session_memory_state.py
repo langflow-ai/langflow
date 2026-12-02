@@ -1,7 +1,7 @@
 """Add session_memory_state for the Agent Auto chat history mode.
 
 Revision ID: 9b9248669aad
-Revises: a09a699afb52
+Revises: 4efe31d34220
 Phase: EXPAND
 Safe to rollback: YES (the summary is derived from the messages)
 Services compatible: Older versions ignore this additional table.
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "9b9248669aad"  # pragma: allowlist secret - Alembic revision
-down_revision = "a09a699afb52"  # pragma: allowlist secret - Alembic revision
+down_revision = "4efe31d34220"  # pragma: allowlist secret - Alembic revision
 branch_labels = None
 depends_on = None
 

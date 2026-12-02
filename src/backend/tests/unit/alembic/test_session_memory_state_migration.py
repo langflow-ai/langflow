@@ -3,7 +3,7 @@ from sqlalchemy import create_engine, inspect
 
 from .test_migration_execution import _engine_url, _make_alembic_cfg, db_url  # noqa: F401
 
-_PRIOR_REVISION = "a09a699afb52"  # pragma: allowlist secret -- migration revision identifier
+_PRIOR_REVISION = "4efe31d34220"  # pragma: allowlist secret -- migration revision identifier
 _REVISION = "9b9248669aad"  # pragma: allowlist secret -- migration revision identifier
 
 
