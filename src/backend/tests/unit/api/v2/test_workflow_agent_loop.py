@@ -81,14 +81,27 @@ def bound(flow_id, data, output, **extra):
     }
 
 
+async def baseline_loop(client, headers, project) -> tuple[str, dict]:
+    """Create the Loop field's baseline flow and bind it from the row discovery offers, as the harness page does."""
+    field = {"field_name": "agentic_loop"}
+    baseline = await client.post(f"api/v1/projects/{project}/flow-baseline", params=field, headers=headers, json={})
+    assert baseline.status_code == 200, baseline.text
+    created = await client.post("api/v1/flows/", headers=headers, json=baseline.json())
+    assert created.status_code == 201, created.text
+    loop_id = created.json()["id"]
+    outputs = await client.get(f"api/v1/projects/{project}/flow-outputs", params=field, headers=headers)
+    assert outputs.status_code == 200, outputs.text
+    (row,) = [row for row in outputs.json() if row["flow_id"] == loop_id]
+    return loop_id, {key: row[key] for key in ("flow_id", "node_id", "output_name", "revision")}
+
+
 @pytest.fixture
 async def loop_harness(client, logged_in_headers, active_user, workflow_harness):  # noqa: F811
     """Save the loop flow and one flow for each control into the harness project and bind them."""
     project, agent, pack, _, config, definition = workflow_harness
 
     async def build(permission_policy="tool_defaults"):
-        loop = loop_flow_data()
-        loop_id = await create_flow(active_user, folder_id=project, data=loop, name="Loop")
+        loop_id, loop_binding = await baseline_loop(client, logged_in_headers, project)
         hook = hook_baseline()["data"]
         template = hook["nodes"][-1]["data"]["node"]["template"]
         template["action"]["value"] = "modify"
@@ -115,7 +128,7 @@ async def loop_harness(client, logged_in_headers, active_user, workflow_harness)
         compaction = compaction_baseline({"compaction_keep_messages": 1})["data"]
         compaction_id = await create_flow(active_user, folder_id=project, data=compaction, name="Compaction")
         bindings = {
-            "agentic_loop": bound(loop_id, loop, loop_outputs(loop)[0]),
+            "agentic_loop": loop_binding,
             "hooks": [
                 bound(
                     hook_id, hook, hook_outputs(hook)[0], on_event="before_tool_call", mode="control", on_failure="stop"

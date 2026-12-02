@@ -3,8 +3,9 @@
 import pytest
 from lfx.graph.graph.base import Graph
 from lfx.projects.baselines import build_slot_baseline
-from lfx.projects.bindings import instruction_outputs
-from lfx.projects.registry import get_slot
+from lfx.projects.bindings import FlowBinding, flow_revision, instruction_outputs
+from lfx.projects.flow_slots import binding_outputs
+from lfx.projects.registry import get_project_type, get_slot
 
 
 @pytest.mark.parametrize(
@@ -61,3 +62,25 @@ async def test_context_baseline_preview_preserves_message_records():
 def test_context_baseline_rejects_invalid_turn_counts(value):
     with pytest.raises(ValueError, match="context_turns"):
         build_slot_baseline("builtin:context", initial_config={"context_turns": value})
+
+
+def test_loop_baseline_is_the_packaged_loop_as_blocks_and_binds_through_the_harness_field():
+    contract = get_slot("AgenticLoop")
+    data = build_slot_baseline(contract.default_flow_ref)["data"]
+
+    assert sorted(node["data"]["type"] for node in data["nodes"]) == [
+        "AgentContext",
+        "AgentStepComponent",
+        "ChatOutput",
+        "ExecuteToolComponent",
+        "WhileLoopComponent",
+    ]
+    (output,) = binding_outputs("agentic_loop", data, project_type=get_project_type("agent-harness"))
+    assert output["output_name"] == "last_message"
+    assert output["display_name"] == "While Loop · Last Message"
+    contract.validate_binding(
+        data,
+        FlowBinding(
+            flow_id="loop", node_id=output["node_id"], output_name="last_message", revision=flow_revision(data)
+        ),
+    )

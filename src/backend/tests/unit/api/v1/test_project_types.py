@@ -361,6 +361,7 @@ async def test_the_harness_form_renders_with_canvas_widgets(client, logged_in_he
         "compaction_keep_messages",
         "max_iterations",
         "hooks",
+        "agentic_loop",
     ]
     for name, field in harness["template"].items():
         assert field["name"] == name
@@ -373,7 +374,17 @@ async def test_the_form_carries_the_sections_it_should_be_grouped_into(client, l
     harness = await harness_from_api(client, logged_in_headers)
 
     sections = [field["section"] for field in harness["template"].values()]
-    assert sections == ["Instructions", "Model", "Tools", "Tools", "Runtime", "Skills", *(["Runtime"] * 7), "Hooks"]
+    assert sections == [
+        "Instructions",
+        "Model",
+        "Tools",
+        "Tools",
+        "Runtime",
+        "Skills",
+        *(["Runtime"] * 7),
+        "Hooks",
+        "Loop",
+    ]
     assert harness["template"]["tool_packs"]["show"] is True
     assert harness["template"]["hooks"]["show"] is True
     assert harness["template"]["hooks"]["renders"] == "hook_flows"
@@ -416,6 +427,7 @@ async def test_visible_fields_use_available_page_widgets(client, logged_in_heade
         "tool_packs": "project_refs",
         "skill_packs": "skill_pack_refs",
         "hooks": "hook_flows",
+        "agentic_loop": "loop_flow",
     }
 
 

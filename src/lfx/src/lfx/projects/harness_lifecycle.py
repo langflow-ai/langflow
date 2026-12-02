@@ -122,6 +122,9 @@ async def prepare_harness(request: SaveRequest, ctx: ProjectSaveContext) -> Prep
         return PreparedSave(deepcopy(request.config))
     clearing_config = request.config is None
     config = deepcopy(request.config or {})
+    if config.get("agentic_loop"):
+        msg = "Bind the Loop in flow_bindings.agentic_loop. The agentic_loop value is not used, so leave it empty."
+        raise ProjectConfigError(msg)
     flows = request.flows
     if not request.config and previous_config:
         config["agent_flow_id"] = previous_config.get("agent_flow_id")
