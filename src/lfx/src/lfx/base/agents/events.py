@@ -40,10 +40,11 @@ class AgentPausedError(Exception):
     run through the graph pause seam instead of finalizing an empty 'complete' message.
     """
 
-    def __init__(self, request: dict[str, Any], agent_message: "Message | None" = None):
+    def __init__(self, request: dict[str, Any]):
         self.request = request
-        # Why: carries the persisted id so the caller can retract the bubble (its own ref predates streaming reassigns).
-        self.agent_message = agent_message
+        # Why: process_agent_events puts the persisted message here, so the caller can retract the bubble (its own
+        # ref predates streaming reassigns).
+        self.agent_message: Message | None = None
         super().__init__("Agent paused for human approval")
 
 
@@ -647,12 +648,14 @@ async def process_agent_events(
         if get_pending_interrupt is not None:
             pending = await get_pending_interrupt()
             if pending is not None:
-                raise AgentPausedError(pending, agent_message)
+                raise AgentPausedError(pending)
 
         agent_message.properties.state = "complete"
         # Final DB update with the complete message (skip_db_update=False by default)
         agent_message = await publish(message=agent_message)
-    except AgentPausedError:
+    except AgentPausedError as e:
+        # Also for a pause raised inside the run (a loop flow), so the caller retracts the message stored so far.
+        e.agent_message = agent_message
         raise
     except Exception as e:
         raise ExceptionWithMessageError(agent_message, str(e)) from e
