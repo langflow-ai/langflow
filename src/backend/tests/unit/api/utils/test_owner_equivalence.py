@@ -102,8 +102,10 @@ def test_a_webhook_run_by_its_owner_resolves_the_owners_connections_unattended()
 
 
 def test_an_equivalent_webhook_caller_resolves_its_own_connections_never_the_owners() -> None:
-    """Equivalence opens the webhook to the caller; it does not lend the owner's unattended connections. The run stays
-    non-interactive, so the caller's own connections still need the per-connection opt-in."""
+    """Equivalence opens the webhook to the caller; it does not lend the owner's unattended connections.
+
+    The run stays non-interactive, so the caller's own connections still need the per-connection opt-in.
+    """
     from langflow.api.utils.execution_principal import FAMILY_WEBHOOK, execution_principal_for
 
     owner, caller = uuid.uuid4(), uuid.uuid4()
