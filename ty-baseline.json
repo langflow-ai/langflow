@@ -20683,20 +20683,6 @@
         "lineCount": 1
       }
     ],
-    "src/lfx/src/lfx/base/agents/errors.py": [
-      {
-        "rule": "incompatible-mutable-override",
-        "startColumn": 6,
-        "endColumn": 93,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-argument",
-        "startColumn": 8,
-        "endColumn": 33,
-        "lineCount": 1
-      }
-    ],
     "src/lfx/src/lfx/base/agents/events.py": [
       {
         "rule": "invalid-assignment",
