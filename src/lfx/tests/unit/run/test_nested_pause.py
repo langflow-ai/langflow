@@ -7,6 +7,7 @@ decision for the nested request reaches the child at every depth.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -17,12 +18,13 @@ from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.components.models_and_agents.agent_helpers.job_checkpoint_saver import agent_state_kind
 from lfx.exceptions.component import ComponentBuildError
 from lfx.graph import Graph
-from lfx.graph.checkpoint.nested import run_nested
+from lfx.graph.checkpoint.nested import NestedRunPaused, run_nested
 from lfx.graph.checkpoint.request_ids import nested_request_prefix
 from lfx.graph.exceptions import (
     LOOP_BODY_HITL_UNSUPPORTED,
     NESTED_HITL_PARENT_CANNOT_PAUSE,
     NESTED_HITL_UNSUPPORTED,
+    PAUSING_VERTEX_HITL_UNSUPPORTED,
     NestedHITLUnsupportedError,
 )
 from lfx.helpers.flow import run_flow
@@ -105,14 +107,20 @@ async def test_a_child_output_built_before_the_pause_reaches_the_parent(tmp_path
     assert sorted(outputs["w_out"]["message"].get_text().split("|")) == ["out_approve:hello", "out_early:hello"]
 
 
-async def test_a_parent_that_cannot_pause_still_refuses_a_pausing_child(tmp_path):
+@pytest.mark.parametrize("pausing_vertex", [None, "hitl"])
+async def test_a_parent_that_cannot_pause_still_refuses_a_pausing_child(tmp_path, pausing_vertex):
     parent = parent_graph(tmp_path, 1)
     assert not parent.checkpointing_enabled
     runner = parent.get_vertex("runner").custom_component
     child = Graph.from_payload(hitl_payload(), flow_id=CHILD_ID)
 
     with pytest.raises(NestedHITLUnsupportedError) as caught:
-        await run_nested(runner, child, lambda: run_flow(inputs={"input_value": "hi"}, user_id="u1", graph=child))
+        await run_nested(
+            runner,
+            child,
+            lambda: run_flow(inputs={"input_value": "hi"}, user_id="u1", graph=child),
+            pausing_vertex=pausing_vertex,
+        )
 
     # Moving the approval to the parent would not help: the parent run itself has to be one that can pause.
     assert str(caught.value) == NESTED_HITL_PARENT_CANNOT_PAUSE
@@ -137,6 +145,65 @@ async def test_a_run_flow_in_a_loop_body_refuses_a_pausing_child(tmp_path, store
     assert LOOP_BODY_HITL_UNSUPPORTED in str(caught.value)
     assert requests == []
     assert marker.read_text() == ""
+
+
+def _job(graph: Graph) -> Graph:
+    """``graph`` as job-1, the run ``drive`` gives a graph."""
+    graph.user_id, graph.session_id, graph.job_id = "u1", "sess", "job-1"
+    graph.set_run_id("job-1")
+    return graph
+
+
+async def test_a_parent_that_carries_only_another_vertexs_pause_refuses_a_pausing_child_before_it_runs(tmp_path):
+    parent = _job(parent_graph(tmp_path, 1))
+    # As in a loop flow, which carries only its While Loop's pause.
+    parent.checkpointing_enabled, parent.pausing_vertex_id = True, "loop"
+    runner = parent.get_vertex("runner").custom_component
+    child = Graph.from_payload(hitl_payload(), flow_id=CHILD_ID)
+
+    with pytest.raises(NestedHITLUnsupportedError) as caught:
+        await run_nested(runner, child, lambda: run_flow(inputs={"input_value": "hi"}, user_id="u1", graph=child))
+
+    assert str(caught.value) == PAUSING_VERTEX_HITL_UNSUPPORTED
+    assert not child.get_vertex("c_in").built
+
+
+async def test_a_child_that_carries_one_vertexs_pause_pauses_the_parent_with_that_request(tmp_path):
+    parent = _job(parent_graph(tmp_path, 1))
+    parent.checkpointing_enabled = True
+    runner = parent.get_vertex("runner").custom_component
+    child = Graph.from_payload(hitl_payload(), flow_id=CHILD_ID)
+
+    with pytest.raises(NestedRunPaused) as paused:
+        await run_nested(
+            runner,
+            child,
+            lambda: run_flow(inputs={"input_value": "hi"}, user_id="u1", graph=child),
+            pausing_vertex="hitl",
+        )
+
+    assert paused.value.request["request_id"].startswith(PREFIX + "hitl:")
+    assert paused.value.request == parent.pause_info["data"]
+
+
+@pytest.mark.parametrize("pausable", [True, False])
+async def test_a_child_that_carries_another_vertexs_pause_refuses_a_decision_before_it_runs(tmp_path, pausable):
+    parent = _job(parent_graph(tmp_path, 1))
+    # A parent that can pause would refuse it too, so the refusal does not send the user to run it that way.
+    parent.checkpointing_enabled = pausable
+    runner = parent.get_vertex("runner").custom_component
+    child = Graph.from_payload(hitl_payload(), flow_id=CHILD_ID)
+
+    with pytest.raises(NestedHITLUnsupportedError, match=re.escape(PAUSING_VERTEX_HITL_UNSUPPORTED)):
+        await run_nested(
+            runner,
+            child,
+            lambda: run_flow(inputs={"input_value": "hi"}, user_id="u1", graph=child),
+            pausing_vertex="out_approve",
+        )
+
+    assert not child.get_vertex("c_in").built
+    assert not parent.pause_requested
 
 
 async def test_run_flow_called_as_a_tool_refuses_a_child_that_needs_a_decision(tmp_path, store):

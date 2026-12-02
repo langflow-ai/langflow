@@ -1,7 +1,8 @@
-"""A Human Input or an asking Agent in a Loop body refuses, instead of running its branch undecided.
+"""A Human Input or an asking Agent in a Loop or While Loop body refuses, instead of running its branch undecided.
 
 Nothing suspends a loop iteration, so a decision requested there used to be dropped and every step
-after it ran with no decision. Real graphs, driven by the CLI HITL driver over a SQLite store.
+after it ran with no decision. A While Loop carries only the decision of the vertex that feeds back, so a step
+before that vertex refuses too. Real graphs, driven by the CLI HITL driver over a SQLite store.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from tests.unit.run._pause_flows import (
     drive,
     graph_from,
     loop_body_payload,
+    while_body_payload,
     wrapper_payload,
     write_flow,
 )
@@ -40,12 +42,13 @@ async def _refusal(graph, store) -> tuple[ComponentBuildError, list[dict]]:
     return caught.value, requests
 
 
+@pytest.mark.parametrize("body", [loop_body_payload, while_body_payload], ids=["loop", "while_loop"])
 @pytest.mark.parametrize(("asking", "into", "out"), STEPS)
-async def test_a_decision_in_a_loop_body_refuses_before_any_later_step_runs(asking, into, out, tmp_path, store):
+async def test_a_decision_in_a_loop_body_refuses_before_any_later_step_runs(asking, into, out, body, tmp_path, store):
     marker = tmp_path / "marker.txt"
     marker.write_text("")
 
-    error, requests = await _refusal(graph_from(loop_body_payload(asking(), marker, into=into, out=out)), store)
+    error, requests = await _refusal(graph_from(body(asking(), marker, into=into, out=out)), store)
 
     assert LOOP_BODY_HITL_UNSUPPORTED in str(error)
     assert requests == []

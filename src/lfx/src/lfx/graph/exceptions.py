@@ -15,8 +15,13 @@ NESTED_HITL_PARENT_CANNOT_PAUSE = (
     "mode with the resumable workflows API, or with --human-input in a terminal."
 )
 LOOP_BODY_HITL_UNSUPPORTED = (
-    "A Human Input node or a tool that requires approval cannot ask for a decision inside a loop, because a "
-    "loop iteration cannot pause. Move the approval out of the loop body."
+    "A Human Input node or a tool that requires approval cannot ask for a decision inside a loop body. Only the "
+    "vertex that feeds a While Loop back can, when the run can pause, and a flow that it runs (Run Flow) cannot. "
+    "Move the approval out of the loop body."
+)
+PAUSING_VERTEX_HITL_UNSUPPORTED = (
+    "This flow runs nested in a run that can pause for the decision of only one of its steps. A Human Input node or "
+    "an approval in any other step cannot ask for one. Move that approval out of this flow."
 )
 PAUSE_CONFLICT = (
     "Two steps in this run asked for a decision at the same time, and only one can wait. "

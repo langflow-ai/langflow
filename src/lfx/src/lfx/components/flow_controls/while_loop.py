@@ -10,6 +10,12 @@ WhileLoop.loop -> Agent Step (the history plus the model's message)
                -> Execute Tool (that history plus the tool results) -> WhileLoop.loop (feedback)
 WhileLoop.last_message -> the answer
 Outside a harness, a Chat Input can feed input_value instead.
+
+When the graph While Loop runs in can pause, the vertex that feeds back may ask for a decision (Execute Tool, for a
+tool approval). Its iteration stops there, and While Loop pauses its own graph with that request, under its own
+request prefix and the iteration's number, keeping the paused iteration in the graph's `child_checkpoints` under the
+same prefix: what the feedback vertex fed back when it asked, the state it resumes from. On resume the same iteration
+runs again on that state with the decision. A decision any other body vertex asks for is refused, as in every loop.
 """
 
 from __future__ import annotations
@@ -29,12 +35,16 @@ from lfx.base.agents.loop_rows import (
 )
 from lfx.base.agents.loop_runtime import RETURN_DIRECT
 from lfx.base.flow_controls.loop_utils import (
+    LoopIterationPaused,
     get_loop_body_start_edge,
     get_loop_body_vertices,
     resolve_item_injections,
     run_loop_iteration,
 )
 from lfx.custom.custom_component.component import Component
+from lfx.graph.checkpoint.nested import decisions_under, lift_pause
+from lfx.graph.checkpoint.request_ids import nested_request_prefix
+from lfx.graph.checkpoint.schema import GraphCheckpoint, VertexCheckpointData, deserialize_value, serialize_value
 from lfx.inputs.inputs import HandleInput, IntInput
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
@@ -163,9 +173,12 @@ class WhileLoopComponent(Component):
             return self.initial_state.add_rows(input_df.to_dict(orient="records"))
         return input_df
 
+    def _feedback_edge(self):
+        return next(edge for edge in self._vertex.incoming_edges if edge.target_param == "loop")
+
     def _fed_back(self, results: list) -> DataFrame | None:
         """The value of the output wired to the `loop` input, or None when the body did not build it."""
-        edge = next(edge for edge in self._vertex.incoming_edges if edge.target_param == "loop")
+        edge = self._feedback_edge()
         for result in results:
             vertex = getattr(result, "vertex", None)  # the stream ends with a marker that has none
             if vertex is not None and vertex.id == edge.source_id:
@@ -198,16 +211,33 @@ class WhileLoopComponent(Component):
         start_edge = get_loop_body_start_edge(self._vertex, loop_output_name="loop")
         injections, list_sources = resolve_item_injections(self.graph, body_ids, start_edge.target_id, start_edge)
         limit = max(1, int(self.max_iterations))
-        for _ in range(limit):
-            results = await run_loop_iteration(
-                self.graph,
-                DataFrame(rows),
-                body_ids,
-                injections,
-                list_sources,
-                self._event_manager,
-                user_id=self.user_id,
-            )
+        slot = nested_request_prefix(self._id, self.graph.run_id)
+        first, decisions = 0, {}
+        # A paused iteration waits under its prefix: this loop's prefix and the iteration's number.
+        waiting = next((key for key in self.graph.child_checkpoints if key.startswith(slot)), None)
+        if waiting is not None:
+            first, rows = int(waiting[len(slot) : -1]), self._resumed_state(self.graph.child_checkpoints.pop(waiting))
+            decisions = decisions_under(self.graph, waiting)
+        # Only when this graph can carry the pause to whoever runs it. A loop that feeds back gets none: the iteration
+        # builds its body, not the output that feeds this loop back, so it would keep no state to resume from.
+        feedback = self.graph.get_vertex(self._feedback_edge().source_id)
+        pausing = feedback.id if self.graph.can_pause(self._id) and not feedback.is_loop else None
+        for iteration in range(first, limit):
+            prefix = f"{slot}{iteration}:"
+            try:
+                results = await run_loop_iteration(
+                    self.graph,
+                    DataFrame(rows),
+                    body_ids,
+                    injections,
+                    list_sources,
+                    self._event_manager,
+                    user_id=self.user_id,
+                    pausing_vertex=pausing,
+                    decisions=decisions if iteration == first else None,
+                )
+            except LoopIterationPaused as paused:
+                return self._pause(prefix, paused)
             fed_back = self._fed_back(results)
             if fed_back is None:
                 return rows
@@ -219,6 +249,29 @@ class WhileLoopComponent(Component):
             "Raise the While Loop's Max Iterations, or check why the body does not stop."
         )
         raise RuntimeError(msg)
+
+    def _pause(self, prefix: str, paused: LoopIterationPaused) -> list[dict]:
+        """Pause this graph with the iteration's request under ``prefix``, and keep the paused iteration there.
+
+        The paused iteration is kept in the shape child_checkpoints holds, a checkpoint of the iteration graph: its
+        request, and what the feedback vertex fed back when it asked (Execute Tool: the history that ends in the tool
+        calls), the state the iteration resumes from.
+        """
+        edge = self._feedback_edge()
+        state = _json_rows(self._fed_back(paused.results))
+        feedback = VertexCheckpointData(
+            vertex_id=edge.source_id, results={edge.source_handle.name: serialize_value(state)}
+        )
+        saved = GraphCheckpoint(
+            run_id=str(self.graph.run_id), pause_context=paused.pause, vertex_results={edge.source_id: feedback}
+        )
+        lift_pause(self.graph, prefix, saved)
+        return state
+
+    def _resumed_state(self, saved: GraphCheckpoint) -> list[dict]:
+        """The state the paused iteration resumes from."""
+        edge = self._feedback_edge()
+        return deserialize_value(saved.vertex_results[edge.source_id].results[edge.source_handle.name])
 
     async def loop_output(self) -> DataFrame:
         """Stop the `loop` branch, because the body runs inside `_iterate`, not in the outer graph.

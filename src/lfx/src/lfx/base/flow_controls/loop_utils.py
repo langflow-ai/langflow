@@ -12,6 +12,19 @@ if TYPE_CHECKING:
     from lfx.graph.vertex.base import Vertex
 
 
+class LoopIterationPaused(Exception):  # noqa: N818
+    """The iteration's pausing vertex asked for a decision, so the iteration stopped there.
+
+    ``pause`` is the request (``reason`` and ``data``). ``results`` is what the iteration built, ending with the
+    pausing vertex, whose build finished with every output: a vertex asks with ``request_pause`` and still returns.
+    """
+
+    def __init__(self, pause: dict, results: list) -> None:
+        self.pause = pause
+        self.results = results
+        super().__init__("A loop iteration is waiting for a decision.")
+
+
 def get_loop_body_vertices(
     vertex: "Vertex",
     graph: "Graph",
@@ -246,6 +259,8 @@ async def run_loop_iteration(
     event_manager=None,
     *,
     user_id: str | None = None,
+    pausing_vertex: str | None = None,
+    decisions: dict | None = None,
 ) -> list:
     """Run the loop body once on ``item`` in a fresh subgraph and return its build results.
 
@@ -253,13 +268,21 @@ async def run_loop_iteration(
     iteration, so both fan the item out to every branch, run under the caller's ``user_id`` and go
     through the coordinator the same way.
 
+    ``pausing_vertex`` is the iteration graph's ``pausing_vertex_id`` (``Graph.can_pause``), for a caller that carries
+    that vertex's decision to its own graph (While Loop, for its feedback vertex). The iteration starts with
+    ``decisions`` and stops as soon as that vertex asks.
+
     Raises:
         RuntimeError: A body vertex failed to build.
+        LoopIterationPaused: ``pausing_vertex`` asked for a decision.
     """
     # Create fresh subgraph for each iteration. This gives clean vertex/edge state
     # while sharing context between iterations (intentional for loop state).
     # Using async context manager ensures proper cleanup of trace tasks on exit.
     async with graph.create_subgraph(loop_body_vertex_ids) as iteration_subgraph:
+        iteration_subgraph.pausing_vertex_id = pausing_vertex
+        if decisions:
+            iteration_subgraph.human_input_decisions = dict(decisions)
         # Inject current item into vertex data BEFORE preparing the subgraph.
         # This ensures components have data during build/validation.
         for vertex_data in iteration_subgraph._vertices:  # noqa: SLF001
@@ -301,6 +324,8 @@ async def run_loop_iteration(
                 if hasattr(result, "valid") and not result.valid:
                     msg = f"Error in loop iteration: {result}"
                     raise RuntimeError(msg)
+                if iteration_subgraph.pause_requested:
+                    raise LoopIterationPaused(iteration_subgraph.pause_info, results)
         return results
 
 
