@@ -5325,6 +5325,96 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioAccountAnalyticsComponent",
+      "target": "ext:taplio:TaplioAccountAnalyticsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioCreateCommentDraftComponent",
+      "target": "ext:taplio:TaplioCreateCommentDraftComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioCreateDraftComponent",
+      "target": "ext:taplio:TaplioCreateDraftComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioDeleteCommentDraftComponent",
+      "target": "ext:taplio:TaplioDeleteCommentDraftComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioDeleteDraftComponent",
+      "target": "ext:taplio:TaplioDeleteDraftComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioFindCommentsComponent",
+      "target": "ext:taplio:TaplioFindCommentsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioFindPostsComponent",
+      "target": "ext:taplio:TaplioFindPostsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioListCommentDraftsComponent",
+      "target": "ext:taplio:TaplioListCommentDraftsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioListDraftsComponent",
+      "target": "ext:taplio:TaplioListDraftsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioListFeedsComponent",
+      "target": "ext:taplio:TaplioListFeedsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioListPostsComponent",
+      "target": "ext:taplio:TaplioListPostsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioPostAnalyticsComponent",
+      "target": "ext:taplio:TaplioPostAnalyticsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioPublishPostComponent",
+      "target": "ext:taplio:TaplioPublishPostComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioSchedulePostComponent",
+      "target": "ext:taplio:TaplioSchedulePostComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioSearchInspirationComponent",
+      "target": "ext:taplio:TaplioSearchInspirationComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioSendCommentDraftComponent",
+      "target": "ext:taplio:TaplioSendCommentDraftComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioUnschedulePostComponent",
+      "target": "ext:taplio:TaplioUnschedulePostComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TaplioUpdateDraftComponent",
+      "target": "ext:taplio:TaplioUpdateDraftComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [
