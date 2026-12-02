@@ -3,12 +3,11 @@
 import itertools
 
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
+from httpx import ASGITransport, AsyncClient
 from langflow.services.security import attach_guard
 
 pytest.importorskip("guard")
-
-from httpx import ASGITransport, AsyncClient
 
 # Rate limiting and ban state in fastapi-guard are process-wide, so every
 # test drives its own TEST-NET client IP to stay hermetic.
@@ -74,6 +73,41 @@ async def test_rate_limit_returns_429(monkeypatch):
     assert (await _get(monkeypatch, client_ip, **env)).status_code == 200
     assert (await _get(monkeypatch, client_ip, **env)).status_code == 200
     assert (await _get(monkeypatch, client_ip, **env)).status_code == 429
+
+
+async def test_health_probes_stay_available_after_rate_limit_and_auto_ban(monkeypatch):
+    monkeypatch.setenv("LANGFLOW_GUARD_ENABLED", "true")
+    monkeypatch.setenv("LANGFLOW_GUARD_RATE_LIMIT", "2")
+    monkeypatch.setenv("LANGFLOW_GUARD_AUTO_BAN_THRESHOLD", "1")
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.delenv("LANGFLOW_GUARD_REDIS_URL", raising=False)
+
+    app = FastAPI()
+    probes = APIRouter()
+
+    @probes.get("/health")
+    @probes.get("/healthz")
+    @probes.get("/health_check")
+    async def health():
+        return {"status": "ok"}
+
+    @app.get("/ping")
+    async def ping():
+        return {"ok": True}
+
+    attach_guard(app, health_endpoints=(health,))
+    app.include_router(probes)
+
+    transport = ASGITransport(app=app, client=(_unique_ip(), 50000))
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        for path in ("/health", "/healthz", "/health_check"):
+            assert (await client.get(path)).status_code == 200
+        assert (await client.get("/ping")).status_code == 200
+        assert (await client.get("/ping")).status_code == 200
+        assert (await client.get("/ping")).status_code == 429
+        assert (await client.get("/ping")).status_code == 403
+        for path in ("/health", "/healthz", "/health_check"):
+            assert (await client.get(path)).status_code == 200
 
 
 async def test_passive_mode_never_blocks(monkeypatch):

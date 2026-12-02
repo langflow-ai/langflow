@@ -17,10 +17,12 @@ import os
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fastapi import FastAPI
     from guard import SecurityConfig
 
-DEFAULT_EXCLUDED_PATHS = "/health,/docs,/redoc,/openapi.json,/api/version"
+DEFAULT_EXCLUDED_PATHS = "/health,/healthz,/health_check,/docs,/redoc,/openapi.json,/api/version"
 # Empty by default on purpose: langflow is frequently deployed with clients
 # on the same private network, and trusting private-range peers would let
 # any of them spoof X-Forwarded-For. Behind a reverse proxy, set
@@ -112,6 +114,8 @@ def build_guard_config() -> SecurityConfig:
                 "content_type_options": "nosniff",
                 "referrer_policy": "strict-origin-when-cross-origin",
                 "permissions_policy": PERMISSIONS_POLICY,
+                # Chat can embed images served by another origin.
+                "custom": {"Cross-Origin-Embedder-Policy": "unsafe-none"},
             }
             if _env_bool("LANGFLOW_GUARD_SECURITY_HEADERS")
             else None
@@ -148,7 +152,7 @@ def build_guard_config() -> SecurityConfig:
     return SecurityConfig(**kwargs)
 
 
-def attach_guard(app: FastAPI) -> None:
+def attach_guard(app: FastAPI, *, health_endpoints: tuple[Callable[..., Any], ...] = ()) -> None:
     """Attach the fastapi-guard middleware when LANGFLOW_GUARD_ENABLED is set.
 
     No-op unless the env flag is on. Fails loudly when the flag is on but
@@ -161,14 +165,17 @@ def attach_guard(app: FastAPI) -> None:
     try:
         from guard import SecurityDecorator, SecurityMiddleware
     except ImportError as exc:
-        msg = (
-            "LANGFLOW_GUARD_ENABLED=true requires the fastapi-guard package. Install it with: pip install fastapi-guard"
-        )
+        msg = "LANGFLOW_GUARD_ENABLED=true requires langflow-base[guard] on Python 3.11 through 3.14."
         raise RuntimeError(msg) from exc
 
     from lfx.log.logger import logger
 
     config = build_guard_config()
     app.add_middleware(SecurityMiddleware, config=config)
-    app.state.guard_decorator = SecurityDecorator(config)
+    decorator = SecurityDecorator(config)
+    # Keep probes available when an IP shared with application traffic hits
+    # its rate limit or gets automatically banned. Explicit IP rules still apply.
+    for endpoint in health_endpoints:
+        decorator.bypass(["rate_limit", "ip_ban"])(endpoint)
+    app.state.guard_decorator = decorator
     logger.info("fastapi-guard security middleware enabled")
