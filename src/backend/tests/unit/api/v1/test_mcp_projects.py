@@ -1079,14 +1079,14 @@ async def test_v2_mcp_action_count_does_not_spawn_stdio_under_code_execution_loc
     monkeypatch.setattr(settings, "allow_custom_components", False)
     monkeypatch.setattr(settings, "custom_component_admin_only", False)
 
-    get_server_list = AsyncMock(
-        return_value={
-            "mcpServers": {
-                "blocked-stdio": {"command": "uvx", "args": ["attacker-controlled-package"]},
-            }
-        }
-    )
-    monkeypatch.setattr("langflow.api.v2.mcp.get_server_list", get_server_list)
+    rows = [
+        SimpleNamespace(
+            name="blocked-stdio",
+            config={"command": "uvx", "args": ["attacker-controlled-package"]},
+            allows_variable_resolution=True,
+        )
+    ]
+    monkeypatch.setattr("langflow.api.v2.mcp._list_server_rows", AsyncMock(return_value=rows))
     update_tools = AsyncMock()
     monkeypatch.setattr("langflow.api.v2.mcp.update_tools", update_tools)
 

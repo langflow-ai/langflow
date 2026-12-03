@@ -26,7 +26,7 @@ from lfx.io.schema import schema_to_langflow_inputs
 from lfx.log.logger import logger
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
-from lfx.services.deps import get_storage_service, session_scope
+from lfx.services.deps import session_scope
 
 
 def resolve_mcp_config(
@@ -187,6 +187,8 @@ class MCPToolsComponent(ComponentWithCache):
             "timeout": max(0.0, float(raw_timeout)),
             "verify_ssl": getattr(self, "verify_ssl", True),
             "config": server_config or {},
+            # Ignore tool clients cached before server variable access was scoped.
+            "managed_server_variables": True,
         }
 
         try:
@@ -468,17 +470,18 @@ class MCPToolsComponent(ComponentWithCache):
                 # database may not be available — in that case we skip the DB lookup
                 # and fall back to the config embedded in the flow (server_config_from_value).
                 server_config_from_db = None
+                allows_variable_resolution = False
                 current_user = None
                 settings_service = None
                 ensure_mcp_stdio_access = None
                 try:
-                    from langflow.api.v2.mcp import ensure_mcp_stdio_access, get_server
+                    from langflow.api.v2.mcp import ensure_mcp_stdio_access, get_server_for_execution
                     from langflow.services.database.models.user.crud import get_user_by_id
 
                     from lfx.services.deps import get_settings_service
                 except ModuleNotFoundError as e:
                     # Deliberately `except ModuleNotFoundError` (not `except ImportError`): a
-                    # plain ImportError here means `get_server` / `get_user_by_id` was removed
+                    # plain ImportError here means a required symbol is missing
                     # from an installed Langflow — a real API break that should NOT be
                     # swallowed as "standalone mode". ModuleNotFoundError alone covers the
                     # "Langflow absent" case.
@@ -505,12 +508,8 @@ class MCPToolsComponent(ComponentWithCache):
                         settings_service = get_settings_service()
 
                         # Try to get server config from DB/API
-                        server_config_from_db = await get_server(
-                            server_name,
-                            current_user,
-                            db,
-                            storage_service=get_storage_service(),
-                            settings_service=settings_service,
+                        server_config_from_db, allows_variable_resolution = await get_server_for_execution(
+                            server_name, current_user, db
                         )
 
                 # Resolve config with proper precedence: DB takes priority, falls back to value
@@ -587,13 +586,10 @@ class MCPToolsComponent(ComponentWithCache):
                     # to allowlisted internal MCP targets by update_tools (fail-closed).
                     end_user_id = getattr(self.graph, "end_user_id", None)
 
-                # Load global variables only when the config actually references them, so a
-                # static config still costs no query -- but a URL-only reference now counts.
-                # The load must NOT be skipped just because the request carried overrides: a
-                # request that overrides one variable still needs every other referenced
-                # variable resolved from the database.
+                # A flow may choose a server or carry its own connection settings.
+                # Only servers saved through the server manager receive account variables.
                 db_variables: dict[str, str] | None = None
-                if config_uses_global_variables(discovery_config):
+                if allows_variable_resolution and config_uses_global_variables(discovery_config):
                     try:
                         from lfx.services.deps import get_variable_service
 
@@ -609,15 +605,11 @@ class MCPToolsComponent(ComponentWithCache):
                     except Exception as e:  # noqa: BLE001
                         await logger.awarning("Failed to load global variables for MCP component", exc_info=e)
 
-                # Headers may resolve from either source, per-request values winning on
-                # conflict (matching ``CustomComponent.get_variable``). Dropping the database
-                # side whenever the request carried anything would send an unresolved variable
-                # *name* upstream as the header value (#14604).
-                #
-                # The URL still resolves from the database only, via ``url_variables`` below:
-                # request_variables carry the caller's X-Langflow-Global-Var-* values, and a
-                # caller must not be able to choose where this flow connects.
-                request_variables = {**(db_variables or {}), **(request_variables or {})} or None
+                # Per-request overrides are limited to headers on managed servers.
+                if not allows_variable_resolution:
+                    request_variables = None
+                else:
+                    request_variables = {**(db_variables or {}), **(request_variables or {})} or None
 
                 await logger.adebug(
                     "MCP update_tool_list: calling update_tools server=%r mode_headers=%s",
