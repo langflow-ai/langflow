@@ -150,8 +150,10 @@ class _TrackedEdgeList(list):
         self._bump()
 
     def extend(self, iterable):
-        super().extend(iterable)
-        self._bump()
+        try:
+            super().extend(iterable)
+        finally:
+            self._bump()
 
     def insert(self, index, value):
         super().insert(index, value)
@@ -172,17 +174,20 @@ class _TrackedEdgeList(list):
             self._bump()
 
     def sort(self, *, key=None, reverse=False):
-        super().sort(key=key, reverse=reverse)
-        self._bump()
+        try:
+            super().sort(key=key, reverse=reverse)
+        finally:
+            self._bump()
 
     def reverse(self):
         super().reverse()
         self._bump()
 
     def __iadd__(self, other):
-        res = super().__iadd__(other)
-        self._bump()
-        return res
+        try:
+            return super().__iadd__(other)
+        finally:
+            self._bump()
 
     def __imul__(self, n):
         res = super().__imul__(n)

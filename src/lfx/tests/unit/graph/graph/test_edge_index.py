@@ -94,6 +94,24 @@ def test_edge_index_invalidates_on_mutations_and_endpoint_rebind():
     _assert_matches_scan(graph, ["a", "b", "c", "d", "x", "y"])
 
 
+def test_edge_index_invalidates_on_partial_extend_failure():
+    import pytest
+
+    graph = Graph()
+    graph.edges = [_make_fake_edge("a", "b")]
+    _assert_matches_scan(graph, ["a", "b", "c"])
+
+    def failing_iter():
+        yield _make_fake_edge("b", "c")
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        graph.edges.extend(failing_iter())
+
+    _assert_matches_scan(graph, ["a", "b", "c"])
+
+
 def test_edge_index_builds_once_across_all_vertices(monkeypatch):
     graph = Graph()
     edges = [_make_fake_edge(f"v{i}", f"v{i + 1}") for i in range(50)]
