@@ -137,7 +137,7 @@ export function orderedRows<T>(rows: T[]): T[] {
 }
 
 function orderedItems<T>(list: KeyedList, items: T[]): T[] {
-  const entries = [];
+  const entries: { item: T; key: string; position: number }[] = [];
   for (const item of items) {
     const key = keyOf(list, item);
     const position = isObject(item) ? item[list.position] : undefined;
