@@ -3,6 +3,7 @@
 import asyncio
 import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import mcp.client.stdio
@@ -95,6 +96,33 @@ async def _register(session, script, count, *, is_superuser=False):
 
 def _manager_tasks():
     return {task for task in asyncio.all_tasks() if "MCPSessionManager" in task.get_coro().__qualname__}
+
+
+async def test_action_count_only_resolves_variables_for_managed_servers(discovery_db, monkeypatch):
+    from langflow.services.auth.utils import encrypt_api_key
+    from langflow.services.database.models.variable.model import Variable
+
+    user = SimpleNamespace(id=uuid4())
+    config = {"url": "https://mcp.example.invalid/mcp", "headers": {"X-Region": "REGION"}}
+    discovery_db.add_all(
+        [
+            MCPServer(user_id=user.id, name="flow-saved", config=config),
+            MCPServer(user_id=user.id, name="managed", config=config, transport="streamable-http"),
+            Variable(user_id=user.id, name="REGION", value=encrypt_api_key("test-region"), type="Credential"),
+        ]
+    )
+    await discovery_db.commit()
+    discover = AsyncMock(return_value=("Streamable_HTTP", [object()], {}))
+    monkeypatch.setattr("langflow.api.v2.mcp.update_tools", discover)
+
+    results = await get_servers(user, discovery_db, None, get_settings_service(), action_count=True)
+
+    assert {result["name"]: result["toolsCount"] for result in results} == {"flow-saved": 1, "managed": 1}
+    calls = {call.kwargs["server_name"]: call.kwargs for call in discover.call_args_list}
+    assert calls["flow-saved"]["request_variables"] is None
+    assert calls["flow-saved"]["url_variables"] is None
+    assert calls["managed"]["request_variables"] == {"REGION": "test-region"}
+    assert calls["managed"]["url_variables"] == {"REGION": "test-region"}
 
 
 async def test_plain_listing_does_not_start_processes(discovery_db, server_scripts, processes):
