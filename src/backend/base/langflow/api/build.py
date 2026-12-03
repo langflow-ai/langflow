@@ -903,12 +903,11 @@ async def _generate_flow_events(
                 if build_error_type is None:
                     build_error_type = type(exc).__name__
                 if isinstance(exc, ComponentBuildError):
-                    params = exc.message
                     tb = exc.formatted_traceback
                 else:
                     tb = traceback.format_exc()
                     await logger.aexception("Error building Component")
-                    params = format_exception_message(exc)
+                params = format_exception_message(exc)
                 error_message = params
                 client_error = error_details_for_client(
                     exc,
