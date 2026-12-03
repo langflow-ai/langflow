@@ -169,6 +169,7 @@ def build_graph_state(base_flow: dict[str, Any]) -> GraphState:
     state = GraphState(flow_data=dict(base_flow))
     for node in state.nodes:
         node_id = require_node_id(node, context="flow.data.nodes", error_cls=FlowDataValidationError)
+        require_node_objects(node, context="flow.data.nodes", error_cls=FlowDataValidationError)
         if node_id in state.nodes_by_id:
             msg = f"flow.data.nodes: duplicate node id: {node_id!r}"
             raise FlowDataValidationError(msg)
@@ -183,6 +184,9 @@ def build_graph_state(base_flow: dict[str, Any]) -> GraphState:
         )
         if edge_id in state.edges_by_id:
             msg = f"flow.data.edges: duplicate edge id: {edge_id!r}"
+            raise FlowDataValidationError(msg)
+        if source not in state.nodes_by_id or target not in state.nodes_by_id:
+            msg = f"flow.data.edges: edge {edge_id!r} must name existing source and target nodes"
             raise FlowDataValidationError(msg)
         state.edges_by_id[edge_id] = edge
         state.edge_ids_by_node_id[source].add(edge_id)
@@ -226,6 +230,23 @@ def require_node_id(
         msg = f"{context}: node must have a non-empty string id"
         raise error_cls(msg)
     return node_id
+
+
+def require_node_objects(
+    node: dict[str, Any],
+    *,
+    context: str,
+    error_cls: type[FlowOperationError] = FlowOperationValidationError,
+) -> None:
+    """Require the objects that a field operation can write into."""
+    value: Any = node
+    labels = []
+    for key in ("data", "node", "template"):
+        labels.append(key)
+        value = value.get(key)
+        if not isinstance(value, dict):
+            msg = f"{context}: node {'.'.join(labels)} must be an object"
+            raise error_cls(msg)
 
 
 def require_edge_endpoints(

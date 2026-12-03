@@ -69,9 +69,9 @@ def test_replacing_a_row_keeps_its_slot():
         (["not a row"], "non-empty string key"),
     ],
 )
-def test_a_table_that_breaks_its_rules_cannot_be_indexed(rows, message):
+def test_a_table_that_breaks_its_rules_cannot_be_addressed(rows, message):
     with pytest.raises(FlowOperationValidationError, match=message):
-        _table(rows)
+        _table(rows).require_positions(context="rows")
 
 
 def test_rows_added_or_replaced_need_a_position():
@@ -96,12 +96,16 @@ def test_a_natural_list_needs_unique_string_keys(items, message):
         _outputs(items)
 
 
-def test_natural_lists_keep_the_order_writes_leave_them_in():
-    items = [{"name": "b"}, {"name": "a"}, {"name": "d"}]
+def test_removing_an_output_lets_the_last_output_take_its_slot():
+    items = [{"name": "b", "__pos__": 2}, {"name": "a", "__pos__": 1}, {"name": "d", "__pos__": 4}]
     index = _outputs(items)
 
-    index.add({"name": "c"}, context="outputs")
-    index.replace("b", {"name": "b", "hidden": True}, context="outputs")
+    index.add({"name": "c", "__pos__": 3}, context="outputs")
+    index.replace("b", {"name": "b", "__pos__": 2, "hidden": True}, context="outputs")
     index.remove("a")
 
-    assert items == [{"name": "b", "hidden": True}, {"name": "d"}, {"name": "c"}]
+    assert items == [
+        {"name": "b", "__pos__": 2, "hidden": True},
+        {"name": "c", "__pos__": 3},
+        {"name": "d", "__pos__": 4},
+    ]
