@@ -318,10 +318,9 @@ async def aupdate_messages(messages: Message | list[Message]) -> list[Message]:
                         raise ValueError(msg)
                     updates.pop("flow_id", None)
                     updates.pop("user_id", None)
-                # A bound graph run mostly updates a message it just created, which no fold covers yet.
-                # It gets one conditional delete instead of the 3 statements of the full reset.
-                graph_reset = graph_scope is not None and message_update_changes_summary(msg, updates)
-                graph_reset_sessions = {msg.session_id, updates.get("session_id", msg.session_id)}
+                # A bound graph run updates the messages it creates, which no fold covers yet, so it skips
+                # the reset and its 3 statements: every chat run would pay them. Trade-off: a graph that
+                # re-stores an older, already folded message with new text keeps the old summary.
                 reset = (
                     nullcontext() if graph_scope is not None else reset_folded_memory_for_update(session, msg, updates)
                 )
@@ -333,8 +332,6 @@ async def aupdate_messages(messages: Message | list[Message]) -> list[Message]:
                     result = session.add(msg)
                     if asyncio.iscoroutine(result):
                         await result
-                if graph_reset:
-                    await _reset_summaries_covering(session, msg, graph_reset_sessions)
                 updated_messages.append(msg)
             else:
                 error_message = f"Message with id {message.id} not found"
@@ -950,23 +947,6 @@ async def reset_folded_session_memory(db: AsyncSession, *message_filters):
             )
             .execution_options(synchronize_session=False)
         )
-
-
-async def _reset_summaries_covering(db: AsyncSession, message: MessageTable, session_ids: set[str]) -> None:
-    """Delete the summary state of ``session_ids`` whose cursor is at or after ``message``, in one statement.
-
-    A message created after the last fold is newer than every cursor, so the delete matches nothing for it.
-    """
-    await db.exec(
-        delete(SessionMemoryStateTable)
-        .where(
-            SessionMemoryStateTable.flow_id == message.flow_id,
-            SessionMemoryStateTable.user_id == message.user_id,
-            col(SessionMemoryStateTable.session_id).in_(list(session_ids)),
-            col(SessionMemoryStateTable.cursor_timestamp) >= message.timestamp,
-        )
-        .execution_options(synchronize_session=False)
-    )
 
 
 def reset_folded_memory_for_update(db: AsyncSession, message: MessageTable, updates: dict):
