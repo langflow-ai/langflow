@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
@@ -98,6 +100,75 @@ async def test_should_keep_the_messages_when_the_summary_call_fails():
     state = await agent.ainvoke({"messages": [("user", "read the pages")]})
     assert not _compacted(state["messages"])
     assert len([m for m in state["messages"] if isinstance(m, ToolMessage)]) == 4
+    assert state["messages"][-1].content == "done"
+
+
+class RecordingChat(FakeMessagesListChatModel):
+    """A summary model that records the prompts it gets."""
+
+    prompts: list = []
+
+    async def _agenerate(self, messages, *args, **kwargs):
+        self.prompts.append(messages)
+        return await super()._agenerate(messages, *args, **kwargs)
+
+
+class CountingBrokenChat(FakeMessagesListChatModel):
+    calls: int = 0
+
+    async def _agenerate(self, *_args, **_kwargs):
+        self.calls += 1
+        msg = "provider down"
+        raise RuntimeError(msg)
+
+
+async def test_should_keep_the_current_request_when_the_run_has_earlier_turns():
+    summarizer = RecordingChat(responses=[AIMessage(content=SUMMARY)], prompts=[])
+    agent = create_agent(
+        model=_main_model([AIMessage(content="done")]),
+        tools=[read_page],
+        middleware=[InRunCompactionMiddleware(summarizer, WINDOW)],
+    )
+    history = [("user", "earlier question"), ("ai", "earlier answer")]
+    state = await agent.ainvoke({"messages": [*history, ("user", "read the pages")]})
+
+    messages = state["messages"]
+    assert _compacted(messages)
+    assert messages[0].content == "read the pages"  # the request of this turn, not the oldest turn
+    assert messages[1].additional_kwargs.get("lc_source") == "summarization"
+    # The summary input is trimmed to fit, and it still holds the request.
+    assert all("read the pages" in str(prompt) for prompt in summarizer.prompts)
+
+
+async def test_should_try_a_failed_compaction_only_once_in_a_run():
+    summarizer = CountingBrokenChat(responses=[])
+    agent = create_agent(
+        model=_main_model([AIMessage(content="done")]),
+        tools=[read_page],
+        middleware=[InRunCompactionMiddleware(summarizer, WINDOW)],
+    )
+    state = await agent.ainvoke({"messages": [("user", "read the pages")]})
+    assert state["messages"][-1].content == "done"
+    assert summarizer.calls == 1
+
+
+async def test_should_time_out_a_summary_call_that_hangs():
+    import asyncio
+
+    from lfx.components.models_and_agents.agent_helpers import in_run_compaction_middleware as module
+
+    class HangingChat(FakeMessagesListChatModel):
+        async def _agenerate(self, *_args, **_kwargs):
+            await asyncio.Event().wait()
+
+    agent = create_agent(
+        model=_main_model([AIMessage(content="done")]),
+        tools=[read_page],
+        middleware=[InRunCompactionMiddleware(HangingChat(responses=[]), WINDOW)],
+    )
+    with patch.object(module, "FOLD_TIMEOUT_SECONDS", 0.05):
+        state = await agent.ainvoke({"messages": [("user", "read the pages")]})
+    assert not _compacted(state["messages"])
     assert state["messages"][-1].content == "done"
 
 

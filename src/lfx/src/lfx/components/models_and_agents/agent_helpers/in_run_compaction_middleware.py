@@ -7,10 +7,12 @@ LangChain's `SummarizationMiddleware` with six changes:
   60% to the summary call.
 - A failed summary call leaves the messages as they are. The parent class replaces them with an error
   text, which loses the run's context.
-- The summary input keeps the first message (the user request) and the newest messages that fit. The
-  parent trims to start on a human message, and a tool loop has only one, so its trim can come back empty.
-- The first user message stays word for word after the summary, so the run keeps the exact request,
-  such as the reply format.
+- The summary input keeps the current request and the newest messages that fit. The parent trims to
+  start on a human message, and a tool loop has only one, so its trim can come back empty.
+- The current request stays word for word before the summary, so the run keeps the exact request,
+  such as the reply format. It is the newest user message: in Auto mode, the notes and the chat
+  history come before it.
+- A failed summary call is not tried again in the same run, and it times out after 60 seconds.
 - Each compaction writes one log event with tokens before and after and the duration.
 - Each compaction sends a `COMPACTION_EVENT` custom event when it starts and when it ends, so the
   Agent shows it in the chat while the run streams.
@@ -21,6 +23,7 @@ chat stream, so the summary never shows as part of the answer.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from contextlib import suppress
 from time import perf_counter
@@ -31,6 +34,7 @@ from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import HumanMessage, RemoveMessage, get_buffer_string
 
 from lfx.base.agents.events import COMPACTION_EVENT
+from lfx.base.memory.session_memory import FOLD_TIMEOUT_SECONDS
 from lfx.log.logger import logger
 
 if TYPE_CHECKING:
@@ -74,8 +78,12 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
             trim_tokens_to_summarize=int(window * SUMMARY_INPUT_SHARE),
             summary_prompt=COMPACTION_PROMPT,
         )
+        # The middleware is built for each run, so one failure stops compaction for the rest of the run.
+        self._failed = False
 
     async def abefore_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        if self._failed:
+            return None
         before = self.token_counter(state["messages"])
         start = perf_counter()
         # `_acreate_summary` sends the "running" event only when a compaction really starts.
@@ -85,12 +93,13 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         except Exception as exc:  # noqa: BLE001
             # Fail open: the run goes on with its messages. The tool result cap still bounds their growth.
             await logger.awarning(f"in_run_compaction_failed: {type(exc).__name__}")
+            self._failed = True
             if self._event["sent"]:
                 await self._emit("failed", duration=round((perf_counter() - start) * 1000))
             return None
         if update is None:
             return None
-        update = {**update, "messages": _keep_first_request(state["messages"], update["messages"])}
+        update = {**update, "messages": _keep_request(state["messages"], update["messages"])}
         after = self.token_counter([m for m in update["messages"] if not isinstance(m, RemoveMessage)])
         duration = round((perf_counter() - start) * 1000)
         await logger.ainfo(f"in_run_compaction tokens_before={before} tokens_after={after} duration_ms={duration}")
@@ -105,18 +114,22 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
             await adispatch_custom_event(COMPACTION_EVENT, payload)
 
     def _trim_messages_for_summary(self, messages: list[Any]) -> list[Any]:
-        """The first message and the newest messages that fit the summary input limit."""
+        """The current request and the newest messages that fit the summary input limit, in their order."""
         limit = self.trim_tokens_to_summarize
         if limit is None or self.token_counter(messages) <= limit:
             return messages
-        head = messages[:1]
+        request = _current_request(messages)
+        head = [request] if request is not None else messages[:1]
         room = limit - self.token_counter(head)
-        tail: list[Any] = []
-        for message in reversed(messages[1:]):
-            if self.token_counter([message, *tail]) > room:
+        kept: list[Any] = []
+        for message in reversed(messages):
+            if any(message is m for m in head):
+                continue
+            if self.token_counter([message, *kept]) > room:
                 break
-            tail.insert(0, message)
-        return head + tail
+            kept.insert(0, message)
+        selected = {id(m) for m in [*head, *kept]}
+        return [m for m in messages if id(m) in selected]
 
     async def _acreate_summary(self, messages_to_summarize: list[Any]) -> str:
         """Like the parent, but raise on failure instead of returning an error text as the summary."""
@@ -125,9 +138,12 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         if not trimmed:
             msg = "nothing to summarize after trimming"
             raise ValueError(msg)
-        response = await self.model.ainvoke(
-            self.summary_prompt.format(messages=get_buffer_string(trimmed, format="xml")).rstrip(),
-            config={"metadata": {"lc_source": "summarization"}},
+        response = await asyncio.wait_for(
+            self.model.ainvoke(
+                self.summary_prompt.format(messages=get_buffer_string(trimmed, format="xml")).rstrip(),
+                config={"metadata": {"lc_source": "summarization"}},
+            ),
+            FOLD_TIMEOUT_SECONDS,
         )
         text = response.text.strip()
         if not text:
@@ -136,11 +152,23 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         return text
 
 
-def _keep_first_request(old: list[Any], new: list[Any]) -> list[Any]:
-    """Put the first user message of the run back after the summary, unless the kept messages hold it."""
-    first = next((m for m in old if isinstance(m, HumanMessage)), None)
-    if first is None or any(m is first or (m.id and m.id == first.id) for m in new):
+def _current_request(messages: list[Any]) -> Any | None:
+    """The newest user message that is not an earlier compaction summary: the request of this turn."""
+    return next(
+        (
+            m
+            for m in reversed(messages)
+            if isinstance(m, HumanMessage) and m.additional_kwargs.get("lc_source") != "summarization"
+        ),
+        None,
+    )
+
+
+def _keep_request(old: list[Any], new: list[Any]) -> list[Any]:
+    """Put the current request back before the summary, unless the kept messages hold it."""
+    request = _current_request(old)
+    if request is None or any(m is request or (m.id and m.id == request.id) for m in new):
         return new
     remove = [m for m in new if isinstance(m, RemoveMessage)]
     rest = [m for m in new if not isinstance(m, RemoveMessage)]
-    return [*remove, first, *rest]
+    return [*remove, request, *rest]
