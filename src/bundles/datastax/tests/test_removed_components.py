@@ -71,3 +71,29 @@ def test_datastax_dir_excludes_deprecated():
     assert not deprecated.intersection(exported), (
         f"Deprecated components still appear in dir(): {deprecated.intersection(exported)}"
     )
+
+
+def test_astradb_graph_is_retired_with_a_replacement():
+    """Astra DB Graph stays loadable for saved flows but is marked retired and points to Graph RAG."""
+    from lfx_datastax.components.datastax.astradb_graph import AstraDBGraphVectorStoreComponent
+
+    component = AstraDBGraphVectorStoreComponent()
+    node = component.to_frontend_node()["data"]["node"]
+
+    assert node["retired_in"] == "1.14.0"
+    assert node["replacement"] == ["datastax.GraphRAG"]
+    assert {"collection_name", "search_type", "metadata_incoming_links_key"} <= set(node["template"])
+
+
+@pytest.mark.parametrize("method", ["build_vector_store", "search_documents"])
+def test_astradb_graph_run_fails_with_migration_guidance(method):
+    """Every run path raises the retirement error instead of an ImportError from langchain-astradb."""
+    from lfx_datastax.components.datastax.astradb_graph import (
+        AstraDBGraphRetiredError,
+        AstraDBGraphVectorStoreComponent,
+    )
+
+    component = AstraDBGraphVectorStoreComponent(token="t", api_endpoint="https://db.example.com", search_query="q")
+
+    with pytest.raises(AstraDBGraphRetiredError, match="Replace this node with Graph RAG"):
+        getattr(component, method)()

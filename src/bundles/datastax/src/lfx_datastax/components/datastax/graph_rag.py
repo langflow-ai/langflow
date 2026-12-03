@@ -1,5 +1,4 @@
 import inspect
-from abc import ABC
 
 import graph_retriever.strategies as strategies_module
 from langchain_graph_retriever import GraphRetriever
@@ -18,16 +17,18 @@ from lfx.services.tracing.base import callback_invocation_scope
 
 
 def traversal_strategies() -> list[str]:
-    """Retrieves a list of class names from the strategies_module.
+    """Return the strategies the component can build from its Strategy Parameters dictionary.
 
-    This function uses the `inspect` module to get all the class members
-    from the `strategies_module` and returns their names as a list of strings.
-
-    Returns:
-        list[str]: A list of strategy class names.
+    A strategy with a required argument (``Scored`` needs a ``scorer`` callable) or a helper class
+    that is not a ``Strategy`` (``NodeTracker``) cannot be built from that dictionary.
     """
-    classes = inspect.getmembers(strategies_module, inspect.isclass)
-    return [name for name, cls in classes if ABC not in cls.__bases__]
+    return [
+        name
+        for name, cls in inspect.getmembers(strategies_module, inspect.isclass)
+        if issubclass(cls, strategies_module.Strategy)
+        and cls is not strategies_module.Strategy
+        and all(p.default is not inspect.Parameter.empty for p in inspect.signature(cls).parameters.values())
+    ]
 
 
 class GraphRAGComponent(LCVectorStoreComponent):
@@ -106,6 +107,9 @@ class GraphRAGComponent(LCVectorStoreComponent):
             ValueError: If there is a value error.
         """
         additional_params = self.graphrag_strategy_kwargs or {}
+        if self.strategy not in (supported := traversal_strategies()):
+            msg = f"Traversal strategy '{self.strategy}' is not supported. Choose one of: {', '.join(supported)}."
+            raise ValueError(msg)
 
         # Invoke the graph retriever based on the selected strategy, edge definition, and query
         strategy_class = getattr(strategies_module, self.strategy)

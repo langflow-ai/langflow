@@ -46,6 +46,9 @@ class AddContentToPage(LCToolComponent):
 
     def run_model(self) -> Data:
         result = self._add_content_to_page(self.markdown_text, self.block_id)
+        if isinstance(result, str):
+            # An error occurred, return it as text
+            return Data(text=result)
         return Data(data=result, text=json.dumps(result))
 
     def build_tool(self) -> Tool:
