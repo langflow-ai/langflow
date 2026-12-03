@@ -21,6 +21,11 @@ if TYPE_CHECKING:
     LoggableType = dict | str | int | float | bool | list | None
 
 
+def is_non_fatal_error(data: object) -> bool:
+    """Recognize an explicit non-fatal error notice. Unexpected payloads are fatal."""
+    return isinstance(data, dict) and "error" in data and not data["error"]
+
+
 class EventCallback(Protocol):
     def __call__(self, *, manager: EventManager, event_type: str, data: LoggableType): ...
 
