@@ -78,6 +78,14 @@ class ChatOutput(ChatComponent):
             info="Template to convert Data to Text. If left empty, it will be dynamically set to the Data's text key.",
         ),
         BoolInput(
+            name="render_documents",
+            display_name="Render Documents",
+            value=True,
+            advanced=False,
+            info="Show diagrams and pages written by the model as they look. "
+            "Turn this off to show their source code instead.",
+        ),
+        BoolInput(
             name="clean_data",
             display_name="Basic Clean Data",
             value=True,
@@ -137,6 +145,8 @@ class ChatOutput(ChatComponent):
         message.context_id = self.context_id
         message.flow_id = self.graph.flow_id if hasattr(self, "graph") else None
         message.properties.source = self._build_source(source_id, display_name, source)
+        # getattr: flows saved before this input existed carry no value for it.
+        message.properties.render_documents = getattr(self, "render_documents", True)
 
         # Store message if needed
         if message.session_id and self.should_store_message:
