@@ -146,7 +146,7 @@ def test_validate_raises_with_every_violation():
 def _connectable() -> dict:
     return {
         "nodes": [
-            {"id": "a", "data": {"node": {"template": {}, "outputs": [{"name": "out"}]}}},
+            {"id": "a", "data": {"node": {"template": {}, "outputs": [{"name": "out", "__pos__": 1}]}}},
             {"id": "b", "data": {"node": {"template": {"f": {"type": "str"}}, "outputs": []}}},
         ],
         "edges": [],

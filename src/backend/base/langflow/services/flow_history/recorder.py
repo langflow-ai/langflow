@@ -56,6 +56,7 @@ from lfx.services.flow_operations import (
     graphs_equal,
     repair_flow_data,
 )
+from lfx.services.flow_operations.canonical import graph_hash_matches
 from lfx.services.flow_operations.limits import check_graph_limits
 from sqlmodel import select
 
@@ -298,7 +299,7 @@ async def projection_matches(session: AsyncSession, flow: Flow) -> bool:
         raise FlowHistoryCorruptionError(flow.id, "no checkpoint to replay from", revision=flow.current_revision)
     try:
         if anchor.operation_revision == flow.current_revision:
-            return graph_hash(flow.data) == anchor.graph_hash
+            return graph_hash_matches(flow.data, anchor.graph_hash)
         return graphs_equal(await replay_from(session, flow.id, anchor, flow.current_revision), flow.data)
     except FlowOperationError:
         # Stored data that cannot even be canonicalized is not the recorded graph.
