@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from lfx.services.flow_operations import KeyedList, load_node_schema
@@ -16,8 +17,12 @@ def _node(template: dict) -> dict:
 def test_schema_file_is_versioned_json():
     raw = json.loads(NODE_SCHEMA_PATH.read_text(encoding="utf-8"))
 
-    assert raw["version"] == 1
-    assert load_node_schema().version == 1
+    native_model = (
+        Path(__file__).resolve().parents[5] / "lfx-native" / "crates" / "lfx-ops" / "src" / "flow" / "model.json"
+    )
+    assert NODE_SCHEMA_PATH.read_bytes() == native_model.read_bytes()
+    assert raw["version"] == 2
+    assert load_node_schema().version == 2
 
 
 def test_view_state_matches_the_protocol():
@@ -32,16 +37,6 @@ def test_view_state_matches_the_protocol():
     assert schema.edge_view_state == {"selected", "animated", "className"}
     assert "options" in schema.field_view_state
     assert "value" not in schema.field_view_state
-    assert schema.value_unit == ("value", "load_from_db", "file_path", "_connection_mode")
-    assert schema.toggles == ("advanced", "tool_mode")
-
-
-def test_field_units_and_view_state_do_not_overlap():
-    schema = load_node_schema()
-    units = set(schema.value_unit) | set(schema.toggles)
-
-    assert not units & schema.field_view_state
-    assert len(units) == len(schema.value_unit) + len(schema.toggles)
 
 
 @pytest.mark.parametrize(

@@ -278,13 +278,12 @@ def _apply_field_update(
         raise FlowOperationValidationError(msg)
 
     before = _write_last(state, node, parent, update, context=context)
-    # A write inside a keyed list item must leave its key alone, and a table row its position.
+    # A write inside a keyed list item must preserve its key and numeric position.
     for step in reversed(steps):
         if step.items.keyed.key_of(step.item) != step.key:
             msg = f"{context}: cannot change a list item's key"
             raise FlowOperationValidationError(msg)
-        if step.items.slots is not None:
-            step.items.require_position(step.item, context=context)
+        step.items.require_position(step.item, context=context)
     return before
 
 
@@ -386,7 +385,10 @@ def _keyed_list(
     if not isinstance(value, list):
         msg = f"{context}.path[{index}]: selector on a value that is not a list"
         raise FlowOperationValidationError(msg)
-    return state.list_index(keyed, value, context=f"{context}.path[{index}]")
+    location = f"{context}.path[{index}]"
+    items = state.list_index(keyed, value, context=location)
+    items.require_positions(context=location)
+    return items
 
 
 # --- Nodes and edges -----------------------------------------------------------

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import math
 
@@ -16,6 +17,7 @@ from lfx.services.flow_operations import (
     parse_handle,
     values_equal,
 )
+from lfx.services.flow_operations.canonical import graph_hash_matches
 
 
 @pytest.mark.parametrize(
@@ -236,6 +238,17 @@ def test_table_row_order_is_not_state():
 
     assert graphs_equal(_table_graph(rows), reordered)
     assert graph_hash(_table_graph(rows)) == graph_hash(reordered)
+
+
+def test_previous_checkpoint_hash_preserves_the_stored_order_of_named_lists():
+    outputs = [{"name": "b", "__pos__": 2}, {"name": "a", "__pos__": 1}]
+    graph = {"nodes": [{"id": "n", "data": {"node": {"outputs": outputs, "template": {}}}}], "edges": []}
+    stored_hash = hashlib.sha256(canonical_json(graph).encode("utf-8")).hexdigest()
+
+    assert graph_hash(graph) != stored_hash
+    assert graph_hash_matches(graph, stored_hash)
+    outputs[0]["__pos__"] = 3
+    assert not graph_hash_matches(graph, stored_hash)
 
 
 def test_a_legacy_table_without_row_ids_keeps_its_order():

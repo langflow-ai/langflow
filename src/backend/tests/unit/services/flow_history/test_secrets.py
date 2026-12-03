@@ -178,10 +178,14 @@ def test_a_dictionary_value_loses_only_its_secret_named_key():
     target = copy.deepcopy(base)
     _template(target)["docling_serve_opts"]["value"] = {"token": "abc123", "do_ocr": True}
 
-    operation, secrets, index = _write(_record(base, target), [*TEMPLATE, "docling_serve_opts", "value"])
-
-    assert _parts(secrets, index) == [{"path": ["token"], "kind": "literal"}]
-    assert _read(operation, secrets, index)["value"] == {"token": None, "do_ocr": True}
+    recorded = _record(base, target)
+    path = [*TEMPLATE, "docling_serve_opts", "value"]
+    operation, secrets, index = _write(recorded, [*path, "token"])
+    assert _parts(secrets, index) == [{"path": [], "kind": "literal"}]
+    assert _read(operation, secrets, index)["value"] is None
+    operation, secrets, index = _write(recorded, [*path, "do_ocr"])
+    assert _parts(secrets, index) == []
+    assert _read(operation, secrets, index)["value"] is True
 
 
 def test_ordinary_values_have_no_secret_parts():
@@ -276,11 +280,13 @@ def test_an_mcp_server_value_keeps_only_its_name():
     target = copy.deepcopy(base)
     _template(target)["mcp_server"]["value"] = server
 
-    operation, secrets, index = _write(_record(base, target), [*TEMPLATE, "mcp_server", "value"])
+    path = [*TEMPLATE, "mcp_server", "value"]
+    operation, secrets, index = _write(_record(base, target), [*path, "config"])
 
-    # The scrubbing removes the config, so a read removes it too, as a flow read does.
-    assert _parts(secrets, index) == [{"path": ["config"], "kind": "removed"}]
-    assert _read(operation, secrets, index)["value"] == {"name": "github"}
+    # Config is a separate operation value, and the scrubber removes it entirely.
+    assert _parts(secrets, index) == [{"path": [], "kind": "removed"}]
+    updates = strip_operation_secrets(operation, secrets, KNOWN_VARIABLES)["updates"]
+    assert [(update["path"], update["value"]) for update in updates] == [([*path, "name"], "github")]
     assert strip_graph_secrets(target, KNOWN_VARIABLES)["nodes"][0]["data"]["node"]["template"]["mcp_server"][
         "value"
     ] == {"name": "github"}
@@ -396,17 +402,15 @@ def test_a_secret_in_a_group_names_the_inner_field():
     base = _graph(_group("g", _chat_input(), _language_model("lm", "", load_from_db=False)))
     target = _graph(_group("g", _chat_input(), _language_model("lm", "sk-literal-secret", load_from_db=False)))
 
-    operation, secrets, index = _write(_record(base, target), FLOW)
+    operation, secrets, index = _write(_record(base, target), [*FLOW, "data", "nodes"])
 
-    # The sub-flow is written whole; the secret part names the inner node by its index.
-    assert _parts(secrets, index) == [{"path": ["data", "nodes", 1, *INNER_API_KEY], "kind": "literal"}]
+    # The node array is written whole; the secret part names the inner node by its index.
+    assert _parts(secrets, index) == [{"path": [1, *INNER_API_KEY], "kind": "literal"}]
     read = _read(operation, secrets, index)["value"]
-    expected = copy.deepcopy(_sub_flow(target))
-    expected["data"]["nodes"][1]["data"]["node"]["template"]["api_key"]["value"] = None
+    expected = copy.deepcopy(_sub_flow(target)["data"]["nodes"])
+    expected[1]["data"]["node"]["template"]["api_key"]["value"] = None
     assert read == expected
-    assert operation.updates[index].value["data"]["nodes"][1]["data"]["node"]["template"]["api_key"]["value"] == (
-        "sk-literal-secret"
-    )
+    assert operation.updates[index].value[1]["data"]["node"]["template"]["api_key"]["value"] == ("sk-literal-secret")
 
 
 def test_a_variable_in_a_group_is_kept_while_it_exists():
@@ -414,13 +418,13 @@ def test_a_variable_in_a_group_is_kept_while_it_exists():
     inner = _language_model("lm", "OPENAI_API_KEY", load_from_db=True, system_message="OPENAI_API_KEY")
     target = _graph(_group("g", _chat_input(), inner))
 
-    operation, secrets, index = _write(_record(base, target), FLOW)
+    operation, secrets, index = _write(_record(base, target), [*FLOW, "data", "nodes"])
 
     # Only the bound field is a variable part; the prompt text that spells the name is not.
-    assert _parts(secrets, index) == [{"path": ["data", "nodes", 1, *INNER_API_KEY], "kind": "variable"}]
-    kept = _read(operation, secrets, index)["value"]["data"]["nodes"][1]["data"]["node"]["template"]
+    assert _parts(secrets, index) == [{"path": [1, *INNER_API_KEY], "kind": "variable"}]
+    kept = _read(operation, secrets, index)["value"][1]["data"]["node"]["template"]
     assert (kept["api_key"]["value"], kept["system_message"]["value"]) == ("OPENAI_API_KEY", "OPENAI_API_KEY")
-    gone = _read(operation, secrets, index, known=frozenset())["value"]["data"]["nodes"][1]["data"]["node"]["template"]
+    gone = _read(operation, secrets, index, known=frozenset())["value"][1]["data"]["node"]["template"]
     assert (gone["api_key"]["value"], gone["system_message"]["value"]) == (None, "OPENAI_API_KEY")
 
 
@@ -431,14 +435,14 @@ def test_a_secret_in_a_nested_group_names_each_level():
 
     base, target = graph(""), graph("sk-literal-secret")
 
-    operation, secrets, index = _write(_record(base, target), FLOW)
+    operation, secrets, index = _write(_record(base, target), [*FLOW, "data", "nodes"])
 
-    path = ["data", "nodes", 1, *FLOW, "data", "nodes", 1, *INNER_API_KEY]
+    path = [1, *FLOW, "data", "nodes", 1, *INNER_API_KEY]
     assert _parts(secrets, index) == [{"path": path, "kind": "literal"}]
     read = _read(operation, secrets, index)["value"]
-    expected = copy.deepcopy(_sub_flow(target))
-    inner_group = expected["data"]["nodes"][1]
-    inner_group["data"]["node"]["flow"]["data"]["nodes"][1]["data"]["node"]["template"]["api_key"]["value"] = None
+    expected = copy.deepcopy(_sub_flow(target)["data"]["nodes"])
+    inner_nodes = expected[1]["data"]["node"]["flow"]["data"]["nodes"]
+    inner_nodes[1]["data"]["node"]["template"]["api_key"]["value"] = None
     assert read == expected
 
 
