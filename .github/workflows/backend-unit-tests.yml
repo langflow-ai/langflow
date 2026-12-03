@@ -74,9 +74,9 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: ci-durations/durations.json
-          key: backend-timings-v1-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-${{ matrix.python-version == '3.11' && 'cov' || 'no-cov' }}-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: backend-timings-v1-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-${{ matrix.python-version == '3.14' && 'cov' || 'no-cov' }}-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            backend-timings-v1-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-${{ matrix.python-version == '3.11' && 'cov' || 'no-cov' }}-w${{ inputs.workers }}-${{ inputs.distribution }}-
+            backend-timings-v1-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-${{ matrix.python-version == '3.14' && 'cov' || 'no-cov' }}-w${{ inputs.workers }}-${{ inputs.distribution }}-
       - name: Fall back to checked-in durations on a cold cache
         run: |
           mkdir -p ci-durations
@@ -133,8 +133,9 @@ jobs:
           GROUP: ${{ matrix.group }}
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: |
+          # Coverage on 3.14 uses sys.monitoring (~3% overhead); the 3.11 C tracer doubled shard time.
           coverage=(--no-cov)
-          if [ "$PYTHON_VERSION" == '3.11' ]; then
+          if [ "$PYTHON_VERSION" == '3.14' ]; then
             coverage=(--cov --cov-config=pyproject.toml --cov-report=xml)
           fi
           mkdir -p test-results
@@ -165,7 +166,7 @@ jobs:
           if-no-files-found: warn
       # Preserve the existing public repository's success-only Codecov upload.
       - name: Upload coverage to Codecov
-        if: inputs.publish-coverage && matrix.python-version == '3.11'
+        if: inputs.publish-coverage && matrix.python-version == '3.14'
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -204,7 +205,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ci-durations/durations.json
-          key: backend-timings-v1-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-${{ matrix.python-version == '3.11' && 'cov' || 'no-cov' }}-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: backend-timings-v1-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-${{ matrix.python-version == '3.14' && 'cov' || 'no-cov' }}-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v7
         with:
           name: backend-timings-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
