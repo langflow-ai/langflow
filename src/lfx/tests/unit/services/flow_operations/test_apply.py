@@ -189,6 +189,7 @@ class TestApplyFlowOperations:
     def test_update_nodes_copies_only_the_written_path(self):
         flow_data = _base_flow_data()
         original = flow_data["nodes"][0]
+        original["data"]["node"]["outputs"][0]["__pos__"] = 1
         original_template = original["data"]["node"]["template"]
         text_path = ["data", "node", "template", "text", "value"]
         output_path = ["data", "node", "outputs", {"key": "out"}, "display_name"]
@@ -209,13 +210,13 @@ class TestApplyFlowOperations:
         stored = next(node for node in result.flow_data["nodes"] if node["id"] == "a")
         template = stored["data"]["node"]["template"]
         assert template["text"]["value"] == "hi"
-        assert stored["data"]["node"]["outputs"] == [{"name": "out", "display_name": "Out"}]
+        assert stored["data"]["node"]["outputs"] == [{"name": "out", "__pos__": 1, "display_name": "Out"}]
         # The fields and keys the writes did not pass through are the base flow's own.
         assert template["many"] is original_template["many"]
         assert stored["position"] is original["position"]
         # The base flow is unchanged.
         assert original_template["text"]["value"] == ""
-        assert original["data"]["node"]["outputs"] == [{"name": "out"}]
+        assert original["data"]["node"]["outputs"] == [{"name": "out", "__pos__": 1}]
 
     def test_add_nodes(self):
         flow_data = _base_flow_data()
@@ -313,7 +314,10 @@ class TestApplyFlowOperations:
         flow_data = _base_flow_data()
         flow_data["nodes"][0]["data"]["node"] = {
             "template": {},
-            "outputs": [{"name": "x", "selected": "a"}, {"name": "y", "selected": "b"}],
+            "outputs": [
+                {"name": "x", "__pos__": 1, "selected": "a"},
+                {"name": "y", "__pos__": 2, "selected": "b"},
+            ],
         }
         result = apply_flow_operations(
             flow_data,
@@ -333,7 +337,7 @@ class TestApplyFlowOperations:
         )
 
         stored = next(node for node in result.flow_data["nodes"] if node["id"] == "a")
-        assert stored["data"]["node"]["outputs"][1] == {"name": "y", "selected": None}
+        assert stored["data"]["node"]["outputs"][1] == {"name": "y", "__pos__": 2, "selected": None}
 
     @pytest.mark.parametrize("segment", [0, 1, True, 1.5])
     def test_rejects_numeric_path_segments(self, segment):
