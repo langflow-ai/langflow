@@ -67,11 +67,12 @@ The template deliberately leaves Tool Mode off. The user selects a unique
 Run Id for each new logical operation and reuses the exact agent, input,
 Thread Id and Run Id for an uncertain retry. The retained Runkite run is the
 deduplication boundary. A Thread Id alone does not deduplicate an operation.
-Keep the configured destination bound to the original Runkite durable store
-and tenant. Equivalent replicas must share both. Repointing the server URL or
-changing its credential to a different store or tenant can dispatch a second
-run with the same Run Id. Reconcile the original destination before changing
-that configuration after an uncertain outcome.
+Before retrying, verify that the connection still reaches the original Runkite
+durable store and tenant. If you cannot verify that, inspect and reconcile the
+original run instead of resending. Equivalent replicas must share both.
+Repointing the server URL or changing its credential to a different store or
+tenant can dispatch a second run with the same Run Id. Reconcile the original
+destination before changing that configuration after an uncertain outcome.
 
 The stock MCP Tools component does not persist an application operation
 receipt before dispatch. A model choosing an ID cannot provide that
