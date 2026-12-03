@@ -129,17 +129,21 @@ export default function HumanInputCard({
     >
       <div className="flex items-center gap-2 border-b border-border bg-muted px-4 py-3 text-base font-semibold text-primary">
         <ForwardedIconComponent
-          name={isSuperseded ? "CircleOff" : "Pause"}
+          name={isSuperseded ? "CircleOff" : isSubmitted ? "Check" : "Pause"}
           className={
             isSuperseded
               ? "h-5 w-5 text-muted-foreground"
-              : "h-5 w-5 text-accent-indigo-foreground"
+              : isSubmitted
+                ? "h-5 w-5 text-accent-emerald-foreground"
+                : "h-5 w-5 text-accent-indigo-foreground"
           }
         />
         <span>
           {isSuperseded
             ? t("humanInput.superseded")
-            : t("humanInput.waitingForInput")}
+            : isSubmitted
+              ? t("humanInput.submitted")
+              : t("humanInput.waitingForInput")}
         </span>
       </div>
 

@@ -43,6 +43,12 @@ jest.mock("../../../common/genericIconComponent", () => ({
   ),
 }));
 
+// Resolve t() to the key so the header label can be asserted deterministically
+// without initializing the i18n bundle.
+jest.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
 jest.mock("react-markdown", () => ({
   __esModule: true,
   default: ({ children }: { children: string }) => <span>{children}</span>,
@@ -156,8 +162,37 @@ describe("HumanInputCard", () => {
       />,
     );
     expect(screen.queryByTestId("icon-CircleOff")).not.toBeInTheDocument();
-    expect(screen.getByTestId("icon-Pause")).toBeInTheDocument();
+    // An answered card shows the submitted header, not the waiting one.
+    expect(screen.getByText("humanInput.submitted")).toBeInTheDocument();
+    expect(
+      screen.queryByText("humanInput.waitingForInput"),
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId("human-input-decision-approve")).toBeDisabled();
+  });
+
+  it("flips the header out of 'waiting' once a decision is submitted (BUG-07)", () => {
+    const content: InteractiveContent = { ..._approval, job_id: "job-1" };
+    const { rerender } = render(<HumanInputCard content={content} />);
+    // Before answering: the waiting header, not the submitted one.
+    expect(screen.getByText("humanInput.waitingForInput")).toBeInTheDocument();
+    expect(screen.queryByText("humanInput.submitted")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("human-input-decision-approve"));
+    // After a local choice: header reads submitted, never "waiting".
+    expect(screen.getByText("humanInput.submitted")).toBeInTheDocument();
+    expect(
+      screen.queryByText("humanInput.waitingForInput"),
+    ).not.toBeInTheDocument();
+
+    // And it stays answered after the stream reattach re-renders the card with
+    // the server-stamped submitted_action (the message-list refetch on resume).
+    rerender(
+      <HumanInputCard content={{ ...content, submitted_action: "approve" }} />,
+    );
+    expect(screen.getByText("humanInput.submitted")).toBeInTheDocument();
+    expect(
+      screen.queryByText("humanInput.waitingForInput"),
+    ).not.toBeInTheDocument();
   });
 
   it("resumes the run itself when no onSubmit is provided", () => {
