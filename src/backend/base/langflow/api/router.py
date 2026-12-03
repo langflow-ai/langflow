@@ -8,6 +8,7 @@ from lfx.workflow.router import create_workflow_router
 from langflow.api.v1 import (
     a2a_router,
     api_key_router,
+    artifacts_router,
     audits_router,
     authz_audit_router,
     authz_capabilities_router,
@@ -115,6 +116,7 @@ router_v1.include_router(projects_audits_router)
 router_v1.include_router(projects_router)
 router_v1.include_router(starter_projects_router)
 router_v1.include_router(knowledge_bases_router)
+router_v1.include_router(artifacts_router)
 router_v1.include_router(memories_router)
 router_v1.include_router(mcp_router)
 router_v1.include_router(voice_mode_router)

@@ -16,6 +16,8 @@ TABLE_POLICY: dict[str, str] = {
     "a2a_checkpoints": "not attributable: keyed by run id only (documented limit)",
     "a2a_tasks": ERASED_WITH_FLOW,
     "apikey": BUILDER_ROWS,
+    "artifact": BUILDER_ROWS,
+    "artifact_version": "deleted with its artifact (explicit child delete, then FK cascade)",
     "audit_events": "kept as evidence; account and credential UUIDs plus event-time resource names, no contact details",
     "authz_access_exception": BUILDER_ROWS,
     "authz_audit_log": "kept as evidence; identifying details redacted, subject reference cleared",

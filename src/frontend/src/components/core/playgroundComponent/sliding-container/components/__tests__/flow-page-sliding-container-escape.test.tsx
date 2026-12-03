@@ -1,4 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { usePlaygroundStore } from "@/stores/playgroundStore";
+import type { PlaygroundArtifactContent } from "@/types/chat";
 import { FlowPageSlidingContainerContent } from "../flow-page-sliding-container";
 
 jest.mock("use-stick-to-bottom", () => {
@@ -13,6 +15,17 @@ jest.mock("use-stick-to-bottom", () => {
     useStickToBottom: () => ({ scrollToBottom: jest.fn() }),
   };
 });
+
+// The artifact panel pulls in the syntax highlighter, which this suite has no
+// reason to load; its own suite covers it.
+jest.mock(
+  "@/components/core/chatComponents/artifact/playground-artifact-panel",
+  () => ({
+    PlaygroundArtifactPanel: () => (
+      <div data-testid="playground-artifact-panel" />
+    ),
+  }),
+);
 
 jest.mock("@/components/common/safari-scroll-fix", () => ({
   SafariScrollFix: ({ children }: { children?: React.ReactNode }) => (
@@ -249,5 +262,74 @@ describe("FlowPageSlidingContainerContent — session list mounting", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "finish animation" }));
     expect(screen.queryByTestId("chat-sidebar")).not.toBeInTheDocument();
+  });
+});
+
+describe("FlowPageSlidingContainerContent — artifact split", () => {
+  const artifact: PlaygroundArtifactContent = {
+    type: "artifact",
+    artifact_id: "art-1",
+    artifact_key: "sales-report",
+    version: 1,
+    kind: "html",
+    title: "Sales report",
+    size_bytes: 10,
+  };
+
+  afterEach(() =>
+    act(() => {
+      usePlaygroundStore.getState().closeArtifact();
+    }),
+  );
+
+  it("does not mount the panel while no artifact is open", () => {
+    renderPanel();
+
+    expect(
+      screen.queryByTestId("playground-artifact-panel"),
+    ).not.toBeInTheDocument();
+    // Docked / fullscreen reading width is unchanged.
+    expect(screen.getByTestId("messages").parentElement?.className).toContain(
+      "max-w-[744px]",
+    );
+  });
+
+  it("mounts the panel and drops the reading-width cap once an artifact opens", () => {
+    usePlaygroundStore.getState().setOpenArtifact(artifact);
+
+    renderPanel();
+
+    expect(screen.getByTestId("playground-artifact-panel")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("messages").parentElement?.className,
+    ).not.toContain("max-w-[744px]");
+  });
+
+  it("gives the artifact column an equal share of the row", () => {
+    usePlaygroundStore.getState().setOpenArtifact(artifact);
+
+    renderPanel();
+
+    const column = screen.getByTestId(
+      "playground-artifact-panel",
+    ).parentElement;
+    const chatColumn = column?.previousElementSibling;
+    expect(column?.className).toContain("flex-1");
+    expect(column?.className).toContain("min-w-0");
+    // Same growth as the chat column: neither starves the other.
+    expect(chatColumn?.className).toContain("flex-1");
+    expect(chatColumn?.className).toContain("min-w-0");
+  });
+
+  it("stacks the two columns below the container-query breakpoint", () => {
+    usePlaygroundStore.getState().setOpenArtifact(artifact);
+
+    renderPanel();
+
+    const split = screen.getByTestId("playground-artifact-panel").parentElement
+      ?.parentElement;
+    expect(split?.className).toContain("flex-col");
+    expect(split?.className).toContain("@[860px]/chat-panel:flex-row");
+    expect(split?.className).toContain("min-w-0");
   });
 });

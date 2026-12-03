@@ -48,6 +48,9 @@ export type PropertiesType = {
   targets?: string[];
   edited?: boolean;
   allow_markdown?: boolean;
+  /** Mirrors `Properties.render_documents`. Opt-out: a mermaid/svg/html fence
+   * renders in the transcript unless this is explicitly `false`. */
+  render_documents?: boolean;
   state?: string;
   positive_feedback?: boolean | null;
   build_duration?: number | null;
@@ -220,6 +223,34 @@ export interface UsageContent extends BaseContent {
   model?: string;
 }
 
+/** How a playground artifact is rendered. `html` also covers chart artifacts:
+ * a chart ships as an HTML document that pulls in a bundled chart library. */
+export type PlaygroundArtifactKind =
+  | "html"
+  | "svg"
+  | "mermaid"
+  | "markdown"
+  | "code";
+
+/**
+ * A reference to an artifact a run produced, not the artifact itself. The
+ * panel fetches the content per version from `/api/v1/artifacts`, so a long
+ * chat history stays cheap and a reloaded message cannot show stale content.
+ *
+ * Prefixed `PlaygroundArtifact` because `artifacts` already means flow-pool
+ * artifacts elsewhere in these types.
+ */
+export interface PlaygroundArtifactContent extends BaseContent {
+  type: "artifact";
+  artifact_id: string;
+  artifact_key: string;
+  version: number;
+  kind: PlaygroundArtifactKind;
+  language?: string;
+  title: string;
+  size_bytes: number;
+}
+
 export interface CitationContent extends BaseContent {
   type: "citation";
   url?: string;
@@ -244,7 +275,8 @@ export type ContentType =
   | FileContent
   | ReasoningContent
   | UsageContent
-  | CitationContent;
+  | CitationContent
+  | PlaygroundArtifactContent;
 
 // A titled group of nested contents. Matches the backend's ContentBlock,
 // which is a member of the ContentType discriminated union with tag "group".

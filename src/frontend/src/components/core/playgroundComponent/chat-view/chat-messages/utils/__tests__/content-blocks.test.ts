@@ -136,6 +136,24 @@ describe("collectGroupLooseLeaves", () => {
     expect(collectGroupLooseLeaves(blocks)).toEqual([]);
   });
 
+  it("keeps an artifact reference a tool nested in its group", () => {
+    // The artifact card renders from the loose stream; dropping it here is
+    // what made the card invisible on both live stream and history reload.
+    const artifact = {
+      type: "artifact",
+      artifact_id: "art-1",
+      artifact_key: "sales-report",
+      version: 1,
+      kind: "html",
+      title: "Sales report",
+      size_bytes: 10,
+    } as unknown as ContentBlockItem;
+    const blocks: ContentBlockItem[] = [
+      makeGroup([makeText("Input"), makeTool("write_artifact"), artifact]),
+    ];
+    expect(collectGroupLooseLeaves(blocks)).toEqual([artifact]);
+  });
+
   it("text-only group yields nothing so legacy Input/Output stays hidden", () => {
     const blocks: ContentBlockItem[] = [
       makeGroup([makeText("Input"), makeText("Output")]),

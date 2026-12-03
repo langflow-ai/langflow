@@ -53,6 +53,57 @@ export function isAuthMaintenanceURL(url: string | undefined): boolean {
   });
 }
 
+// External hosts we must not attach our own headers to.
+const EXTERNAL_DOMAINS = [
+  "https://raw.githubusercontent.com",
+  "https://api.github.com",
+  "https://api.segment.io",
+  "https://cdn.sprig.com",
+];
+
+export function isExternalURL(url: string): boolean {
+  try {
+    const parsedURL = new URL(url);
+    return EXTERNAL_DOMAINS.some((domain) => parsedURL.origin === domain);
+  } catch (_e) {
+    return false;
+  }
+}
+
+/** The init object our fetch interceptor hands back, with headers as a plain map. */
+export type FetchRequestInit = Omit<RequestInit, "headers"> & {
+  headers?: Record<string, string>;
+};
+
+/**
+ * Adds the client headers to a same-origin `fetch`.
+ *
+ * `fetch(url)` and `fetch(url, {})` are both legal, so neither the init object
+ * nor its `headers` can be assumed to exist — assuming them threw a TypeError
+ * before any request left the browser. Callers that already pass headers keep
+ * the object they own, headers and all; only the missing pieces are created.
+ */
+export function applyFetchRequestHeaders(
+  url: string,
+  config: FetchRequestInit | undefined,
+  customHeaders: Record<string, string>,
+): [string, FetchRequestInit | undefined] {
+  if (isExternalURL(url)) return [url, config];
+
+  const nextConfig: FetchRequestInit = config ?? {};
+  nextConfig.headers ??= {};
+  for (const [key, value] of Object.entries(customHeaders)) {
+    nextConfig.headers[key] = value;
+  }
+  // The axios interceptor below sets this too, but the canvas runs flows through
+  // fetch, not axios: AG-UI's HttpAgent issues a raw fetch and never touches the
+  // axios instance. Without this the client attribute is absent on the one surface
+  // it exists to identify. See the axios copy for what the value means.
+  nextConfig.headers["x-langflow-client"] = "playground";
+
+  return [url, nextConfig];
+}
+
 function ApiInterceptor() {
   const autoLogin = useAuthStore((state) => state.autoLogin);
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -75,23 +126,10 @@ function ApiInterceptor() {
 
   useEffect(() => {
     const unregister = fetchIntercept.register({
-      request: (url, config) => {
-        // Browser automatically sends cookies with requests (including HttpOnly cookies)
-        // No need to manually add Authorization header from cookies
-
-        if (!isExternalURL(url)) {
-          for (const [key, value] of Object.entries(customHeaders)) {
-            config.headers[key] = value;
-          }
-          // The axios interceptor below sets this too, but the canvas runs flows through
-          // fetch, not axios: AG-UI's HttpAgent issues a raw fetch and never touches the
-          // axios instance. Without this the client attribute is absent on the one surface
-          // it exists to identify. See the axios copy for what the value means.
-          config.headers["x-langflow-client"] = "playground";
-        }
-
-        return [url, config];
-      },
+      // Browser automatically sends cookies with requests (including HttpOnly cookies)
+      // No need to manually add Authorization header from cookies
+      request: (url, config) =>
+        applyFetchRequestHeaders(url, config, customHeaders),
     });
 
     const interceptor = api.interceptors.response.use(
@@ -179,23 +217,6 @@ function ApiInterceptor() {
         return isDomainAllowed || isEndpointAllowed;
       } catch (_e) {
         // Invalid URL
-        return false;
-      }
-    };
-
-    // Check for external url which we don't want to add custom headers to
-    const isExternalURL = (url: string): boolean => {
-      const EXTERNAL_DOMAINS = [
-        "https://raw.githubusercontent.com",
-        "https://api.github.com",
-        "https://api.segment.io",
-        "https://cdn.sprig.com",
-      ];
-
-      try {
-        const parsedURL = new URL(url);
-        return EXTERNAL_DOMAINS.some((domain) => parsedURL.origin === domain);
-      } catch (_e) {
         return false;
       }
     };

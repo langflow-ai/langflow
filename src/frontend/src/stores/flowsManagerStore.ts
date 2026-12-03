@@ -8,6 +8,7 @@ import type {
 } from "../types/zustand/flowsManager";
 import useAssistantManagerStore from "./assistantManagerStore";
 import useFlowStore from "./flowStore";
+import { usePlaygroundStore } from "./playgroundStore";
 
 const defaultOptions: UseUndoRedoOptions = {
   maxHistorySize: 100,
@@ -63,6 +64,7 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
   },
   currentFlowId: "",
   setCurrentFlow: (flow: FlowType | undefined) => {
+    const isFlowChange = (flow?.id ?? "") !== get().currentFlowId;
     set({
       currentFlow: flow,
       currentFlowId: flow?.id ?? "",
@@ -70,6 +72,12 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
     useFlowStore.getState().resetFlow(flow);
     // Close assistant when changing flows
     useAssistantManagerStore.getState().setAssistantSidebarOpen(false);
+    // A streamed artifact still waiting to open the panel belongs to the flow
+    // that produced it. Once the open flow changes, the card for that version
+    // is history, and history must never open the panel. Cleared here rather
+    // than in a mount effect so no card can claim it in between; a save or a
+    // version adoption re-sets the same flow and keeps the entry.
+    if (isFlowChange) usePlaygroundStore.getState().reset();
   },
   getFlowById: (id: string) => {
     return get().flows?.find((flow) => flow.id === id);

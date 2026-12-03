@@ -223,6 +223,7 @@ export const useChatHistory = (visibleSession: string | null) => {
             targets: message.properties.targets,
             edited: message.properties.edited,
             allow_markdown: message.properties.allow_markdown,
+            render_documents: message.properties.render_documents,
             positive_feedback: message.properties.positive_feedback,
             build_duration: message.properties.build_duration,
             usage: message.properties.usage,

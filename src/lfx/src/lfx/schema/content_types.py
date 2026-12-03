@@ -16,7 +16,7 @@ separate "wrapper" shape; the wrapper *is* a ContentType.
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from fastapi.encoders import jsonable_encoder
 from pydantic import (
@@ -288,6 +288,60 @@ class CitationContent(BaseContent):
         return self
 
 
+class ArtifactContent(BaseContent):
+    """A reference to a playground artifact, never the artifact itself.
+
+    The rendered bytes live in the ``artifact_version`` table and are fetched per
+    version from ``/api/v1/artifacts``, so a long HTML page or code file never
+    travels inside message history and a reloaded message cannot paint content
+    that has since been revised. ``Message.text`` and ``to_lc_message`` read
+    ``TextContent`` only, so artifact content stays out of model context.
+
+    The ``kind`` vocabulary mirrors ``ArtifactKind`` in
+    ``langflow.services.database.models.artifact.model`` (the DB check constraint)
+    and ``PlaygroundArtifactKind`` in the frontend's ``types/chat``. It is spelled
+    out here because ``lfx`` cannot import ``langflow``.
+
+    Where the block may sit depends on the path that produced it.
+    ``legacy_render.legacy_content_blocks`` keeps only groups *unless* the top
+    level holds no group and at least one ``tool_use`` leaf, in which case it
+    folds every top-level leaf into a reconstructed "Agent Steps" group. So the
+    direct-node path wraps this block in a group, while the agent path appends it
+    as a top-level leaf beside the run's ``tool_use`` leaf (see
+    ``base.agents.events.handle_on_tool_end``). Adding a group to an agent message
+    instead would suppress that reconstruction and drop every tool row from the v1
+    wire.
+    """
+
+    type: Literal["artifact"] = Field(default="artifact")
+    artifact_id: str
+    artifact_key: str
+    version: int = Field(ge=1)
+    kind: Literal["html", "markdown", "svg", "mermaid", "code"]
+    language: str | None = None
+    title: str
+    size_bytes: int = Field(ge=0)
+
+
+# The kind vocabulary, read off the block instead of written out a second time.
+ARTIFACT_KINDS: tuple[str, ...] = get_args(ArtifactContent.model_fields["kind"].annotation)
+
+
+class UnknownContent(BaseContent):
+    """A content block whose ``type`` this build does not know.
+
+    The union is validated on every re-publication and on every history reload, so
+    without a catch-all a single block from a newer producer fails the whole
+    ``content_blocks`` list with ``union_tag_invalid`` and the message becomes
+    unreadable. Extra keys are kept so a round-trip through an older reader does
+    not destroy them.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    type: str
+
+
 class ContentBlock(BaseContent):
     """A titled group of nested contents.
 
@@ -330,11 +384,21 @@ class ContentBlock(BaseContent):
         return [v.model_dump() for v in value]
 
 
+UNKNOWN_CONTENT_TAG = "__unknown__"
+
+
 def _get_content_type(d: dict | BaseModel) -> str | None:
-    """Pydantic discriminator: return the ``type`` field from dict or model."""
-    if isinstance(d, dict):
-        return d.get("type")
-    return getattr(d, "type", None)
+    """Pydantic discriminator: return the ``type`` field from dict or model.
+
+    An unrecognized tag is routed to ``UnknownContent`` instead of being handed to
+    Pydantic as-is, which would raise ``union_tag_invalid`` and fail the whole
+    ``content_blocks`` list. A missing tag still returns ``None`` (``union_tag_not_found``):
+    that is a producer bug, not a version skew.
+    """
+    tag = d.get("type") if isinstance(d, dict) else getattr(d, "type", None)
+    if tag is None or tag in _KNOWN_CONTENT_TAGS:
+        return tag
+    return UNKNOWN_CONTENT_TAG
 
 
 # Discriminated union over every concrete content type. ``ContentBlock`` is a
@@ -355,9 +419,21 @@ ContentType = Annotated[
     | Annotated[UsageContent, Tag("usage")]
     | Annotated[CitationContent, Tag("citation")]
     | Annotated[HumanInputContent, Tag("human_input")]
-    | Annotated[ContentBlock, Tag("group")],
+    | Annotated[ArtifactContent, Tag("artifact")]
+    | Annotated[ContentBlock, Tag("group")]
+    | Annotated[UnknownContent, Tag(UNKNOWN_CONTENT_TAG)],
     Discriminator(_get_content_type),
 ]
+
+# Derived from the union, not written twice: a hand-kept list would silently
+# route a newly added content type to ``UnknownContent`` the day someone forgot
+# to update it.
+_KNOWN_CONTENT_TAGS: frozenset[str] = frozenset(
+    metadata.tag
+    for member in get_args(get_args(ContentType)[0])
+    for metadata in get_args(member)[1:]
+    if isinstance(metadata, Tag)
+)
 
 
 # Resolve the forward reference on ``BaseContent.contents``. Every subclass

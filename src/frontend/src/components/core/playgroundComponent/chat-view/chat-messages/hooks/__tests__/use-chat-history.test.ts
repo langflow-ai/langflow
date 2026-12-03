@@ -184,3 +184,51 @@ describe("useChatHistory answered HITL cards", () => {
     ).toBe("tibia");
   });
 });
+
+describe("useChatHistory message properties", () => {
+  const sessionCacheKey = [
+    "useGetMessagesQuery",
+    { id: "flow-1", session_id: "session-1" },
+  ];
+
+  const machineMessage = (properties: Record<string, unknown>) => ({
+    id: "message-1",
+    flow_id: "flow-1",
+    session_id: "session-1",
+    sender: "Machine",
+    sender_name: "AI",
+    text: "```mermaid\ngraph TD;A-->B\n```",
+    properties,
+  });
+
+  const historyFor = async (properties: Record<string, unknown>) => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(sessionCacheKey, [machineMessage(properties)]);
+    const { result } = renderHook(() => useChatHistory("session-1"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await act(async () => {});
+    return result.current.chatHistory;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseGetMessagesQuery.mockReturnValue({ data: undefined });
+    mockGetMessages.mockResolvedValue({ data: [] });
+  });
+
+  it("keeps render_documents false when the flow turned rendering off", async () => {
+    const history = await historyFor({ render_documents: false });
+
+    expect(history[0]?.properties?.render_documents).toBe(false);
+  });
+
+  it("leaves render_documents undefined for history written before the flag", async () => {
+    const history = await historyFor({ allow_markdown: true });
+
+    expect(history[0]?.properties?.allow_markdown).toBe(true);
+    expect(history[0]?.properties?.render_documents).toBeUndefined();
+  });
+});

@@ -8,9 +8,15 @@ from sqlalchemy import delete
 from sqlmodel import and_, col, or_, select
 
 from langflow.services.data_subjects.audit_redaction import redact_audit_rows
-from langflow.services.data_subjects.batching import clear_reference_batch, delete_batch, delete_job_batch
+from langflow.services.data_subjects.batching import (
+    clear_reference_batch,
+    delete_artifact_batch,
+    delete_batch,
+    delete_job_batch,
+)
 from langflow.services.data_subjects.transactions import builder_transactions
 from langflow.services.database.models.api_key.model import ApiKey
+from langflow.services.database.models.artifact.model import PlaygroundArtifact
 from langflow.services.database.models.auth.authz import (
     AuthzAccessException,
     AuthzAuditLog,
@@ -66,6 +72,11 @@ async def erase_messages_elsewhere(session: AsyncSession, ctx: EraseContext) -> 
 async def erase_transactions_elsewhere(session: AsyncSession, ctx: EraseContext) -> int:
     """Run records of the person's own runs in flows owned by other people."""
     return await delete_batch(session, TransactionTable, builder_transactions(ctx.subject_user_id))
+
+
+async def erase_artifacts(session: AsyncSession, ctx: EraseContext) -> int:
+    """Playground artifacts owned by the person; each one's version rows go first."""
+    return await delete_artifact_batch(session, PlaygroundArtifact.user_id == ctx.subject_user_id)
 
 
 async def erase_ingestion_runs(session: AsyncSession, ctx: EraseContext) -> int:
@@ -172,6 +183,7 @@ BUILDER_ACCOUNT_STEPS: tuple[tuple[str, Step], ...] = (
     ("messages_elsewhere", erase_messages_elsewhere),
     ("transactions_elsewhere", erase_transactions_elsewhere),
     ("ingestion_runs", erase_ingestion_runs),
+    ("artifacts", erase_artifacts),
     ("mcp_servers", _delete_by_user(MCPServer, MCPServer.user_id)),
     ("files", _delete_by_user(File, File.user_id)),
     ("variables", _delete_by_user(Variable, Variable.user_id)),

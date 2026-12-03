@@ -12,6 +12,7 @@ import {
   PORT,
   PROXY_TARGET,
 } from "./src/customization/config-constants";
+import { playgroundArtifactLibsPlugin } from "./src/plugins/playground-artifact-libs-plugin";
 import { createAccessTokenExpireSecondsDefinition } from "./vite-env-definitions";
 
 export default defineConfig(({ command, mode }) => {
@@ -95,6 +96,9 @@ export default defineConfig(({ command, mode }) => {
           );
         },
       },
+      // Serves and emits the playground artifact libraries. They are copied as
+      // plain assets, so they never enter the app JS bundle.
+      playgroundArtifactLibsPlugin({ root: __dirname, basePath }),
       react(),
       svgr(),
       tsconfigPaths(),

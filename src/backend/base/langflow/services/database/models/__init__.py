@@ -1,5 +1,6 @@
 from .a2a import A2ACheckpoint, A2ATask
 from .api_key import ApiKey
+from .artifact import ArtifactKind, PlaygroundArtifact, PlaygroundArtifactVersion
 from .audit_event import AuditEvent
 from .auth import (
     AuthzAuditLog,
@@ -62,6 +63,7 @@ __all__ = [
     "A2ACheckpoint",
     "A2ATask",
     "ApiKey",
+    "ArtifactKind",
     "AuditEvent",
     "AuthzAuditLog",
     "AuthzEditLock",
@@ -104,6 +106,8 @@ __all__ = [
     "MessageIngestionRecord",
     "MessageTable",
     "ModelProviderPolicy",
+    "PlaygroundArtifact",
+    "PlaygroundArtifactVersion",
     "PolicyBundleActive",
     "PolicyBundleRevision",
     "ProjectReplacementOperation",
