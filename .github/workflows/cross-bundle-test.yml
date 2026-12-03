@@ -25,6 +25,11 @@ on:
     paths:
       - "src/bundles/**"
       - "src/lfx/**"
+      # A dependency bump can break a bundle with no bundle code changed, and bundles without
+      # their own pytest config run under the root one (and its conftest.py strict-mock guard).
+      - "uv.lock"
+      - "pyproject.toml"
+      - "conftest.py"
       - ".github/workflows/cross-bundle-test.yml"
   schedule:
     - cron: "0 6 * * 1" # Monday 06:00 UTC -- exhaustive grid
