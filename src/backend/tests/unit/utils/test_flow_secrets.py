@@ -1570,3 +1570,34 @@ def test_only_the_exact_pointer_name_is_kept(name):
 
     with pytest.raises(UncarriedCredentialError):
         strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_api_key_param_outside_model_metadata_is_still_a_secret():
+    """Only a ModelInput's metadata slot names an argument; the same key in a dict input is a credential."""
+    payload = {
+        "_input_type": "DictInput",
+        "name": "payload",
+        "value": {"api_key_param": "sk-live-abc123"},  # pragma: allowlist secret
+    }
+    flow = _language_model_flow(payload=payload)
+
+    with pytest.raises(UncarriedCredentialError, match="'payload'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+    scrubbed = strip_secret_field_values(_language_model_flow(payload=deepcopy(payload)))
+    assert scrubbed["nodes"][0]["data"]["node"]["template"]["payload"]["value"] == {"api_key_param": None}
+
+
+def test_a_key_shaped_value_in_the_model_pointer_slot_is_still_stripped():
+    flow = _language_model_flow()
+    metadata = flow["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"]
+    metadata["api_key_param"] = "sk-live-abc123"  # pragma: allowlist secret
+
+    with pytest.raises(UncarriedCredentialError, match="'model'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_a_curl_body_naming_api_key_param_still_reads_as_a_credential():
+    from langflow.utils.flow_secrets import _curl_body_contains_credentials
+
+    assert _curl_body_contains_credentials('{"api_key_param": "sk-live-abc123"}')  # pragma: allowlist secret

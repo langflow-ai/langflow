@@ -38,11 +38,12 @@ _TABLE_LOAD_FROM_DB_FIELDS = "__load_from_db_fields"
 _HIDDEN_VALUE_METADATA_KEYS = frozenset(
     {"id", "key", "name", "header", "password", "load_from_db", "type", "_input_type", _TABLE_LOAD_FROM_DB_FIELDS}
 )
-# Keys whose name reads as a secret but whose value names another field. A model's
-# ``metadata.api_key_param`` holds the constructor argument the key goes into ("api_key"),
-# never the key, which sits in its own ``api_key`` field and is still stripped. Exact
-# names only, so a real secret under a new name is never let through by a pattern.
-_SECRET_NAMED_FIELD_POINTERS = frozenset({"api_key_param"})
+# A model input's ``metadata.api_key_param`` names the constructor argument the key goes
+# into ("api_key"), never the key, which sits in its own ``api_key`` field. Only that slot
+# of a ModelInput is kept, and only when it reads as an argument name: lowercase words
+# joined by underscores, which a generated key never is.
+_MODEL_KEY_POINTER = "api_key_param"
+_ARGUMENT_NAME = re.compile(r"[a-z]+(?:_[a-z]+){0,7}")
 _CANVAS_LAYOUT_KEYS = frozenset(
     {
         "position",
@@ -608,6 +609,23 @@ def _structured_container_frame(value: object):
     return None
 
 
+def _set_aside_model_key_pointers(field: dict) -> list[tuple[dict, str]]:
+    """Take each model's ``metadata.api_key_param`` out before stripping, to put back after.
+
+    Only a ModelInput's per-model metadata, and only an argument name: the same key in any
+    other dict, or a value that is not an argument name, is stripped as before.
+    """
+    if field.get("_input_type") != "ModelInput" or not isinstance(field.get("value"), list):
+        return []
+    pointers = []
+    for model in field["value"]:
+        metadata = model.get("metadata") if isinstance(model, dict) else None
+        pointer = metadata.get(_MODEL_KEY_POINTER) if isinstance(metadata, dict) else None
+        if isinstance(pointer, str) and _ARGUMENT_NAME.fullmatch(pointer):
+            pointers.append((metadata, metadata.pop(_MODEL_KEY_POINTER)))
+    return pointers
+
+
 def _strip_structured_secret_values_in_place(value: object) -> object:
     """Iteratively null secret-named values without copying wide subtrees."""
     if isinstance(value, str) and _contains_url_credentials(value):
@@ -625,7 +643,7 @@ def _strip_structured_secret_values_in_place(value: object) -> object:
             frames.pop()
             continue
 
-        if classify_keys and is_secret_name(key) and key not in _SECRET_NAMED_FIELD_POINTERS:
+        if classify_keys and is_secret_name(key):
             container[key] = None
             continue
         nested_value = container[key]
@@ -926,9 +944,12 @@ def _strip_template_field_value(
             if variable_references is not None and _is_dict_field(field)
             else []
         )
+        pointers = _set_aside_model_key_pointers(field)
         field["value"] = _strip_structured_secret_values_in_place(field.get("value"))
         for container, slot, name in kept:
             container[slot] = name
+        for metadata, pointer in pointers:
+            metadata[_MODEL_KEY_POINTER] = pointer
     if required_field is not None and _emptied_a_value(before, field.get("value")):
         raise UncarriedCredentialError(required_field)
 
