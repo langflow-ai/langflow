@@ -1,13 +1,14 @@
 """Operator bulk pause and resume, for incident response (TRG-7, surface B3).
 
-A superuser selects triggers by provider, by id, or both, across every user, and
+A superuser selects triggers by provider, kind, or id, across every user, and
 pauses or resumes them in one request. Two rules keep this from overriding the
 owners it acts for:
 
 * **Pause takes out only what is armed** - ``active``, ``error`` and
   ``needs_reconnect``, the states an owner turned on. A ``pending`` trigger was
   created by a canvas save and never consented to, and a paused one is already
-  off; both are left alone so that a later resume cannot arm them.
+  off; both are left alone so that a later resume cannot arm them. So is a
+  run-once schedule that already ran, which a resume could not arm again.
 * **Resume re-arms only what an operator paused.** Each pause is marked
   (``trigger.admin_paused_at``); resume enables exactly the marked rows that are
   still paused. A trigger its owner paused - before the incident or during it -
@@ -23,6 +24,7 @@ seen, not overwritten.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from lfx.log.logger import logger
@@ -40,6 +42,8 @@ from langflow.services.database.models.trigger.schemas import (
 )
 from langflow.services.triggers.constants import AUDIT_ADMIN_PAUSE, AUDIT_ADMIN_RESUME
 from langflow.services.triggers.locking import lock_trigger, lock_trigger_for_admission
+from langflow.services.triggers.schedule_config import run_at_instant
+from langflow.services.triggers.scheduler import SCHEDULE_KIND
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -57,6 +61,8 @@ async def _selected_ids(session: AsyncSession, *, request: TriggerBulkRequest) -
     statement = select(Trigger.id).order_by(col(Trigger.created_at), col(Trigger.id))
     if request.provider is not None:
         statement = statement.where(Trigger.provider == request.provider)
+    if request.kind is not None:
+        statement = statement.where(Trigger.kind == request.kind)
     if request.trigger_ids:
         statement = statement.where(col(Trigger.id).in_(request.trigger_ids))
     return list((await session.exec(statement)).all())
@@ -72,8 +78,19 @@ async def _current(session: AsyncSession, trigger_id: UUID, *, lock: bool, admis
     return await session.get(Trigger, trigger_id, populate_existing=True)
 
 
+def _already_ran(row: Trigger) -> bool:
+    """A run-once schedule past its time with no tick left to fire."""
+    return (
+        row.state == TriggerState.ACTIVE.value
+        and row.kind == SCHEDULE_KIND
+        and "run_at" in (row.config or {})
+        and row.next_fire_at is None
+        and run_at_instant(row.config) <= datetime.now(timezone.utc)
+    )
+
+
 def _pausable(row: Trigger) -> bool:
-    return row.state in ARMED_TRIGGER_STATES
+    return row.state in ARMED_TRIGGER_STATES and not _already_ran(row)
 
 
 def _resumable(row: Trigger) -> bool:

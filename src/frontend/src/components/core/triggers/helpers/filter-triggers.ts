@@ -37,7 +37,8 @@ export const filterTriggers = (
   const needle = normalize(search.trim());
   return triggers.filter((trigger) => {
     if (!matchesState(trigger, state)) return false;
-    if (provider && trigger.provider !== provider) return false;
+    if (provider && (trigger.provider ?? trigger.kind) !== provider)
+      return false;
     if (!needle) return true;
     return [
       trigger.flow_name,
@@ -51,6 +52,16 @@ export const filterTriggers = (
 
 const normalize = (value: string) =>
   value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+/** Core triggers (schedule, inbound webhook) have no provider, so their kind stands in for it. */
+export const coreKindsOf = (triggers: readonly TriggerRead[]): string[] =>
+  Array.from(
+    new Set(
+      triggers
+        .filter((trigger) => !trigger.provider)
+        .map((trigger) => trigger.kind),
+    ),
+  ).sort();
 
 export const providersOf = (triggers: readonly TriggerRead[]): string[] =>
   Array.from(

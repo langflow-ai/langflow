@@ -1,5 +1,6 @@
 import type {
   TriggerAction,
+  TriggerBulkRequest,
   TriggerEventRead,
   TriggerRead,
   TriggerReason,
@@ -186,6 +187,19 @@ export const sourceKeyOf = (
   trigger.provider
     ? `triggers.provider.${trigger.provider}`
     : `triggers.kind.${trigger.kind === "inbound_webhook" ? "webhook" : trigger.kind}`;
+
+const CORE_KINDS: ReadonlySet<string> = new Set([
+  "schedule",
+  "inbound_webhook",
+]);
+
+/** Names an entry of the operator's provider filter: a provider, or a core trigger's kind. */
+export const providerFilterKey = (id: string): string =>
+  sourceKeyOf({ kind: id, provider: CORE_KINDS.has(id) ? null : id });
+
+/** What the bulk routes select for an entry of that filter. */
+export const bulkSelectionOf = (id: string): TriggerBulkRequest =>
+  CORE_KINDS.has(id) ? { kind: id } : { provider: id };
 
 export const sourceIconOf = (
   trigger: Pick<TriggerRead, "kind" | "provider">,

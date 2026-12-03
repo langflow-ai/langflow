@@ -3320,6 +3320,7 @@
   "triggers.operator.resumeAll": "Tüm {{provider}} tetikleyicilerini sürdür",
   "triggers.operator.pauseAllNoProvider": "Tümünü duraklat",
   "triggers.operator.resumeAllNoProvider": "Tümünü sürdür",
+  "triggers.operator.chooseProvider": "Önce bir Provider seçin.",
   "triggers.operator.pauseOne": "Yönetici olarak duraklat",
   "triggers.operator.resumeOne": "Yönetici duraklatmasını sürdür",
   "triggers.operator.pauseNotEligible": "{{name}} çalışmıyordu, bu nedenle hiçbir şey değişmedi.",
