@@ -7,6 +7,8 @@ on:
       - "design/dedicated-integrations/**"
       - "design/dedicated-integrations-triggers/**"
       - ".github/workflows/ci-scripts-test.yml"
+      - ".github/workflows/conventional-labels.yml"
+      - ".github/workflows/conventional-labels-on-validation.yml"
       - ".github/workflows/backend-unit-tests.yml"
       - ".github/workflows/python_test.yml"
       - ".github/workflows/store_pytest_durations.yml"

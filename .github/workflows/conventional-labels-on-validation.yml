@@ -24,9 +24,29 @@ jobs:
           script: |
             const run = context.payload.workflow_run;
             const workflowPulls = run.pull_requests ?? [];
-            if (workflowPulls.length !== 1) return;
+            if (workflowPulls.length > 1) return;
+            let workflowPull = workflowPulls[0];
+            if (!workflowPull) {
+              const headRepository = run.head_repository;
+              const headOwner = headRepository?.owner?.login;
+              const headBranch = run.head_branch;
+              if (!headRepository?.id || !headOwner || !headBranch || !run.head_sha) return;
 
-            const workflowPull = workflowPulls[0];
+              const { data: matchingPulls } = await github.rest.pulls.list({
+                ...context.repo,
+                state: "open",
+                head: `${headOwner}:${headBranch}`,
+                per_page: 100,
+              });
+              const matchingWorkflowPulls = matchingPulls.filter(
+                (pull) =>
+                  pull.head?.sha === run.head_sha &&
+                  pull.head.repo?.id === headRepository.id,
+              );
+              if (matchingWorkflowPulls.length !== 1) return;
+              workflowPull = matchingWorkflowPulls[0];
+            }
+
             const { data: pullRequest } = await github.rest.pulls.get({
               ...context.repo,
               pull_number: workflowPull.number,
@@ -44,10 +64,10 @@ jobs:
               pullRequest.number !== workflowPull.number ||
               pullRequest.head.sha !== run.head_sha ||
               pullRequest.head.ref !== run.head_branch ||
-              pullRequest.head.repo?.full_name !== run.head_repository?.full_name ||
+              pullRequest.head.repo?.id !== run.head_repository?.id ||
               workflowPull.head.sha !== run.head_sha ||
               workflowPull.head.ref !== run.head_branch ||
-              workflowPull.head.repo?.full_name !== run.head_repository?.full_name
+              workflowPull.head.repo?.id !== run.head_repository?.id
             ) {
               return;
             }
