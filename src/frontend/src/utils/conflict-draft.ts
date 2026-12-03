@@ -1,7 +1,10 @@
-import type { InputFieldType } from "@/types/api";
+import { cloneDeep, isEqual } from "lodash";
 import type { FlowType } from "@/types/flow";
 import { isSecretEntry } from "@/utils/flow-diff";
-import { removeApiKeys } from "@/utils/reactflowUtils";
+import {
+  cleanMcpConfig,
+  type MCPServerValue,
+} from "@/utils/helpers/clean-mcp-config";
 
 /**
  * Keeps unsaved work alive when a save has been refused.
@@ -37,62 +40,37 @@ const MAX_DRAFT_BYTES = 2_000_000;
 
 const key = (userId: string, flowId: string) => `lf_draft_${userId}_${flowId}`;
 
-type TemplateField = {
-  value?: unknown;
-  load_from_db?: boolean;
-  password?: boolean;
-};
-type GraphNode = {
-  id?: string;
-  data?: { node?: { template?: Record<string, TemplateField> } };
-};
-
-const templatesOf = (flow: FlowType): Record<string, TemplateField>[] =>
-  ((flow.data?.nodes ?? []) as unknown as GraphNode[])
-    .map((node) => node.data?.node?.template)
-    .filter((template): template is Record<string, TemplateField> =>
-      Boolean(template),
-    );
-
-/**
- * Whether the scrubber actually removed something, by comparing what it produced
- * against what it was given.
- *
- * Asking the input instead ("does any field say password") got this wrong twice
- * over: `removeApiKeys` deliberately preserves an `api_key` holding a global
- * variable name, so the restore claimed fields needed re-entering when they did
- * not — and answering it meant serialising the whole graph twice on a path that
- * runs while somebody is waiting mid-conflict.
- */
-const anyValueWasCleared = (
-  original: FlowType,
-  scrubbed: FlowType,
-): boolean => {
-  const before = templatesOf(original);
-  const after = templatesOf(scrubbed);
-  return before.some((template, index) =>
-    Object.keys(template).some(
-      (name) => template[name]?.value !== after[index]?.[name]?.value,
-    ),
-  );
-};
-
-/** `removeApiKeys` only knows `password: true`; the dialog also treats `SecretStr` as secret, and so must storage. */
-const clearRemainingSecrets = (scrubbed: FlowType): FlowType => {
-  for (const template of templatesOf(scrubbed)) {
-    for (const field of Object.values(template)) {
-      const ownedByRemoveApiKeys = field.password === true;
-      if (
-        ownedByRemoveApiKeys ||
-        field.load_from_db ||
-        !isSecretEntry(field as InputFieldType)
-      ) {
-        continue;
+/** Scrub a draft-owned graph in place and report whether a secret was removed. */
+const scrubDraftData = (data: FlowType["data"] | undefined): boolean => {
+  let secretsCleared = false;
+  for (const node of data?.nodes ?? []) {
+    if (node?.type !== "genericNode" || !node.data?.node) continue;
+    const component = node.data.node;
+    for (const [name, field] of Object.entries(component.template ?? {})) {
+      // The variable picker sets this flag. A literal credential can also look like a variable name.
+      if (isSecretEntry(field) && field.load_from_db !== true) {
+        if (field.value != null && field.value !== "") secretsCleared = true;
+        field.value = "";
+        field.load_from_db = false;
       }
-      field.value = "";
+      if (
+        name === "mcp_server" &&
+        field?.value &&
+        typeof field.value === "object"
+      ) {
+        const cleaned = cleanMcpConfig(
+          cloneDeep(field.value as MCPServerValue),
+          { forDraft: true },
+        );
+        if (!isEqual(cleaned, field.value)) {
+          field.value = cleaned;
+          secretsCleared = true;
+        }
+      }
     }
+    if (scrubDraftData(component.flow?.data)) secretsCleared = true;
   }
-  return scrubbed;
+  return secretsCleared;
 };
 
 /**
@@ -105,21 +83,21 @@ export const saveConflictDraft = (
   versionToken: string | null,
   baseData?: FlowType["data"],
 ): boolean => {
-  if (!userId || !flow?.id) return false;
+  if (!userId || !flow?.id || !Array.isArray(flow.data?.nodes)) return false;
   try {
-    const scrubbed = clearRemainingSecrets(removeApiKeys({ ...flow }));
-    // Scrubbed the same way, so a cleared secret reads as unchanged on my side.
-    const scrubbedBase = baseData
-      ? clearRemainingSecrets(removeApiKeys({ ...flow, data: baseData })).data
-      : undefined;
+    const data = cloneDeep(flow.data);
+    const secretsCleared = scrubDraftData(data);
+    // Scrub both graphs so redaction does not appear as a change to the draft.
+    const scrubbedBase = cloneDeep(baseData);
+    scrubDraftData(scrubbedBase);
     const draft: ConflictDraft = {
       flowId: flow.id,
       userId,
       versionToken,
       savedAt: new Date().toISOString(),
-      data: scrubbed.data,
+      data,
       ...(scrubbedBase && { baseData: scrubbedBase }),
-      secretsCleared: anyValueWasCleared(flow, scrubbed),
+      secretsCleared,
     };
     const payload = JSON.stringify(draft);
     if (payload.length > MAX_DRAFT_BYTES) return false;
@@ -137,11 +115,23 @@ export const readConflictDraft = (
 ): ConflictDraft | null => {
   if (!userId || !flowId) return null;
   try {
-    const raw = localStorage.getItem(key(userId, flowId));
+    const storageKey = key(userId, flowId);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return null;
     const draft = JSON.parse(raw) as ConflictDraft;
     if (draft.userId !== userId || draft.flowId !== flowId) return null;
-    if (!draft.data?.nodes) return null;
+    if (!Array.isArray(draft.data?.nodes)) return null;
+    // Repair drafts stored before literal credentials were always cleared.
+    const secretsCleared = scrubDraftData(draft.data);
+    const baselineScrubbed = scrubDraftData(draft.baseData);
+    if (secretsCleared || baselineScrubbed) {
+      if (secretsCleared) draft.secretsCleared = true;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(draft));
+      } catch {
+        // The scrubbed draft is still safe to restore if storage refuses the write.
+      }
+    }
     return draft;
   } catch {
     return null;
