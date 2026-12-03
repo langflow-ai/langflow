@@ -3,6 +3,7 @@ import {
   clearAllConflictDrafts,
   clearConflictDraft,
   readConflictDraft,
+  restoreDraftSecrets,
   saveConflictDraft,
 } from "../conflict-draft";
 
@@ -173,6 +174,41 @@ describe("conflict drafts", () => {
     expect(stored).not.toContain("oldDraftKey123");
     expect(stored).not.toContain("oldBaselineKey123");
     expect(stored).toContain("keep this edit");
+  });
+
+  it("should recover a nested saved key while honoring a deliberate empty field", () => {
+    const savedGroup = flow("group-1", {
+      api_key: { value: "saved-nested-key", password: true },
+      token: { value: "saved-token", password: true },
+    });
+    const saved = flow("flow-1", {}, savedGroup);
+    const editedGroup = flow("group-1", {
+      api_key: { value: "saved-nested-key", password: true },
+      token: { value: "", password: true },
+    });
+    saveConflictDraft(
+      "user-1",
+      flow("flow-1", {}, editedGroup),
+      "t",
+      saved.data,
+    );
+    const draft = readConflictDraft("user-1", "flow-1");
+    if (!draft) throw new Error("Expected the saved draft");
+
+    const restored = restoreDraftSecrets(draft, saved);
+    const nestedTemplate = (data: FlowType["data"] | undefined) => {
+      const node = data?.nodes[0];
+      return node?.type === "genericNode"
+        ? node.data.node.flow?.data?.nodes[0].data.node.template
+        : undefined;
+    };
+
+    expect(nestedTemplate(restored.data)?.api_key.value).toBe(
+      "saved-nested-key",
+    );
+    expect(nestedTemplate(restored.data)?.token.value).toBe("");
+    expect(nestedTemplate(restored.baseData)?.token.value).toBe("saved-token");
+    expect(nestedTemplate(draft.data)?.api_key.value).toBe("");
   });
 
   it("should clear literal keys inside grouped components", () => {

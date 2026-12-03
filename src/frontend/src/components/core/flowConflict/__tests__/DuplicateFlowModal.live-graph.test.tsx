@@ -1,13 +1,18 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { api } from "@/controllers/API/api";
 import useAlertStore from "@/stores/alertStore";
+import useAuthStore from "@/stores/authStore";
 import type { FlowConflict } from "@/stores/flowConflictStore";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import type { AllNodeType } from "@/types/flow";
+import type { AllNodeType, FlowType } from "@/types/flow";
+import { saveConflictDraft } from "@/utils/conflict-draft";
 import { clearLoadRefreshes, recordLoadRefresh } from "@/utils/load-refreshes";
+import { ConflictBanner } from "../ConflictBanner";
 import DuplicateFlowModal from "../DuplicateFlowModal";
+import RestoreDraftBanner from "../RestoreDraftBanner";
 
 const mockForkFlow = jest.fn();
 const mockOverwriteFlow = jest.fn();
@@ -35,7 +40,12 @@ jest.mock("@/controllers/API/queries/flows/use-post-overwrite-flow", () => ({
   usePostOverwriteFlow: () => ({ mutate: mockOverwriteFlow, isPending: false }),
 }));
 
-const node = (id: string, displayName: string, value: string): AllNodeType =>
+const node = (
+  id: string,
+  displayName: string,
+  value: string,
+  password = false,
+): AllNodeType =>
   ({
     id,
     type: "genericNode",
@@ -56,6 +66,7 @@ const node = (id: string, displayName: string, value: string): AllNodeType =>
             readonly: false,
             display_name: "Text",
             value,
+            password,
           },
         },
       },
@@ -220,6 +231,107 @@ describe("DuplicateFlowModal after a refused save", () => {
     expect(textOf(data, "prompt-1")).toBe("typed after the refusal");
     expect(textOf(data, "chat-1")).toBe("base");
   });
+
+  it.each([false, true])(
+    "should preserve the saved key when updating from a restored draft (legacy: %s)",
+    async (legacy) => {
+      const user = userEvent.setup();
+      const userId = "user-restore";
+      const savedKey = "fixture-saved-key";
+      const model = node("model-1", "Model", savedKey, true);
+      const flow = (text: string, version: string): FlowType => ({
+        id: "flow-1",
+        name: "probe",
+        description: "",
+        version_token: version,
+        data: {
+          nodes: [node("chat-1", "Chat Input", text), model],
+          edges: [],
+          viewport: { x: 0, y: 0, zoom: 1 },
+        },
+      });
+      const saved = flow("theirs", "token-b");
+      const storageKey = `lf_draft_${userId}_flow-1`;
+      saveConflictDraft(
+        userId,
+        flow("mine", "token-a"),
+        "token-a",
+        flow("base", "token-a").data,
+      );
+      if (legacy) {
+        const { data, baseData, savedAt } = JSON.parse(
+          localStorage.getItem(storageKey) ?? "null",
+        );
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({
+            flowId: saved.id,
+            userId,
+            data,
+            baseData,
+            savedAt,
+            versionToken: "token-a",
+            secretsCleared: true,
+          }),
+        );
+      }
+      useAuthStore.setState({
+        userData: {
+          id: userId,
+          username: "qa",
+          is_active: true,
+          is_superuser: false,
+          profile_image: null,
+          create_at: new Date(),
+          updated_at: new Date(),
+        },
+      });
+      useFlowsManagerStore.setState({
+        currentFlow: saved,
+        currentFlowId: saved.id,
+      });
+      useFlowStore.setState({ currentFlow: saved, nodes: saved.data?.nodes });
+      useFlowConflictStore.getState().clearConflict();
+      const get = jest
+        .spyOn(api, "get")
+        .mockResolvedValueOnce({ data: { version_token: saved.version_token } })
+        .mockResolvedValueOnce({ data: saved });
+
+      try {
+        render(
+          <>
+            <RestoreDraftBanner flowId={saved.id} />
+            <ConflictBanner flowId={saved.id} />
+            <DuplicateFlowModal />
+          </>,
+        );
+        await user.click(await screen.findByTestId("restore-draft-button"));
+        await user.click(
+          await screen.findByTestId("flow-conflict-review-button"),
+        );
+        await user.click(
+          await screen.findByTestId("conflict-toggle-node:chat-1"),
+        );
+        expect(
+          screen.queryByTestId("conflict-change-theirs-node:model-1"),
+        ).not.toBeInTheDocument();
+        await user.click(
+          screen.getByRole("radio", { name: /keep my version/i }),
+        );
+        await user.click(screen.getByTestId("confirm-overwrite-flow"));
+
+        expect(mockOverwriteFlow).toHaveBeenCalledTimes(1);
+        const [{ data }] = mockOverwriteFlow.mock.calls[0];
+        expect(textOf(data, "chat-1")).toBe("mine");
+        expect(textOf(data, "model-1")).toBe(savedKey);
+        expect(localStorage.getItem(storageKey)).not.toContain(savedKey);
+      } finally {
+        get.mockRestore();
+        act(() => useAuthStore.setState({ userData: null }));
+        localStorage.removeItem(storageKey);
+      }
+    },
+  );
 
   it("should_list_why_the_duplicate_was_rejected", async () => {
     const user = userEvent.setup();
