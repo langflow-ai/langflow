@@ -1122,6 +1122,7 @@
   "humanInput.superseded": "新しい実行に置き換えられました",
   "humanInput.waitingFallback": "処理が一時停止しており、続行する前にあなたの決定を待っています。",
   "humanInput.waitingForInput": "人間の操作を待機中",
+  "humanInput.submitted": "送信しました",
   "input.addActions": "アクションを追加",
   "input.addMcpServer": "MCP サーバーの追加",
   "input.addNewVariable": "新しい変数を追加",

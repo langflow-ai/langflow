@@ -1122,6 +1122,7 @@
   "humanInput.superseded": "Sustituido por una nueva tirada",
   "humanInput.waitingFallback": "El proceso se ha detenido y está a la espera de tu decisión para continuar.",
   "humanInput.waitingForInput": "A la espera de una intervención humana",
+  "humanInput.submitted": "Respuesta enviada",
   "input.addActions": "Añadir acciones",
   "input.addMcpServer": "Añadir servidor MCP",
   "input.addNewVariable": "Añadir nueva variable",
