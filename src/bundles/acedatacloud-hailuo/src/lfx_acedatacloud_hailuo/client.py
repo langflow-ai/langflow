@@ -165,7 +165,7 @@ def normalize(
 
     urls = list(dict.fromkeys(video_urls(safe)))
     unfinished = retrieved and isinstance(body, dict) and "finished_at" in body and body["finished_at"] is None
-    terminal_record = retrieved and isinstance(body, dict) and "finished_at" in body and body["finished_at"] is not None
+    terminal_record = isinstance(body, dict) and "finished_at" in body and body["finished_at"] is not None
     completed_by_state = bool(states) and all(state in _DONE for state in states)
     if failed:
         status = "failed"
