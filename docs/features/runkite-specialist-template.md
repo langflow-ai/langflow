@@ -104,3 +104,13 @@ documented narrow caller profile on one local deployment. It does not qualify
 live model providers, automatic tool execution, approval resume, or a
 production proxy/multi-replica deployment. The older native LFX 1.13.2 headless
 probe remains supporting protocol evidence only.
+
+## Local qualification screenshots
+
+Configured starter on the tested release candidate:
+
+![Runkite Specialist flow in the native Langflow editor](../static/img/runkite-specialist-template.jpg)
+
+Provider-free fixture reply in Playground:
+
+![Native Playground displaying the real specialist reply](../static/img/runkite-specialist-playground.jpg)
