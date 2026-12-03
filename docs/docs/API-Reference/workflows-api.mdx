@@ -81,6 +81,8 @@ POST /api/v2/workflows
 
 Set `"mode": "sync"` or omit `mode` to run inline and receive the full response when execution completes.
 
+The [API access pane](/concepts-publish#api-access) **v2** tab includes this call as **Get the full result**.
+
 <Tabs>
 <TabItem value="Python" label="Python" default>
 
@@ -102,6 +104,8 @@ Set `"mode": "sync"` or omit `mode` to run inline and receive the full response 
 ### Execute flow with selected `stream` mode {#execute-flow-with-selected-stream-mode}
 
 Set `"mode": "stream"` to receive a Server-Sent Events (SSE) stream for the run.
+
+The [API access pane](/concepts-publish#api-access) **v2** tab includes this call as **Stream the result as it runs**.
 
 `stream_protocol` is set to `langflow` by default, which emits the built-in Langflow `EventManager` output.
 For more information, see [Stream with Langflow EventManager](#stream-with-langflow)
@@ -426,9 +430,12 @@ Returns one of two JSON schemas depending on job state:
 | Job state | Response | Notes |
 |-----------|----------|-------|
 | `queued`, `in_progress`, `cancelled` | `WorkflowJobResponse` | Same shape as a background job create response (`object: "job"`, `links`, …). |
+| `suspended` | `WorkflowJobResponse` | Background run paused on a Human Input component. The status poll does not carry the pending request; get it from [pending](#resume-a-suspended-run) and then resume. |
 | `completed` | `WorkflowExecutionResponse` | Full results (example above). |
 | `failed` | HTTP `500` | Error detail in the response body; not a workflow result object. |
 | `timed_out` | HTTP `408` | Error detail in the response body. |
+
+`created_timestamp` is the job's creation time and is stable across polls.
 
 When the job is still active, poll `GET /api/v2/workflows?job_id=…` or re-attach to [events](#re-attach-to-a-background-run) for live output.
 
@@ -484,6 +491,62 @@ The `status` values are:
   "message": "Job job_id_1234567890 cancelled successfully."
 }
 ```
+
+## Resume a suspended run {#resume-a-suspended-run}
+
+A flow that contains a Human Input component must run in `background` mode. When the run reaches the Human Input component, its status becomes `suspended` and it waits for a decision. Running such a flow in `sync` or `stream` mode is rejected with `400` (`HITL_REQUIRES_BACKGROUND`).
+
+The status poll (`GET /api/v2/workflows?job_id=…`) reports `suspended` but does not carry the pending request. Get the request from the pending endpoint, then resume with the chosen decision.
+
+### List pending requests
+
+**Endpoint:** `GET /api/v2/workflows/pending?flow_id=<flow_id>`
+
+Returns the suspended jobs for a flow and their pending request. Each entry includes the `request_id`, `prompt`, and the `allowed_decisions` you can resume with.
+
+```json
+[
+  {
+    "job_id": "7871113f-…",
+    "request_id": "HumanInput-abc:7871113f-…",
+    "prompt": "please approve",
+    "options": [
+      { "action_id": "approve", "label": "Approve" },
+      { "action_id": "reject", "label": "Reject" }
+    ],
+    "allowed_decisions": ["approve", "reject"]
+  }
+]
+```
+
+### Resume the run
+
+**Endpoint:** `POST /api/v2/workflows/{job_id}/resume`
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `request_id` | `string` | Yes | The `request_id` from the pending entry. Single-use. |
+| `decision` | `object` | Conditional | The chosen decision, for example `{"action_id": "approve"}`. Required when the pending request lists `allowed_decisions`: `action_id` must be one of them, or the resume returns `422 INVALID_DECISION`. |
+
+```bash
+curl -X POST "http://localhost:7860/api/v2/workflows/<job_id>/resume" \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: YOUR_API_KEY" \
+  -d '{
+    "request_id": "HumanInput-abc:7871113f-…",
+    "decision": { "action_id": "approve" }
+  }'
+```
+
+The response is `{ "job_id": …, "status": …, "message": … }`. The run then executes the remainder of the flow; poll the status endpoint to read the result.
+
+| Status | Code | Meaning |
+|--------|------|---------|
+| `404` | `JOB_NOT_FOUND` | Unknown job, not a workflow job, or owned by another user. |
+| `409` | `NOT_RESUMABLE` | Job is not suspended, already resumed, or the `request_id` is stale. |
+| `422` | `INVALID_DECISION` | `decision.action_id` is not one of the request's `allowed_decisions`. |
+
+For the component side of this flow, see [Human-in-the-Loop](/human-in-the-loop).
 
 ## Pass request-level global variables {#request-level-global-variables}
 
@@ -558,13 +621,33 @@ The API uses standard HTTP status codes to indicate success or failure:
 
 ### Error response format
 
-```json
-{
-  "detail": "Error message describing what went wrong"
-}
-```
+The error body takes one of the following shapes. Read the HTTP status code first, then the body, rather than assuming `detail` is always a string.
 
-For an unknown `stream_protocol`, the `422` response includes an `available` list of registered protocol names (`langflow`, `agui`).
+- **Coded application error** (for example an unknown job or flow): a top-level object with `error`, `code`, and `message`. There is no `detail` key.
+
+    ```json
+    { "error": "Flow not found", "code": "FLOW_NOT_FOUND", "message": "…" }
+    ```
+
+- **Coded request error** (bad resume decision, unsupported field for the mode, failed job): a `detail` object with `error`, `code`, and `message`.
+
+    ```json
+    { "detail": { "error": "Invalid decision", "code": "INVALID_DECISION", "message": "…" } }
+    ```
+
+- **Request validation error** (for example an empty body): a `detail` array of field errors, as emitted by FastAPI.
+
+    ```json
+    { "detail": [ { "type": "…", "loc": ["body", "flow_id"], "msg": "…" } ] }
+    ```
+
+- **Authentication error** (missing or invalid API key): a `detail` string.
+
+    ```json
+    { "detail": "No authentication credentials provided" }
+    ```
+
+For an unknown `stream_protocol`, the `422` response's `detail` object includes an `available` list of registered protocol names (`langflow`, `agui`).
 
 For a refused tweak, `detail` is an object with `code` `TWEAKS_REFUSED`. See [Refused tweaks with `TWEAKS_REFUSED`](/deployment-tweaks-policy#tweaks-refused).
 

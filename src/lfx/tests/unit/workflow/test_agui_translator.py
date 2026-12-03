@@ -1190,6 +1190,43 @@ def test_full_sequence_ending_in_error_is_well_formed():
     assert "the agent crashed" in out[-1].message
 
 
+def test_end_after_error_emits_no_run_finished():
+    """RUN_ERROR is terminal: the build loop's trailing ``end`` must not add RUN_FINISHED."""
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    t.start()
+
+    errored = t.translate("error", {"error": "qa forced failure"})
+    after = t.translate("end", {})
+
+    assert isinstance(errored[-1], RunErrorEvent)
+    assert after == []
+
+
+def test_events_after_error_are_dropped():
+    """No event may follow RUN_ERROR, including a cancel or a second error."""
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    t.start()
+    t.translate("error", {"error": "qa forced failure"})
+
+    assert t.translate("error", {"error": "again"}) == []
+    assert t.translate("warning", {"message": "late"}) == []
+    assert t.translate("token", {"id": "m1", "chunk": "late"}) == []
+    assert t.cancel("Workflow run cancelled.") == []
+
+
+def test_pause_after_error_still_emits_human_input_marker():
+    """A sibling branch can pause after another failed; the runners detect a suspend from this frame."""
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    t.start()
+    t.translate("error", {"error": "qa forced failure"})
+
+    out = t.translate("human_input_required", {"request_id": "req-1"})
+
+    assert len(out) == 1
+    assert isinstance(out[0], CustomEvent)
+    assert out[0].name == "langflow.human_input_required"
+
+
 def test_user_add_message_emits_no_text_message():
     """A user-sender add_message must emit no events (else AG-UI shows a stray empty bubble)."""
     t = AGUITranslator(run_id="r1", thread_id="t1")
@@ -1476,6 +1513,87 @@ def test_warning_survives_opt_out():
     events = translator.translate("warning", {"message": "Saved component code was replaced."})
 
     assert [e.name for e in events] == ["langflow.warning"]
+
+
+_FAILED_VERTEX = {
+    "build_data": {
+        "id": "Knowledge-y8gm2",
+        "valid": False,
+        "data": {
+            "outputs": {
+                "dataframe_output": {
+                    "message": {"errorMessage": "Workflow execution failed.", "stackTrace": ""},
+                    "type": "error",
+                }
+            }
+        },
+    }
+}
+
+
+def test_failed_component_ends_a_shared_playground_stream_with_run_error():
+    """A visitor's stream has no node status, so a failed run must not read as success."""
+    translator = AGUITranslator(
+        run_id="run-1", thread_id="session-1", expose_graph_state=False, fail_run_on_component_error=True
+    )
+    events = translator.start()
+    events += translator.translate("end_vertex", _FAILED_VERTEX)
+    events += translator.translate("end", {})
+
+    assert not [e for e in events if isinstance(e, RunFinishedEvent)]
+    assert isinstance(events[-1], RunErrorEvent)
+    assert events[-1].message == "Workflow execution failed."
+    assert "Knowledge-y8gm2" not in "\n".join(e.model_dump_json(by_alias=True) for e in events)
+
+
+def test_failed_component_keeps_finishing_other_conversation_only_streams():
+    """Background and API runs keep their outcome contract; only the shared playground opts in."""
+    translator = AGUITranslator(run_id="run-1", thread_id="session-1", expose_graph_state=False)
+    translator.start()
+    translator.translate("end_vertex", _FAILED_VERTEX)
+    events = translator.translate("end", {})
+
+    assert isinstance(events[-1], RunFinishedEvent)
+
+
+def test_run_error_from_a_failed_component_keeps_the_integration_code():
+    """The code drives the visitor's 'reconnect' call to action, so it must survive."""
+    translator = AGUITranslator(
+        run_id="run-1", thread_id="session-1", expose_graph_state=False, fail_run_on_component_error=True
+    )
+    translator.start()
+    failed = {
+        "build_data": {
+            "id": "Gmail-1",
+            "valid": False,
+            "data": {
+                "outputs": {
+                    "out": {
+                        "message": {
+                            "errorMessage": "This flow could not use one of its connections.",
+                            "integrationError": {"error_code": "auth-expired"},
+                        }
+                    }
+                }
+            },
+        }
+    }
+    translator.translate("end_vertex", failed)
+    events = translator.translate("end", {})
+
+    assert isinstance(events[-1], RunErrorEvent)
+    assert events[-1].code == "auth-expired"
+    assert events[-1].message == "This flow could not use one of its connections."
+
+
+def test_failed_component_still_finishes_a_stream_with_graph_state():
+    """The canvas renders the failure from the node status, so its run keeps finishing as before."""
+    translator = AGUITranslator(run_id="run-1", thread_id="session-1")
+    translator.start()
+    translator.translate("end_vertex", _FAILED_VERTEX)
+    events = translator.translate("end", {})
+
+    assert isinstance(events[-1], RunFinishedEvent)
 
 
 def test_end_vertex_sends_the_router_and_taken_outputs_of_each_skipped_vertex():

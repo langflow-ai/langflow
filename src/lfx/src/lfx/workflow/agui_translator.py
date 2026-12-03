@@ -62,6 +62,22 @@ class _BufferedMessage:
         return self.final_text if self.final_text is not None else "".join(self.chunks)
 
 
+def _vertex_error(build_data: dict) -> tuple[str, str | None]:
+    """The error and integration code a failed vertex reports, already filtered by the run's error policy.
+
+    Never falls back to ``params``: it can hold the raw exception, which a sanitized stream must not carry.
+    """
+    outputs = (build_data.get("data") or {}).get("outputs") or {}
+    for output in outputs.values() if isinstance(outputs, dict) else ():
+        message = output.get("message") if isinstance(output, dict) else None
+        error = message.get("errorMessage") if isinstance(message, dict) else None
+        if isinstance(error, str) and error.strip():
+            integration = message.get("integrationError")
+            code = integration.get("error_code") if isinstance(integration, dict) else None
+            return error.strip(), code if isinstance(code, str) else None
+    return "Workflow execution failed.", None
+
+
 class AGUITranslator:
     """Translates Langflow ``EventManager`` events into AG-UI protocol events.
 
@@ -69,7 +85,14 @@ class AGUITranslator:
     :meth:`translate` for each ``EventManager`` event.
     """
 
-    def __init__(self, run_id: str, thread_id: str, *, expose_graph_state: bool = True) -> None:
+    def __init__(
+        self,
+        run_id: str,
+        thread_id: str,
+        *,
+        expose_graph_state: bool = True,
+        fail_run_on_component_error: bool = False,
+    ) -> None:
         self.run_id = run_id
         self.thread_id = thread_id
         # When False, the graph-state vocabulary is never emitted: the node
@@ -107,6 +130,15 @@ class AGUITranslator:
         # again (``build_start``/``end_vertex`` for it), so a re-activation in a
         # loop can re-emit ``inactive`` later.
         self._inactivated_nodes: set[str] = set()
+        # RUN_ERROR is terminal in AG-UI: once emitted, later events (the build
+        # loop's trailing ``end``, a cancel, a second error) are dropped. A pause
+        # still passes, because the runners detect a suspend from that frame.
+        self._errored = False
+        # The shared playground has no node status to show a failed component, so
+        # its run closes with RUN_ERROR instead. Other callers keep RUN_FINISHED:
+        # background runs record their outcome from the terminal event.
+        self.fail_run_on_component_error = fail_run_on_component_error
+        self._failed_vertex_error: tuple[str, str | None] | None = None
 
     def start(self) -> list[BaseEvent]:
         """Open the run.
@@ -122,6 +154,8 @@ class AGUITranslator:
 
     def translate(self, event_type: str, data: dict) -> list[BaseEvent]:
         """Map one ``EventManager`` event to zero or more AG-UI events."""
+        if self._errored and event_type != "human_input_required":
+            return []
         if event_type == "token":
             return self._translate_token(data)
         if event_type == "vertices_sorted":
@@ -158,6 +192,11 @@ class AGUITranslator:
         # split into multiple START/END pairs reusing an already-ended id.
         if event_type == "end":
             events = self._drain_messages()
+            if self._failed_vertex_error is not None and self.fail_run_on_component_error:
+                message, code = self._failed_vertex_error
+                events.append(RunErrorEvent(message=message, code=code))
+                self._errored = True
+                return events
             events.append(RunFinishedEvent(run_id=self.run_id, thread_id=self.thread_id))
             return events
         if event_type == "error":
@@ -182,6 +221,7 @@ class AGUITranslator:
                     if code is None and isinstance(content.get("code"), str):
                         code = content["code"]
             events.append(RunErrorEvent(message="\n\n".join(parts), code=code))
+            self._errored = True
             return events
         return []
 
@@ -191,8 +231,11 @@ class AGUITranslator:
         AG-UI has no cancel primitive, so a deliberate stop is surfaced as a
         namespaced CUSTOM marker (generic clients ignore it) followed by a clean
         ``RUN_FINISHED`` rather than ``RUN_ERROR``, which clients read as a
-        genuine failure.
+        genuine failure. After ``RUN_ERROR`` the run is already closed, so a
+        cancel emits nothing.
         """
+        if self._errored:
+            return []
         events = self._drain_messages()
         events.append(CustomEvent(name="langflow.run.cancelled", value={"reason": reason}))
         events.append(RunFinishedEvent(run_id=self.run_id, thread_id=self.thread_id))
@@ -265,9 +308,11 @@ class AGUITranslator:
 
     def _translate_end_vertex(self, data: dict) -> list[BaseEvent]:
         """Map ``end_vertex`` to a ``STEP_FINISHED`` + a ``STATE_DELTA`` for status and output."""
+        build_data = data.get("build_data") or {}
+        if build_data.get("valid") is False and self._failed_vertex_error is None:
+            self._failed_vertex_error = _vertex_error(build_data)
         if not self.expose_graph_state:
             return []
-        build_data = data.get("build_data") or {}
         node_id = build_data.get("id")
         if not node_id:
             return []

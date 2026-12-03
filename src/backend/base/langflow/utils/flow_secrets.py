@@ -12,8 +12,13 @@ from __future__ import annotations
 import re
 from collections import Counter
 from copy import deepcopy
+from json import JSONDecodeError, loads
+from shlex import split
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
+from uuid import UUID, uuid4, uuid5
+
+from lfx.utils.secrets import is_credential_header_name, is_secret_name
 
 from langflow.utils import mcp_config_secrets as _mcp_config_secrets
 
@@ -65,28 +70,20 @@ _CREDENTIAL_VALUE_PATTERN = re.compile(
     re.VERBOSE,
 )
 
-_SECRET_NAME_PARTS = frozenset({"credential", "credentials", "passwd", "password", "secret"})
-_SECRET_COMPOUND_NAMES = frozenset(
-    {
-        "access_key",
-        "api_key",
-        "apikey",
-        "authorization",
-        "client_secret",
-        "connection_string",
-        "cookie",
-        "database_uri",
-        "database_url",
-        "dsn",
-        "private_key",
-        "proxy_authorization",
-        "set_cookie",
-    }
-)
-
 
 class HiddenFieldMetadataError(ValueError):
     """A shared graph changed metadata used to hide an owner's value."""
+
+
+class UnresolvedVariableBindingError(ValueError):
+    """A deployment field references a variable the project owner does not have."""
+
+
+class UncarriedCredentialError(UnresolvedVariableBindingError):
+    """Packaging would empty a credential that nothing declares, so the deploy would run without it.
+
+    A subclass so every caller that already refuses an unresolved binding refuses this too.
+    """
 
 
 def has_api_terms(word: str) -> bool:
@@ -440,21 +437,6 @@ def strip_flow_secrets(flow: dict, *, known_variable_names: Collection[str] = fr
     return scrubbed
 
 
-def _normalized_secret_name(value: object) -> str:
-    """Normalize snake, kebab, and camel-case names for classification."""
-    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(value or ""))
-    return re.sub(r"[^a-zA-Z0-9]+", "_", name).strip("_").lower()
-
-
-def _is_secret_name(value: object) -> bool:
-    normalized = _normalized_secret_name(value)
-    if normalized in _SECRET_COMPOUND_NAMES:
-        return True
-    parts = set(normalized.split("_"))
-    is_token_value = normalized == "token" or normalized.endswith("_token")
-    return bool(parts & _SECRET_NAME_PARTS) or is_token_value or {"api", "key"}.issubset(parts)
-
-
 def _is_variable_reference(value: object) -> bool:
     """Return whether a ``load_from_db`` value looks like a global-variable name.
 
@@ -482,15 +464,20 @@ def _is_variable_reference(value: object) -> bool:
     return not _contains_url_credentials(value)
 
 
-def _is_preserved_reference(value: object, known_variable_names: Collection[str] | None) -> bool:
+def _check_variable_reference(
+    value: object, known_variable_names: Collection[str] | None, required_field: str | None = None
+) -> bool:
     """Return whether a ``load_from_db`` value is kept as a variable-name reference.
 
     ``known_variable_names`` restricts preserved values to names of existing
     global variables. ``None`` keeps every value that passes the shape check.
+    When a location is supplied, a nonempty unresolved binding raises there.
     """
-    if not _is_variable_reference(value):
-        return False
-    return known_variable_names is None or value in known_variable_names
+    if _is_variable_reference(value) and (known_variable_names is None or value in known_variable_names):
+        return True
+    if required_field is not None and value:
+        raise UnresolvedVariableBindingError(required_field)
+    return False
 
 
 def _contains_url_credentials(value: str) -> bool:
@@ -513,17 +500,99 @@ def _contains_url_credentials(value: str) -> bool:
     if parsed.username is not None or parsed.password is not None:
         return True
     return any(
-        _is_secret_name(key)
+        is_secret_name(key)
         for component in (parsed.query, parsed.fragment)
         for key, _ in parse_qsl(component, keep_blank_values=True)
     )
+
+
+def _curl_contains_credentials(command: str) -> bool:
+    from lfx.base.curl.parse import normalize_newlines
+
+    try:
+        tokens = split(normalize_newlines(command.strip()))
+    except ValueError:
+        return True
+    if not tokens or "curl" not in tokens[0]:
+        return True
+
+    header_options = {"-H", "--header"}
+    body_options = {
+        "-d",
+        "--data",
+        "--data-raw",
+        "--data-binary",
+        "--data-ascii",
+        "--data-urlencode",
+        "--json",
+        "--url-query",
+        "-F",
+        "--form",
+        "--form-string",
+    }
+    url_options = {"-x", "--proxy", "--url"}
+    # Options known to carry nothing secret; a value-taking one consumes its argument.
+    safe_value_options = {"-X", "--request", "-A", "--user-agent", "-e", "--referer", "-m", "--max-time"}
+    safe_value_options |= {"--connect-timeout", "--retry", "--max-redirs", "-o", "--output"}
+    safe_flags = set("sSLkivfGIN") | {"--location", "--silent", "--show-error", "--insecure", "--include"}
+    safe_flags |= {"--verbose", "--fail", "--get", "--head", "--compressed", "--http1.1", "--http2"}
+    value_options = header_options | body_options | url_options
+    short_options = value_options | {"-X", "-A", "-e", "-m", "-o"}
+    arguments = iter(tokens[1:])
+    for token in arguments:
+        if not token.startswith("-"):
+            if _curl_url_contains_credentials(token):
+                return True
+            continue
+        option, separator, value = token.partition("=")
+        if token[2:] and token[:2] in short_options:
+            option, separator, value = token[:2], "=", token[2:]
+        if option in safe_value_options:
+            if not separator:
+                next(arguments, "")
+            continue
+        if option in safe_flags or (
+            not token.startswith("--") and len(token) > 1 and all(flag in safe_flags for flag in token[1:])
+        ):
+            continue
+        if option not in value_options:
+            # Fail closed: an option this check does not know may carry a credential
+            # (-u, -E cert:pass, --oauth2-bearer, a netrc file), so the command is refused.
+            return True
+        if not separator:
+            value = next(arguments, "")
+        if option in header_options:
+            name, _, header_value = value.partition(":")
+            if header_value.strip() and (is_secret_name(name) or is_credential_header_name(name)):
+                return True
+        elif option in body_options:
+            if _curl_body_contains_credentials(value):
+                return True
+        elif _curl_url_contains_credentials(value):
+            return True
+    return False
+
+
+def _curl_url_contains_credentials(value: str) -> bool:
+    candidate = value if "://" in value or value.startswith("//") else f"//{value}"
+    return _contains_url_credentials(candidate)
+
+
+def _curl_body_contains_credentials(body: str) -> bool:
+    try:
+        structured = loads(body)
+        return _strip_structured_secret_values_in_place(deepcopy(structured)) != structured
+    except JSONDecodeError:
+        return any(is_secret_name(key) for key, _ in parse_qsl(body)) or _contains_url_credentials(body)
+    except RecursionError:
+        return True
 
 
 def _structured_container_frame(value: object):
     """Prepare one mutable container for bounded, in-place traversal."""
     if isinstance(value, dict):
         discriminator = next(
-            (value.get(key) for key in ("key", "name", "header") if _is_secret_name(value.get(key))),
+            (value.get(key) for key in ("key", "name", "header") if is_secret_name(value.get(key))),
             None,
         )
         if discriminator is not None and "value" in value:
@@ -551,7 +620,7 @@ def _strip_structured_secret_values_in_place(value: object) -> object:
             frames.pop()
             continue
 
-        if classify_keys and _is_secret_name(key):
+        if classify_keys and is_secret_name(key):
             container[key] = None
             continue
         nested_value = container[key]
@@ -570,7 +639,7 @@ def _cell_loads_from_db(row_metadata: object, column: str) -> bool | None:
     Mirrors ``cell_load_from_db`` in ``lfx.interface.initialize.loading``: a row
     may override its schema column per cell, so the two must agree on which
     cells resolve to a variable and which hold a literal. ``None`` means the row
-    records no choice, which the runtime resolves from the database.
+    records no choice, so the runtime keeps the literal if the lookup misses.
     """
     if isinstance(row_metadata, dict):
         return bool(row_metadata[column]) if column in row_metadata else None
@@ -596,8 +665,19 @@ def _strip_table_rows_in_place(
     reference_columns: frozenset[str],
     variable_references: set[str],
     known_variable_names: Collection[str] | None = None,
+    required_field: str | None = None,
+    *,
+    declares_variables: bool = True,
 ) -> None:
-    """Strip table rows while preserving valid ``load_from_db`` column references."""
+    """Strip table rows while preserving valid ``load_from_db`` column references.
+
+    ``declares_variables`` says whether the caller publishes a manifest of the names it
+    kept. A shared read does not, so there an unbound cell stays hidden rather than being
+    judged by the entry's spelling -- it may hold the owner's variable name. Gating on
+    the manifest rather than on ``required_field`` is what lets an export keep a plain
+    row too: ``required_field`` is set only while packaging a deployment, so a flow
+    download emptied every unmarked row of a column marked ``load_from_db``.
+    """
     rows = field.get("value")
     if not isinstance(rows, list):
         field["value"] = _strip_structured_secret_values_in_place(rows)
@@ -613,17 +693,29 @@ def _strip_table_rows_in_place(
         preserved: dict[str, str | None] = {}
         for column in reference_columns & row.keys():
             cell = row[column]
-            # Only a cell the runtime resolves from the database holds a
-            # variable *name*. A cell the row marks as not loading from the
-            # database holds the literal value itself, so it is scrubbed like
-            # any other secret rather than published as a required variable.
-            if _cell_loads_from_db(row_metadata, column) is False or not _is_preserved_reference(
-                cell, known_variable_names
+            bound = _cell_loads_from_db(row_metadata, column)
+            # A legacy row without an override may also hold a literal.
+            required_cell = (
+                f"{required_field}, row {index + 1}, column '{column}'"
+                if required_field is not None and bound
+                else None
+            )
+            # Whenever the caller declares the names it kept, leave an unmarked literal to
+            # the row scrub below. It keeps an Accept header and clears a literal
+            # Authorization header.
+            if bound is not False and _check_variable_reference(cell, known_variable_names, required_cell):
+                variable_references.add(cell)
+                preserved[column] = cell
+            elif (
+                not declares_variables
+                or bound is True
+                # A row marked literal goes to the row scrub too. The editor marks every value
+                # typed into the cell that way, ``Accept: application/json`` included, and a
+                # literal credential was already bound to a variable when the flow was saved.
+                # Only a string can be a credential or a name; a number or flag stays as typed.
+                or (bound is None and isinstance(cell, str) and not _is_variable_reference(cell))
             ):
                 preserved[column] = None
-                continue
-            variable_references.add(cell)
-            preserved[column] = cell
         _strip_structured_secret_values_in_place(row)
         row.update(preserved)
         if row_metadata is not None:
@@ -666,7 +758,7 @@ def _mcp_config_is_clean(config: dict, name: str, known_variable_names: Collecti
     (see ``_mcp_reference_names_known_variable``), so a literal secret shaped
     like an ``MCP_*`` name or a ``{{NAME}}`` placeholder cannot escape a strict
     snapshot just because it is shaped like a reference. ``None`` keeps the
-    shape-only check, matching ``_is_preserved_reference``'s default for other
+    shape-only check, matching ``_check_variable_reference``'s default for other
     secret fields.
     """
     # strip_config_secrets rewrites env/headers entries and drops secret-bearing
@@ -733,6 +825,8 @@ def _strip_template_field_value(
     known_variable_names: Collection[str] | None = None,
     *,
     keep_mcp_config: bool = False,
+    required_field: str | None = None,
+    field_name: str = "",
 ) -> None:
     """Strip a template field according to metadata and value shape."""
     field_type = str(field.get("type") or "").lower()
@@ -751,28 +845,35 @@ def _strip_template_field_value(
             field["value"] = None
         return
 
-    if (
-        variable_references is not None
-        and field.get("load_from_db")
-        and not isinstance(field.get("value"), (dict, list))
-    ):
+    if variable_references is not None and field.get("load_from_db"):
         # A bound field stores the global-variable *name*, not the secret, so a
         # deployment target can re-resolve the credential it provisions under
-        # that name. Anything that fails the reference shape check, or names no
-        # variable in ``known_variable_names`` when the caller passes it, is nulled.
+        # that name. The owner lookup keeps an unverified name out of the package.
         value = field.get("value")
-        if _is_preserved_reference(value, known_variable_names):
-            variable_references.add(value)
-        else:
-            field["value"] = None
+        if not isinstance(value, (dict, list)):
+            if _check_variable_reference(value, known_variable_names, required_field):
+                variable_references.add(value)
+            else:
+                field["value"] = None
+            return
+        if required_field is not None and value:
+            raise UnresolvedVariableBindingError(required_field)
+
+    value = field.get("value")
+    if field_name == "curl_input" and isinstance(value, str) and value.strip() and _curl_contains_credentials(value):
+        if required_field is not None:
+            raise UncarriedCredentialError(required_field)
+        field["value"] = None
         return
 
-    if field.get("password") or _is_secret_name(field.get("name")):
+    if field.get("password") or is_secret_name(field.get("name")):
         # An already-empty or absent value carries no secret. Nulling it
         # anyway would turn a missing ``value`` key into an explicit ``None``
         # one, or ``""`` into ``None`` - a shape change a strict snapshot
         # reads as scrubbing having removed something and refuses to capture.
         if field.get("value") not in (None, ""):
+            if required_field is not None:
+                raise UncarriedCredentialError(required_field)
             field["value"] = None
         return
 
@@ -799,6 +900,8 @@ def _strip_template_field_value(
         field["value"] = preserved or None
         return
 
+    # Packaging refuses a credential it would drop rather than ship a flow that runs without it.
+    before = deepcopy(field.get("value")) if required_field is not None else None
     reference_columns = _table_reference_columns(field)
     if reference_columns:
         # A shared read has no variable manifest. Even an ordinary-looking
@@ -809,10 +912,65 @@ def _strip_template_field_value(
             reference_columns,
             variable_references if variable_references is not None else set(),
             known_variable_names if variable_references is not None else frozenset(),
+            required_field,
+            declares_variables=variable_references is not None,
         )
-        return
+    else:
+        kept = (
+            _set_aside_bound_dict_entries(field, variable_references, known_variable_names, required_field)
+            if variable_references is not None and _is_dict_field(field)
+            else []
+        )
+        field["value"] = _strip_structured_secret_values_in_place(field.get("value"))
+        for container, slot, name in kept:
+            container[slot] = name
+    if required_field is not None and _emptied_a_value(before, field.get("value")):
+        raise UncarriedCredentialError(required_field)
 
-    field["value"] = _strip_structured_secret_values_in_place(field.get("value"))
+
+def _set_aside_bound_dict_entries(
+    field: dict,
+    variable_references: set[str],
+    known_variable_names: Collection[str] | None,
+    required_field: str | None,
+) -> list[tuple[dict, str, str]]:
+    """Declare the dict entries bound to a variable and return them, for restoring after the scrub."""
+    bound = field.get(DICT_LOAD_FROM_DB_KEYS)
+    if not isinstance(bound, list):
+        return []
+    kept: list[tuple[dict, str, str]] = []
+    for container, slot, entry in _dict_entries(field.get("value")):
+        if entry not in bound:
+            continue
+        cell = container.get(slot)
+        location = f"{required_field}, entry '{entry}'" if required_field is not None else None
+        if _check_variable_reference(cell, known_variable_names, location):
+            variable_references.add(cell)
+            kept.append((container, slot, cell))
+    return kept
+
+
+def _emptied_a_value(before: object, after: object) -> bool:
+    """Whether scrubbing replaced a non-empty value with nothing, walked without recursion."""
+    pairs = [(before, after)]
+    while pairs:
+        old, new = pairs.pop()
+        # Keep walking past an emptied container that held nothing: a credential beside it
+        # still has to be found.
+        if isinstance(old, dict):
+            if isinstance(new, dict):
+                pairs.extend((value, new.get(key)) for key, value in old.items())
+            elif new is None and any(old.values()):
+                return True
+        elif isinstance(old, list):
+            if isinstance(new, list) and len(new) == len(old):
+                pairs.extend(zip(old, new, strict=True))
+            elif new is None and old:
+                return True
+        # A credential is never falsy, so an empty string, 0 or False dropped is no loss.
+        elif old and new is None:
+            return True
+    return False
 
 
 def is_secret_header_name(header_name: object) -> bool:
@@ -821,7 +979,7 @@ def is_secret_header_name(header_name: object) -> bool:
     Both halves of the Headers-box handling are held to this, so a header rewritten at
     save time is the same one kept and declared at packaging.
     """
-    return _is_secret_name(header_name)
+    return is_secret_name(header_name)
 
 
 def mcp_header_scope(server_name: str) -> str:
@@ -845,13 +1003,18 @@ def iter_mcp_header_cells(headers: object):
     run time. Anything that handles one shape and not the other silently misses half the
     flows people actually have.
     """
+    for _, set_value, name, value in _iter_indexed_mcp_header_cells(headers):
+        yield set_value, name, value
+
+
+def _iter_indexed_mcp_header_cells(headers: object):
     if isinstance(headers, dict):
-        for name, value in list(headers.items()):
-            yield (lambda new, _name=name: headers.__setitem__(_name, new)), name, value
+        for index, (name, value) in enumerate(list(headers.items()), start=1):
+            yield index, (lambda new, _name=name: headers.__setitem__(_name, new)), name, value
     elif isinstance(headers, list):
-        for row in headers:
+        for index, row in enumerate(headers, start=1):
             if isinstance(row, dict) and "key" in row and "value" in row:
-                yield (lambda new, _row=row: _row.__setitem__("value", new)), row["key"], row["value"]
+                yield index, (lambda new, _row=row: _row.__setitem__("value", new)), row["key"], row["value"]
 
 
 def _is_mcp_header_reference(value: object, server_name: str, header_name: str) -> bool:
@@ -870,6 +1033,7 @@ def _strip_mcp_header_field(
     template: dict,
     variable_references: set[str] | None,
     known_variable_names: Collection[str] | None = None,
+    required_field: str | None = None,
 ) -> dict | None:
     """Scrub an MCP component's own Headers box, keeping the names save time wrote.
 
@@ -894,12 +1058,12 @@ def _strip_mcp_header_field(
     name = server_value.get("name")
     server_name = name if isinstance(name, str) and name else "server"
     preserved: list[tuple[Callable[[object], None], object]] = []
-    for set_value, header_name, value in iter_mcp_header_cells(headers):
+    for index, set_value, header_name, value in _iter_indexed_mcp_header_cells(headers):
         # Credential-named headers only, which is the rule the save side is held to as
         # well so the two agree. Treating every header outside `NON_SECRET_HEADERS` as a
         # credential swept up ordinary routing headers: `X-Tenant: acme` became a
         # variable an operator then had to provision for a value that is not a secret.
-        if not _is_secret_name(header_name):
+        if not is_secret_name(header_name):
             continue
         if (
             variable_references is not None
@@ -909,6 +1073,10 @@ def _strip_mcp_header_field(
             variable_references.add(value)
             preserved.append((set_value, value))
         elif _mcp_config_secrets.variable_reference_name(value) is not None:
+            if required_field is not None:
+                location = f"row {index}, column 'value'" if isinstance(headers, list) else f"header {index}"
+                required_header = f"{required_field}, {location}"
+                raise UnresolvedVariableBindingError(required_header)
             # A reference that is not this server and header's own: a stale name left by
             # a rename, say. Clear it explicitly so a strict snapshot cannot silently omit
             # its requirement, and a shared read cannot expose the binding.
@@ -931,6 +1099,7 @@ def _strip_secrets_from_nodes(
     known_variable_names: Collection[str] | None = None,
     *,
     keep_mcp_config: bool = False,
+    reject_unknown_bindings: bool = False,
 ) -> None:
     """Iteratively strip secret values from regular and grouped flow nodes."""
     node_frames = [iter(nodes)]
@@ -950,11 +1119,23 @@ def _strip_secrets_from_nodes(
             continue
         template = node_inner.get("template")
         if isinstance(template, dict):
-            handled = _strip_mcp_header_field(template, variable_references, known_variable_names)
-            for value in template.values():
+            node_id = node.get("id")
+            node_location = f" on node '{node_id}'" if isinstance(node_id, str) and node_id else ""
+            handled = _strip_mcp_header_field(
+                template,
+                variable_references,
+                known_variable_names,
+                f"'headers'{node_location}" if reject_unknown_bindings else None,
+            )
+            for key, value in template.items():
                 if isinstance(value, dict) and value is not handled:
                     _strip_template_field_value(
-                        value, variable_references, known_variable_names, keep_mcp_config=keep_mcp_config
+                        value,
+                        variable_references,
+                        known_variable_names,
+                        keep_mcp_config=keep_mcp_config,
+                        required_field=f"'{key}'{node_location}" if reject_unknown_bindings else None,
+                        field_name=key,
                     )
 
         flow = node_inner.get("flow")
@@ -966,12 +1147,227 @@ def _strip_secrets_from_nodes(
                     node_frames.append(iter(nested_nodes))
 
 
+# Namespace for variables minted from a table cell, kept apart from the ``MCP_`` names
+# so an operator reading the required-variables manifest can tell where each one came
+# from and which screen to edit to change it.
+TABLE_VARIABLE_PREFIX = "TABLE_"
+
+
+def iter_node_templates(flow_data: dict | None, flow_id: UUID | None = None):
+    """Yield every node template with a stable per-node namespace, subflows included.
+
+    The namespace is derived from the node id rather than minted fresh, so re-saving the
+    same canvas rewrites a cell to the name it already had instead of creating a new
+    global variable on every autosave.
+    """
+    if not isinstance(flow_data, dict):
+        return
+    frames = [(flow_id or uuid4(), iter(flow_data.get("nodes") or []))]
+    while frames:
+        try:
+            parent_scope, nodes = frames[-1]
+            node = next(nodes)
+        except StopIteration:
+            frames.pop()
+            continue
+        if not isinstance(node, dict):
+            continue
+        node_data = node.get("data")
+        if not isinstance(node_data, dict):
+            continue
+        inner = node_data.get("node")
+        if not isinstance(inner, dict):
+            continue
+        node_id = node.get("id")
+        # A node id is stable across autosaves. Nest its namespace so identical ids
+        # inside separate subflows cannot collide. Id-less legacy nodes get isolation.
+        scope = uuid5(parent_scope, node_id) if isinstance(node_id, str) and node_id else uuid4()
+
+        template = inner.get("template")
+        if isinstance(template, dict):
+            yield template, scope
+
+        nested = inner.get("flow")
+        if isinstance(nested, dict):
+            nested_data = nested.get("data")
+            if isinstance(nested_data, dict) and isinstance(nested_data.get("nodes"), list):
+                frames.append((scope, iter(nested_data["nodes"])))
+
+
+def _row_credential_entry(row: dict) -> str | None:
+    """The row's own entry name, when that name reads as a credential.
+
+    Mirrors ``_structured_container_frame``, which nulls a row's value when its
+    ``key``/``name``/``header`` is secret-named. Binding has to key off exactly the same
+    rows: bind fewer and packaging still destroys a credential with nothing declared to
+    put it back, bind more and an operator is asked to provision ``Accept``.
+    """
+    return next(
+        (str(row[key]) for key in ("key", "name", "header") if key in row and is_secret_name(row[key])),
+        None,
+    )
+
+
+def _mark_cell_bound(row: dict, column: str) -> None:
+    """Record the per-row ``load_from_db`` choice the runtime and the scrubber both read."""
+    metadata = row.get(_TABLE_LOAD_FROM_DB_FIELDS)
+    if isinstance(metadata, list):
+        if column not in metadata:
+            metadata.append(column)
+        return
+    if not isinstance(metadata, dict):
+        metadata = {}
+        row[_TABLE_LOAD_FROM_DB_FIELDS] = metadata
+    metadata[column] = True
+
+
+# Namespace for variables minted from a dict entry (Cloudflare or Kafka headers, Kafka client
+# config), kept apart from table and MCP names for the same reason those are kept apart.
+DICT_VARIABLE_PREFIX = "DICT_"
+_DICT_VARIABLE_REFERENCE = re.compile(rf"{DICT_VARIABLE_PREFIX}[A-Z0-9_]+_[0-9A-F]{{8}}_[0-9A-F]{{32}}")
+
+# Field-level record of which entries of a dict field name a variable. A dict entry has no
+# room for a per-entry marker the way a table row does, so the field carries the list.
+DICT_LOAD_FROM_DB_KEYS = "load_from_db_keys"  # pragma: allowlist secret
+
+
+def _is_dict_field(field: dict) -> bool:
+    # The two types ``_handle_dict_field`` loads, so a bound entry of either is resolved at run time.
+    return str(field.get("type") or "").lower() in {"dict", "nesteddict"}
+
+
+def _dict_entries(value: object) -> list[tuple[dict, str, str]]:
+    """Each entry of a dict field as (container, slot, entry name), in every shape a DictInput saves.
+
+    A plain mapping, a list of one-key mappings, or a list of ``{"key", "value"}`` rows, which
+    is what ``_handle_dict_field`` flattens at run time, so the three must be read alike.
+    """
+    if isinstance(value, dict):
+        return [(value, key, key) for key in value if isinstance(key, str)]
+    entries: list[tuple[dict, str, str]] = []
+    if isinstance(value, list):
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            if "key" in item and "value" in item and isinstance(item["key"], str):
+                entries.append((item, "value", item["key"]))
+            else:
+                entries.extend((item, key, key) for key in item if isinstance(key, str))
+    return entries
+
+
+def _dict_variable_name(field_name: str, entry: str, scope: UUID) -> str:
+    name = _mcp_config_secrets.variable_name_for(
+        f"{field_name}_{entry}", "value", prefix=DICT_VARIABLE_PREFIX, max_slug=_mcp_config_secrets.MAX_SLUG_LENGTH
+    )
+    return f"{name}_{scope.hex.upper()}"
+
+
+def _bind_dict_credentials(field_name: str, field: dict, scope: UUID) -> dict[str, str]:
+    """Move a literal typed under a credential-named dict key into a variable, as a table cell is.
+
+    Recognize generated references even if the editor dropped the marker or the flow was copied.
+    A new literal is stored under the current node's deterministic name.
+    """
+    variables: dict[str, str] = {}
+    bound: set[str] = set()
+    for container, slot, entry in _dict_entries(field.get("value")):
+        cell = container.get(slot)
+        if not isinstance(cell, str) or not cell.strip() or not is_secret_name(entry):
+            continue
+        if _DICT_VARIABLE_REFERENCE.fullmatch(cell):
+            bound.add(entry)
+            continue
+        name = _dict_variable_name(field_name, entry, scope)
+        variables[name] = cell
+        container[slot] = name
+        bound.add(entry)
+    if bound:
+        field[DICT_LOAD_FROM_DB_KEYS] = sorted(bound)
+    else:
+        field.pop(DICT_LOAD_FROM_DB_KEYS, None)
+    return variables
+
+
+def bind_table_credentials_in_place(flow_data: dict | None, *, flow_id: UUID | None = None) -> dict[str, str]:
+    """Rewrite a literal credential typed into a bindable table cell to a variable name.
+
+    Without this, packaging nulls the cell and declares nothing: the deployed flow calls
+    its API with an empty header, the call fails with 401, and the deploy still reported
+    ready. Binding at save time is what carries the credential across -- packaging keeps
+    the name, the manifest requires it, and the deploy is refused until the target has it.
+    The same shape the MCP server config already uses, so the two stay comparable.
+
+    Only columns a component marked ``load_from_db`` in its ``table_schema`` are touched,
+    so a component opts in through its own schema rather than being named here.
+
+    Returns the name to value map that has to be persisted for the rewritten cells to
+    resolve. Nothing is written to the database: the caller stages it alongside the flow
+    so a rolled-back save cannot leave a flow pointing at a variable that never existed.
+
+    A credential whose text is shaped like an ordinary variable name is indistinguishable
+    from a real reference here, so such a value is left alone. That is the same limit
+    ``_is_variable_reference`` already documents, and it narrows the gap rather than
+    closing it.
+    """
+    variables: dict[str, str] = {}
+    for template, scope in iter_node_templates(flow_data, flow_id):
+        for field_name, field in template.items():
+            if isinstance(field, dict) and _is_dict_field(field):
+                # An MCP Tools node's Headers box is bound under MCP names by
+                # ``extract_and_strip_mcp_secrets``, keyed on its server; leave it to that.
+                if not (field_name == "headers" and "mcp_server" in template):
+                    variables.update(_bind_dict_credentials(field_name, field, scope))
+                continue
+            if not isinstance(field, dict) or not isinstance(field.get("value"), list):
+                continue
+            columns = _table_reference_columns(field)
+            if not columns:
+                continue
+            for row in field["value"]:
+                if not isinstance(row, dict):
+                    continue
+                entry = _row_credential_entry(row)
+                if entry is None:
+                    continue
+                for column in sorted(columns):
+                    cell = row.get(column)
+                    if not isinstance(cell, str) or not cell.strip():
+                        continue
+                    # Skip only a cell that already holds something a variable name could
+                    # be. The row marker alone was the wrong signal in both directions: a
+                    # credential typed over a bound cell was left in the flow row in
+                    # plaintext, and a cell the editor marked as a literal was rewritten
+                    # anyway. The value is the evidence; the marker only records what the
+                    # editor last saw. A credential-named cell holding a literal is always
+                    # moved out, which does overrule an explicit "keep this literal", and is
+                    # the intended trade: the alternative saves the secret in the clear.
+                    bound = _cell_loads_from_db(row.get(_TABLE_LOAD_FROM_DB_FIELDS), column)
+                    if bound is not False and _is_variable_reference(cell):
+                        continue
+                    name = _mcp_config_secrets.variable_name_for(
+                        f"{field_name}_{entry}",
+                        column,
+                        prefix=TABLE_VARIABLE_PREFIX,
+                        max_slug=_mcp_config_secrets.MAX_SLUG_LENGTH,
+                    )
+                    # Upper, like every name ``variable_name_for`` mints: a request may send a
+                    # variable under ``global_var_alias``, which lowercases, so two names that
+                    # differ only in case would arrive as one header.
+                    scoped = f"{name}_{scope.hex.upper()}"
+                    variables[scoped] = cell
+                    row[column] = scoped
+                    _mark_cell_bound(row, column)
+    return variables
+
+
 def strip_secret_field_values_in_place(
     flow_data: dict | None,
     *,
     variable_references: set[str] | None = None,
     known_variable_names: Collection[str] | None = None,
     keep_mcp_config: bool = False,
+    reject_unknown_bindings: bool = False,
 ) -> dict | None:
     """Scrub a detached flow-data mapping in place with bounded traversal memory.
 
@@ -990,7 +1386,10 @@ def strip_secret_field_values_in_place(
     ``load_from_db`` metadata is wrong can still carry a raw secret shaped like
     an ordinary name. Callers that can list the owner's global variables pass
     ``known_variable_names`` to close it: only values naming one of those
-    variables are then preserved.
+    variables are then preserved. Deployment archives set ``reject_unknown_bindings``
+    to refuse a reference that would otherwise be silently cleared. In table
+    cells without a row override, archives also keep ordinary literals
+    after scrubbing the row for secrets.
 
     An MCP server field is always reduced to its ``name`` (or nulled if it has
     none) regardless of ``variable_references`` - a deploy target does not need
@@ -1005,14 +1404,24 @@ def strip_secret_field_values_in_place(
         return flow_data
     nodes = flow_data.get("nodes")
     if isinstance(nodes, list):
-        _strip_secrets_from_nodes(nodes, variable_references, known_variable_names, keep_mcp_config=keep_mcp_config)
+        _strip_secrets_from_nodes(
+            nodes,
+            variable_references,
+            known_variable_names,
+            keep_mcp_config=keep_mcp_config,
+            reject_unknown_bindings=reject_unknown_bindings,
+        )
     return flow_data
 
 
 __all__ = [
     "API_WORDS",
+    "TABLE_VARIABLE_PREFIX",
     "HiddenFieldMetadataError",
+    "UnresolvedVariableBindingError",
+    "bind_table_credentials_in_place",
     "has_api_terms",
+    "iter_node_templates",
     "remove_api_keys",
     "restore_request_variable_references",
     "strip_flow_secrets",
