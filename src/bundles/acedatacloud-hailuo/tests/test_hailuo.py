@@ -10,6 +10,7 @@ import httpx
 import pytest
 from lfx.custom.utils import create_component_template
 from lfx.extension.loader import load_extension
+from lfx.graph import Graph
 from lfx_acedatacloud_hailuo.client import AceAPIError, normalize, post_json
 from lfx_acedatacloud_hailuo.components.acedatacloud.hailuo import HailuoGenerateComponent
 from lfx_acedatacloud_hailuo.components.acedatacloud.hailuo_task import (
@@ -132,6 +133,45 @@ def test_hailuo_forms_and_same_task_fixture(monkeypatch: pytest.MonkeyPatch) -> 
                 "async": True,
             },
         ),
+        ("/hailuo/tasks", {"action": "retrieve", "id": "original-task"}),
+    ]
+
+
+def test_hailuo_runs_a_connected_lfx_graph_without_resubmitting(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    async def transport(path: str, key: str, body: dict, **_: object) -> dict:
+        assert key == "fixture-only"
+        calls.append((path, body.copy()))
+        if path == "/hailuo/videos":
+            return {"success": True, "task_id": "original-task"}
+        return {
+            "id": "original-task",
+            "finished_at": 1,
+            "response": {
+                "success": True,
+                "data": [{"state": "succeeded", "video_url": "https://example.org/video.mp4"}],
+            },
+        }
+
+    monkeypatch.setattr("lfx_acedatacloud_hailuo.components.base.post_json", transport)
+    generator = HailuoGenerateComponent(_id="generator").set(
+        api_key="fixture-only", prompt="A bird flies", extra_parameters={"async": True}
+    )
+    reader = HailuoRetrieveTaskComponent(_id="reader").set(
+        api_key="fixture-only", submitted_task=generator.run, wait_seconds=0
+    )
+    graph = Graph(start=generator, end=reader)
+
+    async def run_graph() -> None:
+        _ = [event async for event in graph.async_start()]
+
+    asyncio.run(run_graph())
+    result = graph.get_vertex("reader").built_object["result"].data
+    assert result["status"] == "succeeded"
+    assert result["media_urls"] == ["https://example.org/video.mp4"]
+    assert calls == [
+        ("/hailuo/videos", {"action": "generate", "prompt": "A bird flies", "model": "minimax-t2v", "async": True}),
         ("/hailuo/tasks", {"action": "retrieve", "id": "original-task"}),
     ]
 
