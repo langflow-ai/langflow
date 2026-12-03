@@ -20,16 +20,22 @@ All four nodes use the built-in component snapshots from the target release
 branch. The MCP response uses that branch's `Table` output, which Chat Output
 already accepts. A Parser extracts its `text` column so Playground shows the
 specialist's answer instead of a raw table. The flow uses the Runkite caller
-credential and requires no model-provider key. The `{text}` pattern fits the echo specialist's plain
-text result. A different specialist returning a JSON object needs a pattern
-matching its actual columns, or the Parser's Stringify mode.
+credential and requires no model-provider key. The `{text}` pattern fits the
+echo specialist's plain-text result. Use ordinary prose for the first call.
+MCP Tools parses a JSON-object reply such as `{"answer":42}` into a Table with
+an `answer` column and no `text` column, so the current Parser pattern fails.
+This also happens when the echo specialist repeats a JSON-object input.
+Adjust the pattern to the returned columns or select Stringify before using
+structured results.
 
 Starter refresh previously removed MCP inputs discovered from a remote tool
 because they do not exist in the static core component template. It also
 replaced the discovered tool options with an empty dropdown. The template's
 connected message input and saved run identity then disappeared during normal
 startup. Refresh now preserves those MCP arguments and discovered options while
-still updating core fields, embedded source, metadata, outputs and field order.
+still updating core fields, embedded source, metadata and field order. Outputs
+follow the existing refresh rules: this template's normal Table output is
+refreshed, while Tool Mode and existing Tool outputs keep their configuration.
 The existing `MCP` sidebar alias receives the same preservation behavior.
 This addresses current component snapshots; it does not add a migration for
 arbitrary older component `_type` changes.
@@ -49,12 +55,23 @@ operator's explicit `LANGFLOW_SSRF_ALLOWED_HOSTS` allowlist, rather than
 disabling SSRF protection. The component timeout is 60 seconds and bounds
 delivery only, not the remote worker lifetime.
 
+Keep advanced Input unset for this message-based example. The native MCP Tools
+component also omits an optional empty object (`{}`) instead of sending it.
+A non-empty Input object overrides Message; an empty object does not. Explicit
+empty-object input is therefore unsupported through this template, even though
+Runkite's raw MCP API distinguishes a supplied empty object from an omitted one.
+
 ## Why manual invocation
 
 The template deliberately leaves Tool Mode off. The user selects a unique
 Run Id for each new logical operation and reuses the exact agent, input,
 Thread Id and Run Id for an uncertain retry. The retained Runkite run is the
 deduplication boundary. A Thread Id alone does not deduplicate an operation.
+Keep the configured destination bound to the original Runkite durable store
+and tenant. Equivalent replicas must share both. Repointing the server URL or
+changing its credential to a different store or tenant can dispatch a second
+run with the same Run Id. Reconcile the original destination before changing
+that configuration after an uncertain outcome.
 
 The stock MCP Tools component does not persist an application operation
 receipt before dispatch. A model choosing an ID cannot provide that
