@@ -301,6 +301,8 @@ export const lazyIconsMapping = {
     import("@/icons/HomeAssistant").then((mod) => ({
       default: mod.HomeAssistantIcon,
     })),
+  Hailuo: () =>
+    import("@/icons/Hailuo").then((mod) => ({ default: mod.HailuoIcon })),
   HuggingFace: () =>
     import("@/icons/HuggingFace").then((mod) => ({
       default: mod.HuggingFaceIcon,

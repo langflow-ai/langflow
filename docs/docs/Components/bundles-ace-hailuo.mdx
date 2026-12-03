@@ -1,0 +1,16 @@
+---
+title: Hailuo by Ace Data Cloud
+slug: /bundles-ace-hailuo
+---
+
+The **Hailuo by Ace Data Cloud** bundle provides separate components to generate a video and retrieve the original task. It requires an Ace Data Cloud application API key with Hailuo access.
+
+## Generate
+
+Enter a prompt and choose `minimax-t2v`, `minimax-i2v`, or `minimax-i2v-director`. Both image-to-video models require a first image URL. The component sends the public `generate` action once and defaults to asynchronous submission.
+
+## Retrieve Task
+
+Connect the submitted task or enter its original task ID. A pending task has no final video. A terminal response without a video URL returns `incomplete`; it is not reported as a successful delivery. Check request history before resubmitting a timed-out generation.
+
+See the [public API contract](https://docs.acedata.cloud/openapi/hailuo.json) and [author guide](https://github.com/AceDataCloud/LangflowAceDataCloud/blob/main/guides/hailuo.md).
