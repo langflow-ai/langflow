@@ -4,6 +4,7 @@ import logging
 
 import httpx
 import pytest
+from conftest import BOT, TOKEN, BotTransport, Resolver, lease
 from lfx.integrations.errors import (
     AuthExpiredError,
     ConnectionNotAuthorizedError,
@@ -12,8 +13,6 @@ from lfx.integrations.errors import (
     RateLimitedError,
 )
 from lfx_telegram._client import TelegramClient, redact
-
-from conftest import BOT, TOKEN, BotTransport, Resolver, lease
 
 
 async def test_api_calls_bypass_url_logging(caplog):

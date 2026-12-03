@@ -4,11 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from conftest import FAKE_ACCESS_TOKEN, FAKE_REFRESHED_TOKEN, RecordedHttp, json_response, wire
 from lfx.integrations import ProviderUnavailableError
 from lfx_google.components.google._workspace_client import WorkspaceService
 from lfx_google.components.google.google_drive_list import GoogleDriveListComponent
-
-from conftest import FAKE_ACCESS_TOKEN, FAKE_REFRESHED_TOKEN, RecordedHttp, json_response, wire
 
 
 async def test_every_request_uses_the_current_lease_token():

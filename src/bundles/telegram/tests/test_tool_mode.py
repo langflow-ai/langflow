@@ -3,11 +3,10 @@
 from types import SimpleNamespace
 
 import pytest
+from conftest import BOT, BotTransport, Resolver
 from lfx.schema.data import Data
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_telegram import TelegramNotifyComponent, TelegramReplyComponent, TelegramSendMessageComponent
-
-from conftest import BOT, BotTransport, Resolver
 
 
 def tool_component(component_class, **kwargs):

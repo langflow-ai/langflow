@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from conftest import FakeResolver, SlackTransport, load_fixture
 from lfx.integrations.errors import (
     ActionUnsupportedError,
     AuthExpiredError,
@@ -32,8 +33,6 @@ from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_slack import _client as slack_client
 from lfx_slack._client import SLACK_API_BASE_URL, SlackClient, next_cursor, normalize_slack_error
 from slack_sdk.errors import SlackApiError
-
-from conftest import FakeResolver, SlackTransport, load_fixture
 
 PRINCIPAL = ExecutionPrincipal(kind="actor", user_id="user-1", interactive=True)
 

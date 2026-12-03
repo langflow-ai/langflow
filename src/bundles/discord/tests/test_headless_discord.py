@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from conftest import APP, BOT, CHANNEL, TOKEN, BotTransport, Resolver, lease
 from lfx.components.input_output import ChatOutput
 from lfx.graph import Graph
 from lfx.integrations.errors import AuthExpiredError, ConnectionNotAuthorizedError, normalize_integration_error
@@ -12,8 +13,6 @@ from lfx.services.connection.env_resolver import EnvConnectionResolver
 from lfx.services.variable.service import VariableService
 from lfx_discord import DiscordSendMessageComponent
 from lfx_discord._client import DiscordClient
-
-from conftest import APP, BOT, CHANNEL, TOKEN, BotTransport, Resolver, lease
 
 
 @pytest.fixture

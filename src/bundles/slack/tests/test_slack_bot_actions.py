@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import pytest
+from conftest import FakeResolver, SlackTransport, build_component, load_fixture
 from lfx.schema.data import Data
 from lfx_slack import (
     SlackAddReactionComponent,
     SlackListChannelMembersComponent,
     SlackPostAsAppComponent,
 )
-
-from conftest import FakeResolver, SlackTransport, build_component, load_fixture
 
 
 @pytest.fixture
