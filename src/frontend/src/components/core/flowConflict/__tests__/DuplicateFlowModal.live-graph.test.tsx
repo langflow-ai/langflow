@@ -232,47 +232,58 @@ describe("DuplicateFlowModal after a refused save", () => {
     expect(textOf(data, "chat-1")).toBe("base");
   });
 
-  it.each([false, true])(
-    "should preserve the saved key when updating from a restored draft (legacy: %s)",
-    async (legacy) => {
+  it.each([
+    { behavior: "preserve a marked key", legacy: false },
+    { behavior: "keep a cleared legacy key empty", legacy: true },
+  ])(
+    "should $behavior when updating from a restored draft",
+    async ({ legacy }) => {
       const user = userEvent.setup();
       const userId = "user-restore";
       const savedKey = "fixture-saved-key";
-      const model = node("model-1", "Model", savedKey, true);
-      const flow = (text: string, version: string): FlowType => ({
+      const otherKey = "fixture-other-key";
+      const flow = (
+        text: string,
+        version: string,
+        key = savedKey,
+        secondKey = otherKey,
+      ): FlowType => ({
         id: "flow-1",
         name: "probe",
         description: "",
         version_token: version,
         data: {
-          nodes: [node("chat-1", "Chat Input", text), model],
+          nodes: [
+            node("chat-1", "Chat Input", text),
+            node("model-1", "Model", key, true),
+            node("model-2", "Other Model", secondKey, true),
+          ],
           edges: [],
           viewport: { x: 0, y: 0, zoom: 1 },
         },
       });
       const saved = flow("theirs", "token-b");
       const storageKey = `lf_draft_${userId}_flow-1`;
-      saveConflictDraft(
-        userId,
-        flow("mine", "token-a"),
-        "token-a",
-        flow("base", "token-a").data,
-      );
       if (legacy) {
-        const { data, baseData, savedAt } = JSON.parse(
-          localStorage.getItem(storageKey) ?? "null",
-        );
+        // The older scrubber emptied the second model's key and set the draft-wide flag.
         localStorage.setItem(
           storageKey,
           JSON.stringify({
             flowId: saved.id,
             userId,
-            data,
-            baseData,
-            savedAt,
+            data: flow("mine", "token-a", "", "").data,
+            baseData: flow("base", "token-a", "", "").data,
+            savedAt: "2026-09-02T10:00:00Z",
             versionToken: "token-a",
             secretsCleared: true,
           }),
+        );
+      } else {
+        saveConflictDraft(
+          userId,
+          flow("mine", "token-a"),
+          "token-a",
+          flow("base", "token-a").data,
         );
       }
       useAuthStore.setState({
@@ -312,9 +323,11 @@ describe("DuplicateFlowModal after a refused save", () => {
         await user.click(
           await screen.findByTestId("conflict-toggle-node:chat-1"),
         );
-        expect(
-          screen.queryByTestId("conflict-change-theirs-node:model-1"),
-        ).not.toBeInTheDocument();
+        if (!legacy) {
+          expect(
+            screen.queryByTestId("conflict-change-theirs-node:model-1"),
+          ).not.toBeInTheDocument();
+        }
         await user.click(
           screen.getByRole("radio", { name: /keep my version/i }),
         );
@@ -323,7 +336,7 @@ describe("DuplicateFlowModal after a refused save", () => {
         expect(mockOverwriteFlow).toHaveBeenCalledTimes(1);
         const [{ data }] = mockOverwriteFlow.mock.calls[0];
         expect(textOf(data, "chat-1")).toBe("mine");
-        expect(textOf(data, "model-1")).toBe(savedKey);
+        expect(textOf(data, "model-1")).toBe(legacy ? "" : savedKey);
         expect(localStorage.getItem(storageKey)).not.toContain(savedKey);
       } finally {
         get.mockRestore();

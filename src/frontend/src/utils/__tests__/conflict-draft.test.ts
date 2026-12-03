@@ -148,6 +148,7 @@ describe("conflict drafts", () => {
     const storageKey = "lf_draft_user-1_flow-1";
     const data = flow("flow-1", {
       api_key: { value: "oldDraftKey123", password: true },
+      cleared_key: { value: "", password: true },
       note: { value: "keep this edit" },
     }).data;
     const baseData = flow("flow-1", {
@@ -174,6 +175,25 @@ describe("conflict drafts", () => {
     expect(stored).not.toContain("oldDraftKey123");
     expect(stored).not.toContain("oldBaselineKey123");
     expect(stored).toContain("keep this edit");
+
+    const rereadDraft = readConflictDraft("user-1", "flow-1");
+    if (!rereadDraft) throw new Error("Expected the repaired draft");
+    const saved = flow("flow-1", {
+      api_key: { value: "saved-key", password: true },
+      cleared_key: { value: "saved-cleared-key", password: true },
+    });
+
+    const restored = restoreDraftSecrets(rereadDraft, saved);
+
+    expect(restored.data?.nodes[0].data.node?.template.api_key.value).toBe(
+      "saved-key",
+    );
+    expect(restored.data?.nodes[0].data.node?.template.cleared_key.value).toBe(
+      "",
+    );
+    expect(restored.baseData?.nodes[0].data.node?.template.api_key.value).toBe(
+      "saved-key",
+    );
   });
 
   it("should recover a nested saved key while honoring a deliberate empty field", () => {

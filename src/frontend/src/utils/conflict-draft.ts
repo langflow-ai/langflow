@@ -48,7 +48,7 @@ const fieldPath = (path: string[], name: string): string =>
 /** Scrub a draft-owned graph in place and report whether a secret was removed. */
 const scrubDraftData = (
   data: FlowType["data"] | undefined,
-  redactedFields?: string[],
+  redactedFields: string[],
   parentPath: string[] = [],
 ): boolean => {
   let secretsCleared = false;
@@ -60,7 +60,7 @@ const scrubDraftData = (
       // The variable picker sets this flag. A literal credential can also look like a variable name.
       if (isSecretEntry(field) && field.load_from_db !== true) {
         if (field.value != null && field.value !== "") {
-          redactedFields?.push(fieldPath(nodePath, name));
+          redactedFields.push(fieldPath(nodePath, name));
           secretsCleared = true;
         }
         field.value = "";
@@ -144,16 +144,21 @@ export const readConflictDraft = (
     if (draft.userId !== userId || draft.flowId !== flowId) return null;
     if (!Array.isArray(draft.data?.nodes)) return null;
     // Repair drafts stored before literal credentials were always cleared.
+    const redactedSecretFields = {
+      data: draft.redactedSecretFields?.data ?? [],
+      baseData: draft.redactedSecretFields?.baseData ?? [],
+    };
     const secretsCleared = scrubDraftData(
       draft.data,
-      draft.redactedSecretFields?.data,
+      redactedSecretFields.data,
     );
     const baselineScrubbed = scrubDraftData(
       draft.baseData,
-      draft.redactedSecretFields?.baseData,
+      redactedSecretFields.baseData,
     );
     if (secretsCleared || baselineScrubbed) {
       if (secretsCleared) draft.secretsCleared = true;
+      draft.redactedSecretFields = redactedSecretFields;
       try {
         localStorage.setItem(storageKey, JSON.stringify(draft));
       } catch {
@@ -169,7 +174,7 @@ export const readConflictDraft = (
 const restoreSecretFields = (
   data: FlowType["data"] | undefined,
   savedData: FlowType["data"] | undefined,
-  redactedFields?: Set<string>,
+  redactedFields: Set<string>,
   parentPath: string[] = [],
 ): void => {
   if (!Array.isArray(data?.nodes) || !Array.isArray(savedData?.nodes)) return;
@@ -189,12 +194,11 @@ const restoreSecretFields = (
     const nodePath = [...parentPath, node.id];
     for (const [name, field] of Object.entries(component?.template ?? {})) {
       const savedField = savedComponent?.template?.[name];
-      // Older drafts recorded redaction as an empty value without field paths.
       if (
         isSecretEntry(field) &&
         field.value === "" &&
         field.load_from_db !== true &&
-        (!redactedFields || redactedFields.has(fieldPath(nodePath, name))) &&
+        redactedFields.has(fieldPath(nodePath, name)) &&
         savedField &&
         isSecretEntry(savedField) &&
         savedField.value != null &&
@@ -220,18 +224,11 @@ export const restoreDraftSecrets = (
 ): Pick<ConflictDraft, "data" | "baseData"> => {
   const data = cloneDeep(draft.data);
   const baseData = cloneDeep(draft.baseData);
-  if (savedFlow?.id === draft.flowId) {
-    const redacted = draft.redactedSecretFields;
-    restoreSecretFields(
-      data,
-      savedFlow.data,
-      redacted && new Set(redacted.data),
-    );
-    restoreSecretFields(
-      baseData,
-      savedFlow.data,
-      redacted && new Set(redacted.baseData),
-    );
+  const redacted = draft.redactedSecretFields;
+  // A legacy blank may be an intentional clear. Restore only fields known to be scrubbed.
+  if (redacted && savedFlow?.id === draft.flowId) {
+    restoreSecretFields(data, savedFlow.data, new Set(redacted.data));
+    restoreSecretFields(baseData, savedFlow.data, new Set(redacted.baseData));
   }
   return { data, baseData };
 };
