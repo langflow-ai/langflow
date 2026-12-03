@@ -354,7 +354,7 @@ override-dependencies = [
     "z3-solver<4.15.7",
     # Security: Force upgraded versions to prevent transitive deps from pulling older vulnerable versions
     "orjson>=3.11.6",
-    "gunicorn>=25.3.0,<27.0.0",
+    "gunicorn>=27.0.0,<28.0.0",
     "pypdf>=7.0.0,<8.0.0",  # CVE-2026-134364, CVE-2026-134366, CVE-2026-134367
     "nltk>=3.10.4",
     "Markdown>=3.8.0",
