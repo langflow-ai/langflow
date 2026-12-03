@@ -31,13 +31,14 @@ from lfx.log.logger import logger
 from sqlmodel import col, select
 
 from langflow.services.authorization.audit import AUDIT_EVENT_MUTATION
-from langflow.services.database.models.trigger.model import Trigger
+from langflow.services.database.models.trigger.model import Trigger, TriggerEvent
 from langflow.services.database.models.trigger.schemas import (
     ARMED_TRIGGER_STATES,
     TriggerAction,
     TriggerBulkFailure,
     TriggerBulkRequest,
     TriggerBulkResult,
+    TriggerEventState,
     TriggerState,
 )
 from langflow.services.triggers.constants import AUDIT_ADMIN_PAUSE, AUDIT_ADMIN_RESUME
@@ -78,19 +79,25 @@ async def _current(session: AsyncSession, trigger_id: UUID, *, lock: bool, admis
     return await session.get(Trigger, trigger_id, populate_existing=True)
 
 
-def _already_ran(row: Trigger) -> bool:
-    """A run-once schedule past its time with no tick left to fire."""
-    return (
+async def _already_ran(session: AsyncSession, row: Trigger) -> bool:
+    """A run-once schedule past its time with no tick left to fire and no event left to run."""
+    if not (
         row.state == TriggerState.ACTIVE.value
         and row.kind == SCHEDULE_KIND
         and "run_at" in (row.config or {})
         and row.next_fire_at is None
         and run_at_instant(row.config) <= datetime.now(timezone.utc)
+    ):
+        return False
+    waiting = select(TriggerEvent.id).where(
+        TriggerEvent.trigger_id == row.id,
+        col(TriggerEvent.state).in_([TriggerEventState.PENDING.value, TriggerEventState.CLAIMED.value]),
     )
+    return (await session.exec(waiting.limit(1))).first() is None
 
 
 def _pausable(row: Trigger) -> bool:
-    return row.state in ARMED_TRIGGER_STATES and not _already_ran(row)
+    return row.state in ARMED_TRIGGER_STATES
 
 
 def _resumable(row: Trigger) -> bool:
@@ -157,7 +164,7 @@ async def _run(
                     await on_refusal(trigger_id, exc)
                 failed.append(TriggerBulkFailure(trigger_id=trigger_id, detail=str(exc)))
                 continue
-            if row is None or not eligible(row):
+            if row is None or not eligible(row) or (action is TriggerAction.PAUSE and await _already_ran(session, row)):
                 if not request.dry_run:
                     await session.rollback()  # Release even an unchanged row's lock.
                 unchanged.append(trigger_id)

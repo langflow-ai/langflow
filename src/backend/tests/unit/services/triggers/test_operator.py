@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 from langflow.services.database.models.auth import AuthzAuditLog
-from langflow.services.database.models.trigger.model import Trigger
+from langflow.services.database.models.trigger.model import Trigger, TriggerEvent
 from langflow.services.database.models.trigger.schemas import TriggerBulkRequest
 from langflow.services.deps import get_settings_service, get_trigger_service, session_scope
 from langflow.services.triggers import operator
@@ -69,15 +69,20 @@ async def test_pause_leaves_a_run_once_schedule_that_already_ran(make_trigger, t
     ran = await make_trigger(config=passed, next_fire_at=None)
     due = await make_trigger(config=passed, next_fire_at=datetime(2020, 1, 1, 8, tzinfo=timezone.utc))
     upcoming = await make_trigger(config={"run_at": "2999-01-01T08:00", "timezone": "UTC"}, next_fire_at=None)
+    queued = await make_trigger(config=passed, next_fire_at=None)
+    claimed = await make_trigger(config=passed, next_fire_at=None)
+    async with session_scope() as session:
+        for trigger_id, state in ((ran, "completed"), (queued, "pending"), (claimed, "claimed")):
+            session.add(TriggerEvent(trigger_id=trigger_id, dedupe_key="tick", state=state, attempt=0))
     async with session_scope() as session:
         result = await operator.bulk_pause(
             session,
             get_trigger_service(),
-            request=TriggerBulkRequest(trigger_ids=[ran, due, upcoming]),
+            request=TriggerBulkRequest(trigger_ids=[ran, due, upcoming, queued, claimed]),
             actor_id=trigger_owner,
         )
     assert result.unchanged == [ran]
-    assert set(result.changed) == {due, upcoming}
+    assert set(result.changed) == {due, upcoming, queued, claimed}
     assert result.failed == []
 
 

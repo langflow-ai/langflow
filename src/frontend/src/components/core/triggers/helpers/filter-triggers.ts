@@ -1,5 +1,5 @@
 import type { TriggerRead } from "@/controllers/API/queries/triggers";
-import { needsAttention } from "./trigger-presentation";
+import { needsAttention, providerFilterIdOf } from "./trigger-presentation";
 
 export type TriggerStateFilter =
   | "all"
@@ -37,8 +37,7 @@ export const filterTriggers = (
   const needle = normalize(search.trim());
   return triggers.filter((trigger) => {
     if (!matchesState(trigger, state)) return false;
-    if (provider && (trigger.provider ?? trigger.kind) !== provider)
-      return false;
+    if (provider && providerFilterIdOf(trigger) !== provider) return false;
     if (!needle) return true;
     return [
       trigger.flow_name,
@@ -57,9 +56,7 @@ const normalize = (value: string) =>
 export const coreKindsOf = (triggers: readonly TriggerRead[]): string[] =>
   Array.from(
     new Set(
-      triggers
-        .filter((trigger) => !trigger.provider)
-        .map((trigger) => trigger.kind),
+      triggers.filter((trigger) => !trigger.provider).map(providerFilterIdOf),
     ),
   ).sort();
 
