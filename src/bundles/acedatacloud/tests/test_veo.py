@@ -135,7 +135,8 @@ def test_valid_4k_and_native_form() -> None:
     assert form["display_name"] == "Veo Generate by Ace Data Cloud"
     assert reader["display_name"] == "Veo Retrieve Task by Ace Data Cloud"
     assert form["icon"] == reader["icon"] == "Clapperboard"
-    assert form["documentation"] == "https://docs.langflow.org/acedatacloud-veo"
+    assert form["documentation"] == "https://github.com/AceDataCloud/LangflowAceDataCloud/blob/main/guides/veo.md"
+    assert reader["documentation"] == form["documentation"]
 
 
 def test_connected_reader_uses_the_original_task(
@@ -216,6 +217,38 @@ def test_pending_and_empty_video_are_not_success() -> None:
     assert not incomplete["success"]
     with pytest.raises(AceAPIError, match="requested task ID"):
         normalize(response, service="veo", retrieved=True, requested_task_id="other-task")
+
+
+@pytest.mark.parametrize(
+    ("finished_at", "items", "expected"),
+    [
+        (1, [], "incomplete"),
+        (1, [{"state": "succeeded", "video_url": "https://example.org/video.mp4"}], "succeeded"),
+        (None, [], "pending"),
+    ],
+)
+def test_generate_honors_synchronous_terminal_marker(
+    monkeypatch: pytest.MonkeyPatch, finished_at: object, items: list, expected: str
+) -> None:
+    calls = []
+
+    async def transport(path: str, key: str, body: dict, **_: object) -> dict:
+        assert key == "fixture-only"
+        calls.append((path, body.copy()))
+        return {"success": True, "task_id": "original-task", "finished_at": finished_at, "data": items}
+
+    monkeypatch.setattr("lfx_acedatacloud.components.base.post_json", transport)
+    generator = VeoGenerateComponent()
+    generator.api_key = "fixture-only"
+    generator.prompt = "A paper bird"
+    generator.extra_parameters = {"async": False}
+    result = asyncio.run(generator.run()).data
+    assert result["status"] == expected
+    assert result["success"] is (expected == "succeeded")
+    assert result["task_id"] == "original-task"
+    assert calls[0][0] == "/veo/videos"
+    assert calls[0][1]["async"] is False
+    assert len(calls) == 1
 
 
 def test_wait_budget_cancels_a_slow_read_without_resubmitting(

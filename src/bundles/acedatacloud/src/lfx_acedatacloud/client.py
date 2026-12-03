@@ -238,9 +238,7 @@ def normalize(
             return node
 
         urls = list(dict.fromkeys(video_urls(safe)))
-        terminal_record = (
-            retrieved and isinstance(body, dict) and "finished_at" in body and body["finished_at"] is not None
-        )
+        terminal_record = isinstance(body, dict) and "finished_at" in body and body["finished_at"] is not None
         if failed:
             status = "failed"
         elif unfinished:
