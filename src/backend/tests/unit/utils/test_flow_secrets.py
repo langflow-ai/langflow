@@ -1519,3 +1519,54 @@ def test_deploy_packaging_keeps_a_curl_command_with_only_safe_options() -> None:
     strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
 
     assert _template(flow_data)["curl_input"]["value"] == command
+
+
+def _language_model_flow(**extra_fields) -> dict:
+    model = {
+        "_input_type": "ModelInput",
+        "name": "model",
+        "value": [
+            {
+                "name": "gemma4:12b",
+                "provider": "Ollama",
+                "metadata": {"api_key_param": "api_key", "model_class": "ChatOllama"},  # pragma: allowlist secret
+            }
+        ],
+    }
+    template = {"model": model, **extra_fields}
+    return {"nodes": [{"id": "LanguageModelComponent-1", "data": {"node": {"template": template}}}], "edges": []}
+
+
+def test_a_models_api_key_param_names_a_field_and_packages():
+    """``api_key_param`` holds "api_key", the argument the key goes into, so a stock Language Model deploys."""
+    packaged = strip_secret_field_values_in_place(
+        _language_model_flow(), variable_references=set(), reject_unknown_bindings=True
+    )
+
+    metadata = packaged["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"]
+    assert metadata == {"api_key_param": "api_key", "model_class": "ChatOllama"}  # pragma: allowlist secret
+
+
+def test_a_pasted_model_key_is_still_refused_beside_api_key_param():
+    pasted = {
+        "_input_type": "SecretStrInput",
+        "name": "api_key",
+        "password": True,
+        "value": "sk-test-123",  # pragma: allowlist secret
+        "load_from_db": False,
+    }
+
+    with pytest.raises(UncarriedCredentialError, match="'api_key'"):
+        strip_secret_field_values_in_place(
+            _language_model_flow(api_key=pasted), variable_references=set(), reject_unknown_bindings=True
+        )
+
+
+@pytest.mark.parametrize("name", ["api_key_params", "secret_param", "api_key_parameter"])
+def test_only_the_exact_pointer_name_is_kept(name):
+    flow = _language_model_flow()
+    planted = {name: "sk-test-123"}  # pragma: allowlist secret
+    flow["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"] = planted
+
+    with pytest.raises(UncarriedCredentialError):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)

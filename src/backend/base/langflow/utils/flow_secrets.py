@@ -38,6 +38,11 @@ _TABLE_LOAD_FROM_DB_FIELDS = "__load_from_db_fields"
 _HIDDEN_VALUE_METADATA_KEYS = frozenset(
     {"id", "key", "name", "header", "password", "load_from_db", "type", "_input_type", _TABLE_LOAD_FROM_DB_FIELDS}
 )
+# Keys whose name reads as a secret but whose value names another field. A model's
+# ``metadata.api_key_param`` holds the constructor argument the key goes into ("api_key"),
+# never the key, which sits in its own ``api_key`` field and is still stripped. Exact
+# names only, so a real secret under a new name is never let through by a pattern.
+_SECRET_NAMED_FIELD_POINTERS = frozenset({"api_key_param"})
 _CANVAS_LAYOUT_KEYS = frozenset(
     {
         "position",
@@ -620,7 +625,7 @@ def _strip_structured_secret_values_in_place(value: object) -> object:
             frames.pop()
             continue
 
-        if classify_keys and is_secret_name(key):
+        if classify_keys and is_secret_name(key) and key not in _SECRET_NAMED_FIELD_POINTERS:
             container[key] = None
             continue
         nested_value = container[key]
