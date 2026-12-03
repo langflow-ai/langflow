@@ -1,4 +1,6 @@
-import { formatRelativeTime } from "../IngestionRunsSection";
+// formatRelativeTime now lives in @/utils/dateTime: the artifacts gallery
+// shows the same relative times, so the helper is shared rather than copied.
+import { formatRelativeTime } from "@/utils/dateTime";
 
 describe("formatRelativeTime", () => {
   // Guard the native time zone so UTC cannot hide the original parsing bug.

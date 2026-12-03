@@ -26,6 +26,7 @@ import { AppInitPage } from "./pages/AppInitPage";
 import { AppWrapperPage } from "./pages/AppWrapperPage";
 import FlowPage from "./pages/FlowPage";
 import LoginPage from "./pages/LoginPage";
+import ArtifactsPage from "./pages/MainPage/pages/artifactsPage/artifacts-page";
 import FilesPage from "./pages/MainPage/pages/filesPage";
 import HomePage from "./pages/MainPage/pages/homePage";
 import KnowledgePage from "./pages/MainPage/pages/knowledgePage";
@@ -96,6 +97,7 @@ const router = createBrowserRouter(
                         element={<CustomNavigate replace to="files" />}
                       />
                       <Route path="files" element={<FilesPage />} />
+                      <Route path="artifacts" element={<ArtifactsPage />} />
                       {ENABLE_KNOWLEDGE_BASES && (
                         <>
                           <Route

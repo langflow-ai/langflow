@@ -49,7 +49,9 @@ export default function DeleteConfirmationModal({
             </div>
           </DialogTitle>
         </DialogHeader>
-        <span className="pb-3 text-sm">
+        {/* A name interpolated here is user text: anywhere-wrap keeps a long
+            unbroken one inside the dialog instead of stretching it. */}
+        <span className="pb-3 text-sm [overflow-wrap:anywhere]">
           {note
             ? t("deleteModal.bodyWithNote", {
                 description: description ?? t("deleteModal.flow"),

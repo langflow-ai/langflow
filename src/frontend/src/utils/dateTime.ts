@@ -37,6 +37,24 @@ export const parseApiTimestamp = (value: unknown): Date | null => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+/**
+ * "5s ago" / "12m ago" / "3h ago" / "4d ago". Shared by the knowledge page's
+ * ingestion runs and the artifacts gallery.
+ *
+ * Not localized: the unit letters are English. Kept as it was written for the
+ * ingestion runs table rather than reworded here, so both read the same.
+ */
+export const formatRelativeTime = (iso: string): string => {
+  const now = Date.now();
+  // Not new Date(): it reads a time sent without a zone as local time, and these are UTC.
+  const then = parseApiTimestamp(iso)?.getTime() ?? now;
+  const diffSec = Math.max(0, Math.floor((now - then) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+};
+
 export const formatSmartTimestamp = (value: unknown): string => {
   const date = parseApiTimestamp(value);
   if (!date) return value ? String(value) : "";
