@@ -1,0 +1,76 @@
+---
+title: Kudosity
+slug: /bundles-kudosity
+---
+
+import Icon from "@site/src/components/icon";
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Kudosity** bundle.
+
+[Kudosity](https://kudosity.com) is a messaging API for SMS, MMS, RCS, and WhatsApp.
+All components authenticate with a Kudosity V2 API key, which you create in the Kudosity app under **Settings > API Settings**.
+Enter it in the **Kudosity API Key** field, or store it in a [global variable](/configuration-global-variables) named `KUDOSITY_API_KEY`.
+For details on the underlying API, see the [Kudosity API documentation](https://developers.kudosity.com).
+
+Each component outputs a [`Data`](/data-types#data) object that contains the Kudosity API response.
+If the request fails, for example because the API key is missing or invalid or the sender isn't assigned to your account, the output contains an `error` field that describes the problem.
+
+## Kudosity Send SMS
+
+This component sends an SMS with `POST /v2/sms` and returns the API response, including the message `id`.
+Delivery is asynchronous: use the **Kudosity Get SMS** component, or a Kudosity webhook, to track delivery.
+
+In [tool mode](/agents-tools), the component exposes a tool named `kudosity_send_sms` that an [**Agent** component](/agents) can call with a recipient and a message.
+
+### Kudosity Send SMS parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Kudosity API Key (`api_key`) | SecretString | Input parameter. Your Kudosity V2 API key. |
+| Sender (`sender`) | String | Input parameter. A virtual number or sender ID assigned to your Kudosity account for the destination country. |
+| Recipient (`recipient`) | String | Input parameter. The recipient's mobile number in international format, for example `61400000000`. |
+| Message (`message`) | String | Input parameter. The message body. Include `[opt-out-link]` to have Kudosity insert a per-recipient opt-out link. |
+| Message Reference (`message_ref`) | String | Input parameter. Your own reference for the message. Kudosity echoes it back in delivery and reply webhooks. Optional. |
+| Track Links (`track_links`) | Boolean | Input parameter. Shorten and track links in the message body. Default: `false`. |
+
+## Kudosity Send RCS
+
+This component sends a text RCS message with `POST /v2/rcs/messages`.
+Phones that can't receive RCS get an SMS instead, sent from the **SMS Fallback Sender**.
+Your Kudosity account needs an approved RCS agent.
+
+In tool mode, the component exposes a tool named `kudosity_send_rcs`.
+
+### Kudosity Send RCS parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Kudosity API Key (`api_key`) | SecretString | Input parameter. Your Kudosity V2 API key. |
+| RCS Agent ID (`rcs_agent_id`) | String | Input parameter. The Agent ID of an approved RCS agent on your account. This is not a phone number. |
+| SMS Fallback Sender (`fallback_sender`) | String | Input parameter. A virtual number or sender ID on your account that the fallback SMS is sent from. |
+| Recipient (`recipient`) | String | Input parameter. The recipient's mobile number in international (E.164) format. |
+| Message (`message`) | String | Input parameter. The RCS message text. |
+| SMS Fallback Message (`fallback_message`) | String | Input parameter. Text for the fallback SMS. Default: the RCS message text. |
+| Message Reference (`message_ref`) | String | Input parameter. Your own reference for the message. Optional. |
+
+## Kudosity Get SMS
+
+This component retrieves an SMS sent through Kudosity with `GET /v2/sms/{id}`, including its delivery status.
+
+In tool mode, the component exposes a tool named `kudosity_get_sms`.
+
+### Kudosity Get SMS parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Kudosity API Key (`api_key`) | SecretString | Input parameter. Your Kudosity V2 API key. |
+| Message ID (`message_id`) | String | Input parameter. The `id` returned when the SMS was sent. |
+
+## See also
+
+* [**Plivo** bundle](/bundles-plivo)

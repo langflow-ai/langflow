@@ -595,6 +595,7 @@ module.exports = {
             "Components/bundles-icosacomputing",
             "Components/bundles-jira",
             "Components/bundles-keenable",
+            "Components/bundles-kudosity",
             "Components/bundles-langchain",
             "Components/bundles-lite-llm",
             "Components/bundles-lmstudio",
