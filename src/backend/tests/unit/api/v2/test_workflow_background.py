@@ -132,6 +132,42 @@ async def test_background_status_returns_output(client, created_api_key, bg_flow
     assert body["outputs"], f"completed background status carried no outputs: {body}"
 
 
+async def test_status_created_timestamp_is_stable_across_polls(client, created_api_key, bg_flow):
+    """created_timestamp is the job's creation time, identical on every poll (BUG-08).
+
+    Before the fix the response models stamped created_timestamp with a now() default
+    on each poll, so a client could not compute a job's age or spot a stuck job. Polls
+    the active (object="job") and completed (object="response") shapes and asserts one
+    value throughout, equal to the Job row's created_timestamp.
+    """
+    from uuid import UUID
+
+    from langflow.services.database.models.jobs.model import Job
+
+    submit = await client.post("api/v2/workflows", json=_body(bg_flow), headers=_headers(created_api_key))
+    assert submit.status_code == 200, submit.text
+    job_id = submit.json()["job_id"]
+
+    seen: set[str] = set()
+    completed = False
+    for _ in range(40):
+        status = await client.get("api/v2/workflows", params={"job_id": job_id}, headers=_headers(created_api_key))
+        assert status.status_code == 200, status.text
+        seen.add(status.json()["created_timestamp"])
+        if status.json()["status"] == "completed":
+            if completed:  # one extra poll after completion to prove it stays put
+                break
+            completed = True
+        await asyncio.sleep(0.25)
+
+    assert completed, "job never completed"
+    assert len(seen) == 1, f"created_timestamp changed across polls: {seen}"
+
+    async with session_scope() as session:
+        row = await session.get(Job, UUID(job_id))
+    assert seen.pop() == row.created_timestamp.isoformat()
+
+
 async def test_background_status_from_job_table_with_vertex_builds_off(client, created_api_key, bg_flow, monkeypatch):
     """With vertex_build storage OFF, GET status must still carry the full output.
 
