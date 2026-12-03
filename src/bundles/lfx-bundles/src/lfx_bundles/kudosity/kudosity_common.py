@@ -34,7 +34,9 @@ def http_error_message(error: httpx.HTTPStatusError) -> str:
 
     An invalid or missing key returns 401: ``GET`` requests carry
     ``{"status": "Invalid api key"}`` and ``POST`` requests an empty body, in which case
-    the HTTP reason phrase is used. Other errors carry a ``message`` or ``error`` field.
+    the HTTP reason phrase is used. Other errors carry a ``message`` string or an ``error``
+    object whose ``detail`` (or ``message``/``title``) explains the problem, plus an
+    ``issues`` list naming the invalid fields on validation errors.
     """
     response = error.response
     detail = None
@@ -48,9 +50,25 @@ def http_error_message(error: httpx.HTTPStatusError) -> str:
             if isinstance(value, str) and value.strip():
                 detail = value.strip()
                 break
-            if isinstance(value, dict) and isinstance(value.get("message"), str):
-                detail = value["message"]
-                break
+            if isinstance(value, dict):
+                nested = next(
+                    (
+                        value[k].strip()
+                        for k in ("detail", "message", "title")
+                        if isinstance(value.get(k), str) and value[k].strip()
+                    ),
+                    None,
+                )
+                issues = [
+                    f"{i['name']}: {i['message']}"
+                    for i in value.get("issues") or []
+                    if isinstance(i, dict) and i.get("name") and i.get("message")
+                ]
+                if issues:
+                    nested = f"{nested or 'invalid request'} ({'; '.join(issues)})"
+                if nested:
+                    detail = nested
+                    break
     reason = detail or response.reason_phrase or "request failed"
     return f"Kudosity API error {response.status_code}: {reason}"
 

@@ -127,7 +127,8 @@ class KudositySendRCSComponent(Component):
         if not isinstance(payload, dict):
             return self._error_result("Kudosity returned an unexpected response (expected a JSON object).")
 
-        message_id = payload.get("id")
+        data = payload.get("data")
+        message_id = data.get("id") if isinstance(data, dict) else payload.get("id")
         text = f"RCS message accepted by Kudosity with id {message_id}." if message_id else "RCS message accepted."
         result = Data(text=text, data=payload)
         self.status = result

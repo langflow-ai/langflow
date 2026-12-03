@@ -22,6 +22,9 @@ RCS_URL = "https://api.transmitmessage.com/v2/rcs/messages"
 API_KEY = "test-key"  # pragma: allowlist secret
 
 SEND_RESPONSE = {"id": "a1b2c3", "recipient": "61400000000", "sender": "61400000001", "status": "QUEUED"}
+RCS_SEND_RESPONSE = {
+    "data": {"id": "6fdae71c", "sender": "AGENT_ID", "recipient": "61400000000", "content_type": "text"}
+}
 
 
 def _response(status_code: int = 200, method: str = "POST", url: str = SMS_URL, **kwargs) -> httpx.Response:
@@ -163,7 +166,7 @@ def test_send_sms_rejects_non_object_payload(send_sms):
 
 
 def test_send_rcs_builds_text_body_with_sms_fallback(send_rcs):
-    mock_post = _mock(SEND_RESPONSE, url=RCS_URL)
+    mock_post = _mock(RCS_SEND_RESPONSE, url=RCS_URL)
     with patch(RCS_POST_TARGET, mock_post):
         result = send_rcs.kudosity_send_rcs()
     assert mock_post.call_args.args[0] == RCS_URL
@@ -175,13 +178,13 @@ def test_send_rcs_builds_text_body_with_sms_fallback(send_rcs):
         "content": {"text": {"message": "Your order has shipped."}},
         "sms_fallback": {"sender": "61400000001", "message": "Your order has shipped."},
     }
-    assert result.data["id"] == "a1b2c3"
+    assert result.data["data"]["id"] == "6fdae71c"
 
 
 def test_send_rcs_uses_custom_fallback_text_and_ref(send_rcs):
     send_rcs.fallback_message = "Shipped! Track at example.com"
     send_rcs.message_ref = "order-42"
-    mock_post = _mock(SEND_RESPONSE, url=RCS_URL)
+    mock_post = _mock(RCS_SEND_RESPONSE, url=RCS_URL)
     with patch(RCS_POST_TARGET, mock_post):
         send_rcs.kudosity_send_rcs()
     body = mock_post.call_args.kwargs["json"]
@@ -191,7 +194,7 @@ def test_send_rcs_uses_custom_fallback_text_and_ref(send_rcs):
 
 def test_send_rcs_requires_fallback_sender(send_rcs):
     send_rcs.fallback_sender = "  "
-    mock_post = _mock(SEND_RESPONSE, url=RCS_URL)
+    mock_post = _mock(RCS_SEND_RESPONSE, url=RCS_URL)
     with patch(RCS_POST_TARGET, mock_post):
         result = send_rcs.kudosity_send_rcs()
     mock_post.assert_not_called()
@@ -200,7 +203,7 @@ def test_send_rcs_requires_fallback_sender(send_rcs):
 
 def test_send_rcs_missing_key_makes_no_request(send_rcs):
     send_rcs.api_key = ""
-    mock_post = _mock(SEND_RESPONSE, url=RCS_URL)
+    mock_post = _mock(RCS_SEND_RESPONSE, url=RCS_URL)
     with patch(RCS_POST_TARGET, mock_post):
         result = send_rcs.kudosity_send_rcs()
     mock_post.assert_not_called()
@@ -265,3 +268,41 @@ def test_send_sms_tool_invocation_sends_the_message():
         output = asyncio.run(tools[0].ainvoke({"recipient": "61400000000", "message": "Hi"}))
     assert mock_post.call_args.kwargs["json"] == {"recipient": "61400000000", "sender": "61400000001", "message": "Hi"}
     assert "a1b2c3" in str(output)
+
+
+def test_send_rcs_reads_id_from_data_envelope(send_rcs):
+    """POST /v2/rcs/messages wraps the accepted message in a ``data`` object."""
+    with patch(RCS_POST_TARGET, _mock(RCS_SEND_RESPONSE, url=RCS_URL)):
+        result = send_rcs.kudosity_send_rcs()
+    assert "6fdae71c" in result.text
+    assert result.data["data"]["id"] == "6fdae71c"
+
+
+def test_send_rcs_surfaces_nested_error_detail(send_rcs):
+    """RCS errors put the explanation in ``error.detail``."""
+    body = {
+        "error": {
+            "type": "https://developers.kudosity.com/reference/errors#not-found",
+            "title": "Not Found",
+            "detail": "invalid request: sms_fallback sender not found",
+            "status": 404,
+        }
+    }
+    with patch(RCS_POST_TARGET, MagicMock(return_value=_response(404, url=RCS_URL, json=body))):
+        result = send_rcs.kudosity_send_rcs()
+    assert result.data["error"] == "Kudosity API error 404: invalid request: sms_fallback sender not found"
+
+
+def test_send_rcs_surfaces_validation_issues(send_rcs):
+    """Validation errors list the offending fields in ``error.issues``."""
+    body = {
+        "error": {
+            "title": "Invalid Request",
+            "detail": "Request validation failed",
+            "status": 400,
+            "issues": [{"name": "sender", "message": "invalid sender"}],
+        }
+    }
+    with patch(RCS_POST_TARGET, MagicMock(return_value=_response(400, url=RCS_URL, json=body))):
+        result = send_rcs.kudosity_send_rcs()
+    assert result.data["error"] == "Kudosity API error 400: Request validation failed (sender: invalid sender)"
