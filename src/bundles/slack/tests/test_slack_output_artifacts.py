@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from lfx_slack import SlackListChannelMembersComponent, SlackReadThreadComponent, SlackSearchComponent
-
 from conftest import FakeResolver, SlackTransport, build_component, load_fixture
+from lfx_slack import SlackListChannelMembersComponent, SlackReadThreadComponent, SlackSearchComponent
 
 
 @pytest.mark.parametrize("pagination_first", [False, True])

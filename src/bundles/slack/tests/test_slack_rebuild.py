@@ -17,9 +17,8 @@ public build methods.
 from __future__ import annotations
 
 import pytest
-from lfx_slack import SlackPostAsAppComponent, SlackReadThreadComponent
-
 from conftest import FakeResolver, SlackTransport, build_component, load_fixture
+from lfx_slack import SlackPostAsAppComponent, SlackReadThreadComponent
 
 
 @pytest.fixture

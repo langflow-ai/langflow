@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import Resolver, credential, page
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_confluence.base import ConfluenceActionComponent
 from lfx_confluence.client import ConfluenceClient
@@ -14,8 +15,6 @@ from lfx_confluence.components.confluence_integrations import (
     ConfluenceSearchPagesComponent,
     ConfluenceUpdatePageComponent,
 )
-
-from conftest import Resolver, credential, page
 
 
 def tool_component(component_class):

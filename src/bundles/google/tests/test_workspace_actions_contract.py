@@ -21,6 +21,15 @@ from urllib.parse import parse_qs, urlparse
 
 import lfx_google.components.google as google_bundle
 import pytest
+from conftest import (
+    FAKE_ACCESS_TOKEN,
+    FAKE_REFRESHED_TOKEN,
+    FLOW_ID,
+    json_response,
+    load_fixture,
+    media_response,
+    wire,
+)
 from lfx.custom.custom_component.component import Component
 from lfx.integrations import (
     AuthExpiredError,
@@ -39,16 +48,6 @@ from lfx_google.components.google import (
     GoogleCalendarListComponent,
     GoogleDriveFetchComponent,
     GoogleDriveListComponent,
-)
-
-from conftest import (
-    FAKE_ACCESS_TOKEN,
-    FAKE_REFRESHED_TOKEN,
-    FLOW_ID,
-    json_response,
-    load_fixture,
-    media_response,
-    wire,
 )
 
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"

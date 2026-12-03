@@ -7,13 +7,12 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import Resolver
 from lfx.integrations.capabilities import IntegrationCapabilityManifest
 from lfx.integrations.errors import InvalidRequestError
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_gitlab.client import GitLabClient
 from lfx_gitlab.components import gitlab
-
-from conftest import Resolver
 
 CASES = [
     (gitlab.GitLabGetProjectComponent, "GET", "/projects/80", {}),

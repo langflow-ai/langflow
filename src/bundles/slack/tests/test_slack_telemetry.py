@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import pytest
+from conftest import FakeResolver, SlackTransport, build_component, load_fixture
 from lfx.integrations.errors import ScopeMissingError
 from lfx.services.manager import get_service_manager
 from lfx.services.schema import ServiceType
 from lfx_slack import SlackPostAsAppComponent, SlackSearchComponent
 from lfx_slack._base import SlackIdentityMismatchError
-
-from conftest import FakeResolver, SlackTransport, build_component, load_fixture
 
 
 @pytest.fixture

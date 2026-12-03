@@ -11,11 +11,10 @@ from __future__ import annotations
 import json
 
 import pytest
+from conftest import FakeResolver, build_component
 from lfx.base.triggers.base import TRIGGER_EVENT_FIELD, BaseTriggerComponent
 from lfx_slack import SlackOnMessageTriggerComponent, SlackOnReactionTriggerComponent, SlackPostAsAppComponent
 from lfx_slack._base import SlackAppLevelTokenError
-
-from conftest import FakeResolver, build_component
 
 MESSAGE_EVENT = {
     "trigger_id": "4f8e3f9e-0000-0000-0000-000000000001",

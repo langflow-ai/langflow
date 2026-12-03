@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from conftest import FakeResolver, SlackTransport, build_component, load_fixture
 from lfx.custom import Component  # noqa: TC002 - initialize the component package before loading Slack
 from lfx_slack import (
     SlackAddReactionComponent,
@@ -13,8 +14,6 @@ from lfx_slack import (
     SlackSearchComponent,
     SlackSendAsUserComponent,
 )
-
-from conftest import FakeResolver, SlackTransport, build_component, load_fixture
 
 
 def _tool_component(component_class: type[Component], **kwargs) -> Component:

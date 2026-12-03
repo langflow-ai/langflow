@@ -9,6 +9,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from conftest import SITE, credential, lease_for, page
 from lfx.extension import load_extension, validate_extension
 from lfx.integrations.errors import (
     AuthExpiredError,
@@ -33,8 +34,6 @@ from lfx_confluence.components.confluence_integrations import (
 )
 from lfx_confluence.manifest import load_manifest
 from lfx_confluence.schema import approved_space, cloud_id, next_cursor, numeric_id
-
-from conftest import SITE, credential, lease_for, page
 
 
 @pytest.mark.parametrize("injected", [False, True])
