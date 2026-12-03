@@ -361,6 +361,7 @@
         "orcarouter",
         "perplexity",
         "pgvector",
+        "phaserouter",
         "pinecone",
         "plivo",
         "popnow",

@@ -619,6 +619,7 @@ module.exports = {
             "Components/bundles-paddle",
             "Components/bundles-perplexity",
             "Components/bundles-pgvector",
+            "Components/bundles-phase-router",
             "Components/bundles-pinecone",
             "Components/bundles-plivo",
             "Components/bundles-popnow",

@@ -520,6 +520,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "PaddleOCR", name: "paddle", icon: "FileSearch" },
   { display_name: "Perplexity", name: "perplexity", icon: "Perplexity" },
   { display_name: "pgvector", name: "pgvector", icon: "cpu" },
+  { display_name: "Phase Router", name: "phaserouter", icon: "PhaseRouter" },
   { display_name: "Pinecone", name: "pinecone", icon: "Pinecone" },
   { display_name: "Plivo", name: "plivo", icon: "Plivo" },
   { display_name: "PopNow", name: "popnow", icon: "PopNow" },
