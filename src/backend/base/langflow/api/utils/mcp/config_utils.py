@@ -11,6 +11,7 @@ from lfx.base.mcp.uvx import mcp_sdk_constraint_args
 from lfx.log import logger
 from lfx.services.deps import get_settings_service
 from sqlalchemy import or_
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -229,7 +230,9 @@ async def validate_mcp_server_for_project(
             conflict_message=_conflict_message(server_name, project_name, project_id, operation),
         )
 
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
+        if operation == "delete" and isinstance(e, SQLAlchemyError):
+            raise
         await logger.awarning(f"Could not validate MCP server for project {project_id}: {e}")
         # Return result allowing operation to proceed on validation failure
         return MCPServerValidationResult(

@@ -903,12 +903,11 @@ async def _generate_flow_events(
                 if build_error_type is None:
                     build_error_type = type(exc).__name__
                 if isinstance(exc, ComponentBuildError):
-                    params = exc.message
                     tb = exc.formatted_traceback
                 else:
                     tb = traceback.format_exc()
                     await logger.aexception("Error building Component")
-                    params = format_exception_message(exc)
+                params = format_exception_message(exc)
                 error_message = params
                 client_error = error_details_for_client(
                     exc,
@@ -979,9 +978,6 @@ async def _generate_flow_events(
             # vertices from next_vertices_ids
             if graph.stop_vertex and graph.stop_vertex in next_runnable_vertices:
                 next_runnable_vertices = [graph.stop_vertex]
-
-            if not graph.run_manager.vertices_being_run and not next_runnable_vertices:
-                background_tasks.add_task(graph.end_all_traces_in_context())
 
             build_response = VertexBuildResponse(
                 inactivated_vertices=list(set(inactivated_vertices)),

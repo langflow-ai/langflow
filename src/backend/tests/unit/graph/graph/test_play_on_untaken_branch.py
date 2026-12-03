@@ -38,7 +38,10 @@ async def _play(graph: Graph, clicked: str) -> dict[str, dict]:
             }
             translator = AGUITranslator(run_id="run", thread_id="thread")
             translator.start()
-            delta = translator.translate("end_vertex", {"build_data": build_data})[1].delta
+            # end_vertex emits [StepStarted?, StepFinished, StateDelta]; the StateDelta is
+            # always last. (A synthesized StepStarted precedes it when the node had no
+            # build_start, as here, so index it from the end rather than a fixed position.)
+            delta = translator.translate("end_vertex", {"build_data": build_data})[-1].delta
             return {
                 op["path"].removeprefix("/nodes/"): op["value"] for op in delta if op["value"]["status"] == "inactive"
             }

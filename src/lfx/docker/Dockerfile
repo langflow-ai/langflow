@@ -8,7 +8,7 @@
 
 # Use an Alpine-based Python image with uv pre-installed
 FROM ghcr.io/astral-sh/uv:latest AS uv_installer
-FROM registry.access.redhat.com/ubi10/python-314-minimal AS builder
+FROM registry.access.redhat.com/ubi10/python-314-minimal:10.3-1796111793@sha256:4caf1d592b3f347a86cad75c6193637c523dc6330962bd7c05bedcc4d5e987cd AS builder
 USER root
 COPY --from=uv_installer /uv /usr/local/bin/uv
 COPY --from=uv_installer /uvx /usr/local/bin/uvx
@@ -51,7 +51,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # RUNTIME
 # Setup user, utilities and copy the virtual environment only
 ################################
-FROM registry.access.redhat.com/ubi10/python-314-minimal AS runtime
+FROM registry.access.redhat.com/ubi10/python-314-minimal:10.3-1796111793@sha256:4caf1d592b3f347a86cad75c6193637c523dc6330962bd7c05bedcc4d5e987cd AS runtime
 USER root
 # Create a non-root user
 # -D: Don't assign a password
