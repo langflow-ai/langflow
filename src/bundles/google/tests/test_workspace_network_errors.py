@@ -7,10 +7,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from conftest import FAKE_ACCESS_TOKEN, FAKE_REFRESHED_TOKEN, RecordedHttp
 from httplib2 import Response, ServerNotFoundError
 from lfx.integrations import IntegrationError, normalize_integration_error
 from lfx_google.components.google._workspace_client import WorkspaceService, _build_service
+
+from conftest import FAKE_ACCESS_TOKEN, FAKE_REFRESHED_TOKEN, RecordedHttp
 
 PRIVATE_ERROR = "private-payload user@example.com https://example.com/private?token=secret"
 

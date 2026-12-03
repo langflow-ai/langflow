@@ -186,8 +186,9 @@ async def test_loader_failures_log_context_without_provider_payload(
 ):
     from unittest.mock import MagicMock
 
-    from conftest import wire
     from google.auth.exceptions import RefreshError
+
+    from conftest import wire
 
     payload = "private-provider-payload"
     failure = RefreshError(payload) if auth_failure else RuntimeError(payload)

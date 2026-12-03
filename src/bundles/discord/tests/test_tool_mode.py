@@ -3,10 +3,11 @@
 from types import SimpleNamespace
 
 import pytest
-from conftest import APP, BOT, CHANNEL, TOKEN, BotTransport, Resolver
 from lfx.schema.data import Data
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_discord import DiscordReplyComponent, DiscordSendMessageComponent
+
+from conftest import APP, BOT, CHANNEL, TOKEN, BotTransport, Resolver
 
 
 class RecordingResolver(Resolver):

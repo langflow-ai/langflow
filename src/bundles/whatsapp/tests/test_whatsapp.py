@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import httpx
 import lfx_whatsapp
 import pytest
-from conftest import DEBUG, PHONES, TOKEN, GraphTransport, component, lease
 from lfx.extension import load_extension, validate_extension
 from lfx.integrations.errors import (
     AuthExpiredError,
@@ -28,6 +27,8 @@ from lfx_whatsapp import (
 from lfx_whatsapp._client import WhatsAppClient, settings
 from lfx_whatsapp._components import recipient, text_body
 from pydantic import SecretStr
+
+from conftest import DEBUG, PHONES, TOKEN, GraphTransport, component, lease
 
 
 def test_installed_bundle_loads_all_four_components():

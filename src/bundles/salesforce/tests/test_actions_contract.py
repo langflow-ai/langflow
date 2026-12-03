@@ -4,7 +4,6 @@ import json
 
 import httpx
 import pytest
-from conftest import RECORD, credential, lease_for, metadata
 from lfx.extension import load_extension, validate_extension
 from lfx.integrations.errors import (
     AuthExpiredError,
@@ -26,6 +25,8 @@ from lfx_salesforce.components.salesforce import (
 )
 from lfx_salesforce.manifest import load_manifest
 from lfx_salesforce.schema import API_ROOT, object_name, origin, selected_fields, values
+
+from conftest import RECORD, credential, lease_for, metadata
 
 
 async def run_component(monkeypatch, cls, handler, **inputs):

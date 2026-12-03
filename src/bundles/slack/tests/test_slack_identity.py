@@ -14,12 +14,13 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from conftest import FakeResolver, SlackTransport, build_component, load_fixture
 from lfx.integrations.errors import ConnectionNotAuthorizedError
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx.services.connection.env_resolver import EnvConnectionResolver
 from lfx_slack import SlackPostAsAppComponent, SlackSearchComponent, SlackSendAsUserComponent
 from lfx_slack._base import SlackIdentityMismatchError, SlackIdentityUnverifiedError, token_identity
+
+from conftest import FakeResolver, SlackTransport, build_component, load_fixture
 
 _TOKEN_FOR = {
     "bot": "xoxb-bot-token",  # pragma: allowlist secret

@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from conftest import DEBUG, PHONES, TOKEN, GraphTransport, component, lease
 from lfx.base.tools.component_tool import ComponentToolkit
 from lfx.components.input_output import ChatOutput
 from lfx.graph import Graph
@@ -18,6 +17,8 @@ from lfx_whatsapp import (
 )
 from lfx_whatsapp._client import WhatsAppClient
 from lfx_whatsapp._components import recipient
+
+from conftest import DEBUG, PHONES, TOKEN, GraphTransport, component, lease
 
 
 @pytest.mark.parametrize("value", ["+1 (555) 123-4567", "1 555 123 4567", "15551234567"])

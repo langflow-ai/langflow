@@ -5,7 +5,6 @@ from pathlib import Path
 
 import lfx_telegram
 import pytest
-from conftest import BOT, BotTransport, component
 from lfx.components.input_output.text import TextInputComponent
 from lfx.extension import load_extension, validate_extension
 from lfx.graph import Graph
@@ -22,6 +21,8 @@ from lfx_telegram import (
     TelegramSendMessageComponent,
 )
 from lfx_telegram._validation import message_payload, numeric_id
+
+from conftest import BOT, BotTransport, component
 
 ROOT = Path(lfx_telegram.__file__).parent
 

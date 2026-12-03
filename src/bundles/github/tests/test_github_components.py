@@ -7,11 +7,12 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import Resolver
 from lfx.integrations.capabilities import IntegrationCapabilityManifest
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_github.client import GitHubClient
 from lfx_github.components import github
+
+from conftest import Resolver
 
 CASES = [
     (github.GitHubGetRepositoryComponent, "GET", "/repos/org/repo", {}),

@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from conftest import FLOW_ID, RUN_ID, RecordedHttp, json_response, load_fixture
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_google.components.google import (
     GmailSendComponent,
@@ -18,6 +17,8 @@ from lfx_google.components.google import (
     GoogleDriveFetchComponent,
     GoogleDriveListComponent,
 )
+
+from conftest import FLOW_ID, RUN_ID, RecordedHttp, json_response, load_fixture
 
 
 @pytest.mark.parametrize(
