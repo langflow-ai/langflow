@@ -26,6 +26,7 @@ type Message = {
     targets?: string[];
     edited?: boolean;
     allow_markdown?: boolean;
+    render_documents?: boolean;
     positive_feedback?: boolean | null;
     build_duration?: number | null;
     usage?: UsageType | null;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StickToBottom, useStickToBottom } from "use-stick-to-bottom";
 import { SafariScrollFix } from "@/components/common/safari-scroll-fix";
+import { PlaygroundArtifactPanel } from "@/components/core/chatComponents/artifact/playground-artifact-panel";
 import { ChatHeader } from "@/components/core/playgroundComponent/chat-view/chat-header/components/chat-header";
 import { ChatSidebar } from "@/components/core/playgroundComponent/chat-view/chat-header/components/chat-sidebar";
 import { useSendMessage } from "@/components/core/playgroundComponent/chat-view/hooks/use-send-message";
@@ -9,6 +10,7 @@ import { useGetFlowId } from "@/components/core/playgroundComponent/hooks/use-ge
 import { AnimatedConditional } from "@/components/ui/animated-close";
 import { useSimpleSidebar } from "@/components/ui/simple-sidebar";
 import useFlowStore from "@/stores/flowStore";
+import { usePlaygroundStore } from "@/stores/playgroundStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import type { FilePreviewType } from "@/types/components";
 import { ChatInput } from "../../chat-view/chat-input";
@@ -43,6 +45,7 @@ export function FlowPageSlidingContainerContent({
     return node.data?.node?.template?.["input_value"]?.value ?? "";
   });
   const isBuilding = useFlowStore((state) => state.isBuilding);
+  const openArtifact = usePlaygroundStore((state) => state.openArtifact);
   const setChatValueStore = useUtilityStore((state) => state.setChatValueStore);
 
   const {
@@ -210,61 +213,79 @@ export function FlowPageSlidingContainerContent({
             </div>
           </div>
         </AnimatedConditional>
-        <div className="flex-1 flex flex-col overflow-hidden pt-2">
-          <ChatHeader
-            sessions={sessions}
-            sessionsPagination={sessionsPagination}
-            onNewChat={createSession}
-            onSessionSelect={selectSession}
-            currentSessionId={activeSessionId}
-            currentFlowId={currentFlowId}
-            onToggleFullscreen={
-              isFullscreen ? handleExitFullscreen : handleEnterFullscreen
-            }
-            isFullscreen={isFullscreen}
-            onDeleteSession={deleteSession}
-            onClose={handleClose}
-            openLogsModal={openLogsModal}
-            setOpenLogsModal={setOpenLogsModal}
-            logsModalTriggerRef={logsModalTriggerRef}
-            onRenameSession={renameSession}
-            onClearChat={clearDefaultSession}
-          />
-          <div className="flex-1 flex flex-col min-h-0 overflow-hidden playground-messages-wrapper">
-            <StickToBottom
-              instance={stickyInstance}
-              className="flex-1 min-h-0 overflow-hidden"
-            >
-              <StickToBottom.Content className="flex flex-col min-h-full overflow-x-hidden ">
+        {/* Chat and artifact panel sit side by side once the panel is wide
+            enough and stack below ~860px. The artifact column only mounts
+            while an artifact is open, so docked mode is untouched. */}
+        <div className="flex flex-1 min-w-0 flex-col overflow-hidden @[860px]/chat-panel:flex-row">
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden pt-2">
+            <ChatHeader
+              sessions={sessions}
+              sessionsPagination={sessionsPagination}
+              onNewChat={createSession}
+              onSessionSelect={selectSession}
+              currentSessionId={activeSessionId}
+              currentFlowId={currentFlowId}
+              onToggleFullscreen={
+                isFullscreen ? handleExitFullscreen : handleEnterFullscreen
+              }
+              isFullscreen={isFullscreen}
+              onDeleteSession={deleteSession}
+              onClose={handleClose}
+              openLogsModal={openLogsModal}
+              setOpenLogsModal={setOpenLogsModal}
+              logsModalTriggerRef={logsModalTriggerRef}
+              onRenameSession={renameSession}
+              onClearChat={clearDefaultSession}
+            />
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden playground-messages-wrapper">
+              <StickToBottom
+                instance={stickyInstance}
+                className="flex-1 min-h-0 overflow-hidden"
+              >
+                <StickToBottom.Content className="flex flex-col min-h-full overflow-x-hidden ">
+                  <div
+                    className={`flex flex-col ${
+                      isFullscreen && openArtifact === null
+                        ? "w-full max-w-[744px] p-0 mx-auto"
+                        : "w-full"
+                    }`}
+                  >
+                    <Messages
+                      visibleSession={activeSessionId ?? currentFlowId ?? null}
+                      playgroundPage={true}
+                    />
+                  </div>
+                </StickToBottom.Content>
+                <SafariScrollFix />
+              </StickToBottom>
+
+              <div
+                className={`flex-shrink-0 p-4 ${isFullscreen ? "flex justify-center" : ""}`}
+              >
                 <div
-                  className={`flex flex-col ${isFullscreen ? "w-full max-w-[744px] p-0 mx-auto" : "w-full"}`}
+                  className={`${
+                    isFullscreen && openArtifact === null
+                      ? "w-full max-w-[744px]"
+                      : "w-full"
+                  } p-0`}
                 >
-                  <Messages
-                    visibleSession={activeSessionId ?? currentFlowId ?? null}
+                  <ChatInput
+                    noInput={noInput}
                     playgroundPage={true}
+                    files={files}
+                    setFiles={setFiles}
+                    isDragging={isDragging}
+                    sendMessage={sendMessage}
                   />
                 </div>
-              </StickToBottom.Content>
-              <SafariScrollFix />
-            </StickToBottom>
-
-            <div
-              className={`flex-shrink-0 p-4 ${isFullscreen ? "flex justify-center" : ""}`}
-            >
-              <div
-                className={`${isFullscreen ? "w-full max-w-[744px]" : "w-full"} p-0`}
-              >
-                <ChatInput
-                  noInput={noInput}
-                  playgroundPage={true}
-                  files={files}
-                  setFiles={setFiles}
-                  isDragging={isDragging}
-                  sendMessage={sendMessage}
-                />
               </div>
             </div>
           </div>
+          {openArtifact !== null && (
+            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+              <PlaygroundArtifactPanel />
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from lfx.components._importing import import_mod
 
 if TYPE_CHECKING:
+    from lfx.components.files_and_knowledge.chat_artifact import ChatArtifactComponent
     from lfx.components.files_and_knowledge.directory import DirectoryComponent
     from lfx.components.files_and_knowledge.file import FileComponent
     from lfx.components.files_and_knowledge.filesystem import FileSystemToolComponent
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
 
 
 _dynamic_imports = {
+    "ChatArtifactComponent": "chat_artifact",
     "DirectoryComponent": "directory",
     "FileComponent": "file",
     "FileSystemToolComponent": "filesystem",
@@ -27,6 +29,7 @@ _dynamic_imports = {
 }
 
 __all__ = [
+    "ChatArtifactComponent",
     "DirectoryComponent",
     "FileComponent",
     "FileSystemToolComponent",

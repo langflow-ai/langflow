@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessageChunk
 from lfx.schema.content_types import TextContent, ToolContent
 from lfx.schema.log import OnTokenFunctionType, SendMessageFunctionType
 from lfx.schema.message import Message
+from lfx.schema.tool_blocks import extract_artifact_blocks, strip_tool_blocks
 
 GetPendingInterrupt = Callable[[], Awaitable[dict[str, Any] | None]]
 
@@ -366,7 +367,20 @@ async def handle_on_tool_end(
         # parallel calls with the same arguments.
         tool_content.duration = duration
         tool_content.header = {"title": f"Executed **{tool_content.name}**", "icon": "Hammer"}
-        tool_content.output = event["data"].get("output")
+        output = event["data"].get("output")
+        artifact_blocks = extract_artifact_blocks(output)
+        # The channel is internal transport: it must not be rendered in the step row
+        # or stored in history, and its blocks are on the message already.
+        tool_content.output = strip_tool_blocks(output)
+        # Lift before the single publication: these blocks are what paints the
+        # artifact card, and this handler publishes once. They go to the top level
+        # rather than inside ``tool_content`` because the v1 projection
+        # (``legacy_render._legacy_leaf``) strips ``contents`` off every leaf,
+        # while top-level leaves beside a ``tool_use`` are folded into the
+        # reconstructed "Agent Steps" group and survive both the live stream and a
+        # history reload. A group added here instead would suppress that
+        # reconstruction and drop every tool row.
+        agent_message.content_blocks.extend(artifact_blocks)
         agent_message = await send_message_callback(message=agent_message, skip_db_update=True)
         return agent_message, perf_counter()
     return agent_message, start_time

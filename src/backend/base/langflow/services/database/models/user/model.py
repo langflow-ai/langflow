@@ -12,6 +12,7 @@ from langflow.schema.serialize import UUIDstr
 
 if TYPE_CHECKING:
     from langflow.services.database.models.api_key.model import ApiKey
+    from langflow.services.database.models.artifact.model import PlaygroundArtifact
     from langflow.services.database.models.auth.authz import AuthzRoleAssignment
     from langflow.services.database.models.connection.model import Connection
     from langflow.services.database.models.connection.oauth import ConnectionOAuth
@@ -74,6 +75,14 @@ class User(SQLModel, table=True):  # type: ignore[call-arg]
         sa_relationship_kwargs={"cascade": "delete"},
     )
     folders: list["Folder"] = Relationship(
+        back_populates="user",
+        sa_relationship_kwargs={"cascade": "delete"},
+    )
+    # Same SQLite gap as the rows above: artifact.user_id is declared ON DELETE
+    # CASCADE, which SQLite never enforces, so without this a deleted user's
+    # artifacts (and their content) would survive. Version rows are reaped by
+    # PlaygroundArtifact.versions ("all, delete, delete-orphan").
+    artifacts: list["PlaygroundArtifact"] = Relationship(
         back_populates="user",
         sa_relationship_kwargs={"cascade": "delete"},
     )

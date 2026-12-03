@@ -20,6 +20,7 @@ from lfx.base.tools.constants import TOOL_OUTPUT_NAME
 from lfx.log.logger import logger
 from lfx.schema.data import Data
 from lfx.schema.message import Message
+from lfx.schema.tool_blocks import TOOL_BLOCKS_KEY, build_tool_block_payload
 from lfx.serialization.serialization import serialize
 from lfx.services.auth.utils import run_sync_auth_validation
 
@@ -98,6 +99,10 @@ class ComponentStructuredTool(StructuredTool):
 
     @staticmethod
     def _content_and_artifact(content: Any) -> tuple[Any, Any | None]:
+        # A tool-block payload is split: the model reads only its text, the blocks
+        # ride on the artifact for ``handle_on_tool_end`` to lift.
+        if isinstance(content, dict) and TOOL_BLOCKS_KEY in content:
+            return content.get("text", ""), serialize(content)
         artifact = None if isinstance(content, str) else serialize(content)
         return content, artifact
 
@@ -240,7 +245,7 @@ def _build_output_function(
                 event_manager.on_build_end(data={"id": comp.get_id()})
 
         if isinstance(result, Message):
-            return result.get_text()
+            return build_tool_block_payload(result)
         if isinstance(result, Data):
             return result.data
         if isinstance(result, pd.DataFrame):
@@ -303,7 +308,7 @@ def _build_output_async_function(
             if build_started and event_manager:
                 event_manager.on_build_end(data={"id": comp.get_id()})
         if isinstance(result, Message):
-            return result.get_text()
+            return build_tool_block_payload(result)
         if isinstance(result, Data):
             return result.data
         if isinstance(result, pd.DataFrame):
