@@ -127,6 +127,71 @@ def _serving_trace_end_user_enabled() -> bool:
     return bool(getattr(settings_service.settings, "serving_trace_end_user", False))
 
 
+class _TrackedEdgeList(list):
+    """List subclass that increments a version counter on any in-place mutation."""
+
+    __slots__ = ("version",)
+
+    def __init__(self, iterable=()):
+        super().__init__(iterable)
+        self.version = 0
+
+    def _bump(self) -> None:
+        self.version += 1
+
+    def __setitem__(self, index, value):
+        super().__setitem__(index, value)
+        self._bump()
+
+    def __delitem__(self, index):
+        super().__delitem__(index)
+        self._bump()
+
+    def append(self, value):
+        super().append(value)
+        self._bump()
+
+    def extend(self, iterable):
+        super().extend(iterable)
+        self._bump()
+
+    def insert(self, index, value):
+        super().insert(index, value)
+        self._bump()
+
+    def pop(self, index=-1):
+        item = super().pop(index)
+        self._bump()
+        return item
+
+    def remove(self, value):
+        super().remove(value)
+        self._bump()
+
+    def clear(self):
+        if self:
+            super().clear()
+            self._bump()
+
+    def sort(self, *, key=None, reverse=False):
+        super().sort(key=key, reverse=reverse)
+        self._bump()
+
+    def reverse(self):
+        super().reverse()
+        self._bump()
+
+    def __iadd__(self, other):
+        res = super().__iadd__(other)
+        self._bump()
+        return res
+
+    def __imul__(self, n):
+        res = super().__imul__(n)
+        self._bump()
+        return res
+
+
 class Graph:
     """A class representing a graph of vertices and edges."""
 
@@ -227,6 +292,10 @@ class Graph:
         self.conditionally_excluded_vertices: set = set()  # Vertices excluded by conditional routing
         self.conditional_exclusion_sources: dict[str, set[str]] = {}  # Maps source vertex -> excluded vertices
         self.conditional_exclusion_outputs: dict[str, set[str]] = {}  # Maps source vertex -> excluded outputs
+        self._edge_index: dict[str, list[CycleEdge]] | None = None
+        self._edge_index_edges: _TrackedEdgeList | None = None
+        self._edge_index_list_version: int = -1
+        self._edge_index_endpoint_version: int = -1
         self.edges: list[CycleEdge] = []
         self.vertices: list[Vertex] = []
         self.run_manager = RunnableVerticesManager()
@@ -1751,7 +1820,7 @@ class Graph:
         return {
             "_snapshot_history_limit": self._snapshot_history_limit,
             "vertices": self.vertices,
-            "edges": self.edges,
+            "edges": list(self.edges),
             "flow_id": self.flow_id,
             "source_flow_id": self.source_flow_id,
             "runs_stored_flow": self.runs_stored_flow,
@@ -1949,9 +2018,15 @@ class Graph:
             state["run_manager"] = run_manager
         else:
             state["run_manager"] = RunnableVerticesManager.from_dict(run_manager)
+        edges = state.pop("edges", [])
         self.__dict__.update(state)
         self.__dict__.setdefault("_snapshots", [])
         self.__dict__.setdefault("_call_order", [])
+        self._edge_index = None
+        self._edge_index_edges = None
+        self._edge_index_list_version = -1
+        self._edge_index_endpoint_version = -1
+        self.edges = edges
         self.vertex_map = {vertex.id: vertex for vertex in self.vertices}
         # Tracing service will be lazily initialized via property when needed
         self.set_run_id(self._run_id)
@@ -2650,6 +2725,41 @@ class Graph:
             result_dict=result_dict, params=params, valid=valid, artifacts=artifacts, vertex=vertex
         )
 
+    @property
+    def edges(self) -> list[CycleEdge]:
+        return self._edges_list
+
+    @edges.setter
+    def edges(self, value: list[CycleEdge]) -> None:
+        self._edges_list = value if isinstance(value, _TrackedEdgeList) else _TrackedEdgeList(value)
+        self._edge_index = None
+
+    def _get_edge_index(self) -> dict[str, list[CycleEdge]]:
+        edges = self._edges_list
+        list_version = edges.version
+        endpoint_version = Edge._endpoint_version  # noqa: SLF001
+        if (
+            self._edge_index is not None
+            and self._edge_index_edges is edges
+            and self._edge_index_list_version == list_version
+            and self._edge_index_endpoint_version == endpoint_version
+        ):
+            return self._edge_index
+
+        index: dict[str, list[CycleEdge]] = defaultdict(list)
+        for edge in edges:
+            source_id = edge.source_id
+            target_id = edge.target_id
+            index[source_id].append(edge)
+            if target_id != source_id:
+                index[target_id].append(edge)
+
+        self._edge_index = index
+        self._edge_index_edges = edges
+        self._edge_index_list_version = list_version
+        self._edge_index_endpoint_version = endpoint_version
+        return index
+
     def get_vertex_edges(
         self,
         vertex_id: str,
@@ -2658,14 +2768,16 @@ class Graph:
         is_source: bool | None = None,
     ) -> list[CycleEdge]:
         """Returns a list of edges for a given vertex."""
-        # The idea here is to return the edges that have the vertex_id as source or target
-        # or both
-        return [
-            edge
-            for edge in self.edges
-            if (edge.source_id == vertex_id and is_source is not False)
-            or (edge.target_id == vertex_id and is_target is not False)
-        ]
+        if is_source is False and is_target is False:
+            return []
+        bucket = self._get_edge_index().get(vertex_id)
+        if not bucket:
+            return []
+        if is_source is False:
+            return [edge for edge in bucket if edge.target_id == vertex_id]
+        if is_target is False:
+            return [edge for edge in bucket if edge.source_id == vertex_id]
+        return list(bucket)
 
     def get_vertices_with_target(self, vertex_id: str) -> list[Vertex]:
         """Returns the vertices connected to a vertex."""

@@ -42,6 +42,13 @@ def types_compatible(output_types: list[str], input_types: list[str]) -> bool:
 
 
 class Edge:
+    _endpoint_version: int = 0
+
+    def __setattr__(self, name: str, value: object) -> None:
+        if name in ("source_id", "target_id") and name in self.__dict__ and self.__dict__[name] != value:
+            Edge._endpoint_version += 1
+        super().__setattr__(name, value)
+
     def __init__(self, source: Vertex, target: Vertex, edge: EdgeData):
         self.source_id: str = source.id if source else ""
         self.target_id: str = target.id if target else ""
