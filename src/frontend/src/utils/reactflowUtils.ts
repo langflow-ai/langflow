@@ -583,11 +583,6 @@ export function isValidConnection(
   return false;
 }
 
-export function looksLikeVariableName(value: unknown): boolean {
-  if (typeof value !== "string" || !value.trim()) return false;
-  return /^[A-Z][A-Z0-9_]*$/i.test(value.trim());
-}
-
 export function removeApiKeys(flow: FlowType): FlowType {
   const cleanFlow = cloneDeep(flow);
   cleanFlow.data!.nodes.forEach((node) => {
@@ -596,17 +591,11 @@ export function removeApiKeys(flow: FlowType): FlowType {
     for (const key in template) {
       const field = template[key];
 
-      if (field.password) {
-        // Preserve env/global variable names for api_key so imported flows
-        // can still resolve credentials, but strip any raw secrets.
-        if (
-          key === "api_key" &&
-          ((typeof field.value === "string" &&
-            looksLikeVariableName(field.value)) ||
-            field.load_from_db === true)
-        ) {
-          continue;
-        }
+      // The variable picker marks API key references with load_from_db.
+      if (
+        field.password &&
+        (key !== "api_key" || field.load_from_db !== true)
+      ) {
         field.value = "";
         field.load_from_db = false;
       }
