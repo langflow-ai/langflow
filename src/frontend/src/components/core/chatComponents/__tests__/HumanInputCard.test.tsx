@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { markHumanInputSubmitted } from "@/controllers/API/agui/human-input-card";
 import type { InteractiveContent } from "@/types/chat";
 import HumanInputCard from "../HumanInputCard";
 
 const mockResume = jest.fn();
+let mockIsPending = false;
 const mockConsume = jest.fn();
 const mockSetAwaitingInput = jest.fn();
 const mockSetIsBuilding = jest.fn();
@@ -12,7 +14,7 @@ jest.mock("@/contexts", () => ({
   queryClient: { invalidateQueries: jest.fn() },
 }));
 jest.mock("@/controllers/API/queries/workflows/use-resume-workflow", () => ({
-  useResumeWorkflow: () => ({ mutate: mockResume, isPending: false }),
+  useResumeWorkflow: () => ({ mutate: mockResume, isPending: mockIsPending }),
 }));
 jest.mock("@/controllers/API/agui/run-flow-bridge", () => ({
   consumeBackgroundEvents: (...args: unknown[]) => mockConsume(...args),
@@ -79,7 +81,10 @@ const _approval: InteractiveContent = {
 };
 
 describe("HumanInputCard", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIsPending = false;
+  });
 
   it("renders the prompt and one button per option", () => {
     render(<HumanInputCard content={_approval} onSubmit={jest.fn()} />);
@@ -170,7 +175,7 @@ describe("HumanInputCard", () => {
     expect(screen.getByTestId("human-input-decision-approve")).toBeDisabled();
   });
 
-  it("flips the header out of 'waiting' once a decision is submitted (BUG-07)", () => {
+  it("shows the submitted header only after the resume succeeds", () => {
     const content: InteractiveContent = { ..._approval, job_id: "job-1" };
     const { rerender } = render(<HumanInputCard content={content} />);
     // Before answering: the waiting header, not the submitted one.
@@ -178,7 +183,15 @@ describe("HumanInputCard", () => {
     expect(screen.queryByText("humanInput.submitted")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("human-input-decision-approve"));
-    // After a local choice: header reads submitted, never "waiting".
+    expect(screen.getByText("humanInput.waitingForInput")).toBeInTheDocument();
+    expect(markHumanInputSubmitted).not.toHaveBeenCalled();
+
+    const { onSuccess } = mockResume.mock.calls[0][1];
+    act(() => onSuccess());
+    expect(markHumanInputSubmitted).toHaveBeenCalledWith(
+      content.request_id,
+      "approve",
+    );
     expect(screen.getByText("humanInput.submitted")).toBeInTheDocument();
     expect(
       screen.queryByText("humanInput.waitingForInput"),
@@ -208,7 +221,7 @@ describe("HumanInputCard", () => {
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
     const { onSuccess } = mockResume.mock.calls[0][1];
-    onSuccess();
+    act(() => onSuccess());
     expect(mockSetAwaitingInput).toHaveBeenCalledWith(false);
     expect(mockSetIsBuilding).toHaveBeenCalledWith(true);
     // Resume reattach is silent: a continuation is not a user-initiated build, so it must not
@@ -223,11 +236,37 @@ describe("HumanInputCard", () => {
     );
   });
 
-  it("disables controls after a self-resume click (single-use)", () => {
+  it("disables decisions while the resume is pending", () => {
     const content: InteractiveContent = { ..._approval, job_id: "job-1" };
-    render(<HumanInputCard content={content} />);
+    const { rerender } = render(<HumanInputCard content={content} />);
     fireEvent.click(screen.getByTestId("human-input-decision-approve"));
+    mockIsPending = true;
+    rerender(<HumanInputCard content={content} />);
     expect(screen.getByTestId("human-input-decision-approve")).toBeDisabled();
+    expect(screen.getByTestId("human-input-decision-reject")).toBeDisabled();
+    expect(screen.queryByText("humanInput.submitted")).not.toBeInTheDocument();
+  });
+
+  it("keeps a failed decision out of the caches and allows a retry", () => {
+    const content: InteractiveContent = { ..._approval, job_id: "job-1" };
+    const { rerender } = render(<HumanInputCard content={content} />);
+    const approve = screen.getByTestId("human-input-decision-approve");
+    fireEvent.click(approve);
+    mockIsPending = true;
+    rerender(<HumanInputCard content={content} />);
+    const { onError } = mockResume.mock.calls[0][1];
+    act(() => onError(new Error("Connection lost")));
+    mockIsPending = false;
+    rerender(<HumanInputCard content={content} />);
+    expect(markHumanInputSubmitted).not.toHaveBeenCalled();
+    expect(screen.getByText("humanInput.waitingForInput")).toBeInTheDocument();
+    expect(mockSetErrorData).toHaveBeenCalledWith({
+      title: "humanInput.resumeFailed",
+      list: ["Connection lost"],
+    });
+    expect(approve).toBeEnabled();
+    fireEvent.click(approve);
+    expect(mockResume).toHaveBeenCalledTimes(2);
   });
 
   it("renders resolved on reload when content carries submitted_action", () => {
@@ -247,13 +286,15 @@ describe("HumanInputCard", () => {
     expect(mockResume).not.toHaveBeenCalled();
   });
 
-  it("keeps only the chosen option and removes the others after selecting", () => {
+  it("keeps only the confirmed option after the resume succeeds", () => {
     const content: InteractiveContent = { ..._approval, job_id: "job-1" };
     render(<HumanInputCard content={content} />);
     expect(
       screen.getByTestId("human-input-decision-reject"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("human-input-decision-approve"));
+    const { onSuccess } = mockResume.mock.calls[0][1];
+    act(() => onSuccess());
     expect(
       screen.getByTestId("human-input-decision-approve"),
     ).toBeInTheDocument();

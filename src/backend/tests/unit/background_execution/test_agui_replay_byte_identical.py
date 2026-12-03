@@ -84,10 +84,18 @@ def test_run_failed_already_enveloped_is_not_double_wrapped():
     assert json.loads(data_json) == enveloped
 
 
-def test_agui_worker_lost_terminal_is_left_untouched():
-    """AG-UI keeps its own RUN_ERROR terminal; the langflow wrap must not touch it."""
+def test_agui_worker_lost_replays_as_run_error():
     row = _row(7, {"type": "worker_lost"}, event_type="run_failed")
     frame = BackgroundExecutionService._row_to_frame(row, protocol="agui")
 
     data_json = frame.decode("utf-8").split("data: ", 1)[1].split("\n", 1)[0]
-    assert json.loads(data_json) == {"type": "worker_lost"}
+    assert json.loads(data_json) == {"type": "RUN_ERROR", "message": "Workflow worker was lost.", "code": "worker_lost"}
+
+
+def test_agui_replay_preserves_existing_run_error():
+    payload = {"type": "RUN_ERROR", "message": "original failure", "code": "original_code"}
+    row = _row(8, payload, event_type="run_failed")
+    frame = BackgroundExecutionService._row_to_frame(row, protocol="agui")
+
+    data_json = frame.decode("utf-8").split("data: ", 1)[1].split("\n", 1)[0]
+    assert json.loads(data_json) == payload

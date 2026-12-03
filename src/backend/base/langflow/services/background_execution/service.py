@@ -1115,19 +1115,14 @@ class BackgroundExecutionService(Service):
         from fastapi.sse import format_sse_event
 
         payload = row.payload
-        if (
-            protocol != "agui"
-            and getattr(row, "event_type", None) == "run_failed"
-            and isinstance(payload, dict)
-            and "event" not in payload
-        ):
-            # The watchdog/queued-fail paths persist a protocol-agnostic terminal
-            # marker (e.g. {"type": "worker_lost"}) because the run's pod is gone and
-            # no live error frame was produced. Shape it into the langflow wire
-            # envelope so a reattached client sees a recognizable terminal ``error``
-            # event instead of a bare {"type": ...} frame (BUG-01). agui carries its
-            # own RUN_ERROR terminal and is left untouched.
-            payload = {"event": "error", "data": payload}
+        if row.event_type == "run_failed" and isinstance(payload, dict) and "event" not in payload:
+            # The watchdog and queue persist failures before an adapter can frame them.
+            if protocol != "agui":
+                payload = {"event": "error", "data": payload}
+            elif payload.get("type") != "RUN_ERROR":
+                code = payload.get("type")
+                message = "Workflow worker was lost." if code == "worker_lost" else "Background workflow failed."
+                payload = {"type": "RUN_ERROR", "message": message, "code": code}
 
         separators = (",", ":") if protocol == "agui" else None
         return format_sse_event(data_str=json.dumps(payload, separators=separators), id=str(row.seq))

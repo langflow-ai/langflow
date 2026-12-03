@@ -33,6 +33,7 @@ from ag_ui.core import (
     ToolCallStartEvent,
 )
 
+from lfx.events.event_manager import is_non_fatal_error
 from lfx.utils.constants import MESSAGE_SENDER_USER
 
 # Langflow content-block types with no standard AG-UI primitive. They ride as
@@ -206,6 +207,9 @@ class AGUITranslator:
             events.append(RunFinishedEvent(run_id=self.run_id, thread_id=self.thread_id))
             return events
         if event_type == "error":
+            if is_non_fatal_error(data):
+                message = data.get("text") or "Workflow warning"
+                return [CustomEvent(name="langflow.warning", value={"message": str(message)})]
             events = self._drain_messages()
             # The ``error`` payload varies by emission path: a full ErrorMessage
             # dump carries the reason in ``text``; the minimal path sends

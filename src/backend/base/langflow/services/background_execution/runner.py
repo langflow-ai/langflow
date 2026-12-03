@@ -22,6 +22,7 @@ from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+from lfx.events.event_manager import is_non_fatal_error
 from lfx.log.logger import logger
 from lfx.workflow.adapters.langflow import WORKFLOW_OUTPUT_CAPTURE_EVENT, WORKFLOW_STOP_CHECKPOINT_EVENT
 
@@ -363,19 +364,8 @@ class JobRunner:
                     output_data = payload.get("data")
                     if isinstance(output_data, dict):
                         output_events.append(output_data)
-                if event_type == self._adapter.terminal_error_type:
-                    # Only a FATAL error terminates the run. A component may emit an
-                    # ``error`` event that is a non-fatal notice (``data.error`` falsy);
-                    # treating that as terminal recorded a completed run as FAILED while
-                    # the stream still ended with ``end`` (BUG-01). Default to fatal when
-                    # the shape is unexpected so a real error is never swallowed.
-                    err_data = payload.get("data") if isinstance(payload, dict) else None
-                    # Fatal unless ``data.error`` is explicitly present and falsy. A dict with
-                    # no ``error`` key is an unexpected shape, so it defaults to fatal too — a
-                    # real error is never swallowed.
-                    is_fatal = not (isinstance(err_data, dict) and "error" in err_data and not err_data["error"])
-                    if is_fatal:
-                        errored_payload = payload
+                if event_type == self._adapter.terminal_error_type and not is_non_fatal_error(payload.get("data")):
+                    errored_payload = payload
             else:
                 await self._bus.publish(
                     str(job_id),

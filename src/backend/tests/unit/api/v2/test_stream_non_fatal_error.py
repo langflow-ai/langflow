@@ -1,12 +1,4 @@
-"""BUG-01 (stream path): a non-fatal ``error`` notice must not fail a streamed run.
-
-The streaming generator flips ``terminal_error_seen`` on any event whose translated
-type is the adapter's terminal error, which drove telemetry ``run_success=False`` and
-suppressed the agui side-channel mirror for the rest of the run — even when the
-component only emitted a non-fatal notice (``data.error`` falsy) and the run then ended
-normally. This mirrors the background runner fix: terminal only when ``data.error`` is
-truthy (or the shape is unexpected).
-"""
+"""A non-fatal error notice leaves the workflow stream open in both protocols."""
 
 import json
 import time
@@ -30,13 +22,14 @@ from lfx.workflow.converters import ParsedWorkflowRun
     ],
     ids=["non-fatal", "no-flag-fatal", "fatal"],
 )
-async def test_stream_error_terminal_only_when_fatal(monkeypatch, error_data, expect_success):
+@pytest.mark.parametrize("protocol", ["langflow", "agui"])
+async def test_stream_error_terminal_only_when_fatal(monkeypatch, error_data, expect_success, protocol):
     from langflow.api.v2 import workflow_execution
     from langflow.services import deps
 
     flow = SimpleNamespace(id=uuid4(), user_id=uuid4(), name="Stream policy", data={"nodes": [], "edges": []})
     user = SimpleNamespace(id=flow.user_id, is_superuser=False)
-    parsed = ParsedWorkflowRun(flow_id=str(flow.id))
+    parsed = ParsedWorkflowRun(flow_id=str(flow.id), emit_v1_side_channel=True)
 
     async def emit(**kwargs):
         manager = kwargs["event_manager"]
@@ -47,10 +40,10 @@ async def test_stream_error_terminal_only_when_fatal(monkeypatch, error_data, ex
     telemetry = SimpleNamespace(log_package_run=AsyncMock())
     monkeypatch.setattr(workflow_execution, "generate_flow_events", emit)
     monkeypatch.setattr(deps, "get_telemetry_service", lambda: telemetry)
-    adapter = get_stream_adapter("langflow", StreamAdapterContext(run_id="run-1", thread_id="thread-1"))
+    adapter = get_stream_adapter(protocol, StreamAdapterContext(run_id="run-1", thread_id="thread-1"))
 
-    _ = [
-        frame
+    frames = [
+        json.loads(frame.decode().split("data: ", 1)[1].splitlines()[0])
         async for frame, _event_type in workflow_execution._stream_event_frames(
             adapter=adapter,
             flow_id=flow.id,
@@ -58,7 +51,7 @@ async def test_stream_error_terminal_only_when_fatal(monkeypatch, error_data, ex
             background_tasks=BackgroundTasks(),
             parsed=parsed,
             current_user=user,
-            protocol="langflow",
+            protocol=protocol,
             execution_family=FAMILY_WORKFLOW_V2,
             execution_timeout=None,
         )
@@ -67,3 +60,17 @@ async def test_stream_error_terminal_only_when_fatal(monkeypatch, error_data, ex
     telemetry.log_package_run.assert_awaited_once()
     run_payload = telemetry.log_package_run.await_args.args[0]
     assert run_payload.run_success is expect_success
+
+    if protocol == "agui":
+        if expect_success:
+            assert frames[-1]["type"] == "RUN_FINISHED"
+            assert not any(frame["type"] == "RUN_ERROR" for frame in frames)
+            assert {"type": "CUSTOM", "name": "langflow.warning", "value": {"message": error_data["text"]}} in frames
+            assert not any(
+                frame.get("name") == "langflow.event" and frame["value"]["event_type"] == "error" for frame in frames
+            )
+        else:
+            assert frames[-1]["type"] == "RUN_ERROR"
+    else:
+        assert frames[0] == {"event": "error", "data": error_data}
+        assert frames[-1]["event"] == "end"
