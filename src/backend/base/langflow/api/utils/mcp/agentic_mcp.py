@@ -19,6 +19,7 @@ from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_variable_service
 from langflow.services.variable.base import VariableService
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
+from langflow.services.variable.runtime_policy import env_import_allowed
 
 
 async def _missing_variable_names(
@@ -81,6 +82,11 @@ async def initialize_agentic_global_variables(session: AsyncSession) -> None:
         variables_skipped = 0
 
         for user in users:
+            if not await env_import_allowed(user.id):
+                # An account an extension keeps out of the automatic defaults (a serving plane's deployers and service
+                # accounts, whose variables are theirs to create) gets none of these either.
+                await logger.adebug(f"Skipping agentic variables for user id {user.id}")
+                continue
             try:
                 await logger.adebug(f"Initializing agentic variables for user: {user.username}")
 
@@ -170,6 +176,10 @@ async def initialize_agentic_user_variables(user_id: UUID | str, session: AsyncS
     # Only initialize if agentic experience is enabled
     if not settings_service.settings.agentic_experience:
         await logger.adebug(f"Agentic experience disabled, skipping agentic variables for user {user_id}")
+        return
+
+    if not await env_import_allowed(user_id):
+        await logger.adebug(f"Skipping agentic variables for user {user_id}")
         return
 
     await logger.adebug(f"Initializing agentic variables for user {user_id}")
