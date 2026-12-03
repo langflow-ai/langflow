@@ -1,4 +1,7 @@
-const NextPlaidIcon = ({ isDark = false, ...props }) => {
+import { useDarkStore } from "@/stores/darkStore";
+
+const NextPlaidIcon = (props) => {
+  const isDark = useDarkStore((state) => state.dark);
   const cell = isDark ? "white" : "#7c3aed";
   const cellAlt = isDark ? "white" : "#a78bfa";
 
