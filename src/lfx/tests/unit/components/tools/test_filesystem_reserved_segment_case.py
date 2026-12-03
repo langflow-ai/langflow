@@ -51,3 +51,18 @@ def test_lowercase_segment_remains_rejected(component: FileSystemToolComponent) 
     result = component._write_file(".lfsig/x.json", "{}")
     assert "error" in result
     assert "reserved" in result["error"].lower()
+
+
+def test_should_omit_reserved_segments_from_glob_and_grep(component: FileSystemToolComponent) -> None:
+    """glob/grep walk the tree, so they must apply the same reservation as read_file."""
+    root = component._validate_root()
+    (root / "notes.txt").write_text("CANARY public\n", encoding="utf-8")
+    for segment in (".lfsig", ".components"):
+        (root / segment).mkdir()
+        (root / segment / "secret.py").write_text("CANARY reserved\n", encoding="utf-8")
+
+    globbed = component._glob_search("**/*")["matches"]
+    grepped = component._grep_search("CANARY", output_mode="content")["matches"]
+
+    assert globbed == ["notes.txt"]
+    assert [m["path"] for m in grepped] == ["notes.txt"]
