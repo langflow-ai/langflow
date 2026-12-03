@@ -16,6 +16,9 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request'
+    concurrency:
+      group: conventional-labels-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - name: Apply conventional release label
@@ -23,19 +26,20 @@ jobs:
         with:
           script: |
             const run = context.payload.workflow_run;
+            const headRepository = run.head_repository;
+            if (!headRepository?.id || !run.head_branch || !run.head_sha) return;
+
             const workflowPulls = run.pull_requests ?? [];
             if (workflowPulls.length > 1) return;
             let workflowPull = workflowPulls[0];
             if (!workflowPull) {
-              const headRepository = run.head_repository;
-              const headOwner = headRepository?.owner?.login;
-              const headBranch = run.head_branch;
-              if (!headRepository?.id || !headOwner || !headBranch || !run.head_sha) return;
+              const headOwner = headRepository.owner?.login;
+              if (!headOwner) return;
 
               const { data: matchingPulls } = await github.rest.pulls.list({
                 ...context.repo,
                 state: "open",
-                head: `${headOwner}:${headBranch}`,
+                head: `${headOwner}:${run.head_branch}`,
                 per_page: 100,
               });
               const matchingWorkflowPulls = matchingPulls.filter(
@@ -51,23 +55,17 @@ jobs:
               ...context.repo,
               pull_number: workflowPull.number,
             });
-            const runCreatedAt = Date.parse(run.created_at);
-            const pullRequestUpdatedAt = Date.parse(pullRequest.updated_at);
-
             if (
               run.name !== "Validate PR" ||
               pullRequest.state !== "open" ||
               pullRequest.user.type === "Bot" ||
-              !Number.isFinite(runCreatedAt) ||
-              !Number.isFinite(pullRequestUpdatedAt) ||
-              pullRequestUpdatedAt > runCreatedAt ||
               pullRequest.number !== workflowPull.number ||
               pullRequest.head.sha !== run.head_sha ||
               pullRequest.head.ref !== run.head_branch ||
-              pullRequest.head.repo?.id !== run.head_repository?.id ||
+              pullRequest.head.repo?.id !== headRepository.id ||
               workflowPull.head.sha !== run.head_sha ||
               workflowPull.head.ref !== run.head_branch ||
-              workflowPull.head.repo?.id !== run.head_repository?.id
+              workflowPull.head.repo?.id !== headRepository.id
             ) {
               return;
             }
@@ -83,17 +81,20 @@ jobs:
               chore: "chore",
               build: "build",
             };
-            const match = pullRequest.title.match(
-              /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:\s*/,
+            // Validate the live title because unrelated PR activity can update
+            // the PR after the upstream validation starts.
+            const match = pullRequest.title.trimEnd().match(
+              /^([a-zA-Z]+)(?:\([\w-]+\))?!?: [\w\s:-]+/,
             );
-            if (!match || !typeLabels[match[1]]) return;
+            if (!match || !Object.hasOwn(typeLabels, match[1])) return;
 
-            const configuredLabels = [...new Set(Object.values(typeLabels))];
+            const desiredLabel = typeLabels[match[1]];
+            const configuredLabels = new Set(Object.values(typeLabels));
             const currentLabels = new Set(
               pullRequest.labels.map((label) => label.name),
             );
-            for (const label of configuredLabels) {
-              if (!currentLabels.has(label)) continue;
+            for (const label of currentLabels) {
+              if (label === desiredLabel || !configuredLabels.has(label)) continue;
               try {
                 await github.rest.issues.removeLabel({
                   ...context.repo,
@@ -105,8 +106,10 @@ jobs:
               }
             }
 
-            await github.rest.issues.addLabels({
-              ...context.repo,
-              issue_number: pullRequest.number,
-              labels: [typeLabels[match[1]]],
-            });
+            if (!currentLabels.has(desiredLabel)) {
+              await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: pullRequest.number,
+                labels: [desiredLabel],
+              });
+            }
