@@ -1,6 +1,6 @@
 # lfx-acedatacloud
 
-An optional Langflow extension with an Ace Data Cloud model provider, service actions and task readers. Install the published [0.1.10 aggregate](https://pypi.org/project/lfx-acedatacloud/0.1.10/) for Chat Completions and media components. The independent [Veo 0.1.12 package](https://pypi.org/project/lfx-acedatacloud-veo/0.1.12/) includes newer frame and reference-image modes.
+An optional Langflow extension with an Ace Data Cloud model provider, service actions and task readers. Install the published [0.1.10 aggregate](https://pypi.org/project/lfx-acedatacloud/0.1.10/) for Chat Completions and media components. The independent [Veo 0.1.13 package](https://pypi.org/project/lfx-acedatacloud-veo/0.1.13/) includes newer frame and reference-image modes.
 
 This checkout contains the unreleased 0.2.0.dev0 bundle. Install the local directory using the development command below to use protocol-aware discovery and native Messages.
 
