@@ -50,10 +50,13 @@ def test_label_workflow_is_trusted_handoff_without_untrusted_code_execution() ->
     assert "actions/checkout" not in LABEL_PATH.read_text(encoding="utf-8")
     assert "download-artifact" not in LABEL_PATH.read_text(encoding="utf-8")
 
+    concurrency = workflow["jobs"]["label"]["concurrency"]
+    assert "workflow_run.head_repository.id" in concurrency["group"]
+    assert "workflow_run.head_branch" in concurrency["group"]
+    assert concurrency["cancel-in-progress"] is False
+
     script = _label_script()
     assert "pulls.list" in script
-    assert "head_repository?.id" in script
-    assert "created_at" in script
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")
@@ -126,11 +129,34 @@ reset();
 
 state.pullRequest.user = {{ type: "User" }};
 state.pullRequest.updated_at = "2026-12-03T15:01:00Z";
+state.pullRequest.labels = [{{ name: "lgtm" }}];
 await invoke();
-assert(state.calls.length === 0, "PR edited during validation mutated labels");
+assert(state.calls.length === 1 && state.calls[0][0] === "add" &&
+  state.calls[0][1].labels[0] === "bug", "unrelated label activity prevented conventional labeling");
 reset();
 
-state.pullRequest.updated_at = "2026-12-03T14:59:00Z";
+state.pullRequest.labels.push({{ name: "bug" }});
+await invoke();
+assert(state.calls.length === 0, "already-correct label was rewritten");
+reset();
+
+state.pullRequest.title = "fix:";
+await invoke();
+assert(state.calls.length === 0, "invalid live title mutated labels");
+reset();
+
+state.pullRequest.title = "constructor: not a configured type";
+await invoke();
+assert(state.calls.length === 0, "unconfigured title type mutated labels");
+reset();
+
+state.pullRequest.title = "feat(api)!: adopt new endpoint";
+await invoke();
+assert(state.calls.length === 2 && state.calls[0][0] === "remove" &&
+  state.calls[0][1].name === "bug" && state.calls[1][0] === "add" &&
+  state.calls[1][1].labels[0] === "enhancement", "live title change did not update the conventional label");
+reset();
+
 state.run.pull_requests = [
   {{ number: 43, head: {{ sha: "fork-sha", ref: "fix/fork", repo: {{ id: 20 }} }} }},
   {{ number: 44, head: {{ sha: "fork-sha", ref: "fix/fork", repo: {{ id: 20 }} }} }},
@@ -145,6 +171,12 @@ assert(state.calls.length === 0, "stale workflow run mutated labels");
 reset();
 
 state.run.pull_requests = [{{ number: 43, head: {{ sha: "fork-sha", ref: "fix/fork", repo: {{ id: 20 }} }} }}];
+state.pullRequest.head.repo.id = 21;
+await invoke();
+assert(state.calls.length === 0, "mismatched head repository mutated labels");
+reset();
+
+state.pullRequest.head.repo.id = 20;
 state.pullRequest.labels = [{{ name: "bug" }}];
 state.removeStatus = 404;
 await invoke();
