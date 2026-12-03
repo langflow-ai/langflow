@@ -757,15 +757,18 @@ async def test_a_record_that_fails_to_save_does_not_leave_the_child_running(
     with pytest.raises(RuntimeError, match="response already started"):
         await _run_and_hang_up(client, logged_in_headers_super_user, break_the_record)
 
-    # Killed before the record was read, so the child is gone at once instead of finishing its checks.
-    status = subprocess.run(  # noqa: ASYNC221, S603
-        ["ps", "-o", "stat=", "-p", str(pids[0])],  # noqa: S607
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    # ps may append flags to the state, such as "Zl" for a multithreaded zombie on Linux.
-    assert status.stdout.strip()[:1] in {"", "Z"}
+    # Killed before the record was read, so the child ends instead of finishing its checks.
+    # SIGKILL is sent at once, but a busy runner can take a moment to schedule the exit.
+    deadline = asyncio.get_running_loop().time() + 5
+    while True:
+        try:
+            alive = psutil.Process(pids[0]).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            alive = False
+        if not alive or asyncio.get_running_loop().time() > deadline:
+            break
+        await asyncio.sleep(0.05)
+    assert not alive
 
 
 async def test_an_unreadable_record_says_where_it_is(client, logged_in_headers_super_user, config_dir):
