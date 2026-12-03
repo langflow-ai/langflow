@@ -1,0 +1,112 @@
+name: Label PR after validation
+
+on:
+  workflow_run:
+    workflows: [Validate PR]
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  label:
+    name: Label PR
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Apply conventional release label
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const workflowPulls = run.pull_requests ?? [];
+            if (workflowPulls.length > 1) return;
+            let workflowPull = workflowPulls[0];
+            if (!workflowPull) {
+              const headRepository = run.head_repository;
+              const headOwner = headRepository?.owner?.login;
+              const headBranch = run.head_branch;
+              if (!headRepository?.id || !headOwner || !headBranch || !run.head_sha) return;
+
+              const { data: matchingPulls } = await github.rest.pulls.list({
+                ...context.repo,
+                state: "open",
+                head: `${headOwner}:${headBranch}`,
+                per_page: 100,
+              });
+              const matchingWorkflowPulls = matchingPulls.filter(
+                (pull) =>
+                  pull.head?.sha === run.head_sha &&
+                  pull.head.repo?.id === headRepository.id,
+              );
+              if (matchingWorkflowPulls.length !== 1) return;
+              workflowPull = matchingWorkflowPulls[0];
+            }
+
+            const { data: pullRequest } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: workflowPull.number,
+            });
+            const runCreatedAt = Date.parse(run.created_at);
+            const pullRequestUpdatedAt = Date.parse(pullRequest.updated_at);
+
+            if (
+              run.name !== "Validate PR" ||
+              pullRequest.state !== "open" ||
+              pullRequest.user.type === "Bot" ||
+              !Number.isFinite(runCreatedAt) ||
+              !Number.isFinite(pullRequestUpdatedAt) ||
+              pullRequestUpdatedAt > runCreatedAt ||
+              pullRequest.number !== workflowPull.number ||
+              pullRequest.head.sha !== run.head_sha ||
+              pullRequest.head.ref !== run.head_branch ||
+              pullRequest.head.repo?.id !== run.head_repository?.id ||
+              workflowPull.head.sha !== run.head_sha ||
+              workflowPull.head.ref !== run.head_branch ||
+              workflowPull.head.repo?.id !== run.head_repository?.id
+            ) {
+              return;
+            }
+
+            const typeLabels = {
+              feat: "enhancement",
+              fix: "bug",
+              docs: "documentation",
+              style: "style",
+              refactor: "refactor",
+              perf: "performance",
+              test: "test",
+              chore: "chore",
+              build: "build",
+            };
+            const match = pullRequest.title.match(
+              /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:\s*/,
+            );
+            if (!match || !typeLabels[match[1]]) return;
+
+            const configuredLabels = [...new Set(Object.values(typeLabels))];
+            const currentLabels = new Set(
+              pullRequest.labels.map((label) => label.name),
+            );
+            for (const label of configuredLabels) {
+              if (!currentLabels.has(label)) continue;
+              try {
+                await github.rest.issues.removeLabel({
+                  ...context.repo,
+                  issue_number: pullRequest.number,
+                  name: label,
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+
+            await github.rest.issues.addLabels({
+              ...context.repo,
+              issue_number: pullRequest.number,
+              labels: [typeLabels[match[1]]],
+            });
