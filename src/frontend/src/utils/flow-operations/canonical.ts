@@ -14,7 +14,7 @@
  */
 
 import { invalidGraph } from "./errors";
-import { keyedListAt, NODE_SCHEMA } from "./schema";
+import { type KeyedList, keyedListAt, keyOf, NODE_SCHEMA } from "./schema";
 
 type JsonObject = Record<string, unknown>;
 
@@ -133,24 +133,25 @@ export function isRowPosition(value: unknown): value is number {
  * without them. Ids compare by UTF-16 code units, as the engine sorts them.
  */
 export function orderedRows<T>(rows: T[]): T[] {
-  const idKey = NODE_SCHEMA.table.key[0] as string;
-  const positionKey = NODE_SCHEMA.table.position as string;
-  const positioned = rows.every(
-    (row) =>
-      isObject(row) &&
-      isRowPosition(row[positionKey]) &&
-      typeof row[idKey] === "string",
-  );
-  if (!positioned) return [...rows];
-  return [...rows].sort((left, right) => {
-    const a = left as JsonObject;
-    const b = right as JsonObject;
-    const byPosition = (a[positionKey] as number) - (b[positionKey] as number);
-    if (byPosition !== 0) return byPosition;
-    const aId = a[idKey] as string;
-    const bId = b[idKey] as string;
-    return aId < bId ? -1 : aId > bId ? 1 : 0;
-  });
+  return orderedItems(NODE_SCHEMA.table, rows);
+}
+
+function orderedItems<T>(list: KeyedList, items: T[]): T[] {
+  const entries = [];
+  for (const item of items) {
+    const key = keyOf(list, item);
+    const position = isObject(item) ? item[list.position] : undefined;
+    if (key === null || !isRowPosition(position)) return [...items];
+    entries.push({ item, key, position });
+  }
+  return entries
+    .sort((a, b) => {
+      if (!Object.is(a.position, b.position)) {
+        return a.position - b.position || (Object.is(a.position, -0) ? -1 : 1);
+      }
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    })
+    .map(({ item }) => item);
 }
 
 /** The object a handle string encodes (JSON with `œ` for `"`), or null when it encodes none. */
@@ -184,18 +185,24 @@ function byId(entries: unknown[], idKey: string): JsonObject | null {
   return result;
 }
 
-function tableAsCollection(
+function listAsCollection(
   node: JsonObject,
-  key: string,
-  field: unknown,
+  path: string[],
+  items: unknown,
   keyed: boolean,
 ): unknown {
-  if (!isObject(field) || !Array.isArray(field.value)) return field;
-  const path = ["data", "node", "template", key, "value"];
-  if (keyedListAt(node, path) !== NODE_SCHEMA.table) return field;
-  if (!keyed) return { ...field, value: orderedRows(field.value) };
-  const rows = byId(field.value, NODE_SCHEMA.table.key[0] as string);
-  return rows ? { ...field, value: rows } : field;
+  if (!Array.isArray(items)) return items;
+  const list = keyedListAt(node, path);
+  if (!list) return items;
+  if (!keyed) return orderedItems(list, items);
+
+  const byKey = Object.create(null) as JsonObject;
+  for (const item of items) {
+    const key = keyOf(list, item);
+    if (key === null || Object.hasOwn(byKey, key)) return items;
+    byKey[key] = item;
+  }
+  return byKey;
 }
 
 function canonicalNode(node: unknown, keyed: boolean): unknown {
@@ -204,15 +211,33 @@ function canonicalNode(node: unknown, keyed: boolean): unknown {
   const data = result.data;
   if (!isObject(data) || !isObject(data.node)) return result;
   const nodeData = without(data.node, NODE_DATA_VIEW_STATE);
+  if ("outputs" in nodeData) {
+    nodeData.outputs = listAsCollection(
+      node,
+      ["data", "node", "outputs"],
+      nodeData.outputs,
+      keyed,
+    );
+  }
   const template = nodeData.template;
   if (isObject(template)) {
     const fields: JsonObject = {};
     for (const [key, field] of Object.entries(template)) {
       if (NODE_SCHEMA.templateViewState.has(key)) continue;
-      const visible = isObject(field)
-        ? without(field, NODE_SCHEMA.fieldViewState)
-        : field;
-      fields[key] = tableAsCollection(node, key, visible, keyed);
+      if (!isObject(field)) {
+        fields[key] = field;
+        continue;
+      }
+      const visible = without(field, NODE_SCHEMA.fieldViewState);
+      if ("value" in field) {
+        visible.value = listAsCollection(
+          node,
+          ["data", "node", "template", key, "value"],
+          field.value,
+          keyed,
+        );
+      }
+      fields[key] = visible;
     }
     nodeData.template = fields;
   }
@@ -220,12 +245,34 @@ function canonicalNode(node: unknown, keyed: boolean): unknown {
   return result;
 }
 
-function canonicalEdge(edge: unknown): unknown {
+function handleWithTypeSets(handle: JsonObject): JsonObject {
+  const normalized = { ...handle };
+  for (const key of ["inputTypes", "output_types"]) {
+    const types = handle[key];
+    if (Array.isArray(types)) {
+      const byText = new Map(types.map((type) => [canonicalJson(type), type]));
+      normalized[key] = [...byText.keys()]
+        .sort()
+        .map((text) => byText.get(text));
+    }
+  }
+  return normalized;
+}
+
+function canonicalEdge(edge: unknown, keyed: boolean): unknown {
   if (!isObject(edge)) return edge;
   const result = without(edge, NODE_SCHEMA.edgeViewState);
   for (const key of EDGE_HANDLE_KEYS) {
     const parsed = parseHandle(result[key]);
-    if (parsed) result[key] = parsed;
+    if (parsed) result[key] = keyed ? handleWithTypeSets(parsed) : parsed;
+  }
+  if (keyed && isObject(result.data)) {
+    const data = { ...result.data };
+    for (const key of EDGE_HANDLE_KEYS) {
+      const handle = data[key];
+      if (isObject(handle)) data[key] = handleWithTypeSets(handle);
+    }
+    result.data = data;
   }
   return result;
 }
@@ -250,7 +297,9 @@ export function canonicalGraph(flowData: JsonObject, keyed = true): JsonObject {
     const entries = graph[key];
     if (!Array.isArray(entries)) continue;
     const canonical = entries.map((entry) =>
-      key === "nodes" ? canonicalNode(entry, keyed) : canonicalEdge(entry),
+      key === "nodes"
+        ? canonicalNode(entry, keyed)
+        : canonicalEdge(entry, keyed),
     );
     if (keyed) {
       graph[key] = byId(canonical, "id") ?? canonical;

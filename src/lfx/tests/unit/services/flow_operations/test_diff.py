@@ -143,14 +143,13 @@ def test_a_type_change_is_a_plain_set_field():
     }
 
 
-def test_a_removed_definition_key_rewrites_the_definition_unit():
+def test_a_removed_definition_key_is_deleted_on_its_own():
     target = _graph()
     del _template(target, "a")["text"]["type"]
 
     (operation,) = _replays(_graph(), target)
 
     assert [(update.op, update.path) for update in operation.updates] == [
-        ("set_field", ("data", "node", "template", "text", "name")),
         ("delete_field", ("data", "node", "template", "text", "type")),
     ]
 
@@ -168,9 +167,9 @@ def test_arrays_outside_keyed_lists_are_replaced_whole():
 
 def test_outputs_are_written_per_item():
     base = _graph()
-    base["nodes"][0]["data"]["node"]["outputs"] = [{"name": "a"}, {"name": "b"}]
+    base["nodes"][0]["data"]["node"]["outputs"] = [{"name": "a", "__pos__": 1}, {"name": "b", "__pos__": 2}]
     target = copy.deepcopy(base)
-    target["nodes"][0]["data"]["node"]["outputs"][1] = {"name": "c"}
+    target["nodes"][0]["data"]["node"]["outputs"][1] = {"name": "c", "__pos__": 2}
 
     (operation,) = _replays(base, target)
 

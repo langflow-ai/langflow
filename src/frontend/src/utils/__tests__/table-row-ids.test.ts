@@ -114,16 +114,16 @@ describe("withTableRowIds", () => {
   it("renumbers the table when no position fits between two rows", () => {
     const rows = [
       { __id__: "r0", __pos__: 0.5, key: "z" },
-      { __id__: "r1", __pos__: 1, key: "a" },
-      { key: "new" },
-      { __id__: "r2", __pos__: 1 + Number.EPSILON, key: "b" },
+      { __id__: "a", __pos__: 1, key: "a" },
+      { __id__: "m", key: "new" },
+      { __id__: "b", __pos__: 1 + Number.EPSILON, key: "b" },
+      { __id__: "r4", __pos__: 0.25, key: "y" },
     ];
 
     const result = withTableRowIds(rows);
 
-    expect(result.map((row) => row.key)).toEqual(["z", "a", "new", "b"]);
-    expect(positions(result)).toEqual([1, 2, 3, 4]);
-    expect(ids(result).slice(0, 2)).toEqual(["r0", "r1"]);
+    expect(result.map((row) => row.key)).toEqual(["z", "a", "new", "b", "y"]);
+    expect(positions(result)).toEqual([2, 3, 4, 5, 1]);
   });
 
   it("keeps the positions of rows stored out of order", () => {

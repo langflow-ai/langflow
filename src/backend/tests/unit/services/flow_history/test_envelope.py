@@ -140,7 +140,8 @@ def _with_secrets(revision: int, request_id: UUID) -> RecordedOperation:
     )
 
 
-def test_a_removed_part_is_stored_and_decoded():
+@pytest.mark.parametrize("part_path", [("config",), ()])
+def test_a_removed_part_is_stored_and_decoded(part_path):
     operation = parse_flow_operation(
         {
             "type": "update_nodes",
@@ -159,11 +160,11 @@ def test_a_removed_part_is_stored_and_decoded():
         actor_user_id=ALICE,
         request_id=uuid4(),
         operation=operation,
-        secrets=((SecretPart(path=("config",), kind="removed"),),),
+        secrets=((SecretPart(path=part_path, kind="removed"),),),
     )
     envelope = encode_envelope([recorded])
 
-    assert _first_write(envelope)["secrets"] == [{"path": ["config"], "kind": "removed"}]
+    assert _first_write(envelope)["secrets"] == [{"path": list(part_path), "kind": "removed"}]
     (decoded,) = decode_row(_row(envelope, 1, 1))
     assert decoded == recorded
 
@@ -226,7 +227,6 @@ def test_a_write_stores_its_secret_parts_and_decoding_keeps_them_beside_the_oper
             ),
             id="part inside a part",
         ),
-        pytest.param(lambda write: write.update(secrets=[{"path": [], "kind": "removed"}]), id="removed whole"),
         pytest.param(lambda write: write.update(secrets=[]), id="empty list"),
         pytest.param(lambda write: write.update(secrets=None), id="null"),
         pytest.param(lambda write: write.update({"secret": "literal"}), id="the old class"),

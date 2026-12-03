@@ -311,7 +311,10 @@ function keyedList(
     throw invalidOperation(
       `${context}.path[${index}]: selector on a value that is not a list`,
     );
-  return state.listIndex(list, value, `${context}.path[${index}]`);
+  const location = `${context}.path[${index}]`;
+  const items = state.listIndex(list, value, location);
+  items.requirePositions(location, invalidOperation);
+  return items;
 }
 
 /** Write or delete the last segment of the update's path. Return what it replaced or removed, or ABSENT. */
@@ -376,16 +379,15 @@ function applyFieldUpdate(
   }
   if (inverses) {
     const current = readLast(state, node, parent, path, context);
-    inverses.record(state, node, parent, update, current, context);
+    inverses.record(update, current);
   }
   const before = writeLast(state, node, parent, update, context);
-  // A write inside a keyed list item must leave its key alone, and a table row its position.
+  // A write inside a keyed list item must preserve its key and numeric position.
   for (const step of [...steps].reverse()) {
     const item = step.items.items[step.items.slots.get(step.key)!];
     if (keyOf(step.items.list, item) !== step.key)
       throw invalidOperation(`${context}: cannot change a list item's key`);
-    if (step.items.list.kind === "table")
-      step.items.requirePosition(item, context, invalidOperation);
+    step.items.requirePosition(item, context, invalidOperation);
   }
   return before;
 }
@@ -402,40 +404,10 @@ class FieldInverses {
 
   /** Record what undoes `update`; called before it is applied. */
   record(
-    state: GraphState,
-    node: JsonObject,
-    parent: unknown,
     update: FieldUpdate,
     current: { exists: boolean; value?: unknown },
-    context: string,
   ): void {
     const { path } = update;
-    const last = path[path.length - 1];
-    if (isSelector(last) && update.op === "delete_field" && current.exists) {
-      // Removing a natural-list item that is not last cannot be undone by a
-      // selector write, which appends; the whole list is written back. A
-      // table's order is its rows' positions, so its rows need no such care.
-      const items = keyedList(
-        state,
-        node,
-        path,
-        path.length - 1,
-        parent,
-        context,
-      );
-      if (
-        items.list.kind === "natural" &&
-        items.slots.get(selectorKey(last)) !== items.items.length - 1
-      ) {
-        this.entries.push({
-          id: update.id,
-          op: "set_field",
-          path: path.slice(0, -1),
-          value: cloneDeep(items.items),
-        });
-        return;
-      }
-    }
     if (!current.exists) {
       if (update.op === "set_field")
         this.entries.push({ id: update.id, op: "delete_field", path });
