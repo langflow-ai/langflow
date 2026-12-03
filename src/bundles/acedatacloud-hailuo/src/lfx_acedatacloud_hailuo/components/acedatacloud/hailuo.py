@@ -7,6 +7,6 @@ class HailuoGenerateComponent(AceGenerationComponent):
     display_name = "Hailuo Generate by Ace Data Cloud"
     description = "Generate a Hailuo video from text or a first image."
     icon = "Hailuo"
-    documentation = "https://docs.langflow.org/bundles-ace-hailuo"
+    documentation = "https://github.com/AceDataCloud/LangflowAceDataCloud/blob/main/guides/hailuo.md"
     service_name = "hailuo"
     inputs = generation_inputs("hailuo")

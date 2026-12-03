@@ -117,6 +117,10 @@ def test_hailuo_forms_and_same_task_fixture(monkeypatch: pytest.MonkeyPatch) -> 
     retrieved, _ = create_component_template(component_extractor=HailuoRetrieveTaskComponent())
     assert {"prompt", "model", "first_image_url"} <= set(generated["field_order"])
     assert "task_id" in retrieved["field_order"]
+    assert (
+        generated["documentation"] == "https://github.com/AceDataCloud/LangflowAceDataCloud/blob/main/guides/hailuo.md"
+    )
+    assert retrieved["documentation"] == generated["documentation"]
     calls = []
 
     async def transport(path: str, key: str, body: dict, **_: object) -> dict:
