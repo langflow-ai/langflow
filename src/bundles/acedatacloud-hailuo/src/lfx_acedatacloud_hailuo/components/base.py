@@ -103,6 +103,21 @@ def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any
     if set(extra) & set(body):
         msg = "Additional parameters may not override a visible or fixed field."
         raise ValueError(msg)
+    extra = dict(extra)
+    if extra.get("async") is not None:
+        value = extra["async"]
+        if isinstance(value, bool):
+            pass
+        elif type(value) is int and value in (0, 1):
+            extra["async"] = bool(value)
+        elif isinstance(value, str) and value.strip().lower() in ("true", "false", "1", "0"):
+            extra["async"] = value.strip().lower() in ("true", "1")
+        else:
+            msg = "Async must be true or false."
+            raise ValueError(msg)
+    if extra.get("callback_url") is not None and not isinstance(extra["callback_url"], str):
+        msg = "Callback URL must be a string."
+        raise ValueError(msg)
     body.update({k: v for k, v in extra.items() if v is not None})
     if body.get("model") not in {"minimax-t2v", "minimax-i2v", "minimax-i2v-director"}:
         msg = "Choose a supported Hailuo model."

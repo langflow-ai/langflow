@@ -65,6 +65,31 @@ def test_hailuo_rejects_unsupported_model_and_action() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(True, True), (False, False), (1, True), (0, False), ("true", True), ("false", False), ("1", True), ("0", False)],
+)
+def test_hailuo_dict_editor_async_values_become_json_booleans(value: object, expected: object) -> None:
+    callback = "https://example.org/callback"
+    _, body, _ = _payload(
+        SERVICES["hailuo"],
+        SimpleNamespace(prompt="A bird flies", extra_parameters={"async": value, "callback_url": callback}),
+    )
+    assert body["async"] is expected
+    assert body["callback_url"] == callback
+
+
+@pytest.mark.parametrize("value", [2, -1, "yes", "", [], {}])
+def test_hailuo_rejects_ambiguous_async_values(value: object) -> None:
+    with pytest.raises(ValueError, match="Async must be true or false"):
+        _payload(SERVICES["hailuo"], SimpleNamespace(prompt="A bird flies", extra_parameters={"async": value}))
+
+
+def test_hailuo_rejects_non_string_callback_url() -> None:
+    with pytest.raises(ValueError, match="Callback URL must be a string"):
+        _payload(SERVICES["hailuo"], SimpleNamespace(prompt="A bird flies", extra_parameters={"callback_url": 123}))
+
+
 def test_http_rate_limit_is_not_retried_or_allowed_to_expose_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
