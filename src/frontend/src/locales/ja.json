@@ -379,7 +379,7 @@
   "chat.contextEvent.foldRunning_other": "以前のメッセージ {{count}} 件を要約しています…",
   "chat.contextEvent.foldDone_one": "以前のメッセージ {{count}} 件を要約しました",
   "chat.contextEvent.foldDone_other": "以前のメッセージ {{count}} 件を要約しました",
-  "chat.contextEvent.foldFailed": "以前のメッセージを要約できませんでした。次のターンで再試行します。",
+  "chat.contextEvent.foldFailed": "以前のメッセージを要約できませんでした。後で要約を再試行します。",
   "chat.contextEvent.compactionRunning": "この実行のコンテキストを圧縮しています…",
   "chat.contextEvent.compactionDone": "この実行のコンテキストを {{before}} から {{after}} トークンに圧縮しました",
   "chat.contextEvent.compactionFailed": "この実行のコンテキストを圧縮できませんでした。実行は続行します。",

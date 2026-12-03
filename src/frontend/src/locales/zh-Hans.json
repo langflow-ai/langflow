@@ -379,7 +379,7 @@
   "chat.contextEvent.foldRunning_other": "正在总结 {{count}} 条较早的消息…",
   "chat.contextEvent.foldDone_one": "已总结 {{count}} 条较早的消息",
   "chat.contextEvent.foldDone_other": "已总结 {{count}} 条较早的消息",
-  "chat.contextEvent.foldFailed": "无法总结较早的消息。下一轮将重试。",
+  "chat.contextEvent.foldFailed": "无法总结较早的消息。稍后将重试总结。",
   "chat.contextEvent.compactionRunning": "正在压缩本次运行的上下文…",
   "chat.contextEvent.compactionDone": "已将本次运行的上下文从 {{before}} 个令牌压缩到 {{after}} 个",
   "chat.contextEvent.compactionFailed": "无法压缩本次运行的上下文。运行将继续。",

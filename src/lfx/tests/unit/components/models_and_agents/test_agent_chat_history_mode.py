@@ -215,6 +215,23 @@ async def test_fold_event_shows_while_the_answer_streams_and_ends_done_or_failed
         assert component._fold_event.duration is not None
 
 
+async def test_a_later_run_of_the_same_component_does_not_show_the_previous_fold():
+    component = _component(CHAT_HISTORY_AUTO)
+    batch = [Message(text="old", sender=MESSAGE_SENDER_USER, id=uuid.uuid4())]
+    component._staged_fold = {"scope": {}, "state": SessionMemoryState(), "batch": batch}
+
+    async def finished_fold(**_kwargs):
+        return SessionMemoryState(version=1)
+
+    with patch.object(agent_module, "fold", new=finished_fold):
+        component._start_fold()
+    await component._settle_fold()
+
+    # The vertex keeps its component, and the next turn stages no fold.
+    component._start_fold()
+    assert component._build_initial_agent_message().properties.context_events is None
+
+
 async def test_run_agent_puts_the_finished_fold_and_its_usage_on_the_stored_message():
     component = _component(CHAT_HISTORY_AUTO)
     batch = [Message(text="old", sender=MESSAGE_SENDER_USER, id=uuid.uuid4())]

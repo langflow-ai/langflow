@@ -145,7 +145,7 @@
   "chat.contextEvent.foldRunning_other": "Summarizing {{count}} older messages…",
   "chat.contextEvent.foldDone_one": "Summarized {{count}} older message",
   "chat.contextEvent.foldDone_other": "Summarized {{count}} older messages",
-  "chat.contextEvent.foldFailed": "Could not summarize older messages. The next turn tries again.",
+  "chat.contextEvent.foldFailed": "Could not summarize older messages. Summarizing will try again later.",
   "chat.contextEvent.compactionRunning": "Compacting the context of this run…",
   "chat.contextEvent.compactionDone": "Compacted the context of this run from {{before}} to {{after}} tokens",
   "chat.contextEvent.compactionFailed": "Could not compact the context of this run. The run continues.",

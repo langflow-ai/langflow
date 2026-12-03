@@ -58,19 +58,18 @@ async def test_should_leave_small_tool_result_unchanged():
     assert tool_message.content == BIG
 
 
-def test_should_cap_text_blocks_together_and_keep_other_blocks():
-    image = {"type": "image", "url": "https://example.com/a.png"}
+def test_should_cap_text_blocks_together_and_keep_the_block_order():
+    image_a = {"type": "image", "url": "https://example.com/a.png"}
+    image_b = {"type": "image", "url": "https://example.com/b.png"}
     message = ToolMessage(
-        content=[{"type": "text", "text": "a" * 8_000}, image, {"type": "text", "text": "b" * 8_000}],
+        content=[{"type": "text", "text": "a" * 8_000}, image_a, {"type": "text", "text": "b" * 8_000}, image_b],
         tool_call_id="call_1",
     )
     capped = ToolResultCapMiddleware(max_tokens=1_000)._cap(message)
-    texts = [b["text"] for b in capped.content if b.get("type") == "text"]
-    assert image in capped.content
-    assert len(texts) == 1
-    assert texts[0].startswith("a")
-    assert texts[0].endswith("b")
-    assert estimate_tokens(texts[0]) <= 1_030
+    first, second, third, fourth = capped.content
+    # Text, image A, text, image B: each text stays before the image it describes.
+    assert (first["text"][0], second, third["text"][0], fourth) == ("a", image_a, "b", image_b)
+    assert estimate_tokens(first["text"]) + estimate_tokens(third["text"]) <= 1_000 + 60  # the cap plus two markers
 
 
 def test_cap_text_returns_same_object_inside_the_cap():

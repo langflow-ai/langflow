@@ -379,7 +379,7 @@
   "chat.contextEvent.foldRunning_other": "Résumé de {{count}} anciens messages…",
   "chat.contextEvent.foldDone_one": "{{count}} ancien message résumé",
   "chat.contextEvent.foldDone_other": "{{count}} anciens messages résumés",
-  "chat.contextEvent.foldFailed": "Impossible de résumer les anciens messages. Le prochain tour réessaiera.",
+  "chat.contextEvent.foldFailed": "Impossible de résumer les anciens messages. Le résumé sera réessayé plus tard.",
   "chat.contextEvent.compactionRunning": "Compaction du contexte de cette exécution…",
   "chat.contextEvent.compactionDone": "Contexte de cette exécution compacté de {{before}} à {{after}} jetons",
   "chat.contextEvent.compactionFailed": "Impossible de compacter le contexte de cette exécution. L'exécution continue.",

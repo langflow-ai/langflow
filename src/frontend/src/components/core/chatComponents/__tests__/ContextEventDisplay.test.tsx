@@ -30,7 +30,7 @@ describe("ContextEventDisplay", () => {
   it("says a failed fold retries on the next turn", () => {
     show({ kind: "fold", state: "failed", messages: 4, duration: 900 });
     expect(screen.getByTestId("context-event-fold-failed")).toHaveTextContent(
-      "Could not summarize older messages. The next turn tries again.",
+      "Could not summarize older messages. Summarizing will try again later.",
     );
   });
 

@@ -379,7 +379,7 @@
   "chat.contextEvent.foldRunning_other": "{{count}} ältere Nachrichten werden zusammengefasst…",
   "chat.contextEvent.foldDone_one": "{{count}} ältere Nachricht zusammengefasst",
   "chat.contextEvent.foldDone_other": "{{count}} ältere Nachrichten zusammengefasst",
-  "chat.contextEvent.foldFailed": "Ältere Nachrichten konnten nicht zusammengefasst werden. Der nächste Durchgang versucht es erneut.",
+  "chat.contextEvent.foldFailed": "Ältere Nachrichten konnten nicht zusammengefasst werden. Die Zusammenfassung wird später erneut versucht.",
   "chat.contextEvent.compactionRunning": "Kontext dieses Laufs wird komprimiert…",
   "chat.contextEvent.compactionDone": "Kontext dieses Laufs von {{before}} auf {{after}} Tokens komprimiert",
   "chat.contextEvent.compactionFailed": "Kontext dieses Laufs konnte nicht komprimiert werden. Der Lauf geht weiter.",

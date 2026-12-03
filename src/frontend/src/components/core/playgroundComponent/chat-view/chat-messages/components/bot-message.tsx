@@ -60,13 +60,15 @@ export const BotMessage = memo(
       ),
     );
     // A paused agent leaves a "partial" bubble with empty/"[]" text and no tool_use content yet;
-    // hide it unless it has tool content, the HITL card, files/audio, or is the building message.
+    // hide it unless it has tool content, a context event, the HITL card, files/audio, or is the
+    // building message.
     const isContentlessText =
       chatMessage.trim() === "" || chatMessage.trim() === "[]";
     const isBlankPlaceholder =
       chat.properties?.state === "partial" &&
       isContentlessText &&
       !hasRenderableContent &&
+      (chat.properties?.context_events?.length ?? 0) === 0 &&
       !humanInputContent &&
       !isAudioMessage &&
       (chat.files?.length ?? 0) === 0 &&

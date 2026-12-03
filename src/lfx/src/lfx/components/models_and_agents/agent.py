@@ -1221,10 +1221,12 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         """Wait for the background fold (or cancel it) and add its token usage to this run.
 
         Also ends the run's history memo, which only serves retries inside one run, and drops a staged fold.
+        It also drops the fold event: a vertex reuses its component, and a later run must not show this fold.
         """
         self._auto_history_memo = None
         self._staged_fold = None
         fold_usage = await self._await_fold(cancel=cancel)
+        self._fold_event = None
         if fold_usage:
             self._token_usage = _add_usage(getattr(self, "_token_usage", None), fold_usage)
 

@@ -59,14 +59,25 @@ class ToolResultCapMiddleware(AgentMiddleware):
         return result.model_copy(update={"content": capped})
 
     def _cap_blocks(self, blocks: list) -> list:
-        """Join the text blocks and cap them as one text. Other blocks, such as images, pass unchanged."""
+        """Cap the text blocks together, each in its place. Other blocks, such as images, pass unchanged.
+
+        Each text block gets a share of the cap in proportion to its size, so the order of text and
+        images stays the same.
+        """
         texts = [b if isinstance(b, str) else b["text"] for b in blocks if _is_text_block(b)]
-        joined = "\n".join(texts)
-        capped = cap_text(joined, self.max_tokens)
-        if capped is joined:
+        total = sum(estimate_tokens(t) for t in texts)
+        if total <= self.max_tokens:
             return blocks
-        others = [b for b in blocks if not _is_text_block(b)]
-        return [*others, {"type": "text", "text": capped}]
+        capped: list = []
+        for block in blocks:
+            if not _is_text_block(block):
+                capped.append(block)
+                continue
+            text = block if isinstance(block, str) else block["text"]
+            share = max(1, self.max_tokens * estimate_tokens(text) // total)
+            cut = cap_text(text, share)
+            capped.append(cut if isinstance(block, str) else {**block, "text": cut})
+        return capped
 
 
 def _is_text_block(block: Any) -> bool:
