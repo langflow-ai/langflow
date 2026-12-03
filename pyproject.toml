@@ -211,7 +211,7 @@ Documentation = "https://docs.langflow.org"
 
 [project.optional-dependencies]
 bundles = [
-    "lfx-bundles[all-no-torch]>=1.3.14,<2.0",
+    "lfx-bundles[all-no-torch]>=1.3.17,<2.0",
     "lfx-arxiv>=0.2.1,<1.0.0",
     "lfx-confluent>=0.3.2,<1.0.0",
     "lfx-duckduckgo>=0.3.0,<1.0.0",
@@ -288,6 +288,8 @@ constraint-dependencies = [
     "brotli>=1.2.1",
     "brotlicffi>=1.2.1.0",
     "certifi>=2026.10.19",
+    # Preserve MSAL's upper bound while requiring the updated OpenSSL wheels.
+    "cryptography>=50.0.2",  # GHSA-g6cj-pr64-35w5
     "dnspython>=2.9.2; python_version >= '3.11'",
     "fastmcp>=3.4.10,<4.0.0",  # GHSA-7xgj-8392-5q4r
     "fastmcp-slim>=3.4.10,<4.0.0",
@@ -349,9 +351,8 @@ override-dependencies = [
     "z3-solver<4.15.7",
     # Security: Force upgraded versions to prevent transitive deps from pulling older vulnerable versions
     "orjson>=3.11.6",
-    "gunicorn>=25.3.0,<27.0.0",
+    "gunicorn>=27.0.0,<28.0.0",
     "pypdf>=7.0.0,<8.0.0",  # CVE-2026-134364, CVE-2026-134366, CVE-2026-134367
-    "cryptography>=50.0.0",  # GHSA-g6cj-pr64-35w5 is fixed in 50.0.0
     "nltk>=3.10.4",
     "Markdown>=3.8.0",
     "playwright>=1.59.0",  # Latest available on PyPI; ensures updated Chromium with CVE fixes
