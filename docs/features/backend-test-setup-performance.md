@@ -25,8 +25,12 @@ to elapsed time.
 
 ## Fixture behavior
 
-`tests.fixture_passwords.FixturePasswords` keeps the real bcrypt cost-12 hashes
-of the two fixed fixture passwords for the lifetime of one pytest worker.
+`tests.fixture_passwords.FixturePasswords` hashes the two fixed fixture
+passwords once per pytest worker, at bcrypt's minimum cost of 4. A login with a
+fixture user then verifies in under 1 ms instead of about 180 ms at cost 12.
+About 1,950 tests log in through `logged_in_headers`, so this removes about
+10 worker-minutes from each Python version in CI. The same bcrypt code verifies
+both costs, because the cost is part of the stored hash.
 The shared client uses the cached bootstrap hash only during startup and restores
 the normal hasher before yielding. The active-user fixtures use the cached user
 hash when inserting their fresh rows.
