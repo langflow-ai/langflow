@@ -569,6 +569,7 @@ function detachedEdges(
       before,
       `node ${nodeId}: data.node.outputs`,
       invalidOperation,
+      false,
     );
     const now = nodeOutputs(state, nodeId);
     removedOutputs = [...old.slots.keys()].filter(
