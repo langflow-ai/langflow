@@ -224,6 +224,14 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Delegated model policy errors (2026-11-30).** `Component.send_error()` now
+  redacts a `ModelProviderPolicyError` for a caller who does not own the flow
+  (graph `expose_error_details` false), as it already did for an
+  `IntegrationError`: the error event carries the policy code, the provider and
+  a safe sentence, not the blocked model or a traceback. The owner's event and
+  the stored message are unchanged. No public symbol or signature changes;
+  `BUNDLE_API_VERSION` remains `1`.
+
 - **Bound credentials in table and dict fields (2026-11-30).** A credential typed
   into a table cell or dict entry is saved as a global variable and resolved when
   the component loads, so the component receives the plain value as before.
