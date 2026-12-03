@@ -142,6 +142,12 @@ def normalize(
     requested_trace_id: str = "",
 ) -> dict[str, Any]:
     """Only report success after a terminal task or a synchronous result."""
+    # The task reader initializes its pending result with an empty body.
+    if service == "veo" and retrieved and requested_task_id and body:
+        returned_id = body.get("id") if isinstance(body, dict) else None
+        if not isinstance(returned_id, str) or returned_id.strip() != requested_task_id:
+            msg = "The Veo response did not match the requested task ID."
+            raise AceAPIError(msg)
     task_id = requested_task_id or _task_id(body)
     response: Any = body.get("response", body) if retrieved and isinstance(body, dict) else body
     if isinstance(response, str):
@@ -208,6 +214,50 @@ def normalize(
     else:
         msg = "No task ID or completed result was returned. Check request history before submitting again."
         raise AceAPIError(msg)
+    if service == "veo":
+
+        def video_urls(node: Any) -> list[str]:
+            if isinstance(node, dict):
+                result = []
+                for key, value in node.items():
+                    if key == "video_url" and isinstance(value, str):
+                        if value.startswith("https://"):
+                            result.append(value)
+                    elif isinstance(value, (dict, list)):
+                        result.extend(video_urls(value))
+                return result
+            if isinstance(node, list):
+                return [url for item in node for url in video_urls(item)]
+            return []
+
+        def hide_videos(node: Any) -> Any:
+            if isinstance(node, dict):
+                return {k: hide_videos(v) for k, v in node.items() if k != "video_url"}
+            if isinstance(node, list):
+                return [hide_videos(item) for item in node]
+            return node
+
+        urls = list(dict.fromkeys(video_urls(safe)))
+        terminal_record = (
+            retrieved and isinstance(body, dict) and "finished_at" in body and body["finished_at"] is not None
+        )
+        if failed:
+            status = "failed"
+        elif unfinished:
+            status = "pending"
+        elif states and not completed_by_state:
+            status = "incomplete" if terminal_record else "pending"
+        elif retrieved and not terminal_record and not completed_by_state:
+            status = "pending"
+        elif urls:
+            status = "succeeded"
+        elif terminal_record or completed_by_state or not task_id:
+            status = "incomplete"
+        else:
+            status = "pending"
+        if status != "succeeded":
+            safe = hide_videos(safe)
+            urls = []
     trace_id = body.get("trace_id", "") if isinstance(body, dict) else ""
     return {
         "service": service,

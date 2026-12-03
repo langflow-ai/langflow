@@ -19,6 +19,7 @@ class Field:
     default: Any = ""
     required: bool = False
     options: tuple[str, ...] = ()
+    info: str = ""
 
 
 @dataclass(frozen=True)
@@ -189,12 +190,31 @@ SERVICES: dict[str, Service] = {
         "/veo/videos",
         "/veo/tasks",
         (
-            Field("prompt", "Prompt", "multiline", required=True),
-            Field("model", "Model", default="veo31-fast", options=("veo31-fast",)),
+            Field(
+                "action",
+                "Action",
+                default="text2video",
+                options=("text2video", "image2video", "ingredients2video"),
+                info="Choose text, first/last frames, or reference images.",
+            ),
+            Field("prompt", "Prompt", "multiline", info="Required for text-to-video; optional for image modes."),
+            Field(
+                "model",
+                "Model",
+                default="veo31-fast",
+                options=("veo31-fast", "veo31", "veo3-fast", "veo3"),
+                info="Reference-image mode always uses veo31-fast-ingredients.",
+            ),
+            Field(
+                "image_urls",
+                "Reference image URLs",
+                "list",
+                (),
+                info="Add 1-2 frame URLs or 1-3 reference-image URLs.",
+            ),
             Field("aspect_ratio", "Aspect ratio", default="16:9"),
         ),
-        fixed=(("action", "text2video"),),
-        advanced=("resolution", "callback_url", "async"),
+        advanced=("resolution", "translation", "callback_url", "async"),
     ),
     "google_search": Service(
         "google_search",

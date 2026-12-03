@@ -557,6 +557,7 @@ module.exports = {
             "Components/acedatacloud-suno",
             "Components/acedatacloud-seedance",
             "Components/acedatacloud-happy-horse",
+            "Components/acedatacloud-veo",
             "Components/acedatacloud-gpt-image",
             "Components/acedatacloud-nano-banana",
             "Components/bundles-amazon",

@@ -1,6 +1,6 @@
 # lfx-acedatacloud
 
-An optional Langflow extension with an Ace Data Cloud model provider, service actions and task readers. Install the published [0.1.4 package](https://pypi.org/project/lfx-acedatacloud/0.1.4/) for Chat Completions and media components. Release 0.1.4 starts with five suggested chat models and can fetch models for a saved credential. The [GitHub release](https://github.com/AceDataCloud/LangflowAceDataCloud/releases/tag/v0.1.4) also contains five service-only distributions.
+An optional Langflow extension with an Ace Data Cloud model provider, service actions and task readers. Install the published [0.1.10 aggregate](https://pypi.org/project/lfx-acedatacloud/0.1.10/) for Chat Completions and media components. The independent [Veo 0.1.12 package](https://pypi.org/project/lfx-acedatacloud-veo/0.1.12/) includes newer frame and reference-image modes.
 
 This checkout contains the unreleased 0.2.0.dev0 bundle. Install the local directory using the development command below to use protocol-aware discovery and native Messages.
 
@@ -10,7 +10,7 @@ The [step-by-step English and Chinese guide](https://github.com/AceDataCloud/Lan
 
 ## API key setup
 
-Register or sign in at [Applications](https://platform.acedata.cloud/console/applications?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=langflow_bundle_readme_api_key). Initialize General application if needed, then use **Keys / Manage Keys → Create** to name a key, review expiration/usage/API limits, and copy the token. Save the raw value as the Langflow Credential global variable `ACEDATACLOUD_API_KEY`; do not add `Bearer ` or use an account-management token. The [illustrated setup guide](https://github.com/AceDataCloud/LangflowAceDataCloud#2-create-an-api-key-with-the-right-access) shows the complete flow.
+Register or sign in at [Applications](https://platform.acedata.cloud/console/applications?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=langflow_bundle_readme_api_key). Copy an application key or use **Keys / Manage Keys → Create** to name one and review expiration, usage and API limits. Save the raw value as the Langflow Credential global variable `ACEDATACLOUD_API_KEY`; do not add `Bearer ` or use an account-management token. The [setup guide](https://github.com/AceDataCloud/LangflowAceDataCloud#2-create-an-api-key-with-the-right-access) shows the complete flow.
 
 
 ## Development
@@ -23,4 +23,4 @@ pytest -q src/bundles/acedatacloud/tests
 
 ## Find a service
 
-Search the component palette for Suno, Seedance, HappyHorse, GPT Image, Nano Banana, or Midjourney. Midjourney requires an Ace Data Cloud application with existing Midjourney API access. Face Transform requires permission for the chosen Face API, and age and gender options use `age_infos` and `gender_infos` respectively. The service-first nodes say **by Ace Data Cloud** and keep generation separate from read-only task retrieval. Service-specific walkthroughs are linked from [the bundle guide](https://docs.langflow.org/bundles-acedatacloud). Each node points to its own guide; class IDs and saved-flow bundle identity stay stable.
+Search the component palette for Suno, Seedance, HappyHorse, Veo, GPT Image, Nano Banana, or Midjourney. Veo supports text, first/last frames, and reference images; 4K requires text-to-video with `veo31`. Midjourney requires an Ace Data Cloud application with existing Midjourney API access. Face Transform requires permission for the chosen Face API, and age and gender options use `age_infos` and `gender_infos` respectively. The service-first nodes say **by Ace Data Cloud** and keep generation separate from read-only task retrieval. Service-specific walkthroughs are linked from [the bundle guide](https://docs.langflow.org/bundles-acedatacloud). Each node points to its own guide; class IDs and saved-flow bundle identity stay stable.

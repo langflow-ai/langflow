@@ -4,8 +4,9 @@ from lfx_acedatacloud.components.base import AceGenerationComponent, generation_
 
 
 class VeoGenerateComponent(AceGenerationComponent):
-    display_name = "Veo Generate"
-    description = "Run the Ace Data Cloud Veo first-run API action."
-    icon = "Bot"
+    display_name = "Veo Generate by Ace Data Cloud"
+    description = "Generate a Veo video from text, frames, or reference images."
+    icon = "Clapperboard"
+    documentation = "https://docs.langflow.org/acedatacloud-veo"
     service_name = "veo"
     inputs = generation_inputs("veo")

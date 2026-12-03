@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any, ClassVar
+from urllib.parse import urlsplit
 
 from lfx.custom.custom_component.component import Component
 from lfx.io import (
@@ -42,6 +43,8 @@ def _field_input(field: Field) -> Any:
         "required": field.required,
         "value": field.default,
     }
+    if field.info:
+        kwargs["info"] = field.info
     if field.options:
         return DropdownInput(**kwargs, options=list(field.options), combobox=field.name == "model")
     if field.kind == "multiline":
@@ -50,6 +53,9 @@ def _field_input(field: Field) -> Any:
         return IntInput(**kwargs)
     if field.kind == "bool":
         return BoolInput(**kwargs)
+    if field.kind == "list":
+        kwargs["value"] = list(field.default)
+        return MessageTextInput(**kwargs, is_list=True, tool_mode=True)
     return MessageTextInput(**kwargs, tool_mode=True)
 
 
@@ -169,6 +175,69 @@ def _face_payload(body: dict[str, Any], extra: dict[str, Any]) -> tuple[str, dic
     return FACE_PATHS[action], body, {}
 
 
+def _validate_veo_payload(body: dict[str, Any]) -> None:
+    action = body.get("action", "text2video")
+    if action not in {"text2video", "image2video", "ingredients2video"}:
+        msg = "Choose a supported Veo action."
+        raise ValueError(msg)
+    if action == "text2video" and not body.get("prompt"):
+        msg = "Prompt is required for text-to-video."
+        raise ValueError(msg)
+
+    model = body.get("model")
+    if action == "ingredients2video":
+        # The public endpoint forces this model for reference-image mode.
+        body["model"] = "veo31-fast-ingredients"
+    elif model not in {"veo31-fast", "veo31", "veo3-fast", "veo3"}:
+        msg = "Choose a supported Veo model for text or frame generation."
+        raise ValueError(msg)
+
+    images = body.pop("image_urls", [])
+    if not isinstance(images, (list, tuple)):
+        msg = "Reference image URLs must be a list."
+        raise TypeError(msg)
+    if any(not isinstance(image, str) for image in images):
+        msg = "Each reference image must be an HTTP(S) URL."
+        raise ValueError(msg)
+    images = [image.strip() for image in images if image.strip()]
+    maximum = {"text2video": 0, "image2video": 2, "ingredients2video": 3}[action]
+    if action == "text2video" and images:
+        msg = "Reference images are only accepted for image modes."
+        raise ValueError(msg)
+    if action != "text2video" and not 1 <= len(images) <= maximum:
+        msg = f"Provide 1 to {maximum} reference image URLs."
+        raise ValueError(msg)
+    for image in images:
+        try:
+            parsed = urlsplit(image)
+            valid = (
+                parsed.scheme in {"http", "https"}
+                and bool(parsed.hostname)
+                and parsed.username is None
+                and parsed.password is None
+                and not any(char.isspace() for char in image)
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            msg = "Each reference image must be an HTTP(S) URL without credentials."
+            raise ValueError(msg)
+    if images:
+        body["image_urls"] = images
+
+    aspect_ratio = body.get("aspect_ratio")
+    if aspect_ratio is not None and aspect_ratio not in ("16:9", "9:16"):
+        msg = "Choose a supported Veo aspect ratio."
+        raise ValueError(msg)
+    resolution = body.get("resolution")
+    if resolution is not None and resolution not in ("1080p", "gif", "4k"):
+        msg = "Choose a supported Veo resolution."
+        raise ValueError(msg)
+    if resolution == "4k" and (action != "text2video" or model != "veo31"):
+        msg = "4K is only supported for text-to-video with veo31."
+        raise ValueError(msg)
+
+
 def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any], dict[str, str]]:
     body = dict(service.fixed)
     for field in service.fields:
@@ -178,7 +247,7 @@ def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any
         if field.required and (value is None or value == ""):
             msg = f"{field.label} is required."
             raise ValueError(msg)
-        if value is not None and value != "":
+        if value is not None and value not in ("", [], ()):
             body[field.name] = value
     extra = getattr(component, "extra_parameters", None) or {}
     if not isinstance(extra, dict):
@@ -193,6 +262,24 @@ def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any
     if set(extra) & set(body):
         msg = "Additional parameters may not override a visible or fixed field."
         raise ValueError(msg)
+    if service.name == "veo":
+        extra = dict(extra)
+        for field in ("async", "translation"):
+            if extra.get(field) is None:
+                continue
+            value = extra[field]
+            if isinstance(value, bool):
+                pass
+            elif type(value) is int and value in (0, 1):
+                extra[field] = bool(value)
+            elif isinstance(value, str) and value.strip().lower() in ("true", "false", "1", "0"):
+                extra[field] = value.strip().lower() in ("true", "1")
+            else:
+                msg = f"{field.capitalize()} must be true or false."
+                raise ValueError(msg)
+        if extra.get("callback_url") is not None and not isinstance(extra["callback_url"], str):
+            msg = "Callback URL must be a string."
+            raise ValueError(msg)
     body.update({k: v for k, v in extra.items() if v is not None})
     path = service.path
     if service.name == "acemusic":
@@ -209,6 +296,8 @@ def _payload(service: Service, component: Component) -> tuple[str, dict[str, Any
         if body.get("model") not in {"acemusic-v1.1", "acemusic-v1"}:
             msg = "Choose a supported ACE Music model."
             raise ValueError(msg)
+    if service.name == "veo":
+        _validate_veo_payload(body)
     if service.prompt_as_content:
         body["content"] = [{"type": "text", "text": body.pop("prompt")}]
     if service.name == "google_search" and body.get("image_size") and body.get("type") != "images":
