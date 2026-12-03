@@ -27,6 +27,9 @@ class Properties(BaseModel):
     source: Source = Field(default_factory=Source)
     icon: str | None = None
     allow_markdown: bool = False
+    # Missing on messages stored before this field existed; the frontend reads
+    # undefined as True so old history keeps rendering.
+    render_documents: bool = True
     positive_feedback: bool | None = None
     state: Literal["partial", "complete"] = "complete"
     targets: list = []
