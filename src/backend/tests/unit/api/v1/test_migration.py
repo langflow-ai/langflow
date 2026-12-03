@@ -90,6 +90,11 @@ FILES = {"bucket": "acme", "prefix": "files", "access_key_id": "AKIAEXAMPLE", "s
 @pytest.fixture(autouse=True)
 def migration_enabled(monkeypatch: pytest.MonkeyPatch):
     """Turn the feature on. The flag is read when the routes are mounted, so mount them for this test."""
+
+    async def skip_flow_sync() -> None:
+        """Keep the app's periodic flow sync from adding unrelated writes to a pause response."""
+
+    monkeypatch.setattr("langflow.main.sync_flows_from_fs", skip_flow_sync)
     monkeypatch.setattr(api_router_module.FEATURE_FLAGS, "instance_migration", True)
     routes = api_router_module.router_v1.routes
     mounted = len(routes)
@@ -1353,7 +1358,8 @@ async def test_a_run_that_a_webhook_left_running_stops_the_pause(
     headers, flow_id = logged_in_headers_super_user, uuid4()
     _checked(config_dir, [PASSING], **PREPARED)
     monkeypatch.setattr(migration_module, "_DRAIN_SECONDS", 0.2)
-    await _add(Flow(id=flow_id, name="on a webhook", data={"nodes": [], "edges": []}, user_id=active_super_user.id))
+    webhook_data = {"nodes": [{"id": "Webhook-1", "data": {"type": "Webhook"}}], "edges": []}
+    await _add(Flow(id=flow_id, name="on a webhook", data=webhook_data, user_id=active_super_user.id))
     monkeypatch.setattr(get_settings_service().auth_settings, "WEBHOOK_AUTH_ENABLE", False)
     key = await client.post("api/v1/api_key/", json={"name": "migration-webhook"}, headers=headers)
     assert key.status_code == 200, key.text

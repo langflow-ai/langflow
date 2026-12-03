@@ -1,3 +1,4 @@
+import { isEqual } from "lodash";
 import {
   componentsToIgnoreUpdate,
   TYPE_MIGRATIONS,
@@ -214,6 +215,7 @@ export const checkCodeValidity = (
   templates: { [key: string]: APIClassType },
   allowCustomComponents = true,
   connectedFields?: ReadonlySet<string>,
+  missingTemplateRetirement?: Pick<APIClassType, "retired_in" | "replacement">,
 ): CodeValidityType | undefined => {
   if (!data?.node || !templates) return;
   const template = templates[data.type]?.template;
@@ -227,9 +229,10 @@ export const checkCodeValidity = (
     typeof thisNodesCode === "string" && thisNodesCode.length > 0;
   // As in _classify_node in src/lfx/src/lfx/upgrade/checker.py: only a node with code and a type
   // that is not ignored can be retired, and a retired entry wins before its template is read.
+  const retirement = templates[data.type] ?? missingTemplateRetirement;
   const retiredIn =
     hasNodeCode && !componentsToIgnoreUpdate.includes(data.type)
-      ? templates[data.type]?.retired_in
+      ? retirement?.retired_in
       : undefined;
   const isBlocked = hasNodeCode && !template && !retiredIn;
 
@@ -265,7 +268,7 @@ export const checkCodeValidity = (
     retired: !!retiredIn,
     ...(retiredIn && {
       retiredIn,
-      replacement: templates[data.type]?.replacement ?? [],
+      replacement: retirement?.replacement ?? [],
     }),
   };
 };
@@ -396,5 +399,34 @@ const templateKeysCompatible = (
   }
   return true;
 };
+
+// Compare the returned template too: component rebuilds can drop a value even
+// when the saved and catalog declarations have the same shape.
+export const updateDropsSavedFields = (
+  saved: APIClassType,
+  rebuilt: APIClassType,
+): boolean =>
+  Object.entries(saved.template).some(([name, before]) => {
+    // Tool metadata does not define the component's shape, but it can hold
+    // saved tool choices and descriptions that the rebuild must preserve.
+    const isToolMetadata = name === "tools_metadata";
+    if (
+      name === "code" ||
+      (!isToolMetadata && !isStructuralTemplateKey(name)) ||
+      !before
+    ) {
+      return false;
+    }
+    const after = rebuilt.template[name];
+    if (!after) {
+      return !isToolMetadata || holdsValue(before.value);
+    }
+    return (
+      (Boolean(before.file_path) &&
+        !isEqual(before.file_path, after.file_path)) ||
+      Boolean(before.load_from_db) !== Boolean(after.load_from_db) ||
+      (holdsValue(before.value) && !isEqual(before.value, after.value))
+    );
+  });
 
 export default checkCodeValidity;

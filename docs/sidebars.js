@@ -85,6 +85,11 @@ module.exports = {
         },
         {
           type: "doc",
+          id: "Flows/evaluations",
+          label: "Evaluate flows"
+        },
+        {
+          type: "doc",
           id: "Flows/concepts-flows-import",
           label: "Import and export flows"
         },
@@ -244,16 +249,6 @@ module.exports = {
         },
         {
           type: "doc",
-          id: "Deployment/upgrade-reports",
-          label: "Review upgrade reports"
-        },
-        {
-          type: "doc",
-          id: "Deployment/admin-flow-repairs",
-          label: "Repair selected flows"
-        },
-        {
-          type: "doc",
           id: "Deployment/maintenance-mode",
           label: "Maintenance mode"
         },
@@ -407,6 +402,11 @@ module.exports = {
           type: "doc",
           id: "Lfx/lfx-run",
           label: "Run flows with LFX"
+        },
+        {
+          type: "doc",
+          id: "Lfx/lfx-dependency-ready",
+          label: "Start components when their inputs are ready"
         },
         {
           type: "doc",
@@ -632,6 +632,7 @@ module.exports = {
             "Components/bundles-serply",
             "Components/bundles-servicenow",
             "Components/bundles-slack",
+            "Components/bundles-socialscrape",
             "Components/bundles-supabase",
             "Components/bundles-telegram",
             "Components/bundles-upstash",
