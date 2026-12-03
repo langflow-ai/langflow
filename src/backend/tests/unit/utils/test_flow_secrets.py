@@ -1547,6 +1547,30 @@ def test_a_models_api_key_param_names_a_field_and_packages():
     assert metadata == {"api_key_param": "api_key", "model_class": "ChatOllama"}  # pragma: allowlist secret
 
 
+@pytest.mark.parametrize("provider", ["Google Generative AI", "google-generative-ai"])
+def test_model_key_argument_matches_provider_mapping(provider: str) -> None:
+    flow = _language_model_flow()
+    model = _template(flow)["model"]["value"][0]
+    model["provider"] = provider
+    model["metadata"]["api_key_param"] = "google_api_key"  # pragma: allowlist secret
+
+    packaged = strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(packaged)["model"]["value"][0]["metadata"]["api_key_param"] == "google_api_key"
+
+
+@pytest.mark.parametrize("provider", ["Google Generative AI", "Unregistered Provider"])
+def test_model_key_argument_requires_a_matching_provider_mapping(provider: str) -> None:
+    flow = _language_model_flow()
+    _template(flow)["model"]["value"][0]["provider"] = provider
+
+    scrubbed = strip_secret_field_values(flow)
+    assert _template(scrubbed)["model"]["value"][0]["metadata"]["api_key_param"] is None
+
+    with pytest.raises(UncarriedCredentialError, match="'model'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
 def test_a_pasted_model_key_is_still_refused_beside_api_key_param():
     pasted = {
         "_input_type": "SecretStrInput",

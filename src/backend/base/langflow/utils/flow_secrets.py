@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4, uuid5
 
+from lfx.base.models.model_metadata import get_provider_param_mapping
+from lfx.base.models.provider_registry import provider_id_for, provider_name_for_id
 from lfx.utils.secrets import is_credential_header_name, is_secret_name
 
 from langflow.utils import mcp_config_secrets as _mcp_config_secrets
@@ -38,12 +40,7 @@ _TABLE_LOAD_FROM_DB_FIELDS = "__load_from_db_fields"
 _HIDDEN_VALUE_METADATA_KEYS = frozenset(
     {"id", "key", "name", "header", "password", "load_from_db", "type", "_input_type", _TABLE_LOAD_FROM_DB_FIELDS}
 )
-# A model input's ``metadata.api_key_param`` names the constructor argument the key goes
-# into ("api_key"), never the key, which sits in its own ``api_key`` field. Only that slot
-# of a ModelInput is kept, and only when it reads as an argument name: lowercase words
-# joined by underscores, which a generated key never is.
 _MODEL_KEY_POINTER = "api_key_param"
-_ARGUMENT_NAME = re.compile(r"[a-z]+(?:_[a-z]+){0,7}")
 _CANVAS_LAYOUT_KEYS = frozenset(
     {
         "position",
@@ -610,18 +607,22 @@ def _structured_container_frame(value: object):
 
 
 def _set_aside_model_key_pointers(field: dict) -> list[tuple[dict, str]]:
-    """Take each model's ``metadata.api_key_param`` out before stripping, to put back after.
-
-    Only a ModelInput's per-model metadata, and only an argument name: the same key in any
-    other dict, or a value that is not an argument name, is stripped as before.
-    """
+    """Set aside API key argument names that match the server's provider mapping."""
     if field.get("_input_type") != "ModelInput" or not isinstance(field.get("value"), list):
         return []
     pointers = []
     for model in field["value"]:
-        metadata = model.get("metadata") if isinstance(model, dict) else None
-        pointer = metadata.get(_MODEL_KEY_POINTER) if isinstance(metadata, dict) else None
-        if isinstance(pointer, str) and _ARGUMENT_NAME.fullmatch(pointer):
+        if not isinstance(model, dict):
+            continue
+        metadata = model.get("metadata")
+        provider = model.get("provider")
+        if not isinstance(metadata, dict) or not isinstance(provider, str):
+            continue
+        provider_id = provider_id_for(provider)
+        if provider_id is None or (canonical_provider := provider_name_for_id(provider_id)) is None:
+            continue
+        expected = get_provider_param_mapping(canonical_provider).get(_MODEL_KEY_POINTER, "api_key")
+        if metadata.get(_MODEL_KEY_POINTER) == expected:
             pointers.append((metadata, metadata.pop(_MODEL_KEY_POINTER)))
     return pointers
 
