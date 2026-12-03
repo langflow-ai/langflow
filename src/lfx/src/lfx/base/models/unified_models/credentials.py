@@ -907,6 +907,14 @@ def validate_model_provider_key(
             try:
                 response = requests.get(tags_url, timeout=5, allow_redirects=False)
                 response.raise_for_status()
+            except (
+                requests.exceptions.MissingSchema,
+                requests.exceptions.InvalidSchema,
+                requests.exceptions.InvalidURL,
+            ):
+                msg = "Invalid Ollama base URL"
+                logger.warning(msg)
+                raise ValueError(msg) from None
             except requests.HTTPError as exc:
                 code = exc.response.status_code if exc.response is not None else None
                 msg = "Ollama server returned an HTTP error."

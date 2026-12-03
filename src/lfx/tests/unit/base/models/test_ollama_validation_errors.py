@@ -77,6 +77,14 @@ def test_network_errors_are_useful_and_do_not_expose_url(monkeypatch, exception)
     assert "example.test" not in str(exc.value)
 
 
+@pytest.mark.parametrize("url", ["ollama.local", "ftp://example.test", "http://[invalid"])
+def test_malformed_url_is_not_reported_as_a_network_failure(monkeypatch, url):
+    # Operators may disable connector validation; requests must still classify malformed URLs correctly.
+    monkeypatch.setattr(credentials, "validate_connector_url_for_ssrf", lambda _url: None)
+    with pytest.raises(ValueError, match="Invalid Ollama base URL"):
+        credentials.validate_model_provider_key("Ollama", {"OLLAMA_BASE_URL": url})
+
+
 def test_ssrf_rejection_is_not_hidden_or_bypassed(monkeypatch):
     def reject(_url):
         msg = "blocked by connector policy"
