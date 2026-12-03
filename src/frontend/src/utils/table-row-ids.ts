@@ -153,11 +153,11 @@ export function withTableRowIds<T>(rows: T[], previousRows?: unknown): T[] {
  *
  * When the gap between two neighbours has no room left for the run (doubles
  * run out after about fifty halvings), the whole table is renumbered `1..n`
- * in stored order instead. Only the editor renumbers; the engine never
- * changes a position.
+ * by position and row ID. Only the editor renumbers.
  */
 function fillMissingPositions(rows: TableRow[]): void {
   let index = 0;
+  let needsRenumbering = false;
   while (index < rows.length) {
     if (rowPos(rows[index]) !== null) {
       index++;
@@ -176,16 +176,16 @@ function fillMissingPositions(rows: TableRow[]): void {
       else if (after !== null) positions.push(after - count - 1 + step);
       else positions.push(step);
     }
-    if (!fitsBetween(positions, before, after)) {
-      rows.forEach((row, slot) => {
-        row[TABLE_ROW_POS_KEY] = slot + 1;
-      });
-      return;
-    }
+    needsRenumbering ||= !fitsBetween(positions, before, after);
     positions.forEach((position, step) => {
       rows[index + step][TABLE_ROW_POS_KEY] = position;
     });
     index = end;
+  }
+  if (needsRenumbering) {
+    orderedRows(rows).forEach((row, slot) => {
+      row[TABLE_ROW_POS_KEY] = slot + 1;
+    });
   }
 }
 

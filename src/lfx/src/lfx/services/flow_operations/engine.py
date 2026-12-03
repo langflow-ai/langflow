@@ -205,7 +205,7 @@ class PythonEngine:
 
         flow = read_data(flow, finite=True)
         parsed = parse_operations(read_operations(operations))
-        state = _state.GraphState.checked(flow)
+        state = _state.GraphState(flow)
         result = apply_batch(state, parsed, forward=forward, backward=backward)
         state.commit()
         result["flow_data"] = state.to_value()
@@ -404,15 +404,11 @@ class RustGraphState:
             raise _error_from_native(error) from None
 
     def stage_json(self, operations: Any) -> list[bytes]:
-        """``stage(operations, forward_json=True)["forward_operations_json"]``, without the rest of the result.
-
-        The native ``stage`` with only ``forward_json`` returns just that list, so no other part is built.
-        """
+        """Stage a batch and return just the forward operations as JSON text."""
         try:
-            result = self._state.stage(operations, forward_json=True)
+            return self._state.stage_json(operations)
         except _native().EngineError as error:
             raise _error_from_native(error) from None
-        return result.get("forward_operations_json") or []
 
     def keep(self) -> None:
         self._state.keep()

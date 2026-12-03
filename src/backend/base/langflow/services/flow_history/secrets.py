@@ -16,7 +16,8 @@ scrubbing changes (``SecretFinder``):
 
 - ``literal``: the first scrubbing set the part to null. A read sets it to
   null.
-- ``removed``: the first scrubbing removed the part. A read removes it.
+- ``removed``: the first scrubbing removed the part. A read removes it,
+  omitting the write if its entire value was removed.
 - ``variable``: the first scrubbing kept the part, and the second set it to
   null or removed it, so the part names one of the owner's variables. A read
   keeps it when it still names one of the owner's variables, and sets it to
@@ -134,9 +135,6 @@ class SecretFinder:
             raise ValueError(msg)
         parts: list[SecretPart] = []
         _find_parts(update.id, (), written, _follow(kept, steps), _follow(unbound, steps), parts)
-        if any(part.kind == "removed" and not part.path for part in parts):
-            msg = f"node {update.id!r}: the secret scrubbing removed the whole value written at {update.path!r}"
-            raise ValueError(msg)
         return tuple(parts)
 
     def _scrub(self, node: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -247,12 +245,8 @@ def check_secret_parts(value: Any, parts: WriteSecrets) -> None:
     """Check that the parts address distinct, separate parts of the written value.
 
     Raise ``ValueError`` otherwise. No part may lie inside another, so a read
-    can strip them in any order, and a ``removed`` part is never the whole
-    value, which a read cannot remove.
+    can strip them in any order.
     """
-    if any(part.kind == "removed" and not part.path for part in parts):
-        msg = "a removed secret part must be a part of the value, not all of it"
-        raise ValueError(msg)
     paths = sorted((part.path for part in parts), key=len)
     for index, path in enumerate(paths):
         _resolve(value, path)
@@ -275,9 +269,14 @@ def strip_operation_secrets(
             {"nodes": stripped["nodes"]}, variable_references=set(), known_variable_names=known_variable_names
         )
     elif secrets:
+        updates = []
         for update, parts in zip(stripped["updates"], secrets, strict=True):
+            if any(part.kind == "removed" and not part.path for part in parts):
+                continue
             for part in parts:
                 update["value"] = _strip_part(update["value"], part, known_variable_names)
+            updates.append(update)
+        stripped["updates"] = updates
     return stripped
 
 

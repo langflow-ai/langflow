@@ -207,7 +207,7 @@ async def test_a_starter_project_saved_back_records_nothing_and_an_edit_records_
 
     View state, display-only template keys the editor refreshes, and handle
     spelling are not changes, so saving an opened flow back records nothing,
-    and a first edit records only the edited field's value unit.
+    and a first edit records only the changed value.
     """
     path = Path(langflow.initial_setup.__file__).parent / "starter_projects" / "Basic Prompting.json"
     starter = json.loads(path.read_text())["data"]
@@ -242,13 +242,8 @@ async def test_a_starter_project_saved_back_records_nothing_and_an_edit_records_
     (row,) = await _rows(flow["id"])
     (recorded,) = decode_row(row)
     assert recorded.operation.type == "update_nodes"
-    unit = sorted(
-        key
-        for key in ("value", "load_from_db", "file_path", "_connection_mode")
-        if key in chat_input["data"]["node"]["template"]["input_value"]
-    )
-    assert sorted(list(update.path) for update in recorded.operation.updates) == [
-        ["data", "node", "template", "input_value", key] for key in unit
+    assert [list(update.path) for update in recorded.operation.updates] == [
+        ["data", "node", "template", "input_value", "value"]
     ]
     assert {update.id for update in recorded.operation.updates} == {chat_input["id"]}
 

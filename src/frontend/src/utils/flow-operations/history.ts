@@ -7,9 +7,8 @@ import {
 } from "./apply";
 import { collectHistoryNames, type HistoryNames } from "./names";
 
-// Operations from the history API have literal secrets set to null. They
-// replay as they are: no rule depends on a value's JSON type.
-const FORWARD: ApplyOptions = {};
+// History may contain older operations that predate mandatory list positions.
+const FORWARD: ApplyOptions = { allowLegacyPositions: true };
 const BACKWARD: ApplyOptions = { mode: "preview" };
 
 /**

@@ -7,6 +7,7 @@ numbers as ``json.loads`` reads their text.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import threading
@@ -320,6 +321,25 @@ def test_forward_json_gives_each_forward_operation_as_ascii_text(call):
     assert only_text == {"forward_operations_json": texts}
 
 
+def test_stage_json_gives_what_stage_gives_under_forward_operations_json():
+    value = 'x"\\\n\u00e9\u2028\U0001f600'
+    expected = ops.GraphState(FLOW).stage(set_value(value), forward_json=True)["forward_operations_json"]
+    state = ops.GraphState(FLOW)
+    assert state.stage_json(set_value(value)) == expected
+    assert state.staged
+    state.keep()
+    assert value_of(state.to_dict()) == value
+    texts = state.stage_json(json.dumps(set_value("w")).encode())
+    assert [json.loads(text) for text in texts] == set_value("w")
+    state.keep()
+    with pytest.raises(ops.EngineError):
+        state.stage_json([{"type": "delete_nodes", "ids": ["missing"]}])
+    assert not state.staged
+    state.stage_json(set_value("y"))
+    with pytest.raises(RuntimeError, match="a batch is staged"):
+        state.stage_json(set_value("z"))
+
+
 def test_a_dropped_batch_leaves_the_graph_as_it_was():
     state = ops.GraphState(FLOW)
     state.stage(set_value("y"))
@@ -495,3 +515,15 @@ def test_a_snapshot_is_read_on_another_thread_while_batches_go_on():
     for thread in threads:
         thread.join()
     assert seen == expected
+
+
+@pytest.mark.parametrize("text", ["", "abc", '{"nodes": [], "edges": []}', "caf\u00e9 \U0001f600", "x" * 1_000_000])
+def test_text_sha256_matches_hashlib_for_str_and_bytes(text: str) -> None:
+    expected = hashlib.sha256(text.encode()).hexdigest()
+    assert ops.text_sha256(text) == expected
+    assert ops.text_sha256(text.encode()) == expected
+
+
+def test_text_sha256_refuses_other_types() -> None:
+    with pytest.raises(TypeError, match="text must be str or bytes"):
+        ops.text_sha256(bytearray(b"abc"))

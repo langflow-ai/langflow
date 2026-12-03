@@ -110,7 +110,7 @@ def find_graph_violations(
     value_violations = _value_violations(flow_data) if check_values else []
     if not isinstance(flow_data, dict):
         return [_not_an_object()]
-    violations = structure_violations(flow_data, edge_nodes_must_exist=True)
+    violations = structure_violations(flow_data)
     if base is not None and isinstance(flow_data.get("nodes"), list):
         structural = not violations
         violations.extend(find_table_violations(base, flow_data))
@@ -121,23 +121,11 @@ def find_graph_violations(
     return violations
 
 
-def find_load_violations(flow_data: Any) -> list[GraphViolation]:
-    """Every rule ``flow_data`` breaks that stops it from loading into a graph state: the rules its indexes need.
-
-    Flow data is an object, ``nodes`` and ``edges`` are lists of objects, and
-    ids are present and unique. Each node has the shape of a node, and each
-    edge names its two nodes. Whether those nodes exist is not checked here.
-    """
-    if not isinstance(flow_data, dict):
-        return [_not_an_object()]
-    return structure_violations(flow_data, edge_nodes_must_exist=False)
-
-
 def _not_an_object() -> GraphViolation:
     return GraphViolation(GraphViolationCode.FLOW_DATA_NOT_OBJECT, (), "flow data must be an object")
 
 
-def structure_violations(flow_data: dict[str, Any], *, edge_nodes_must_exist: bool) -> list[GraphViolation]:
+def structure_violations(flow_data: dict[str, Any]) -> list[GraphViolation]:
     """The structural rules a graph breaks, in the order the graph lists them."""
     violations: list[GraphViolation] = []
     nodes = flow_data.get("nodes")
@@ -165,7 +153,6 @@ def structure_violations(flow_data: dict[str, Any], *, edge_nodes_must_exist: bo
 
     if isinstance(edges, list):
         edge_ids: set[str] = set()
-        known = node_ids if edge_nodes_must_exist else None
         for index, edge in enumerate(edges):
             if edge.__class__ is dict:
                 edge_id = edge.get("id")
@@ -179,11 +166,12 @@ def structure_violations(flow_data: dict[str, Any], *, edge_nodes_must_exist: bo
                     and source
                     and target.__class__ is str
                     and target
-                    and (known is None or (source in known and target in known))
+                    and source in node_ids
+                    and target in node_ids
                 ):
                     edge_ids.add(edge_id)
                     continue
-            violations.extend(_edge_violations(edge, ("edges", index), edge_ids, known))
+            violations.extend(_edge_violations(edge, ("edges", index), edge_ids, node_ids))
     return violations
 
 
@@ -237,7 +225,7 @@ def _node_violations(node: Any, path: GraphPath, node_ids: set[str]) -> list[Gra
     return violations
 
 
-def _edge_violations(edge: Any, path: GraphPath, edge_ids: set[str], node_ids: set[str] | None) -> list[GraphViolation]:
+def _edge_violations(edge: Any, path: GraphPath, edge_ids: set[str], node_ids: set[str]) -> list[GraphViolation]:
     if not isinstance(edge, dict):
         return [GraphViolation(GraphViolationCode.EDGE_NOT_OBJECT, path, "edge must be an object")]
 
@@ -256,7 +244,7 @@ def _edge_violations(edge: Any, path: GraphPath, edge_ids: set[str], node_ids: s
         node_id = edge.get(endpoint)
         if not isinstance(node_id, str) or not node_id:
             message = f"edge must have a non-empty string {endpoint}"
-        elif node_ids is not None and node_id not in node_ids:
+        elif node_id not in node_ids:
             message = f"edge {endpoint} node does not exist"
         else:
             continue

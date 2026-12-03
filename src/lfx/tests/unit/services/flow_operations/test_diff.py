@@ -143,14 +143,13 @@ def test_a_type_change_is_a_plain_set_field():
     }
 
 
-def test_a_removed_definition_key_rewrites_the_definition_unit():
+def test_a_removed_definition_key_is_deleted_on_its_own():
     target = _graph()
     del _template(target, "a")["text"]["type"]
 
     (operation,) = _replays(_graph(), target)
 
     assert [(update.op, update.path) for update in operation.updates] == [
-        ("set_field", ("data", "node", "template", "text", "name")),
         ("delete_field", ("data", "node", "template", "text", "type")),
     ]
 

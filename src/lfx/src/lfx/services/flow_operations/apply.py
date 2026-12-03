@@ -116,13 +116,8 @@ def run_batch(state: GraphState, operations: list[Operation], report: Report, st
 def apply_batch(
     state: GraphState, operations: list[Operation], *, forward: bool = False, backward: bool = False
 ) -> dict[str, Any]:
-    """Apply a parsed batch with every rule into a new layer, which the caller commits or stages.
-
-    Before its first batch, apply checks the flow against the structural rules.
-    It checks again after a replay.
-    """
+    """Apply a parsed batch with every rule into a new layer, which the caller commits or stages."""
     state.discard()
-    state.check_base()
     report = Report(forward=forward, backward=backward)
     run_batch(state, operations, report, _apply_operation)
     return report.result()
@@ -588,7 +583,7 @@ def build_graph_state(base_flow: dict[str, Any]) -> GraphState:
     """Validate flow.data structurally and index it, sharing its payloads, which the state never changes."""
     from lfx.services.flow_operations.state import GraphState
 
-    return GraphState.checked(base_flow)
+    return GraphState(base_flow)
 
 
 def apply_flow_operations(
@@ -599,7 +594,7 @@ def apply_flow_operations(
     from lfx.services.flow_operations.state import GraphState
 
     parsed = parse_operations([op if isinstance(op, dict) else dump_flow_operation(op) for op in operations])
-    state = GraphState.checked(base_flow)
+    state = GraphState(base_flow)
     state.discard()
     report = Report(forward=True, backward=False)
     run_batch(state, parsed, report, _apply_operation)

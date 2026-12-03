@@ -36,8 +36,8 @@ from lfx.services.flow_operations.edge_rules import EdgeIndex
 from lfx.services.flow_operations.exceptions import FlowDataValidationError
 from lfx.services.flow_operations.json_io import copy_json, dumps
 from lfx.services.flow_operations.keyed_lists import ListIndex
-from lfx.services.flow_operations.parse import DELETE_NODES, parse_operations
-from lfx.services.flow_operations.validation import find_load_violations, validate_flow_data, violations_error
+from lfx.services.flow_operations.parse import parse_operations
+from lfx.services.flow_operations.validation import validate_flow_data
 
 if TYPE_CHECKING:
     from lfx.services.flow_operations.schema import KeyedList
@@ -149,7 +149,6 @@ class GraphState:
     """
 
     __slots__ = (
-        "_base_checked",
         "_lock",
         "_root",
         "_staged",
@@ -164,16 +163,14 @@ class GraphState:
     def __init__(self, flow: Any) -> None:
         """Load a flow graph that this state may share, and build its indexes.
 
-        Loading checks only what the indexes need: flow data is an object,
-        ``nodes`` and ``edges`` are lists of objects, ids are unique, and each
-        node and edge has its shape. Apply checks the other structural rules
-        before its first batch; replay does not check them.
+        Loading checks the structural rules, including whether each edge
+        has both nodes. Apply checks the changes its own batch makes.
 
         The state never changes a container of ``flow``: a batch copies what
         it writes. The caller must not change ``flow`` either, so a caller
         that keeps using it passes a copy (``json_io.read_data``).
         """
-        violations_error(find_load_violations(flow), "flow.data")
+        validate_flow_data(flow, check_values=False)
         root = dict(flow)
         self.nodes: dict[str, dict[str, Any]] = {node["id"]: node for node in flow["nodes"]}
         self.edges: dict[str, dict[str, Any]] = {edge["id"]: edge for edge in flow["edges"]}
@@ -199,22 +196,8 @@ class GraphState:
         # The keyed lists of stored nodes indexed so far: node id -> list path -> index.
         self.lists: dict[str, dict[tuple[str, ...], ListIndex]] = {}
         self.batch: _Batch | None = None
-        self._base_checked = False
         self._staged = False
         self._lock = threading.Lock()
-
-    @classmethod
-    def checked(cls, flow: Any) -> GraphState:
-        """Load a flow graph that apply changes next, after checking it against the structural rules.
-
-        Values are not walked for numbers that are not finite: that check
-        belongs to whoever accepts a graph from outside, and skipping it keeps
-        the check proportional to the number of nodes and edges.
-        """
-        validate_flow_data(flow, check_values=False)
-        state = cls(flow)
-        state._base_checked = True
-        return state
 
     # --- Reading the graph -----------------------------------------------------------------
 
@@ -524,16 +507,6 @@ class GraphState:
         self.batch = None
         self.edge_index.discard()
 
-    def check_base(self) -> None:
-        """Check the flow against the structural rules, unless it passed them since it was loaded or replayed."""
-        if not self._base_checked:
-            validate_flow_data(self.to_value(), check_values=False)
-            self._base_checked = True
-
-    def uncheck_base(self) -> None:
-        """Note that a replay changed the flow, so apply checks it again."""
-        self._base_checked = False
-
     # --- The calls ----------------------------------------------------------------------------
 
     def _unstaged(self) -> None:
@@ -588,16 +561,8 @@ class GraphState:
 
         with self._lock:
             self._unstaged()
-            parsed = parse_operations(operations)
-            deleted = [node_id for kind, payload in parsed if kind == DELETE_NODES for node_id in payload]
-            result = replay_batch(self, parsed, backward=backward)
+            result = replay_batch(self, parse_operations(operations), backward=backward)
             self.commit()
-            # Replay checks no rule. Of the structural rules that apply checks before its first batch, the only one a
-            # replay can break is that an edge's nodes exist: replay deletes no edge with its node. Stored operations
-            # delete those edges in the same batch, so the graph stays checked unless a node the batch deleted still
-            # has edges. Then apply checks the whole graph again, and refuses it.
-            if any(node_id not in self.nodes and self.edges_at.get(node_id) for node_id in deleted):
-                self.uncheck_base()
             return result
 
 

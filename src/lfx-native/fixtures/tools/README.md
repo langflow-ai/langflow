@@ -6,7 +6,7 @@ Each checker runs one engine over the inputs of every case that the engine can r
 
 | Script | Engine it checks | Files it checks |
 | --- | --- | --- |
-| `check.py` | the Python engine (`lfx.services.flow_operations`, and the restore fix check of `langflow.services.flow_history`) | every file except `editor_cases.json` |
+| `check.py` | the Python engine (`lfx.services.flow_operations`, and the restore fix check of `langflow.services.flow_history`) | every file except `backward_cases.json`, `editor_cases.json` and `replay_cases.json` |
 | `check_editor.mjs` | the editor's TypeScript engine (`src/frontend/src/utils/flow-operations/`), for what only it has: backward operations, the editor's table rules and the edge fixes | `backward_cases.json`, `editor_cases.json` |
 
 Both scripts run the Python and editor engines of the operation log stack, so run them from a checkout of its top branch, `oplog-history-ui`.
@@ -31,17 +31,18 @@ node ../lfx-native/fixtures/tools/check_editor.mjs ts_engine.cjs
 
 ## Compare the engines on real flows
 
-`compare_engines.py` runs the two engine objects of `lfx.services.flow_operations.engine`, the Python engine and the Rust engine, side by side on every starter project. Both engines must agree on hashes, violations, repair fixes, diffs, apply and replay. Run it in `src/lfx` of a checkout whose environment has both `lfx` and `lfx-native` installed:
+`compare_engines.py` runs the Rust engine, through the Python binding, side by side with the Python engine on every starter project. Both engines must agree on hashes, violations, repair fixes, diffs and replay. Run it before the Python engine is deleted, in `src/lfx` of a checkout whose environment has both `lfx` and `lfx-native` installed:
 
 ```bash
 uv run python ../lfx-native/fixtures/tools/compare_engines.py ..
 ```
 
-## Engine benchmarks
+## Changes the other engines must follow
 
-`large_flow.py` builds a large flow (about 14.4 MB) from the nodes and edges of the starter projects, the same way every time. `bench_engines.py` times both engine objects on it, in one process, with the same inputs: building a `GraphState`, single writes, pastes and deletes, staging, catch-up replay of 1,000 revisions, serialization, a whole-flow save's checks, and memory per loaded `GraphState`:
+The Python and TypeScript engines are drafts. When a fixture changes, the checkers report the cases they do not meet yet.
 
-```bash
-uv run python ../lfx-native/fixtures/tools/large_flow.py ../backend/base/langflow/initial_setup/starter_projects large_flow.json
-uv run python ../lfx-native/fixtures/tools/bench_engines.py large_flow.json ../backend/base/langflow/initial_setup/starter_projects
-```
+Nov 16, 2026:
+
+- The schema file is `model.json`, version 2. It has no `field_units` and no `whole_values`. Its keyed lists are `named` (was `natural`) and `table_input` (was `tables`).
+- The diff writes only what changed. It diffs an object key by key, writes a keyed list item by item, and writes any other changed value whole. A client that changes keys together, such as `value` and `load_from_db`, sends them together. The rule `schema-units` is gone, and its cases follow `records-only-changes`.
+- Renamed rules: `handle-*` to `edge-handle-*`, `list-item-missing-pos` to `keyed-list-positions`, `no-update-metadata` to `view-state-top-level`, `row-keys-stripped` to `table-input-row-keys-stripped`, `legacy-tables` to `legacy-table-inputs`, and `table-row-*` and `table-column-reserved` to `table-input-row-*` and `table-input-column-reserved`.

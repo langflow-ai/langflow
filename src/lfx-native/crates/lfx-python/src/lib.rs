@@ -1,35 +1,26 @@
 //! The Python binding of lfx: the `lfx_native` package.
 //!
-//! Every function takes Python values and returns Python values. An argument
-//! that is `bytes` is UTF-8 JSON text, which the engine parses; any other
-//! argument is read as the JSON value it is: `dict`, `list`, `tuple`, `str`,
-//! `int`, `float`, `bool` or `None`. A `str` is a JSON string, never text to
-//! parse, so a string value cannot be mistaken for a graph.
-//! Reading Python objects is about four times cheaper than `json.dumps` and a
-//! parse, and building them about three times cheaper than writing JSON and
-//! `json.loads`.
+//! A `bytes` argument is UTF-8 JSON text. Any other argument is
+//! a JSON value: `dict`, `list`, `tuple`, `str`, `int`,
+//! `float`, `bool` or `None`. A `str` is a JSON string, never
+//! text to parse. Reading Python objects is about 4 times
+//! faster than `json.dumps` and a parse. Building them is about
+//! 3 times faster than writing JSON and `json.loads`.
 //!
-//! An engine error is raised as [`EngineError`], which carries the error's
-//! `kind` (the matching Python exception class of
-//! `lfx.services.flow_operations` or `langflow.services.flow_history`), its
-//! `code`, and `details`: the whole error as a dict. The binding holds no
-//! rules: each function calls `lfx::ops::api`.
-//!
-//! Engine work runs without the GIL only when it is large ([`Work`]): a
-//! thread that gives the GIL back must wait for it again, and while another
-//! thread runs Python code, that wait is one switch interval (5 ms by
-//! default). A field write is much shorter than that, so small calls keep
-//! the GIL.
+//! An engine error raises [`EngineError`]. Each function calls
+//! `lfx_ops::bindings`. Only large work releases the GIL. See
+//! `HELD_VALUES`.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{LazyLock, PoisonError, RwLock, RwLockWriteGuard, TryLockError};
 
-use lfx::ops::api::{self, ApiError, ApiResult, Input};
-use lfx::ops::{
+use lfx_ops::bindings::{self, BindingError, BindingResult, Input};
+use lfx_ops::json::{FlowObj, FlowValue, Interner, Number};
+use lfx_ops::{
     Applied, ApplyOptions, Change, Entry, Error, FieldUpdate, Operation, ReplayOptions, Segment,
 };
-use lfx::value::{AnyMap, AnyValue, Number, StringPool};
+use pyo3::IntoPyObjectExt;
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -44,35 +35,38 @@ create_exception!(
      `details` is the whole error as a dict."
 );
 
-fn engine_error(py: Python<'_>, error: &ApiError) -> PyErr {
+fn engine_error(py: Python<'_>, error: impl Into<BindingError>) -> PyErr {
+    let error = error.into();
     let raised = EngineError::new_err(error.message().to_owned());
-    match describe(py, &raised, error) {
+    match describe(py, &raised, &error) {
         Ok(()) => raised,
         Err(failure) => failure,
     }
 }
 
 /// Set the error's `kind`, `code` and `details`.
-fn describe(py: Python<'_>, raised: &PyErr, error: &ApiError) -> PyResult<()> {
+fn describe(py: Python<'_>, raised: &PyErr, error: &BindingError) -> PyResult<()> {
     let value = raised.value(py);
     value.setattr("kind", error.kind())?;
     value.setattr("code", error.code())?;
-    value.setattr("details", to_python(py, &error.0)?)
+    value.setattr("details", to_python(py, &error.details())?)
 }
 
-// --- Arguments ------------------------------------------------------------------------------
+// --- Arguments -----------------------------------------------
 
-/// The deepest nesting the engine reads: the depth the JSON parser allows.
+/// The deepest nesting the engine reads: the depth the JSON
+/// parser allows.
 const MAX_DEPTH: usize = 127;
 
-/// An argument: JSON text from UTF-8 `bytes`, or a Python value.
+/// An argument: JSON text from UTF-8 `bytes`, or a Python
+/// value.
 fn input<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Input<'a>> {
     if let Ok(bytes) = object.cast::<PyBytes>() {
         return std::str::from_utf8(bytes.as_bytes())
             .map(Input::Text)
             .map_err(|error| PyValueError::new_err(error.to_string()));
     }
-    Ok(Input::Value(read(object, 0, &mut StringPool::default())?))
+    Ok(Input::Value(read(object, 0, &mut Interner::default())?))
 }
 
 fn optional_input<'a>(object: Option<&'a Bound<'_, PyAny>>) -> PyResult<Option<Input<'a>>> {
@@ -82,32 +76,31 @@ fn optional_input<'a>(object: Option<&'a Bound<'_, PyAny>>) -> PyResult<Option<I
         .transpose()
 }
 
-/// A value the JSON parser would refuse: the same engine error as text that
-/// does not parse.
+/// A value the JSON parser would refuse: the same engine error
+/// as text that does not parse.
 fn not_json(object: &Bound<'_, PyAny>, why: &str) -> PyErr {
     let error = Error::graph_message(format!("flow data is not valid JSON: {why}"));
-    engine_error(object.py(), &error.into())
+    engine_error(object.py(), error)
 }
 
-/// Read a Python value as JSON, with the rules of the JSON parser: nesting
-/// at most 127 levels deep, no lone surrogate in a string, and finite
-/// numbers. A key that is not a `str`, or a value of another type, is a
-/// `TypeError`.
-fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut StringPool) -> PyResult<AnyValue> {
+/// Read a Python value as JSON, with the limits of the JSON
+/// parser. A key that is not a `str`, or a value of another
+/// type, is a `TypeError`.
+fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut Interner) -> PyResult<FlowValue> {
     if let Ok(string) = object.cast::<PyString>() {
-        return Ok(AnyValue::String(strings.intern(text_of(string)?)));
+        return Ok(FlowValue::String(strings.intern(text_of(string)?)));
     }
     if let Ok(dict) = object.cast::<PyDict>() {
         nested(object, depth)?;
-        let mut map = AnyMap::with_capacity(dict.len());
+        let mut rows = Vec::with_capacity(dict.len());
         for (key, item) in dict.iter() {
             let key = key
                 .cast::<PyString>()
                 .map_err(|_| PyTypeError::new_err("a JSON object's keys must be str"))?;
             let key = strings.intern(text_of(key)?);
-            map.insert_shared(key, read(&item, depth + 1, strings)?);
+            rows.push((key, read(&item, depth + 1, strings)?));
         }
-        return Ok(AnyValue::Object(map));
+        return Ok(FlowValue::Object(FlowObj::from_entries(rows)));
     }
     if let Ok(list) = object.cast::<PyList>() {
         nested(object, depth)?;
@@ -115,30 +108,31 @@ fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut StringPool) -> Py
             .iter()
             .map(|item| read(&item, depth + 1, strings))
             .collect::<PyResult<_>>()
-            .map(AnyValue::Array);
+            .map(FlowValue::Array);
     }
     if object.is_none() {
-        return Ok(AnyValue::Null);
+        return Ok(FlowValue::Null);
     }
     // `bool` is a subclass of `int`, so it is read first.
     if let Ok(flag) = object.cast::<PyBool>() {
-        return Ok(AnyValue::Bool(flag.is_true()));
+        return Ok(FlowValue::Bool(flag.is_true()));
     }
     if object.cast::<PyInt>().is_ok() {
         if let Ok(int) = object.extract::<i64>() {
-            return Ok(AnyValue::Number(int.into()));
+            return Ok(FlowValue::Number(int.into()));
         }
-        // An int too large for 64 bits keeps its digits, as JSON text does.
+        // An int too large for 64 bits keeps its digits, as
+        // JSON text does.
         let digits = object.str()?;
         return digits
             .to_str()?
             .parse::<Number>()
-            .map(AnyValue::Number)
+            .map(FlowValue::Number)
             .map_err(|error| PyValueError::new_err(error.to_string()));
     }
     if let Ok(float) = object.cast::<PyFloat>() {
         return Number::from_f64(float.value())
-            .map(AnyValue::Number)
+            .map(FlowValue::Number)
             .ok_or_else(|| not_json(object, "NaN and Infinity are not JSON numbers"));
     }
     if let Ok(tuple) = object.cast::<PyTuple>() {
@@ -147,7 +141,7 @@ fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut StringPool) -> Py
             .iter()
             .map(|item| read(&item, depth + 1, strings))
             .collect::<PyResult<_>>()
-            .map(AnyValue::Array);
+            .map(FlowValue::Array);
     }
     Err(PyTypeError::new_err(format!(
         "{} is not a JSON value",
@@ -163,32 +157,31 @@ fn nested(object: &Bound<'_, PyAny>, depth: usize) -> PyResult<()> {
     Ok(())
 }
 
-/// A string's text, refusing a lone surrogate as the JSON parser does.
+/// A string's text, refusing a lone surrogate as the JSON
+/// parser does.
 fn text_of<'a>(string: &'a Bound<'_, PyString>) -> PyResult<&'a str> {
     string
         .to_str()
         .map_err(|_| not_json(string.as_any(), "a string holds a lone surrogate"))
 }
 
-// --- Results --------------------------------------------------------------------------------
+// --- Results -------------------------------------------------
 
-/// A JSON value as Python objects: numbers as `int` or `float`, as
-/// `json.loads` reads their text.
-fn to_python<'py>(py: Python<'py>, value: &AnyValue) -> PyResult<Bound<'py, PyAny>> {
+/// A JSON value as Python objects, as `json.loads` builds them.
+fn to_python<'py>(py: Python<'py>, value: &FlowValue) -> PyResult<Bound<'py, PyAny>> {
     Builder::new(py).value(value)
 }
 
 /// Builds Python objects from JSON values, for one result.
 ///
-/// Each distinct dict key becomes one Python `str`, which every dict with
-/// that key shares, as `json.loads` does: a flow repeats the same few keys
-/// thousands of times. A shared key is a new reference, not a new object, so
-/// it is not allocated, copied or hashed again, and the result takes less
-/// memory. A `str` cannot change, so sharing it is safe.
+/// All dicts with the same key share one Python `str`, as
+/// `json.loads` does. A flow repeats a few keys thousands of
+/// times, so this saves allocations, hashing and memory.
 struct Builder<'py, 'v> {
     py: Python<'py>,
     keys: HashMap<&'v str, Bound<'py, PyString>>,
-    /// Values visited while building the result, capped at the GIL threshold.
+    /// Values visited while building the result, capped at the
+    /// GIL threshold.
     work: Work,
 }
 
@@ -201,20 +194,20 @@ impl<'py, 'v> Builder<'py, 'v> {
         }
     }
 
-    fn value(&mut self, value: &'v AnyValue) -> PyResult<Bound<'py, PyAny>> {
+    fn value(&mut self, value: &'v FlowValue) -> PyResult<Bound<'py, PyAny>> {
         self.work.0 = (self.work.0 + 1).min(HELD_VALUES);
         let py = self.py;
         Ok(match value {
-            AnyValue::Null => py.None().into_bound(py),
-            AnyValue::Bool(flag) => PyBool::new(py, *flag).to_owned().into_any(),
-            AnyValue::Number(number) => number_to_python(py, number)?,
-            AnyValue::String(text) => PyString::new(py, text).into_any(),
-            AnyValue::Array(items) => self.list(items.iter())?.into_any(),
-            AnyValue::Object(map) => self.dict(map)?.into_any(),
+            FlowValue::Null => py.None().into_bound(py),
+            FlowValue::Bool(flag) => PyBool::new(py, *flag).to_owned().into_any(),
+            FlowValue::Number(number) => number_to_python(py, number)?,
+            FlowValue::String(text) => PyString::new(py, text).into_any(),
+            FlowValue::Array(items) => self.list(items.iter())?.into_any(),
+            FlowValue::Object(map) => self.dict(map)?.into_any(),
         })
     }
 
-    fn list(&mut self, items: impl Iterator<Item = &'v AnyValue>) -> PyResult<Bound<'py, PyList>> {
+    fn list(&mut self, items: impl Iterator<Item = &'v FlowValue>) -> PyResult<Bound<'py, PyList>> {
         let list = PyList::empty(self.py);
         for item in items {
             list.append(self.value(item)?)?;
@@ -222,7 +215,7 @@ impl<'py, 'v> Builder<'py, 'v> {
         Ok(list)
     }
 
-    fn dict(&mut self, map: &'v AnyMap) -> PyResult<Bound<'py, PyDict>> {
+    fn dict(&mut self, map: &'v FlowObj) -> PyResult<Bound<'py, PyDict>> {
         let dict = PyDict::new(self.py);
         for (key, item) in map {
             let key = self.key(key);
@@ -231,7 +224,7 @@ impl<'py, 'v> Builder<'py, 'v> {
         Ok(dict)
     }
 
-    /// Count the same JSON values that the generic value builder visits.
+    /// Count one value, as [`Self::value`] does.
     fn count_value(&mut self) {
         self.work.0 = (self.work.0 + 1).min(HELD_VALUES);
     }
@@ -342,7 +335,8 @@ impl<'py, 'v> Builder<'py, 'v> {
         Ok(dict)
     }
 
-    /// The Python `str` for a key: made the first time, shared after.
+    /// The Python `str` for a key: made the first time, shared
+    /// after.
     fn key(&mut self, key: &'v str) -> Bound<'py, PyString> {
         let py = self.py;
         self.keys
@@ -370,35 +364,36 @@ fn number_to_python<'py>(py: Python<'py>, number: &Number) -> PyResult<Bound<'py
     Ok(PyFloat::new(py, float).into_any())
 }
 
-// --- Work and the GIL -----------------------------------------------------------------------
+// --- Work and the GIL ----------------------------------------
 
-/// How much engine work a call holds the GIL for, in JSON values.
+/// How much engine work a call holds the GIL for, in JSON
+/// values.
 ///
-/// A call gives the GIL back only for work larger than this: while it runs
-/// without the GIL, other Python threads run, but it must then wait for the
-/// GIL again, and while another thread runs Python code that wait is one
-/// switch interval (5 ms by default). Work below this is short next to that
-/// interval, so a call that keeps the GIL never stops other threads for
-/// longer than a Python thread does.
+/// A call that releases the GIL waits one switch interval (5 ms
+/// by default) to take it back while another thread runs Python
+/// code. Work below this limit is short next to that interval,
+/// so it keeps the GIL.
 const HELD_VALUES: usize = 8192;
 
-/// JSON text counts as one value per this many bytes, fewer than stored
-/// operations or flows take per value. So text counts as larger than its
-/// values, never smaller: text of 128 KB or more is parsed without the GIL.
+/// JSON text counts one value per this many bytes. Real text
+/// takes more bytes per value, so the count is never too small.
+/// Text of 128 KB or more releases the GIL.
 const TEXT_BYTES_PER_VALUE: usize = 16;
 
-/// A node or an edge of a loaded graph counts as this many values, about
-/// what a typical node holds. Counting nodes and edges costs nothing, where
-/// counting values would walk the graph.
+/// A node or an edge of a loaded graph counts as this many
+/// values, about what a typical node holds. Counting values
+/// would walk the graph.
 const VALUES_PER_GRAPH_ITEM: usize = 200;
 
-/// How large a piece of engine work is, in JSON values, up to [`HELD_VALUES`].
+/// How large a piece of engine work is, in JSON values, up to
+/// [`HELD_VALUES`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Work(usize);
 
 impl Work {
-    /// The work on a value: its number of values, counted up to the limit.
-    fn of_value(value: &AnyValue) -> Self {
+    /// The work on a value: its number of values, counted up to
+    /// the limit.
+    fn of_value(value: &FlowValue) -> Self {
         let mut count = 0;
         let mut stack = vec![value];
         while let Some(value) = stack.pop() {
@@ -407,26 +402,21 @@ impl Work {
                 break;
             }
             match value {
-                AnyValue::Array(items) => stack.extend(items),
-                AnyValue::Object(map) => stack.extend(map.values()),
+                FlowValue::Array(items) => stack.extend(items),
+                FlowValue::Object(map) => stack.extend(map.values()),
                 _ => {}
             }
         }
         Self(count)
     }
 
-    /// The work on an argument: text by its length, a value by its values.
+    /// The work on an argument: text by its length, a value by
+    /// its values.
     fn of_input(input: &Input<'_>) -> Self {
         match input {
             Input::Text(text) => Self(text.len() / TEXT_BYTES_PER_VALUE),
             Input::Value(value) => Self::of_value(value),
         }
-    }
-
-    fn of_inputs<'a, 't: 'a>(inputs: impl IntoIterator<Item = &'a Input<'t>>) -> Self {
-        inputs
-            .into_iter()
-            .fold(Self::default(), |work, input| work + Self::of_input(input))
     }
 
     /// The work on every node and edge of a graph.
@@ -447,36 +437,37 @@ impl std::ops::Add for Work {
     }
 }
 
-/// Run engine work: with the GIL when it is small, without it when it is large.
-fn run<T: Send>(
+/// Run engine work: with the GIL when it is small, without it
+/// when it is large.
+fn run<T: Send, E: Into<BindingError> + Send>(
     py: Python<'_>,
     work: Work,
-    job: impl FnOnce() -> ApiResult<T> + Send,
+    job: impl FnOnce() -> Result<T, E> + Send,
 ) -> PyResult<T> {
     let result = if work.is_large() {
         py.detach(job)
     } else {
         job()
     };
-    result.map_err(|error| engine_error(py, &error))
+    result.map_err(|error| engine_error(py, error))
 }
 
-/// Run engine work as [`run`] does, and return its result as Python objects.
+/// Run engine work as [`run`] does, and return its result as
+/// Python objects.
 fn call(
     py: Python<'_>,
     work: Work,
-    job: impl FnOnce() -> ApiResult + Send,
+    job: impl FnOnce() -> BindingResult + Send,
 ) -> PyResult<Bound<'_, PyAny>> {
     finish(py, run(py, work, job)?)
 }
 
-/// A result as Python objects. A large result is dropped without the GIL:
-/// freeing a large graph takes time.
-fn finish(py: Python<'_>, value: AnyValue) -> PyResult<Bound<'_, PyAny>> {
+/// A result as Python objects. A large result is dropped
+/// without the GIL.
+fn finish(py: Python<'_>, value: FlowValue) -> PyResult<Bound<'_, PyAny>> {
     let mut builder = Builder::new(py);
     let result = builder.value(&value);
-    // Successful conversion already visited every value. A conversion error
-    // can stop early, so keep the original bounded scan on that path.
+    // A failed build can stop early, so count the values again.
     let work = if result.is_ok() {
         builder.work
     } else {
@@ -489,11 +480,11 @@ fn finish(py: Python<'_>, value: AnyValue) -> PyResult<Bound<'_, PyAny>> {
     result
 }
 
-/// Build operation results after the state lock has been released.
-///
-/// `options` says which operations become Python objects. With
-/// `forward_json`, the forward operations also come back as JSON text,
-/// one `bytes` each, under `forward_operations_json`.
+/// Build operation results after the state lock is released.
+/// `options` picks the operations to build. With
+/// `forward_json`, the result also holds
+/// `forward_operations_json`: each forward operation as JSON
+/// `bytes`.
 fn finish_applied(
     py: Python<'_>,
     applied: Applied,
@@ -504,9 +495,9 @@ fn finish_applied(
     let mut result = builder.applied(&applied, options);
     #[cfg(debug_assertions)]
     if let Ok(actual) = &result {
-        // Check the same operation objects, so unordered cascades cannot
-        // change the reference result between two independent engine calls.
-        let generic = AnyValue::Object(api::applied_json(applied.clone(), options));
+        // Compare with the generic builder on these operations,
+        // not a new engine call.
+        let generic = FlowValue::Object(bindings::applied_json(applied.clone(), options));
         let mut reference = Builder::new(py);
         let expected = reference.value(&generic)?;
         debug_assert_eq!(actual.repr()?.to_str()?, expected.repr()?.to_str()?);
@@ -517,7 +508,7 @@ fn finish_applied(
         let added = PyList::new(
             py,
             applied.forward.iter().map(|operation| {
-                api::write_operation_json(&mut text, operation);
+                bindings::encode_operation_json(&mut text, operation);
                 PyBytes::new(py, &text)
             }),
         )
@@ -531,30 +522,29 @@ fn finish_applied(
     }
     let work = builder.work;
     drop(builder);
-    if result.is_err() {
-        // Preserve the generic builder's bounded scan when conversion stops early.
-        let value = AnyValue::Object(api::applied_json(applied, options));
-        if Work::of_value(&value).is_large() {
-            py.detach(move || drop(value));
-        }
-    } else if work.is_large() {
+    // A failed build may stop before it counts every value.
+    if result.is_err() || work.is_large() {
         py.detach(move || drop(applied));
     }
     result
 }
 
-/// How many large graphs can wait for the drop thread. A graph dropped
-/// while that many wait is dropped where it is.
+/// How many large graphs can wait for the drop thread. A graph
+/// dropped while that many wait is dropped where it is.
 const DROPS_WAITING: usize = 4;
 
 /// Something that the drop thread frees.
 type Dropped = Box<dyn Send>;
 
-/// Drop a large graph on a thread of its own, so that the thread that lets
-/// go of it, often a server's event loop, does not wait while it is freed:
-/// freeing a large graph frees many small allocations. Without that thread,
-/// or with [`DROPS_WAITING`] graphs waiting already, it is dropped here,
-/// without the GIL.
+/// Whether the process may run on more than one CPU, its CPU
+/// quota included.
+static SPARE_CPU: LazyLock<bool> =
+    LazyLock::new(|| std::thread::available_parallelism().is_ok_and(|cpus| cpus.get() > 1));
+
+/// Drop a large graph on the drop thread, so the caller, often
+/// a server's event loop, does not wait while it is freed.
+/// Without that thread, or with [`DROPS_WAITING`] graphs
+/// waiting, it is dropped here without the GIL.
 fn drop_elsewhere(py: Python<'_>, value: Dropped) {
     static DROPS: LazyLock<Option<SyncSender<Dropped>>> = LazyLock::new(|| {
         let (sender, receiver) = sync_channel::<Dropped>(DROPS_WAITING);
@@ -574,65 +564,55 @@ fn drop_elsewhere(py: Python<'_>, value: Dropped) {
     py.detach(move || drop(value));
 }
 
-// --- The engine -----------------------------------------------------------------------------
+// --- The engine ----------------------------------------------
 
-/// A flow graph that the engine keeps loaded, to apply or replay many
-/// batches on it.
+/// A flow graph that the engine keeps loaded, to apply or
+/// replay many batches on it. A refused batch changes nothing.
 ///
-/// Replay, history playback and rebase carry out many batches on one graph
-/// and read it once. A refused batch changes nothing.
+/// `stage` applies a batch as `apply` does, but reads still see
+/// the graph before it. `keep` commits the staged batch and
+/// `drop` drops it, as after a database commit. While a batch
+/// is staged, `apply`, `replay` and `stage` raise
+/// `RuntimeError`.
 ///
-/// A batch can be staged instead of applied: `stage` applies it with every
-/// rule and returns what `apply` returns, but the graph as read stays the
-/// graph before the batch until `keep` commits the batch or `drop` drops it,
-/// as after a database commit that succeeds or fails. While a batch is
-/// staged, `apply`, `replay` and `stage` raise `RuntimeError`.
-///
-/// Threads can share one state. A batch waits for the calls that read the
-/// graph, and they wait for it, as with any lock. A call never waits for the
-/// lock while it holds the GIL: it takes a free lock at once, and releases
-/// the GIL to wait for a lock that another thread holds. It never waits for
-/// the GIL while it holds the lock either. So two threads cannot deadlock.
-/// Small work runs with the GIL ([`Work`]); large work, such as a long
-/// replay, runs without it.
+/// Threads can share one state. A call releases the GIL to wait
+/// for a held lock, and never waits for the GIL while it holds
+/// the lock. So two threads cannot deadlock. Large work, such
+/// as a long replay, runs without the GIL.
 #[pyclass(module = "lfx_native", frozen)]
 #[derive(Debug)]
 struct GraphState {
-    state: RwLock<lfx::ops::GraphState>,
+    state: RwLock<lfx_ops::GraphState>,
 }
 
-/// A graph with no node and no edge: what a dropped graph leaves in its place.
-fn empty_graph() -> AnyValue {
-    let mut root = AnyMap::new();
-    root.insert("nodes".into(), AnyValue::Array(Vec::new()));
-    root.insert("edges".into(), AnyValue::Array(Vec::new()));
-    AnyValue::Object(root)
+/// A graph with no node and no edge: what a dropped graph
+/// leaves in its place.
+fn empty_graph() -> FlowValue {
+    let mut root = FlowObj::new();
+    root.insert("nodes".into(), FlowValue::Array(Vec::new()));
+    root.insert("edges".into(), FlowValue::Array(Vec::new()));
+    FlowValue::Object(root)
 }
 
-/// A large graph is dropped on the drop thread ([`drop_elsewhere`]).
+/// A large graph is dropped on the drop thread
+/// ([`drop_elsewhere`]).
 impl Drop for GraphState {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         if !Work::of_items(state.item_count()).is_large() {
             return;
         }
-        let empty = lfx::ops::GraphState::new(empty_graph()).expect("an empty graph loads");
+        let empty = lfx_ops::GraphState::new(empty_graph()).expect("an empty graph loads");
         let state = std::mem::replace(state, empty);
         Python::attach(|py| drop_elsewhere(py, Box::new(state)));
     }
 }
 
-/// A call on the state panicked while it held the lock, so the graph may be
-/// half changed.
-struct Poisoned;
-
-fn poisoned(_: Poisoned) -> PyErr {
-    PyRuntimeError::new_err("this GraphState cannot be used: a call on it panicked")
-}
-
 /// Why a call on the state could not run.
 #[derive(Debug, Clone, Copy)]
 enum Refused {
+    /// A call panicked while it held the lock, so the graph may
+    /// be half changed.
     Poisoned,
     /// A batch is staged, so no other batch can start.
     Staged,
@@ -640,15 +620,11 @@ enum Refused {
     NotStaged,
 }
 
-impl From<Poisoned> for Refused {
-    fn from(_: Poisoned) -> Self {
-        Self::Poisoned
-    }
-}
-
 fn refused(refused: Refused) -> PyErr {
     match refused {
-        Refused::Poisoned => poisoned(Poisoned),
+        Refused::Poisoned => {
+            PyRuntimeError::new_err("this GraphState cannot be used: a call on it panicked")
+        }
         Refused::Staged => {
             PyRuntimeError::new_err("a batch is staged: keep or drop it before the next batch")
         }
@@ -658,8 +634,8 @@ fn refused(refused: Refused) -> PyErr {
 
 /// The state, locked for a batch, unless a batch is staged.
 fn unstaged(
-    state: RwLockWriteGuard<'_, lfx::ops::GraphState>,
-) -> Result<RwLockWriteGuard<'_, lfx::ops::GraphState>, Refused> {
+    state: RwLockWriteGuard<'_, lfx_ops::GraphState>,
+) -> Result<RwLockWriteGuard<'_, lfx_ops::GraphState>, Refused> {
     if state.is_staged() {
         return Err(Refused::Staged);
     }
@@ -667,13 +643,14 @@ fn unstaged(
 }
 
 impl GraphState {
-    /// Run `job` on the state locked for writing: with the GIL when the lock
-    /// is free and `work` on the locked state is small, else without the GIL.
+    /// Run `job` on the state locked for writing: with the GIL
+    /// when the lock is free and `work` on the locked state is
+    /// small, else without the GIL.
     fn write<T: Send>(
         &self,
         py: Python<'_>,
-        work: impl FnOnce(&lfx::ops::GraphState) -> Work,
-        job: impl FnOnce(RwLockWriteGuard<'_, lfx::ops::GraphState>) -> Result<T, Refused> + Send,
+        work: impl FnOnce(&lfx_ops::GraphState) -> Work,
+        job: impl FnOnce(RwLockWriteGuard<'_, lfx_ops::GraphState>) -> Result<T, Refused> + Send,
     ) -> Result<T, Refused> {
         match self.state.try_write() {
             Ok(state) if !work(&state).is_large() => return job(state),
@@ -681,22 +658,55 @@ impl GraphState {
             Ok(_) | Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Poisoned(_)) => return Err(Refused::Poisoned),
         }
-        py.detach(|| job(self.state.write().map_err(|_| Poisoned)?))
+        py.detach(|| job(self.state.write().map_err(|_| Refused::Poisoned)?))
     }
 
-    /// Run `job` on the state locked for reading, as [`Self::write`] does.
+    /// Run `job` on the state locked for reading, as
+    /// [`Self::write`] does.
     fn read<T: Send>(
         &self,
         py: Python<'_>,
-        work: impl FnOnce(&lfx::ops::GraphState) -> Work,
-        job: impl FnOnce(&lfx::ops::GraphState) -> T + Send,
-    ) -> Result<T, Poisoned> {
+        work: impl FnOnce(&lfx_ops::GraphState) -> Work,
+        job: impl FnOnce(&lfx_ops::GraphState) -> T + Send,
+    ) -> PyResult<T> {
         match self.state.try_read() {
             Ok(state) if !work(&state).is_large() => return Ok(job(&state)),
             Ok(_) | Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Poisoned(_)) => return Err(Poisoned),
+            Err(TryLockError::Poisoned(_)) => return Err(refused(Refused::Poisoned)),
         }
-        py.detach(|| Ok(job(&*self.state.read().map_err(|_| Poisoned)?)))
+        py.detach(|| Ok(job(&*self.state.read().map_err(|_| Refused::Poisoned)?)))
+            .map_err(refused)
+    }
+
+    /// Apply or stage a batch, with every rule, under the write
+    /// lock.
+    fn batch(
+        &self,
+        py: Python<'_>,
+        operations: &Bound<'_, PyAny>,
+        options: ApplyOptions,
+        stage: bool,
+    ) -> PyResult<(Applied, Work)> {
+        let operations = input(operations)?;
+        let work = Work::of_input(&operations);
+        let applied = self
+            .write(
+                py,
+                |_| work,
+                |state| {
+                    let mut graph = unstaged(state)?;
+                    Ok(bindings::operations(operations).and_then(|operations| {
+                        let applied = if stage {
+                            graph.stage(operations, options)
+                        } else {
+                            graph.apply(operations, options)
+                        };
+                        Ok(applied?)
+                    }))
+                },
+            )
+            .map_err(refused)?;
+        Ok((applied.map_err(|error| engine_error(py, error))?, work))
     }
 }
 
@@ -707,11 +717,11 @@ impl GraphState {
         let flow = input(flow)?;
         let work = Work::of_input(&flow);
         Ok(Self {
-            state: RwLock::new(run(py, work, || api::graph_state(flow))?),
+            state: RwLock::new(run(py, work, || bindings::graph_state(flow))?),
         })
     }
 
-    /// Apply a batch, with every rule; returns what it did.
+    /// Apply a batch, with every rule. Returns what it did.
     #[pyo3(signature = (operations, *, forward = false, backward = false, forward_json = false))]
     fn apply<'py>(
         &self,
@@ -721,36 +731,22 @@ impl GraphState {
         backward: bool,
         forward_json: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let operations = input(operations)?;
-        let work = Work::of_input(&operations);
         let options = ApplyOptions {
             forward: forward || forward_json,
             backward,
         };
-        let applied = self
-            .write(
-                py,
-                |_| work,
-                |state| {
-                    Ok(api::apply_to_typed(
-                        &mut *unstaged(state)?,
-                        operations,
-                        options,
-                    ))
-                },
-            )
-            .map_err(refused)?;
+        let (applied, _) = self.batch(py, operations, options, false)?;
         finish_applied(
             py,
-            applied.map_err(|error| engine_error(py, &error))?,
+            applied,
             ApplyOptions { forward, backward },
             forward_json,
         )
     }
 
-    /// Apply a batch with every rule, as `apply` does, and keep it staged
-    /// until `keep` or `drop`; returns what `apply` returns. A refused batch
-    /// is not staged.
+    /// Apply a batch as `apply` does, and keep it staged until
+    /// `keep` or `drop`. Returns what `apply` returns. A
+    /// refused batch is not staged.
     #[pyo3(signature = (operations, *, forward = false, backward = false, forward_json = false))]
     fn stage<'py>(
         &self,
@@ -760,51 +756,71 @@ impl GraphState {
         backward: bool,
         forward_json: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let operations = input(operations)?;
-        let work = Work::of_input(&operations);
         let options = ApplyOptions {
             forward: forward || forward_json,
             backward,
         };
-        let staged = self
+        let (staged, _) = self.batch(py, operations, options, true)?;
+        finish_applied(py, staged, ApplyOptions { forward, backward }, forward_json)
+    }
+
+    /// Stage a batch and return only its forward operations.
+    /// Each operation is a `bytes` object containing JSON text.
+    fn stage_json<'py>(
+        &self,
+        py: Python<'py>,
+        operations: &Bound<'_, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let options = ApplyOptions {
+            forward: true,
+            backward: false,
+        };
+        let (staged, work) = self.batch(py, operations, options, true)?;
+        let mut text = Vec::new();
+        let list = PyList::new(
+            py,
+            staged.forward.iter().map(|operation| {
+                bindings::encode_operation_json(&mut text, operation);
+                PyBytes::new(py, &text)
+            }),
+        );
+        if work.is_large() {
+            py.detach(move || drop(staged));
+        }
+        list
+    }
+
+    /// Commit the staged batch. Raises `RuntimeError` when no
+    /// batch is staged.
+    fn keep(&self, py: Python<'_>) -> PyResult<()> {
+        let released = self
             .write(
                 py,
-                |_| work,
-                |state| {
-                    Ok(api::stage_to_typed(
-                        &mut *unstaged(state)?,
-                        operations,
-                        options,
-                    ))
+                |_| Work::default(),
+                |mut state| {
+                    if state.keep() {
+                        Ok(state.take_released())
+                    } else {
+                        Err(Refused::NotStaged)
+                    }
                 },
             )
             .map_err(refused)?;
-        finish_applied(
-            py,
-            staged.map_err(|error| engine_error(py, &error))?,
-            ApplyOptions { forward, backward },
-            forward_json,
-        )
+        // The drop thread frees the removed nodes and edges
+        // only with a spare CPU. With one CPU, it only adds a
+        // thread switch.
+        if let Some(released) = released {
+            if *SPARE_CPU {
+                drop_elsewhere(py, Box::new(released));
+            } else {
+                drop(released);
+            }
+        }
+        Ok(())
     }
 
-    /// Commit the staged batch. Raises `RuntimeError` when no batch is staged.
-    fn keep(&self, py: Python<'_>) -> PyResult<()> {
-        self.write(
-            py,
-            |_| Work::default(),
-            |mut state| {
-                if state.keep() {
-                    Ok(())
-                } else {
-                    Err(Refused::NotStaged)
-                }
-            },
-        )
-        .map_err(refused)
-    }
-
-    /// Drop the staged batch, so the graph stays as it was before it.
-    /// Returns whether a batch was staged.
+    /// Drop the staged batch, so the graph stays as it was
+    /// before it. Returns whether a batch was staged.
     fn drop(&self, py: Python<'_>) -> PyResult<bool> {
         self.write(py, |_| Work::default(), |mut state| Ok(state.drop_staged()))
             .map_err(refused)
@@ -813,11 +829,11 @@ impl GraphState {
     /// Whether a batch is staged.
     #[getter]
     fn staged(&self, py: Python<'_>) -> PyResult<bool> {
-        self.read(py, |_| Work::default(), lfx::ops::GraphState::is_staged)
-            .map_err(poisoned)
+        self.read(py, |_| Work::default(), lfx_ops::GraphState::is_staged)
     }
 
-    /// Replay stored operations, with no rule; returns what it did.
+    /// Replay stored operations, with no rule. Returns what it
+    /// did.
     #[pyo3(signature = (operations, *, backward = false))]
     fn replay<'py>(
         &self,
@@ -832,80 +848,81 @@ impl GraphState {
             .write(
                 py,
                 |_| work,
-                |state| Ok(api::replay_to(&mut *unstaged(state)?, operations, options)),
+                |state| {
+                    Ok(bindings::replay_to(
+                        &mut *unstaged(state)?,
+                        operations,
+                        options,
+                    ))
+                },
             )
             .map_err(refused)?;
-        finish(py, replayed.map_err(|error| engine_error(py, &error))?)
+        finish(py, replayed.map_err(|error| engine_error(py, error))?)
     }
 
-    /// The graph as JSON text: the committed graph, without a staged batch.
-    /// With `staged`, the graph with the staged batch, as `keep` will make
-    /// it: a server writes it in the transaction that records the batch.
-    /// Raises `RuntimeError` when `staged` is true and no batch is staged.
+    /// The graph as JSON text: the committed graph, without a
+    /// staged batch. With `staged`, the graph as `keep` will
+    /// make it. Raises `RuntimeError` when `staged` is true and
+    /// no batch is staged.
     #[pyo3(signature = (*, staged = false))]
     fn to_json(&self, py: Python<'_>, staged: bool) -> PyResult<String> {
-        let work = |state: &lfx::ops::GraphState| Work::of_items(state.item_count());
-        if !staged {
-            return self.read(py, work, api::graph_json).map_err(poisoned);
-        }
-        self.read(py, work, api::staged_graph_json)
-            .map_err(poisoned)?
-            .ok_or_else(|| refused(Refused::NotStaged))
+        let work = |state: &lfx_ops::GraphState| Work::of_items(state.item_count());
+        self.read(py, work, |state| {
+            if staged {
+                state.staged_to_json()
+            } else {
+                Some(state.to_json())
+            }
+        })?
+        .ok_or_else(|| refused(Refused::NotStaged))
     }
 
-    /// The SHA-256 hex digest of the graph's canonical form, as
-    /// `GraphPlain.graph_hash` gives for the graph's JSON text, without
-    /// writing or reading the text. With `staged`, the graph with the staged
-    /// batch, as `keep` will make it; raises `RuntimeError` when no batch is
-    /// staged.
+    /// The SHA-256 hex digest of the graph's canonical form,
+    /// without writing its text. `staged` works as in
+    /// `to_json`.
     #[pyo3(signature = (*, staged = false))]
     fn graph_hash(&self, py: Python<'_>, staged: bool) -> PyResult<String> {
-        let work = |state: &lfx::ops::GraphState| Work::of_items(state.item_count());
-        let hashed = if staged {
-            self.read(py, work, api::staged_state_graph_hash)
-                .map_err(poisoned)?
-                .map_err(|error| engine_error(py, &error))?
-                .ok_or_else(|| refused(Refused::NotStaged))?
-        } else {
-            self.read(py, work, api::state_graph_hash)
-                .map_err(poisoned)?
-                .map_err(|error| engine_error(py, &error))?
-        };
-        Ok(hashed)
+        let work = |state: &lfx_ops::GraphState| Work::of_items(state.item_count());
+        self.read(py, work, |state| {
+            if staged {
+                state.staged_graph_hash()
+            } else {
+                Some(state.graph_hash())
+            }
+        })?
+        .ok_or_else(|| refused(Refused::NotStaged))?
+        .map_err(|error| engine_error(py, error))
     }
 
-    /// The committed graph as it is now, without a staged batch, as a
-    /// read-only `GraphSnapshot`. It shares every node and edge with the
-    /// state, so it costs a pointer for each; a later batch copies only the
-    /// nodes it changes. Another thread can write and hash the snapshot while
-    /// batches go on.
+    /// The committed graph, without a staged batch, as a
+    /// read-only `GraphSnapshot`. A new snapshot copies the
+    /// node and edge lists and shares their JSON objects.
+    /// Taking a large snapshot releases the GIL.
     fn snapshot(&self, py: Python<'_>) -> PyResult<GraphSnapshot> {
-        let cached = self
-            .read(py, |_| Work::default(), lfx::ops::GraphState::try_snapshot)
-            .map_err(poisoned)?;
-        let snapshot = if let Some(snapshot) = cached {
+        let work = |state: &lfx_ops::GraphState| Work::of_items(state.item_count());
+        let result = self.read(py, work, lfx_ops::GraphState::try_snapshot)?;
+        let snapshot = if let Some(snapshot) = result {
             snapshot
         } else {
-            // Neither the state lock nor the capture mutex is held while the
-            // GIL is released to wait for another native capture.
+            // Release the GIL before waiting for another thread
+            // to take a snapshot.
             py.detach(|| {
-                let state = self.state.read().map_err(|_| Poisoned)?;
+                let state = self.state.read().map_err(|_| Refused::Poisoned)?;
                 Ok(state.snapshot())
             })
-            .map_err(poisoned)?
+            .map_err(refused)?
         };
         Ok(GraphSnapshot::wrap(snapshot))
     }
 
-    /// The graph as a dict, built from the loaded graph without a copy: the
-    /// committed graph, without a staged batch.
+    /// The committed graph as a dict, built without a copy.
     fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        // Building Python objects needs the GIL and the lock together:
-        // read_py_attached waits for the lock without the GIL.
+        // `read_py_attached` waits for the lock without the
+        // GIL, then holds both.
         let state = self
             .state
             .read_py_attached(py)
-            .map_err(|_| poisoned(Poisoned))?;
+            .map_err(|_| refused(Refused::Poisoned))?;
         let mut builder = Builder::new(py);
         let graph = PyDict::new(py);
         for (key, entry) in state.entries() {
@@ -926,19 +943,19 @@ impl GraphState {
     }
 }
 
-/// A graph as a `GraphState` held it when `GraphState.snapshot()` took it:
-/// read only, and unchanged by the state's later batches. Threads can share
-/// it; its large calls run without the GIL.
+/// A read-only graph from `GraphState.snapshot()`. Later
+/// batches on the state do not change it. Threads can share it,
+/// and large calls release the GIL.
 #[pyclass(module = "lfx_native", frozen)]
 #[derive(Debug)]
 struct GraphSnapshot {
-    snapshot: Option<lfx::ops::GraphSnapshot>,
+    snapshot: Option<lfx_ops::GraphSnapshot>,
     /// The work on the whole graph.
     work: Work,
 }
 
 impl GraphSnapshot {
-    fn wrap(snapshot: lfx::ops::GraphSnapshot) -> Self {
+    fn wrap(snapshot: lfx_ops::GraphSnapshot) -> Self {
         let work = Work::of_items(snapshot.item_count());
         Self {
             snapshot: Some(snapshot),
@@ -947,8 +964,9 @@ impl GraphSnapshot {
     }
 }
 
-/// A large snapshot is dropped on the drop thread ([`drop_elsewhere`]): it
-/// may hold the only copy of nodes that the state has changed since.
+/// A large snapshot is dropped on the drop thread
+/// ([`drop_elsewhere`]): it may hold the only copy of nodes
+/// that the state has changed since.
 impl Drop for GraphSnapshot {
     fn drop(&mut self) {
         if !self.work.is_large() {
@@ -966,13 +984,14 @@ impl Drop for GraphSnapshot {
 
 #[pymethods]
 impl GraphSnapshot {
-    /// The graph as JSON text: what the state's `to_json()` gave when the snapshot was taken.
+    /// The graph as JSON text: what the state's `to_json()`
+    /// gave when the snapshot was taken.
     fn to_json(&self, py: Python<'_>) -> String {
         let snapshot = self
             .snapshot
             .as_ref()
             .expect("a live snapshot holds its graph");
-        let write = || api::snapshot_json(snapshot);
+        let write = || snapshot.to_json();
         if self.work.is_large() {
             py.detach(write)
         } else {
@@ -980,32 +999,33 @@ impl GraphSnapshot {
         }
     }
 
-    /// The SHA-256 hex digest of the graph's canonical form: what the
-    /// state's `graph_hash()` gave when the snapshot was taken.
+    /// The SHA-256 hex digest of the graph's canonical form:
+    /// what the state's `graph_hash()` gave when the snapshot
+    /// was taken.
     fn graph_hash(&self, py: Python<'_>) -> PyResult<String> {
         let snapshot = self
             .snapshot
             .as_ref()
             .expect("a live snapshot holds its graph");
-        run(py, self.work, || api::snapshot_graph_hash(snapshot))
+        run(py, self.work, || snapshot.graph_hash())
     }
 }
 
-/// A flow graph read once, to run many checks on it: validate, repair, hash,
-/// compare and diff, without reading the graph again for each call.
+/// A flow graph read once, to validate, repair, hash, compare
+/// and diff it.
 ///
-/// Nothing is checked when it is made, and a check that passes is not run
+/// Making it checks nothing. A check that passes does not run
 /// again. The graph cannot change, so threads can share it.
 #[pyclass(module = "lfx_native", frozen)]
 #[derive(Debug)]
 struct GraphPlain {
-    plain: Option<lfx::ops::GraphPlain>,
+    plain: Option<lfx_ops::GraphPlain>,
     /// The work on the whole graph, counted once.
     work: Work,
 }
 
 impl GraphPlain {
-    fn wrap(plain: lfx::ops::GraphPlain) -> Self {
+    fn wrap(plain: lfx_ops::GraphPlain) -> Self {
         let work = Work::of_value(plain.as_value());
         Self {
             plain: Some(plain),
@@ -1013,14 +1033,15 @@ impl GraphPlain {
         }
     }
 
-    fn core(&self) -> &lfx::ops::GraphPlain {
+    fn core(&self) -> &lfx_ops::GraphPlain {
         self.plain
             .as_ref()
             .expect("a live plain graph holds its value")
     }
 }
 
-/// A large graph is dropped on the drop thread ([`drop_elsewhere`]).
+/// A large graph is dropped on the drop thread
+/// ([`drop_elsewhere`]).
 impl Drop for GraphPlain {
     fn drop(&mut self) {
         if !self.work.is_large() {
@@ -1031,7 +1052,7 @@ impl Drop for GraphPlain {
         };
         let value = plain.into_value();
         let deferred: Dropped = match value {
-            AnyValue::Object(map) => {
+            FlowValue::Object(map) => {
                 let Some(entries) = map.into_unshared_entries() else {
                     return;
                 };
@@ -1043,9 +1064,7 @@ impl Drop for GraphPlain {
     }
 }
 
-fn plain<'a>(
-    object: Option<&'a Bound<'_, GraphPlain>>,
-) -> (Option<&'a lfx::ops::GraphPlain>, Work) {
+fn plain<'a>(object: Option<&'a Bound<'_, GraphPlain>>) -> (Option<&'a lfx_ops::GraphPlain>, Work) {
     object.map_or((None, Work::default()), |object| {
         let object = object.get();
         (Some(object.core()), object.work)
@@ -1058,7 +1077,7 @@ impl GraphPlain {
     fn new(py: Python<'_>, flow: &Bound<'_, PyAny>) -> PyResult<Self> {
         let flow = input(flow)?;
         let work = Work::of_input(&flow);
-        Ok(Self::wrap(run(py, work, || api::graph_plain(flow))?))
+        Ok(Self::wrap(run(py, work, || bindings::graph_plain(flow))?))
     }
 
     /// Every rule the graph breaks, as a list of violations.
@@ -1071,11 +1090,12 @@ impl GraphPlain {
     ) -> PyResult<Bound<'py, PyAny>> {
         let (base, base_work) = plain(base);
         call(py, self.work + base_work, || {
-            api::plain_validate(self.core(), base, check_values)
+            bindings::plain_validate(self.core(), base, check_values)
         })
     }
 
-    /// Repair what has one fix; returns the repaired graph and the fixes.
+    /// Repair what has one fix. Returns the repaired graph and
+    /// the fixes.
     #[pyo3(signature = (base = None))]
     fn repair<'py>(
         &self,
@@ -1084,11 +1104,11 @@ impl GraphPlain {
     ) -> PyResult<(Bound<'py, GraphPlain>, Bound<'py, PyAny>)> {
         let (base, base_work) = plain(base);
         let (repaired, fixes) = run(py, self.work + base_work, || {
-            api::plain_repair(self.core(), base)
+            bindings::plain_repair(self.core(), base)
         })?;
-        // No fixes means the repaired graph is the same graph, so its size
-        // classification is already known. Do not walk it again on a cache hit.
-        let work = if fixes.as_array().is_some_and(Vec::is_empty) {
+        // With no fixes, the repaired graph is this graph, so
+        // its work is known.
+        let work = if fixes.as_array().is_some_and(<[_]>::is_empty) {
             self.work
         } else {
             Work::of_value(repaired.as_value())
@@ -1107,18 +1127,19 @@ impl GraphPlain {
 
     /// The SHA-256 hex digest of the graph's canonical form.
     fn graph_hash(&self, py: Python<'_>) -> PyResult<String> {
-        run(py, self.work, || api::plain_graph_hash(self.core()))
+        run(py, self.work, || self.core().graph_hash())
     }
 
     /// Whether the two graphs are the same graph.
     fn equals(&self, py: Python<'_>, other: &Bound<'_, GraphPlain>) -> PyResult<bool> {
         let other = other.get();
         run(py, self.work + other.work, || {
-            api::plain_equals(self.core(), other.core())
+            self.core().equals(other.core())
         })
     }
 
-    /// The operations that turn this graph into `target`, checked by replay.
+    /// The operations that turn this graph into `target`,
+    /// checked by replay.
     fn ops_diff<'py>(
         &self,
         py: Python<'py>,
@@ -1126,13 +1147,13 @@ impl GraphPlain {
     ) -> PyResult<Bound<'py, PyAny>> {
         let target = target.get();
         call(py, self.work + target.work, || {
-            api::plain_ops_diff(self.core(), target.core())
+            bindings::plain_ops_diff(self.core(), target.core())
         })
     }
 
     /// The graph as JSON text.
     fn to_json(&self, py: Python<'_>) -> String {
-        let write = || api::json_text(self.core().as_value());
+        let write = || bindings::json_text(self.core().as_value());
         if self.work.is_large() {
             py.detach(write)
         } else {
@@ -1146,277 +1167,168 @@ impl GraphPlain {
     }
 }
 
-/// Apply operations to a graph, with every rule; returns `{"flow_data", ...}`.
-#[pyfunction]
-#[pyo3(signature = (flow, operations, *, forward = true, backward = false))]
-fn apply<'py>(
-    py: Python<'py>,
-    flow: &Bound<'_, PyAny>,
-    operations: &Bound<'_, PyAny>,
-    forward: bool,
-    backward: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (flow, operations) = (input(flow)?, input(operations)?);
-    let options = ApplyOptions { forward, backward };
-    let work = Work::of_inputs([&flow, &operations]);
-    call(py, work, || api::apply(flow, operations, options))
+/// Module functions that run one engine call on JSON arguments.
+/// In `fn name(a, b [c]; flag: bool)`, `a` and `b` are JSON
+/// arguments, `c` is optional, and `flag` passes as it is. With
+/// `-> T`, a function returns the `T`. Without it, it returns
+/// its JSON result as Python objects ([`call`]).
+macro_rules! engine_functions {
+    (@run $py:ident, $work:ident, $job:expr) => { call($py, $work, $job) };
+    (@run $py:ident, $work:ident, $job:expr, $ret:ty) => {
+        run::<$ret, BindingError>($py, $work, $job)?.into_bound_py_any($py)
+    };
+    ($(
+        $(#[$attr:meta])*
+        fn $name:ident($($arg:ident),+ $([$($opt:ident),+])? $(; $($flag:ident: $flag_ty:ty),+)?)
+            $(-> $ret:ty)? => $body:expr;
+    )*) => {$(
+        #[pyfunction]
+        $(#[$attr])*
+        fn $name<'py>(
+            py: Python<'py>,
+            $($arg: &Bound<'_, PyAny>,)+
+            $($($opt: Option<&Bound<'_, PyAny>>,)+)?
+            $($($flag: $flag_ty,)+)?
+        ) -> PyResult<Bound<'py, PyAny>> {
+            $(let $arg = input($arg)?;)+
+            $($(let $opt = optional_input($opt)?;)+)?
+            let work = Work::default()
+                $(+ Work::of_input(&$arg))+
+                $($(+ $opt.as_ref().map_or(Work::default(), Work::of_input))+)?;
+            engine_functions!(@run py, work, || $body $(, $ret)?)
+        }
+    )*};
 }
 
-/// Replay stored operations on a graph, with no rule; returns `{"flow_data", ...}`.
-#[pyfunction]
-#[pyo3(signature = (flow, operations, *, backward = false))]
-fn replay<'py>(
-    py: Python<'py>,
-    flow: &Bound<'_, PyAny>,
-    operations: &Bound<'_, PyAny>,
-    backward: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (flow, operations) = (input(flow)?, input(operations)?);
-    let options = ReplayOptions { backward };
-    let work = Work::of_inputs([&flow, &operations]);
-    call(py, work, || api::replay(flow, operations, options))
+engine_functions! {
+    /// Apply operations to a graph, with every rule. Returns
+    /// `{"flow_data", ...}`.
+    #[pyo3(signature = (flow, operations, *, forward = true, backward = false))]
+    fn apply(flow, operations; forward: bool, backward: bool) =>
+        bindings::apply(flow, operations, ApplyOptions { forward, backward });
+
+    /// Replay stored operations on a graph, with no rule.
+    /// Returns `{"flow_data", ...}`.
+    #[pyo3(signature = (flow, operations, *, backward = false))]
+    fn replay(flow, operations; backward: bool) =>
+        bindings::replay(flow, operations, ReplayOptions { backward });
+
+    /// The operations that turn `base` into `target`, checked
+    /// by replay.
+    fn ops_diff(base, target) => bindings::ops_diff(base, target);
+
+    /// Every rule a graph breaks, as a list of violations.
+    #[pyo3(signature = (flow, base = None, *, check_values = true))]
+    fn validate(flow [base]; check_values: bool) => bindings::validate(flow, base, check_values);
+
+    /// Repair what has one fix. Returns
+    /// `{"flow_data", "fixes"}`.
+    #[pyo3(signature = (flow, base = None))]
+    fn repair(flow [base]) => bindings::repair(flow, base);
+
+    /// The SHA-256 hex digest of a graph's canonical form.
+    fn graph_hash(flow) -> String => bindings::graph_hash(flow);
+
+    /// Whether two graphs are the same graph.
+    fn graphs_equal(left, right) -> bool => bindings::graphs_equal(left, right);
+
+    /// Whether two JSON values are the same value.
+    fn values_equal(left, right) -> bool => bindings::values_equal(left, right);
+
+    /// A JSON value in RFC 8785 canonical form, as text.
+    fn canonical_json(value) -> String => bindings::canonical_json(value);
+
+    /// A revision with a restore's fixes applied, after
+    /// checking each one.
+    fn apply_restore_fixes(revision, stored, fixes) =>
+        bindings::apply_restore_fixes(revision, stored, fixes);
+
+    /// The fixes that turn a revision's edges as read into the
+    /// edges its preview shows.
+    fn edge_fixes(read, shown) => bindings::edge_fixes(read, shown);
+
+    /// The part of the fixes that touches the given edges.
+    fn fixes_for_edges(fixes, edge_ids) => bindings::fixes_for_edges(fixes, edge_ids);
+
+    /// Rows in order and without `__id__` and `__pos__`.
+    fn strip_row_keys(rows) => bindings::strip_row_keys(rows);
+
+    /// Rows in order, by `(__pos__, __id__)`, or as stored for
+    /// a legacy table.
+    fn ordered_rows(rows) => bindings::ordered_rows(rows);
+
+    /// A flow whose top-level tables have their rows in order
+    /// and without `__id__` and `__pos__`.
+    fn strip_flow_table_row_keys(flow) => bindings::strip_flow_table_row_keys(flow);
+
+    /// Rows with the ids and positions a write needs.
+    #[pyo3(signature = (rows, previous = None, *, editor = false))]
+    fn assign_row_ids(rows [previous]; editor: bool) =>
+        bindings::assign_row_ids(rows, previous, editor);
+
+    /// A node being added, with ids on every table.
+    #[pyo3(signature = (node, *, editor = false))]
+    fn assign_table_row_ids(node; editor: bool) => bindings::assign_table_row_ids(node, editor);
+
+    /// `target` with ids on the tables it adds or changes
+    /// relative to `base`.
+    #[pyo3(signature = (base, target, *, editor = false))]
+    fn assign_changed_table_row_ids(base, target; editor: bool) =>
+        bindings::assign_changed_table_row_ids(base, target, editor);
+
+    /// A node with ids on the tables it adds or changes
+    /// relative to `previous`.
+    #[pyo3(signature = (node, previous = None, *, editor = false))]
+    fn assign_changed_node_table_row_ids(node [previous]; editor: bool) =>
+        bindings::assign_changed_node_table_row_ids(node, previous, editor);
+
+    /// Rows with `new_rows` appended, each with a new id one
+    /// position past the last.
+    fn append_table_rows(rows, new_rows) => bindings::append_table_rows(rows, new_rows);
+
+    /// The names of a node's template fields whose value is a
+    /// table.
+    fn table_fields(node) => bindings::table_fields(node);
 }
 
-/// The operations that turn `base` into `target`, checked by replay.
+/// The SHA-256 hex digest of `text`, a `str` (as UTF-8) or
+/// `bytes`. It equals
+/// `hashlib.sha256(text.encode()).hexdigest()`, without the
+/// copy that `encode` makes. Large text is hashed without the
+/// GIL.
 #[pyfunction]
-fn ops_diff<'py>(
-    py: Python<'py>,
-    base: &Bound<'_, PyAny>,
-    target: &Bound<'_, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (base, target) = (input(base)?, input(target)?);
-    let work = Work::of_inputs([&base, &target]);
-    call(py, work, || api::ops_diff(base, target))
-}
-
-/// Every rule a graph breaks, as a list of violations.
-#[pyfunction]
-#[pyo3(signature = (flow, base = None, *, check_values = true))]
-fn validate<'py>(
-    py: Python<'py>,
-    flow: &Bound<'_, PyAny>,
-    base: Option<&Bound<'_, PyAny>>,
-    check_values: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (flow, base) = (input(flow)?, optional_input(base)?);
-    let work = Work::of_inputs([&flow].into_iter().chain(base.as_ref()));
-    call(py, work, || api::validate(flow, base, check_values))
-}
-
-/// Repair what has one fix; returns `{"flow_data", "fixes"}`.
-#[pyfunction]
-#[pyo3(signature = (flow, base = None))]
-fn repair<'py>(
-    py: Python<'py>,
-    flow: &Bound<'_, PyAny>,
-    base: Option<&Bound<'_, PyAny>>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (flow, base) = (input(flow)?, optional_input(base)?);
-    let work = Work::of_inputs([&flow].into_iter().chain(base.as_ref()));
-    call(py, work, || api::repair(flow, base))
-}
-
-/// The SHA-256 hex digest of a graph's canonical form.
-#[pyfunction]
-fn graph_hash(py: Python<'_>, flow: &Bound<'_, PyAny>) -> PyResult<String> {
-    let flow = input(flow)?;
-    let work = Work::of_inputs([&flow]);
-    run(py, work, || api::graph_hash(flow))
-}
-
-/// Whether two graphs are the same graph.
-#[pyfunction]
-fn graphs_equal(
-    py: Python<'_>,
-    left: &Bound<'_, PyAny>,
-    right: &Bound<'_, PyAny>,
-) -> PyResult<bool> {
-    let (left, right) = (input(left)?, input(right)?);
-    let work = Work::of_inputs([&left, &right]);
-    run(py, work, || api::graphs_equal(left, right))
-}
-
-/// Whether two JSON values are the same value.
-#[pyfunction]
-fn values_equal(
-    py: Python<'_>,
-    left: &Bound<'_, PyAny>,
-    right: &Bound<'_, PyAny>,
-) -> PyResult<bool> {
-    let (left, right) = (input(left)?, input(right)?);
-    let work = Work::of_inputs([&left, &right]);
-    run(py, work, || api::values_equal(left, right))
-}
-
-/// A JSON value in RFC 8785 canonical form, as text.
-#[pyfunction]
-fn canonical_json(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<String> {
-    let value = input(value)?;
-    let work = Work::of_inputs([&value]);
-    run(py, work, || api::canonical_json(value))
-}
-
-/// A revision with a restore's fixes applied, after checking each one.
-#[pyfunction]
-fn apply_restore_fixes<'py>(
-    py: Python<'py>,
-    revision: &Bound<'_, PyAny>,
-    stored: &Bound<'_, PyAny>,
-    fixes: &Bound<'_, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (revision, stored, fixes) = (input(revision)?, input(stored)?, input(fixes)?);
-    let work = Work::of_inputs([&revision, &stored, &fixes]);
-    call(py, work, || {
-        api::apply_restore_fixes(revision, stored, fixes)
+fn text_sha256(py: Python<'_>, text: &Bound<'_, PyAny>) -> PyResult<String> {
+    let bytes = if let Ok(string) = text.cast::<PyString>() {
+        text_of(string)?.as_bytes()
+    } else if let Ok(bytes) = text.cast::<PyBytes>() {
+        bytes.as_bytes()
+    } else {
+        return Err(PyTypeError::new_err("text must be str or bytes"));
+    };
+    let hash = || bindings::text_sha256(bytes);
+    Ok(if Work(bytes.len() / TEXT_BYTES_PER_VALUE).is_large() {
+        py.detach(hash)
+    } else {
+        hash()
     })
-}
-
-/// The fixes that turn a revision's edges as read into the edges its preview shows.
-#[pyfunction]
-fn edge_fixes<'py>(
-    py: Python<'py>,
-    read: &Bound<'_, PyAny>,
-    shown: &Bound<'_, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (read, shown) = (input(read)?, input(shown)?);
-    let work = Work::of_inputs([&read, &shown]);
-    call(py, work, || api::edge_fixes(read, shown))
-}
-
-/// The part of the fixes that touches the given edges.
-#[pyfunction]
-fn fixes_for_edges<'py>(
-    py: Python<'py>,
-    fixes: &Bound<'_, PyAny>,
-    edge_ids: &Bound<'_, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (fixes, edge_ids) = (input(fixes)?, input(edge_ids)?);
-    let work = Work::of_inputs([&fixes, &edge_ids]);
-    call(py, work, || api::fixes_for_edges(fixes, edge_ids))
-}
-
-/// Rows in order and without `__id__` and `__pos__`.
-#[pyfunction]
-fn strip_row_keys<'py>(py: Python<'py>, rows: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let rows = input(rows)?;
-    let work = Work::of_inputs([&rows]);
-    call(py, work, || api::strip_row_keys(rows))
-}
-
-/// Rows in order, by `(__pos__, __id__)`, or as stored for a legacy table.
-#[pyfunction]
-fn ordered_rows<'py>(py: Python<'py>, rows: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let rows = input(rows)?;
-    let work = Work::of_inputs([&rows]);
-    call(py, work, || api::ordered_rows(rows))
-}
-
-/// A flow whose top-level tables have their rows in order and without `__id__` and `__pos__`.
-#[pyfunction]
-fn strip_flow_table_row_keys<'py>(
-    py: Python<'py>,
-    flow: &Bound<'_, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let flow = input(flow)?;
-    let work = Work::of_inputs([&flow]);
-    call(py, work, || api::strip_flow_table_row_keys(flow))
-}
-
-/// Rows with the ids and positions a write needs.
-#[pyfunction]
-#[pyo3(signature = (rows, previous = None, *, editor = false))]
-fn assign_row_ids<'py>(
-    py: Python<'py>,
-    rows: &Bound<'_, PyAny>,
-    previous: Option<&Bound<'_, PyAny>>,
-    editor: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (rows, previous) = (input(rows)?, optional_input(previous)?);
-    let work = Work::of_inputs([&rows].into_iter().chain(previous.as_ref()));
-    call(py, work, || api::assign_row_ids(rows, previous, editor))
-}
-
-/// A node being added, with ids on every table.
-#[pyfunction]
-#[pyo3(signature = (node, *, editor = false))]
-fn assign_table_row_ids<'py>(
-    py: Python<'py>,
-    node: &Bound<'_, PyAny>,
-    editor: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let node = input(node)?;
-    let work = Work::of_inputs([&node]);
-    call(py, work, || api::assign_table_row_ids(node, editor))
-}
-
-/// `target` with ids on the tables it adds or changes relative to `base`.
-#[pyfunction]
-#[pyo3(signature = (base, target, *, editor = false))]
-fn assign_changed_table_row_ids<'py>(
-    py: Python<'py>,
-    base: &Bound<'_, PyAny>,
-    target: &Bound<'_, PyAny>,
-    editor: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (base, target) = (input(base)?, input(target)?);
-    let work = Work::of_inputs([&base, &target]);
-    call(py, work, || {
-        api::assign_changed_table_row_ids(base, target, editor)
-    })
-}
-
-/// A node with ids on the tables it adds or changes relative to `previous`.
-#[pyfunction]
-#[pyo3(signature = (node, previous = None, *, editor = false))]
-fn assign_changed_node_table_row_ids<'py>(
-    py: Python<'py>,
-    node: &Bound<'_, PyAny>,
-    previous: Option<&Bound<'_, PyAny>>,
-    editor: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (node, previous) = (input(node)?, optional_input(previous)?);
-    let work = Work::of_inputs([&node].into_iter().chain(previous.as_ref()));
-    call(py, work, || {
-        api::assign_changed_node_table_row_ids(node, previous, editor)
-    })
-}
-
-/// Rows with `new_rows` appended, each with a new id one position past the last.
-#[pyfunction]
-fn append_table_rows<'py>(
-    py: Python<'py>,
-    rows: &Bound<'_, PyAny>,
-    new_rows: &Bound<'_, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (rows, new_rows) = (input(rows)?, input(new_rows)?);
-    let work = Work::of_inputs([&rows, &new_rows]);
-    call(py, work, || api::append_table_rows(rows, new_rows))
-}
-
-/// The names of a node's template fields whose value is a table.
-#[pyfunction]
-fn table_fields<'py>(py: Python<'py>, node: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let node = input(node)?;
-    let work = Work::of_inputs([&node]);
-    call(py, work, || api::table_fields(node))
 }
 
 /// A new random edge id in the editor's format.
 #[pyfunction]
 fn new_edge_id() -> String {
-    api::new_edge_id()
+    lfx_ops::flow::id::new_edge_id()
 }
 
 /// A new random table row id in the editor's format.
 #[pyfunction]
 fn new_table_row_id() -> String {
-    api::new_table_row_id()
+    lfx_ops::flow::id::new_table_row_id()
 }
 
 /// The node schema the engine reads, as JSON text.
 #[pyfunction]
 fn node_schema() -> &'static str {
-    api::node_schema()
+    lfx_ops::flow::model::FLOW_MODEL_JSON
 }
 
 /// The native part of `lfx_native`.
@@ -1429,6 +1341,6 @@ mod _native {
         assign_row_ids, assign_table_row_ids, canonical_json, edge_fixes, fixes_for_edges,
         graph_hash, graphs_equal, new_edge_id, new_table_row_id, node_schema, ops_diff,
         ordered_rows, repair, replay, strip_flow_table_row_keys, strip_row_keys, table_fields,
-        validate, values_equal,
+        text_sha256, validate, values_equal,
     };
 }

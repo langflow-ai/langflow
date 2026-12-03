@@ -105,10 +105,6 @@ class NodeSchema:
     template_view_state: frozenset[str]
     field_view_state: frozenset[str]
     edge_view_state: frozenset[str]
-    value_unit: tuple[str, ...]
-    toggles: tuple[str, ...]
-    # Node paths the diff splits into their keys; any other value is written whole.
-    recursed_paths: frozenset[SchemaPath]
     natural_lists: tuple[tuple[SchemaPath, KeyedList], ...]
     table_path: SchemaPath
     table_when_field: tuple[dict[str, Any], ...]
@@ -221,7 +217,7 @@ def load_node_schema() -> NodeSchema:
     raw = json.loads(NODE_SCHEMA_PATH.read_text(encoding="utf-8"))
     view_state = raw["view_state"]
     keyed_lists = raw["keyed_lists"]
-    tables = keyed_lists["tables"]
+    tables = keyed_lists["table_input"]
     return NodeSchema(
         version=raw["version"],
         flow_graph_keys=frozenset(view_state["flow"]["except"]),
@@ -230,12 +226,9 @@ def load_node_schema() -> NodeSchema:
         template_view_state=frozenset(view_state["template"]),
         field_view_state=frozenset(view_state["template_field"]),
         edge_view_state=frozenset(view_state["edge"]),
-        value_unit=tuple(raw["field_units"]["value"]),
-        toggles=tuple(raw["field_units"]["toggles"]),
-        recursed_paths=frozenset(_paths(raw["whole_values"]["recursed"])),
         natural_lists=tuple(
             (tuple(entry["path"]), KeyedList(kind="natural", key=tuple(entry["key"]), position=entry["position"]))
-            for entry in keyed_lists["natural"]
+            for entry in keyed_lists["named"]
         ),
         table_path=tuple(tables["path"]),
         table_when_field=tuple(tables["when_field"]),

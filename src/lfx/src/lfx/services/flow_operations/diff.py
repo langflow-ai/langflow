@@ -17,13 +17,9 @@ record the same history:
   sorted;
 - nodes, edges and table rows are matched by id, and array order is never a
   change;
-- inside a node, the diff follows ``node_schema.json``: it splits only the
-  paths the schema lists under ``whole_values.recursed`` into their keys.
-  Every other value is written whole when it changes;
-- a template field is written in units: its value (``value`` with the keys
-  that qualify it), its definition (every other key), and each toggle. When
-  any key of a unit changes, the whole unit is written. A new field is one
-  write, a removed field one delete;
+- inside a node, an object is diffed key by key. A new key is one write
+  and a removed key is one delete. Other values are written whole when
+  they change, except for the keyed lists below;
 - keyed lists (outputs, tool actions, table rows) are written per item, at the
   item's key, and per key inside an item. Their order is their items'
   ``__pos__``, so a move is a write to ``__pos__``. A list whose items do not
@@ -64,15 +60,12 @@ from lfx.services.flow_operations.parse import (
     checked_node_path,
     operation_json,
 )
-from lfx.services.flow_operations.schema import OUTPUTS_PATH, TEMPLATE_PATH, KeyedList, load_node_schema
+from lfx.services.flow_operations.schema import MISSING, TEMPLATE_PATH, KeyedList, load_node_schema
 from lfx.services.flow_operations.validation import validate_flow_data
 
 _SCHEMA = load_node_schema()
 _NODE_DATA_VIEW_STATE = _SCHEMA.node_data_view_state
 _FIELD_VIEW_STATE = _SCHEMA.field_view_state
-_VALUE_UNIT = frozenset(_SCHEMA.value_unit)
-_TOGGLES = frozenset(_SCHEMA.toggles)
-_OUTPUTS_LIST = _SCHEMA.natural_list_at(OUTPUTS_PATH)
 
 
 @dataclass(frozen=True)
@@ -214,10 +207,12 @@ class _NodeDiff:
             return key in _NODE_DATA_VIEW_STATE
         if path == TEMPLATE_PATH:
             return key in _SCHEMA.template_view_state
+        if len(path) == len(TEMPLATE_PATH) + 1 and path[:-1] == TEMPLATE_PATH:
+            return key in _FIELD_VIEW_STATE
         return False
 
     def object(self, base: dict[str, Any], target: dict[str, Any], path: tuple[Any, ...]) -> None:
-        """Diff an object the schema splits: split its children where the schema does, write the others whole."""
+        """Diff an object key by key, skipping view state."""
         for key, value in target.items():
             if self.skipped(path, key):
                 continue
@@ -226,27 +221,23 @@ class _NodeDiff:
                 self.set(key_path, value)
                 continue
             previous = base[key]
-            if not self.split(previous, value, key_path) and not values_equal(previous, value):
+            if not self.split(previous, value, target, key_path) and not values_equal(previous, value):
                 self.set(key_path, value)
         for key in base:
             if key not in target and not self.skipped(path, key):
                 self.delete((*path, key))
 
-    def split(self, base: Any, target: Any, path: tuple[Any, ...]) -> bool:
-        """Diff a value the schema splits further. Returns False when it is written whole."""
-        if path in _SCHEMA.recursed_paths:
-            # Validation keeps the node's data, data.node and template objects.
-            if isinstance(base, dict) and isinstance(target, dict):
-                self.object(base, target, path)
-                return True
-            return False
-        if len(path) == len(TEMPLATE_PATH) + 1 and path[:-1] == TEMPLATE_PATH:
-            return self.field(base, target, path)
-        if path == OUTPUTS_PATH:
+    def split(self, base: Any, target: Any, parent: dict[str, Any], path: tuple[Any, ...]) -> bool:
+        """Diff an object or a keyed list. Returns False when a value is written whole."""
+        keyed = _SCHEMA.keyed_list_by(path, lambda _field_path, key: parent.get(key, MISSING))
+        if keyed is not None:
             writes: list[tuple[tuple[Any, ...], Any]] = []
-            if _keyed_list(_OUTPUTS_LIST, base, target, path, writes):
+            if _keyed_list(keyed, base, target, path, writes):
                 self.write_all(writes)
                 return True
+        elif isinstance(base, dict) and isinstance(target, dict):
+            self.object(base, target, path)
+            return True
         return False
 
     def write_all(self, writes: list[tuple[tuple[Any, ...], Any]]) -> None:
@@ -255,52 +246,6 @@ class _NodeDiff:
                 self.delete(path)
             else:
                 self.set(path, value)
-
-    def field(self, base: Any, target: Any, path: tuple[Any, ...]) -> bool:
-        """Diff a template field unit by unit. Returns False for a key that is not a field."""
-        if not (isinstance(base, dict) and isinstance(target, dict)):
-            return False
-        target_field = target
-        base = _without(base, _FIELD_VIEW_STATE)
-        target = _without(target, _FIELD_VIEW_STATE)
-        all_keys = list(base) + [key for key in target if key not in base]
-
-        def changed(key: str) -> bool:
-            if key in base and key in target:
-                return not values_equal(base[key], target[key])
-            return (key in base) != (key in target)
-
-        written: set[str] = set()
-        # The definition is every key outside the value and the toggles, written together.
-        definition = [key for key in all_keys if key not in _VALUE_UNIT and key not in _TOGGLES]
-        if any(changed(key) for key in definition):
-            written.update(definition)
-        # Each toggle is a unit of its own.
-        written.update(key for key in all_keys if key in _TOGGLES and changed(key))
-        # The value is ``value`` with the keys that qualify it. A keyed list
-        # value is written item by item instead, when both sides allow it.
-        keyed = _SCHEMA.field_value_list(path[-1], target_field)
-        item_writes: list[tuple[tuple[Any, ...], Any]] = []
-        per_item = (
-            keyed is not None
-            and "value" in base
-            and "value" in target
-            and _keyed_list(keyed, base["value"], target["value"], (*path, "value"), item_writes)
-        )
-        value_keys = [key for key in all_keys if key in _VALUE_UNIT and not (per_item and key == "value")]
-        if any(changed(key) for key in value_keys):
-            written.update(value_keys)
-
-        # Write in the target's key order, the item writes where ``value`` stands.
-        for key, value in target.items():
-            if key == "value" and per_item:
-                self.write_all(item_writes)
-            elif key in written:
-                self.set((*path, key), value)
-        for key in base:
-            if key not in target and key in written:
-                self.delete((*path, key))
-        return True
 
 
 # --- Keyed lists -----------------------------------------------------------------------

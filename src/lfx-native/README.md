@@ -1,13 +1,13 @@
 # lfx-native
 
-The native core of lfx, written in Rust. It is one crate, `lfx`, with one module per feature. The first module is `lfx::ops`, the flow operation engine. It applies, replays, diffs, validates, repairs and hashes flow graphs. It knows flow graphs, not storage: the flow history service owns stored rows, revision numbers, requests, actors and damaged history.
+The native core of lfx, written in Rust. It is one crate, `lfx-ops`, the flow operation engine. It applies, replays, diffs, validates, repairs and hashes flow graphs. It knows flow graphs, not storage: the flow history service owns stored rows, revision numbers, requests, actors and damaged history.
 
 The server and the editor use the same engine, through two thin bindings:
 
 - `lfx-python`: the Python package `lfx-native` (`import lfx_native`).
 - `lfx-wasm`: the npm package `lfx-native`, a WebAssembly build for the editor and for Node.
 
-The bindings hold no rules. Each binding function calls one function of `lfx::ops::api`, which takes JSON text or an already read value and returns a value. The browser binding takes and returns JSON text. The Python binding takes Python values, with `bytes` as JSON text, and returns Python values.
+The bindings hold no rules. Each binding function calls one function of `lfx_ops::bindings`, which takes JSON text or an already read value and returns a value. The browser binding takes and returns JSON text. The Python binding takes Python values, with `bytes` as JSON text, and returns Python values.
 
 ## Layout
 
@@ -16,10 +16,10 @@ src/lfx-native/
   Cargo.toml             the Cargo workspace (not a uv workspace member)
   rust-toolchain.toml    the pinned Rust toolchain, with the wasm32 target
   crates/
-    lfx/                 the `lfx` crate
-      src/ops/           lfx::ops, the flow operation engine
-      src/value.rs       lfx::value, the JSON value the engine holds
+    lfx-ops/             the `lfx-ops` crate, the flow operation engine
+      src/               see "The crate" below
       tests/fixtures/    runs every shared fixture file, one test per case
+      tests/layers.rs    checks that imports follow the crate's layer order
     lfx-python/          the Python binding (PyO3, maturin)
       python/lfx_native/ the Python package around the native module
       tests/             runs every shared fixture file through Python
@@ -29,27 +29,44 @@ src/lfx-native/
     tools/               the scripts that check an engine against them
 ```
 
-The modules of `lfx::ops`:
+## The crate
 
-| Module | What it holds |
+The dependency order starts with `types` and `json::serialize` in the same layer, followed by `map`, the rest of `json`, `flow`, `compare`, `node_input`, `violation`, `invariant`, `rule`, `validate.rs`, `snapshot`, `state`, `op`, and `bindings.rs`. Each layer can import from its own layer and earlier layers. `tests/layers.rs` checks the order. `lib.rs` re-exports the public API, such as `lfx_ops::GraphState` and `lfx_ops::apply_flow_operations`.
+
+| Folder | What it holds |
 | --- | --- |
-| `api` | the functions the bindings call: JSON text or values in, values out |
-| `ops` | operation types, the strict parser, and the dump |
-| `state` | `GraphState`, the indexed graph that apply and replay work on, kept between batches |
-| `plain` | `GraphPlain`, a graph read once and kept unindexed, to validate, repair, hash, compare and diff it without reading it again |
-| `apply` | apply, with every rule, and the steps that carry out an operation |
-| `replay` | replay of stored operations, with no rule |
-| `diff` | diff, and the check that its operations replay to the target |
-| `validate` | graph rules and violations, with codes and resolutions |
-| `repair` | the repairs of violations that have one fix |
-| `edges` | edge rules and handle reading |
-| `entry` | what the engine reads from untyped nodes, edges and rows: ids, templates |
-| `keyed` | keyed lists and table rows |
-| `schema` | the node schema (`node_schema.json`, embedded) |
-| `canonical` | canonical form, number printing, `graph_hash` |
-| `restore` | restore fixes, from both sides |
-| `ids` | random ids in the editor's formats |
-| `error` | errors, with a kind and a stable code |
+| `types/` | the engine's value types, including `FlowValue`, `FlowObj`, `FlowStr`, and `Number` |
+| `map/` | ordered maps, pending batch writes and path trees |
+| `json/` | JSON parsing, serialization and pointers into values |
+| `flow/` | what a flow looks like: `model` (`model.json`: view state and keyed lists), `node`, `edge`, `path`, `deserialize`, `list` (every keyed list: lookup by key and `__pos__` order), `edge_handle`, `id` |
+| `compare/` | when two flows are equal: `canonical_form`, `graph_hash` |
+| `node_input/` | what only some node inputs do: `table_input` (row ids, table input fields, stripping row keys for export) |
+| `violation/` | what a broken rule looks like (`Violation`, `ViolationCode`), and the engine's `Error` |
+| `invariant/` | what is true of every stored flow, checked on every load: `graph`, `number` |
+| `rule/` | the rules a write must follow, checked only on what it adds or changes: `edge`, `list` |
+| `validate.rs` | runs the invariants and the rules |
+| `snapshot/` | `GraphSnapshot`, the committed flow that other threads read |
+| `state/` | the flow in memory: `GraphState`, its indexes, field reads and writes, and `GraphPlain` |
+| `op/` | what you do to a flow: the operation types and their parser and dump, `apply`, `replay`, `field_update` (what apply and replay share), `diff`, `repair`, `restore` |
+| `bindings.rs` | the functions the bindings call: JSON text or values in, values out. It is behind the `bindings` feature, which both bindings turn on, so it is their one shared conversion layer. It turns an `Error` into a `BindingError`, with the Python exception class name and the error as JSON |
+
+The public modules are `bindings`, `types`, `json`, `flow`, `compare`, `node_input`, `validate`, `repair` and `restore`.
+
+Each folder raises its own errors: `json` a `NonFinite` number, `flow` a `DeserializeError` or a `ListError`, and `compare` and `node_input` only `NonFinite`. `violation` turns each of them into the one `Error` the bindings see.
+
+### Terms
+
+The engine uses the words of Langflow: flow, node, edge, field, output, operation, table input row. It adds only these:
+
+| Term | Meaning |
+| --- | --- |
+| batch | operations applied together, all or none |
+| staged batch | a batch that is applied but not yet kept or dropped |
+| backward operations | the operations that undo a batch |
+| keyed list | a list whose items are found by a key: outputs by `name`, tool actions by `tags[0]`, table input rows by `__id__` |
+| view state | keys the engine keeps but never records or compares, such as `selected` or `viewport` |
+| canonical form | a flow without its view state, which equality and the hash use |
+| snapshot | a read-only view of the committed flow that other threads can read |
 
 ## Who uses what
 
@@ -64,7 +81,7 @@ This table maps each part of the engine to its callers today, in the Python engi
 | Assign row ids to a table | `assign_row_ids`, `assign_changed_table_row_ids` | `assignRowIds`, `assignChangedTableRowIds`, `assignChangedNodeTableRowIds` | the assistant (`agentic/utils/assistant_runner.py`, `flow_component.py`), the MCP patch (`lfx/mcp/server.py`) | `flowStore.ts`, `use-add-flow.ts`, template hooks, `mutate-template.ts`, `TableNodeComponent` |
 | Strip row ids and order rows | `strip_row_keys`, `strip_flow_table_row_keys`, `ordered_rows` | `stripRowKeys`, `stripFlowTableRowKeys`, `orderedRows` | flow export (`api/utils/core.py`), MCP export, the component run (`lfx/graph/vertex/param_handler.py`), the refresh endpoint (`api/v1/endpoints.py`) | download and export (`reactflowUtils.ts`), `TableNodeComponent` |
 | Canonical equality | `graphs_equal`, `values_equal` | `graphsEqual`, `valuesEqual` | the save's no-op check and the check that the stored graph matches its latest revision (`flow_history/recorder.py`) | inside the editor's engine only |
-| Node schema | `table_fields`, `node_schema` | `tableFields`, `nodeSchema` | the refresh endpoint finds table fields (`api/v1/endpoints.py`) | inside the editor's engine only |
+| Flow model | `table_fields`, `node_schema` | `tableFields`, `nodeSchema` | the refresh endpoint finds table fields (`api/v1/endpoints.py`) | inside the editor's engine only |
 
 ### Used only by the backend
 
