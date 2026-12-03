@@ -1,15 +1,19 @@
-"""The flow operation engine: apply, diff, validate, repair and hash flow graphs.
+"""The flow operation engine: apply, replay, diff, validate, repair and hash flow graphs.
 
-Every function takes JSON text and returns JSON text. An engine error is
-raised as ``EngineError``: ``kind`` names the matching Python exception class
-(``FlowOperationValidationError``, ``FlowDataValidationError``,
-``FlowOperationReplayError``, ``RestoreFixNotAllowedError`` or
-``FlowGraphInvalidError``), ``code`` is its stable code, and ``details`` is the
-whole error as JSON text, with the violations, edge id or graph it carries.
+A ``bytes`` argument is UTF-8 JSON text. Any other argument is a JSON value
+(dict, list, tuple, str, int, float, bool or None). A ``str`` is a JSON
+string, never text to parse. Values have the limits of text: at most 127
+levels deep, no lone surrogate, and finite numbers.
+
+An engine error raises ``EngineError``. Its ``kind`` names the matching
+Python exception class, for example ``FlowOperationValidationError``. Its
+``code`` is a stable code, and ``details`` is the whole error as a dict.
 """
 
 from lfx_native._native import (
     EngineError,
+    GraphPlain,
+    GraphSnapshot,
     GraphState,
     append_table_rows,
     apply,
@@ -19,8 +23,6 @@ from lfx_native._native import (
     assign_row_ids,
     assign_table_row_ids,
     canonical_json,
-    derive,
-    diff,
     edge_fixes,
     fixes_for_edges,
     graph_hash,
@@ -28,19 +30,22 @@ from lfx_native._native import (
     new_edge_id,
     new_table_row_id,
     node_schema,
-    normalize_operations,
+    ops_diff,
     ordered_rows,
-    prepare_write,
     repair,
+    replay,
     strip_flow_table_row_keys,
     strip_row_keys,
     table_fields,
+    text_sha256,
     validate,
     values_equal,
 )
 
 __all__ = [
     "EngineError",
+    "GraphPlain",
+    "GraphSnapshot",
     "GraphState",
     "append_table_rows",
     "apply",
@@ -50,8 +55,6 @@ __all__ = [
     "assign_row_ids",
     "assign_table_row_ids",
     "canonical_json",
-    "derive",
-    "diff",
     "edge_fixes",
     "fixes_for_edges",
     "graph_hash",
@@ -59,13 +62,14 @@ __all__ = [
     "new_edge_id",
     "new_table_row_id",
     "node_schema",
-    "normalize_operations",
+    "ops_diff",
     "ordered_rows",
-    "prepare_write",
     "repair",
+    "replay",
     "strip_flow_table_row_keys",
     "strip_row_keys",
     "table_fields",
+    "text_sha256",
     "validate",
     "values_equal",
 ]
