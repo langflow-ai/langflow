@@ -5,7 +5,7 @@ import {
   type PaginatedIngestionRunResponse,
   useGetIngestionRuns,
 } from "@/controllers/API/queries/knowledge-bases/use-get-ingestion-runs";
-import { parseApiTimestamp } from "@/utils/dateTime";
+import { formatRelativeTime } from "@/utils/dateTime";
 import IngestionRunDetailModal from "./IngestionRunDetailModal";
 
 interface IngestionRunsSectionProps {
@@ -47,17 +47,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024 * 1024)
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-}
-
-export function formatRelativeTime(iso: string): string {
-  const now = Date.now();
-  // Not new Date(): it reads a time sent without a zone as local time, and these are UTC.
-  const then = parseApiTimestamp(iso)?.getTime() ?? now;
-  const diffSec = Math.max(0, Math.floor((now - then) / 1000));
-  if (diffSec < 60) return `${diffSec}s ago`;
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-  return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
 const IngestionRunsSection = ({ kbName }: IngestionRunsSectionProps) => {

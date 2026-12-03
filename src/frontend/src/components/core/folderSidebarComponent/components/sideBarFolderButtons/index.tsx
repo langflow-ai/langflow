@@ -441,6 +441,10 @@ const SideBarFoldersButtonsComponent = ({
     _navigate("/assets/knowledge-bases");
   };
 
+  const handleArtifactsNavigation = () => {
+    _navigate("/assets/artifacts");
+  };
+
   return (
     <Sidebar
       collapsible={isMobile ? "offcanvas" : "none"}
@@ -640,6 +644,15 @@ const SideBarFoldersButtonsComponent = ({
                 >
                   <ForwardedIconComponent name="File" className="h-4 w-4" />
                   {t("sidebar.myFiles")}
+                </SidebarMenuButton>
+                <SidebarMenuButton
+                  onClick={handleArtifactsNavigation}
+                  size="md"
+                  className={cn("text-sm", projectSidebar.footerItemClassName)}
+                  data-testid="sidebar-artifacts-button"
+                >
+                  <ForwardedIconComponent name="Shapes" className="h-4 w-4" />
+                  {t("sidebar.artifacts")}
                 </SidebarMenuButton>
               </>
             )}

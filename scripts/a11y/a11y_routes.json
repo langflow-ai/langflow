@@ -37,6 +37,16 @@
       ]
     },
     {
+      "id": "assets-artifacts",
+      "path": "/assets/artifacts",
+      "surface": "Artifacts gallery",
+      "requiresMainContent": true,
+      "ready": [
+        { "testId": "mainpage_title", "containsText": "Artifacts" },
+        { "testId": "artifacts-search-input" }
+      ]
+    },
+    {
       "id": "assets-knowledge-bases",
       "path": "/assets/knowledge-bases",
       "surface": "Knowledge bases page",
