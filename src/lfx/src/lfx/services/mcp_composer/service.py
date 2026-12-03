@@ -1,6 +1,7 @@
 """MCP Composer service for proxying and orchestrating MCP servers."""
 
 import asyncio
+import contextlib
 import json
 import os
 import platform
@@ -15,6 +16,8 @@ from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
 from typing import Any
+
+import psutil
 
 from lfx.base.mcp.uvx import mcp_sdk_constraint_args
 from lfx.log.logger import logger
@@ -552,18 +555,8 @@ class MCPComposerService(Service):
         TerminateProcess on uvx, so only a tree kill frees the port and lets the logs be deleted.
         """
         if platform.system() == "Windows":
-            taskkill_cmd = os.path.join(  # noqa: PTH118
-                os.environ.get("SYSTEMROOT", "C:\\Windows"), "System32", "taskkill.exe"
-            )
             try:
-                result = await asyncio.to_thread(
-                    subprocess.run,
-                    [taskkill_cmd, "/F", "/T", "/PID", str(process.pid)],
-                    capture_output=True,
-                    check=False,
-                    timeout=10,
-                )
-                tree_killed = result.returncode == 0
+                tree_killed = await asyncio.to_thread(self._taskkill_tree, process.pid)
             except (OSError, subprocess.SubprocessError) as e:
                 await logger.awarning(f"taskkill failed for MCP Composer process {process.pid}: {e}")
                 tree_killed = False
@@ -577,6 +570,38 @@ class MCPComposerService(Service):
             await logger.aerror(f"Process {process.pid} did not terminate gracefully, force killing")
             await asyncio.to_thread(process.kill)
             await asyncio.to_thread(process.wait)
+
+    @classmethod
+    def _taskkill_tree(cls, pid: int) -> bool:
+        """Kill the process and everything it started, in one thread call so a cancellation cannot split it."""
+        taskkill_cmd = os.path.join(  # noqa: PTH118
+            os.environ.get("SYSTEMROOT", "C:\\Windows"), "System32", "taskkill.exe"
+        )
+        suspended = cls._suspend_tree(pid)
+        try:
+            result = subprocess.run(  # noqa: S603
+                [taskkill_cmd, "/F", "/T", "/PID", str(pid)], capture_output=True, check=False, timeout=10
+            )
+            return result.returncode == 0
+        finally:
+            for process in suspended:
+                with contextlib.suppress(psutil.Error):
+                    process.kill()
+
+    @staticmethod
+    def _suspend_tree(pid: int) -> set[psutil.Process]:
+        """Suspend the tree, because a process that starts after taskkill lists it would survive the kill."""
+        suspended: set[psutil.Process] = set()
+        with contextlib.suppress(psutil.Error):
+            root = psutil.Process(pid)
+            if root.ppid() != os.getpid():
+                return suspended
+            while found := {root, *root.children(recursive=True)} - suspended:
+                suspended |= found
+                for process in found:
+                    with contextlib.suppress(psutil.Error):
+                        process.suspend()
+        return suspended
 
     @staticmethod
     def _try_unlink(path: Path) -> bool:

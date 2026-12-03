@@ -6,10 +6,13 @@ import asyncio
 import contextlib
 import json
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import psutil
 import pytest
 from lfx.services.mcp_composer.service import MCPComposerService, MCPComposerStartupError, logger
 
@@ -408,6 +411,58 @@ class _WindowsComposerTree:
         return unlink
 
 
+class _SpawnDuringTreeKill:
+    """A real process that starts its child after taskkill listed the tree, but before taskkill kills it."""
+
+    UVX = """
+import pathlib, subprocess, sys, time
+listed, spawned = map(pathlib.Path, sys.argv[1:])
+while not listed.exists():
+    time.sleep(0.01)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+spawned.write_text(str(child.pid), encoding="utf-8")
+time.sleep(60)
+"""
+
+    def __init__(self, tmp_path):
+        self.listed = tmp_path / "tree_listed"
+        self.spawned = tmp_path / "child_pid"
+        self.real_popen = subprocess.Popen
+        self.uvx = None
+
+    def popen(self, *_args, **kwargs):
+        command = [sys.executable, "-c", self.UVX, str(self.listed), str(self.spawned)]
+        self.uvx = self.real_popen(command, stdout=kwargs["stdout"], stderr=kwargs["stderr"])
+        return self.uvx
+
+    def taskkill(self, args, *_rest, **_kwargs):
+        root = psutil.Process(self.uvx.pid)
+        tree = [root, *root.children(recursive=True)]
+        self.listed.touch()
+        deadline = time.monotonic() + 1.5
+        while not self.spawned.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        for process in tree:
+            process.kill()
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    def escaped_child(self):
+        if self.spawned.exists():
+            with contextlib.suppress(psutil.NoSuchProcess, ValueError):
+                return psutil.Process(int(self.spawned.read_text(encoding="utf-8")))
+        return None
+
+    @property
+    def holds_logs(self):
+        return self.escaped_child() is not None
+
+    def cleanup(self):
+        for process in (self.escaped_child(), self.uvx):
+            if process is not None:
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    process.kill()
+
+
 class TestWindowsTempLogCleanupOnAbort:
     """Temp log files must be closed and deleted on every exit after they are created."""
 
@@ -495,6 +550,37 @@ class TestWindowsTempLogCleanupOnAbort:
 
         assert windows_tree.tree_kills == 1
         self._assert_logs_cleaned(tmp_path, handles)
+
+    @pytest.mark.asyncio
+    async def test_should_remove_temp_logs_when_a_child_starts_during_the_tree_kill(
+        self, mcp_service, created_logs, monkeypatch
+    ):
+        tmp_path, handles = created_logs
+        race = _SpawnDuringTreeKill(tmp_path)
+        monkeypatch.setattr(Path, "unlink", _WindowsComposerTree.unlink_guard(race, Path.unlink))
+        waiting_for_port = asyncio.Event()
+
+        def port_available(_port):
+            waiting_for_port.set()
+            return True
+
+        try:
+            with (
+                patch("platform.system", return_value="Windows"),
+                patch("subprocess.Popen", side_effect=race.popen),
+                patch("subprocess.run", side_effect=race.taskkill),
+                patch.object(mcp_service, "_is_port_available", side_effect=port_available),
+            ):
+                task = asyncio.create_task(self._start(mcp_service, max_startup_checks=1000))
+                await asyncio.wait_for(waiting_for_port.wait(), timeout=5)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+            assert race.escaped_child() is None
+            self._assert_logs_cleaned(tmp_path, handles)
+        finally:
+            race.cleanup()
 
     @pytest.mark.asyncio
     async def test_should_kill_process_tree_when_cancelled_right_after_popen(
