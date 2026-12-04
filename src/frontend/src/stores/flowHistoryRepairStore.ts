@@ -11,6 +11,8 @@ export type FlowHistoryProblem = {
   graph?: "stored" | "submitted";
   /** For FLOW_GRAPH_INVALID: the broken rules, as codes. */
   violations?: string[];
+  /** What the refused write was; a save unless set. */
+  action?: "save" | "restore";
   /** Resend the refused save with the matching repair flag. */
   repair: () => Promise<void>;
 };

@@ -4,9 +4,10 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/controllers/API/api";
 import { getURL } from "@/controllers/API/helpers/constants";
 import {
+  askToRestoreWithFixes,
   type GraphViolation,
-  manualViolations,
   previewFixesFor,
+  refusedViolations,
 } from "@/hooks/flows/refused-restore";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useRegisterConflict, {
@@ -14,6 +15,7 @@ import useRegisterConflict, {
 } from "@/hooks/flows/use-register-conflict";
 import { versionConflictDetail } from "@/hooks/flows/version-conflict";
 import useAlertStore from "@/stores/alertStore";
+import { liveSession } from "@/stores/multiplayerStore";
 import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { FlowOperation } from "@/utils/flow-operations/apply";
 
@@ -44,30 +46,74 @@ export default function useRestoreRevision(flowId: string) {
   const restore = useCallback(
     async (revision: number, options?: { onSuccess?: () => void }) => {
       setIsRestoring(true);
-      const send = (fixes?: FlowOperation[]) =>
+      // In a multiplayer session the restore is checked against the flow this
+      // session has caught up to, after its own edits are on the server.
+      const session = liveSession(flowId);
+      let headers = reviewedVersionHeaders(flowId);
+      if (session) {
+        const token = await session.versionToken();
+        if (!token) {
+          setErrorData({ title: t("multiplayer.restoreBusy") });
+          setIsRestoring(false);
+          return;
+        }
+        headers = { "If-Match": token };
+      }
+      const send = (fixes?: FlowOperation[], repair = false) =>
         api.post(
           `${getURL("FLOWS")}/${flowId}/revisions/${revision}/restore`,
-          fixes ? { fixes } : {},
-          { headers: reviewedVersionHeaders(flowId) },
+          {
+            ...(fixes && { fixes }),
+            ...(repair && { repair_invalid_graph: true }),
+          },
+          { headers },
         );
-      let fixed: GraphViolation[] | null = null;
-      try {
-        let response: Awaited<ReturnType<typeof send>>;
+      // Set inside `attempt`, so it is typed here, not narrowed to null.
+      let fixed = null as GraphViolation[] | null;
+      // The first refusal decides the one resend: the preview's fixes for the
+      // edges only the client can fix, and, when the user agrees, the server's
+      // fixes for the rest.
+      const attempt = async (): Promise<Awaited<
+        ReturnType<typeof send>
+      > | null> => {
         try {
-          response = await send();
+          return await send();
         } catch (err) {
-          fixed = manualViolations(err);
-          if (!fixed) throw err;
-          const fixes = previewFixesFor(fixed);
-          if (fixes.length === 0) throw err;
-          response = await send(fixes);
+          const refused = refusedViolations(err);
+          if (!refused) throw err;
+          let fixes: FlowOperation[] | undefined;
+          if (refused.manual.length > 0) {
+            fixes = previewFixesFor(refused.manual);
+            if (fixes.length === 0) throw err;
+            fixed = refused.manual;
+          }
+          if (refused.auto.length === 0) return send(fixes);
+          return askToRestoreWithFixes(refused.auto, () => send(fixes, true));
+        }
+      };
+      try {
+        const response = await attempt();
+        if (!response) {
+          // The user chose not to restore with fixes; the preview stays.
+          setIsRestoring(false);
+          return;
         }
         queryClient.invalidateQueries({ queryKey: ["useGetFlowRevisions"] });
         queryClient.invalidateQueries({ queryKey: ["useGetFlowVersions"] });
-        applyFlowToCanvas(response.data);
+        // The session shows the restore as the revisions it wrote.
+        if (session) await session.pollNow();
+        else applyFlowToCanvas(response.data);
         // biome-ignore lint/suspicious/noExplicitAny: axios error shape
       } catch (err: any) {
         const conflict = versionConflictDetail(err);
+        if (conflict && session) {
+          // Another session wrote while this one read the token. The preview
+          // stays open, and the session catches up for the next try.
+          setErrorData({ title: t("multiplayer.restoreConflict") });
+          setIsRestoring(false);
+          void session.pollNow();
+          return;
+        }
         if (conflict) {
           // Someone saved after this editor loaded the flow: the restore would
           // replace their work unseen, so it is handled as any refused write.
