@@ -93,6 +93,7 @@ from langflow.services.authorization.fetch import (
     deny_to_404,
     deny_to_404_unless_readable,
 )
+from langflow.services.authorization.guards import audit_guard_in_transaction
 from langflow.services.authorization.utils import _resolve_authz_domain
 from langflow.services.creation_hooks import (
     ERROR_CODE_HEADER,
@@ -1154,15 +1155,16 @@ async def _replace_project_operation_once(
                 # its digest) survives as a tombstone so a retry can be told the
                 # receipt is gone, but replaying it - even with a matching digest -
                 # must never silently re-execute and overwrite newer content.
-                await _authorize_replacement_receipt_project_only(
-                    current_user=current_user,
-                    project_id=project_id,
-                    project_user_id=receipt.project_user_id,
-                    workspace_id=receipt.workspace_id,
-                    project_action=ProjectAction.WRITE,
-                    denied_detail="Project not found",
-                    denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
-                )
+                async with audit_guard_in_transaction(session):
+                    await _authorize_replacement_receipt_project_only(
+                        current_user=current_user,
+                        project_id=project_id,
+                        project_user_id=receipt.project_user_id,
+                        workspace_id=receipt.workspace_id,
+                        project_action=ProjectAction.WRITE,
+                        denied_detail="Project not found",
+                        denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
+                    )
                 if (audited := current_operation()) is not None:
                     name = receipt.project_name
                     if name is None:
@@ -1211,15 +1213,16 @@ async def _replace_project_operation_once(
                     headers={ERROR_CODE_HEADER: _REPLACEMENT_RECEIPT_EXPIRED_CODE},
                 )
             saved_result = ProjectReplacementResult.model_validate(receipt.result)
-            await _authorize_replacement_result(
-                current_user=current_user,
-                result=saved_result,
-                project_user_id=receipt.project_user_id,
-                workspace_id=receipt.workspace_id,
-                project_action=ProjectAction.WRITE,
-                denied_detail="Project not found",
-                denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
-            )
+            async with audit_guard_in_transaction(session):
+                await _authorize_replacement_result(
+                    current_user=current_user,
+                    result=saved_result,
+                    project_user_id=receipt.project_user_id,
+                    workspace_id=receipt.workspace_id,
+                    project_action=ProjectAction.WRITE,
+                    denied_detail="Project not found",
+                    denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
+                )
             if receipt.request_digest != request_digest:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -1227,8 +1230,8 @@ async def _replace_project_operation_once(
                     headers={ERROR_CODE_HEADER: "replacement_operation_id_conflict"},
                 )
             if registered_replacement_committed_hooks():
-                # Nothing was written, but the project lock is still held. Release it before the hooks, which open
-                # their own sessions (SQLite would otherwise refuse their writes). Without hooks nothing changes.
+                # Commit any staged decision audits and release the project lock before the hooks.
+                # The hooks open their own sessions, so SQLite needs the writer slot back.
                 await session.commit()
                 mark_committed()
                 await run_replacement_committed_hooks(
@@ -1291,9 +1294,10 @@ async def _replace_project_operation_once(
                     headers={ERROR_CODE_HEADER: "replacement_flows_span_multiple_workspaces"},
                 )
             workspace_id = next(iter(workspace_ids), None)
-            await audited_permission(
-                ensure_project_permission(current_user, ProjectAction.CREATE, workspace_id=workspace_id),
-            )
+            async with audit_guard_in_transaction(session):
+                await audited_permission(
+                    ensure_project_permission(current_user, ProjectAction.CREATE, workspace_id=workspace_id),
+                )
             await enforce_pre_creation(
                 PreCreationContext(
                     resource=RESOURCE_PROJECT,
@@ -1355,16 +1359,17 @@ async def _replace_project_operation_once(
                     )
         else:
             try:
-                await audited_permission(
-                    ensure_project_permission(
-                        current_user,
-                        ProjectAction.WRITE,
-                        project_id=project_id,
-                        project_user_id=project.user_id,
-                        workspace_id=project.workspace_id,
-                    ),
-                    resource_name=project.name,
-                )
+                async with audit_guard_in_transaction(session):
+                    await audited_permission(
+                        ensure_project_permission(
+                            current_user,
+                            ProjectAction.WRITE,
+                            project_id=project_id,
+                            project_user_id=project.user_id,
+                            workspace_id=project.workspace_id,
+                        ),
+                        resource_name=project.name,
+                    )
             except HTTPException as exc:
                 raise _deny_to_404_with_code(
                     exc, detail="Project not found", code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE
@@ -1471,28 +1476,30 @@ async def _replace_project_operation_once(
         # instead of one plugin round-trip per flow.
         if stale_flows:
             try:
-                await ensure_flows_permission(
-                    current_user,
-                    FlowAction.DELETE,
-                    flow_ids=[flow.id for flow in stale_flows],
-                    flow_user_id=project.user_id,
-                    workspace_id=project.workspace_id,
-                    folder_id=project_id,
-                )
+                async with audit_guard_in_transaction(session):
+                    await ensure_flows_permission(
+                        current_user,
+                        FlowAction.DELETE,
+                        flow_ids=[flow.id for flow in stale_flows],
+                        flow_user_id=project.user_id,
+                        workspace_id=project.workspace_id,
+                        folder_id=project_id,
+                    )
             except HTTPException as exc:
                 raise _deny_to_404_with_code(
                     exc, detail="Project not found", code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE
                 ) from exc
         if updated_flows:
             try:
-                await ensure_flows_permission(
-                    current_user,
-                    FlowAction.WRITE,
-                    flow_ids=[flow.id for flow in updated_flows],
-                    flow_user_id=project.user_id,
-                    workspace_id=project.workspace_id,
-                    folder_id=project_id,
-                )
+                async with audit_guard_in_transaction(session):
+                    await ensure_flows_permission(
+                        current_user,
+                        FlowAction.WRITE,
+                        flow_ids=[flow.id for flow in updated_flows],
+                        flow_user_id=project.user_id,
+                        workspace_id=project.workspace_id,
+                        folder_id=project_id,
+                    )
             except HTTPException as exc:
                 raise _deny_to_404_with_code(
                     exc, detail="Project not found", code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE
@@ -1503,13 +1510,14 @@ async def _replace_project_operation_once(
             # the same project, so the CREATE decision is identical for all of
             # them. One check suffices.
             try:
-                await ensure_flow_permission(
-                    current_user,
-                    FlowAction.CREATE,
-                    workspace_id=project.workspace_id,
-                    folder_id=project_id,
-                    folder_user_id=project.user_id,
-                )
+                async with audit_guard_in_transaction(session):
+                    await ensure_flow_permission(
+                        current_user,
+                        FlowAction.CREATE,
+                        workspace_id=project.workspace_id,
+                        folder_id=project_id,
+                        folder_user_id=project.user_id,
+                    )
             except HTTPException as exc:
                 raise _deny_to_404_with_code(
                     exc, detail="Project not found", code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE
@@ -1698,15 +1706,16 @@ async def _replace_project_operation_once(
             flows=result_flows,
             dependencies=request_body.dependencies,
         )
-        await _authorize_replacement_result(
-            current_user=current_user,
-            result=result,
-            project_user_id=project.user_id,
-            workspace_id=project.workspace_id,
-            project_action=ProjectAction.READ,
-            denied_detail="Project not found",
-            denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
-        )
+        async with audit_guard_in_transaction(session):
+            await _authorize_replacement_result(
+                current_user=current_user,
+                result=result,
+                project_user_id=project.user_id,
+                workspace_id=project.workspace_id,
+                project_action=ProjectAction.READ,
+                denied_detail="Project not found",
+                denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
+            )
         result_json = result.model_dump(mode="json")
         if result.dependencies is None:
             # Keep newly written no-dependency receipts compatible with the
