@@ -5325,6 +5325,56 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxComparePeopleComponent",
+      "target": "ext:mentionfox:MentionFoxComparePeopleComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxDossierComponent",
+      "target": "ext:mentionfox:MentionFoxDossierComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxDraftFollowUpComponent",
+      "target": "ext:mentionfox:MentionFoxDraftFollowUpComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxEnrichPersonComponent",
+      "target": "ext:mentionfox:MentionFoxEnrichPersonComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxFindBuyersNowComponent",
+      "target": "ext:mentionfox:MentionFoxFindBuyersNowComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxOrderFullReportComponent",
+      "target": "ext:mentionfox:MentionFoxOrderFullReportComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxRecentResearchComponent",
+      "target": "ext:mentionfox:MentionFoxRecentResearchComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxScanForMentionsComponent",
+      "target": "ext:mentionfox:MentionFoxScanForMentionsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxSnapshotComponent",
+      "target": "ext:mentionfox:MentionFoxSnapshotComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "MentionFoxSourceCheckComponent",
+      "target": "ext:mentionfox:MentionFoxSourceCheckComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [
