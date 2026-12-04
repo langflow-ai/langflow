@@ -1122,6 +1122,7 @@
   "humanInput.superseded": "已被新版本取代",
   "humanInput.waitingFallback": "流程已暂停，正在等待您的决定后再继续。",
   "humanInput.waitingForInput": "等待人工干预",
+  "humanInput.submitted": "已提交回复",
   "input.addActions": "添加操作",
   "input.addMcpServer": "添加 MCP 服务器",
   "input.addNewVariable": "添加新变量",

@@ -24,7 +24,7 @@ dependencies = [
     # [standard] adds uvloop + httptools (fast loop + HTTP parser) for the `lfx serve` worker path.
     "uvicorn[standard]>=0.45.0,<1.0.0",
     # gunicorn powers `lfx serve --workers N` on Unix; Windows falls back to uvicorn and rejects gunicorn-only flags.
-    "gunicorn>=22.0; sys_platform != 'win32'",
+    "gunicorn>=27.0.0,<28.0.0; sys_platform != 'win32'",
     # a2wsgi bridges the ASGI app onto gunicorn's sync worker for `lfx serve --use-sync-workers` (Unix).
     "a2wsgi>=1.10.0; sys_platform != 'win32'",
     "typer>=0.16.0,<1.0.0",
@@ -32,7 +32,7 @@ dependencies = [
     "aiofiles>=24.1.0,<25.0.0",
     "aiohttp>=3.14.4,<4.0.0",
     "typing-extensions>=4.14.0,<5.0.0",
-    "packaging>=24.1,<25.0",
+    "packaging>=26.3,<27.0",
     "python-dotenv>=1.0.0,<2.0.0",
     "rich>=13.0.0,<14.0.0",
     "httpx[http2]>=0.24.0,<1.0.0",
@@ -66,7 +66,7 @@ dependencies = [
     "cryptography>=50.0.0",
     "pyjwt>=2.15.1,<3.0.0",  # CVE-2026-102266, CVE-2026-102267, CVE-2026-102271, CVE-2026-102272, CVE-2026-102274
     "ag-ui-protocol>=0.1.10",
-    "langflow-sdk>=0.4.0",
+    "langflow-sdk>=0.5.0",
     # markitdown caps requires-python <3.15 and pulls magika -> onnxruntime, which has no
     # cp315 wheels. The URL component imports it lazily for its Markdown output format.
     "markitdown>=0.1.4,<2.0.0; python_version < '3.15'",
