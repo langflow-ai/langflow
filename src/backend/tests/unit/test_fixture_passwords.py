@@ -8,14 +8,15 @@ from lfx.services.settings.password_hashing import PasswordContext
 from tests.fixture_passwords import FixturePasswords
 
 
-def test_fixed_passwords_reuse_real_hashes_but_other_passwords_keep_fresh_salts():
+def test_fixed_passwords_reuse_cheap_hashes_but_other_passwords_keep_real_cost():
     passwords = FixturePasswords()
     first = passwords.hash("testpassword")
-    assert first.startswith("$2b$12$")
+    assert first.startswith("$2b$04$")
     assert passwords.hash("testpassword") == first
     assert PasswordContext.verify("testpassword", first)
     assert not PasswordContext.verify("wrong-password", first)
     assert passwords.hash("application-password") != passwords.hash("application-password")
+    assert passwords.hash("application-password").startswith("$2b$12$")
 
 
 def test_custom_auth_is_used_after_the_fixture_cache_is_warm():

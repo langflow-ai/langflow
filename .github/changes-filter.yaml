@@ -12,6 +12,7 @@ python:
   - "src/backend/base/pyproject.toml"
   - "src/lfx/pyproject.toml"
   - "**/python_test.yml"
+  - "**/backend-unit-tests.yml"
   - ".github/workflows/ci.yml"
   - "src/lfx/src/lfx/_assets/component_index.json"
 components-changes:
