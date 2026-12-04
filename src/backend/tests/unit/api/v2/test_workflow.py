@@ -11,6 +11,7 @@ Test Organization:
     - TestWorkflowIDORProtection: cross-user ownership enforcement
 """
 
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -198,12 +199,12 @@ class TestWorkflowStatus:
         assert response.status_code == 200
         assert response.json()["created_timestamp"] == "2026-12-04T13:24:59.584217+00:00"
 
-    async def test_job_not_found_is_top_level_without_a_detail_wrapper(
+    async def test_job_not_found_is_top_level_and_keeps_a_detail_copy(
         self,
         client: AsyncClient,
         created_api_key,
     ):
-        """The documented 404 shape, also on a backend-only app (the test client serves no frontend)."""
+        """Backend-only (the test client serves no frontend): documented top level, plus `detail` for old clients."""
         with patch("langflow.api.v2.workflow.get_job_service") as mock_get_job_service:
             mock_service = MagicMock()
             mock_service.get_job_by_job_id = AsyncMock(return_value=None)
@@ -217,7 +218,7 @@ class TestWorkflowStatus:
         body = response.json()
         assert body["code"] == "JOB_NOT_FOUND"
         assert {"error", "message"} <= body.keys()
-        assert "detail" not in body
+        assert body["detail"]["code"] == "JOB_NOT_FOUND"
 
     async def test_other_api_404s_keep_the_detail_wrapper(self, client: AsyncClient):
         response = await client.get("api/v1/no-such-route")
@@ -1132,3 +1133,43 @@ class TestWorkflowErrorSanitization:
         assert result["detail"]["code"] == "INTERNAL_SERVER_ERROR"
         assert result["detail"]["message"] == "Failed to retrieve job status. Please try again."
         assert self.SENTINEL not in str(result)
+
+
+class TestBackendOnlyNotFoundHandler:
+    """The 404 handler create_app registers; the frontend's own handler replaces it when served."""
+
+    @staticmethod
+    def _request(path: str):
+        from starlette.requests import Request
+
+        return Request(
+            {"type": "http", "method": "GET", "path": path, "root_path": "", "headers": [], "query_string": b""}
+        )
+
+    async def test_keeps_a_starlette_404_message(self):
+        from langflow.main import backend_only_not_found_handler
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        response = await backend_only_not_found_handler(
+            self._request("/api/v1/files/abc"), StarletteHTTPException(404, detail="File abc not found")
+        )
+
+        assert json.loads(response.body) == {"detail": "File abc not found"}
+
+    async def test_leaves_a_dict_detail_outside_the_workflow_api_wrapped(self):
+        from fastapi import HTTPException
+        from langflow.main import backend_only_not_found_handler
+
+        detail = {"code": "SOMETHING_ELSE", "message": "m"}
+        response = await backend_only_not_found_handler(
+            self._request("/api/v1/other"), HTTPException(404, detail=detail)
+        )
+
+        assert json.loads(response.body) == {"detail": detail}
+
+    async def test_route_not_found_says_not_found(self):
+        from langflow.main import backend_only_not_found_handler
+
+        response = await backend_only_not_found_handler(self._request("/api/v2/workflows/x/y"), LookupError())
+
+        assert json.loads(response.body) == {"detail": "Not Found"}

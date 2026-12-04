@@ -318,10 +318,10 @@ def test_pending_created_at_carries_a_utc_offset_for_a_naive_timestamp():
     """SQLite returns created_timestamp without tzinfo; the pending list must still say it is UTC."""
     from datetime import datetime, timedelta, timezone
 
-    from langflow.api.v2.hitl import _utc_isoformat
+    from langflow.api.v2.hitl import utc_isoformat
 
     naive = datetime(2026, 12, 4, 13, 24, 59, 584217)  # noqa: DTZ001 - naive, as SQLite returns it
-    assert _utc_isoformat(naive) == "2026-12-04T13:24:59.584217+00:00"
+    assert utc_isoformat(naive) == "2026-12-04T13:24:59.584217+00:00"
     aware = datetime(2026, 12, 4, 10, 24, 59, tzinfo=timezone(timedelta(hours=-3)))
-    assert _utc_isoformat(aware) == "2026-12-04T10:24:59-03:00"
-    assert _utc_isoformat(None) is None
+    assert utc_isoformat(aware) == "2026-12-04T10:24:59-03:00"
+    assert utc_isoformat(None) is None

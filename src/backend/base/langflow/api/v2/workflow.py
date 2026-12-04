@@ -28,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -930,11 +930,10 @@ async def get_workflow_status(
         # Poll responses must echo the job's real creation time. Without this the response
         # models' created_timestamp default_factory stamps "now" on every poll (BUG-08).
         # The timestamp is cosmetic, so a missing value must never fail the status call.
+        from langflow.api.v2.hitl import utc_isoformat
+
         created = getattr(job, "created_timestamp", None)
-        # SQLite returns a naive datetime that was stored as UTC; without an offset a client reads local time.
-        if isinstance(created, datetime) and created.tzinfo is None:
-            created = created.replace(tzinfo=timezone.utc)
-        stamp = created.isoformat() if hasattr(created, "isoformat") else created
+        stamp = utc_isoformat(created) if isinstance(created, datetime) else created
         if not isinstance(stamp, str):
             return resp
         return resp.model_copy(update={"created_timestamp": stamp})

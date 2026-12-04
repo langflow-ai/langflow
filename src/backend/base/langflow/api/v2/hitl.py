@@ -25,11 +25,15 @@ __all__ = [
     "persist_human_input_card",
     "record_resume_decision",
     "reroute_decision_on_timeout",
+    "utc_isoformat",
 ]
 
 
-def _utc_isoformat(value: datetime | None) -> str | None:
-    """ISO-8601 with an offset; SQLite returns naive datetimes that were stored as UTC."""
+def utc_isoformat(value: datetime | None) -> str | None:
+    """ISO-8601 with an offset; SQLite returns naive datetimes that were stored as UTC.
+
+    The status poll and the pending list both use this, so their timestamps cannot drift apart.
+    """
     if value is None:
         return None
     return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).isoformat()
@@ -103,7 +107,7 @@ async def list_pending_human_requests(
                 "job_id": str(job.job_id),
                 "flow_id": str(job.flow_id),
                 "session_id": session_id,
-                "created_at": _utc_isoformat(job.created_timestamp),
+                "created_at": utc_isoformat(job.created_timestamp),
                 "request_id": request.get("request_id"),
                 "kind": request.get("kind"),
                 "prompt": request.get("prompt"),
