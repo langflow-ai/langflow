@@ -23,6 +23,13 @@ ANY_TIME = "any"
 TIME_RANGES = [ANY_TIME, "day", "week", "month", "year"]
 
 
+def _result_data(item: dict) -> Data:
+    """One search result as ``Data``; the snippet becomes ``text`` unless the result has its own."""
+    fields = {key: value for key, value in item.items() if value is not None}
+    fields.setdefault("text", str(item.get("snippet") or item.get("title") or item.get("url") or ""))
+    return Data(data=fields)
+
+
 class ClawifiSearchComponent(Component):
     """Run a Clawifi web search and return one row per result."""
 
@@ -95,7 +102,7 @@ class ClawifiSearchComponent(Component):
         if not query:
             error = "Enter a search query."
             self.status = error
-            return [Data(text=error, data={"error": error})]
+            return [Data(data={"error": error, "text": error})]
 
         payload: dict[str, object] = {"query": query, "max_results": max(int(self.max_results or 1), 1)}
         for field in ("include_domains", "exclude_domains"):
@@ -124,16 +131,9 @@ class ClawifiSearchComponent(Component):
         except ClawifiAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return [Data(text=str(exc), data={"error": str(exc)})]
+            return [Data(data={"error": str(exc), "text": str(exc)})]
 
-        data = [
-            Data(
-                text=str(item.get("snippet") or item.get("title") or item.get("url") or ""),
-                data={key: value for key, value in item.items() if value is not None},
-            )
-            for item in results
-            if isinstance(item, dict)
-        ]
+        data = [_result_data(item) for item in results if isinstance(item, dict)]
         self.status = data
         return data
 

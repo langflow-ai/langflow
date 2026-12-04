@@ -165,7 +165,7 @@ class ClawifiFetchComponent(Component):
         except ClawifiAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"error": str(exc), "text": str(exc)})
 
         self.status = page
         return page
@@ -202,4 +202,5 @@ class ClawifiFetchComponent(Component):
         result["entity_type"] = entity_type
         result["content_status"] = status or "ok"
         result["content_markdown"] = markdown
-        return Data(text=text, data=result)
+        result.setdefault("text", text)
+        return Data(data=result)
