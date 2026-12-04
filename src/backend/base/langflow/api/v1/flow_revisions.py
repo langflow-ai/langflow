@@ -110,6 +110,13 @@ class RevisionGraph(BaseModel):
 
 class RevisionRestore(BaseModel):
     repair_revision_mismatch: bool = False
+    repair_invalid_graph: bool = Field(
+        default=False,
+        description=(
+            "When the restored graph breaks rules that the server can fix (violations marked auto), "
+            "fix them instead of refusing the restore."
+        ),
+    )
     fixes: list[RestoreFix] | None = Field(None, description=RESTORE_FIXES_DESCRIPTION)
 
 
@@ -244,6 +251,9 @@ async def restore_revision(
     its secrets, the result takes the normal save path, and the unfixed
     revision is kept as a view-only version when the restore records a change.
 
+    A restore refused with violations the server can fix (marked ``auto``) is
+    resent with ``repair_invalid_graph`` when the user agrees to those fixes.
+
     ``If-Match`` names the version token the client reviewed, as for every
     graph write: a restore over newer work is refused with 409.
     """
@@ -272,6 +282,7 @@ async def restore_revision(
         flow=FlowUpdate(
             data=graph,
             repair_revision_mismatch=options.repair_revision_mismatch,
+            repair_invalid_graph=options.repair_invalid_graph,
             cause=RESTORE_CAUSE,
         ),
         user_id=current_user.id,
