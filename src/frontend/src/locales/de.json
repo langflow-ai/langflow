@@ -1122,6 +1122,7 @@
   "humanInput.superseded": "Durch eine neue Auflage ersetzt",
   "humanInput.waitingFallback": "Der Ablauf wurde unterbrochen und wartet nun auf Ihre Entscheidung, bevor er fortgesetzt wird.",
   "humanInput.waitingForInput": "Warten auf eine Eingabe durch den Benutzer",
+  "humanInput.submitted": "Antwort gesendet",
   "input.addActions": "Aktionen hinzufügen",
   "input.addMcpServer": "MCP-Server hinzufügen",
   "input.addNewVariable": "Neue Variable hinzufügen",

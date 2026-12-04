@@ -2744,6 +2744,7 @@
   "humanInput.cannotResumeMissingJobId": "Cannot resume: missing job id",
   "humanInput.resumeFailed": "Resume failed",
   "humanInput.superseded": "Superseded by a new run",
+  "humanInput.submitted": "Response submitted",
   "humanInput.awaitingInput": "Awaiting input",
   "actionPicker.namePlaceholder": "Name this choice…",
   "actionPicker.nameAction": "Name this choice",

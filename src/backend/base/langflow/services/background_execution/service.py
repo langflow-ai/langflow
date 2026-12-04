@@ -1114,5 +1114,15 @@ class BackgroundExecutionService(Service):
         # the matching separators by protocol so replay == live for both wires.
         from fastapi.sse import format_sse_event
 
+        payload = row.payload
+        if row.event_type == "run_failed" and isinstance(payload, dict) and "event" not in payload:
+            # The watchdog and queue persist failures before an adapter can frame them.
+            if protocol != "agui":
+                payload = {"event": "error", "data": payload}
+            elif payload.get("type") != "RUN_ERROR":
+                code = payload.get("type")
+                message = "Workflow worker was lost." if code == "worker_lost" else "Background workflow failed."
+                payload = {"type": "RUN_ERROR", "message": message, "code": code}
+
         separators = (",", ":") if protocol == "agui" else None
-        return format_sse_event(data_str=json.dumps(row.payload, separators=separators), id=str(row.seq))
+        return format_sse_event(data_str=json.dumps(payload, separators=separators), id=str(row.seq))
