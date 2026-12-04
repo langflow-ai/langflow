@@ -28,7 +28,7 @@ from lfx.services.model_provider_policy import (
     ModelProviderPolicyPurpose,
     aresolve_model_provider_policy,
 )
-from lfx.services.variable.exceptions import RuntimeVariableError
+from lfx.services.variable.exceptions import RuntimeVariableError, VariableNotFoundError
 from lfx.utils.secrets import secret_value_to_str
 from sqlmodel import select
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -100,6 +100,53 @@ def get_vad():
     return webrtcvad.Vad(mode=3)
 
 
+class OpenAIKeyError(Exception):
+    """The user may not use OpenAI or has no key; ``payload`` is the client-facing error."""
+
+    def __init__(self, payload: dict[str, str]):
+        super().__init__(payload["message"])
+        self.payload = payload
+
+
+async def resolve_openai_key(session: DbSession, user: User) -> str:
+    """Return the user's OpenAI key after the provider-policy check.
+
+    Shared by the WebSocket voice modes and the HTTP Live routes, so both apply the
+    same policy before any secret is read. Raises OpenAIKeyError on a policy denial
+    or a missing key.
+    """
+    try:
+        provider_policy = await aresolve_model_provider_policy(
+            user_id=user.id,
+            providers=["OpenAI"],
+            purpose=ModelProviderPolicyPurpose.USE,
+        )
+        provider_policy.require("OpenAI")
+    except ModelProviderPolicyError as exc:
+        raise OpenAIKeyError({"type": "error", "code": exc.code, "message": str(exc)}) from exc
+
+    variable_service = get_variable_service()
+    try:
+        openai_key_value = await variable_service.get_variable(
+            user_id=user.id, name="OPENAI_API_KEY", field="openai_api_key", session=session
+        )
+    except VariableNotFoundError:
+        # get_variable raises rather than returning None; without this the env
+        # fallback below never ran and callers got no "key missing" message.
+        openai_key_value = None
+    openai_key = secret_value_to_str(openai_key_value) or os.getenv("OPENAI_API_KEY", "")
+    if not openai_key or openai_key == "dummy":
+        raise OpenAIKeyError(
+            {
+                "type": "error",
+                "code": "api_key_missing",
+                "key_name": "OPENAI_API_KEY",
+                "message": "OpenAI API key not found. Please set your API key as an env var or a global variable.",
+            }
+        )
+    return openai_key
+
+
 async def authenticate_and_get_openai_key(session: DbSession, user: User, websocket: WebSocket):
     """Authenticate the user using a token or API key and retrieve the OpenAI API key.
 
@@ -117,38 +164,10 @@ async def authenticate_and_get_openai_key(session: DbSession, user: User, websoc
         return None, None
 
     try:
-        provider_policy = await aresolve_model_provider_policy(
-            user_id=user.id,
-            providers=["OpenAI"],
-            purpose=ModelProviderPolicyPurpose.USE,
-        )
-        provider_policy.require("OpenAI")
-    except ModelProviderPolicyError as exc:
-        await websocket.send_json(
-            {
-                "type": "error",
-                "code": exc.code,
-                "message": str(exc),
-            }
-        )
+        openai_key = await resolve_openai_key(session, user)
+    except OpenAIKeyError as exc:
+        await websocket.send_json(exc.payload)
         return None, None
-
-    variable_service = get_variable_service()
-    try:
-        openai_key_value = await variable_service.get_variable(
-            user_id=user.id, name="OPENAI_API_KEY", field="openai_api_key", session=session
-        )
-        openai_key = secret_value_to_str(openai_key_value) or os.getenv("OPENAI_API_KEY", "")
-        if not openai_key or openai_key == "dummy":
-            await websocket.send_json(
-                {
-                    "type": "error",
-                    "code": "api_key_missing",
-                    "key_name": "OPENAI_API_KEY",
-                    "message": "OpenAI API key not found. Please set your API key as an env var or a global variable.",
-                }
-            )
-            return None, None
     except Exception as e:  # noqa: BLE001
         await logger.aerror(f"Error with API key: {e}")
         await logger.aerror(traceback.format_exc())
