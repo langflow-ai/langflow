@@ -2071,14 +2071,6 @@
         "lineCount": 1
       }
     ],
-    "src/backend/base/langflow/api/utils/core.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 37,
-        "endColumn": 50,
-        "lineCount": 1
-      }
-    ],
     "src/backend/base/langflow/api/utils/execution_principal.py": [
       {
         "rule": "invalid-argument-type",
@@ -2142,6 +2134,12 @@
         "rule": "invalid-argument-type",
         "startColumn": 53,
         "endColumn": 83,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 52,
+        "endColumn": 81,
         "lineCount": 1
       },
       {
@@ -5899,9 +5897,21 @@
         "lineCount": 1
       },
       {
+        "rule": "invalid-argument-type",
+        "startColumn": 32,
+        "endColumn": 45,
+        "lineCount": 1
+      },
+      {
         "rule": "missing-union-attribute",
         "startColumn": 39,
         "endColumn": 62,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 20,
+        "endColumn": 54,
         "lineCount": 1
       },
       {
@@ -25194,26 +25204,14 @@
       },
       {
         "rule": "invalid-argument-type",
-        "startColumn": 28,
-        "endColumn": 40,
+        "startColumn": 41,
+        "endColumn": 53,
         "lineCount": 1
       },
       {
         "rule": "invalid-argument-type",
-        "startColumn": 28,
-        "endColumn": 30,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 28,
-        "endColumn": 65,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 28,
-        "endColumn": 61,
+        "startColumn": 55,
+        "endColumn": 57,
         "lineCount": 1
       },
       {
@@ -31700,14 +31698,6 @@
         "rule": "invalid-context-manager",
         "startColumn": 13,
         "endColumn": 45,
-        "lineCount": 1
-      }
-    ],
-    "src/lfx/src/lfx/utils/exceptions.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 37,
-        "endColumn": 50,
         "lineCount": 1
       }
     ],
