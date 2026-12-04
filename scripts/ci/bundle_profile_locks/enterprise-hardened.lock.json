@@ -98,9 +98,9 @@
       "providers": [
         "lfx-github"
       ],
-      "requested": ">=0.1.1,<1.0.0",
-      "requirement": "lfx-github==0.1.1",
-      "resolved_version": "0.1.1"
+      "requested": ">=0.1.2,<1.0.0",
+      "requirement": "lfx-github==0.1.2",
+      "resolved_version": "0.1.2"
     },
     {
       "distribution": "lfx-gitlab",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:447721be066aebfd",
+  "profile_digest": "sha256:48d958e294f68732",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
