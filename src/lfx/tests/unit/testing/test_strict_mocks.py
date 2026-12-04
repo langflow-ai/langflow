@@ -9,9 +9,10 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from lfx.testing import strict_mocks
+from lfx.testing import call_signatures, strict_mocks
 from lfx.testing.call_signatures import build_call_checker, find_rejected_kwargs, is_third_party
 from lfx.testing.strict_mocks import is_guarded_test, record_violations
+from pydantic import ValidationError
 
 pytest_plugins = ["pytester"]
 
@@ -168,6 +169,26 @@ class PositionalInitModel(BaseModel):
 
 class AllowModel(BaseModel):
     model_config = ConfigDict(extra="allow")
+
+
+class RequiredModel(BaseModel):
+    model: str
+    base_url: str = ""
+    tags: list = Field(default_factory=list)
+
+
+class RequiredAliasModel(BaseModel):
+    api_key: str = Field(alias="openai_api_key")
+    region: str = Field(validation_alias=AliasChoices("location", "zone"))
+
+
+class FilledByValidatorModel(BaseModel):
+    model: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_model(cls, values):
+        return {"model": "default", **values}
 """
 
 
@@ -458,6 +479,77 @@ def test_should_check_unspecced_mock_installed_with_monkeypatch_string_form(fake
     assert len(violations) == 1
 
 
+@pytest.mark.parametrize("owner_name", ["Client", "SubClient"])
+@pytest.mark.parametrize("method_name", ["make", "from_url"])
+def test_should_check_static_and_class_methods_replaced_with_monkeypatch(fakelib, monkeypatch, owner_name, method_name):
+    owner = getattr(fakelib, owner_name)
+    with record_violations() as violations:
+        monkeypatch.setattr(owner, method_name, mock.MagicMock())
+        getattr(owner, method_name)("http://x")
+        getattr(owner, method_name)(url="http://x")
+
+    assert len(violations) == 1
+    assert "url" in violations[0].problem
+    assert violations[0].target == f"strict_mock_fakelib.{owner_name}.{method_name}"
+
+
+def test_should_flag_required_field_the_call_omits(fakelib):
+    with pytest.raises(ValidationError):
+        fakelib.RequiredModel(base_url="http://x")  # the real model rejects it
+
+    with record_violations() as violations, mock.patch.object(fakelib, "RequiredModel"):
+        fakelib.RequiredModel(base_url="http://x")
+        fakelib.RequiredModel(model="m")
+
+    assert len(violations) == 1
+    assert "pydantic model RequiredModel requires fields the call omits ['model']" in violations[0].problem
+
+
+def test_should_accept_required_fields_set_by_alias_or_validation_alias(fakelib):
+    assert fakelib.RequiredAliasModel(openai_api_key="k", zone="z").region == "z"
+
+    with record_violations() as violations, mock.patch.object(fakelib, "RequiredAliasModel"):
+        fakelib.RequiredAliasModel(openai_api_key="k", zone="z")
+        fakelib.RequiredAliasModel(location="l")
+
+    assert len(violations) == 1
+    assert "omits ['api_key']" in violations[0].problem
+
+
+def test_should_accept_required_field_a_before_validator_fills(fakelib):
+    assert fakelib.FilledByValidatorModel().model == "default"
+
+    with record_violations() as violations, mock.patch.object(fakelib, "FilledByValidatorModel"):
+        fakelib.FilledByValidatorModel()
+
+    assert violations == []
+
+
+def test_should_flag_required_argument_a_custom_model_init_declares(fakelib):
+    with pytest.raises(TypeError):
+        fakelib.PositionalInitModel()  # the real model rejects it
+
+    with record_violations() as violations, mock.patch.object(fakelib, "PositionalInitModel"):
+        fakelib.PositionalInitModel()
+        fakelib.PositionalInitModel(model="m")
+
+    assert len(violations) == 1
+    assert "missing a required argument: 'model'" in violations[0].problem
+
+
+def test_should_flag_required_field_omitted_from_a_real_langchain_model():
+    fake_chat_models = pytest.importorskip("langchain_core.language_models.fake_chat_models")
+    with pytest.raises(ValidationError):
+        fake_chat_models.FakeListChatModel()  # the real model rejects it
+
+    with record_violations() as violations, mock.patch.object(fake_chat_models, "FakeListChatModel"):
+        fake_chat_models.FakeListChatModel()
+        fake_chat_models.FakeListChatModel(responses=["ok"])
+
+    assert len(violations) == 1
+    assert "requires fields the call omits ['responses']" in violations[0].problem
+
+
 def test_should_ignore_monkeypatch_with_a_plain_function(fakelib, monkeypatch):
     with record_violations() as violations:
         monkeypatch.setattr(fakelib, "graph_store", lambda *_a, **_k: None)
@@ -482,14 +574,31 @@ def test_should_ignore_attributes_created_by_the_patch(fakelib):
     assert violations == []
 
 
-def test_should_not_record_when_no_test_is_being_guarded(fakelib):
+def test_should_check_mock_patched_outside_a_guarded_block_when_called_inside_one(fakelib):
     with mock.patch("strict_mock_fakelib.graph_store") as graph_store:
+        fakelib.graph_store("emb", node_table="nodes")  # no active block: nothing to record into
+
+        with record_violations() as violations:
+            fakelib.graph_store("emb", node_table="nodes")
+
+    assert graph_store.call_count == 2
+    assert len(violations) == 1
+    assert "node_table" in violations[0].problem
+
+
+def test_should_not_run_the_checker_when_no_block_is_active(fakelib):
+    with (
+        mock.patch("strict_mock_fakelib.graph_store"),
+        mock.patch(
+            "lfx.testing.call_signatures._describe_bind_failure", wraps=call_signatures._describe_bind_failure
+        ) as describe,
+    ):
         fakelib.graph_store("emb", node_table="nodes")
+        describe.assert_not_called()
 
-    with record_violations() as violations:
-        graph_store("emb", node_table="nodes")
-
-    assert violations == []
+        with record_violations():
+            fakelib.graph_store("emb", node_table="nodes")
+        describe.assert_called_once()
 
 
 def test_should_keep_recording_into_outer_block_when_empty_inner_block_exits(fakelib):
@@ -649,3 +758,42 @@ def test_plugin_should_fail_only_guarded_tests_with_target_args_and_call_site(py
                 "*strict_mock_e2e_lib.connect called at *test_guard_e2e.py:14*node_table*",
             ]
         )
+
+
+_SESSION_FIXTURE_CONFTEST = """
+import sys
+import types
+from unittest import mock
+
+import pytest
+
+fakelib = types.ModuleType("strict_mock_session_lib")
+exec("def connect(host, *, table_name=''):\\n    return host", fakelib.__dict__)
+sys.modules["strict_mock_session_lib"] = fakelib
+
+
+@pytest.fixture(scope="session")
+def connect_mock():
+    with mock.patch("strict_mock_session_lib.connect") as connect:
+        yield connect
+"""
+
+
+def test_plugin_should_check_session_mock_first_entered_by_an_unguarded_test(pytester):
+    pytester.makeconftest(_SESSION_FIXTURE_CONFTEST)
+    api_test = pytester.path / "tests/unit/api/test_a_api.py"
+    component_test = pytester.path / "tests/unit/components/test_b_component.py"
+    for path in (api_test, component_test):
+        path.parent.mkdir(parents=True)
+    api_test.write_text("def test_api(connect_mock):\n    connect_mock('h', node_table='api')\n")
+    component_test.write_text(
+        "import strict_mock_session_lib\n\n\n"
+        "def test_component(connect_mock):\n    strict_mock_session_lib.connect('h', node_table='component')\n"
+    )
+
+    result = pytester.runpytest_subprocess(
+        "-p", "lfx.testing.strict_mocks", "-p", "no:cacheprovider", str(api_test), str(component_test)
+    )
+
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["*strict_mock_session_lib.connect called at *test_b_component.py:5*node_table*"])
