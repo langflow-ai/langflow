@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4, uuid5
 
+from lfx.base.models.model_metadata import get_provider_param_mapping
+from lfx.base.models.provider_registry import provider_id_for, provider_name_for_id
 from lfx.utils.secrets import is_credential_header_name, is_secret_name
 
 from langflow.utils import mcp_config_secrets as _mcp_config_secrets
@@ -38,6 +40,7 @@ _TABLE_LOAD_FROM_DB_FIELDS = "__load_from_db_fields"
 _HIDDEN_VALUE_METADATA_KEYS = frozenset(
     {"id", "key", "name", "header", "password", "load_from_db", "type", "_input_type", _TABLE_LOAD_FROM_DB_FIELDS}
 )
+_MODEL_KEY_POINTER = "api_key_param"
 _CANVAS_LAYOUT_KEYS = frozenset(
     {
         "position",
@@ -603,6 +606,27 @@ def _structured_container_frame(value: object):
     return None
 
 
+def _set_aside_model_key_pointers(field: dict) -> list[tuple[dict, str]]:
+    """Set aside API key argument names that match the server's provider mapping."""
+    if field.get("_input_type") != "ModelInput" or not isinstance(field.get("value"), list):
+        return []
+    pointers = []
+    for model in field["value"]:
+        if not isinstance(model, dict):
+            continue
+        metadata = model.get("metadata")
+        provider = model.get("provider")
+        if not isinstance(metadata, dict) or not isinstance(provider, str):
+            continue
+        provider_id = provider_id_for(provider)
+        if provider_id is None or (canonical_provider := provider_name_for_id(provider_id)) is None:
+            continue
+        expected = get_provider_param_mapping(canonical_provider).get(_MODEL_KEY_POINTER, "api_key")
+        if metadata.get(_MODEL_KEY_POINTER) == expected:
+            pointers.append((metadata, metadata.pop(_MODEL_KEY_POINTER)))
+    return pointers
+
+
 def _strip_structured_secret_values_in_place(value: object) -> object:
     """Iteratively null secret-named values without copying wide subtrees."""
     if isinstance(value, str) and _contains_url_credentials(value):
@@ -921,9 +945,12 @@ def _strip_template_field_value(
             if variable_references is not None and _is_dict_field(field)
             else []
         )
+        pointers = _set_aside_model_key_pointers(field)
         field["value"] = _strip_structured_secret_values_in_place(field.get("value"))
         for container, slot, name in kept:
             container[slot] = name
+        for metadata, pointer in pointers:
+            metadata[_MODEL_KEY_POINTER] = pointer
     if required_field is not None and _emptied_a_value(before, field.get("value")):
         raise UncarriedCredentialError(required_field)
 
