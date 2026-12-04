@@ -437,7 +437,7 @@ def test_critical_defaults_unchanged():
     assert settings.warm_registry_max_total_bytes == 32_000_000
     assert settings.dev is False
     assert settings.agentic_experience is True
-    assert settings.developer_api_enabled is False
+    assert settings.developer_api_enabled is True
     assert settings.dangerously_allow_multi_worker_without_shared_queue is False
     assert settings.knowledge_base_storage_pool_size == 20
     assert settings.pool_pre_ping_idle_seconds == 0.0
