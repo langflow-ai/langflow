@@ -3865,14 +3865,6 @@
         "lineCount": 1
       }
     ],
-    "src/backend/base/langflow/api/v1/login.py": [
-      {
-        "rule": "unknown-argument",
-        "startColumn": 86,
-        "endColumn": 115,
-        "lineCount": 1
-      }
-    ],
     "src/backend/base/langflow/api/v1/mappers/deployments/base.py": [
       {
         "rule": "invalid-argument-type",
