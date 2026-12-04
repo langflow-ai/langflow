@@ -1,0 +1,37 @@
+---
+title: Veo by Ace Data Cloud
+slug: /acedatacloud-veo
+---
+
+**Veo by Ace Data Cloud** generates video from text, frames, or reference images. Ace Data Cloud provides this integration; it does not claim endorsement by the Veo service owner. Search **Veo** in the component palette to find **Veo Generate by Ace Data Cloud** and **Veo Retrieve Task by Ace Data Cloud**.
+
+## Install
+
+To install only Veo, install the [standalone 0.1.13 package](https://pypi.org/project/lfx-acedatacloud-veo/0.1.13/) in Langflow's Python environment and restart Langflow:
+
+```bash
+python -m pip install "lfx-acedatacloud-veo==0.1.13"
+```
+
+The wheel includes credential-free generation and retrieve-only flows under `lfx_acedatacloud_veo/examples/`. It can coexist with the Ace Data Cloud aggregate, and uses distinct component IDs. The published aggregate 0.1.10 predates the new image modes. The aggregate bundle in this repository includes these modes when installed from its source.
+
+## Connect your application key
+
+1. Sign in to [Applications](https://platform.acedata.cloud/console/applications?utm_source=langflow&utm_medium=referral&utm_campaign=evergreen&utm_content=langflow_veo_api_key), copy an application API key or create one under **Manage Keys**. If **Allowed APIs** is restricted, allow `/veo/videos` and `/veo/tasks`.
+2. In Langflow, open **Settings → Global Variables → Add New**. Create a **Credential** named `ACEDATACLOUD_API_KEY` and bind it to both Veo components. Do not include a literal key in prompts or shared flow files.
+
+## Generate and retrieve
+
+Connect **Veo Generate → Veo Retrieve Task → Chat Output**. The first node submits once; the second reads the same task.
+
+| Action | Input |
+| --- | --- |
+| `text2video` | A prompt and a model; the default is `veo31-fast`. |
+| `image2video` | One first-frame URL, or two first/last-frame URLs. The prompt is optional. |
+| `ingredients2video` | One to three reference-image URLs. This action uses `veo31-fast-ingredients`. The prompt is optional. |
+
+Use accessible HTTP(S) image URLs without embedded credentials. Optional `resolution` values are `1080p`, `gif`, and `4k`; 4K requires `text2video` with `veo31`. Set `resolution`, `translation`, `async`, and `callback_url` under **Additional route parameters**. The example uses `async=true` to return a task ID early. Check current model prices and account access before submission.
+
+For a pending task, use the retrieve-only flow with the original task ID. A terminal result without a video is `incomplete`. If a submission response times out, check request history and query its **Trace ID** before considering another submission. Do not rerun Generate just to check progress.
+
+Veo upsample, extend, objects, reshoot, and batch task queries are not exposed by these components. See the [service guide](https://github.com/AceDataCloud/LangflowAceDataCloud/blob/main/guides/veo.md) and [bundle overview](./bundles-acedatacloud.mdx).
