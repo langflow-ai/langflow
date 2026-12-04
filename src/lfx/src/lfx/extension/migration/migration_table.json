@@ -5325,6 +5325,16 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "NestDaddyNewsSearchComponent",
+      "target": "ext:nestdaddy:NestDaddyNewsSearchComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "NestDaddySearchComponent",
+      "target": "ext:nestdaddy:NestDaddySearchComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [
