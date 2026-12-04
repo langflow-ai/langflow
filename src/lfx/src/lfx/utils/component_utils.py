@@ -138,12 +138,14 @@ def set_current_fields(
         return func(build_config, field, value)
 
     if selected_action in action_fields:
-        for field in action_fields[selected_action]:
-            build_config = _call_func(build_config, field, value=not default_value)
+        selected_fields = action_fields[selected_action]
         for key, value in action_fields.items():
             if key != selected_action:
                 for field in value:
-                    build_config = _call_func(build_config, field, value=default_value)
+                    if field not in selected_fields:
+                        build_config = _call_func(build_config, field, value=default_value)
+        for field in selected_fields:
+            build_config = _call_func(build_config, field, value=not default_value)
     if selected_action is None:
         for value in action_fields.values():
             for field in value:
