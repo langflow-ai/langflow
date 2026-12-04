@@ -1160,7 +1160,7 @@ async def _generate_flow_events(
             # Callers drain background_tasks on their own schedule, and a
             # cancelled v2 stream relies on a response queue that may never
             # run. Use create_task() so trace cleanup does not depend on it.
-            cleanup_task = asyncio.create_task(graph.end_all_traces_in_context()())
+            cleanup_task = asyncio.create_task(graph.end_all_traces_in_context(outputs={"status": "cancelled"})())
             cleanup_tasks.add(cleanup_task)
             cleanup_task.add_done_callback(cleanup_tasks.discard)
             raise
