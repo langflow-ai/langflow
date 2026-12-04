@@ -50,6 +50,7 @@ import useAutoSaveFlow from "@/hooks/flows/use-autosave-flow";
 import { useFlowEvents } from "@/hooks/flows/use-flow-events";
 import useUploadFlow from "@/hooks/flows/use-upload-flow";
 import { useAddComponent } from "@/hooks/use-add-component";
+import MultiplayerStatus from "@/multiplayer/components/MultiplayerStatus";
 import InspectionPanel from "@/pages/FlowPage/components/InspectionPanel";
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
@@ -1161,7 +1162,11 @@ export default function Page({
                 </CanvasBadge>
               </div>
             )}
-            {isPreviewActive && <VersionPreviewOverlay />}
+            {isPreviewActive ? (
+              <VersionPreviewOverlay />
+            ) : (
+              <MultiplayerStatus />
+            )}
             {/* Welcome overlay surfaces on freshly-created empty flows —
                 its visibility is driven entirely by the
                 ``flowBuilderWelcomeStore`` which is primed by the

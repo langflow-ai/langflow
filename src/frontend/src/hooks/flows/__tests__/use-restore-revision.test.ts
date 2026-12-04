@@ -54,7 +54,24 @@ jest.mock("@/hooks/flows/use-register-conflict", () => ({
   }),
 }));
 
+// The live multiplayer session of the flow, if any.
+type FakeSession = { versionToken: jest.Mock; pollNow: jest.Mock };
+let session: FakeSession | null = null;
+jest.mock("@/stores/multiplayerStore", () => ({
+  liveSession: () => session,
+}));
+
+import useFlowHistoryRepairStore from "@/stores/flowHistoryRepairStore";
 import useRestoreRevision from "../use-restore-revision";
+
+/** Wait until the restore asks the user about the server's fixes. */
+async function waitForProblem() {
+  for (let i = 0; i < 50; i += 1) {
+    if (useFlowHistoryRepairStore.getState().problem) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error("the restore did not ask about the fixes");
+}
 
 const URL = "/api/v1/flows/flow-1/revisions/7/restore";
 
@@ -88,6 +105,7 @@ async function restore() {
 describe("useRestoreRevision", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    session = null;
     // The preview dropped the broken edge "e" and respelled the handles of
     // "fine", which breaks no rule.
     previewFixes = [
@@ -162,25 +180,62 @@ describe("useRestoreRevision", () => {
     expect(applyFlowToCanvasMock).not.toHaveBeenCalled();
   });
 
-  it("does not resend when a violation is not the client's to fix", async () => {
+  it("asks before the server's fixes, then resends with them and the preview's edge fixes", async () => {
+    apiPostMock
+      .mockRejectedValueOnce(
+        refused([
+          { resolution: "manual", message: "edge e: no output gone" },
+          { resolution: "auto", message: "list item must have a __pos__" },
+        ]),
+      )
+      .mockResolvedValueOnce({ data: { id: "flow-1" } });
+    const { result } = renderHook(() => useRestoreRevision("flow-1"));
+
+    let restoring: Promise<void> = Promise.resolve();
+    await act(async () => {
+      restoring = result.current.restore(7);
+      await waitForProblem();
+    });
+    const problem = useFlowHistoryRepairStore.getState().problem;
+    expect(problem?.action).toBe("restore");
+    expect(apiPostMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await problem?.repair();
+      useFlowHistoryRepairStore.getState().setProblem(null);
+      await restoring;
+    });
+
+    expect(apiPostMock).toHaveBeenCalledTimes(2);
+    expect(apiPostMock.mock.calls[1][1]).toEqual({
+      fixes: [{ type: "delete_edges", ids: ["e"] }],
+      repair_invalid_graph: true,
+    });
+    expect(applyFlowToCanvasMock).toHaveBeenCalledWith({ id: "flow-1" });
+  });
+
+  it("does not restore when the user declines the server's fixes", async () => {
     apiPostMock.mockRejectedValueOnce(
       refused([
-        { resolution: "manual", message: "edge e: no output gone" },
-        {
-          resolution: "auto",
-          message: "edge f: data.sourceHandle is missing",
-        },
+        { resolution: "auto", message: "list item must have a __pos__" },
       ]),
     );
+    const { result } = renderHook(() => useRestoreRevision("flow-1"));
 
-    await restore();
+    let restoring: Promise<void> = Promise.resolve();
+    await act(async () => {
+      restoring = result.current.restore(7);
+      await waitForProblem();
+    });
+    await act(async () => {
+      useFlowHistoryRepairStore.getState().setProblem(null);
+      await restoring;
+    });
 
     expect(apiPostMock).toHaveBeenCalledTimes(1);
-    expect(applyFlowToCanvasMock).not.toHaveBeenCalled();
-    expect(setErrorDataMock).toHaveBeenCalledWith({
-      title: "Failed to restore version",
-      list: ["The submitted flow breaks the flow graph rules."],
-    });
+    expect(setErrorDataMock).not.toHaveBeenCalled();
+    expect(clearPreviewMock).not.toHaveBeenCalled();
+    expect(result.current.isRestoring).toBe(false);
   });
 
   it("does not resend when the preview fixed nothing", async () => {
@@ -210,5 +265,59 @@ describe("useRestoreRevision", () => {
     expect(applyFlowToCanvasMock).not.toHaveBeenCalled();
     expect(setSuccessDataMock).not.toHaveBeenCalled();
     expect(setErrorDataMock).toHaveBeenCalledTimes(1);
+  });
+
+  describe("in a multiplayer session", () => {
+    beforeEach(() => {
+      session = {
+        versionToken: jest.fn().mockResolvedValue("session-token"),
+        pollNow: jest.fn().mockResolvedValue(undefined),
+      };
+    });
+
+    it("sends the token at the session's revision and shows the restore through the session", async () => {
+      apiPostMock.mockResolvedValueOnce({ data: { id: "flow-1" } });
+
+      await restore();
+
+      expect(apiPostMock.mock.calls[0][2]).toEqual({
+        headers: { "If-Match": "session-token" },
+      });
+      expect(session?.pollNow).toHaveBeenCalled();
+      expect(applyFlowToCanvasMock).not.toHaveBeenCalled();
+      expect(setSuccessDataMock).toHaveBeenCalledWith({
+        title: "Version restored",
+      });
+    });
+
+    it("does not restore when the flow kept changing while it read the token", async () => {
+      session?.versionToken.mockResolvedValueOnce(null);
+
+      await restore();
+
+      expect(apiPostMock).not.toHaveBeenCalled();
+      expect(setErrorDataMock).toHaveBeenCalledWith({
+        title:
+          "The flow kept changing while the restore was prepared. Try again.",
+      });
+    });
+
+    it("keeps the preview open on a conflict, with no conflict banner", async () => {
+      apiPostMock.mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: { detail: { code: "flow_version_conflict" } },
+        },
+      });
+
+      await restore();
+
+      expect(registerConflictMock).not.toHaveBeenCalled();
+      expect(clearPreviewMock).not.toHaveBeenCalled();
+      expect(setErrorDataMock).toHaveBeenCalledWith({
+        title:
+          "Someone changed the flow while you were previewing. Look at the latest changes, then restore again.",
+      });
+    });
   });
 });

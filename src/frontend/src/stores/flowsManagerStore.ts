@@ -8,6 +8,7 @@ import type {
 } from "../types/zustand/flowsManager";
 import useAssistantManagerStore from "./assistantManagerStore";
 import useFlowStore from "./flowStore";
+import { liveSession } from "./multiplayerStore";
 
 const defaultOptions: UseUndoRedoOptions = {
   maxHistorySize: 100,
@@ -120,6 +121,12 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
   undo: () => {
     const newState = useFlowStore.getState();
     const currentFlowId = get().currentFlowId;
+    // A multiplayer undo reverts only this user's last edit, as a new batch.
+    const session = liveSession(currentFlowId);
+    if (session) {
+      session.undo();
+      return;
+    }
     const pastLength = past[currentFlowId]?.length ?? 0;
     const pastState = past[currentFlowId]?.[pastLength - 1] ?? null;
 
@@ -139,6 +146,11 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
   redo: () => {
     const newState = useFlowStore.getState();
     const currentFlowId = get().currentFlowId;
+    const session = liveSession(currentFlowId);
+    if (session) {
+      session.redo();
+      return;
+    }
     const futureLength = future[currentFlowId]?.length ?? 0;
     const futureState = future[currentFlowId]?.[futureLength - 1] ?? null;
 

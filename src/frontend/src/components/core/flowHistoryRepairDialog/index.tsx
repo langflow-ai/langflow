@@ -29,6 +29,7 @@ export default function FlowHistoryRepairDialog() {
   if (!problem) return null;
 
   const isMismatch = problem.code === "FLOW_REVISION_MISMATCH";
+  const isRestore = problem.action === "restore";
   const handleRepair = async () => {
     setIsRepairing(true);
     try {
@@ -59,15 +60,19 @@ export default function FlowHistoryRepairDialog() {
             />
             {isMismatch
               ? t("flowHistory.repair.mismatchTitle")
-              : t("flowHistory.repair.invalidTitle")}
+              : isRestore
+                ? t("flowHistory.repair.restoreTitle")
+                : t("flowHistory.repair.invalidTitle")}
           </DialogTitle>
         </DialogHeader>
         <DialogDescription>
           {isMismatch
             ? t("flowHistory.repair.mismatchBody")
-            : problem.graph === "stored"
-              ? t("flowHistory.repair.invalidStoredBody")
-              : t("flowHistory.repair.invalidSubmittedBody")}
+            : isRestore
+              ? t("flowHistory.repair.restoreBody")
+              : problem.graph === "stored"
+                ? t("flowHistory.repair.invalidStoredBody")
+                : t("flowHistory.repair.invalidSubmittedBody")}
         </DialogDescription>
         {!isMismatch && problem.violations && problem.violations.length > 0 && (
           <ul className="list-disc pl-5 text-xs text-muted-foreground">
@@ -86,7 +91,9 @@ export default function FlowHistoryRepairDialog() {
             {t("flowHistory.repair.cancel")}
           </Button>
           <Button size="sm" onClick={handleRepair} loading={isRepairing}>
-            {t("flowHistory.repair.confirm")}
+            {isRestore
+              ? t("flowHistory.repair.restoreConfirm")
+              : t("flowHistory.repair.confirm")}
           </Button>
         </DialogFooter>
       </DialogContent>
