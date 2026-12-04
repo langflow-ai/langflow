@@ -52,7 +52,7 @@ def test_component_has_a_key_input_a_result_output_and_plain_text(component_clas
 
 def test_post_sends_bearer_key_and_leaves_empty_fields_out():
     with patch(REQUEST, return_value=reply(payload={"email": None})) as req:
-        out = FoxAPIsFindWorkEmailComponent(api_key=KEY, website="example.com", person_name="").run()
+        out = FoxAPIsFindWorkEmailComponent(api_key=KEY, website="example.com", person_name="").build_result()
     args, kwargs = req.call_args
     assert args == ("POST", "https://api.foxapis.com/v1/find_email")
     assert kwargs["headers"]["Authorization"] == f"Bearer {KEY}"
@@ -62,13 +62,13 @@ def test_post_sends_bearer_key_and_leaves_empty_fields_out():
 
 def test_enrich_person_asks_for_the_light_mode():
     with patch(REQUEST, return_value=reply(payload={"name": "Jane Example"})) as req:
-        FoxAPIsEnrichPersonComponent(api_key=KEY, person_name="Jane Example", company="Example").run()
+        FoxAPIsEnrichPersonComponent(api_key=KEY, person_name="Jane Example", company="Example").build_result()
     assert req.call_args.kwargs["json"] == {"name": "Jane Example", "company": "Example", "mode": "light"}
 
 
 def test_get_component_sends_query_parameters_and_no_body():
     with patch(REQUEST, return_value=reply(payload={"rows": []})) as req:
-        FoxAPIsLayoffsComponent(api_key=KEY, company="Example", state="CA", limit=3).run()
+        FoxAPIsLayoffsComponent(api_key=KEY, company="Example", state="CA", limit=3).build_result()
     args, kwargs = req.call_args
     assert args == ("GET", "https://api.foxapis.com/v1/layoffs/list")
     assert kwargs["params"] == {"company": "Example", "state": "CA", "limit": 3}
@@ -82,7 +82,9 @@ def test_company_snapshot_waits_for_the_job():
         reply(payload={"status": "done", "result": {"name": "Example"}}),
     ]
     with patch(REQUEST, side_effect=answers) as req, patch("lfx_bundles.foxapis.foxapis_common.time.sleep"):
-        out = FoxAPIsCompanySnapshotComponent(api_key=KEY, angle="supplier_contract", company_name="Example").run()
+        out = FoxAPIsCompanySnapshotComponent(
+            api_key=KEY, angle="supplier_contract", company_name="Example"
+        ).build_result()
     assert [c.args[1] for c in req.call_args_list] == [
         "https://api.foxapis.com/v1/get_company_snapshot",
         "https://api.foxapis.com/v1/jobs/j1",
@@ -116,7 +118,7 @@ def test_a_job_that_ends_in_error_raises_with_its_id_and_reason():
         patch("lfx_bundles.foxapis.foxapis_common.time.sleep"),
         pytest.raises(FoxAPIsError, match=r"j9.*no such company"),
     ):
-        component.run()
+        component.build_result()
 
 
 def test_a_job_still_running_at_the_deadline_raises_and_names_the_job():
@@ -128,3 +130,15 @@ def test_a_job_still_running_at_the_deadline_raises_and_names_the_job():
         pytest.raises(FoxAPIsError, match=r"j7.*still running"),
     ):
         call(KEY, "POST", "/v1/get_company_snapshot", body={"angle": "supplier_contract"}, poll_seconds=10)
+
+
+@pytest.mark.parametrize("component_class", COMPONENTS)
+def test_component_keeps_the_base_run(component_class):
+    assert "run" not in vars(component_class)
+    assert component_class.outputs[0].method == "build_result"
+
+
+def test_calling_a_component_directly_returns_its_result():
+    with patch(REQUEST, return_value=reply(payload={"success": True, "email": "jane@example.com"})):
+        results, _ = FoxAPIsFindWorkEmailComponent()(api_key=KEY, website="example.com")
+    assert results["result"].data == {"success": True, "email": "jane@example.com"}
