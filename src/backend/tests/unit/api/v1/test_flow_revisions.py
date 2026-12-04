@@ -433,6 +433,27 @@ async def test_a_retried_restore_with_fixes_keeps_one_unfixed_copy(client: Async
     assert sum("before the client fixed it" in (version.get("description") or "") for version in versions) == 1
 
 
+async def test_a_restore_the_server_can_fix_is_fixed_only_when_asked(client: AsyncClient, logged_in_headers):
+    # Revision 0 holds a node whose output has no __pos__, as flows from older
+    # releases do; the next edit deletes that node, so a restore adds it back.
+    stored = {"nodes": [_with_output(_node("a")), _node("b")], "edges": []}
+    flow = await _flow_with_history(client, logged_in_headers, stored, _graph(_node("b")))
+    url = f"api/v1/flows/{flow['id']}/revisions/0/restore"
+
+    refused = await client.post(url, json={}, headers=logged_in_headers)
+
+    assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, refused.text
+    violations = refused.json()["detail"]["violations"]
+    assert {violation["resolution"] for violation in violations} == {"auto"}
+    assert graphs_equal(await _stored(flow), _graph(_node("b")))
+
+    repaired = await client.post(url, json={"repair_invalid_graph": True}, headers=logged_in_headers)
+
+    assert repaired.status_code == status.HTTP_200_OK, repaired.text
+    node_a = next(node for node in (await _stored(flow))["nodes"] if node["id"] == "a")
+    assert all("__pos__" in output for output in node_a["data"]["node"]["outputs"])
+
+
 async def test_a_fix_can_reconnect_an_edge(client: AsyncClient, logged_in_headers):
     flow, url = await _refused_legacy_flow(client, logged_in_headers)
 
