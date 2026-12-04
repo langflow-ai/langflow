@@ -48,7 +48,7 @@ def get_type(payload):
     result = LogType.UNKNOWN
     match payload:
         case Message():
-            result = LogType.MESSAGE
+            result = LogType.STREAM if isinstance(payload.text, Generator) else LogType.MESSAGE
 
         case Data():
             result = LogType.DATA
@@ -62,10 +62,7 @@ def get_type(payload):
         case str():
             result = LogType.TEXT
 
-    if result == LogType.UNKNOWN and (
-        (payload and isinstance(payload, Generator))
-        or (isinstance(payload, Message) and isinstance(payload.text, Generator))
-    ):
+    if result == LogType.UNKNOWN and payload and isinstance(payload, Generator):
         result = LogType.STREAM
 
     return result
