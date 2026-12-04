@@ -2,7 +2,7 @@
 name = "langflow"
 version = "1.14.0"
 description = "A Python package with a built-in web application"
-requires-python = ">=3.11,<3.16"
+requires-python = ">=3.11,<3.15"
 license = "MIT"
 keywords = ["nlp", "langchain", "openai", "gpt", "gui"]
 readme = "README.md"
@@ -29,7 +29,7 @@ dependencies = [
     # default langflow dependency.
     # The cross-bundle CI matrix verifies these ranges resolve together across
     # the supported lfx axis.
-    "lfx-ibm>=0.4.0,<1.0.0",
+    "lfx-ibm>=0.4.1,<1.0.0",
     "lfx-docling>=0.3.0,<1.0.0",
     "lfx-datastax>=0.3.3,<1.0.0",
     "lfx-toolguard>=0.3.5,<1.0.0",
@@ -42,7 +42,7 @@ dependencies = [
     "lfx-oracle>=0.4.1,<1.0.0",
     "lfx-vllm>=0.2.1,<1.0.0",
     "lfx-openai-compatible>=0.2.1,<1.0.0",
-    "lfx-google>=0.4.1,<1.0.0",
+    "lfx-google>=0.4.2,<1.0.0",
     "lfx-gitlab>=0.1.1,<1.0.0",
     "lfx-microsoft>=0.2.0,<1.0.0",
     "lfx-jira>=0.1.1,<1.0.0",
@@ -52,7 +52,7 @@ dependencies = [
     "lfx-discord>=0.1.0,<1.0.0",
     "lfx-servicenow>=0.1.1,<1.0.0",
     "lfx-telegram>=0.1.1,<1.0.0",
-    "lfx-github>=0.1.1,<1.0.0",
+    "lfx-github>=0.1.2,<1.0.0",
     "lfx-whatsapp>=0.1.1,<1.0.0",
     # langflow-extensions:bundle-deps-end
 ]
@@ -64,6 +64,7 @@ dev = [
     "pytest-instafail>=0.5.0",
     "ipykernel>=6.29.0",
     "ruff~=0.13.1",
+    "ty==1.0.0", # Each ty release changes diagnostics, so bump it with `make lint_baseline`.
     "httpx>=0.28.1",
     "pytest>=9.0.3",
     "requests>=2.33.0",
@@ -79,7 +80,7 @@ dev = [
     "dictdiffer>=0.9.0",
     "pytest-split>=0.9.0",
     "pytest-flakefinder>=1.1.0",
-    "packaging>=24.1,<25.0",
+    "packaging>=26.3,<27.0",
     "asgi-lifespan>=2.1.0",
     "pytest-github-actions-annotate-failures>=0.2.0",
     "blockbuster>=1.5.20,<1.6",
@@ -211,14 +212,14 @@ Documentation = "https://docs.langflow.org"
 
 [project.optional-dependencies]
 bundles = [
-    "lfx-bundles[all-no-torch]>=1.3.13,<2.0",
+    "lfx-bundles[all-no-torch]>=1.3.17,<2.0",
     "lfx-arxiv>=0.2.1,<1.0.0",
     "lfx-confluent>=0.3.2,<1.0.0",
     "lfx-duckduckgo>=0.3.0,<1.0.0",
     "lfx-empiriolabs>=0.2.1,<1.0.0",
     "lfx-exa>=0.2.1,<1.0.0",
     "lfx-firecrawl>=0.2.1,<1.0.0",
-    "lfx-nextplaid>=0.3.1,<1.0.0",
+    "lfx-nextplaid>=0.3.2,<1.0.0",
     "lfx-paddle>=0.2.1,<1.0.0",
     "lfx-serpingapi>=0.1.1,<1.0.0",
     "lfx-serply>=0.1.1,<1.0.0",
@@ -288,6 +289,8 @@ constraint-dependencies = [
     "brotli>=1.2.1",
     "brotlicffi>=1.2.1.0",
     "certifi>=2026.10.19",
+    # Preserve MSAL's upper bound while requiring the updated OpenSSL wheels.
+    "cryptography>=50.0.2",  # GHSA-g6cj-pr64-35w5
     "dnspython>=2.9.2; python_version >= '3.11'",
     "fastmcp>=3.4.10,<4.0.0",  # GHSA-7xgj-8392-5q4r
     "fastmcp-slim>=3.4.10,<4.0.0",
@@ -304,7 +307,7 @@ constraint-dependencies = [
     # Security floors for every workspace dependency path, including optional bundles.
     "oauthlib>=4.0.1,<5.0.0",  # CVE-2026-49264, CVE-2026-49265, CVE-2026-49272
     "pyarrow>=26.0.1,<27.0.0; python_version >= '3.11'",
-    "pymongo>=4.20.1,<5.0.0",  # CVE-2026-129926, CVE-2026-129927
+    "pymongo>=4.20.2,<5.0.0",  # CVE-2026-129926, CVE-2026-129927, CVE-2026-135898, CVE-2026-135146
     "pyasn1>=0.6.5,<0.7.0",
     "setuptools>=84.1.0,<85.0.0",
     "tornado>=6.6.1,<7.0.0; python_version >= '3.11'",
@@ -349,15 +352,14 @@ override-dependencies = [
     "z3-solver<4.15.7",
     # Security: Force upgraded versions to prevent transitive deps from pulling older vulnerable versions
     "orjson>=3.11.6",
-    "gunicorn>=25.3.0,<27.0.0",
+    "gunicorn>=27.0.0,<28.0.0",
     "pypdf>=7.0.0,<8.0.0",  # CVE-2026-134364, CVE-2026-134366, CVE-2026-134367
-    "cryptography>=50.0.0",  # GHSA-g6cj-pr64-35w5 is fixed in 50.0.0
     "nltk>=3.10.4",
     "Markdown>=3.8.0",
     "playwright>=1.59.0",  # Latest available on PyPI; ensures updated Chromium with CVE fixes
     "authlib>=1.9.1,<2.0.0",  # Reject empty JWS signatures and empty HMAC keys.
     "PyJWT>=2.15.1,<3.0.0",  # CVE-2026-102266, CVE-2026-102267, CVE-2026-102271, CVE-2026-102272, CVE-2026-102274
-    "virtualenv>=21.14.4,<22.0.0",  # Scanner reported virtualenv 21.7.0; use the latest compatible release.
+    "virtualenv>=21.15.9,<22.0.0",  # virtualenv 21.15.9 requires packaging>=26.3.
     "Werkzeug>=3.1.9,<4.0.0",  # Scanner reported Werkzeug 3.1.8; use the latest compatible release.
     # Temporary compatibility valve: langchain-litellm 0.6.1-0.7.0 cap
     # cryptography below 49; 0.5.1 is the newest release without that cap.
@@ -446,6 +448,17 @@ ignore_errors = true
 [tool.coverage.html]
 directory = "coverage"
 
+
+[tool.ty]
+baseline = "ty-baseline.json"
+
+[tool.ty.environment]
+# CI runs on Linux. Without this, ty assumes the host platform and Windows reports extra diagnostics.
+python-platform = "linux"
+
+[tool.ty.src]
+include = ["src/backend/base/langflow", "src/lfx/src/lfx", "src/bundles"]
+exclude = ["**/tests/**"]
 
 [tool.ruff]
 target-version = "py310"

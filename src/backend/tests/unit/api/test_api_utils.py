@@ -15,8 +15,10 @@ from langflow.api.utils.core import (
     format_exception_message,
     get_causing_exception,
 )
+from langflow.exceptions.component import ComponentBuildError
 from langflow.services.database.models.flow.utils import get_outdated_components
 from langflow.utils.version import get_version_info
+from lfx.exceptions.component import ComponentBuildError as LFXComponentBuildError
 
 
 def test_get_suggestion_message():
@@ -306,6 +308,16 @@ def test_get_causing_exception_stops_at_curated_shim_error():
     curated = _raise_like_shim(raw)
     wrapped = _wrap_like_create_class(curated)
     assert get_causing_exception(wrapped) is curated
+
+
+def test_format_component_build_error_with_cyclic_cause():
+    cause = ValueError("SDK error")
+    cause.__cause__ = cause
+    error = LFXComponentBuildError("Error building Component Pinecone", "component traceback")
+    error.__cause__ = cause
+
+    assert format_exception_message(error) == "Error building Component Pinecone"
+    assert isinstance(error, ComponentBuildError)
 
 
 def _custom_params_client() -> TestClient:
