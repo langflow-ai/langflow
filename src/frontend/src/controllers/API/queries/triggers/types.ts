@@ -170,6 +170,7 @@ export type TriggerBulkAction = "pause" | "resume";
 
 export interface TriggerBulkRequest {
   provider?: string;
+  kind?: string;
   trigger_ids?: string[];
   dry_run?: boolean;
 }

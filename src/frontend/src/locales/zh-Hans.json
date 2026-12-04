@@ -3321,6 +3321,7 @@
   "triggers.operator.resumeAll": "恢复所有 {{provider}}",
   "triggers.operator.pauseAllNoProvider": "全部暂停",
   "triggers.operator.resumeAllNoProvider": "全部恢复",
+  "triggers.operator.chooseProvider": "请先选择提供方。",
   "triggers.operator.pauseOne": "以管理员身份暂停",
   "triggers.operator.resumeOne": "恢复管理员暂停",
   "triggers.operator.pauseNotEligible": "{{name}} 未在运行，因此没有任何更改。",

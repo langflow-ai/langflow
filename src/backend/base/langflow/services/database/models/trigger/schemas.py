@@ -300,19 +300,21 @@ class TriggerBulkRequest(BaseModel):
     """Select triggers for an operator bulk pause or resume.
 
     At least one filter is required so an empty body can never mean "every
-    trigger on the instance". Both filters together select their intersection.
+    trigger on the instance". Filters together select their intersection.
+    Core triggers (schedule, inbound webhook) have no provider; ``kind`` selects them.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     provider: str | None = Field(default=None, max_length=64, pattern=PROVIDER_PATTERN)
+    kind: str | None = Field(default=None, max_length=64, pattern=TRIGGER_KIND_PATTERN)
     trigger_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=500)
     dry_run: bool = False
 
     @model_validator(mode="after")
     def _require_a_filter(self) -> TriggerBulkRequest:
-        if self.provider is None and not self.trigger_ids:
-            msg = "Name a provider, trigger_ids, or both."
+        if self.provider is None and self.kind is None and not self.trigger_ids:
+            msg = "Name a provider, a kind, or trigger_ids."
             raise ValueError(msg)
         return self
 

@@ -3322,6 +3322,7 @@
   "triggers.operator.resumeAll": "Tout reprendre ({{provider}})",
   "triggers.operator.pauseAllNoProvider": "Tout suspendre",
   "triggers.operator.resumeAllNoProvider": "Tout reprendre",
+  "triggers.operator.chooseProvider": "Choisissez d’abord un fournisseur.",
   "triggers.operator.pauseOne": "Suspendre en tant qu’administrateur",
   "triggers.operator.resumeOne": "Lever la suspension administrateur",
   "triggers.operator.pauseNotEligible": "{{name}} n’était pas en cours d’exécution, rien n’a donc changé.",

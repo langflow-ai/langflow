@@ -3321,6 +3321,7 @@
   "triggers.operator.resumeAll": "{{provider}} 모두 다시 시작",
   "triggers.operator.pauseAllNoProvider": "모두 일시 중지",
   "triggers.operator.resumeAllNoProvider": "모두 다시 시작",
+  "triggers.operator.chooseProvider": "먼저 Provider를 선택하세요.",
   "triggers.operator.pauseOne": "관리자로 일시 중지",
   "triggers.operator.resumeOne": "관리자 일시 중지 해제",
   "triggers.operator.pauseNotEligible": "실행 중이 아니어서 {{name}}에는 바뀐 것이 없습니다.",
