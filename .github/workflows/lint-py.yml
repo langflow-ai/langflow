@@ -17,13 +17,13 @@ jobs:
     name: Run Mypy
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false
       matrix:
         python-version:
           - "3.14"
           - "3.13"
           - "3.12"
           - "3.11"
+          - "3.10"
     steps:
       - name: Check out the code at a specific ref
         uses: actions/checkout@v7
@@ -38,7 +38,6 @@ jobs:
           cache-dependency-glob: "uv.lock"
           python-version: ${{ matrix.python-version }}
           prune-cache: false
-
       - name: Install the project
         run: uv sync
       - name: Run Mypy

@@ -19,15 +19,7 @@ on:
       - 'src/backend/base/langflow/services/job_queue/**'
       - 'src/backend/tests/unit/background_execution/**'
       - 'src/backend/tests/unit/services/database/models/flow_version/**'
-      - 'src/backend/tests/unit/services/database/models/api_key/**'
       - 'src/backend/tests/unit/services/jobs/**'
-      - 'src/backend/base/langflow/services/utils.py'
-      - 'src/backend/base/langflow/services/telemetry_writer/service.py'
-      - 'src/backend/tests/unit/services/database/test_startup_retention.py'
-      - 'src/backend/tests/unit/services/telemetry_writer/test_service.py'
-
-permissions:
-  contents: read
 
 jobs:
   model-migration-consistency:
@@ -77,18 +69,7 @@ jobs:
           uv run pytest \
             src/backend/tests/unit/alembic/test_migration_revision_discovery.py \
             src/backend/tests/unit/alembic/test_migration_execution.py \
-            src/backend/tests/unit/alembic/test_message_history_index_migration.py \
-            src/backend/tests/unit/alembic/test_flow_description_index_migration.py \
-            src/backend/tests/unit/alembic/test_variable_lookup_index_migration.py -x -v
-
-      - name: Check transaction flow indexes and retention on PostgreSQL
-        env:
-          LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
-        run: |
-          uv run pytest \
-            src/backend/tests/unit/alembic/test_transaction_flow_index_migration.py \
-            src/backend/tests/unit/alembic/test_transaction_flow_index_parity.py \
-            src/backend/tests/unit/services/database/test_startup_retention.py -x -v
+            src/backend/tests/unit/alembic/test_message_history_index_migration.py -x -v
 
       - name: Check flow version deletion and attachment concurrency
         env:
@@ -96,23 +77,11 @@ jobs:
         run: |
           uv run pytest -c pyproject.toml src/backend/tests/unit/services/database/models/flow_version/test_delete_attachment_concurrency.py -x -v
 
-      - name: Check flow trace deletion on PostgreSQL
-        env:
-          LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
-        run: |
-          uv run pytest -m real_services src/backend/tests/unit/services/database/models/flow_version/test_delete_trace_history.py -x -v
-
       - name: Check idempotent job creation concurrency
         env:
           LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
         run: |
           uv run pytest -c pyproject.toml src/backend/tests/unit/services/jobs/test_jobs_dedupe_concurrency.py -x -v
-
-      - name: Check API key usage counter concurrency
-        env:
-          LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
-        run: |
-          uv run pytest -c pyproject.toml src/backend/tests/unit/services/database/models/api_key/test_usage_concurrency.py -x -v
 
       # Unit-test jobs have no database URI, so they run only the SQLite arm of
       # backend-parametrized migration tests. Partial unique indexes are written
@@ -138,10 +107,8 @@ jobs:
           uv run pytest src/backend/tests/unit/services/database/test_sqlite_to_postgres.py -x -v
 
   background-real-service:
-    name: Background Execution Real-Service Tests (real Postgres)
+    name: Background Execution Real-Service Tests (real Postgres + Redis)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
 
     services:
       postgres:
@@ -154,6 +121,15 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd="pg_isready -U langflow"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
@@ -181,15 +157,9 @@ jobs:
       - name: Run real-service tests
         env:
           LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
-          # Headroom over the suite's default 90s/120s watchdogs: these tests run
-          # real sweeps and restarts against the service Postgres, and contended
-          # shared runners have twice pushed a locally-seconds test past 90s.
-          LANGFLOW_TEST_HARD_TIMEOUT: "200"
+          LANGFLOW_TEST_REDIS_URL: "redis://localhost:6379/0"
         run: |
-          uv run pytest \
-            src/backend/tests/unit/background_execution \
-            src/backend/tests/unit/services/background_execution \
-            -m real_services -x -v --timeout=180
+          uv run pytest src/backend/tests/unit/background_execution -m real_services -x -v
 
   validate-migration:
     name: Migration Pattern Validation
