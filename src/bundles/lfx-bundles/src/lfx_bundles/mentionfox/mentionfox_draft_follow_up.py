@@ -34,9 +34,9 @@ class MentionFoxDraftFollowUpComponent(Component):
         ),
     ]
 
-    outputs = [Output(display_name="Result", name="result", method="run")]
+    outputs = [Output(display_name="Result", name="result", method="build_result")]
 
-    def run(self) -> Data:
+    def build_result(self) -> Data:
         answer = call_tool(
             self.api_key,
             "draft_follow_up",

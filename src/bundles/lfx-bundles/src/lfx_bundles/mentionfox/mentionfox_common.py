@@ -12,25 +12,37 @@ ENDPOINT = "https://mentionfox.com/mcp?ref=langflow"
 USER_AGENT = "lfx-bundles-mentionfox/0.1.0"
 KEY_URL = "https://mentionfox.com/dashboard/mcp-token?ref=langflow"
 PRICING_URL = "https://mentionfox.com/pricing?ref=langflow"
+REQUEST_ID = 1
 
 
 class MentionFoxError(RuntimeError):
     """Raised when MentionFox answers with an error or no key was given."""
 
 
+def _is_answer(body: Any) -> bool:
+    """True for the JSON-RPC response to our call, not a notification or another message."""
+    return isinstance(body, dict) and body.get("id") == REQUEST_ID and ("result" in body or "error" in body)
+
+
 def _body_of(response: httpx.Response) -> Any:
     text = response.text or ""
     try:
-        return json.loads(text)
+        body = json.loads(text)
     except json.JSONDecodeError:
-        # A server may answer as an event stream: take the last "data:" line that holds JSON.
+        # A server may answer as an event stream: take the "data:" line that holds the response to our call.
         for line in reversed(text.splitlines()):
             if line.startswith("data:"):
                 try:
-                    return json.loads(line[5:].strip())
+                    event = json.loads(line[5:].strip())
                 except json.JSONDecodeError:
                     continue
-    msg = f"MentionFox returned an answer that is not JSON: {text[:200]}"
+                if _is_answer(event):
+                    return event
+    else:
+        # A refusal may carry no id, so an "error" is passed on as it is.
+        if _is_answer(body) or (isinstance(body, dict) and body.get("error")):
+            return body
+    msg = f"MentionFox returned no answer to the call: {text[:200]}"
     raise MentionFoxError(msg)
 
 
@@ -52,7 +64,7 @@ def call_tool(
     response = httpx.request(
         "POST",
         ENDPOINT,
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}},
+        json={"jsonrpc": "2.0", "id": REQUEST_ID, "method": "tools/call", "params": {"name": tool, "arguments": args}},
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",

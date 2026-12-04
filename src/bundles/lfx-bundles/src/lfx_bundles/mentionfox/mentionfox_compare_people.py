@@ -39,9 +39,9 @@ class MentionFoxComparePeopleComponent(Component):
         ),
     ]
 
-    outputs = [Output(display_name="Result", name="result", method="run")]
+    outputs = [Output(display_name="Result", name="result", method="build_result")]
 
-    def run(self) -> Data:
+    def build_result(self) -> Data:
         people = [p.strip() for p in str(self.people or "").splitlines() if p.strip()]
         if not 2 <= len(people) <= 5:  # noqa: PLR2004
             msg = "Give two to five names, one per line."

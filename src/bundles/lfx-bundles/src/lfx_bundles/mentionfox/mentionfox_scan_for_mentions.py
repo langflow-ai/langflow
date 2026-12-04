@@ -47,9 +47,9 @@ class MentionFoxScanForMentionsComponent(Component):
         ),
     ]
 
-    outputs = [Output(display_name="Result", name="result", method="run")]
+    outputs = [Output(display_name="Result", name="result", method="build_result")]
 
-    def run(self) -> Data:
+    def build_result(self) -> Data:
         sources = [s.strip() for s in str(self.sources or "").split(",") if s.strip()]
         answer = call_tool(
             self.api_key,

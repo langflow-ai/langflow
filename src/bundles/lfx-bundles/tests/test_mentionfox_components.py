@@ -86,7 +86,7 @@ def test_package_files_hold_no_unmarked_mentionfox_links():
 
 def test_request_is_json_rpc_tools_call_with_bearer_key_and_no_empty_fields():
     with patch(REQUEST, return_value=tool_answer({"verdict": "verified"})) as req:
-        out = MentionFoxSourceCheckComponent(api_key=KEY, input_text="Jane Example, CEO", person_name="").run()
+        out = MentionFoxSourceCheckComponent(api_key=KEY, input_text="Jane Example, CEO", person_name="").build_result()
     args, kwargs = req.call_args
     assert args == ("POST", "https://mentionfox.com/mcp?ref=langflow")
     assert kwargs["headers"]["Authorization"] == f"Bearer {KEY}"
@@ -103,7 +103,7 @@ def test_source_check_maps_the_renamed_inputs():
     with patch(REQUEST, return_value=tool_answer({})) as req:
         MentionFoxSourceCheckComponent(
             api_key=KEY, input_text="pitch", person_name="Jane", claimed_title="CEO", employer="Example"
-        ).run()
+        ).build_result()
     assert req.call_args.kwargs["json"]["params"]["arguments"] == {
         "input": "pitch",
         "name": "Jane",
@@ -167,7 +167,7 @@ def test_source_check_maps_the_renamed_inputs():
 )
 def test_each_component_calls_its_own_tool_with_its_arguments(component, tool, values, expected):
     with patch(REQUEST, return_value=tool_answer({"ok": True})) as req:
-        out = component(api_key=KEY, **values).run()
+        out = component(api_key=KEY, **values).build_result()
     params = req.call_args.kwargs["json"]["params"]
     assert params["name"] == tool
     assert params["arguments"] == expected
@@ -176,7 +176,9 @@ def test_each_component_calls_its_own_tool_with_its_arguments(component, tool, v
 
 def test_compare_people_sends_a_list_of_names():
     with patch(REQUEST, return_value=tool_answer({"ok": True})) as req:
-        MentionFoxComparePeopleComponent(api_key=KEY, people="Jane Example\n Joe Sample \n", context="hiring").run()
+        MentionFoxComparePeopleComponent(
+            api_key=KEY, people="Jane Example\n Joe Sample \n", context="hiring"
+        ).build_result()
     arguments = req.call_args.kwargs["json"]["params"]["arguments"]
     assert arguments == {"people": ["Jane Example", "Joe Sample"], "context": "hiring"}
 
@@ -184,7 +186,7 @@ def test_compare_people_sends_a_list_of_names():
 @pytest.mark.parametrize("people", ["Jane Example", "", "a\nb\nc\nd\ne\nf"])
 def test_compare_people_needs_two_to_five_names_and_makes_no_request(people):
     with patch(REQUEST) as req, pytest.raises(MentionFoxError, match="two to five"):
-        MentionFoxComparePeopleComponent(api_key=KEY, people=people).run()
+        MentionFoxComparePeopleComponent(api_key=KEY, people=people).build_result()
     req.assert_not_called()
 
 
@@ -232,3 +234,31 @@ def test_missing_key_is_a_plain_error_and_makes_no_request():
     with patch(REQUEST) as req, pytest.raises(MentionFoxError, match="API key"):
         call_tool("", "get_my_recent_research", {})
     req.assert_not_called()
+
+
+def test_a_stream_that_ends_after_a_notification_is_an_error():
+    note = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}}
+    stream = reply(text="event: message\ndata: " + json.dumps(note) + "\n\n")
+    with patch(REQUEST, return_value=stream) as req, pytest.raises(MentionFoxError, match="no answer"):
+        call_tool(KEY, "get_full_report", {"subject": "x"})
+    assert req.call_count == 1
+
+
+def test_a_notification_after_the_answer_is_skipped():
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {"content": [], "structuredContent": {"ok": 1}}}
+    note = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}}
+    lines = "".join("data: " + json.dumps(message) + "\n\n" for message in (answer, note))
+    with patch(REQUEST, return_value=reply(text=lines)):
+        assert call_tool(KEY, "get_snapshot", {}) == {"ok": 1}
+
+
+@pytest.mark.parametrize("component_class", COMPONENTS)
+def test_component_keeps_the_base_run(component_class):
+    assert "run" not in vars(component_class)
+    assert component_class.outputs[0].method == "build_result"
+
+
+def test_calling_a_component_directly_returns_its_result():
+    with patch(REQUEST, return_value=tool_answer({"ok": True})):
+        results, _ = MentionFoxRecentResearchComponent()(api_key=KEY, limit=1)
+    assert results["result"].data == {"ok": True}
