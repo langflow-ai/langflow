@@ -170,8 +170,41 @@ _DENY_BASENAME_PREFIXES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "creden
 _DENY_BASENAME_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
 _DENY_PATH_FRAGMENTS = frozenset({".ssh", ".aws", ".gnupg", ".docker", ".kube", ".git"})
 
+# Casefolded lookup for the reserved segments (`.lfsig` integrity hook,
+# `.components` registered-user-component store). Both entry points into
+# the filesystem go through `_check_deny_list`: caller-supplied paths in
+# `_validate_path` and files found by a directory walk in `_glob_search`
+# and `_grep_search`. One check in one place, so a segment added to
+# `RESERVED_SEGMENTS` is covered everywhere.
+_CANONICAL_RESERVED: dict[str, str] = {seg.casefold(): seg for seg in RESERVED_SEGMENTS}
+
+
+def _reserved_segment_error(path: str) -> str | None:
+    """Return the reservation error if any path component is reserved.
+
+    Compare case-insensitively: APFS and NTFS resolve ``.LFSIG`` to the
+    same directory as ``.lfsig``, so a case-sensitive equality check lets
+    uppercase variants slip past the reservation on those filesystems.
+    ``casefold`` is the locale-aware lowercase used for caseless string
+    comparison, broader than ``.lower()``. Error messages surface the
+    canonical segment name (with leading dot) so they stay stable across
+    modes and OSes ("Path component '.lfsig' is reserved").
+    """
+    for part in PureWindowsPath(path).parts:
+        canonical = _CANONICAL_RESERVED.get(part.casefold())
+        if canonical is not None:
+            return f"Path component {canonical!r} is reserved"
+    return None
+
 
 def _check_deny_list(path: str) -> str | None:
+    # Check the reservation first: `.lfsig` / `.components` must be
+    # unreachable from the public tool surface, and this runs for both
+    # caller-supplied paths and walk-discovered files (issue #16788: glob
+    # and grep used to return reserved files that read_file refused,
+    # because the walk side only consulted the credential rules).
+    if reserved_error := _reserved_segment_error(path):
+        return reserved_error
     parts = PureWindowsPath(path).parts
     if not parts:
         return None
@@ -867,25 +900,14 @@ class FileSystemToolComponent(Component):
             raise PermissionError(msg)
         if portability_error := _check_windows_portability(path):
             raise PermissionError(portability_error)
-        # Block the reserved segments (`.lfsig` integrity hook, `.components`
-        # registered-user-component store). We forbid traversal even by users
-        # with valid credentials — agents and humans both — because the
-        # privilege model depends on these directories being unreachable from
-        # the public tool surface.
-        # Compare case-insensitively: APFS and NTFS resolve `.LFSIG` to the
-        # same directory as `.lfsig`, so a case-sensitive equality check
-        # lets uppercase variants slip past the reservation on those
-        # filesystems. `casefold` is the locale-aware lowercase used for
-        # caseless string comparison — broader than `.lower()`.
-        reserved_folds = {seg.casefold() for seg in RESERVED_SEGMENTS}
-        for part in PureWindowsPath(path).parts:
-            folded = part.casefold()
-            if folded in reserved_folds:
-                # Surface the canonical segment name (with leading dot) so
-                # error messages stay stable across modes and OSes.
-                canonical = next(seg for seg in RESERVED_SEGMENTS if seg.casefold() == folded)
-                msg = f"Path component {canonical!r} is reserved"
-                raise PermissionError(msg)
+        # Reserved segments (`.lfsig` integrity hook, `.components`
+        # registered-user-component store) and the credential deny-list are
+        # both enforced by `_check_deny_list` (reservation first), before
+        # any I/O. Traversal is forbidden even for users with valid
+        # credentials because the privilege model depends on these
+        # directories being unreachable from the public tool surface. The
+        # check runs again on the resolved path below, so a symlink with an
+        # innocuous basename cannot alias a reserved target either.
         if deny_error := _check_deny_list(path):
             raise PermissionError(deny_error)
         root_resolved = self._validate_root()
@@ -1101,8 +1123,19 @@ class FileSystemToolComponent(Component):
         # Collect up to GLOB_SCAN_CEILING (>> GLOB_RESULT_LIMIT) so we can
         # surface diverse branches even when one directory dominates the
         # iteration order. See BUG-02 / T2-001.
+        #
+        # The ceiling counts every candidate the walk yields, including
+        # entries the filters drop (denied, reserved, unresolvable). If
+        # only kept matches counted, a large denied tree (`.git`,
+        # `.components`) would be walked in full with nothing charged
+        # against the budget, and the bound would no longer cap scan time
+        # on pathological trees.
         collected: list[str] = []
+        scanned = 0
         for match in base.glob(pattern):
+            scanned += 1
+            if scanned > GLOB_SCAN_CEILING:
+                break
             try:
                 resolved_match = match.resolve()
             except OSError:
@@ -1113,8 +1146,6 @@ class FileSystemToolComponent(Component):
             if _check_deny_list(relative_match):
                 continue
             collected.append(relative_match)
-            if len(collected) >= GLOB_SCAN_CEILING:
-                break
 
         # Sort for cross-filesystem determinism, then truncate to the visible
         # cap. Emit `truncated_branches` so the agent has a non-silent signal:
@@ -1286,7 +1317,13 @@ class FileSystemToolComponent(Component):
     def _collect_grep_targets(self, base: Path, glob: str | None) -> list[Path]:
         if base.is_file():
             return [base]
-        all_files = [p for p in base.rglob("*") if p.is_file()]
+        # Drop denied/reserved entries during collection as defense in
+        # depth; `_grep_search` re-checks each resolved path against the
+        # root before opening it. `base` already passed `_validate_path`,
+        # so its components contain no denied or reserved segment, and a
+        # base-relative check covers exactly the segments `rglob` can
+        # discover without resolving every path up front.
+        all_files = [p for p in base.rglob("*") if p.is_file() and not _check_deny_list(str(p.relative_to(base)))]
         if glob:
             return [p for p in all_files if p.match(glob)]
         return all_files
