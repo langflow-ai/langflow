@@ -23,6 +23,7 @@ import pytest
 from httpx import AsyncClient
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.deps import get_background_execution_service
+from lfx.graph.graph.base import Graph
 from lfx.services.deps import session_scope
 
 
@@ -77,6 +78,37 @@ async def chatbot_flow(created_api_key, json_memory_chatbot_no_llm):
         flow = await session.get(Flow, flow_id)
         if flow:
             await session.delete(flow)
+
+
+@pytest.mark.parametrize(("mode", "protocol"), [("background", "langflow"), ("background", "agui"), ("stream", "agui")])
+async def test_component_failure_is_terminal(client, created_api_key, chatbot_flow, monkeypatch, mode, protocol):
+    build_vertex = Graph.build_vertex
+
+    async def fail_output(graph, vertex_id, **kwargs):
+        if vertex_id.startswith("ChatOutput"):
+            msg = "Output failed"
+            raise ValueError(msg)
+        return await build_vertex(graph, vertex_id, **kwargs)
+
+    monkeypatch.setattr(Graph, "build_vertex", fail_output)
+    headers = {"x-api-key": created_api_key.api_key}
+    response = await client.post(
+        "api/v2/workflows", json=_body(chatbot_flow, mode=mode, protocol=protocol), headers=headers
+    )
+
+    assert response.status_code == 200
+    if mode == "background":
+        job_id = response.json()["job_id"]
+        await _wait_terminal(job_id)
+        status = await client.get(f"api/v2/workflows?job_id={job_id}", headers=headers)
+        assert status.status_code == 500
+        assert status.json()["detail"]["code"] == "JOB_FAILED"
+    else:
+        events = [
+            json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line.startswith("data: ")
+        ]
+        assert events[-1]["type"] == "RUN_ERROR"
+        assert not any(event["type"] == "RUN_FINISHED" for event in events)
 
 
 class TestBackgroundSubmitContract:

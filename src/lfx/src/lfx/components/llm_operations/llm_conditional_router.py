@@ -32,6 +32,7 @@ from lfx.io import (
 from lfx.schema.message import Message
 from lfx.schema.table import EditMode
 from lfx.schema.token_usage import extract_usage_from_message
+from lfx.services.tracing.base import callback_invocation_scope
 
 _MAX_ROUTE_NUMBER = 9999
 # Choice and Language Model mode route through the routes table; Score keeps its own levels, so
@@ -480,6 +481,27 @@ class SmartRouterComponent(Component):
             raise DecisionConfigurationError(msg)
         return _DECISION_KINDS[kind]
 
+    def migrate_saved_node(self, saved_node: dict[str, Any]) -> dict[str, Any]:
+        template = saved_node.get("template", {})
+        routes = template.get("routes")
+        if "last_route_number" in template or not isinstance(routes, dict) or routes.get("type") != "table":
+            return saved_node
+        rows = routes.get("value")
+        if not rows:
+            return saved_node
+
+        # Refreshes replay saved field values. Migrate the rows and counter together so each
+        # refresh starts from the same IDs and existing edges still match the output names.
+        keyed_rows, last = assign_route_ids(rows, 0)
+        return {
+            **saved_node,
+            "template": {
+                **template,
+                "routes": {**routes, "value": keyed_rows},
+                "last_route_number": {"type": "int", "value": last},
+            },
+        }
+
     async def update_frontend_node(self, new_frontend_node: dict, current_frontend_node: dict):
         """Re-apply the saved mode's fields and route IDs after a code update.
 
@@ -680,7 +702,9 @@ class SmartRouterComponent(Component):
 
         try:
             if hasattr(llm, "invoke"):
-                response = llm.invoke(prompt, config={"callbacks": self.get_langchain_callbacks()})
+                callbacks = self.get_langchain_callbacks()
+                with callback_invocation_scope(callbacks):
+                    response = llm.invoke(prompt, config={"callbacks": callbacks})
                 self._token_usage = extract_usage_from_message(response)
                 if hasattr(response, "content"):
                     categorization = response.content.strip().strip('"')

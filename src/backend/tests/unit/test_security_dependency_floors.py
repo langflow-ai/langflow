@@ -204,14 +204,14 @@ def test_workspace_constraints_enforce_patched_pymongo() -> None:
     constraints = _load_pyproject("pyproject.toml")["tool"]["uv"]["constraint-dependencies"]
 
     pymongo = _requirement(constraints, "pymongo")
-    _assert_floor(pymongo, "4.20.1")
+    _assert_floor(pymongo, "4.20.2")
     _assert_specifier(pymongo, "<", "5.0.0")
 
     with (REPO_ROOT / "uv.lock").open("rb") as lock_file:
         packages = tomllib.load(lock_file)["package"]
     versions = [Version(package["version"]) for package in packages if package["name"] == "pymongo"]
     assert versions
-    assert min(versions) >= Version("4.20.1")
+    assert min(versions) >= Version("4.20.2")
 
 
 @pytest.mark.parametrize(("python_version", "minimum"), [("3.11", "6.6.1"), ("3.14", "6.6.1"), ("3.15", "6.6.1")])
@@ -248,10 +248,14 @@ def test_published_packages_enforce_patched_pymongo_floor() -> None:
     for requirements in (
         base_project["dependencies"],
         base_project["optional-dependencies"]["mongodb"],
-        bundle_extras["mongodb"],
     ):
         pymongo = _requirement(requirements, "pymongo")
-        _assert_floor(pymongo, "4.20.1")
+        _assert_floor(pymongo, "4.20.2")
+        _assert_specifier(pymongo, "<", "5.0.0")
+
+    for python_version, minimum in (("3.10", "4.18.3"), ("3.11", "4.20.2")):
+        pymongo = _requirement_for_python(bundle_extras["mongodb"], "pymongo", python_version)
+        _assert_floor(pymongo, minimum)
         _assert_specifier(pymongo, "<", "5.0.0")
 
     generator = runpy.run_path(str(REPO_ROOT / "scripts/migrate/consolidate_bundles.py"))
@@ -381,10 +385,10 @@ def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None
     legacy_bundle = _requirement(extras["bundles"], "lfx-bundles")
     assert "1.3.9" not in legacy_bundle.specifier
     assert "1.3.10" not in legacy_bundle.specifier
-    assert "1.3.11" in legacy_bundle.specifier
-    assert "1.3.11rc1" in legacy_bundle.specifier
+    assert "1.3.12" in legacy_bundle.specifier
+    assert "1.3.12rc1" in legacy_bundle.specifier
 
     toolguard = _requirement(extras["toolguard"], "lfx-toolguard")
     assert "0.3.3" not in toolguard.specifier
-    assert "0.3.4" in toolguard.specifier
-    assert "0.3.4rc1" in toolguard.specifier
+    assert "0.3.5" in toolguard.specifier
+    assert "0.3.5rc1" in toolguard.specifier

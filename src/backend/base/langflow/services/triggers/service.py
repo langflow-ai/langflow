@@ -50,6 +50,7 @@ from langflow.services.triggers.reconciliation import (
 )
 from langflow.services.triggers.schedule_config import (
     InvalidScheduleError,
+    RunAtPassedError,
     has_timing,
     run_at_instant,
     schedule_timing_changed,
@@ -120,7 +121,7 @@ def _check_schedule_can_arm(row: Trigger, flow_data: dict[str, Any] | None) -> N
         raise
     if "run_at" in config and run_at_instant(config) <= datetime.now(timezone.utc):
         msg = "The date and time to run at has already passed. Pick a later one."
-        raise InvalidScheduleError(msg)
+        raise RunAtPassedError(msg)
 
 
 async def _arm_slack(session: AsyncSession, row: Trigger, *, connection_ids: frozenset[UUID]) -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from lfx.services.durable.models import JobStatus, JobType, SignalType
@@ -113,6 +114,32 @@ class TestJobStateTransitions:
 
         assert (await store.get_job(job_id)).job_metadata == hostile
         assert await store.get_job(job_id) is not None
+
+
+async def test_sweeps_fail_a_stale_lease_once_and_fence_late_completion(store, db_path, monkeypatch):
+    from lfx.services.durable import sqlite_store
+
+    job_id, flow_id, user_id = _ids()
+    live_id, paused_id = str(uuid.uuid4()), str(uuid.uuid4())
+    for id_ in (job_id, live_id, paused_id):
+        await store.create_job(job_id=id_, flow_id=flow_id, user_id=user_id)
+    await store.update_status(paused_id, JobStatus.SUSPENDED)
+    stale = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    with monkeypatch.context() as clock:
+        clock.setattr(sqlite_store, "_utcnow", lambda: stale)
+        assert await store.claim_queued_for_run(job_id, owner="lost-worker")
+        assert await store.claim_queued_for_run(live_id, owner="live-worker")
+    assert await store.heartbeat(live_id, owner="live-worker")
+
+    peer = SqliteDurableJobStore(db_path)
+    await asyncio.gather(store.sweep_orphans(lease_ttl_s=45), peer.sweep_orphans(lease_ttl_s=45))
+    assert not await store.heartbeat(job_id, owner="lost-worker")
+    await store.finish_run(job_id, JobStatus.COMPLETED, owner="lost-worker", event=("end", {}))
+
+    assert (await store.get_job(job_id)).status == JobStatus.FAILED
+    assert (await store.get_job(live_id)).status == JobStatus.IN_PROGRESS
+    assert (await store.get_job(paused_id)).status == JobStatus.SUSPENDED
+    assert [event.event_type for event in await store.read_events(job_id)] == ["error", "end"]
 
 
 class TestEventLog:
