@@ -30,7 +30,7 @@ from ag_ui.core import CustomEvent
 from fastapi import BackgroundTasks, HTTPException, Request
 from fastapi.responses import EventSourceResponse
 from fastapi.sse import format_sse_event
-from lfx.events.event_manager import create_default_event_manager
+from lfx.events.event_manager import create_default_event_manager, is_non_fatal_error
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph.checkpoint.store import CheckpointStore
 from lfx.graph.exceptions import GraphPausedException
@@ -60,7 +60,7 @@ from langflow.api.utils.execution_principal import (
     execution_principal_for,
     stamp_execution_principal,
 )
-from langflow.api.utils.flow_utils import get_authorized_legacy_flow_ids
+from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
 from langflow.api.v1.schemas import FlowDataRequest, RunResponse
 from langflow.api.v2.workflow_validation import _validate_output_ids
 from langflow.api.warm_graph import warm_deepcopy
@@ -496,9 +496,10 @@ async def _stream_event_frames(
             payload = json.loads(value.decode("utf-8"))
             event_type = payload.get("event", "")
             event_data = payload.get("data") or {}
+            non_fatal_error = event_type == "error" and is_non_fatal_error(event_data)
             # Nothing may follow the terminal error on the wire, so the build
             # loop's trailing ``end`` is not mirrored after RUN_ERROR.
-            if emit_side_channel and event_type in side_channel_events and not terminal_error_seen:
+            if emit_side_channel and event_type in side_channel_events and not (terminal_error_seen or non_fatal_error):
                 # The mirror forwards EventManager payloads verbatim, and a message
                 # names the component that produced it (an LLM's ``source.source``
                 # is the model name). A run without graph state must not leak that
@@ -548,7 +549,7 @@ async def _stream_event_frames(
                 seq += 1
 
             for event in adapter.translate(event_type, event_data):
-                if terminal_error_type is not None and event.type == terminal_error_type:
+                if terminal_error_type is not None and event.type == terminal_error_type and not non_fatal_error:
                     terminal_error_seen = True
                 frame_bytes, frame_type = _frame(event, seq)
                 # Runner detects a pause by the langflow-side type; agui maps it to CUSTOM.
@@ -927,6 +928,7 @@ async def execute_sync_workflow(
                     flow_name=flow.name,
                     context=context,
                     authorized_legacy_flow_ids=await get_authorized_legacy_flow_ids(flow.id),
+                    authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, user_id),
                 )
         stamp_execution_principal(graph, execution_principal)
         # Serving-plane end-user scoping: an anonymous run is ephemeral, so mark the

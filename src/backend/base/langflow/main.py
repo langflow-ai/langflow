@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 import anyio
 import httpx
 import sqlalchemy
-from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -70,6 +70,7 @@ from langflow.services.deps import (
 )
 from langflow.services.schema import ServiceType
 from langflow.services.telemetry.opentelemetry import instrument_db_pool
+from langflow.services.upgrade_reports.workspace import sweep_run_folders_periodically
 from langflow.services.utils import initialize_services, initialize_settings_service, teardown_services
 from langflow.utils.frontend import render_frontend_index
 from langflow.utils.mcp_cleanup import cleanup_mcp_sessions
@@ -244,6 +245,7 @@ def get_lifespan(*, fix_migration=False, version=None):
         sync_flows_from_fs_task = None
         mcp_init_task = None
         models_dev_refresh_task = None
+        upgrade_check_sweep_task = None
         # Same reason as ``temp_dirs`` below: the shutdown path stops this, so it must exist
         # even when startup fails before it is created.
         lag_monitor = None
@@ -302,6 +304,7 @@ def get_lifespan(*, fix_migration=False, version=None):
             # so each worker rebuilds its own connection pool (idempotent otherwise).
             await initialize_services(fix_migration=fix_migration)
             await initialize_environment_variables()
+            upgrade_check_sweep_task = asyncio.create_task(sweep_run_folders_periodically())
             from langflow.services.knowledge_base_storage.coordinator import fence_legacy_records, schedule_upgrade
 
             await fence_legacy_records()
@@ -806,6 +809,21 @@ def get_lifespan(*, fix_migration=False, version=None):
 
             await stop_metrics_collector(_app)
 
+            # Stop the last producer of deletion events before draining them. The hooks
+            # can still use the extension's services and the database at this point.
+            try:
+                from langflow.services.data_subjects.worker import data_subject_erase_worker
+
+                await data_subject_erase_worker.stop()
+            except Exception as exc:  # noqa: BLE001
+                await logger.aerror(f"Failed to stop the data subject erase worker: {exc}")
+            try:
+                from langflow.services.deletion_hooks import wait_for_post_deletion_runs
+
+                await asyncio.wait_for(wait_for_post_deletion_runs(), timeout=5.0)
+            except asyncio.TimeoutError:
+                await logger.awarning("Post-deletion hook drain timed out after 5 seconds.")
+
             # Enterprise shutdown hooks run before service teardown so they can
             # still flush through live services. Also reached when startup
             # failed before the hooks ran — enterprise stop() paths must (and
@@ -890,12 +908,6 @@ def get_lifespan(*, fix_migration=False, version=None):
                     except Exception as e:  # noqa: BLE001
                         await logger.aerror(f"Failed to stop audit event cleanup worker: {e}")
                     try:
-                        from langflow.services.data_subjects.worker import data_subject_erase_worker
-
-                        await data_subject_erase_worker.stop()
-                    except Exception as e:  # noqa: BLE001
-                        await logger.aerror(f"Failed to stop the data subject erase worker: {e}")
-                    try:
                         from langflow.services.task.model_provider_policy_refresh import (
                             model_provider_policy_refresh_worker,
                         )
@@ -912,6 +924,9 @@ def get_lifespan(*, fix_migration=False, version=None):
                     if mcp_init_task and not mcp_init_task.done():
                         mcp_init_task.cancel()
                         tasks_to_cancel.append(mcp_init_task)
+                    if upgrade_check_sweep_task and not upgrade_check_sweep_task.done():
+                        upgrade_check_sweep_task.cancel()
+                        tasks_to_cancel.append(upgrade_check_sweep_task)
                     if models_dev_refresh_task and not models_dev_refresh_task.done():
                         models_dev_refresh_task.cancel()
                         tasks_to_cancel.append(models_dev_refresh_task)
@@ -1088,42 +1103,6 @@ def create_app():
         """
         with execution_client(request.headers.get(EXECUTION_CLIENT_HEADER)):
             return await call_next(request)
-
-    @app.middleware("http")
-    async def check_boundary(request: Request, call_next):
-        """Require a multipart boundary for file-upload requests."""
-        if "/api/v1/files/upload" in request.url.path:
-            content_type = request.headers.get("Content-Type")
-
-            if not content_type or "multipart/form-data" not in content_type or "boundary=" not in content_type:
-                return JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    content={"detail": "Content-Type header must be 'multipart/form-data' with a boundary parameter."},
-                )
-
-            boundary = content_type.split("boundary=")[-1].strip()
-
-            if not re.match(r"^[\w\-]{1,70}$", boundary):
-                return JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    content={"detail": "Invalid boundary format"},
-                )
-
-            body = await request.body()
-
-            boundary_start = f"--{boundary}".encode()
-            # The multipart/form-data spec doesn't require a newline after the boundary, however many clients do
-            # implement it that way
-            boundary_end = f"--{boundary}--\r\n".encode()
-            boundary_end_no_newline = f"--{boundary}--".encode()
-
-            if not body.startswith(boundary_start) or not body.endswith((boundary_end, boundary_end_no_newline)):
-                return JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    content={"detail": "Invalid multipart formatting"},
-                )
-
-        return await call_next(request)
 
     @app.middleware("http")
     async def forwarded_prefix_middleware(request: Request, call_next):

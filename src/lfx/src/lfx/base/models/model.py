@@ -2,6 +2,7 @@ import importlib
 import json
 import warnings
 from abc import abstractmethod
+from collections.abc import Mapping
 from typing import Any
 
 from langchain_core.language_models.llms import LLM
@@ -16,6 +17,7 @@ from lfx.log.logger import logger
 from lfx.schema.message import Message
 from lfx.schema.properties import Usage
 from lfx.schema.token_usage import extract_usage_from_message
+from lfx.services.tracing.base import ScopedAsyncIterator, callback_invocation_scope
 from lfx.template.field.base import Output
 from lfx.utils.constants import MESSAGE_SENDER_AI
 
@@ -165,14 +167,17 @@ class LCModelComponent(Component):
             # Build a well formatted status message
             content = message.content
             response_metadata = message.response_metadata
-            openai_keys = ["token_usage", "model_name", "finish_reason"]
+            token_usage = response_metadata.get("token_usage")
+            usage = response_metadata.get("usage")
+            openai_keys = ["model_name", "finish_reason"]
             inner_openai_keys = ["completion_tokens", "prompt_tokens", "total_tokens"]
-            anthropic_keys = ["model", "usage", "stop_reason"]
+            anthropic_keys = ["model", "stop_reason"]
             inner_anthropic_keys = ["input_tokens", "output_tokens"]
-            if all(key in response_metadata for key in openai_keys) and all(
-                key in response_metadata["token_usage"] for key in inner_openai_keys
+            if (
+                isinstance(token_usage, Mapping)
+                and all(key in response_metadata for key in openai_keys)
+                and all(key in token_usage for key in inner_openai_keys)
             ):
-                token_usage = response_metadata["token_usage"]
                 status_message = {
                     "tokens": {
                         "input": token_usage["prompt_tokens"],
@@ -183,10 +188,11 @@ class LCModelComponent(Component):
                     }
                 }
 
-            elif all(key in response_metadata for key in anthropic_keys) and all(
-                key in response_metadata["usage"] for key in inner_anthropic_keys
+            elif (
+                isinstance(usage, Mapping)
+                and all(key in response_metadata for key in anthropic_keys)
+                and all(key in usage for key in inner_anthropic_keys)
             ):
-                usage = response_metadata["usage"]
                 status_message = {
                     "tokens": {
                         "input": usage["input_tokens"],
@@ -296,26 +302,26 @@ class LCModelComponent(Component):
                 if hasattr(self, "output_parser") and self.output_parser is not None:
                     active |= self.output_parser
 
+                callbacks = self.get_langchain_callbacks()
                 active = active.with_config(
                     {
                         "run_name": self.display_name,
                         "project_name": self.get_project_name(),
-                        "callbacks": self.get_langchain_callbacks(),
+                        "callbacks": callbacks,
                     }
                 )
-                if stream:
-                    lf_message, result, message = await self._handle_stream(active, inputs)
-                else:
-                    message = await active.ainvoke(inputs)
-                    result = message.content if hasattr(message, "content") else message
-                    result = _normalize_message_content(result)
+                with callback_invocation_scope(callbacks):
+                    if stream:
+                        lf_message, result, message = await self._handle_stream(active, inputs, callbacks)
+                    else:
+                        message = await active.ainvoke(inputs)
+                        result = message.content if hasattr(message, "content") else message
+                        result = _normalize_message_content(result)
                 if isinstance(message, AIMessage):
                     status_message = self.build_status_message(message)
                     self.status = status_message
                     # Extract usage for the response
                     usage_data = self.extract_usage(message)
-                    if usage_data:
-                        self._token_usage = usage_data
                 elif isinstance(result, dict):
                     result = json.dumps(message, indent=4)
                     self.status = result
@@ -329,16 +335,12 @@ class LCModelComponent(Component):
                 raise
             break
 
-        if lf_message:
-            if lf_message.properties and lf_message.properties.usage:
-                self._token_usage = lf_message.properties.usage
-            return lf_message
-
-        # Create message with usage data if available
-        msg = Message(text=result)
-        if usage_data:
-            msg.properties.usage = usage_data
-        return msg
+        if lf_message is None:
+            lf_message = Message(text=result)
+            if usage_data is not None:
+                lf_message.properties.usage = usage_data
+        self._token_usage = lf_message.properties.usage if lf_message.properties else None
+        return lf_message
 
     def _remediate_model_error(self, error: Exception, runnable: Any, applied: set[str]) -> bool:
         """Try to work around a model constraint the provider only reports at call time.
@@ -365,16 +367,19 @@ class LCModelComponent(Component):
         )
         return True
 
-    async def _handle_stream(self, runnable, inputs):
+    async def _handle_stream(self, runnable, inputs, callbacks=None):
         """Handle streaming responses from the language model.
 
         Args:
             runnable: The language model configured for streaming
             inputs: The inputs to send to the model
+            callbacks: Callbacks whose scopes span stream consumption
 
         Returns:
             tuple: (Message object if connected to chat output, model result, AIMessage or None)
         """
+        if callbacks is None:
+            callbacks = self.get_langchain_callbacks()
         lf_message = None
         ai_message = None
         if self.is_connected_to_chat_output():
@@ -395,7 +400,7 @@ class LCModelComponent(Component):
             event_manager = getattr(self, "_event_manager", None)
             if session_id and event_manager:
                 model_message = Message(
-                    text=runnable.astream(inputs),
+                    text=ScopedAsyncIterator(runnable.astream(inputs), callbacks),
                     sender=MESSAGE_SENDER_AI,
                     sender_name="AI",
                     properties={"icon": self.icon, "state": "partial"},
