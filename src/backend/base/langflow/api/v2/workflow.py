@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from dataclasses import replace
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -930,6 +931,9 @@ async def get_workflow_status(
         # models' created_timestamp default_factory stamps "now" on every poll (BUG-08).
         # The timestamp is cosmetic, so a missing value must never fail the status call.
         created = getattr(job, "created_timestamp", None)
+        # SQLite returns a naive datetime that was stored as UTC; without an offset a client reads local time.
+        if isinstance(created, datetime) and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
         stamp = created.isoformat() if hasattr(created, "isoformat") else created
         if not isinstance(stamp, str):
             return resp

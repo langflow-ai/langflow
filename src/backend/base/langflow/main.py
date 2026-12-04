@@ -1010,6 +1010,10 @@ def get_lifespan(*, fix_migration=False, version=None):
     return lifespan
 
 
+# The Workflow API's documented error shape is a top-level {error, code, message}.
+_WORKFLOW_API_PATH = "/api/v2/workflows"
+
+
 def create_app():
     """Create the FastAPI app and include the router."""
     from langflow.services.triggers.listeners.guard import is_listener_process
@@ -1195,6 +1199,24 @@ def create_app():
     # Replaces FastAPI's default 422 handler, which echoes each submitted value
     # (credentials included) back in the error body.
     app.add_exception_handler(RequestValidationError, request_validation_exception_handler)
+
+    @app.exception_handler(404)
+    async def workflow_api_not_found_handler(request: Request, exc: Exception):
+        """Return the Workflow API's structured 404 at the top level, as its docs describe.
+
+        When the frontend is served, ``setup_static_files`` replaces this handler with one that
+        already unwraps a dict detail for every /api path. Backend-only, only the Workflow API is
+        unwrapped, so every other route keeps FastAPI's default ``{"detail": ...}``.
+        """
+        detail = exc.detail if isinstance(exc, HTTPException) else "Not Found"
+        headers = getattr(exc, "headers", None)
+        path = request.url.path
+        root_path = request.scope.get("root_path", "").rstrip("/")
+        if root_path and path.startswith(f"{root_path}/"):
+            path = path[len(root_path) :]
+        if isinstance(detail, dict) and (path == _WORKFLOW_API_PATH or path.startswith(f"{_WORKFLOW_API_PATH}/")):
+            return JSONResponse(status_code=HTTPStatus.NOT_FOUND, content=detail, headers=headers)
+        return JSONResponse(status_code=HTTPStatus.NOT_FOUND, content={"detail": detail}, headers=headers)
 
     @app.exception_handler(AuditIdentityError)
     async def audit_identity_exception_handler(_request: Request, exc: AuditIdentityError):
