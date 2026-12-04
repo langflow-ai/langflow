@@ -24,7 +24,7 @@ class MaritalkModelComponent(LCModelComponent):
             display_name="Model Name",
             advanced=False,
             options=["sabia-2-small", "sabia-2-medium"],
-            value=["sabia-2-small"],
+            value="sabia-2-small",
         ),
         SecretStrInput(
             name="api_key",
@@ -40,7 +40,9 @@ class MaritalkModelComponent(LCModelComponent):
         # let's convert it to a dictionary
         api_key = self.api_key
         temperature = self.temperature
-        model_name: str = self.model_name
+        model_name = self.model_name
+        if isinstance(model_name, list):  # flows saved before the scalar default hold a one-item list
+            model_name = model_name[0] if model_name else None
         max_tokens = self.max_tokens
 
         return ChatMaritalk(
