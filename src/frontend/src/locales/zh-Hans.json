@@ -2422,6 +2422,7 @@
   "sidebar.download": "下载",
   "sidebar.downloadError": "下载项目时发生错误。",
   "sidebar.renameError": "重命名项目时出错。",
+  "sidebar.projectNameAlreadyExists": "项目名称已存在",
   "sidebar.emptyMessage": "开始创建项目或流程",
   "sidebar.bundles.reload.action": "重新加载",
   "sidebar.bundles.reload.overflowAria": "打开 {{bundle}} 的操作",

@@ -2422,6 +2422,7 @@
   "sidebar.download": "Baixe aqui",
   "sidebar.downloadError": "Ocorreu um erro ao baixar seu projeto.",
   "sidebar.renameError": "Ocorreu um erro ao renomear seu projeto.",
+  "sidebar.projectNameAlreadyExists": "O nome do projeto já existe",
   "sidebar.emptyMessage": "Comece a criar um projeto ou um fluxo",
   "sidebar.bundles.reload.action": "Recarregar",
   "sidebar.bundles.reload.overflowAria": "Abrir ações para {{bundle}}",

@@ -555,6 +555,7 @@
   "sidebar.projectCreateError": "프로젝트를 만들지 못했습니다.",
   "sidebar.downloadError": "프로젝트를 다운로드하지 못했습니다.",
   "sidebar.renameError": "프로젝트 이름을 바꾸지 못했습니다.",
+  "sidebar.projectNameAlreadyExists": "이미 사용 중인 프로젝트 이름입니다",
   "sidebar.emptyMessage": "프로젝트나 Flow를 만들어 보세요",
   "sidebar.bundles.reload.action": "새로 고침",
   "sidebar.bundles.reload.overflowAria": "{{bundle}} 작업 열기",

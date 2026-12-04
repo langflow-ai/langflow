@@ -2422,6 +2422,7 @@
   "sidebar.download": "Télécharger",
   "sidebar.downloadError": "Une erreur s'est produite lors du téléchargement de votre projet.",
   "sidebar.renameError": "Une erreur s'est produite lors du renommage de votre projet.",
+  "sidebar.projectNameAlreadyExists": "Le nom du projet existe déjà",
   "sidebar.emptyMessage": "Commencez à créer un projet ou un flux",
   "sidebar.bundles.reload.action": "Recharger",
   "sidebar.bundles.reload.overflowAria": "Ouvrir les actions pour {{bundle}}",

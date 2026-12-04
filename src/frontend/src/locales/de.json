@@ -2422,6 +2422,7 @@
   "sidebar.download": "Herunterladen",
   "sidebar.downloadError": "Beim Herunterladen Ihres Projekts ist ein Fehler aufgetreten.",
   "sidebar.renameError": "Beim Umbenennen Ihres Projekts ist ein Fehler aufgetreten.",
+  "sidebar.projectNameAlreadyExists": "Der Name des Projekts ist bereits vorhanden",
   "sidebar.emptyMessage": "Erstellen Sie ein Projekt oder einen Ablauf",
   "sidebar.bundles.reload.action": "Neu laden",
   "sidebar.bundles.reload.overflowAria": "Aktionen für {{bundle}} öffnen",

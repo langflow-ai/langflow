@@ -1,5 +1,7 @@
 import { Input } from "@/components/ui/input";
 import type { FolderType } from "@/pages/MainPage/entities";
+import { cn } from "@/utils/utils";
+import { projectNameTakenMessageId } from "./project-name-taken-message";
 
 export const InputEditFolderName = ({
   handleEditFolderName,
@@ -10,6 +12,7 @@ export const InputEditFolderName = ({
   handleEditNameFolder,
   editFolderName,
   foldersNames,
+  nameTaken = false,
 }: {
   handleEditFolderName: (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -29,11 +32,19 @@ export const InputEditFolderName = ({
   handleEditNameFolder: (item: FolderType) => void;
   editFolderName: { id: string; edit: boolean };
   foldersNames: Record<string, string>;
+  // True while the typed name matches another project of the same owner. The
+  // message itself is a ProjectNameTakenMessage rendered under the row.
+  nameTaken?: boolean;
 }) => {
   return (
     <>
       <Input
-        className="h-6 flex-1 text-xs focus:border-0"
+        className={cn(
+          "h-6 flex-1 text-xs",
+          nameTaken
+            ? "border-destructive focus:border focus:border-destructive"
+            : "focus:border-0",
+        )}
         onChange={(e) => {
           handleEditFolderName(e, item.id!);
         }}
@@ -61,6 +72,10 @@ export const InputEditFolderName = ({
         value={foldersNames[item.id!]}
         id={`input-project-${item.id}`}
         data-testid={`input-project`}
+        aria-invalid={nameTaken || undefined}
+        aria-describedby={
+          nameTaken ? projectNameTakenMessageId(item.id!) : undefined
+        }
       />
     </>
   );

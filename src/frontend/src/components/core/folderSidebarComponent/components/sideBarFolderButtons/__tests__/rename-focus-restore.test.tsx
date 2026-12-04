@@ -175,6 +175,9 @@ jest.mock("../components/input-edit-folder-name", () => ({
     foldersNames,
     handleEditFolderName,
     handleEditNameFolder,
+    handleKeyDownFn,
+    refInput,
+    nameTaken,
   }: {
     item: { id: string };
     foldersNames: Record<string, string>;
@@ -183,14 +186,23 @@ jest.mock("../components/input-edit-folder-name", () => ({
       folderId: string,
     ) => void;
     handleEditNameFolder: (item: { id: string }) => void;
+    handleKeyDownFn: (
+      event: React.KeyboardEvent<HTMLInputElement>,
+      item: { id: string },
+    ) => void;
+    refInput: React.RefObject<HTMLInputElement | null>;
+    nameTaken?: boolean;
   }) => (
     // Mirrors the real input's autoFocus, which is what makes the unmount drop
     // focus to <body> in the first place.
     <input
       autoFocus
+      ref={refInput}
       data-testid={`input-project-${item.id}`}
+      data-name-taken={nameTaken ? "true" : "false"}
       value={foldersNames[item.id] ?? ""}
       onChange={(event) => handleEditFolderName(event, item.id)}
+      onKeyDown={(event) => handleKeyDownFn(event, item)}
       onBlur={() => handleEditNameFolder(item)}
     />
   ),
@@ -329,5 +341,106 @@ describe("project rename error feedback", () => {
     renameTo("繁體中文專案");
 
     expect(mockSetErrorData).not.toHaveBeenCalled();
+  });
+});
+
+// Renaming a project onto a name the owner already uses used to round-trip to
+// the backend and come back as a 409 toast. Flow renaming catches the clash
+// while typing, so project renaming now does the same (#10436).
+describe("project rename duplicate name", () => {
+  const SIBLING = { ...FOLDER, id: "sibling-id", name: "Marketing" };
+  const SHARED = {
+    ...FOLDER,
+    id: "shared-id",
+    name: "Shared With Me",
+    owner_username: "someone-else",
+    is_owner: false,
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCan.mockReturnValue(true);
+    mockFolders = [FOLDER, SIBLING, SHARED];
+  });
+
+  const startRenaming = () => {
+    render(<SideBarFoldersButtonsComponent handleChangeFolder={jest.fn()} />);
+    fireEvent.doubleClick(screen.getByTestId(`sidebar-nav-${FOLDER.id}`));
+    return screen.getByTestId(`input-project-${FOLDER.id}`);
+  };
+
+  it("flags the name while typing when another project of the owner uses it", () => {
+    const input = startRenaming();
+    // The status region is mounted, empty, before any clash so screen readers
+    // pick up the text change instead of a newly inserted alert.
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+
+    fireEvent.change(input, { target: { value: SIBLING.name } });
+
+    expect(input).toHaveAttribute("data-name-taken", "true");
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("sidebar.projectNameAlreadyExists");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "Something Free" } });
+
+    expect(input).toHaveAttribute("data-name-taken", "false");
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it("removes the status region when renaming ends", () => {
+    const input = startRenaming();
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("does not flag a name that only a project shared by someone else uses", () => {
+    const input = startRenaming();
+
+    fireEvent.change(input, { target: { value: SHARED.name } });
+
+    expect(input).toHaveAttribute("data-name-taken", "false");
+  });
+
+  it("keeps the field open on Enter instead of submitting a taken name", () => {
+    const input = startRenaming();
+    fireEvent.change(input, { target: { value: SIBLING.name } });
+
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(mockMutateUpdateFolder).not.toHaveBeenCalled();
+    expect(screen.getByTestId(`input-project-${FOLDER.id}`)).toHaveValue(
+      SIBLING.name,
+    );
+  });
+
+  it("cancels the rename without a request when the field loses focus", () => {
+    const input = startRenaming();
+    fireEvent.change(input, { target: { value: SIBLING.name } });
+
+    fireEvent.blur(input);
+
+    expect(mockMutateUpdateFolder).not.toHaveBeenCalled();
+    fireEvent.doubleClick(screen.getByTestId(`sidebar-nav-${FOLDER.id}`));
+    expect(screen.getByTestId(`input-project-${FOLDER.id}`)).toHaveValue(
+      FOLDER.name,
+    );
+  });
+
+  it("still submits a free name on Enter", () => {
+    const input = startRenaming();
+    fireEvent.change(input, { target: { value: "Brand New Name" } });
+
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(mockMutateUpdateFolder).toHaveBeenCalledTimes(1);
+    expect(mockMutateUpdateFolder.mock.calls[0][0].data.name).toBe(
+      "Brand New Name",
+    );
   });
 });
