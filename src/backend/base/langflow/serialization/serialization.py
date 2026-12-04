@@ -189,7 +189,7 @@ def _serialize_numpy_type(obj: Any, max_length: int | None, max_items: int | Non
         if np.issubdtype(obj.dtype, np.number):
             return _sanitize_non_finite(obj.tolist())  # Convert to Python list
         if np.issubdtype(obj.dtype, np.bool_):
-            return bool(obj)
+            return obj.tolist()
         if np.issubdtype(obj.dtype, np.complexfloating):
             return complex(cast("complex", obj))
         if np.issubdtype(obj.dtype, np.str_):
