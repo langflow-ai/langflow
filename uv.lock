@@ -9490,7 +9490,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-github"
-version = "0.1.1"
+version = "0.1.2"
 source = { editable = "src/bundles/github" }
 dependencies = [
     { name = "httpx" },
