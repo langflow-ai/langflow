@@ -28,6 +28,8 @@ from lfx.services.model_provider_policy import (
 from lfx.services.settings.constants import VARIABLES_TO_GET_FROM_ENVIRONMENT
 from lfx.services.variable import VariableNotFoundError
 from pydantic import SecretStr
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -1379,3 +1381,117 @@ async def test_get_all_never_returns_decrypted_credential_as_generic(service, se
     leaked = [v for v in results if v.value and v.value.startswith("gAAAAA")]
     assert leaked == []
     assert all(v.id != saved_id for v in results if v.value is not None)
+
+
+async def test_variable_lookup_uses_index_search(session: AsyncSession):
+    """The batched (user_id, name) lookup must use the index, not a full scan (langflow-ai/langflow#16683)."""
+    plan = (
+        await session.execute(
+            text("EXPLAIN QUERY PLAN SELECT * FROM variable WHERE user_id = :user_id AND name IN (:first, :second)"),
+            {"user_id": str(uuid4()), "first": "OPENAI_API_KEY", "second": "ANTHROPIC_API_KEY"},
+        )
+    ).all()
+    details = [str(row[3]) for row in plan]
+    assert any("SEARCH" in detail for detail in details), f"expected SEARCH in query plan: {details}"
+    assert not any("SCAN" in detail for detail in details), f"unexpected SCAN in query plan: {details}"
+
+
+async def test_create_variable_rejects_duplicate_user_name(service, session: AsyncSession):
+    """The (user_id, name) unique key rejects a second row for the same user and name (#16683)."""
+    user_id = uuid4()
+    await service.create_variable(user_id, "OPENAI_API_KEY", "first-key", session=session)
+    await session.commit()
+    with pytest.raises(IntegrityError):
+        await service.create_variable(user_id, "OPENAI_API_KEY", "second-key", session=session)
+    await session.rollback()
+    rows = list(
+        (
+            await session.exec(select(Variable).where(Variable.user_id == user_id, Variable.name == "OPENAI_API_KEY"))
+        ).all()
+    )
+    assert len(rows) == 1
+
+
+async def test_initialize_user_variables_issues_one_batched_select(service, session: AsyncSession, monkeypatch):
+    """N environment names cost one SELECT per user, with create/update/preserve semantics intact (#16683)."""
+    user_id = uuid4()
+    var_names = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"]
+    monkeypatch.setattr(service.settings_service.settings, "store_environment_variables", True)
+    monkeypatch.setattr(service.settings_service.settings, "variables_to_get_from_environment", var_names)
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
+
+    async def initialize_and_count_variable_selects() -> int:
+        count = 0
+        original_exec = session.exec
+
+        async def counting_exec(statement, *args, **kwargs):
+            nonlocal count
+            compiled = str(statement)
+            if compiled.lstrip().upper().startswith("SELECT") and "FROM variable" in compiled:
+                count += 1
+            return await original_exec(statement, *args, **kwargs)
+
+        session.exec = counting_exec
+        try:
+            await service.initialize_user_variables(user_id, session)
+        finally:
+            session.exec = original_exec
+        return count
+
+    assert await initialize_and_count_variable_selects() == 1
+    assert (await service.get_variable(user_id, "OPENAI_API_KEY", "", session)).get_secret_value() == "openai-key"
+    assert (await service.get_variable(user_id, "ANTHROPIC_API_KEY", "", session)).get_secret_value() == "anthropic-key"
+    assert (await service.get_variable(user_id, "GEMINI_API_KEY", "", session)).get_secret_value() == "gemini-key"
+
+    # Second sweep: one value rotates (update), one is user-owned (preserve),
+    # one is unchanged (no write) — still a single batched SELECT.
+    await service.update_variable(user_id, "ANTHROPIC_API_KEY", "user-key", session)
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key-rotated")
+    assert await initialize_and_count_variable_selects() == 1
+    assert (
+        await service.get_variable(user_id, "OPENAI_API_KEY", "", session)
+    ).get_secret_value() == "openai-key-rotated"
+    assert (await service.get_variable(user_id, "ANTHROPIC_API_KEY", "", session)).get_secret_value() == "user-key"
+    assert (await service.get_variable(user_id, "GEMINI_API_KEY", "", session)).get_secret_value() == "gemini-key"
+
+
+async def test_initialize_user_variables__conflict_keeps_earlier_imports(service, session: AsyncSession, monkeypatch):
+    """A concurrent insert mid-sweep must not discard rows imported earlier in the sweep (#16683).
+
+    The first batched lookup runs before the concurrent writer commits, so the
+    sweep tries to insert the row, hits the unique key, and retries once with
+    a fresh lookup that sees the concurrent row.
+    """
+    user_id = uuid4()
+    var_names = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    monkeypatch.setattr(service.settings_service.settings, "store_environment_variables", True)
+    monkeypatch.setattr(service.settings_service.settings, "variables_to_get_from_environment", var_names)
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-key")
+
+    # The second name already exists in the database, but the batched lookup
+    # ran before the concurrent writer committed it, so the sweep still tries
+    # to insert it.
+    await service.create_variable(user_id, "ANTHROPIC_API_KEY", "concurrent-key", session=session)
+    await session.commit()
+    original_load = service._load_existing_variables
+    load_calls = {"count": 0}
+
+    async def flaky_load(user_id, session):
+        load_calls["count"] += 1
+        if load_calls["count"] == 1:
+            return {}
+        return await original_load(user_id, session)
+
+    monkeypatch.setattr(service, "_load_existing_variables", flaky_load)
+
+    await service.initialize_user_variables(user_id, session)
+    await session.commit()
+
+    assert load_calls["count"] == 2
+    assert (await service.get_variable(user_id, "OPENAI_API_KEY", "", session)).get_secret_value() == "openai-key"
+    assert (
+        await service.get_variable(user_id, "ANTHROPIC_API_KEY", "", session)
+    ).get_secret_value() == "concurrent-key"

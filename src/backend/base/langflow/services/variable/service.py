@@ -10,6 +10,7 @@ from lfx.services.authorization.base import ExecutionPrincipal, ResourceVisibili
 from lfx.services.settings.constants import AGENTIC_VARIABLES
 from lfx.services.variable import VariableNotFoundError
 from lfx.services.variable.exceptions import RuntimeVariableError
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, false, func, select, update
 
 from langflow.services.auth import utils as auth_utils
@@ -63,6 +64,10 @@ def _ensure_user_variable(name: str | None) -> None:
     if is_oauth_registration_variable(name):
         msg = "OAuth registrations must be managed from Connections settings."
         raise ValueError(msg)
+
+
+class _SweepConflictError(Exception):
+    """A concurrent import created a row after the sweep's lookup; retry the sweep once."""
 
 
 class DatabaseVariableService(VariableService, Service):
@@ -139,6 +144,35 @@ class DatabaseVariableService(VariableService, Service):
         )
         return [(name, default_fields) for name, default_fields in (await session.exec(stmt)).all() if name]
 
+    async def _load_existing_variables(self, user_id: UUID | str, session: AsyncSession) -> dict[str, Variable]:
+        """Fetch every candidate variable row in a single SELECT for the import sweep.
+
+        One row per name: when a pre-migration database still holds duplicate
+        rows for a name, the first row wins, matching the old per-name
+        ``.first()`` lookup.
+        """
+        candidate_names = [
+            name
+            for name in self.settings_service.settings.variables_to_get_from_environment
+            if not is_oauth_registration_variable(name)
+        ]
+        if not candidate_names:
+            return {}
+        # Callers may pass a plain string id (e.g. login flows); the UUID
+        # column needs a UUID instance, otherwise the bind fails with
+        # "'str' object has no attribute 'hex'".
+        user_id = UUID(str(user_id))
+        query = (
+            select(Variable)
+            .where(Variable.user_id == user_id, col(Variable.name).in_(candidate_names))
+            .execution_options(populate_existing=True)
+        )
+        existing: dict[str, Variable] = {}
+        for row in (await session.exec(query)).all():
+            if row.name and row.name not in existing:
+                existing[row.name] = row
+        return existing
+
     async def initialize_user_variables(self, user_id: UUID | str, session: AsyncSession) -> None:
         """Import allowed environment defaults without replacing user edits or exposing OAuth storage."""
         if not self.settings_service.settings.store_environment_variables:
@@ -181,91 +215,114 @@ class DatabaseVariableService(VariableService, Service):
             await logger.aexception("Could not resolve model-provider metadata; skipping environment variable import")
             return
 
-        for var_name in self.settings_service.settings.variables_to_get_from_environment:
-            if is_oauth_registration_variable(var_name):
-                continue
-            # Check if session is still usable before processing each variable
-            if not session.is_active:
-                await logger.awarning(
-                    "Session is no longer active during variable initialization. "
-                    "Some environment variables may not have been processed."
-                )
-                break
-
-            provider_name = var_to_provider.get(var_name)
-            if provider_name is not None and not provider_policy.allows(provider_name):
-                continue
-
-            if var_name in os.environ and os.environ[var_name].strip():
-                value = os.environ[var_name].strip()
-
-                # Skip placeholder/test values like "dummy" for API key variables only
-                # This prevents test environments from overwriting user-configured model provider keys
-                var_info = provider_variables.get(var_name, {})
-                is_provider_variable = bool(var_info)
-                is_secret_variable = var_info.get("is_secret", False)
-
-                if is_provider_variable and is_secret_variable and value.lower() == "dummy":
-                    await logger.adebug(
-                        f"Skipping API key variable {var_name} with placeholder value 'dummy' "
-                        "to preserve user configuration"
-                    )
-                    continue
-
-                query = (
-                    select(Variable)
-                    .where(Variable.user_id == user_id, Variable.name == var_name)
-                    .execution_options(populate_existing=True)
-                )
-                try:
-                    existing = (await session.exec(query)).first()
-                except Exception as e:  # noqa: BLE001
-                    await logger.aexception(f"Error querying {var_name} variable: {e!s}")
-                    # If session got rolled back during query, stop processing
+        # One batched lookup per sweep attempt instead of one SELECT per
+        # variable name; the loop below only reads from this map. A
+        # concurrent import can fail the sweep with a unique-key conflict:
+        # the failed flush poisons the session, so the whole sweep is
+        # retried once with a fresh lookup (the concurrent row is visible
+        # then, so the conflict does not recur) instead of dropping the
+        # rows imported earlier in this sweep. A savepoint per insert
+        # cannot do this on SQLite: SQLAlchemy never sends a real BEGIN
+        # there, so the savepoint is the outermost one and RELEASE
+        # commits the sweep early, breaking per-user atomicity.
+        for _sweep_attempt in range(2):
+            existing_variables = await self._load_existing_variables(user_id, session)
+            try:
+                for var_name in self.settings_service.settings.variables_to_get_from_environment:
+                    if is_oauth_registration_variable(var_name):
+                        continue
+                    # Check if session is still usable before processing each variable
                     if not session.is_active:
                         await logger.awarning(
-                            f"Session rolled back during {var_name} query. Stopping variable initialization."
+                            "Session is no longer active during variable initialization. "
+                            "Some environment variables may not have been processed."
                         )
                         break
-                    continue
 
-                try:
-                    if existing:
-                        if existing.type != CREDENTIAL_TYPE or existing.is_environment_managed is False:
+                    provider_name = var_to_provider.get(var_name)
+                    if provider_name is not None and not provider_policy.allows(provider_name):
+                        continue
+
+                    if var_name in os.environ and os.environ[var_name].strip():
+                        value = os.environ[var_name].strip()
+
+                        # Skip placeholder/test values like "dummy" for API key variables only
+                        # This prevents test environments from overwriting user-configured model provider keys
+                        var_info = provider_variables.get(var_name, {})
+                        is_provider_variable = bool(var_info)
+                        is_secret_variable = var_info.get("is_secret", False)
+
+                        if is_provider_variable and is_secret_variable and value.lower() == "dummy":
+                            await logger.adebug(
+                                f"Skipping API key variable {var_name} with placeholder value 'dummy' "
+                                "to preserve user configuration"
+                            )
                             continue
-                        if existing.is_environment_managed is None:
-                            await self._adopt_environment_variable(existing, value, session)
-                        elif existing.created_at is not None and existing.updated_at == existing.created_at:
-                            await self._update_environment_variable(existing, value, session)
-                        else:
-                            # Older workers cannot write the origin flag. A
-                            # changed timestamp still protects their user edits.
-                            await logger.adebug("Preserving variable %s modified by an older worker", var_name)
-                    else:
-                        variable = await self.create_variable(
-                            user_id=user_id,
-                            name=var_name,
-                            value=value,
-                            # Model Providers resolve these at runtime; Apply To Fields is user-owned.
-                            default_fields=[],
-                            type_=CREDENTIAL_TYPE,
-                            session=session,
-                        )
-                        variable.is_environment_managed = True
-                        # Keep the timestamp marker to detect edits by older
-                        # workers during a rolling upgrade.
-                        variable.updated_at = variable.created_at
-                        session.add(variable)
-                        await session.flush()
-                    await logger.adebug(f"Processed {var_name} variable from environment.")
-                except Exception as e:  # noqa: BLE001
-                    await logger.aexception(f"Error processing {var_name} variable: {e!s}")
-                    # If session got rolled back due to error, stop processing
-                    if not session.is_active:
-                        await logger.awarning(
-                            f"Session rolled back after error processing {var_name}. Stopping variable initialization."
-                        )
-                        break
+
+                        existing = existing_variables.get(var_name)
+
+                        try:
+                            if existing:
+                                if existing.type != CREDENTIAL_TYPE or existing.is_environment_managed is False:
+                                    continue
+                                if existing.is_environment_managed is None:
+                                    await self._adopt_environment_variable(existing, value, session)
+                                elif existing.created_at is not None and existing.updated_at == existing.created_at:
+                                    await self._update_environment_variable(existing, value, session)
+                                else:
+                                    # Older workers cannot write the origin flag. A
+                                    # changed timestamp still protects their user edits.
+                                    await logger.adebug("Preserving variable %s modified by an older worker", var_name)
+                            else:
+                                try:
+                                    variable = await self.create_variable(
+                                        user_id=user_id,
+                                        name=var_name,
+                                        value=value,
+                                        # Model Providers resolve these at runtime; Apply To Fields is user-owned.
+                                        default_fields=[],
+                                        type_=CREDENTIAL_TYPE,
+                                        session=session,
+                                    )
+                                    variable.is_environment_managed = True
+                                    # Keep the timestamp marker to detect edits by older
+                                    # workers during a rolling upgrade.
+                                    variable.updated_at = variable.created_at
+                                    session.add(variable)
+                                    await session.flush()
+                                except IntegrityError:
+                                    # A concurrent startup/login import created the row
+                                    # after the batched lookup; the unique key is the
+                                    # backstop. The failed flush leaves the session
+                                    # unusable, so the sweep is retried once below
+                                    # with a fresh lookup instead of dropping the
+                                    # rows imported earlier in this sweep.
+                                    raise _SweepConflictError(var_name) from None
+                            await logger.adebug(f"Processed {var_name} variable from environment.")
+                        except _SweepConflictError:
+                            raise
+                        except Exception as e:  # noqa: BLE001
+                            await logger.aexception(f"Error processing {var_name} variable: {e!s}")
+                            # If session got rolled back due to error, stop processing
+                            if not session.is_active:
+                                await logger.awarning(
+                                    f"Session rolled back after error processing {var_name}. "
+                                    "Stopping variable initialization."
+                                )
+                                break
+            except _SweepConflictError as exc:
+                # The failed flush left the session unusable; roll back
+                # and retry once with a fresh lookup.
+                await session.rollback()
+                if _sweep_attempt == 1:
+                    await logger.awarning(
+                        f"Skipping environment variable import for user {user_id}: "
+                        f"concurrent import conflicted twice for {exc}."
+                    )
+                    break
+                await logger.adebug(f"Retrying environment variable import after concurrent conflict for {exc}.")
+                continue
+            break
 
     async def _adopt_environment_variable(self, variable: Variable, value: str, session: AsyncSession) -> None:
         """Adopt an unknown legacy credential only while it matches the environment."""
