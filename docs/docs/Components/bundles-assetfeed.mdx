@@ -1,0 +1,118 @@
+---
+title: AssetFeed
+slug: /bundles-assetfeed
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **AssetFeed** bundle.
+
+[AssetFeed](https://assetfeed.com) provides an API for text embeddings, reranking, OCR, and AI content detection.
+
+All components need an AssetFeed API key.
+Create one on the [AssetFeed API keys page](https://assetfeed.com/api-keys) and enter it in the **AssetFeed API Key** field, or store it in a [global variable](/configuration-global-variables) named `ASSETFEED_API_KEY`.
+
+All components send requests to `api.assetfeed.com` only.
+
+For more information, see the [AssetFeed models documentation](https://assetfeed.com/models).
+
+## AssetFeed Embeddings
+
+This component generates text embeddings with the `assetfeed/assetfeed-embed-v1` model.
+
+It outputs an **Embedding Model** ([`Embeddings`](/data-types#embeddings)) that you can connect to a vector store or another component that takes an embedding model.
+For more information, see [Embedding model components](/components-embedding-models).
+
+The component embeds stored documents and search queries differently: it sends `input_type: "document"` for documents and `input_type: "query"` for queries, so you don't set this yourself.
+It sends up to 64 texts per request and splits longer lists into several requests.
+
+### AssetFeed Embeddings parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| AssetFeed API Key (`api_key`) | SecretString | Input parameter. Your AssetFeed API key. |
+| Model (`model`) | String | Input parameter. The embedding model. Default: `assetfeed/assetfeed-embed-v1`. |
+| Dimensions (`dimensions`) | String | Input parameter. Length of each embedding vector: `1024`, `512`, or `256`. Default: `1024`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each request. Default: `60`. |
+
+## AssetFeed Rerank
+
+This component reranks documents by relevance to a query with the `assetfeed/assetfeed-rerank-v1` model.
+
+It outputs the **Reranked Documents** as [`JSON`](/data-types#json), best match first, limited by **Top N**.
+Each document keeps its metadata and gets a `relevance_score`.
+Use it after a similarity search in a vector store.
+It accepts up to 100 documents per run.
+
+### AssetFeed Rerank parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Search Query (`search_query`) | String | Input parameter. The query to rank the documents against. |
+| Search Results (`search_results`) | JSON | Input parameter. The documents to rerank, such as the search results output of a vector store component. Up to 100 documents. |
+| Top N (`top_n`) | Integer | Input parameter. The number of documents to return. Default: `3`. |
+| AssetFeed API Key (`api_key`) | SecretString | Input parameter. Your AssetFeed API key. |
+| Model (`model`) | String | Input parameter. The rerank model. Default: `assetfeed/assetfeed-rerank-v1`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each request. Default: `60`. |
+
+## AssetFeed OCR
+
+This component extracts text from images with the `assetfeed/assetfeed-ocr-v1` model.
+
+It outputs the text as a [`Message`](/data-types#message).
+It reads up to 8 images per run, from image URLs, uploaded files, or both.
+Uploaded files must be PNG, JPEG, WebP, or GIF images of up to 15 MB each.
+
+When the component is used as a [tool](/agents-tools), the agent can set the image URLs.
+
+### AssetFeed OCR parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| AssetFeed API Key (`api_key`) | SecretString | Input parameter. Your AssetFeed API key. |
+| Image URLs (`image_urls`) | String | Input parameter. One or more `http://` or `https://` image URLs, comma- or newline-separated. |
+| Image Files (`image_files`) | File | Input parameter. PNG, JPEG, WebP, or GIF images. Up to 8 images per run, 15 MB each. |
+| Model (`model`) | String | Input parameter. The OCR model. Default: `assetfeed/assetfeed-ocr-v1`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for the response. Default: `60`. |
+
+## AssetFeed AI Detector
+
+This component estimates the AI-written share of an English text of 50 words or more.
+
+It outputs the result as [`JSON`](/data-types#json).
+Its text is a short summary, and its data has these fields:
+
+* `ai_fraction`: the share of the text scored as AI-written, from `0` to `1`.
+* `unsure_fraction`: the share of the text the detector could not classify.
+* `verdict`: `AI`, `HUMAN`, or `UNSURE`.
+* `words`: the number of words checked.
+* `segments`: one score per segment, with the indexes of its `paragraphs`, its `words`, `score`, and `verdict`. Each line of the input is one paragraph.
+
+The result is a probabilistic estimate, not proof.
+If the text is shorter than 50 words or not in English, the component returns an `error` field instead of scores.
+Checks made with an API key are not stored.
+
+When the component is used as a [tool](/agents-tools), the agent can set the text to check.
+
+For more information, see the [AssetFeed AI Detector API documentation](https://assetfeed.com/ai-content-detector/api).
+
+### AssetFeed AI Detector parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| AssetFeed API Key (`api_key`) | SecretString | Input parameter. Your AssetFeed API key. |
+| Text (`text`) | String | Input parameter. English text of at least 50 words. Each line is scored as a paragraph. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for the response. Default: `60`. |
+
+## See also
+
+* [Embedding model components](/components-embedding-models)
+* [**Cohere** bundle](./bundles-cohere)
