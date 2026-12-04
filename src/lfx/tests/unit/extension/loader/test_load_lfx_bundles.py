@@ -150,6 +150,14 @@ def test_root_registers_each_provider_at_official(tmp_path: Path) -> None:
             },
         ),
         (
+            "kudosity",
+            {
+                "KudosityGetSMSComponent",
+                "KudositySendRCSComponent",
+                "KudositySendSMSComponent",
+            },
+        ),
+        (
             "olostep",
             {
                 "OlostepAnswerComponent",
