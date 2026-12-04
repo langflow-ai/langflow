@@ -70,6 +70,7 @@ class TestGlobWalkReservation:
         hits = _reserved_hits(result["matches"])
         assert hits == [], f"glob leaked reserved paths: {hits}"
         assert "notes.txt" in result["matches"], "benign file was over-blocked"
+        assert result["truncated"] is False, "small complete walk must not report truncation"
 
     def test_glob_walks_into_subdirs_but_omits_nested_reserved(self, component: FileSystemToolComponent) -> None:
         result = component._glob_search("**/*")
@@ -208,3 +209,25 @@ class TestGlobScanCeiling:
             "denied entries are not charged against the scan budget "
             "(a large denied/reserved tree can be walked unbounded)"
         )
+
+    def test_scan_exhaustion_reports_truncated(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hitting the scan ceiling must set truncated, even with few kept matches.
+
+        Denied candidates count against GLOB_SCAN_CEILING, so a denied-heavy
+        tree can stop the walk before benign files are visited. Reporting
+        truncated=False there would claim a completeness the walk never had.
+        """
+        git_dir = sandbox / ".git"
+        git_dir.mkdir(exist_ok=True)
+        for i in range(10):
+            (git_dir / f"f{i}.txt").write_text("x", encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 3)
+
+        result = component._glob_search("**/*")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True, "exhausted scan reported as complete"
+        assert _reserved_hits(result["matches"]) == []

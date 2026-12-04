@@ -1129,12 +1129,16 @@ class FileSystemToolComponent(Component):
         # only kept matches counted, a large denied tree (`.git`,
         # `.components`) would be walked in full with nothing charged
         # against the budget, and the bound would no longer cap scan time
-        # on pathological trees.
+        # on pathological trees. An exhausted scan sets `truncated` below
+        # even when few matches were kept, so a short walk is never
+        # reported as a complete answer.
         collected: list[str] = []
         scanned = 0
+        scan_exhausted = False
         for match in base.glob(pattern):
             scanned += 1
             if scanned > GLOB_SCAN_CEILING:
+                scan_exhausted = True
                 break
             try:
                 resolved_match = match.resolve()
@@ -1152,7 +1156,7 @@ class FileSystemToolComponent(Component):
         # top-level branches under `base` whose files appear in the omitted
         # tail. The agent can narrow with `path=<branch>` to recover them.
         collected.sort()
-        truncated = len(collected) > GLOB_RESULT_LIMIT
+        truncated = scan_exhausted or len(collected) > GLOB_RESULT_LIMIT
         if truncated:
             omitted = collected[GLOB_RESULT_LIMIT:]
             matches = collected[:GLOB_RESULT_LIMIT]
