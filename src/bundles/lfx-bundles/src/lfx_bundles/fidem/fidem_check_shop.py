@@ -125,8 +125,8 @@ async def fidem_lookup(
     A domain Fidem has never seen can first answer ``lookup_status`` "in_progress"
     or "busy" with ``retry_after_seconds``. The lookup waits that long (at most
     60 seconds each time) and asks again, until the answer is complete or the next
-    wait would pass ``max_wait``, so the agent does not act on a partial answer
-    without knowing it.
+    wait plus one request ``timeout`` would pass ``max_wait``, so the agent does not
+    act on a partial answer without knowing it.
 
     Raises:
         FidemAPIError: On a transport error, a rejected key, a rate limit, an error
@@ -153,8 +153,9 @@ async def fidem_lookup(
             if not isinstance(body, dict):
                 msg = f"Fidem answered with status {status} and no readable data. Try again in a moment."
                 raise FidemAPIError(msg)
-            if body.get("error"):
-                detail = _redact(str(body.get("detail") or body.get("error")), key)[:_ERROR_DETAIL_LIMIT]
+            if body.get("error") or not httpx.codes.is_success(status):
+                detail = body.get("detail") or body.get("error") or f"status {status}"
+                detail = _redact(str(detail), key)[:_ERROR_DETAIL_LIMIT]
                 msg = f"Fidem could not check {domain}: {detail}"
                 raise FidemAPIError(msg)
             if body.get("lookup_status") not in PARTIAL_STATUSES:
@@ -164,7 +165,8 @@ async def fidem_lookup(
             except (TypeError, ValueError):
                 wait = DEFAULT_RETRY_AFTER_SECONDS
             wait = min(max(wait, 0.0), MAX_RETRY_AFTER_SECONDS)
-            if time.monotonic() + wait > deadline:
+            # The next request can last up to the client timeout, so it counts against max_wait too.
+            if time.monotonic() + wait + timeout > deadline:
                 return body
             await asyncio.sleep(wait)
 
@@ -264,7 +266,8 @@ class FidemCheckShopComponent(Component):
                 timeout=float(self.timeout or DEFAULT_TIMEOUT_SECONDS),
             )
         except FidemAPIError as exc:
-            await logger.aerror(str(exc))
+            # The message can echo what the user typed, so only a fixed line goes to the log.
+            await logger.aerror("Fidem shop check failed; the error is in the component output.")
             self.status = str(exc)
             return Data(text=str(exc), data={"error": str(exc)})
 

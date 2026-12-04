@@ -38,6 +38,10 @@ Branch on the `decision` field:
 * `fictitious_demo` is Fidem's fictitious example shop, `tienda-demo.fidemcheck.com`. Never pay it.
 
 If `phishing_lists.code` is `listed`, the agent should not pay.
+
+If the lookup itself fails, for example because the domain is not valid, the key is refused, the rate limit is reached, or Fidem cannot be reached, the output has no `decision` field.
+The `data` is then `{"error": "<message>"}` and the `text` is the same message.
+Check for `error` first and handle it apart from an unverified shop: a failed lookup says nothing about the shop.
 Fidem gives no score and no buying advice, and says nothing about product quality or delivery.
 
 Only the shop's domain is sent to `fidemcheck.com`. Langflow never connects to the shop itself.

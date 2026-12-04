@@ -147,6 +147,18 @@ class TestLookup:
         assert get.await_count == 1
         sleep.assert_not_awaited()
 
+    async def test_next_request_must_fit_in_max_wait(self) -> None:
+        # 15 s of wait fits in 30 s, but 15 s plus a 20 s request does not.
+        partial = {**IN_PROGRESS, "retry_after_seconds": 15}
+        get = AsyncMock(return_value=_response(json_body=partial))
+        sleep = AsyncMock()
+        with patch("httpx.AsyncClient.get", get), patch.object(fidem_check_shop.asyncio, "sleep", sleep):
+            answer = await fidem_lookup(DOMAIN, max_wait=30, timeout=20)
+
+        assert answer["lookup_status"] == "in_progress"
+        assert get.await_count == 1
+        sleep.assert_not_awaited()
+
     @pytest.mark.parametrize(
         ("status", "body", "message"),
         [
@@ -154,6 +166,8 @@ class TestLookup:
             (429, {"error": "monthly_quota_exceeded"}, "used its lookups for the month"),
             (429, {"error": "rate_limited"}, "Too many Fidem lookups"),
             (400, {"error": "invalid_domain", "detail": "not a domain"}, "could not check .*: not a domain"),
+            (503, {"detail": "Service unavailable"}, "could not check .*: Service unavailable"),
+            (500, {}, "could not check .*: status 500"),
         ],
     )
     async def test_error_answers(self, status: int, body: dict, message: str) -> None:
@@ -230,3 +244,12 @@ class TestCheckShopComponent:
         get.assert_not_awaited()
         assert "not a shop domain" in data.data["error"]
         assert data.text == data.data["error"]
+
+    async def test_error_log_does_not_echo_the_input(self) -> None:
+        log = AsyncMock()
+        with patch.object(fidem_check_shop.logger, "aerror", log):
+            data = await _component(domain="Jane Doe").check_shop()
+
+        assert "error" in data.data
+        logged = " ".join(str(arg) for call in log.await_args_list for arg in call.args)
+        assert "jane" not in logged.lower()
