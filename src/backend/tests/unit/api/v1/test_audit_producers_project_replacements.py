@@ -14,8 +14,10 @@ from fastapi import HTTPException
 from langflow.api.v1 import projects as projects_module
 from langflow.api.v1.schemas.replacement_operations import ProjectReplacementRequest
 from langflow.services.audit.details import DESCRIPTION_LIMIT
+from langflow.services.authorization.audit import audit_decision
 from langflow.services.authorization.refusal import mark_authorization_refusal
 from langflow.services.database.models.audit_event.model import AuditEvent
+from langflow.services.database.models.auth.authz import AuthzAuditLog
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.project_replacement_operation import ProjectReplacementOperation
@@ -259,6 +261,41 @@ async def test_replacement_records_one_project_event_and_replays_without_more_ev
     assert (failure.result, failure.error_code) == ("failed", "CONSTRAINT_VIOLATION")
     assert failure.operation == event.operation
     assert len(await events_for(flow["id"])) == 1
+
+
+@pytest.mark.parametrize("create", [True, False])
+async def test_replacement_persists_durable_decisions_without_a_second_writer(
+    client, active_user, logged_in_headers, monkeypatch, create
+):
+    settings = get_settings_service().auth_settings
+    monkeypatch.setattr(settings, "AUTHZ_AUDIT_ENABLED", True)
+    monkeypatch.setattr(settings, "AUTHZ_AUDIT_DURABLE", True)
+    project_id = uuid4()
+    name = f"deployment-{uuid4().hex[:12]}" if create else await _seed_project(active_user, project_id)
+    original = projects_module.ensure_project_permission
+
+    async def guard(user, act, **kwargs):
+        await original(user, act, **kwargs)
+        await audit_decision(user_id=user.id, action="project:guard_test", obj=f"project:{project_id}", result="allow")
+
+    monkeypatch.setattr(projects_module, "ensure_project_permission", guard)
+    body = {"description": "saved", "flows": [_flow("first")]}
+    if create:
+        body["project_name"] = name
+    url = _url(project_id)
+    wrote = await asyncio.wait_for(client.put(url, json=body, headers=logged_in_headers), timeout=8)
+    assert wrote.status_code == 200, wrote.text
+    replay = await asyncio.wait_for(client.put(url, json=body, headers=logged_in_headers), timeout=8)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == wrote.json()
+    assert len(await events_for(project_id, resource_type="project")) == 1
+    async with session_scope() as session:
+        decisions = await session.exec(
+            select(AuthzAuditLog).where(
+                AuthzAuditLog.resource_id == project_id, AuthzAuditLog.action == "project:guard_test"
+            )
+        )
+        assert len(decisions.all()) >= 2
 
 
 async def test_replacement_records_added_updated_and_removed_flows(client, active_user, logged_in_headers):
