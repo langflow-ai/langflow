@@ -106,7 +106,8 @@ def _pydantic_accepted_names(model: type[BaseModel]) -> set[str] | None:
     for field_name, field in model.model_fields.items():
         if field.validation_alias is None or is_name_accepted:
             names.add(field_name)
-        if field.alias:
+        # pydantic ignores the alias name on input once validation_alias is set.
+        if field.alias and field.validation_alias is None:
             names.add(field.alias)
         aliases = field.validation_alias
         choices = aliases.choices if isinstance(aliases, AliasChoices) else [aliases]
