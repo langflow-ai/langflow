@@ -16,6 +16,8 @@ import { CustomNodeStatus } from "@/customization/components/custom-NodeStatus";
 import { ENABLE_TRIGGERS } from "@/customization/feature-flags";
 import { useNodeChange } from "@/hooks/use-history-changes";
 import UpdateComponentModal from "@/modals/updateComponentModal";
+import LiveEditLabel from "@/multiplayer/components/LiveEditLabel";
+import { useLiveHighlight } from "@/multiplayer/use-live-highlight";
 import { useAlternate } from "@/shared/hooks/use-alternate";
 import type { FlowStoreType } from "@/types/zustand/flow";
 import { isTriggerComponent } from "@/utils/trigger-component";
@@ -122,6 +124,8 @@ function GenericNode({
   const isReadOnly = useIsFlowReadOnly(currentFlowId);
   // Set only while a point in the flow's history is previewed.
   const historyChange = useNodeChange(data.id);
+  const liveAuthor = useLiveHighlight("node", data.id);
+  const outlineAuthor = historyChange?.actor ?? liveAuthor;
 
   const blockedComponentTypes = useUtilityStore(
     (state) => state.blockedComponentTypes,
@@ -631,17 +635,19 @@ function GenericNode({
           !hasOutputs && "pb-4",
         )}
         style={
-          historyChange
+          outlineAuthor
             ? {
-                outline: `2px solid ${authorColor(historyChange.actor.id)}`,
+                outline: `2px solid ${authorColor(outlineAuthor.id)}`,
                 outlineOffset: 3,
               }
             : undefined
         }
+        data-live-change={liveAuthor && !historyChange ? "node" : undefined}
         data-history-change={
           historyChange ? (historyChange.added ? "added" : "edited") : undefined
         }
       >
+        {liveAuthor && !historyChange && <LiveEditLabel actor={liveAuthor} />}
         {historyChange && (
           <NodeHistoryChange
             change={historyChange}

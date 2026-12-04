@@ -9,9 +9,12 @@ import {
 } from "@/constants/constants";
 import { useIsFlowReadOnly } from "@/contexts/permissionsContext";
 import { useGetNoteTranslationsQuery } from "@/controllers/API/queries/flows/use-get-note-translations";
+import LiveEditLabel from "@/multiplayer/components/LiveEditLabel";
+import { useLiveHighlight } from "@/multiplayer/use-live-highlight";
 import { useAlternate } from "@/shared/hooks/use-alternate";
 import useFlowStore, { syncNoteTranslations } from "@/stores/flowStore";
 import type { NoteDataType } from "@/types/flow";
+import { authorColor } from "@/utils/author-color";
 import { cn } from "@/utils/utils";
 import NodeDescription from "../GenericNode/components/NodeDescription";
 import NoteToolbarComponent from "./NoteToolbarComponent";
@@ -72,6 +75,7 @@ function NoteNode({
   selected?: boolean;
 }) {
   const { t } = useTranslation();
+  const liveAuthor = useLiveHighlight("node", data.id);
   const nodeRef = useRef<HTMLDivElement>(null);
   const [isEditingDescription, setIsEditingDescription] = useAlternate(false);
 
@@ -179,10 +183,15 @@ function NoteNode({
       <div
         ref={nodeRef}
         data-testid="note_node"
+        data-live-change={liveAuthor ? "node" : undefined}
         style={{
           width: nodeWidth,
           height: nodeHeight,
           backgroundColor: resolvedBgColor,
+          ...(liveAuthor && {
+            outline: `2px solid ${authorColor(liveAuthor.id)}`,
+            outlineOffset: 3,
+          }),
         }}
         className={cn(
           "relative flex h-full w-full flex-col gap-3 rounded-xl p-3",
@@ -191,6 +200,7 @@ function NoteNode({
           hasVisibleBg && `border ${!selected && "-z-50 shadow-sm"}`,
         )}
       >
+        {liveAuthor && <LiveEditLabel actor={liveAuthor} />}
         {toolbar}
 
         <div
