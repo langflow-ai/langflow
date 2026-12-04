@@ -21,6 +21,7 @@ import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useWebhookEvents } from "@/hooks/use-webhook-events";
 import { SaveChangesModal } from "@/modals/saveChangesModal";
+import useMultiplayerSession from "@/multiplayer/use-multiplayer-session";
 import useAlertStore from "@/stores/alertStore";
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
@@ -137,6 +138,9 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
 
   // Connect to webhook events SSE for real-time feedback
   useWebhookEvents();
+
+  // Send edits as operation batches and show other users' edits.
+  useMultiplayerSession();
 
   const handleSave = () => {
     // Leaving during a conflict is a discard: the save on the way out cannot

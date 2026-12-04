@@ -10,7 +10,8 @@
       "node": "./pkg/node/lfx_native.js",
       "types": "./pkg/web/lfx_native.d.ts",
       "default": "./pkg/web/lfx_native.js"
-    }
+    },
+    "./lfx_native_bg.wasm": "./pkg/web/lfx_native_bg.wasm"
   },
   "types": "./pkg/web/lfx_native.d.ts",
   "scripts": {

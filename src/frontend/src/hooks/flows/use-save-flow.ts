@@ -10,6 +10,7 @@ import useFlowHistoryRepairStore, {
 import useFlowSaveCauseStore from "@/stores/flowSaveCauseStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import { liveSession } from "@/stores/multiplayerStore";
 import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
 import { extractApiErrorMessages } from "@/utils/apiError";
@@ -49,6 +50,13 @@ const withoutGraph = ({
   ...settings,
   versionToken: null,
 });
+
+/** The settings of a flow: everything but its graph. */
+const settingsOf = (flow: FlowType | undefined) =>
+  customStringify(flow ? { ...flow, data: null } : null);
+
+/** The problem last reported for a multiplayer save, so autosave reports it once. */
+let reportedSessionProblem: string | null = null;
 
 // Opt-out for callers that recover from a save failure themselves.
 export type SaveFlowOptions = {
@@ -133,6 +141,33 @@ const useSaveFlow = () => {
       setErrorData({ title: t("errors.failedToSaveFlow"), list });
     };
 
+    // In a multiplayer session the graph goes to the server as operation
+    // batches; only the flow's settings still take this save, with no graph.
+    const session = options?.metadataOnly
+      ? null
+      : liveSession(requestedFlow?.id);
+    const sessionSaved = async () => {
+      if (!session) return;
+      await session.whenSettled();
+      const problem = session.snapshot().problem;
+      if (problem && problem !== reportedSessionProblem) {
+        reportSaveError([problem]);
+      }
+      reportedSessionProblem = problem;
+    };
+    if (session) {
+      if (useVersionPreviewStore.getState().previewLabel === null) {
+        session.capture(
+          flow?.data
+            ? JSON.stringify({ nodes: flow.data.nodes, edges: flow.data.edges })
+            : undefined,
+        );
+      }
+      if (settingsOf(requestedFlow) === settingsOf(currentSavedFlow)) {
+        return sessionSaved();
+      }
+    }
+
     if (customStringify(requestedFlow) !== customStringify(currentSavedFlow)) {
       setSaveLoading(true);
 
@@ -141,7 +176,7 @@ const useSaveFlow = () => {
       const edges = useFlowStore.getState().edges;
       const reactFlowInstance = useFlowStore.getState().reactFlowInstance;
 
-      return new Promise<void>((resolve, reject) => {
+      const saving = new Promise<void>((resolve, reject) => {
         if (currentFlow) {
           flow = flow || {
             ...currentFlow,
@@ -195,7 +230,8 @@ const useSaveFlow = () => {
           // While history is open the canvas shows a point in the flow's past,
           // not the flow, so no save may carry a graph; settings still save.
           const payload =
-            useVersionPreviewStore.getState().previewLabel !== null &&
+            (session !== null ||
+              useVersionPreviewStore.getState().previewLabel !== null) &&
             "data" in built
               ? withoutGraph(built)
               : built;
@@ -326,7 +362,9 @@ const useSaveFlow = () => {
           reject(new Error("Flow not found"));
         }
       });
+      return saving.then(sessionSaved);
     }
+    return sessionSaved();
   };
 
   return saveFlow;

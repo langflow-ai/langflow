@@ -117,6 +117,7 @@
     "framer-motion": "^11.2.10",
     "fuse.js": "^7.0.0",
     "i18next": "^26.7.1",
+    "lfx-native": "file:../lfx-native/crates/lfx-wasm",
     "lodash": "^4.17.21",
     "lucide-react": "^0.575.0",
     "moment": "^2.31.0",

@@ -72,6 +72,14 @@ jest.mock("@/hooks/flows/use-register-conflict", () => ({
 // Import hook AFTER all mocks are set up
 // ---------------------------------------------------------------------------
 
+// The live multiplayer session of the flow, if any.
+type FakeSession = { versionToken: jest.Mock; pollNow: jest.Mock };
+let session: FakeSession | null = null;
+jest.mock("@/stores/multiplayerStore", () => ({
+  liveSession: () => session,
+}));
+
+import useFlowHistoryRepairStore from "@/stores/flowHistoryRepairStore";
 import useRestoreVersion from "../use-restore-version";
 
 // ---------------------------------------------------------------------------
@@ -81,6 +89,7 @@ import useRestoreVersion from "../use-restore-version";
 describe("useRestoreVersion", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    session = null;
   });
 
   it("calls activate endpoint, applies flow, clears preview, and shows success", async () => {
@@ -464,5 +473,75 @@ describe("useRestoreVersion", () => {
       title: "Failed to restore version",
       list: ["Something went wrong, please try again"],
     });
+  });
+
+  it("in a multiplayer session, sends the token at the session's revision and shows the activation through the session", async () => {
+    session = {
+      versionToken: jest.fn().mockResolvedValue("session-token"),
+      pollNow: jest.fn().mockResolvedValue(undefined),
+    };
+    apiPostMock.mockResolvedValueOnce({
+      data: { id: "flow-1", data: { nodes: [], edges: [] } },
+    });
+
+    const { result } = renderHook(() =>
+      useRestoreVersion("flow-1", "persisted-token"),
+    );
+    await act(async () => {
+      await result.current.restore("entry-1");
+    });
+
+    expect(apiPostMock.mock.calls[0][2].headers).toEqual({
+      "If-Match": "session-token",
+    });
+    expect(session.pollNow).toHaveBeenCalled();
+    expect(applyFlowToCanvasMock).not.toHaveBeenCalled();
+  });
+
+  it("activates with the server's fixes when the user agrees", async () => {
+    apiPostMock
+      .mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            detail: {
+              code: "FLOW_GRAPH_INVALID",
+              message: "The submitted flow breaks the flow graph rules.",
+              violations: [
+                {
+                  code: "LIST_ITEM_MISSING_POS",
+                  message: "list item must have a __pos__",
+                  resolution: "auto",
+                },
+              ],
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: { id: "flow-1", data: { nodes: [], edges: [] } },
+      });
+    const { result } = renderHook(() => useRestoreVersion("flow-1"));
+
+    let restoring: Promise<void> = Promise.resolve();
+    await act(async () => {
+      restoring = result.current.restore("entry-1");
+      for (let i = 0; i < 50; i += 1) {
+        if (useFlowHistoryRepairStore.getState().problem) break;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    });
+    await act(async () => {
+      await useFlowHistoryRepairStore.getState().problem?.repair();
+      useFlowHistoryRepairStore.getState().setProblem(null);
+      await restoring;
+    });
+
+    expect(apiPostMock).toHaveBeenCalledTimes(2);
+    expect(apiPostMock.mock.calls[1][2].params).toEqual({
+      save_draft: true,
+      repair_invalid_graph: true,
+    });
+    expect(applyFlowToCanvasMock).toHaveBeenCalled();
   });
 });

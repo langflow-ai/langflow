@@ -35,6 +35,10 @@ export type FlowType = {
   access_type?: "PUBLIC" | "PRIVATE" | "PROTECTED";
   /** Identifies the graph version this object came from; sent back as a save precondition. */
   version_token?: string | null;
+  /** The history revision `data` holds, when the flow history is on. */
+  current_revision?: number | null;
+  /** The flow's latest history revision, when the flow history is on. */
+  latest_revision?: number | null;
   /**
    * Anonymous capabilities for this flow, returned only by the direct-link
    * endpoint (`GET /api/v1/flows/public_flow/{id}`). Authoritative over

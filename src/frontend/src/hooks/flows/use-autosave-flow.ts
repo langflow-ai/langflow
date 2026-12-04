@@ -7,6 +7,7 @@ import useAuthStore from "@/stores/authStore";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import { liveSession } from "@/stores/multiplayerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import type { FlowType } from "@/types/flow";
 import { useDebounce } from "../use-debounce";
@@ -180,6 +181,7 @@ const useAutoSaveFlow = () => {
       // only signal that covers every one of them: drags and keyboard moves call
       // this directly, never through the store setters.
       useFlowStore.setState({ userEditedSinceLoad: true });
+      liveSession(flow?.id ?? currentFlowId)?.markDirty();
       return debouncedAutoSave(flow);
     };
     queuedAutoSave.cancel = () => debouncedAutoSave.cancel?.();

@@ -126,4 +126,28 @@ describe("FlowHistoryRepairDialog", () => {
       expect(useFlowHistoryRepairStore.getState().problem).toBeNull(),
     );
   });
+
+  it("asks whether to restore a version with the server's fixes", async () => {
+    const user = userEvent.setup();
+    render(<FlowHistoryRepairDialog />);
+    const repair = openWith({
+      code: "FLOW_GRAPH_INVALID",
+      graph: "submitted",
+      action: "restore",
+      violations: ["LIST_ITEM_MISSING_POS"],
+    });
+
+    await screen.findByRole("dialog", {
+      name: "This version has problems Langflow can fix",
+    });
+    expect(
+      screen.getByText(
+        "A list item, such as a component output, has no position",
+      ),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: /restore with fixes/i }),
+    );
+    expect(repair).toHaveBeenCalled();
+  });
 });
