@@ -17,6 +17,8 @@ import { CustomNodeStatus } from "@/customization/components/custom-NodeStatus";
 import { ENABLE_TRIGGERS } from "@/customization/feature-flags";
 import { useNodeChange } from "@/hooks/use-history-changes";
 import UpdateComponentModal from "@/modals/updateComponentModal";
+import LiveEditLabel from "@/multiplayer/components/LiveEditLabel";
+import { useLiveHighlight } from "@/multiplayer/use-live-highlight";
 import { useAlternate } from "@/shared/hooks/use-alternate";
 import { useAgentActivityStore } from "@/stores/agentActivityStore";
 import type { FlowStoreType } from "@/types/zustand/flow";
@@ -131,6 +133,8 @@ function GenericNode({
   );
   // Set only while a point in the flow's history is previewed.
   const historyChange = useNodeChange(data.id);
+  const liveAuthor = useLiveHighlight("node", data.id);
+  const outlineAuthor = historyChange?.actor ?? liveAuthor;
 
   const blockedComponentTypes = useUtilityStore(
     (state) => state.blockedComponentTypes,
@@ -648,13 +652,14 @@ function GenericNode({
         )}
         data-agent-touched={isAgentTouched || undefined}
         style={
-          historyChange
+          outlineAuthor
             ? {
-                outline: `2px solid ${authorColor(historyChange.actor.id)}`,
+                outline: `2px solid ${authorColor(outlineAuthor.id)}`,
                 outlineOffset: 3,
               }
             : undefined
         }
+        data-live-change={liveAuthor && !historyChange ? "node" : undefined}
         data-history-change={
           historyChange ? (historyChange.added ? "added" : "edited") : undefined
         }
@@ -667,6 +672,7 @@ function GenericNode({
             {t("agentActivity.badge")}
           </div>
         )}
+        {liveAuthor && !historyChange && <LiveEditLabel actor={liveAuthor} />}
         {historyChange && (
           <NodeHistoryChange
             change={historyChange}

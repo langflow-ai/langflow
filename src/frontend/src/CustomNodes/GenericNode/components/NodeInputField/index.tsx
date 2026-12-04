@@ -18,6 +18,7 @@ import {
 } from "@/customization/components/custom-parameter";
 import { useFieldChange } from "@/hooks/use-history-changes";
 import { useIsAutoLogin } from "@/hooks/use-is-auto-login";
+import { useLiveHighlight } from "@/multiplayer/use-live-highlight";
 import useAuthStore from "@/stores/authStore";
 import { authorColor } from "@/utils/author-color";
 import { getMappingTargetKinds } from "@/utils/field-mapping";
@@ -97,6 +98,8 @@ export default function NodeInputField({
   );
   // Who last edited this field, while a point in history is previewed.
   const changedBy = useFieldChange(data.id, name);
+  const liveAuthor = useLiveHighlight("node", data.id, name);
+  const fieldAuthor = changedBy ?? liveAuthor;
   const { handleNodeClass, applyNodeClassFromRefresh } = useHandleNodeClass(
     data.id,
   );
@@ -183,11 +186,19 @@ export default function NodeInputField({
         !showNode && "hidden",
       )}
       style={
-        changedBy
+        fieldAuthor
           ? {
-              backgroundColor: authorColor(changedBy.id, 0.1),
-              boxShadow: `inset 3px 0 0 ${authorColor(changedBy.id)}`,
+              backgroundColor: authorColor(fieldAuthor.id, 0.1),
+              boxShadow: `inset 3px 0 0 ${authorColor(fieldAuthor.id)}`,
             }
+          : undefined
+      }
+      data-live-change={liveAuthor && !changedBy ? "field" : undefined}
+      title={
+        liveAuthor && !changedBy
+          ? t("multiplayer.editedBy", {
+              name: liveAuthor.username ?? t("flowHistory.unknownAuthor"),
+            })
           : undefined
       }
       data-history-change={changedBy ? "edited" : undefined}

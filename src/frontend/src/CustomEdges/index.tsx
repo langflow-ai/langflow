@@ -21,6 +21,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { useEdgeChange } from "@/hooks/use-history-changes";
+import { useLiveHighlight } from "@/multiplayer/use-live-highlight";
 import { useFieldMappingStore } from "@/stores/fieldMappingStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
@@ -51,6 +52,8 @@ export const DefaultEdge = memo(function DefaultEdge({
   const setEdges = useFlowStore((state) => state.setEdges);
   // Who added this edge, while a point in history is previewed.
   const addedBy = useEdgeChange(props.id);
+  const liveAuthor = useLiveHighlight("edge", props.id);
+  const edgeAuthor = addedBy ?? liveAuthor;
 
   const sourceNode = getNode(source);
   const targetNode = getNode(target);
@@ -136,13 +139,20 @@ export const DefaultEdge = memo(function DefaultEdge({
         path={targetHandleObject.output_types ? edgePathLoop : edgePath}
         strokeDasharray={targetHandleObject.output_types ? "5 5" : "0"}
         {...domSafeProps}
-        {...(addedBy && {
+        {...(edgeAuthor && {
           className: "history-changed",
           style: {
             ...domSafeProps.style,
-            "--history-author": authorColor(addedBy.id),
+            "--history-author": authorColor(edgeAuthor.id),
           } as CSSProperties,
         })}
+        data-live-change={liveAuthor && !addedBy ? "edge" : undefined}
+        {...(liveAuthor &&
+          !addedBy && {
+            "aria-label": t("multiplayer.editedBy", {
+              name: liveAuthor.username ?? t("flowHistory.unknownAuthor"),
+            }),
+          })}
         data-animated={animated ? "true" : "false"}
         data-selectable={selectable ? "true" : "false"}
         data-deletable={deletable ? "true" : "false"}
