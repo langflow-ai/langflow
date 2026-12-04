@@ -871,11 +871,13 @@ class TelemetryWriterService(Service):
 
         try:
             async with self._session_maker() as session:
-                for flow_id in tx_flows:
+                # A negative cap disables its limit. PostgreSQL rejects a negative LIMIT, which would roll
+                # back the whole pass, so the query is skipped.
+                for flow_id in tx_flows if max_transactions >= 0 else []:
                     keep_subq = (
                         select(TransactionTable.id)
                         .where(TransactionTable.flow_id == flow_id)
-                        .order_by(col(TransactionTable.timestamp).desc())
+                        .order_by(col(TransactionTable.timestamp).desc(), col(TransactionTable.id).desc())
                         .limit(max_transactions)
                     )
                     await session.execute(
@@ -885,7 +887,7 @@ class TelemetryWriterService(Service):
                         )
                     )
 
-                for flow_id in vb_flows:
+                for flow_id in vb_flows if max_per_vertex >= 0 else []:
                     vertex_ids = (
                         (
                             await session.execute(
@@ -916,17 +918,18 @@ class TelemetryWriterService(Service):
                             )
                         )
 
-                keep_global_subq = (
-                    select(VertexBuildTable.build_id)
-                    .order_by(
-                        col(VertexBuildTable.timestamp).desc(),
-                        col(VertexBuildTable.build_id).desc(),
+                if max_vertex_builds >= 0:
+                    keep_global_subq = (
+                        select(VertexBuildTable.build_id)
+                        .order_by(
+                            col(VertexBuildTable.timestamp).desc(),
+                            col(VertexBuildTable.build_id).desc(),
+                        )
+                        .limit(max_vertex_builds)
                     )
-                    .limit(max_vertex_builds)
-                )
-                await session.execute(
-                    delete(VertexBuildTable).where(col(VertexBuildTable.build_id).not_in(keep_global_subq))
-                )
+                    await session.execute(
+                        delete(VertexBuildTable).where(col(VertexBuildTable.build_id).not_in(keep_global_subq))
+                    )
                 await session.commit()
         except Exception:
             # Sweep failed before commit — restore the handed-off snapshot so

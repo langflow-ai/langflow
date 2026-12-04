@@ -189,7 +189,9 @@ async def test_enterprise_hook_can_narrow_but_cannot_bypass_the_shared_ceiling(m
 
 
 async def test_policy_refresh_pauses_blocked_rows_and_keeps_approved_rows(make_trigger, policy):
+    from langflow.services.database.models.auth.authz import AuthzAuditLog
     from langflow.services.triggers.policy import pause_disallowed_triggers
+    from sqlmodel import select
 
     allowed_id = await make_trigger(kind="schedule")
     denied_id = await make_trigger(kind="google.gmail", provider="google")
@@ -202,6 +204,19 @@ async def test_policy_refresh_pauses_blocked_rows_and_keeps_approved_rows(make_t
         assert denied.state == "paused"
         assert "Blocked by trigger policy" in denied.last_error
         assert await pause_disallowed_triggers(session) == 0
+        denial = (
+            await session.exec(select(AuthzAuditLog).where(AuthzAuditLog.action == "trigger:policy_denied"))
+        ).one()
+        assert denial.user_id is None
+        assert denial.actor_type == "system"
+        assert denial.actor_id is not None
+        assert denial.resource_id == denied_id
+        assert denial.result == "deny"
+        assert denial.details == {
+            "kind": "google.gmail",
+            "purpose": "policy_refresh",
+            "flow_id": str(denied.flow_id),
+        }
 
 
 async def test_operator_resume_records_the_policy_denial(make_trigger, policy, trigger_owner):
@@ -226,4 +241,7 @@ async def test_operator_resume_records_the_policy_denial(make_trigger, policy, t
             await session.exec(select(AuthzAuditLog).where(AuthzAuditLog.action == "trigger:policy_denied"))
         ).one()
         assert denial.user_id == trigger_owner
+        assert denial.actor_type == "user"
+        assert denial.actor_id == trigger_owner
         assert denial.result == "deny"
+        assert denial.details["purpose"] == "enable"

@@ -121,7 +121,7 @@ RUN microdnf update -y \
     && useradd user -u 1000 -g 0 --no-create-home --home-dir /app/data \
     && microdnf remove -y shadow-utils \
     && microdnf clean all
-RUN python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.1"
+RUN python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.2"
 COPY --from=builder /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=builder /usr/local/bin/uvx /usr/local/bin/uvx
 # NODE_VERSION and the npm major below are coupled: npm 12 requires Node
