@@ -15,6 +15,14 @@ export type TriggerBadgeState =
   | "blocked"
   | "ready_to_resume";
 
+const isScheduleBlock = (reason?: TriggerReason | null): boolean =>
+  reason === "config_invalid" || reason === "run_at_passed";
+
+const isSetupBlocked = (
+  state: TriggerState,
+  reason?: TriggerRead["reason"],
+): boolean => state === "pending" && isScheduleBlock(reason);
+
 export const badgeStateOf = (
   state: TriggerState,
   reason?: TriggerRead["reason"],
@@ -22,7 +30,7 @@ export const badgeStateOf = (
   (state === "needs_reconnect" || state === "pending") &&
   reason === "ready_to_resume"
     ? "ready_to_resume"
-    : state === "pending" && reason === "config_invalid"
+    : isSetupBlocked(state, reason)
       ? "blocked"
       : state === "dead"
         ? "error"
@@ -84,6 +92,16 @@ export const reasonKey = (trigger: Pick<TriggerRead, "reason">): string =>
 /** Tooltip for an action the server refused. */
 export const blockedReasonKey = (reason: TriggerReason): string =>
   `triggers.blocked.${reason}`;
+
+/** An admin pause keeps its own reason, so what else blocks the resume is shown beside it. */
+export const scheduleBlockKey = (
+  trigger: Pick<TriggerRead, "reason" | "blocked_actions">,
+): string | null => {
+  const block = trigger.blocked_actions?.resume;
+  return trigger.reason === "paused_by_admin" && block && isScheduleBlock(block)
+    ? blockedReasonKey(block)
+    : null;
+};
 
 export const actionLabelKey = (action: TriggerAction): string =>
   `triggers.actions.${action}`;
@@ -224,7 +242,7 @@ export const sourceIconOf = (
 export const needsAttention = (
   trigger: Pick<TriggerRead, "state"> & Partial<Pick<TriggerRead, "reason">>,
 ): boolean =>
-  (trigger.state === "pending" && trigger.reason === "config_invalid") ||
+  isSetupBlocked(trigger.state, trigger.reason) ||
   trigger.state === "needs_reconnect" ||
   trigger.state === "error" ||
   trigger.state === "dead" ||

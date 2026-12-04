@@ -584,8 +584,9 @@ async def test_trigger(
 ) -> TriggerEventRead:
     """Append a synthetic event so an owner can exercise the whole path.
 
-    The event goes through the ordinary ledger and dispatcher — there is no
-    side-channel — so a passing test is evidence about production behaviour.
+    The event goes through the ordinary ledger and dispatcher. With no custom
+    payload, an inbound webhook test uses the same envelope and example body
+    as the documented webhook delivery.
     """
     row = await _authorized_trigger(
         service=service, session=session, user=current_user, trigger_id=trigger_id, action=FlowAction.EXECUTE
@@ -594,11 +595,15 @@ async def test_trigger(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Trigger is dead and cannot be tested.")
     from uuid import uuid4
 
+    event_payload = payload.payload
+    if row.kind == KIND_INBOUND_WEBHOOK and not event_payload:
+        event_payload = {"provider": PROVIDER_WEBHOOK, "delivery": {"order": 42}}
+
     event, _created = await ledger.append_event(
         session,
         trigger_id=trigger_id,
         dedupe_key=f"{TEST_DEDUPE_PREFIX}:{uuid4()}",
-        payload={**payload.payload, "test": True},
+        payload={**event_payload, "test": True},
     )
     return TriggerEventRead.model_validate(event)
 

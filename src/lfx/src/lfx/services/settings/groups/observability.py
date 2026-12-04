@@ -18,11 +18,15 @@ class ObservabilitySettings(BaseModel):
     would turn the collector into a tight database-polling loop rather than a slow one."""
 
     max_transactions_to_keep: int = 3000
-    """The maximum number of transactions to keep in the database."""
+    """The maximum number of transactions to keep per flow. A negative value keeps every transaction; 0 keeps none."""
     max_vertex_builds_to_keep: int = 3000
-    """The maximum number of vertex builds to keep in the database."""
+    """The maximum number of vertex builds to keep in the database.
+
+    A negative value turns the limit off; 0 keeps none."""
     max_vertex_builds_per_vertex: int = 50
-    """The maximum number of builds to keep per vertex. Older builds will be deleted."""
+    """The maximum number of builds to keep per vertex. Older builds will be deleted.
+
+    A negative value turns the limit off; 0 keeps none."""
     audit_enabled: bool = False
     """If set to True, record an append-only audit event for each audited Flow and Project operation.
 

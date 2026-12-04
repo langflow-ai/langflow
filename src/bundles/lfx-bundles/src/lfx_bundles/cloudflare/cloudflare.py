@@ -2,6 +2,7 @@ from lfx.base.models.model import LCModelComponent
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, validate_provider_base_url
 from lfx.field_typing import Embeddings
 from lfx.io import BoolInput, DictInput, IntInput, MessageTextInput, Output, SecretStrInput
+from lfx.utils.secrets import unwrap_secret_value
 
 from lfx_bundles.cloudflare.cloudflare_common import CompatibleCloudflareEmbeddings
 
@@ -80,7 +81,8 @@ class CloudflareWorkersAIEmbeddingsComponent(LCModelComponent):
                 api_base_url=self.api_base_url,
                 api_token=self.api_token,
                 batch_size=self.batch_size,
-                headers=self.headers,
+                # A value set on the component directly can be a SecretStr; the client needs the string.
+                headers={k: unwrap_secret_value(v) for k, v in (self.headers or {}).items()},
                 model_name=self.model_name,
                 strip_new_lines=self.strip_new_lines,
                 # Existing flows do not opt into the new package's AI_GATEWAY environment default.
