@@ -12077,26 +12077,6 @@
         "lineCount": 5
       }
     ],
-    "src/backend/base/langflow/services/variable/kubernetes_secrets.py": [
-      {
-        "rule": "unknown-argument",
-        "startColumn": 63,
-        "endColumn": 85,
-        "lineCount": 1
-      },
-      {
-        "rule": "unknown-argument",
-        "startColumn": 63,
-        "endColumn": 85,
-        "lineCount": 1
-      },
-      {
-        "rule": "unknown-argument",
-        "startColumn": 63,
-        "endColumn": 96,
-        "lineCount": 1
-      }
-    ],
     "src/backend/base/langflow/services/variable/service.py": [
       {
         "rule": "invalid-argument-type",
