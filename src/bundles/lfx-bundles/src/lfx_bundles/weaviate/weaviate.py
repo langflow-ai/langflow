@@ -110,7 +110,7 @@ class WeaviateVectorStoreComponent(LCVectorStoreComponent):
             else:
                 documents.append(_input)
 
-        if documents and self.embedding:
+        if documents:
             return WeaviateVectorStore.from_documents(
                 documents,
                 embedding=self.embedding,
