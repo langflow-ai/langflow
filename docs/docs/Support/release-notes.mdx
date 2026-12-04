@@ -75,6 +75,13 @@ Highlights of this release include the following changes. For all changes, see t
     Running a flow that contains a Human Input component in `sync` or `stream` mode now returns `400 HITL_REQUIRES_BACKGROUND` instead of running both branches unapproved. Run such flows with `mode: background` and resume them with the chosen decision.
     For more information, see [Workflow API](./workflow-api).
 
+- Parser: templates only support top-level fields
+
+    A **Parser** template that reads a nested value, such as `{customer[name]}`, or an attribute, such as `{text.upper}`, now fails with the error `Parser templates only support top-level field names`.
+    Flows saved in an earlier release keep their **Parser** version until you update the component, with two exceptions that change as soon as you upgrade: flows in the **Shareable Playground**, and all flows on a server that [blocks custom components](../Deployment/deployment-block-custom-components.mdx).
+    To fix a template, extract the nested value into its own field before the **Parser** component.
+    For more information, see [Parser](../Components/parser.mdx).
+
 ### New features
 
 - Connections

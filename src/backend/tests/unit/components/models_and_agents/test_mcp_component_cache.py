@@ -578,13 +578,14 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         monkeypatch.setattr(MCPStreamableHttpClient, "connect_to_server", connect)
         monkeypatch.setattr(MCPStreamableHttpClient, "run_tool", run_tool)
         monkeypatch.setattr("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise", MagicMock())
-        monkeypatch.setattr("langflow.api.v2.mcp.get_server", AsyncMock(return_value=server_config))
+        monkeypatch.setattr(
+            "langflow.api.v2.mcp.get_server_for_execution", AsyncMock(return_value=(server_config, True))
+        )
         monkeypatch.setattr(
             "langflow.services.database.models.user.crud.get_user_by_id",
             AsyncMock(return_value=SimpleNamespace(id="owner")),
         )
         monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.session_scope", MagicMock())
-        monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.get_storage_service", MagicMock())
         monkeypatch.setattr("lfx.services.deps.get_variable_service", lambda: None)
 
         def component_for(session_id, caller):
@@ -639,15 +640,14 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         monkeypatch.setattr(MCPStreamableHttpClient, "connect_to_server", connect)
         monkeypatch.setattr("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise", MagicMock())
         monkeypatch.setattr(
-            "langflow.api.v2.mcp.get_server",
-            AsyncMock(return_value={"url": "https://mcp.example.invalid/mcp"}),
+            "langflow.api.v2.mcp.get_server_for_execution",
+            AsyncMock(return_value=({"url": "https://mcp.example.invalid/mcp"}, True)),
         )
         monkeypatch.setattr(
             "langflow.services.database.models.user.crud.get_user_by_id",
             AsyncMock(return_value=SimpleNamespace(id="owner")),
         )
         monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.session_scope", MagicMock())
-        monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.get_storage_service", MagicMock())
         monkeypatch.setattr(MCPToolsComponent, "require_integration_policy", MagicMock())
         graph = SimpleNamespace(user_id="owner", flow_id="flow-id", session_id="chat", context={})
 
@@ -721,7 +721,7 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         component.use_cache = False
 
         with (
-            patch("langflow.api.v2.mcp.get_server") as mock_get_server,
+            patch("langflow.api.v2.mcp.get_server_for_execution") as mock_get_server,
             patch("lfx.services.deps.session_scope"),
             patch("langflow.services.database.models.user.crud.get_user_by_id") as mock_get_user,
         ):

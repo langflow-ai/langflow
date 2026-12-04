@@ -5,6 +5,7 @@ import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from lfx.base.models.decisions.schema import DecisionConfigurationError, DecisionEvaluationError, DecisionResult
 from lfx.components.llm_operations.llm_conditional_router import SmartRouterComponent, assign_route_ids
+from lfx.custom.utils import update_rebuilt_node
 from lfx.schema.dotdict import dotdict
 from lfx.schema.message import Message
 from lfx.schema.properties import Usage
@@ -790,6 +791,26 @@ class TestSmartRouterUpdate:
             "category_3_result",
         ]
         assert template["last_route_number"]["value"] == 3
+
+    async def test_rebuild_keeps_legacy_route_handles_after_refreshing_saved_fields(self):
+        router = SmartRouterComponent()
+        rebuilt = router.to_frontend_node()["data"]["node"]
+        rows = [{"route_category": name} for name in ("Positive", "Negative", "Neutral")]
+        saved_template = {
+            "code": rebuilt["template"]["code"],
+            "routes": {"type": "table", "value": rows},
+            "enable_else_output": {"type": "bool", "value": True},
+        }
+        handles = ["category_1_result", "category_2_result", "category_3_result", "default_result"]
+        saved = {"template": saved_template, "outputs": [{"name": name} for name in handles]}
+
+        updated = await update_rebuilt_node(router, rebuilt, saved)
+
+        assert [output["name"] for output in updated["outputs"]] == handles
+        assert [row["route_id"] for row in updated["template"]["routes"]["value"]] == handles[:-1]
+        assert updated["template"]["last_route_number"]["value"] == 3
+        assert "last_route_number" not in saved_template
+        assert all("route_id" not in row for row in rows)
 
 
 def test_else_help_says_what_it_gets_for_each_type():
