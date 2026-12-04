@@ -87,6 +87,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 ################################
 FROM builder-base AS frontend-builder
 
+# The editor links the engine's committed WebAssembly build (lfx-native).
+COPY ./src/lfx-native/crates/lfx-wasm /tmp/src/lfx-native/crates/lfx-wasm
 COPY ./src/frontend /tmp/src/frontend
 WORKDIR /tmp/src/frontend
 

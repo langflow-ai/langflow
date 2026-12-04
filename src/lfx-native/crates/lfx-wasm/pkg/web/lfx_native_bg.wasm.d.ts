@@ -1,0 +1,37 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_graphstate_free: (a: number, b: number) => void;
+export const appendTableRows: (a: number, b: number, c: number, d: number, e: number) => void;
+export const apply: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const applyRestoreFixes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+export const assignChangedNodeTableRowIds: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const assignChangedTableRowIds: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const assignRowIds: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const assignTableRowIds: (a: number, b: number, c: number, d: number) => void;
+export const canonicalJson: (a: number, b: number, c: number) => void;
+export const edgeFixes: (a: number, b: number, c: number, d: number, e: number) => void;
+export const fixesForEdges: (a: number, b: number, c: number, d: number, e: number) => void;
+export const graphHash: (a: number, b: number, c: number) => void;
+export const graphsEqual: (a: number, b: number, c: number, d: number, e: number) => void;
+export const graphstate_apply: (a: number, b: number, c: number, d: number, e: number) => void;
+export const graphstate_new: (a: number, b: number, c: number) => void;
+export const graphstate_replay: (a: number, b: number, c: number, d: number, e: number) => void;
+export const graphstate_toJson: (a: number, b: number) => void;
+export const newEdgeId: (a: number) => void;
+export const newTableRowId: (a: number) => void;
+export const nodeSchema: (a: number) => void;
+export const opsDiff: (a: number, b: number, c: number, d: number, e: number) => void;
+export const orderedRows: (a: number, b: number, c: number) => void;
+export const repair: (a: number, b: number, c: number, d: number, e: number) => void;
+export const replay: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const stripFlowTableRowKeys: (a: number, b: number, c: number) => void;
+export const stripRowKeys: (a: number, b: number, c: number) => void;
+export const tableFields: (a: number, b: number, c: number) => void;
+export const validate: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const valuesEqual: (a: number, b: number, c: number, d: number, e: number) => void;
+export const __wbindgen_export: (a: number) => void;
+export const __wbindgen_add_to_stack_pointer: (a: number) => number;
+export const __wbindgen_export2: (a: number, b: number) => number;
+export const __wbindgen_export3: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_export4: (a: number, b: number, c: number) => void;

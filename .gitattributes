@@ -29,6 +29,7 @@ Dockerfile text
 *.jpg binary
 *.ico binary
 *.gif binary
+*.wasm binary
 *.mp4 binary
 *.svg binary
 *.csv binary

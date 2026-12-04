@@ -12,6 +12,7 @@ rustc-ice-*.txt
 # (.so on Linux and macOS, which the root .gitignore covers; .pyd on Windows).
 *.pyd
 
-# The browser binding's wasm-bindgen output and npm installs.
-/crates/lfx-wasm/pkg/
+# npm installs of the browser binding. Its wasm-bindgen output, crates/lfx-wasm/pkg/,
+# is committed: the editor builds from it without a Rust toolchain. Rebuild and commit
+# it when the engine changes (npm --prefix crates/lfx-wasm run build).
 /crates/lfx-wasm/node_modules/
