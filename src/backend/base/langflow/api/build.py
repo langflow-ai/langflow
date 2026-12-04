@@ -30,7 +30,7 @@ from langflow.api.utils import (
     get_top_level_vertices,
     parse_exception,
 )
-from langflow.api.utils.execution_errors import error_details_for_client, error_for_client
+from langflow.api.utils.execution_errors import error_details_for_client, error_for_client, error_for_message
 from langflow.api.utils.execution_principal import (
     FAMILY_INTERACTIVE_CHAT,
     execution_principal_for,
@@ -1175,7 +1175,7 @@ async def _generate_flow_events(
             client_error = error_for_client(e, expose_details=expose_error_details)
             error_message = ErrorMessage(
                 flow_id=flow_id,
-                exception=client_error,
+                exception=error_for_message(e, expose_details=expose_error_details),
                 session_id=graph.session_id,
                 trace_name=trace_name,
                 include_traceback=expose_error_details,
