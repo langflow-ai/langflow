@@ -13,6 +13,7 @@ import sys
 import httpx
 import pytest
 from langchain_ollama import ChatOllama
+from lfx.testing.call_signatures import find_rejected_kwargs
 from lfx_ollama.components.ollama.ollama import ChatOllamaComponent
 from pydantic import ConfigDict
 
@@ -139,3 +140,9 @@ async def test_should_keep_original_error_when_ollama_fails_without_timeout(monk
         await _component(timeout=7).text_response()
 
     assert "timed out" not in str(exc_info.value)
+
+
+def test_should_report_kwargs_the_real_chat_ollama_drops():
+    rejected = find_rejected_kwargs(ChatOllama, ["model", "temperature", "base_url", "system", "timeout", "template"])
+
+    assert rejected == ["system", "timeout", "template"]

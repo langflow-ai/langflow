@@ -122,6 +122,22 @@
       "target_version": "1.14.0"
     },
     {
+      "id": "e4e6cad12dd2ae93dcbbe390bf26de09ab23d438488cfe03ad660580b72987f0",
+      "reason": "Accept the documented Astra DB Graph retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-e4e6cad12dd2.md",
+      "distribution": "langflow",
+      "source_version": "1.13.5",
+      "target_version": "1.14.0"
+    },
+    {
+      "id": "3f423dd7cdd9e04663870649bcfea70e34fe967a3842edbfa3991aa97e0d0f54",
+      "reason": "Accept the documented Merge Flows input rename with manual edge reconnection guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-3f423dd7cdd9.md",
+      "distribution": "langflow",
+      "source_version": "1.13.5",
+      "target_version": "1.14.0"
+    },
+    {
       "id": "a4aefd14fced5d06c4305c252a4e5cfd299824ca74c82513cbd97d7456d07485",
       "reason": "Accept the documented Astra DB Graph retirement with manual saved-flow migration guidance.",
       "release_note": "docs/release_notes/compatibility/langflow-a4aefd14fced.md",
