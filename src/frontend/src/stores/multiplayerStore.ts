@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { FlowActivitySnapshot } from "@/multiplayer/activity";
 import type {
   MultiplayerSession,
   SessionSnapshot,
@@ -8,15 +9,19 @@ type MultiplayerState = {
   /** The session of the flow open in the editor, once it has joined. */
   session: MultiplayerSession | null;
   snapshot: SessionSnapshot | null;
+  activity: FlowActivitySnapshot | null;
   setSession: (session: MultiplayerSession | null) => void;
   setSnapshot: (snapshot: SessionSnapshot | null) => void;
+  setActivity: (activity: FlowActivitySnapshot | null) => void;
 };
 
 const useMultiplayerStore = create<MultiplayerState>((set) => ({
   session: null,
   snapshot: null,
+  activity: null,
   setSession: (session) => set({ session }),
   setSnapshot: (snapshot) => set({ snapshot }),
+  setActivity: (activity) => set({ activity }),
 }));
 
 /**

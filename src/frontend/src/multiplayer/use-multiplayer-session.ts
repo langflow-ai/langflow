@@ -1,10 +1,13 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import useAlertStore from "@/stores/alertStore";
+import useAuthStore from "@/stores/authStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import useMultiplayerStore from "@/stores/multiplayerStore";
 import useVersionPreviewStore from "@/stores/versionPreviewStore";
+import { FlowActivity } from "./activity";
+import { ActivityHistory } from "./activity-history";
 import { canvasView } from "./canvas-view";
 import { MultiplayerSession } from "./session";
 import { httpTransport } from "./transport";
@@ -17,6 +20,7 @@ import { httpTransport } from "./transport";
  */
 export default function useMultiplayerSession(): void {
   const { t } = useTranslation();
+  const viewerId = useAuthStore((state) => state.userData?.id);
   const currentFlowId = useFlowsManagerStore((state) => state.currentFlowId);
   const loadedFlowId = useFlowStore((state) => state.currentFlow?.id);
   const flowId =
@@ -39,8 +43,16 @@ export default function useMultiplayerSession(): void {
       loadedRevision: loaded?.id === flowId ? loaded.current_revision : null,
     });
 
+    const activity = new FlowActivity(flowId, (snapshot) =>
+      useMultiplayerStore.getState().setActivity(snapshot),
+    );
+    const history = new ActivityHistory(flowId, (operations, initial) => {
+      if (initial) activity.reset(operations);
+      else activity.receive(operations, viewerId);
+    });
     const unsubscribe = session.subscribe((snapshot) => {
       useMultiplayerStore.getState().setSnapshot(snapshot);
+      if (session.active) history.observe(snapshot.revision);
       // With every edit on the server, the canvas is the saved flow: nothing
       // is left for a save on leaving the page.
       if (session.settled && session.active) {
@@ -66,7 +78,10 @@ export default function useMultiplayerSession(): void {
     );
     const onVisible = () => {
       session.schedulePoll();
-      if (document.visibilityState === "visible") void session.pollNow();
+      if (document.visibilityState === "visible") {
+        if (session.active) activity.refresh();
+        void session.pollNow();
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
 
@@ -87,13 +102,16 @@ export default function useMultiplayerSession(): void {
       document.removeEventListener("visibilitychange", onVisible);
       unsubscribePreview();
       unsubscribeEvents();
+      history.stop();
+      activity.stop();
       unsubscribe();
       session.stop();
       const store = useMultiplayerStore.getState();
+      if (store.activity?.flowId === flowId) store.setActivity(null);
       if (store.session === session) {
         store.setSession(null);
         store.setSnapshot(null);
       }
     };
-  }, [flowId, t]);
+  }, [flowId, t, viewerId]);
 }
