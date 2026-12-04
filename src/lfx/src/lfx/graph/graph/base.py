@@ -894,6 +894,10 @@ class Graph:
         self._run_id = str(run_id)
 
     def request_pause(self, reason: str = "pause_requested", data: dict[str, Any] | None = None) -> None:
+        if self._is_subgraph:
+            # A Loop runs each row in an isolated graph without a resumable checkpoint.
+            msg = "A Loop iteration cannot pause for a human decision. Move the approval outside the Loop."
+            raise ValueError(msg)
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
