@@ -30,13 +30,15 @@ __all__ = [
 
 
 def utc_isoformat(value: datetime | None) -> str | None:
-    """ISO-8601 with an offset; SQLite returns naive datetimes that were stored as UTC.
+    """ISO-8601 in UTC (+00:00), like the submit response.
 
-    The status poll and the pending list both use this, so their timestamps cannot drift apart.
+    SQLite returns naive datetimes that were stored as UTC; PostgreSQL returns them in the
+    session's time zone. The status poll and the pending list both use this, so their
+    timestamps cannot drift apart.
     """
     if value is None:
         return None
-    return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).isoformat()
+    return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)).isoformat()
 
 
 async def ensure_resume_execute_permission(current_user, flow_id: UUID) -> None:

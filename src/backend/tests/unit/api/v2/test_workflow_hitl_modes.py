@@ -322,6 +322,7 @@ def test_pending_created_at_carries_a_utc_offset_for_a_naive_timestamp():
 
     naive = datetime(2026, 12, 4, 13, 24, 59, 584217)  # noqa: DTZ001 - naive, as SQLite returns it
     assert utc_isoformat(naive) == "2026-12-04T13:24:59.584217+00:00"
+    # PostgreSQL returns the session's time zone; the API still answers in UTC.
     aware = datetime(2026, 12, 4, 10, 24, 59, tzinfo=timezone(timedelta(hours=-3)))
-    assert utc_isoformat(aware) == "2026-12-04T10:24:59-03:00"
+    assert utc_isoformat(aware) == "2026-12-04T13:24:59+00:00"
     assert utc_isoformat(None) is None
