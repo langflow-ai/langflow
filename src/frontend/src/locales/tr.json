@@ -2740,6 +2740,7 @@
   "humanInput.runFailed": "İş akışı çalıştırması başarısız oldu",
   "humanInput.sharedPlaygroundUnsupported": "Bu Flow bir insan kararı gerektiriyor ve paylaşılan bir Playground'da çalışamaz. Bu Flow'u çalıştırabilen bir hesapla giriş yapın.",
   "humanInput.waitingForInput": "İnsan girdisi bekleniyor",
+  "humanInput.submitted": "Yanıt gönderildi",
   "humanInput.waitingFallback": "Flow duraklatıldı ve devam etmeden önce kararınızı bekliyor.",
   "humanInput.cannotResumeMissingJobId": "Sürdürülemiyor: İş kimliği eksik",
   "humanInput.resumeFailed": "Sürdürme başarısız",

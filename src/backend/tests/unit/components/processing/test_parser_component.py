@@ -320,6 +320,29 @@ class TestParserComponent(ComponentTestBaseWithoutClient):
         with pytest.raises(KeyError):
             component.parse_combined_text()
 
+    @pytest.fixture(params=["json", "json-list", "table"])
+    def template_input(self, request):
+        row = {"name": "example", "value": 3.5, "width": 6}
+        if request.param == "table":
+            return DataFrame([row])
+        data = Data(data=row)
+        return [data] if request.param == "json-list" else data
+
+    @pytest.mark.parametrize("pattern", ["{name.label}", "{name[0]}", "{value:{name[0]}}"])
+    def test_template_rejects_field_traversal(self, component_class, template_input, pattern):
+        component = component_class(input_data=template_input, pattern=pattern)
+
+        with pytest.raises(ValueError, match=r"Parser templates only support top-level field names\."):
+            component.parse_combined_text()
+
+    def test_template_supports_conversions_and_nested_format_specs(self, component_class, template_input):
+        component = component_class(
+            input_data=template_input,
+            pattern="{{label}} {name!r} {value:0{width}.2f}",
+        )
+
+        assert component.parse_combined_text().text == "{label} 'example' 003.50"
+
     def test_multiple_rows_with_custom_separator(self, component_class):
         # Arrange
         data_frame = DataFrame(
