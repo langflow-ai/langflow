@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import json
 import sys
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
 from langchain_ollama import ChatOllama
+from lfx.testing.call_signatures import find_rejected_kwargs
+from lfx.testing.mock_interception import install, record_violations
 from lfx_ollama.components.ollama.ollama import ChatOllamaComponent
 from pydantic import ConfigDict
 
@@ -139,3 +142,22 @@ async def test_should_keep_original_error_when_ollama_fails_without_timeout(monk
         await _component(timeout=7).text_response()
 
     assert "timed out" not in str(exc_info.value)
+
+
+def test_should_report_kwargs_the_real_chat_ollama_drops():
+    rejected = find_rejected_kwargs(ChatOllama, ["model", "temperature", "base_url", "system", "timeout", "template"])
+
+    assert rejected == ["system", "timeout", "template"]
+
+
+def test_should_flag_mocked_chat_ollama_built_without_its_required_model(monkeypatch):
+    langchain_ollama = sys.modules[ChatOllama.__module__]
+    install()
+
+    with record_violations() as violations:
+        monkeypatch.setattr(langchain_ollama, "ChatOllama", MagicMock())
+        langchain_ollama.ChatOllama(base_url=BASE_URL)
+        langchain_ollama.ChatOllama(model="llama3", base_url=BASE_URL)
+
+    assert len(violations) == 1
+    assert "requires fields the call omits ['model']" in violations[0].problem

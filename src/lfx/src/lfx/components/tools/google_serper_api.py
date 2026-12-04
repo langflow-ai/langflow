@@ -87,7 +87,7 @@ class GoogleSerperAPIComponent(LCToolComponent):
 
     def _build_wrapper(
         self,
-        k: int = 5,
+        k: int = 4,
         query_type: str = "search",
         query_params: dict | None = None,
     ) -> GoogleSerperAPIWrapper:
@@ -107,7 +107,7 @@ class GoogleSerperAPIComponent(LCToolComponent):
     def _search(
         self,
         query: str,
-        k: int = 5,
+        k: int = 4,
         query_type: str = "search",
         query_params: dict | None = None,
     ) -> dict:

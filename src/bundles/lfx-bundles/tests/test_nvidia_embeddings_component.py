@@ -79,6 +79,7 @@ def test_should_pass_only_kept_kwargs_when_saved_flow_has_temperature(constructo
 
     assert len(constructor_kwargs) == 1
     assert find_rejected_kwargs(NVIDIAEmbeddings, constructor_kwargs[0]) == []
+    assert "temperature" not in constructor_kwargs[0]
 
 
 @pytest.mark.parametrize("component_class", [NVIDIAEmbeddingsComponent, LMStudioEmbeddingsComponent])
