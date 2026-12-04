@@ -1,3 +1,5 @@
+import copy
+
 from lfx.schema.dotdict import dotdict
 
 
@@ -63,3 +65,21 @@ def test_dotdict_list_conversion():
     assert dotdict_list[0].name == "item1"
     assert dotdict_list[1].value == 2
     assert dotdict_list[2].name == "item3"
+
+
+def test_dotdict_deepcopy_returns_independent_copy():
+    """Deep copying a dotdict must not call the empty dotdict returned for a missing __deepcopy__."""
+    dd = dotdict({"a": 1, "nested": {"b": [1, 2]}})
+    assert not hasattr(dd, "__deepcopy__")
+
+    copied = copy.deepcopy(dd)
+    assert isinstance(copied, dotdict)
+    assert copied == dd
+    copied.nested.b.append(3)
+    assert dd.nested.b == [1, 2]
+
+    wrapped = copy.deepcopy({"outer": dotdict({"x": 1})})
+    assert wrapped["outer"] == {"x": 1}
+
+    # Plain missing keys still return an empty dotdict.
+    assert dd.missing == dotdict()
