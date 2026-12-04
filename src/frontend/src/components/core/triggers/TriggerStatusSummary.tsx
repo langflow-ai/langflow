@@ -1,7 +1,11 @@
 import { useTranslation } from "react-i18next";
 import type { TriggerRead } from "@/controllers/API/queries/triggers";
 import { lastErrorText } from "./helpers/trigger-error-text";
-import { inlineFixOf, reasonKey } from "./helpers/trigger-presentation";
+import {
+  inlineFixOf,
+  reasonKey,
+  scheduleBlockKey,
+} from "./helpers/trigger-presentation";
 import TriggerStateBadge from "./TriggerStateBadge";
 
 export interface TriggerStatusSummaryProps {
@@ -26,6 +30,7 @@ export function TriggerStatusSummary({
   const { t } = useTranslation();
   const fix = onFix ? inlineFixOf(trigger) : null;
   const lastError = lastErrorText(trigger, t);
+  const scheduleBlock = scheduleBlockKey(trigger);
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
@@ -46,6 +51,14 @@ export function TriggerStatusSummary({
       {(trigger.reason || explainRunning) && (
         <span className="max-w-[16rem] text-xs text-muted-foreground">
           {t(reasonKey(trigger))}
+        </span>
+      )}
+      {scheduleBlock && (
+        <span
+          className="max-w-[16rem] text-xs text-muted-foreground"
+          data-testid="trigger-schedule-block"
+        >
+          {t(scheduleBlock)}
         </span>
       )}
       {lastError && (
