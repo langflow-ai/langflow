@@ -28,7 +28,7 @@ class WeaviateVectorStoreComponent(LCVectorStoreComponent):
             name="index_name",
             display_name="Index Name",
             required=True,
-            info="Requires capitalized index name.",
+            info="Begin the collection name with a capital letter.",
         ),
         StrInput(name="text_key", display_name="Text Key", value="text", advanced=True),
         StrInput(
@@ -94,8 +94,9 @@ class WeaviateVectorStoreComponent(LCVectorStoreComponent):
 
     @check_cached_vector_store
     def build_vector_store(self) -> WeaviateVectorStore:
-        if self.index_name != self.index_name.capitalize():
-            msg = f"Weaviate requires the index name to be capitalized. Use: {self.index_name.capitalize()}"
+        capitalized_name = self.index_name[:1].upper() + self.index_name[1:]
+        if self.index_name != capitalized_name:
+            msg = f"Weaviate requires a capitalized first letter. Use '{capitalized_name}'."
             raise ValueError(msg)
 
         client = self._connect_client()
