@@ -623,11 +623,13 @@ The API uses standard HTTP status codes to indicate success or failure:
 
 The error body takes one of the following shapes. Read the HTTP status code first, then the body, rather than assuming `detail` is always a string.
 
-- **Coded application error** (for example an unknown job or flow): a top-level object with `error`, `code`, and `message`. There is no `detail` key.
+- **Coded application error** (for example an unknown job or flow): a top-level object with `error`, `code`, and `message`.
 
     ```json
     { "error": "Flow not found", "code": "FLOW_NOT_FOUND", "message": "…" }
     ```
+
+    On an install that runs without the frontend (`langflow run --backend-only`), the body also repeats the same object under `detail` for clients written against earlier releases. That copy is deprecated: read the top-level fields.
 
 - **Coded request error** (bad resume decision, unsupported field for the mode, failed job): a `detail` object with `error`, `code`, and `message`.
 
