@@ -14,6 +14,13 @@ from lfx.io import (
 )
 from lfx.schema.data import Data, custom_serializer
 from lfx.utils.ssrf_protection import validate_connector_url_for_ssrf
+from qdrant_client.models import Distance
+
+_DISTANCE_FUNCTIONS = {
+    "Cosine": Distance.COSINE,
+    "Euclidean": Distance.EUCLID,
+    "Dot Product": Distance.DOT,
+}
 
 
 class QdrantVectorStoreComponent(LCVectorStoreComponent):
@@ -34,7 +41,7 @@ class QdrantVectorStoreComponent(LCVectorStoreComponent):
         DropdownInput(
             name="distance_func",
             display_name="Distance Function",
-            options=["Cosine", "Euclidean", "Dot Product"],
+            options=list(_DISTANCE_FUNCTIONS),
             value="Cosine",
             advanced=True,
         ),
@@ -57,6 +64,7 @@ class QdrantVectorStoreComponent(LCVectorStoreComponent):
             "collection_name": self.collection_name,
             "content_payload_key": self.content_payload_key,
             "metadata_payload_key": self.metadata_payload_key,
+            "distance": _DISTANCE_FUNCTIONS.get(self.distance_func, Distance.COSINE),
         }
 
         server_kwargs = {
