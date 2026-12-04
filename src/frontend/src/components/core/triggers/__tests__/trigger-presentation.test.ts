@@ -18,6 +18,7 @@ import { makeEvent, makeTrigger } from "./fixtures";
 describe("badgeStateOf", () => {
   it("distinguishes blocked configuration from setup in progress", () => {
     expect(badgeStateOf("pending", "config_invalid")).toBe("blocked");
+    expect(badgeStateOf("pending", "run_at_passed")).toBe("blocked");
     expect(badgeStateOf("pending", "pending")).toBe("pending");
   });
   it("renders dead with the error treatment, never as a seventh badge", () => {
@@ -190,6 +191,9 @@ describe("sourceKeyOf", () => {
 describe("needsAttention", () => {
   it("includes a pending trigger whose configuration needs correction", () => {
     expect(needsAttention({ state: "pending", reason: "config_invalid" })).toBe(
+      true,
+    );
+    expect(needsAttention({ state: "pending", reason: "run_at_passed" })).toBe(
       true,
     );
   });
