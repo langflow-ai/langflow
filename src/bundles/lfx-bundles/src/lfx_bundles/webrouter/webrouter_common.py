@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from web_router import WebRouter
+    from web_router import WebRouter  # ty: ignore[import-not-found]  # optional extra
 
 DOCUMENTATION_URL = "https://docs.webrouter.net"
 DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -68,7 +68,7 @@ def call_router(provider: Any, api_key: Any, action: Callable[[WebRouter, str | 
             or WebRouter raises; the API key is redacted from the message.
     """
     try:
-        from web_router import WebRouter, WebRouterError
+        from web_router import WebRouter, WebRouterError  # ty: ignore[import-not-found]  # optional extra
     except ImportError as exc:
         raise WebRouterComponentError(_INSTALL_HINT) from exc
 
