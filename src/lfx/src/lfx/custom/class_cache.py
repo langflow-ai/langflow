@@ -51,7 +51,7 @@ REVIEWED_COMPONENTS = (
         "CreateListComponent",
         "5657383579615ce5781924b307013d60e7662b45bca7e3f8db021813eefef73f",
     ),
-    ("processing/parser.py", "ParserComponent", "7f2e6973a7b39e2d8fd7444590f3f02134ff8f00e6d31ea8a3eb2d9682030e7d"),
+    ("processing/parser.py", "ParserComponent", "a03f53fc3dad34630eb202279efc7b3dfb63b404af3dc29f97f5fb2c1e070099"),
     (
         "processing/converter.py",
         "TypeConverterComponent",
