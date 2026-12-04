@@ -605,6 +605,7 @@ module.exports = {
             "Components/bundles-mistralai",
             "Components/bundles-mongodb",
             "Components/bundles-mrscraper",
+            "Components/bundles-nestdaddy",
             "Components/bundles-nextplaid",
             "Components/bundles-notion",
             "Components/bundles-novita",
