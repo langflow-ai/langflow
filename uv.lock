@@ -8538,7 +8538,7 @@ integration = [
 
 [[package]]
 name = "lfx-amazon"
-version = "0.3.1"
+version = "0.3.2"
 source = { editable = "src/bundles/amazon" }
 dependencies = [
     { name = "boto3" },
