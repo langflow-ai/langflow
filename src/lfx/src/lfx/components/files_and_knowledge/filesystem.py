@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextvars
+import fnmatch
 import json
 import os
 import re
-from pathlib import Path, PureWindowsPath
+import sys
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 from langchain_core.tools import StructuredTool
@@ -27,6 +29,8 @@ from lfx.schema.data import Data
 from lfx.services.deps import get_settings_service
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from lfx.field_typing import Tool
 
 # Sub-directory under <BASE> used when AUTO_LOGIN=True. Stays parallel to
@@ -222,6 +226,174 @@ def _check_deny_list(path: str) -> str | None:
         if segment.casefold() in _DENY_PATH_FRAGMENTS:
             return f"Access to {path!r} is denied: path contains protected directory {segment!r}"
     return None
+
+
+def _subtree_denied(rel: str) -> bool:
+    """True when every path under the directory ``rel`` is denied anyway.
+
+    Skipping a directory during a walk is only safe when the denial rule is
+    monotone under path extension: whatever segment made ``rel`` denied
+    stays present in every child path, so ``_check_deny_list`` rejects the
+    whole subtree. The reservation (``.lfsig`` / ``.components``) and the
+    protected-directory fragments (``.ssh``, ``.git``, ...) examine every
+    path component and are monotone. The credential rules (``id_rsa*``,
+    ``*.pem``, ``.env``, ...) inspect only the final component: a directory
+    named ``id_rsa`` may hold allowed files (``id_rsa/notes.txt`` passes
+    ``_check_deny_list`` today), so it must still be walked with each file
+    filtered on its own. Pruning a directory implies ``_check_deny_list``
+    rejects that directory too, so a pruned entry can never be a missed
+    match.
+    """
+    if _reserved_segment_error(rel):
+        return True
+    return any(part.casefold() in _DENY_PATH_FRAGMENTS for part in PureWindowsPath(rel).parts)
+
+
+def _record_worked_branch(brel: str, worked: set[str]) -> None:
+    """Record the top-level branch a base-relative path belongs to.
+
+    Only paths below the top level count: a top-level entry by itself is
+    just a candidate, not evidence that a branch was traversed. Used to
+    distinguish branches an exhausted scan entered from branches it never
+    reached (see ``_unsearched_branches``).
+    """
+    rel = PureWindowsPath(brel)
+    if rel.parts and rel.parent != PureWindowsPath("."):
+        worked.add(rel.parts[0])
+
+
+def _iter_glob_candidates(
+    base: Path,
+    pattern_parts: tuple[str, ...],
+    worked_branches: set[str],
+) -> Iterator[Path]:
+    """Yield ``base.glob(pattern)`` equivalents while pruning denied subtrees.
+
+    Non-``**`` segments are matched by native ``pathlib`` one segment at a
+    time (``parent.glob(seg)``), so case rules, error behaviour and result
+    spellings stay identical to ``Path.glob`` on every supported Python
+    version. Only the ``**`` expansion is implemented here: native
+    ``Path.glob`` cannot skip a directory once it starts walking, so a
+    large denied tree (``.git`` with thousands of entries) consumed the
+    whole ``GLOB_SCAN_CEILING`` budget before any benign file was reached
+    (review of #16788). The expansion walks directories lazily (zero-width
+    match first, then descend, matching native yield order), never follows
+    symlinks (``Path.walk`` / ``**`` semantics), and descends only into
+    subtrees ``_subtree_denied`` does not wholly deny. Every path native
+    would deny is either still yielded here (the enforcement point stays
+    ``_check_deny_list`` in the caller) or provably denied as a whole
+    subtree, so filtering the yielded paths reproduces native
+    ``Path.glob`` exactly. ``worked_branches`` collects top-level branch
+    names the walk entered so an exhausted scan can name the branches it
+    never reached.
+    """
+    seen: set[Path] = set()
+
+    def walk(parent: Path, brel: str, segs: tuple[str, ...]) -> Iterator[Path]:
+        if not segs or segs[0] == "":
+            # Terminating selector: the directory itself (zero-width ``**``
+            # and trailing-separator patterns end here in native pathlib).
+            yield parent
+            return
+        seg = segs[0]
+        if seg != "**":
+            # Single-segment pattern: delegate matching to native pathlib so
+            # every per-version quirk (case rules, ``x**`` errors, result
+            # spelling) is pathlib's own.
+            is_last = len(segs) == 1
+            for match in parent.glob(seg):
+                if is_last:
+                    yield match
+                    continue
+                try:
+                    if not match.is_dir():
+                        continue
+                except OSError:
+                    continue
+                match_brel = f"{brel}/{match.name}" if brel else match.name
+                if _subtree_denied(match_brel):
+                    continue
+                _record_worked_branch(match_brel, worked_branches)
+                yield from walk(match, match_brel, segs[1:])
+            return
+        rest = segs[1:]
+        while rest and rest[0] == "**":
+            rest = rest[1:]  # collapse adjacent ``**`` segments like pathlib
+        # Zero-width match: continue from the current directory first, so
+        # matches under this directory are yielded before descending, the
+        # same order native pathlib produces.
+        yield from walk(parent, brel, rest)
+        try:
+            with os.scandir(parent) as scanner:
+                entries = list(scanner)
+        except OSError:
+            return  # pathlib swallows scandir errors the same way
+        final = not rest
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            child = parent / entry.name
+            child_brel = f"{brel}/{entry.name}" if brel else entry.name
+            if is_dir:
+                if _subtree_denied(child_brel):
+                    if final:
+                        # Native ``**`` yields the denied directory itself;
+                        # the caller's deny-list drops it. Its contents are
+                        # wholly denied, so not yielding them changes
+                        # nothing after the filter.
+                        yield child
+                    continue
+                _record_worked_branch(child_brel, worked_branches)
+                yield from walk(child, child_brel, segs)
+            elif final and sys.version_info >= (3, 13):
+                # Python 3.13+ pathlib yields files from a trailing ``**``;
+                # 3.12 and earlier yield directories only.
+                yield child
+
+    for candidate in walk(base, "", pattern_parts):
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        yield candidate
+
+
+def _unsearched_branches(base: Path, pattern_parts: tuple[str, ...], worked: set[str]) -> list[str]:
+    """Top-level directories of ``base`` that an exhausted scan never entered.
+
+    Reported inside ``truncated_branches`` when ``GLOB_SCAN_CEILING`` stops
+    the walk, so a truncated answer names what it skipped instead of
+    silently omitting whole branches: the omitted-tail computation only
+    knows branches whose matches were charged and then dropped, and a
+    ceiling hit can happen before any candidate from a branch is charged.
+    Only directories are listed (a file cannot be a glob base), denied
+    subtrees are skipped (retrying them would only return the deny error),
+    branches already charged are skipped, and directories the pattern's
+    first segment cannot match would be noise.
+    """
+    if not pattern_parts:
+        return []
+    first = "**" if pattern_parts[0] == "" else pattern_parts[0]
+    try:
+        with os.scandir(base) as scanner:
+            entries = list(scanner)
+    except OSError:
+        return []
+    candidates: list[str] = []
+    for entry in entries:
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+        name = entry.name
+        if name in worked or _subtree_denied(name):
+            continue
+        if first != "**" and not fnmatch.fnmatch(name, first):
+            continue
+        candidates.append(name)
+    return sorted(candidates)[:GLOB_RESULT_LIMIT]
 
 
 def _looks_binary(head: bytes) -> bool:
@@ -1120,26 +1292,57 @@ class FileSystemToolComponent(Component):
         if not base.exists() or not base.is_dir():
             return {"error": f"Base path is not a directory: {path or '.'}", "pattern": pattern}
 
+        # Split the pattern exactly as native pathlib does so the walker can
+        # match segment by segment. Absolute patterns fail the way
+        # ``Path.glob`` fails them; an empty part list (e.g. ``"."``) fails
+        # the way 3.13+ pathlib fails it.
+        pure_pattern = PureWindowsPath(pattern) if os.name == "nt" else PurePosixPath(pattern)
+        if pure_pattern.drive or pure_pattern.root:
+            msg = "Non-relative patterns are unsupported"
+            raise NotImplementedError(msg)
+        pattern_parts = tuple(pure_pattern.parts)
+        separators = ("\\", "/") if os.name == "nt" else ("/",)
+        if pattern[-1] in separators:
+            # Native pathlib keeps a trailing separator as an empty part so
+            # ``sub/`` matches the directory ``sub`` itself.
+            pattern_parts += ("",)
+        if not pattern_parts:
+            msg = f"Unacceptable pattern: {pattern!r}"
+            raise ValueError(msg)
+
         # Collect up to GLOB_SCAN_CEILING (>> GLOB_RESULT_LIMIT) so we can
         # surface diverse branches even when one directory dominates the
         # iteration order. See BUG-02 / T2-001.
         #
         # The ceiling counts every candidate the walk yields, including
         # entries the filters drop (denied, reserved, unresolvable). If
-        # only kept matches counted, a large denied tree (`.git`,
-        # `.components`) would be walked in full with nothing charged
-        # against the budget, and the bound would no longer cap scan time
-        # on pathological trees. An exhausted scan sets `truncated` below
-        # even when few matches were kept, so a short walk is never
-        # reported as a complete answer.
+        # only kept matches counted, a denied tree would be walked in full
+        # with nothing charged against the budget, and the bound would no
+        # longer cap scan time on pathological trees. Wholly denied
+        # subtrees are pruned before any candidate is yielded (see
+        # ``_iter_glob_candidates``), so their entries are never charged;
+        # denied entries that still surface (a denied directory the pattern
+        # names, a credential-shaped file) are charged like any other
+        # candidate. An exhausted scan sets `truncated` below even when few
+        # matches were kept, so a short walk is never reported as a
+        # complete answer.
         collected: list[str] = []
         scanned = 0
         scan_exhausted = False
-        for match in base.glob(pattern):
+        # Top-level branch names (relative to `base`) the walk has already
+        # charged or descended into; used to name branches an exhausted
+        # scan never reached.
+        worked_branches: set[str] = set()
+        for match in _iter_glob_candidates(base, pattern_parts, worked_branches):
             scanned += 1
             if scanned > GLOB_SCAN_CEILING:
                 scan_exhausted = True
                 break
+            try:
+                base_rel = str(match.relative_to(base))
+            except ValueError:
+                base_rel = ""
+            _record_worked_branch(base_rel, worked_branches)
             try:
                 resolved_match = match.resolve()
             except OSError:
@@ -1164,6 +1367,14 @@ class FileSystemToolComponent(Component):
         else:
             matches = collected
             truncated_branches = []
+        if scan_exhausted:
+            # An exhausted scan may have charged zero candidates from a whole
+            # branch, so the omitted-tail computation above knows nothing
+            # about it. Add the top-level directories the walk never
+            # entered so the agent can retry with `path=<branch>` instead
+            # of silently missing them.
+            unsearched = set(_unsearched_branches(base, pattern_parts, worked_branches))
+            truncated_branches = sorted(set(truncated_branches) | unsearched)
 
         return {
             "status": "ok",

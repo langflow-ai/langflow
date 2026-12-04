@@ -14,6 +14,7 @@ over-blocking benign files and without letting denied entries walk past
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -178,12 +179,15 @@ class TestGlobScanCeiling:
     def test_denied_entries_count_toward_scan_ceiling(
         self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Denied/reserved candidates must be charged against the scan budget.
+        """Denied candidates must be charged against the scan budget.
 
         The ceiling exists to bound scan time on pathological trees. If only
-        kept matches counted, a large denied tree (``.git`` here) would be
-        walked in full with nothing charged, and the bound would stop
-        applying exactly when it matters.
+        kept matches counted, denied entries that still surface during the
+        walk (a denied directory the pattern names directly, a
+        credential-shaped file) would cost nothing, and the bound would
+        stop applying exactly when it matters. Wholly denied subtrees are
+        pruned before they are charged at all; everything that does surface
+        must stay within the budget.
         """
         git_dir = sandbox / ".git"
         git_dir.mkdir()
@@ -215,9 +219,12 @@ class TestGlobScanCeiling:
     ) -> None:
         """Hitting the scan ceiling must set truncated, even with few kept matches.
 
-        Denied candidates count against GLOB_SCAN_CEILING, so a denied-heavy
-        tree can stop the walk before benign files are visited. Reporting
-        truncated=False there would claim a completeness the walk never had.
+        Candidates dropped by the deny-list count against GLOB_SCAN_CEILING,
+        so a tree full of denied entries can still stop the walk before
+        benign files are visited (denied subtrees are pruned, but a denied
+        directory the pattern names directly, or credential-shaped files,
+        are charged). Reporting truncated=False there would claim a
+        completeness the walk never had.
         """
         git_dir = sandbox / ".git"
         git_dir.mkdir(exist_ok=True)
@@ -231,3 +238,176 @@ class TestGlobScanCeiling:
         assert result.get("status") == "ok", result
         assert result["truncated"] is True, "exhausted scan reported as complete"
         assert _reserved_hits(result["matches"]) == []
+
+
+class TestGlobDeniedSubtreePruning:
+    """Round-2 review of #16788: denied trees must not exhaust the scan budget.
+
+    Native ``Path.glob`` cannot skip a directory once it starts walking, so
+    a large ``.git`` consumed every scan slot before any benign file was
+    reached. The walker now prunes wholly denied subtrees during traversal;
+    these tests pin both halves of that fix: pruning keeps benign branches
+    reachable, and an exhausted scan still names the branches it never
+    entered.
+    """
+
+    def test_large_denied_tree_does_not_starve_benign_files(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        git_dir = sandbox / ".git"
+        git_dir.mkdir()
+        for i in range(60):
+            (git_dir / f"o{i:02d}.txt").write_text("x", encoding="utf-8")
+        # Created after `.git`, so a walk that cannot prune spends its
+        # whole budget inside `.git` before ever reaching this branch.
+        late = sandbox / "zlast"
+        late.mkdir()
+        (late / "keep.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 30)
+
+        result = component._glob_search("**/*")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is False, (
+            "the scan exhausted itself even though the denied tree should "
+            "have been pruned before any of its entries were charged"
+        )
+        assert any(Path(m).parts[:2] == ("zlast", "keep.txt") for m in result["matches"]), (
+            "benign branch starved by denied tree"
+        )
+        assert not any(Path(m).parts[0] == ".git" for m in result["matches"])
+        assert _reserved_hits(result["matches"]) == []
+
+    def test_exhausted_scan_names_branches_it_never_entered(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ceiling exhaustion must name unsearched branches, not just dropped matches.
+
+        The omitted-tail computation only knows branches whose matches were
+        charged and then dropped. When the ceiling fires before any
+        candidate from a branch is charged, that branch must still be
+        reported so the agent can retry with ``path=<branch>``.
+        """
+        big = sandbox / "abig"
+        big.mkdir()
+        for i in range(40):
+            (big / f"f{i:02d}.txt").write_text("x", encoding="utf-8")
+        late = sandbox / "zbr"
+        late.mkdir()
+        (late / "keep.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 15)
+
+        result = component._glob_search("**/*")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True
+        branches = result["truncated_branches"]
+        assert "zbr" in branches, f"unsearched branch missing from truncation signal: {branches}"
+        assert "abig" not in branches, "a partially searched branch was misreported as untouched"
+
+
+class TestGlobEquivalenceWithNativePathlib:
+    """The pruned walker must return exactly what native ``Path.glob`` returns.
+
+    Non-``**`` segments are delegated to pathlib one segment at a time, so
+    this guards the hand-written ``**`` expansion (pruning, zero-width
+    matches, final-``**`` file yield, dedup) against drift on the running
+    Python version. Expected results are computed by calling native
+    ``Path.glob`` directly and applying the same post-filters the
+    component applies. The tree includes monotonicity traps: directories
+    whose own name matches a credential rule but whose children do not
+    (the walker must still descend), and a wholly denied ``.git`` subtree
+    (the walker must prune it without changing the filtered result).
+    """
+
+    PATTERNS = [
+        "*",
+        "*.py",
+        "notes.txt",
+        "NOTES.TXT",
+        "**",
+        "**/*",
+        "**/*.py",
+        "**/",
+        "*/",
+        "sub/*",
+        "sub/",
+        "sub/**",
+        "**/**",
+        "s*b",
+        "no*es.txt",
+        "notes[.]txt",
+        "**/deep/*",
+        "UPPER.*",
+        "**/b.py",
+        "sub/*/c.py",
+        "a/**",
+    ]
+
+    @pytest.fixture
+    def rich_tree(self, sandbox: Path) -> Path:
+        (sandbox / "UPPER.TXT").write_text("upper", encoding="utf-8")
+        (sandbox / "a").mkdir()
+        (sandbox / "a" / "leaf.txt").write_text("leaf", encoding="utf-8")
+        deep = sandbox / "subdir" / "deep"
+        deep.mkdir(parents=True)
+        (deep / "c.py").write_text("c = 1\n", encoding="utf-8")
+        (sandbox / "subdir" / "b.py").write_text("b = 1\n", encoding="utf-8")
+        # Monotonicity traps: the directory names match a credential rule,
+        # their children do not, so the walker must still descend.
+        (sandbox / "id_rsa").mkdir()
+        (sandbox / "id_rsa" / "notes2.txt").write_text("allowed child", encoding="utf-8")
+        (sandbox / ".env").mkdir()
+        (sandbox / ".env" / "inside.txt").write_text("allowed child", encoding="utf-8")
+        # Wholly denied subtree: native glob walks it, the post-filter drops
+        # all of it; the pruned walker must produce the same filtered set.
+        (sandbox / ".git").mkdir()
+        (sandbox / ".git" / "config").write_text("[core]", encoding="utf-8")
+        objects = sandbox / ".git" / "objects"
+        objects.mkdir()
+        (objects / "pack.pack").write_text("bin", encoding="utf-8")
+        return sandbox
+
+    @pytest.mark.parametrize("pattern", PATTERNS)
+    def test_matches_native_glob(self, component: FileSystemToolComponent, rich_tree: Path, pattern: str) -> None:
+        root = rich_tree.resolve()
+        expected: set[str] = set()
+        for candidate in rich_tree.glob(pattern):
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            if not resolved.is_relative_to(root):
+                continue
+            relative = str(resolved.relative_to(root))
+            if filesystem_module._check_deny_list(relative):
+                continue
+            expected.add(relative)
+
+        result = component._glob_search(pattern)
+
+        assert result.get("status") == "ok", result
+        assert set(result["matches"]) == expected, (
+            f"pattern {pattern!r}: pruned walker diverged from native Path.glob "
+            f"(only in walker={sorted(set(result['matches']) - expected)}, "
+            f"only in native={sorted(expected - set(result['matches']))})"
+        )
+        assert result["truncated"] is False, f"pattern {pattern!r} truncated on a tiny tree"
+
+    def test_double_star_suffix_behaves_like_native(self, component: FileSystemToolComponent) -> None:
+        # pathlib accepts ``x**`` from 3.13 onward (no matches); older
+        # versions raise ValueError. The walker delegates, so it inherits
+        # whatever the running interpreter does.
+        if sys.version_info >= (3, 13):
+            result = component._glob_search("x**")
+            assert result.get("status") == "ok", result
+            assert result["matches"] == []
+        else:
+            with pytest.raises(ValueError, match="Invalid pattern"):
+                component._glob_search("x**")
+
+    def test_absolute_pattern_raises_like_native_pathlib(self, component: FileSystemToolComponent) -> None:
+        with pytest.raises(NotImplementedError, match="Non-relative"):
+            component._glob_search("/*")
