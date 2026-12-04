@@ -172,7 +172,7 @@ class LangflowAdapter:
         return ()
 
     def error_events(self, error: BaseException) -> Iterable[StreamEvent]:
-        payload = {"event": "error", "data": {"error": str(error)}}
+        payload = {"event": "error", "data": {"error": str(error) or "Unknown error"}}
         return (StreamEvent(type="error", data_json=json.dumps(payload)),)
 
     def cancel_events(self, reason: str) -> Iterable[StreamEvent]:

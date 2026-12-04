@@ -214,8 +214,12 @@ def test_background_supported_but_job_routes_suppressed():
     assert body["flow_id"] == _FLOW_ID
 
 
-def test_developer_api_guard_403_when_enabled_and_setting_off():
-    """With the guard on and the lfx setting at its default (off), the router 403s."""
+def test_developer_api_guard_403_when_enabled_and_setting_off(monkeypatch):
+    """With the guard on and the setting explicitly off, the router 403s."""
+    from lfx.services.deps import get_settings_service
+
+    # The setting now defaults to True (the API is GA), so turn it off explicitly.
+    monkeypatch.setattr(get_settings_service().settings, "developer_api_enabled", False)
     host = _FakeHost(_echo_graph())
     app = FastAPI()
     app.include_router(create_workflow_router(host, developer_api_guard=True))
@@ -223,6 +227,16 @@ def test_developer_api_guard_403_when_enabled_and_setting_off():
     resp = client.post("/workflows", json={"flow_id": _FLOW_ID, "input_value": "x", "mode": "sync"})
     assert resp.status_code == 403
     assert resp.json()["detail"]["code"] == "DEVELOPER_API_DISABLED"
+
+
+def test_developer_api_guard_passes_at_default_setting():
+    """The setting defaults to True (GA), so the guard lets a request through."""
+    host = _FakeHost(_echo_graph())
+    app = FastAPI()
+    app.include_router(create_workflow_router(host, developer_api_guard=True))
+    client = TestClient(app)
+    resp = client.post("/workflows", json={"flow_id": _FLOW_ID, "input_value": "hello", "mode": "sync"})
+    assert resp.status_code == 200, resp.text
 
 
 if __name__ == "__main__":
