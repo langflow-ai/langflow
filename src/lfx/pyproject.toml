@@ -149,7 +149,7 @@ testpaths = ["tests"]
 python_files = "test_*.py"
 python_classes = "Test*"
 python_functions = "test_*"
-addopts = "-v --tb=short --strict-markers --disable-warnings --color=yes"
+addopts = "-v --tb=short --strict-markers --disable-warnings --color=yes -p lfx.testing.strict_mocks"
 markers = [
     "unit: Unit tests",
     "integration: Integration tests",
