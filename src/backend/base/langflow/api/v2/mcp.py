@@ -201,6 +201,11 @@ async def get_server_list(
     stays a runnable ``mcpServers`` map. ``storage_service`` / ``settings_service``
     are retained for signature compatibility with every caller.
     """
+    rows = await _list_server_rows(current_user, session)
+    return {"mcpServers": {row.name: decrypt_mcp_config(row.config or {}) for row in rows}}
+
+
+async def _list_server_rows(current_user: CurrentActiveUser, session: DbSession):
     _ensure_mcp_management_allowed()
     # Order by created_at so the list is stable and preserves insertion order, matching
     # the legacy file (a dict) that callers and the UI relied on (e.g. the starter
@@ -208,8 +213,7 @@ async def get_server_list(
     result = await session.exec(
         select(MCPServer).where(MCPServer.user_id == current_user.id).order_by(MCPServer.created_at)
     )
-    servers = {row.name: decrypt_mcp_config(row.config or {}) for row in result.all()}
-    return {"mcpServers": servers}
+    return result.all()
 
 
 async def _read_legacy_mcp_file(
@@ -306,13 +310,26 @@ async def get_server(
     if server_list is not None:
         return server_list["mcpServers"].get(server_name)
 
+    row = await _get_server_row(server_name, current_user, session)
+    return decrypt_mcp_config(row.config or {}) if row is not None else None
+
+
+async def get_server_for_execution(
+    server_name: str, current_user: CurrentActiveUser, session: DbSession
+) -> tuple[dict | None, bool]:
+    """Return the stored config and whether it may use account variables."""
+    _ensure_mcp_management_allowed()
+    row = await _get_server_row(server_name, current_user, session)
+    if row is None or not row.config:
+        return None, False
+    return decrypt_mcp_config(row.config), row.allows_variable_resolution
+
+
+async def _get_server_row(server_name: str, current_user: CurrentActiveUser, session: DbSession) -> MCPServer | None:
     result = await session.exec(
         select(MCPServer).where(MCPServer.user_id == current_user.id, MCPServer.name == server_name)
     )
-    row = result.first()
-    if row is None:
-        return None
-    return decrypt_mcp_config(row.config or {})
+    return result.first()
 
 
 # Define a Get servers endpoint
@@ -320,7 +337,7 @@ async def get_server(
 async def get_servers(
     current_user: CurrentActiveUser,
     session: DbSession,
-    storage_service: Annotated[StorageService, Depends(get_storage_service)],
+    storage_service: Annotated[StorageService, Depends(get_storage_service)],  # noqa: ARG001
     settings_service: Annotated[SettingsService, Depends(get_settings_service)],
     *,
     action_count: bool | None = None,
@@ -328,13 +345,14 @@ async def get_servers(
     """Get the list of available servers."""
     import asyncio
 
-    server_list = await get_server_list(current_user, session, storage_service, settings_service)
+    rows = await _list_server_rows(current_user, session)
 
     if not action_count:
-        # Return only the server names, with mode and toolsCount as None
-        return [{"name": server_name, "mode": None, "toolsCount": None} for server_name in server_list["mcpServers"]]
+        return [{"name": row.name, "mode": None, "toolsCount": None} for row in rows]
 
-    for server_config in server_list["mcpServers"].values():
+    configs = {row.name: decrypt_mcp_config(row.config or {}) for row in rows}
+    managed_names = {row.name for row in rows if row.allows_variable_resolution}
+    for server_config in configs.values():
         ensure_mcp_stdio_access(server_config, current_user, settings_service.settings)
 
     # Load variables once: AsyncSession cannot be used concurrently by discovery workers.
@@ -375,19 +393,18 @@ async def get_servers(
     }
 
     async def check_server(server_name: str) -> dict:
-        """Discover one server using the current account's resolved variable map."""
+        """Discover tools with the variable scope of the saved server."""
+        server_variables = request_variables if server_name in managed_names else None
         server_info: dict[str, str | int | None] = {"name": server_name, "mode": None, "toolsCount": None}
         async with discovery_clients() as (mcp_stdio_client, mcp_streamable_http_client):
             try:
                 mode, tool_list, _ = await update_tools(
                     server_name=server_name,
-                    server_config=server_list["mcpServers"][server_name],
+                    server_config=configs[server_name],
                     mcp_stdio_client=mcp_stdio_client,
                     mcp_streamable_http_client=mcp_streamable_http_client,
-                    request_variables=request_variables,
-                    # These are read straight from the variable table above, so they are the
-                    # DB-backed set the URL is allowed to resolve from.
-                    url_variables=request_variables,
+                    request_variables=server_variables,
+                    url_variables=server_variables,
                     current_user_id=current_user.id,
                     strict_variables=strict_variables,
                 )
@@ -438,7 +455,7 @@ async def get_servers(
         return server_info
 
     return await run_server_checks(
-        list(server_list["mcpServers"]),
+        list(configs),
         check_server,
         timeout=settings_service.settings.mcp_server_timeout,
     )
@@ -460,7 +477,7 @@ async def get_server_endpoint(
 
 
 def _derive_transport(config: dict) -> str | None:
-    """Best-effort transport label stored alongside the row (informational)."""
+    """Label the transport for servers saved through the MCP server manager."""
     if config.get("command"):
         return "stdio"
     return config.get("type") or ("streamable-http" if config.get("url") else None)

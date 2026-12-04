@@ -1,15 +1,14 @@
-# Warning, do not check out untrusted code with
-# the pull_request_target event.
-name: Label PRs with Conventional Commits
+# Validate pull request conventions without running with write access.
+name: Validate PR
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize]
   merge_group:
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
+  issues: read
+  pull-requests: read
 
 jobs:
   validate-pr:
@@ -24,55 +23,5 @@ jobs:
           issue: false
           timeout: 15
 
-  label:
-    needs: validate-pr
-    name: Label PR
-    runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.user.type != 'Bot' }}
-    steps:
-      - name: Apply conventional release label
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const typeLabels = {
-              feat: "enhancement",
-              fix: "bug",
-              docs: "documentation",
-              style: "style",
-              refactor: "refactor",
-              perf: "performance",
-              test: "test",
-              chore: "chore",
-              build: "build",
-            };
-            const match = context.payload.pull_request.title.match(
-              /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:\s*/,
-            );
-            if (!match || !typeLabels[match[1]]) {
-              return;
-            }
-
-            const configuredLabels = [...new Set(Object.values(typeLabels))];
-            const currentLabels = new Set(
-              context.payload.pull_request.labels.map((label) => label.name),
-            );
-            for (const label of configuredLabels) {
-              if (!currentLabels.has(label)) {
-                continue;
-              }
-              try {
-                await github.rest.issues.removeLabel({
-                  ...context.repo,
-                  issue_number: context.issue.number,
-                  name: label,
-                });
-              } catch (error) {
-                if (error.status !== 404) throw error;
-              }
-            }
-
-            await github.rest.issues.addLabels({
-              ...context.repo,
-              issue_number: context.issue.number,
-              labels: [typeLabels[match[1]]],
-            });
+# Release labels are applied by conventional-labels-on-validation.yml after
+# this read-only workflow succeeds.
