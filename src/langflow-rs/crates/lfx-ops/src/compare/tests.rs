@@ -5,22 +5,20 @@ use std::fmt::Write as _;
 use crate::json::FlowValue;
 use sha2::{Digest, Sha256};
 
-use crate::compare::Result;
 use crate::compare::canonical_form::{
     CanonicalForm, CanonicalRef, canonical_edge, canonical_equal, canonical_graph, canonical_node,
 };
 use crate::compare::graph_hash::{HashWriter, flow_part, write_part};
 use crate::flow::model::FLOW_MODEL;
 use crate::flow_value;
-use crate::json::NonFinite;
 
 use super::*;
 
-/// Flow data in canonical graph form, as RFC 8785 text.
-fn canonical_graph_json(flow: &FlowValue) -> Result<String> {
+/// Flow data in canonical graph form, as text.
+fn canonical_graph_json(flow: &FlowValue) -> String {
     let mut out = HashWriter::text();
-    write_part(flow_part(flow), &mut out)?;
-    Ok(out.into_text())
+    write_part(flow_part(flow), &mut out);
+    out.into_text()
 }
 
 #[test]
@@ -31,7 +29,7 @@ fn graphs_compare_their_canonical_forms() {
         "nodes": [
             {"id": "b", "selected": true, "data": {"node": {"template": {}}}},
             {"id": "a", "data": {"node": {"last_updated": "x", "template": {
-                "rows": {"type": "table", "value": [{"__id__": "r2", "__pos__": 2}, {"__id__": "r1", "__pos__": 1.0}]}
+                "rows": {"type": "table", "value": [{"__id__": "r2", "__pos__": 2}, {"__id__": "r1", "__pos__": 1}]}
             }}}},
         ],
         "edges": [{"id": "e", "sourceHandle": "{œnameœ: œoutœ}", "animated": true}],
@@ -45,13 +43,13 @@ fn graphs_compare_their_canonical_forms() {
         ],
         "edges": [{"id": "e", "sourceHandle": "{œnameœ:œoutœ}"}],
     });
-    assert!(graphs_equal(&left, &right).unwrap());
-    assert_eq!(graph_hash(&left).unwrap(), graph_hash(&right).unwrap());
+    assert!(graphs_equal(&left, &right));
+    assert_eq!(graph_hash(&left), graph_hash(&right));
 
     let mut changed = right.clone();
     changed["nodes"][1]["data"]["node"]["template"]["x"] = flow_value!(1);
-    assert!(!graphs_equal(&left, &changed).unwrap());
-    assert_ne!(graph_hash(&left).unwrap(), graph_hash(&changed).unwrap());
+    assert!(!graphs_equal(&left, &changed));
+    assert_ne!(graph_hash(&left), graph_hash(&changed));
 }
 
 #[rustfmt::skip]
@@ -87,16 +85,13 @@ fn graph_hash_streams_the_canonical_text() {
     let all = fixture_graphs();
     assert!(all.len() > 500, "only {} graphs", all.len());
     for graph in &all {
-        let Ok(text) = canonical_graph_json(graph) else {
-            assert!(graph_hash(graph).is_err());
-            continue;
-        };
+        let text = canonical_graph_json(graph);
         let digest = Sha256::digest(text.as_bytes());
         let hex = digest.iter().fold(String::new(), |mut hex, byte| {
             write!(hex, "{byte:02x}").ok();
             hex
         });
-        assert_eq!(graph_hash(graph).unwrap(), hex, "{graph}");
+        assert_eq!(graph_hash(graph), hex, "{graph}");
     }
 }
 
@@ -107,21 +102,18 @@ fn a_loaded_graph_hashes_as_its_value_does() {
         let Ok(state) = crate::GraphState::new(graph) else {
             continue;
         };
-        assert_eq!(
-            state.graph_hash(),
-            graph_hash(&state.to_value()).map_err(crate::Error::from)
-        );
+        assert_eq!(state.graph_hash(), graph_hash(&state.to_value()));
         loaded += 1;
     }
     assert!(loaded > 300, "only {loaded} graphs loaded");
 }
 
 /// A comparison that makes every node canonical before it compares.
-fn graphs_equal_eager(left: &FlowValue, right: &FlowValue) -> Result<bool> {
+fn graphs_equal_eager(left: &FlowValue, right: &FlowValue) -> bool {
     fn eager(canon: CanonicalForm<'_>) -> CanonicalForm<'_> {
         match canon {
             CanonicalForm::Node(node) => canonical_node(node),
-            CanonicalForm::Edge(edge) => canonical_edge(edge).unwrap(),
+            CanonicalForm::Edge(edge) => canonical_edge(edge),
             CanonicalForm::Object(map) => CanonicalForm::Object(
                 map.into_iter()
                     .map(|(key, value)| (key, eager(value)))
@@ -155,11 +147,15 @@ fn graphs<'v>(value: &'v FlowValue, out: &mut Vec<&'v FlowValue>) {
 /// The graph with its nodes in reverse order, and `number` under `key`
 /// on each node.
 fn reshuffled(graph: &FlowValue, key: &str, number: &str) -> FlowValue {
+    let number = match number {
+        "NaN" => FlowValue::from(f64::NAN),
+        text => serde_json::from_str(text).unwrap(),
+    };
     let mut graph = graph.clone();
     if let Some(FlowValue::Array(nodes)) = graph.get_mut("nodes") {
         nodes.reverse();
         for node in nodes.iter_mut().filter_map(FlowValue::as_object_mut) {
-            node.insert(key.to_owned(), serde_json::from_str(number).unwrap());
+            node.insert(key.to_owned(), number.clone());
         }
     }
     graph
@@ -185,34 +181,23 @@ fn graphs_equal_answers_as_the_eager_comparison() {
         for case in cases {
             let mut found = Vec::new();
             graphs(case, &mut found);
-            // A display-only key with a finite or an infinite number, and an
-            // infinite number where the comparison reads it.
+            // A display-only key with a finite or an infinite number, and
+            // NaN where the comparison reads it.
             let shuffled: Vec<FlowValue> = found
                 .iter()
                 .flat_map(|graph| {
                     [
                         reshuffled(graph, hidden, "1"),
                         reshuffled(graph, hidden, "1e400"),
-                        reshuffled(graph, "compared", "1e400"),
+                        reshuffled(graph, "compared", "NaN"),
                     ]
                 })
                 .collect();
-            let all: Vec<(&FlowValue, bool)> = found
-                .into_iter()
-                .chain(&shuffled)
-                .map(|graph| (graph, graph_hash(graph).is_err()))
-                .collect();
-            for &(left, left_refused) in &all {
-                for &(right, right_refused) in &all {
-                    // A refused graph is refused against any graph. The
-                    // eager comparison may stop early and answer not equal.
-                    let (new, old) = (graphs_equal(left, right), graphs_equal_eager(left, right));
-                    if left_refused || right_refused {
-                        assert_eq!(new, Err(NonFinite), "{left}\n{right}");
-                        assert!(!matches!(old, Ok(true)), "{left}\n{right}");
-                    } else {
-                        assert_eq!(new, old, "{left}\n{right}");
-                    }
+            let all: Vec<&FlowValue> = found.into_iter().chain(&shuffled).collect();
+            for left in &all {
+                for right in &all {
+                    let equal = graphs_equal(left, right);
+                    assert_eq!(equal, graphs_equal_eager(left, right), "{left}\n{right}");
                     pairs += 1;
                 }
             }

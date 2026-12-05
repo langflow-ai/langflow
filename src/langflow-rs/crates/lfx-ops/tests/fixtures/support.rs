@@ -135,7 +135,7 @@ fn json_matches(actual: &FlowValue, expected: &FlowValue) -> bool {
         {
             is_alphanumeric_id(id, 10)
         }
-        (FlowValue::Number(a), FlowValue::Number(b)) => a.as_f64() == b.as_f64(),
+        (FlowValue::Number(a), FlowValue::Number(b)) => Some(a.as_f64()) == Some(b.as_f64()),
         (FlowValue::Object(a), FlowValue::Object(b)) => {
             a.len() == b.len()
                 && a.iter()

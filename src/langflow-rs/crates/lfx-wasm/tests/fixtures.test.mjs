@@ -184,7 +184,7 @@ cases("canonical_cases.json", "graphs", (c) => {
 
 cases("validation_cases.json", "cases", (c) => {
   const base = "base" in c ? dump(c.base) : undefined;
-  const result = outcome(() => parse(ops.validate(graphText(c, "flow"), base, c.check_values ?? true)));
+  const result = outcome(() => parse(ops.validate(graphText(c, "flow"), base)));
   const actual = result.error ? { error: failure(result.error) } : { violations: result.value };
   check(strict, "violations", actual, c.error ? { error: c.error } : { violations: c.violations });
 });

@@ -68,7 +68,7 @@ fn backward_case(case: &FlowValue) -> Result<(), Failed> {
             .map_err(|error| format!("a backward operation is refused: {error}"))?;
     }
     let restored = state.to_value();
-    if graphs_equal(&restored, base).map_err(|error| error.to_string())? {
+    if graphs_equal(&restored, base) {
         return Ok(());
     }
     Err(format!(
@@ -103,7 +103,7 @@ fn undo_case(case: &FlowValue) -> Result<(), Failed> {
         .apply(undo, ApplyOptions::default())
         .map_err(|error| format!("the undo is refused: {error}"))?;
     let restored = state.to_value();
-    if graphs_equal(&restored, base).map_err(|error| error.to_string())? {
+    if graphs_equal(&restored, base) {
         return Ok(());
     }
     Err(format!("the undo does not restore the base: {}", compact(&restored)).into())
@@ -115,14 +115,13 @@ fn rows(case: &FlowValue, key: &str) -> Vec<FlowValue> {
 
 fn assign(case: &FlowValue) -> Result<(), Failed> {
     let mut assigned = rows(case, "rows");
-    assign_row_ids(&mut assigned, case.get("previous"), Renumber::WhenNoRoom)
-        .map_err(|error| error.to_string())?;
+    assign_row_ids(&mut assigned, case.get("previous"), Renumber::WhenNoRoom);
     assert_json_matches("rows", &FlowValue::Array(assigned), &case["expected"])
 }
 
 fn append(case: &FlowValue) -> Result<(), Failed> {
     let mut appended = rows(case, "rows");
-    append_table_rows(&mut appended, &rows(case, "new_rows")).map_err(|error| error.to_string())?;
+    append_table_rows(&mut appended, &rows(case, "new_rows"));
     assert_json_matches("rows", &FlowValue::Array(appended), &case["expected"])
 }
 
@@ -132,8 +131,7 @@ fn assign_nodes(case: &FlowValue) -> Result<(), Failed> {
         &flow_value!({"nodes": &case["previous"]}),
         &mut target,
         Renumber::WhenNoRoom,
-    )
-    .map_err(|error| error.to_string())?;
+    );
     assert_json_matches("nodes", &target["nodes"], &case["expected"])
 }
 

@@ -11,7 +11,6 @@ use crate::map::hash::{HashMap, IndexSet, State};
 
 use crate::flow::model::KeyedList;
 use crate::json::serialize::quoted;
-use crate::json::{as_double, is_finite_number, utf16_cmp};
 
 /// The array index of each item of one keyed list, by key, and the rules the list breaks.
 ///
@@ -240,11 +239,8 @@ pub(crate) fn item_order(keyed: &KeyedList, items: &[FlowValue]) -> Vec<usize> {
     let keys: Option<Vec<(f64, &str)>> = items
         .iter()
         .map(|item| {
-            let position = match item.as_object()?.get(&keyed.position)? {
-                FlowValue::Number(number) if is_finite_number(number) => as_double(number),
-                _ => return None,
-            };
-            Some((position, keyed.key_of(item)?))
+            let position = Position::try_from(item.as_object()?.get(&keyed.position)?).ok()?;
+            Some((position.value, keyed.key_of(item)?))
         })
         .collect();
     let mut order: Vec<usize> = (0..items.len()).collect();
@@ -253,7 +249,7 @@ pub(crate) fn item_order(keyed: &KeyedList, items: &[FlowValue]) -> Vec<usize> {
             keys[a]
                 .0
                 .total_cmp(&keys[b].0)
-                .then_with(|| utf16_cmp(keys[a].1, keys[b].1))
+                .then_with(|| keys[a].1.cmp(keys[b].1))
         });
     }
     order
@@ -278,18 +274,23 @@ pub(crate) struct Position {
     integer: bool,
 }
 
+/// Whether a value is a valid position: a number that is finite as a double.
+pub(crate) fn is_row_position(value: &FlowValue) -> bool {
+    value.as_f64().is_some_and(f64::is_finite)
+}
+
 /// The position a value holds, when it is a finite number.
 impl TryFrom<&FlowValue> for Position {
     type Error = ();
 
     fn try_from(value: &FlowValue) -> Result<Self, ()> {
-        match value {
-            FlowValue::Number(number) if is_finite_number(number) => Ok(Self {
-                value: as_double(number),
-                integer: number.is_integer(),
-            }),
-            _ => Err(()),
-        }
+        let number = value.as_number().ok_or(())?;
+        let value = number.as_f64();
+        let integer = number.is_integer();
+        value
+            .is_finite()
+            .then_some(Self { value, integer })
+            .ok_or(())
     }
 }
 
@@ -313,7 +314,7 @@ impl Position {
         if self.integer && whole as f64 == self.value {
             FlowValue::from(whole)
         } else {
-            crate::json::Number::from_f64(self.value).map_or(FlowValue::Null, FlowValue::Number)
+            FlowValue::from(self.value)
         }
     }
 }

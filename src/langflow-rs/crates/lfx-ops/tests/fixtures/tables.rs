@@ -52,21 +52,19 @@ fn assign(case: &FlowValue) -> Result<(), Failed> {
         &mut rows,
         case.get("previous").filter(|previous| !previous.is_null()),
         Renumber::Never,
-    )
-    .map_err(|error| error.to_string())?;
+    );
     assert_json_matches("assigned rows", &FlowValue::Array(rows), &case["expected"])
 }
 
 fn assign_node(case: &FlowValue) -> Result<(), Failed> {
     let mut node = case["node"].clone();
-    assign_table_row_ids(&mut node, Renumber::Never).map_err(|error| error.to_string())?;
+    assign_table_row_ids(&mut node, Renumber::Never);
     assert_json_matches("node", &node, &case["expected"])
 }
 
 fn assign_changed(case: &FlowValue) -> Result<(), Failed> {
     let mut target = case["target"].clone();
-    assign_changed_table_row_ids(&case["base"], &mut target, Renumber::Never)
-        .map_err(|error| error.to_string())?;
+    assign_changed_table_row_ids(&case["base"], &mut target, Renumber::Never);
     assert_json_matches("target", &target, &case["expected"])
 }
 

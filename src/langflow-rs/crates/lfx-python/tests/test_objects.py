@@ -12,7 +12,7 @@ import json
 import math
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from lfx_native import ops
@@ -20,8 +20,10 @@ from lfx_native import ops
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from lfx_native._native import Json
 
-def nested(depth: int, leaf: object, *, as_dict: bool = False) -> object:
+
+def nested(depth: int, leaf: Json, *, as_dict: bool = False) -> Json:
     for _ in range(depth):
         leaf = {"x": leaf} if as_dict else [leaf]
     return leaf
@@ -67,13 +69,6 @@ def test_a_lone_surrogate_is_refused(value):
     assert (refused.value.kind, refused.value.code) == ("FlowDataValidationError", "FLOW_GRAPH_INVALID")
 
 
-@pytest.mark.parametrize("number", [math.nan, math.inf, -math.inf], ids=["nan", "inf", "-inf"])
-def test_a_number_that_is_not_finite_is_refused(number):
-    with pytest.raises(ops.EngineError) as refused:
-        ops.canonical_json({"n": number})
-    assert refused.value.code == "FLOW_GRAPH_INVALID"
-
-
 @pytest.mark.parametrize("value", [{1: "a"}, {"a": {1, 2}}, {"a": object()}], ids=["int key", "set", "object"])
 def test_a_value_that_is_not_json_is_a_type_error(value):
     with pytest.raises(TypeError):
@@ -95,7 +90,7 @@ FLOW = {
 }
 
 
-def set_value(value: object) -> list[dict]:
+def set_value(value: object) -> list[dict[str, Any]]:
     return [
         {
             "type": "update_nodes",
@@ -106,7 +101,9 @@ def set_value(value: object) -> list[dict]:
     ]
 
 
-@pytest.mark.parametrize("value", [1, 1.0, -0.0, 12345678901234567890123, 0.1, "é", None, True], ids=repr)
+@pytest.mark.parametrize(
+    "value", [1, 1.0, -0.0, 12345678901234567890123, 0.1, math.nan, math.inf, -math.inf, "é", None, True], ids=repr
+)
 def test_values_come_back_as_given(value):
     state = ops.GraphState(FLOW)
     state.apply(set_value(value))
@@ -145,7 +142,7 @@ def test_a_result_shares_each_key_as_json_loads_does():
         "edges": [],
     }
 
-    def data_key(node: dict) -> str:
+    def data_key(node: dict[str, Any]) -> str:
         return next(key for key in node if key == "data")
 
     first, second = ops.GraphState(flow).to_dict()["nodes"]
@@ -160,14 +157,14 @@ def test_threads_share_one_state():
     flow = {"nodes": [{"id": "a", "data": {"node": {"template": template}}}], "edges": []}
     state = ops.GraphState(flow)
 
-    def both(marker: str) -> list[dict]:
+    def both(marker: str) -> list[dict[str, Any]]:
         updates = [
             {"id": "a", "op": "set_field", "path": ["data", "node", "template", field, "value"], "value": marker}
             for field in ("t", "u")
         ]
         return [{"type": "update_nodes", "updates": updates}]
 
-    def fields(graph: dict) -> tuple[str, str]:
+    def fields(graph: dict[str, Any]) -> tuple[str, str]:
         template = graph["nodes"][0]["data"]["node"]["template"]
         return template["t"]["value"], template["u"]["value"]
 
@@ -181,7 +178,7 @@ def test_threads_share_one_state():
         finally:
             done.set()
 
-    def read(graph: Callable[[], dict]) -> None:
+    def read(graph: Callable[[], dict[str, Any]]) -> None:
         while not done.is_set():
             try:
                 first, second = fields(graph())
@@ -273,7 +270,7 @@ def test_a_small_call_keeps_the_gil():
     assert elapsed < SMALL_CALLS_SECONDS
 
 
-def value_of(graph: dict) -> object:
+def value_of(graph: dict[str, Any]) -> object:
     return graph["nodes"][0]["data"]["node"]["template"]["t"]["value"]
 
 
@@ -375,7 +372,7 @@ def test_a_refused_batch_is_not_staged():
     assert state.to_dict() == FLOW
 
 
-def changed(value: object) -> dict:
+def changed(value: object) -> dict[str, Any]:
     flow = json.loads(json.dumps(FLOW))
     flow["nodes"][0]["data"]["node"]["template"]["t"]["value"] = value
     return flow
@@ -410,10 +407,10 @@ def test_a_plain_graph_refuses_what_the_functions_refuse():
         violation["code"] for violation in ops.validate({"nodes": [{"data": {}}], "edges": []})
     ]
     with pytest.raises(ops.EngineError) as refused:
-        ops.GraphPlain(changed(math.inf))
+        ops.GraphPlain(changed("\ud800"))
     assert refused.value.code == "FLOW_GRAPH_INVALID"
     with pytest.raises(TypeError):
-        ops.GraphPlain(FLOW).equals(FLOW)
+        ops.GraphPlain(FLOW).equals(FLOW)  # pyright: ignore[reportArgumentType]
 
 
 def test_threads_share_one_plain_graph():
@@ -526,4 +523,4 @@ def test_text_sha256_matches_hashlib_for_str_and_bytes(text: str) -> None:
 
 def test_text_sha256_refuses_other_types() -> None:
     with pytest.raises(TypeError, match="text must be str or bytes"):
-        ops.text_sha256(bytearray(b"abc"))
+        ops.text_sha256(bytearray(b"abc"))  # pyright: ignore[reportArgumentType]

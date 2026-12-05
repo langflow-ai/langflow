@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 
 use crate::flow::deserialize::{DeserializeError, Place};
 use crate::flow::list::ListError;
-use crate::json::NonFinite;
 
 use crate::violation::{Violation, ViolationCode};
 
@@ -125,13 +124,6 @@ impl Error {
     pub fn graph_message(message: impl Into<String>) -> Self {
         Self::graph(message, Vec::new())
     }
-
-    /// A value that is not a valid JSON number as JavaScript reads it.
-    pub(crate) fn non_finite() -> Self {
-        Self::graph_message(
-            "NaN, Infinity and integers too large for a double are not valid JSON numbers",
-        )
-    }
 }
 
 impl DeserializeError {
@@ -158,11 +150,5 @@ impl DeserializeError {
 impl From<ListError> for Error {
     fn from(error: ListError) -> Self {
         Self::invalid(error.0)
-    }
-}
-
-impl From<NonFinite> for Error {
-    fn from(_: NonFinite) -> Self {
-        Self::non_finite()
     }
 }

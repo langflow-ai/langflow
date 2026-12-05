@@ -6,78 +6,12 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 
 use crate::json::serialize;
-use crate::json::{FlowObj, FlowStr, FlowValue, Number};
+use crate::json::{FlowObj, FlowStr, FlowValue};
 use sha2::{Digest, Sha256};
 
-use crate::compare::Result;
 use crate::flow::edge_handle::{HANDLE_KEYS, parse_handle};
 use crate::flow::list::item_order;
 use crate::flow::model::{FLOW_MODEL, KeyedList, OUTPUTS_PATH, field_value_path};
-use crate::json::{finite_double, utf16_cmp};
-
-/// Largest integer a JavaScript number holds exactly.
-pub(crate) const MAX_SAFE_INTEGER: i128 = 1 << 53;
-/// ECMAScript prints numbers below 1e21 in plain notation.
-const MAX_PLAIN_EXPONENT: i32 = 21;
-const MIN_PLAIN_EXPONENT: i32 = -6;
-
-pub(crate) fn format_double(value: f64, out: &mut Vec<u8>) {
-    if value == 0.0 {
-        out.push(b'0');
-        return;
-    }
-    if value < 0.0 {
-        out.push(b'-');
-    }
-    // `{:e}` gives the same shortest digits as ECMAScript. Only the layout differs.
-    let shortest = format!("{:e}", value.abs());
-    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let k = i32::try_from(digits.len()).unwrap_or(i32::MAX);
-    // value == 0.<digits> * 10^n
-    let n = exponent.parse::<i32>().unwrap_or(0) + 1;
-    let zeros = |out: &mut Vec<u8>, count: i32| {
-        out.extend(std::iter::repeat_n(
-            b'0',
-            usize::try_from(count).unwrap_or(0),
-        ));
-    };
-    if k <= n && n <= MAX_PLAIN_EXPONENT {
-        out.extend_from_slice(digits.as_bytes());
-        zeros(out, n - k);
-    } else if 0 < n && n <= MAX_PLAIN_EXPONENT {
-        let (whole, fraction) = digits.split_at(usize::try_from(n).unwrap_or(0));
-        write!(out, "{whole}.{fraction}").ok();
-    } else if MIN_PLAIN_EXPONENT < n && n <= 0 {
-        out.extend_from_slice(b"0.");
-        zeros(out, -n);
-        out.extend_from_slice(digits.as_bytes());
-    } else {
-        let e = n - 1;
-        let (first, rest) = digits.split_at(1);
-        out.extend_from_slice(first.as_bytes());
-        if !rest.is_empty() {
-            write!(out, ".{rest}").ok();
-        }
-        write!(out, "e{}{}", if e >= 0 { '+' } else { '-' }, e.abs()).ok();
-    }
-}
-
-/// Print a number as RFC 8785 does, which is JavaScript's `Number::toString`.
-fn format_number(number: &Number, out: &mut HashWriter) -> Result<()> {
-    let double = finite_double(number)?;
-    if number.is_integer() {
-        // An integer prints exactly while JavaScript holds it exactly.
-        if let Some(integer) = number.as_i128()
-            && integer.abs() <= MAX_SAFE_INTEGER
-        {
-            write!(out.buf, "{integer}").ok();
-            return Ok(());
-        }
-    }
-    format_double(double, &mut out.buf);
-    Ok(())
-}
 
 /// The canonical text that a [`HashWriter`] holds before it gives it to the hash.
 const HASH_CHUNK: usize = 1 << 16;
@@ -132,47 +66,47 @@ impl HashWriter {
     }
 }
 
-/// Write a stored string as RFC 8785 does.
+/// Write a stored string as JSON text.
 fn write_string(value: &FlowStr, out: &mut HashWriter) {
     value.write(&mut out.buf);
 }
 
-fn write_canonical(value: &FlowValue, out: &mut HashWriter) -> Result<()> {
+fn write_canonical(value: &FlowValue, out: &mut HashWriter) {
     match value {
         FlowValue::Null => out.put(b"null"),
         FlowValue::Bool(true) => out.put(b"true"),
         FlowValue::Bool(false) => out.put(b"false"),
-        FlowValue::Number(number) => format_number(number, out)?,
+        // NaN and Infinity are `NaN` and `inf`, so they do not hash as `null`.
+        FlowValue::Number(number) if number.is_finite() => {
+            write!(out.buf, "{number}").expect("in memory")
+        }
+        FlowValue::Number(number) => write!(out.buf, "{}", number.as_f64()).expect("in memory"),
         FlowValue::String(string) => write_string(string, out),
-        FlowValue::Array(items) => write_list(out, (b'[', b']'), items, write_canonical)?,
+        FlowValue::Array(items) => write_list(out, (b'[', b']'), items, write_canonical),
         FlowValue::Object(map) => {
             let write_entry = |(key, value): (&FlowStr, &FlowValue), out: &mut HashWriter| {
                 write_string(key, out);
                 out.put(b":");
-                write_canonical(value, out)
+                write_canonical(value, out);
             };
             // Most objects keep the order they were written in, often sorted.
-            if map.keys().is_sorted_by(|a, b| utf16_cmp(a, b).is_lt()) {
-                write_list(out, (b'{', b'}'), map.iter(), write_entry)?;
+            if map.keys().is_sorted_by(|a, b| a.as_str() < b.as_str()) {
+                write_list(out, (b'{', b'}'), map.iter(), write_entry);
             } else {
                 let mut entries: Vec<(&FlowStr, &FlowValue)> = map.iter().collect();
-                entries.sort_by(|a, b| utf16_cmp(a.0, b.0));
-                write_list(out, (b'{', b'}'), entries, write_entry)?;
+                entries.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+                write_list(out, (b'{', b'}'), entries, write_entry);
             }
         }
     }
-    Ok(())
 }
 
-/// Serialize a JSON value in RFC 8785 canonical form.
-///
-/// # Errors
-///
-/// A number that is not finite as JavaScript reads it.
-pub fn canonical_json(value: &FlowValue) -> Result<String> {
+/// A JSON value as canonical text: keys sorted, no spaces.
+#[must_use]
+pub fn canonical_json(value: &FlowValue) -> String {
     let mut out = HashWriter::text();
-    write_canonical(value, &mut out)?;
-    Ok(out.into_text())
+    write_canonical(value, &mut out);
+    out.into_text()
 }
 
 // --- The canonical text of a graph ----------------------------------------------------
@@ -322,7 +256,7 @@ fn entry_order_id(map: Option<&FlowObj>, hidden: bool) -> Option<&str> {
 fn id_order(ids: &[Option<&str>]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..ids.len()).collect();
     order.sort_by(|&a, &b| match (ids[a], ids[b]) {
-        (Some(a), Some(b)) => utf16_cmp(a, b),
+        (Some(a), Some(b)) => a.cmp(b),
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
         (None, None) => Ordering::Equal,
@@ -330,17 +264,17 @@ fn id_order(ids: &[Option<&str>]) -> Vec<usize> {
     order
 }
 
-pub(super) fn write_part(part: HashPart<'_>, out: &mut HashWriter) -> Result<()> {
+pub(super) fn write_part(part: HashPart<'_>, out: &mut HashWriter) {
     match part {
         HashPart::Raw(value) => write_canonical(value, out),
         HashPart::Owned(value) => write_canonical(&value, out),
         HashPart::Object(mut parts) => {
-            parts.sort_by(|a, b| utf16_cmp(&a.0, &b.0));
+            parts.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
             write_list(out, (b'{', b'}'), parts, |(key, part), out| {
                 key.write(&mut out.buf);
                 out.put(b":");
-                write_part(part, out)
-            })
+                write_part(part, out);
+            });
         }
         HashPart::Items(items) => write_list(out, (b'[', b']'), items, write_canonical),
         HashPart::Nodes(nodes) => {
@@ -350,8 +284,8 @@ pub(super) fn write_part(part: HashPart<'_>, out: &mut HashWriter) -> Result<()>
                 .map(|node| entry_order_id(node.as_object(), hidden))
                 .collect();
             write_list(out, (b'[', b']'), id_order(&ids), |index, out| {
-                write_part(node_part(&nodes[index]), out)
-            })
+                write_part(node_part(&nodes[index]), out);
+            });
         }
         HashPart::Edges(edges) => {
             let hidden = FLOW_MODEL.edge_view_state.contains("id");
@@ -366,8 +300,8 @@ pub(super) fn write_part(part: HashPart<'_>, out: &mut HashWriter) -> Result<()>
                 })
                 .collect();
             write_list(out, (b'[', b']'), id_order(&ids), |index, out| {
-                write_part(edge_part(edges[index]), out)
-            })
+                write_part(edge_part(edges[index]), out);
+            });
         }
     }
 }
@@ -377,18 +311,17 @@ fn write_list<T>(
     out: &mut HashWriter,
     (open, close): (u8, u8),
     items: impl IntoIterator<Item = T>,
-    mut write_item: impl FnMut(T, &mut HashWriter) -> Result<()>,
-) -> Result<()> {
+    mut write_item: impl FnMut(T, &mut HashWriter),
+) {
     out.buf.push(open);
     for (index, item) in items.into_iter().enumerate() {
         if index > 0 {
             out.buf.push(b',');
         }
-        write_item(item, out)?;
+        write_item(item, out);
         out.pass_on();
     }
     out.buf.push(close);
-    Ok(())
 }
 
 /// The canonical form of flow data, to write.
@@ -402,14 +335,11 @@ pub(super) fn flow_part(flow: &FlowValue) -> HashPart<'_> {
 /// The SHA-256 hex digest of flow data's canonical graph form.
 ///
 /// The text goes into the hash in chunks, so a large graph's text is never held.
-///
-/// # Errors
-///
-/// A number that is not finite as JavaScript reads it.
-pub fn graph_hash(flow: &FlowValue) -> Result<String> {
+#[must_use]
+pub fn graph_hash(flow: &FlowValue) -> String {
     let mut out = HashWriter::hash();
-    write_part(flow_part(flow), &mut out)?;
-    Ok(out.into_hex_digest())
+    write_part(flow_part(flow), &mut out);
+    out.into_hex_digest()
 }
 
 /// [`graph_hash`] of a loaded graph, from its top-level keys, nodes and edges.
@@ -417,7 +347,7 @@ pub(crate) fn loaded_graph_hash<'a>(
     root: &'a FlowObj,
     nodes: Vec<Cow<'a, FlowValue>>,
     edges: Vec<&'a FlowObj>,
-) -> Result<String> {
+) -> String {
     let mut parts = visible(root, |key| FLOW_MODEL.is_flow_view_state(key));
     set(&mut parts, "nodes", HashPart::Nodes(nodes));
     set(
@@ -426,6 +356,6 @@ pub(crate) fn loaded_graph_hash<'a>(
         HashPart::Edges(edges.into_iter().map(EdgeIn::Map).collect()),
     );
     let mut out = HashWriter::hash();
-    write_part(HashPart::Object(parts), &mut out)?;
-    Ok(out.into_hex_digest())
+    write_part(HashPart::Object(parts), &mut out);
+    out.into_hex_digest()
 }

@@ -35,7 +35,7 @@ pub(crate) fn changed_edges(base: &FlowValue, target: &FlowValue) -> Result<Vec<
         };
         let changed = match stored.get(edge.id().as_str()) {
             None => true,
-            Some(before) => edge_changed(before, edge)? || is_cut(edge, &removed),
+            Some(before) => edge_changed(before, edge) || is_cut(edge, &removed),
         };
         if changed {
             indexes.push(index);
@@ -93,7 +93,7 @@ fn removed_outputs(before: &FlowObj, after: &FlowObj, node_id: &str) -> Result<H
     };
     let outputs_after = after.get("outputs");
     if let Some(outputs_after) = outputs_after
-        && values_equal(outputs_before, outputs_after)?
+        && values_equal(outputs_before, outputs_after)
     {
         return Ok(HashSet::default());
     }

@@ -30,15 +30,15 @@ use crate::map::hash::{HashSet, IndexMap, State};
 
 use crate::compare::{KnownEqual, graphs_equal_given, values_equal};
 use crate::flow::deserialize::DeserializeError;
+use crate::flow::list::is_row_position;
 use crate::flow::model::{EntryExt, FLOW_MODEL, KeySet, KeyedList, TEMPLATE_PATH};
 use crate::flow::path::{Path, PathExt, Segment};
-use crate::json::is_row_position;
 use crate::op::ApplyOptions;
 use crate::op::operation::{FieldUpdate, NodePath, Operation};
 use crate::rule::edge::edge_changed;
 use crate::state::GraphState;
 use crate::state::plain::GraphPlain;
-use crate::validate::{Numbers, validate_flow_data};
+use crate::validate::validate_flow_data;
 use crate::violation::error::{Error, ErrorCode, ErrorKind, Result};
 
 /// Operations that turn one graph into another, verified by
@@ -60,8 +60,8 @@ pub struct Derived {
 ///
 /// A graph breaks the rules.
 pub fn diff_flow_data(base: &FlowValue, target: &FlowValue) -> Result<Vec<Operation>> {
-    validate_flow_data(base, Numbers::Skip, "flow.data", None)?;
-    validate_flow_data(target, Numbers::Check, "target flow.data", None)?;
+    validate_flow_data(base, "flow.data", None)?;
+    validate_flow_data(target, "target flow.data", None)?;
     diff_proving(base, target, None)
 }
 
@@ -81,7 +81,7 @@ fn diff_proving(
     let mut changed_edges = HashSet::default();
     for (id, edge) in &target_edges {
         if let Some(before) = base_edges.get(id)
-            && edge_changed(before, edge)?
+            && edge_changed(before, edge)
         {
             changed_edges.insert(*id);
         }
@@ -178,13 +178,13 @@ fn added<T: TryFrom<FlowObj, Error = DeserializeError>>(
 /// A graph breaks the rules, or the operations do not replay to
 /// `target`.
 pub fn derive_flow_operations(base: FlowValue, target: &FlowValue) -> Result<Derived> {
-    validate_flow_data(&base, Numbers::Skip, "flow.data", None)?;
-    validate_flow_data(target, Numbers::Check, "target flow.data", None)?;
+    validate_flow_data(&base, "flow.data", None)?;
+    validate_flow_data(target, "target flow.data", None)?;
     derive_checked(base, target)
 }
 
 /// [`derive_flow_operations`] for graphs that have passed its
-/// checks: `base` structurally, and `target` fully.
+/// checks.
 fn derive_checked(base: FlowValue, target: &FlowValue) -> Result<Derived> {
     let mut known_equal = KnownEqual::default();
     let operations = diff_proving(&base, target, Some(&mut known_equal))?;
@@ -196,7 +196,7 @@ fn derive_checked(base: FlowValue, target: &FlowValue) -> Result<Derived> {
     let applied = state.apply(operations, options)?;
     let flow_data = state.into_value();
     // The check skips the nodes the diff found equal.
-    if !graphs_equal_given(&flow_data, target, Some(&known_equal))? {
+    if !graphs_equal_given(&flow_data, target, Some(&known_equal)) {
         return Err(Error::replay(
             "derived operations do not replay to the target graph",
         ));
@@ -309,13 +309,13 @@ impl NodeDiff<'_> {
         let keyed = FLOW_MODEL.keyed_list_by(path, |_, key| parent.get(key).map(Cow::Borrowed));
         if let Some(keyed) = keyed {
             let mut items = Vec::new();
-            if keyed_list(keyed, base, target, path, &mut items)? {
+            if keyed_list(keyed, base, target, path, &mut items) {
                 return self.write_all(items);
             }
         } else if let (FlowValue::Object(base), FlowValue::Object(target)) = (base, target) {
             return self.object(base, target, path);
         }
-        if !values_equal(base, target)? {
+        if !values_equal(base, target) {
             self.set(path.clone(), target)?;
         }
         Ok(())
@@ -348,11 +348,11 @@ fn keyed_list<'v>(
     target: &'v FlowValue,
     path: &mut Path,
     writes: &mut Vec<Write<'v>>,
-) -> Result<bool> {
+) -> bool {
     let (Some(base_items), Some(target_items)) =
         (items_by_key(keyed, base), items_by_key(keyed, target))
     else {
-        return Ok(false);
+        return false;
     };
     for (key, item) in &target_items {
         path.push(Segment::Item((*key).into()));
@@ -363,7 +363,7 @@ fn keyed_list<'v>(
             }),
             Some(previous) => {
                 if let (Some(item_map), Some(previous)) = (item.as_object(), previous.as_object()) {
-                    item_writes(item_map, previous, path, writes)?;
+                    item_writes(item_map, previous, path, writes);
                 }
             }
         }
@@ -376,7 +376,7 @@ fn keyed_list<'v>(
             path.pop();
         }
     }
-    Ok(true)
+    true
 }
 
 /// The writes that turn one keyed-list item into another, key
@@ -386,11 +386,11 @@ fn item_writes<'v>(
     base: &'v FlowObj,
     path: &mut Path,
     writes: &mut Vec<Write<'v>>,
-) -> Result<()> {
+) {
     for (key, value) in target {
         let before = base.get(key);
         let unchanged = match before {
-            Some(before) => values_equal(before, value)?,
+            Some(before) => values_equal(before, value),
             None => false,
         };
         if !unchanged {
@@ -409,7 +409,6 @@ fn item_writes<'v>(
             path.pop();
         }
     }
-    Ok(())
 }
 
 /// A list by item key, or `None` when an item has no unique key
@@ -446,8 +445,8 @@ impl GraphPlain {
     /// A graph breaks the rules, or the operations do not
     /// replay to `target`.
     pub fn ops_diff(&self, target: &Self) -> Result<Derived> {
-        self.require(Numbers::Skip, "flow.data")?;
-        target.require(Numbers::Check, "target flow.data")?;
+        self.require("flow.data")?;
+        target.require("target flow.data")?;
         derive_checked(self.as_value().clone(), target.as_value())
     }
 }

@@ -128,7 +128,7 @@ fn handle<'e>(edge: &'e FlowObj, key: &str) -> Result<&'e FlowObj> {
             ));
         };
         if let Some(object) = object
-            && !values_equal(&FlowValue::Object(parsed), object)?
+            && !values_equal(&FlowValue::Object(parsed), object)
         {
             return Err(invalid(
                 edge,
@@ -157,11 +157,8 @@ fn handle<'e>(edge: &'e FlowObj, key: &str) -> Result<&'e FlowObj> {
 
 /// Whether an edge changed between two graphs. View state, handle spelling and
 /// the order of a handle's type list do not count.
-///
-/// # Errors
-///
-/// A compared value holds a number that is not finite.
-pub fn edge_changed(before: &FlowObj, after: &FlowObj) -> Result<bool> {
+#[must_use]
+pub fn edge_changed(before: &FlowObj, after: &FlowObj) -> bool {
     let keys: IndexSet<&str> = before
         .keys()
         .chain(after.keys())
@@ -181,24 +178,24 @@ pub fn edge_changed(before: &FlowObj, after: &FlowObj) -> Result<bool> {
             (Some(old), Some(new)) if HANDLE_KEYS.contains(&key) => {
                 let old = handle_value(old);
                 let new = handle_value(new);
-                values_equal(&old, &new)?
-                    || values_equal(&handle_with_type_sets(old)?, &handle_with_type_sets(new)?)?
+                values_equal(&old, &new)
+                    || values_equal(&handle_with_type_sets(old), &handle_with_type_sets(new))
             }
             (Some(old), Some(new)) if key == "data" => {
-                values_equal(old, new)?
+                values_equal(old, new)
                     || values_equal(
-                        &edge_data_with_type_sets(old)?,
-                        &edge_data_with_type_sets(new)?,
-                    )?
+                        &edge_data_with_type_sets(old),
+                        &edge_data_with_type_sets(new),
+                    )
             }
-            (Some(old), Some(new)) => values_equal(old, new)?,
+            (Some(old), Some(new)) => values_equal(old, new),
             _ => false,
         };
         if !same {
-            return Ok(true);
+            return true;
         }
     }
-    Ok(false)
+    false
 }
 
 /// Whether the handle string `handle` spells the object at `data.<key>` ([`handle_spells`]).
