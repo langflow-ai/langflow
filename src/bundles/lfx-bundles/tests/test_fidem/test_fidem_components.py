@@ -208,7 +208,10 @@ class TestLookup:
 class TestSummary:
     def test_verified(self) -> None:
         line = summary({"domain": "shop.com", "decision": "verified", "identity_verified": True})
-        assert line == "shop.com: identity verified and signed by Fidem."
+        assert line == (
+            "shop.com: identity verified and signed by Fidem. "
+            "This clears the identity check only: check the payee and the amount before paying."
+        )
 
     def test_not_verified_is_not_fraud(self) -> None:
         line = summary({"domain": "shop.com", "decision": "not_verified"})
