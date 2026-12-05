@@ -266,14 +266,9 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
     [assistantOpen],
   );
 
-  // Auto-close playground when all chat components are removed
+  // Auto-close playground when all chat or voice input/output components are removed
   useEffect(() => {
-    const hasChatInput = inputs.some((input) => input.type === "ChatInput");
-    const hasChatOutput = outputs.some(
-      (output) => output.type === "ChatOutput",
-    );
-
-    if (isSlidingContainerOpen && !hasChatInput && !hasChatOutput) {
+    if (isSlidingContainerOpen && inputs.length === 0 && outputs.length === 0) {
       setSlidingContainerOpen(false);
       setIsFullscreen(false);
     }

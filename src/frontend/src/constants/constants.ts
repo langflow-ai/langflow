@@ -697,6 +697,8 @@ export const priorityFields = new Set(["code", "template", "mode"]);
 
 export const INPUT_TYPES = new Set([
   "ChatInput",
+  // Live voice calls: the Playground opens for a voice-only flow too.
+  "VoiceInput",
   // "TextInput",
   // "KeyPairInput",
   // "JsonInput",
@@ -704,6 +706,7 @@ export const INPUT_TYPES = new Set([
 ]);
 export const OUTPUT_TYPES = new Set([
   "ChatOutput",
+  "VoiceOutput",
   // "TextOutput",
   // "PDFOutput",
   // "ImageOutput",

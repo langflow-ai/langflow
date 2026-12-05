@@ -5,6 +5,7 @@ import FilePreviewDisplay from "../../utils/file-preview-display";
 import type { AudioRecordingState } from "../hooks/use-audio-recording";
 import AudioButton from "./audio-button";
 import ButtonSendWrapper from "./button-send-wrapper";
+import LiveVoiceButton from "./live-voice-button";
 import TextAreaWrapper from "./text-area-wrapper";
 import UploadFileButton from "./upload-file-button";
 
@@ -129,6 +130,7 @@ const InputWrapper = ({
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
+            <LiveVoiceButton isBuilding={isBuilding} />
             <AudioButton
               isBuilding={isBuilding}
               recordingState={audioRecordingState}

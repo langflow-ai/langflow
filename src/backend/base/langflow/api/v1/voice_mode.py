@@ -108,12 +108,20 @@ class OpenAIKeyError(Exception):
         self.payload = payload
 
 
-async def resolve_openai_key(session: DbSession, user: User) -> str:
+async def resolve_openai_key(
+    session: DbSession,
+    user: User,
+    *,
+    variable_name: str = "OPENAI_API_KEY",
+    key: str | None = None,
+) -> str:
     """Return the user's OpenAI key after the provider-policy check.
 
     Shared by the WebSocket voice modes and the HTTP Live routes, so both apply the
-    same policy before any secret is read. Raises OpenAIKeyError on a policy denial
-    or a missing key.
+    same policy before any secret is read. ``key`` is a key typed into a Voice Agent
+    node and ``variable_name`` the global variable it picked; with neither, the
+    user's ``OPENAI_API_KEY`` is used. Raises OpenAIKeyError on a policy denial or a
+    missing key.
     """
     try:
         provider_policy = await aresolve_model_provider_policy(
@@ -125,22 +133,24 @@ async def resolve_openai_key(session: DbSession, user: User) -> str:
     except ModelProviderPolicyError as exc:
         raise OpenAIKeyError({"type": "error", "code": exc.code, "message": str(exc)}) from exc
 
+    if key:
+        return key
     variable_service = get_variable_service()
     try:
         openai_key_value = await variable_service.get_variable(
-            user_id=user.id, name="OPENAI_API_KEY", field="openai_api_key", session=session
+            user_id=user.id, name=variable_name, field="openai_api_key", session=session
         )
     except VariableNotFoundError:
         # get_variable raises rather than returning None; without this the env
         # fallback below never ran and callers got no "key missing" message.
         openai_key_value = None
-    openai_key = secret_value_to_str(openai_key_value) or os.getenv("OPENAI_API_KEY", "")
+    openai_key = secret_value_to_str(openai_key_value) or os.getenv(variable_name, "")
     if not openai_key or openai_key == "dummy":
         raise OpenAIKeyError(
             {
                 "type": "error",
                 "code": "api_key_missing",
-                "key_name": "OPENAI_API_KEY",
+                "key_name": variable_name,
                 "message": "OpenAI API key not found. Please set your API key as an env var or a global variable.",
             }
         )
