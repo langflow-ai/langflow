@@ -11,3 +11,10 @@ export function isProjectFieldVisible(
     ([name, expected]) => values[name] === expected && !bindings?.[name],
   );
 }
+
+/** Brings a form field into view and moves focus to it. */
+export function focusHarnessField(name: string) {
+  const target = document.getElementById(`harness-field-${name}`);
+  target?.scrollIntoView?.({ block: "center" });
+  target?.focus();
+}

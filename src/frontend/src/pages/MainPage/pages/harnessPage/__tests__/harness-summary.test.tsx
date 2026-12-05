@@ -128,6 +128,21 @@ describe("HarnessSummary", () => {
     expect(screen.getByText("Memory")).toBeInTheDocument();
   });
 
+  it("takes the tool pack count to the Tool packs field without leaving the page", () => {
+    render(
+      <>
+        <div id="harness-field-tool_packs" tabIndex={-1} />
+        <HarnessSummary {...defaultProps} toolPackCount={1} />
+      </>,
+    );
+    const before = window.location.href;
+
+    fireEvent.click(screen.getByText("toolPacks.selectedCount"));
+
+    expect(document.getElementById("harness-field-tool_packs")).toHaveFocus();
+    expect(window.location.href).toBe(before);
+  });
+
   it("opens the agent flow inside the app", () => {
     render(
       <MemoryRouter initialEntries={["/all/folder/p?tab=harness"]}>
