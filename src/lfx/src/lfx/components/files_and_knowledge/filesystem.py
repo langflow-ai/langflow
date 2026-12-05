@@ -377,7 +377,9 @@ def _iter_glob_candidates(
         yield candidate
 
 
-def _unsearched_branches(base: Path, pattern_parts: tuple[str, ...], completed: set[str]) -> list[str]:
+def _unsearched_branches(
+    base: Path, pattern_parts: tuple[str, ...], completed: set[str], root_resolved: Path
+) -> list[str]:
     """Top-level directories of ``base`` that an exhausted scan did not finish.
 
     Reported inside ``truncated_branches`` when ``GLOB_SCAN_CEILING`` stops
@@ -390,7 +392,14 @@ def _unsearched_branches(base: Path, pattern_parts: tuple[str, ...], completed: 
     Only directories are listed (a file cannot be a glob base), denied
     subtrees are skipped (retrying them would only return the deny error),
     branches the walk finished are skipped, and directories the pattern's
-    first segment cannot match would be noise.
+    first segment cannot match would be noise. Directory eligibility
+    mirrors the walker: symlinks are followed (a non-``**`` segment
+    descends through them), and a symlink aliasing a denied subtree is
+    skipped on its resolved path. Credential-shaped names such as
+    ``id_rsa`` are still listed even though ``_validate_path`` denies
+    them as ``path`` bases: their children are allowed and may hold the
+    omitted matches, so the recovery for those hints is narrowing
+    ``pattern`` from the workspace root, not ``path=<hint>``.
     """
     if not pattern_parts:
         return []
@@ -403,7 +412,7 @@ def _unsearched_branches(base: Path, pattern_parts: tuple[str, ...], completed: 
     candidates: list[str] = []
     for entry in entries:
         try:
-            if not entry.is_dir(follow_symlinks=False):
+            if not entry.is_dir():
                 continue
         except OSError:
             continue
@@ -411,6 +420,12 @@ def _unsearched_branches(base: Path, pattern_parts: tuple[str, ...], completed: 
         if name in completed or _subtree_denied(name):
             continue
         if first != "**" and not fnmatch.fnmatch(name, first):
+            continue
+        try:
+            resolved = (base / name).resolve()
+        except OSError:
+            continue
+        if resolved.is_relative_to(root_resolved) and _subtree_denied(str(resolved.relative_to(root_resolved))):
             continue
         candidates.append(name)
     return sorted(candidates)[:GLOB_RESULT_LIMIT]
@@ -839,7 +854,10 @@ class FileSystemToolComponent(Component):
             name="glob_search",
             description=(
                 "List files matching a glob pattern inside the sandboxed workspace. "
-                f"Results are truncated at {GLOB_RESULT_LIMIT} entries."
+                f"Results are truncated at {GLOB_RESULT_LIMIT} entries; when truncated, "
+                "`truncated_branches` names omitted branches to retry with `path=` "
+                "(credential-shaped names such as `id_rsa` are denied as paths: "
+                "narrow `pattern` from the workspace root for those instead)."
             ),
             func=_run,
             args_schema=_GlobSearchArgs,
@@ -1375,7 +1393,10 @@ class FileSystemToolComponent(Component):
         # Sort for cross-filesystem determinism, then truncate to the visible
         # cap. Emit `truncated_branches` so the agent has a non-silent signal:
         # top-level branches under `base` whose files appear in the omitted
-        # tail. The agent can narrow with `path=<branch>` to recover them.
+        # tail. The agent can narrow with `path=<branch>` to recover them;
+        # credential-shaped branch names (e.g. `id_rsa`) are denied as
+        # `path` bases by design, so those are recovered by narrowing
+        # `pattern` from the workspace root instead.
         collected.sort()
         truncated = scan_exhausted or len(collected) > GLOB_RESULT_LIMIT
         if truncated:
@@ -1394,9 +1415,13 @@ class FileSystemToolComponent(Component):
             # spelled relative to the workspace root, the same namespace the
             # omitted-tail branches use, so a scoped search reports `sub/zbr`
             # rather than a bare `zbr` that would retry at the wrong place.
+            # Credential-shaped names stay in the list (their children are
+            # allowed and may hold the omitted matches) even though `path=`
+            # denies them; the tool description points those retries at a
+            # narrower `pattern` from the workspace root.
             unsearched = {
                 str((base / name).relative_to(root_resolved))
-                for name in _unsearched_branches(base, pattern_parts, completed_branches)
+                for name in _unsearched_branches(base, pattern_parts, completed_branches, root_resolved)
             }
             truncated_branches = sorted(set(truncated_branches) | unsearched)
 

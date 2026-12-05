@@ -455,6 +455,69 @@ class TestGlobDeniedSubtreePruning:
         )
         assert _reserved_hits(result["matches"]) == []
 
+    def test_exhausted_scan_names_unentered_symlink_branch(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A symlinked directory the walker follows must be hintable.
+
+        Non-``**`` segments resolve symlinks, so ``link*/*.txt`` descends
+        into ``link`` before the ceiling fires. The hint list must use the
+        same directory eligibility (follow symlinks) or the omitted branch
+        disappears from ``truncated_branches`` and the agent gets no signal
+        that matches under the link were skipped.
+        """
+        real = sandbox / "realdir"
+        real.mkdir()
+        for i in range(40):
+            (real / f"f{i:02d}.txt").write_text("x", encoding="utf-8")
+        link = sandbox / "link"
+        try:
+            link.symlink_to(real, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks unavailable on this platform")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 15)
+
+        result = component._glob_search("link*/*.txt")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True
+        assert "link" in result["truncated_branches"], (
+            "the walker descended into the symlink but the hint list skipped it"
+        )
+
+    def test_exhausted_scan_names_credential_shaped_branch_for_pattern_retry(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A credential-shaped directory is hinted even though ``path=`` denies it.
+
+        ``id_rsa/*.txt`` walks the directory (its children are allowed) and
+        may stop inside it. The branch must still be named — the field
+        contract requires omitted branches to be surfaced — but ``path=`` of
+        the hint is denied by design (credential basename), so the
+        documented recovery for this hint is narrowing ``pattern`` from the
+        workspace root, which the tool description states.
+        """
+        creds = sandbox / "id_rsa"
+        creds.mkdir()
+        for i in range(40):
+            (creds / f"f{i:02d}.txt").write_text("x", encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 15)
+
+        result = component._glob_search("id_rsa/*.txt")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True
+        assert "id_rsa" in result["truncated_branches"], (
+            "the omitted branch must be named even when it cannot be a path scope"
+        )
+        assert any(Path(m).parts[:1] == ("id_rsa",) for m in result["matches"]), (
+            "allowed children of a credential-shaped directory must stay searchable"
+        )
+        with pytest.raises(PermissionError):
+            component._validate_path("id_rsa")
+
 
 class TestGlobEquivalenceWithNativePathlib:
     """The pruned walker must return exactly what native ``Path.glob`` returns.
