@@ -29,10 +29,13 @@ function CollaboratorAvatar({ id, name, active }: Collaborator) {
   return (
     <span
       aria-hidden="true"
-      className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold uppercase text-foreground"
+      className={cn(
+        "relative inline-flex size-7 shrink-0 select-none items-center justify-center rounded-full border text-[10px] font-semibold uppercase leading-none text-foreground",
+        active && "shadow-sm",
+      )}
       style={{
-        backgroundColor: authorColor(id, 0.18),
-        borderColor: authorColor(id, 0.45),
+        backgroundColor: authorColor(id, active ? 0.2 : 0.1),
+        borderColor: authorColor(id, active ? 0.6 : 0.32),
       }}
     >
       {initials || <IconComponent name="User" className="size-3.5" />}
@@ -90,11 +93,11 @@ export default function Collaborators({ className }: { className?: string }) {
     t(active ? "multiplayer.activeEditor" : "multiplayer.inactiveEditor");
 
   return (
-    <div className={cn("flex shrink-0 items-center gap-1", className)}>
+    <div className={cn("flex shrink-0 items-center gap-1.5", className)}>
       {visible.length > 0 && (
         <ul
           aria-label={t("multiplayer.collaborators")}
-          className="flex items-center gap-1"
+          className="isolate flex items-center -space-x-1.5"
         >
           {visible.map((person) => {
             const label = t("multiplayer.collaboratorStatus", {
@@ -102,8 +105,16 @@ export default function Collaborators({ className }: { className?: string }) {
               status: status(person.active),
             });
             return (
-              <li key={person.id} className="flex">
-                <span role="img" aria-label={label} title={label}>
+              <li
+                key={person.id}
+                className="relative flex first:z-[3] [&:nth-child(2)]:z-[2] hover:z-10"
+              >
+                <span
+                  role="img"
+                  aria-label={label}
+                  title={label}
+                  className="flex rounded-full bg-background ring-2 ring-background motion-safe:transition-transform motion-safe:hover:-translate-y-0.5"
+                >
                   <CollaboratorAvatar {...person} />
                 </span>
               </li>
@@ -117,7 +128,7 @@ export default function Collaborators({ className }: { className?: string }) {
             <Button
               variant="ghost"
               size="icon"
-              className="size-7 rounded-full"
+              className="size-7 rounded-full border border-border bg-muted/60 text-muted-foreground hover:border-foreground/20 hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
               aria-label={moreLabel}
               title={moreLabel}
             >
@@ -127,7 +138,8 @@ export default function Collaborators({ className }: { className?: string }) {
           <PopoverContent
             align="end"
             aria-label={moreLabel}
-            className="max-h-80 w-64 overflow-y-auto p-2 text-sm"
+            sideOffset={8}
+            className="max-h-80 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl p-1.5 text-sm shadow-lg"
           >
             {shares.isError && (
               <p className="px-2 py-1 text-muted-foreground">
@@ -135,28 +147,30 @@ export default function Collaborators({ className }: { className?: string }) {
               </p>
             )}
             {(remaining.length > 0 || otherShares.length > 0) && (
-              <ul>
+              <ul className="divide-y divide-border/60">
                 {remaining.map((person) => (
                   <li
                     key={person.id}
-                    className="flex min-w-0 items-center gap-2 px-2 py-1"
+                    className="flex min-w-0 items-center gap-2.5 px-2 py-1.5"
                   >
                     <CollaboratorAvatar {...person} />
                     <span
-                      className="min-w-0 flex-1 truncate"
+                      className="min-w-0 flex-1 truncate text-xs font-medium"
                       title={person.name}
                     >
                       {person.name}
                     </span>
                     {person.id === ownerId && (
-                      <span className="text-xs text-muted-foreground">
+                      <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                         {t("multiplayer.flowOwner")}
                       </span>
                     )}
                     <span
                       className={cn(
-                        "text-xs",
-                        person.active ? "font-medium" : "text-muted-foreground",
+                        "shrink-0 text-[10px]",
+                        person.active
+                          ? "rounded-full bg-accent-emerald px-1.5 py-0.5 font-semibold text-accent-emerald-foreground"
+                          : "text-muted-foreground",
                       )}
                     >
                       {status(person.active)}
@@ -166,14 +180,18 @@ export default function Collaborators({ className }: { className?: string }) {
                 {otherShares.map((share) => (
                   <li
                     key={share.id}
-                    className="flex min-w-0 items-center gap-2 px-2 py-1"
+                    className="flex min-w-0 items-center gap-2.5 px-2 py-1.5"
                   >
-                    <IconComponent
-                      name={share.scope === "public" ? "Link2" : "Users"}
-                      className="size-4 shrink-0"
+                    <span
                       aria-hidden="true"
-                    />
-                    <span className="min-w-0 truncate">
+                      className="flex size-7 shrink-0 items-center justify-center rounded-full border bg-muted/60 text-muted-foreground"
+                    >
+                      <IconComponent
+                        name={share.scope === "public" ? "Link2" : "Users"}
+                        className="size-3.5"
+                      />
+                    </span>
+                    <span className="min-w-0 truncate text-xs font-medium">
                       {share.scope === "public"
                         ? t("sharing.scope.public")
                         : (share.target_name ?? t("multiplayer.unknownShare"))}
