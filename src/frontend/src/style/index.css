@@ -6,9 +6,9 @@
 
 @layer base {
   :root {
-    --author-color-saturation: 78%;
-    --author-color-lightness: 26%;
-    --author-color-lightness-alt: 21%;
+    --author-color-chroma: 0.2;
+    --author-color-lightness: 0.51;
+    --author-color-lightness-alt: 0.47;
 
     --font-sans: "Inter", sans-serif;
     --font-mono: "JetBrains Mono", monospace;
@@ -229,9 +229,9 @@
   }
 
   .dark {
-    --author-color-saturation: 76%;
-    --author-color-lightness: 70%;
-    --author-color-lightness-alt: 80%;
+    --author-color-chroma: 0.19;
+    --author-color-lightness: 0.74;
+    --author-color-lightness-alt: 0.81;
 
     --foreground: 0 0% 100%; /* hsl(0, 0%, 100%) */
     --background: 240 6% 10%; /* hsl(240, 6%, 10%) */
