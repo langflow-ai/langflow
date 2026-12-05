@@ -428,7 +428,11 @@ def _unsearched_branches(
         if resolved.is_relative_to(root_resolved) and _subtree_denied(str(resolved.relative_to(root_resolved))):
             continue
         candidates.append(name)
-    return sorted(candidates)[:GLOB_RESULT_LIMIT]
+    # No cap: slicing to GLOB_RESULT_LIMIT would silently drop hints when
+    # more than that many branches are unsearched, recreating the silent
+    # omission this signal exists to prevent. The match-result limit stays
+    # separate; the omitted-tail branch set below is uncapped the same way.
+    return sorted(candidates)
 
 
 def _looks_binary(head: bytes) -> bool:

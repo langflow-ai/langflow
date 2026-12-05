@@ -518,6 +518,33 @@ class TestGlobDeniedSubtreePruning:
         with pytest.raises(PermissionError):
             component._validate_path("id_rsa")
 
+    def test_exhausted_scan_does_not_cap_branch_hints(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The hint list must not reuse the match-result limit.
+
+        With more than ``GLOB_RESULT_LIMIT`` unsearched branches, slicing
+        the hint list to that limit silently drops branches that have
+        neither matches nor recovery hints (the omitted-tail set is empty
+        when no kept match was dropped past the result cap). Hints stay
+        uncapped; only the match list is limited.
+        """
+        for i in range(105):
+            d = sandbox / f"d{i:03d}"
+            d.mkdir()
+            (d / "f.txt").write_text("x", encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 3)
+
+        result = component._glob_search("**/*.txt")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True
+        branches = result["truncated_branches"]
+        assert len(branches) > filesystem_module.GLOB_RESULT_LIMIT, (
+            f"branch hints were capped at the match limit: {len(branches)} hints"
+        )
+
 
 class TestGlobEquivalenceWithNativePathlib:
     """The pruned walker must return exactly what native ``Path.glob`` returns.
