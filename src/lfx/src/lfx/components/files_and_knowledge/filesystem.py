@@ -323,9 +323,12 @@ def _iter_glob_candidates(
                 ):
                     continue
                 yield from walk(match, match_brel, segs[1:])
-                if brel == "":
+                if brel == "" and pattern_parts[0] != "**":
                     # Top-level branch fully enumerated: a later ceiling hit
-                    # must not report it as unfinished.
+                    # must not report it as unfinished. Skipped when a
+                    # leading ``**`` owns the branch: its zero-width pass
+                    # only covers the shallow selector, and the outer
+                    # recursive walk records completion after it returns.
                     completed_branches.add(match.name)
             return
         rest = segs[1:]

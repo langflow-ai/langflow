@@ -358,6 +358,35 @@ class TestGlobDeniedSubtreePruning:
             "a partially scanned branch must be named so the agent can retry it"
         )
 
+    def test_zero_width_pass_does_not_complete_recursive_branch(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A leading ``**`` marks completion only after its recursive pass.
+
+        For ``**/*/*.txt`` the zero-width step finishes the shallow
+        ``docs/*.txt`` selector and used to record ``docs`` complete, but
+        the outer recursive walk still has to scan ``docs/sub/*.txt``.
+        When the ceiling fires there, ``docs`` must still be reported as
+        unfinished; only the traversal that owns the full top-level branch
+        may record completion.
+        """
+        docs = sandbox / "docs"
+        docs.mkdir()
+        for i in range(2):
+            (docs / f"d{i}.txt").write_text("x", encoding="utf-8")
+        sub = docs / "sub"
+        sub.mkdir()
+        for i in range(40):
+            (sub / f"s{i:02d}.txt").write_text("x", encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 15)
+
+        result = component._glob_search("**/*/*.txt")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True
+        assert "docs" in result["truncated_branches"], "the shallow selector completed but the recursive pass did not"
+
     def test_exhausted_scan_scoped_hints_are_workspace_relative(
         self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
