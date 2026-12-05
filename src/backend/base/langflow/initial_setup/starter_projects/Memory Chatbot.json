@@ -1580,7 +1580,7 @@
                   },
                   {
                     "name": "sqlmodel",
-                    "version": null
+                    "version": "0.0.46"
                   }
                 ],
                 "total_dependencies": 4
