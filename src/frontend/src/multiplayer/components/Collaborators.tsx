@@ -43,7 +43,7 @@ function CollaboratorAvatar({ id, name, active }: Collaborator) {
   );
 }
 
-export default function Collaborators() {
+export default function Collaborators({ className }: { className?: string }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const activity = useMultiplayerStore((state) => state.activity);
@@ -90,7 +90,7 @@ export default function Collaborators() {
     t(active ? "multiplayer.activeEditor" : "multiplayer.inactiveEditor");
 
   return (
-    <div className="flex shrink-0 items-center gap-1">
+    <div className={cn("flex shrink-0 items-center gap-1", className)}>
       {visible.length > 0 && (
         <ul
           aria-label={t("multiplayer.collaborators")}
