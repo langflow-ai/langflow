@@ -1,5 +1,4 @@
 import { PermissionsProvider } from "@/contexts/permissionsContext";
-import Collaborators from "@/multiplayer/components/Collaborators";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import DeployButton from "./deploy-button";
@@ -34,7 +33,6 @@ const FlowToolbarOptions = ({
       <div className="flex items-center gap-1">
         <PlaygroundButton hasIO={hasIO} />
         <EvaluateButton hasIO={hasIO} />
-        <Collaborators />
         <PublishDropdown
           openApiModal={openApiModal}
           setOpenApiModal={setOpenApiModal}

@@ -110,13 +110,13 @@ export const MenuBar = memo((): JSX.Element => {
       open={openSettings && !isReadOnly}
       onOpenChange={(open) => setOpenSettings(open && !isReadOnly)}
     >
-      <PopoverAnchor>
+      <PopoverAnchor asChild>
         <div
-          className="relative flex w-full items-center justify-center gap-2"
+          className="relative flex min-w-0 items-center justify-center gap-2"
           data-testid="menu_bar_wrapper"
         >
           <div
-            className="header-menu-bar hidden max-w-40 justify-end md:flex xl:max-w-full"
+            className="header-menu-bar hidden min-w-0 max-w-40 justify-end md:flex xl:max-w-full"
             data-testid="menu_flow_bar"
             id="menu_flow_bar_navigation"
           >
@@ -149,7 +149,12 @@ export const MenuBar = memo((): JSX.Element => {
           >
             /
           </div>
-          <div className={cn(`flex rounded p-1`, swatchColors[swatchIndex])}>
+          <div
+            className={cn(
+              `flex shrink-0 rounded p-1`,
+              swatchColors[swatchIndex],
+            )}
+          >
             <IconComponent
               name={currentFlowIcon ?? "Workflow"}
               className="h-3.5 w-3.5"
@@ -160,7 +165,7 @@ export const MenuBar = memo((): JSX.Element => {
               unstyled
               aria-label={flowDetailsLabel}
               className={cn(
-                "group relative -mr-5 flex shrink-0 cursor-pointer items-center gap-2 rounded-md text-sm sm:whitespace-normal",
+                "group relative flex min-w-0 cursor-pointer items-center gap-2 rounded-md text-sm sm:whitespace-normal",
                 headerTriggerFocusClass,
               )}
               data-testid="menu_bar_display"
@@ -182,7 +187,7 @@ export const MenuBar = memo((): JSX.Element => {
                 name="pencil"
                 ariaHidden
                 className={cn(
-                  "h-5 w-3.5 -translate-x-2 opacity-0 transition-all",
+                  "h-5 w-3.5 shrink-0 -translate-x-2 opacity-0 transition-all",
                   !openSettings &&
                     "sm:group-hover:translate-x-0 sm:group-hover:opacity-100 sm:group-focus-visible:translate-x-0 sm:group-focus-visible:opacity-100",
                 )}
