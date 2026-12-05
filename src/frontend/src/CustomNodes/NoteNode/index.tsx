@@ -9,6 +9,7 @@ import {
 } from "@/constants/constants";
 import { useIsFlowReadOnly } from "@/contexts/permissionsContext";
 import { useGetNoteTranslationsQuery } from "@/controllers/API/queries/flows/use-get-note-translations";
+import { useNodeChange } from "@/hooks/use-history-changes";
 import LiveEditLabel from "@/multiplayer/components/LiveEditLabel";
 import { useLiveHighlight } from "@/multiplayer/use-live-highlight";
 import { useAlternate } from "@/shared/hooks/use-alternate";
@@ -17,6 +18,7 @@ import type { NoteDataType } from "@/types/flow";
 import { authorColor } from "@/utils/author-color";
 import { cn } from "@/utils/utils";
 import NodeDescription from "../GenericNode/components/NodeDescription";
+import NodeHistoryChange from "../GenericNode/components/NodeHistoryChange";
 import NoteToolbarComponent from "./NoteToolbarComponent";
 
 const CHAR_LIMIT = 2500;
@@ -75,7 +77,9 @@ function NoteNode({
   selected?: boolean;
 }) {
   const { t } = useTranslation();
+  const historyChange = useNodeChange(data.id);
   const liveAuthor = useLiveHighlight("node", data.id);
+  const outlineAuthor = historyChange?.actor ?? liveAuthor;
   const nodeRef = useRef<HTMLDivElement>(null);
   const [isEditingDescription, setIsEditingDescription] = useAlternate(false);
 
@@ -183,13 +187,16 @@ function NoteNode({
       <div
         ref={nodeRef}
         data-testid="note_node"
-        data-live-change={liveAuthor ? "node" : undefined}
+        data-live-change={liveAuthor && !historyChange ? "node" : undefined}
+        data-history-change={
+          historyChange ? (historyChange.added ? "added" : "edited") : undefined
+        }
         style={{
           width: nodeWidth,
           height: nodeHeight,
           backgroundColor: resolvedBgColor,
-          ...(liveAuthor && {
-            outline: `2px solid ${authorColor(liveAuthor.id)}`,
+          ...(outlineAuthor && {
+            outline: `2px solid ${authorColor(outlineAuthor.id)}`,
             outlineOffset: 3,
           }),
         }}
@@ -197,10 +204,12 @@ function NoteNode({
           "relative flex h-full w-full flex-col gap-3 rounded-xl p-3",
           "duration-200 ease-in-out",
           "transition-transform",
-          hasVisibleBg && `border ${!selected && "-z-50 shadow-sm"}`,
+          hasVisibleBg && "border",
+          hasVisibleBg && !selected && !historyChange && "-z-50 shadow-sm",
         )}
       >
-        {liveAuthor && <LiveEditLabel actor={liveAuthor} />}
+        {historyChange && <NodeHistoryChange change={historyChange} />}
+        {liveAuthor && !historyChange && <LiveEditLabel actor={liveAuthor} />}
         {toolbar}
 
         <div
