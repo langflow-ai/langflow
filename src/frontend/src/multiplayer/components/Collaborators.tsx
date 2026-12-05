@@ -10,7 +10,7 @@ import { useGetFlowShares } from "@/controllers/API/queries/flows/use-get-flow-s
 import { useIsMobile } from "@/hooks/use-mobile";
 import useFlowStore from "@/stores/flowStore";
 import useMultiplayerStore from "@/stores/multiplayerStore";
-import { authorAvatarClasses } from "@/utils/author-color";
+import { authorColor } from "@/utils/author-color";
 import { cn } from "@/utils/utils";
 
 type Collaborator = {
@@ -29,10 +29,11 @@ function CollaboratorAvatar({ id, name, active }: Collaborator) {
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "relative inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-border text-[10px] font-semibold uppercase",
-        authorAvatarClasses(id),
-      )}
+      className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold uppercase text-foreground"
+      style={{
+        backgroundColor: authorColor(id, 0.18),
+        borderColor: authorColor(id, 0.45),
+      }}
     >
       {initials || <IconComponent name="User" className="size-3.5" />}
       {active && (
