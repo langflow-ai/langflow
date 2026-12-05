@@ -49,24 +49,6 @@ impl fmt::Display for PathPart {
 /// A path into a graph.
 pub type GraphPath = Vec<PathPart>;
 
-/// A step of a path that a reader keeps while it reads, borrowed from the graph.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Step<'a> {
-    Key(&'a str),
-    Index(usize),
-}
-
-/// A reader's path as an owned graph path.
-pub(crate) fn owned_path(steps: &[Step<'_>]) -> GraphPath {
-    steps
-        .iter()
-        .map(|step| match *step {
-            Step::Key(key) => PathPart::Key(key.to_owned()),
-            Step::Index(index) => PathPart::Index(index),
-        })
-        .collect()
-}
-
 /// The value at a path of object keys and array indexes.
 pub(crate) fn resolve<'v>(root: &'v FlowValue, steps: &[PathPart]) -> Option<&'v FlowValue> {
     steps.iter().try_fold(root, |value, step| match step {

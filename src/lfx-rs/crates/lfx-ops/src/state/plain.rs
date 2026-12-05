@@ -13,17 +13,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::json::FlowValue;
 
 use crate::compare;
-use crate::validate::{Numbers, Violation, find_graph_violations, validate_flow_data};
+use crate::validate::{Violation, find_graph_violations, validate_flow_data};
 use crate::violation::error::Result;
 
 /// A parsed flow graph that no rule has been checked on yet.
 #[derive(Debug)]
 pub struct GraphPlain {
     flow: FlowValue,
-    /// The graph has no structural violation.
-    structure: AtomicBool,
-    /// The graph has no violation at all, numbers that are not finite included.
-    full: AtomicBool,
+    /// The graph has no violation of its own.
+    clean: AtomicBool,
     /// A lifetime token for this immutable value and its checked copies.
     identity: Arc<()>,
     /// The token of the base that every rule passed against, not its graph.
@@ -37,8 +35,7 @@ impl GraphPlain {
     pub fn new(flow: FlowValue) -> Self {
         Self {
             flow,
-            structure: AtomicBool::new(false),
-            full: AtomicBool::new(false),
+            clean: AtomicBool::new(false),
             identity: Arc::new(()),
             clean_against: Mutex::new(None),
         }
@@ -58,8 +55,7 @@ impl GraphPlain {
     fn checked(flow: FlowValue, identity: Arc<()>, base: Option<&Self>) -> Self {
         Self {
             flow,
-            structure: AtomicBool::new(true),
-            full: AtomicBool::new(true),
+            clean: AtomicBool::new(true),
             identity,
             clean_against: Mutex::new(base.map(|base| Arc::clone(&base.identity))),
         }
@@ -77,25 +73,15 @@ impl GraphPlain {
         self.flow
     }
 
-    fn passed(&self, numbers: Numbers) -> bool {
-        match numbers {
-            Numbers::Check => self.full.load(Ordering::Relaxed),
-            Numbers::Skip => self.structure.load(Ordering::Relaxed),
-        }
-    }
-
-    fn pass(&self, numbers: Numbers) {
-        self.structure.store(true, Ordering::Relaxed);
-        if numbers == Numbers::Check {
-            self.full.store(true, Ordering::Relaxed);
-        }
+    fn passed(&self) -> bool {
+        self.clean.load(Ordering::Relaxed)
     }
 
     /// Whether a full check against this exact `base` passed. Only then does
     /// repair return the graph unchanged.
     pub(crate) fn passed_against(&self, base: Option<&Self>) -> bool {
         let Some(base) = base else {
-            return self.passed(Numbers::Check);
+            return self.passed();
         };
         self.clean_against
             .lock()
@@ -112,10 +98,10 @@ impl GraphPlain {
     }
 
     /// Fail with the graph's violations, unless the check passed before.
-    pub(crate) fn require(&self, numbers: Numbers, context: &str) -> Result<()> {
-        if !self.passed(numbers) {
-            validate_flow_data(&self.flow, numbers, context, None)?;
-            self.pass(numbers);
+    pub(crate) fn require(&self, context: &str) -> Result<()> {
+        if !self.passed() {
+            validate_flow_data(&self.flow, context, None)?;
+            self.clean.store(true, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -125,19 +111,15 @@ impl GraphPlain {
     /// # Errors
     ///
     /// What [`find_graph_violations`] fails with.
-    pub fn violations(&self, base: Option<&Self>, numbers: Numbers) -> Result<Vec<Violation>> {
-        if (base.is_none() && self.passed(numbers))
-            || (numbers == Numbers::Check && self.passed_against(base))
-        {
+    pub fn violations(&self, base: Option<&Self>) -> Result<Vec<Violation>> {
+        if self.passed_against(base) {
             return Ok(Vec::new());
         }
-        let violations = find_graph_violations(&self.flow, numbers, base.map(Self::as_value))?;
+        let violations = find_graph_violations(&self.flow, base.map(Self::as_value))?;
         // The rules against a base include the rules of the graph alone.
         if violations.is_empty() {
-            self.pass(numbers);
-            if numbers == Numbers::Check
-                && let Some(base) = base
-            {
+            self.clean.store(true, Ordering::Relaxed);
+            if let Some(base) = base {
                 self.pass_against(base);
             }
         }
@@ -145,21 +127,15 @@ impl GraphPlain {
     }
 
     /// The SHA-256 hex digest of the graph's canonical form.
-    ///
-    /// # Errors
-    ///
-    /// A number that is not finite as JavaScript reads it.
-    pub fn graph_hash(&self) -> Result<String> {
-        Ok(compare::graph_hash(&self.flow)?)
+    #[must_use]
+    pub fn graph_hash(&self) -> String {
+        compare::graph_hash(&self.flow)
     }
 
     /// Whether two graphs are the same graph.
-    ///
-    /// # Errors
-    ///
-    /// A number that is not finite as JavaScript reads it, in either graph.
-    pub fn equals(&self, other: &Self) -> Result<bool> {
-        Ok(compare::graphs_equal(&self.flow, &other.flow)?)
+    #[must_use]
+    pub fn equals(&self, other: &Self) -> bool {
+        compare::graphs_equal(&self.flow, &other.flow)
     }
 }
 
@@ -188,46 +164,27 @@ mod tests {
             plain_base.ops_diff(&plain_target).unwrap(),
             derive_flow_operations(base.clone(), &target).unwrap()
         );
-        assert!(!plain_base.equals(&plain_target).unwrap());
-        assert!(plain_base.equals(&GraphPlain::new(base.clone())).unwrap());
-        assert_eq!(
-            plain_target.graph_hash().unwrap(),
-            compare::graph_hash(&target).unwrap()
-        );
+        assert!(!plain_base.equals(&plain_target));
+        assert!(plain_base.equals(&GraphPlain::new(base.clone())));
+        assert_eq!(plain_target.graph_hash(), compare::graph_hash(&target));
     }
 
     #[test]
     fn a_check_that_passed_is_not_run_again() {
         let plain = GraphPlain::new(graph(&flow_value!(1)));
-        assert!(!plain.passed(Numbers::Skip));
-        assert_eq!(plain.violations(None, Numbers::Skip).unwrap(), []);
-        assert!(plain.passed(Numbers::Skip) && !plain.passed(Numbers::Check));
-        assert_eq!(plain.violations(None, Numbers::Check).unwrap(), []);
-        assert!(plain.passed(Numbers::Check));
+        assert!(!plain.passed());
+        assert_eq!(plain.violations(None).unwrap(), []);
+        assert!(plain.passed());
     }
 
     #[test]
     fn a_graph_that_breaks_a_rule_stays_unchecked() {
         let broken = GraphPlain::new(flow_value!({"nodes": [{"data": {}}], "edges": []}));
-        assert_ne!(broken.violations(None, Numbers::Skip).unwrap(), []);
-        assert!(!broken.passed(Numbers::Skip));
+        assert_ne!(broken.violations(None).unwrap(), []);
+        assert!(!broken.passed());
         let (repaired, fixes) = broken.repair(None).unwrap();
         assert_ne!(fixes, []);
-        assert!(repaired.passed(Numbers::Check));
-    }
-
-    #[test]
-    fn a_target_with_a_number_that_is_not_finite_is_refused() {
-        let base = GraphPlain::new(graph(&flow_value!(1)));
-        let target = GraphPlain::new(graph(&serde_json::from_str("1e400").unwrap()));
-        // The structure passes, but a target is checked fully.
-        assert_eq!(target.violations(None, Numbers::Skip).unwrap(), []);
-        let error = base.ops_diff(&target).unwrap_err();
-        assert_eq!(
-            error,
-            derive_flow_operations(base.as_value().clone(), target.as_value()).unwrap_err()
-        );
-        assert!(!target.passed(Numbers::Check));
+        assert!(repaired.passed());
     }
 
     fn legacy_table() -> FlowValue {
@@ -249,7 +206,7 @@ mod tests {
     fn full_validation_against_the_same_base_makes_repair_a_shared_copy() {
         let base = GraphPlain::new(graph(&flow_value!(0)));
         let target = GraphPlain::new(graph(&flow_value!(1)));
-        assert_eq!(target.violations(Some(&base), Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(Some(&base)).unwrap(), []);
         assert!(target.passed_against(Some(&base)));
         let (repaired, fixes) = target.repair(Some(&base)).unwrap();
         assert_eq!(fixes, []);
@@ -257,7 +214,7 @@ mod tests {
             target.as_value().get("nodes").unwrap(),
             repaired.as_value().get("nodes").unwrap(),
         ));
-        assert_eq!(target.violations(Some(&base), Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(Some(&base)).unwrap(), []);
     }
 
     #[test]
@@ -266,11 +223,8 @@ mod tests {
         let unchanged = GraphPlain::new(value.clone());
         let added = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
         let target = GraphPlain::new(value);
-        assert_eq!(
-            target.violations(Some(&unchanged), Numbers::Check).unwrap(),
-            []
-        );
-        assert_ne!(target.violations(Some(&added), Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(Some(&unchanged)).unwrap(), []);
+        assert_ne!(target.violations(Some(&added)).unwrap(), []);
         assert!(!target.passed_against(Some(&added)));
         let (repaired, fixes) = target.repair(Some(&added)).unwrap();
         assert_eq!(fixes.len(), 2);
@@ -288,25 +242,10 @@ mod tests {
     }
 
     #[test]
-    fn a_structural_check_does_not_authorize_full_repair() {
-        let base = GraphPlain::new(graph(&flow_value!(1)));
-        let value = graph(&serde_json::from_str("1e400").unwrap());
-        let target = GraphPlain::new(value);
-        assert_eq!(target.violations(Some(&base), Numbers::Skip).unwrap(), []);
-        assert!(!target.passed_against(Some(&base)));
-        let (repaired, fixes) = target.repair(Some(&base)).unwrap();
-        assert_eq!(fixes.len(), 1);
-        assert_eq!(
-            repaired.as_value()["nodes"][0]["data"]["node"]["template"]["t"]["value"],
-            FlowValue::Null
-        );
-    }
-
-    #[test]
     fn a_standalone_check_does_not_authorize_a_base_specific_repair() {
         let target = GraphPlain::new(legacy_table());
         let added = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
-        assert_eq!(target.violations(None, Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(None).unwrap(), []);
         assert!(!target.passed_against(Some(&added)));
         assert_eq!(target.repair(Some(&added)).unwrap().1.len(), 2);
     }
@@ -315,7 +254,7 @@ mod tests {
     fn an_invalid_graph_never_gets_a_base_success_token() {
         let base = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
         let target = GraphPlain::new(flow_value!({"nodes":[{"data":{}}], "edges":[]}));
-        assert_ne!(target.violations(Some(&base), Numbers::Check).unwrap(), []);
+        assert_ne!(target.violations(Some(&base)).unwrap(), []);
         assert!(!target.passed_against(Some(&base)));
         assert_ne!(target.repair(Some(&base)).unwrap().1, []);
         assert!(!target.passed_against(Some(&base)));
@@ -327,7 +266,7 @@ mod tests {
         let same = GraphPlain::new(value.clone());
         let added = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
         let target = GraphPlain::new(value);
-        assert_eq!(target.violations(Some(&same), Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(Some(&same)).unwrap(), []);
         let expected = repair_flow_data(target.as_value(), Some(added.as_value())).unwrap_err();
         let actual = target.repair(Some(&added)).unwrap_err();
         assert_eq!(actual, expected);
@@ -340,7 +279,7 @@ mod tests {
         let base = Arc::new(GraphPlain::new(legacy_table()));
         let weak_graph = Arc::downgrade(&base);
         let weak_token = Arc::downgrade(&base.identity);
-        assert_eq!(target.violations(Some(&base), Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(Some(&base)).unwrap(), []);
         drop(base);
         assert!(weak_graph.upgrade().is_none());
         // The cached token keeps its allocation alive after its graph is gone.
@@ -351,12 +290,7 @@ mod tests {
         assert!(!target.passed_against(Some(&new_base)));
         assert_eq!(target.repair(Some(&new_base)).unwrap().1.len(), 2);
         let replacement = GraphPlain::new(legacy_table());
-        assert_eq!(
-            target
-                .violations(Some(&replacement), Numbers::Check)
-                .unwrap(),
-            []
-        );
+        assert_eq!(target.violations(Some(&replacement)).unwrap(), []);
         // One replacement drops the prior token. The cache cannot grow with old bases.
         assert!(weak_token.upgrade().is_none());
     }
@@ -377,7 +311,7 @@ mod tests {
                 scope.spawn(move || {
                     barrier.wait();
                     for _ in 0..100 {
-                        assert_eq!(target.violations(Some(base), Numbers::Check).unwrap(), []);
+                        assert_eq!(target.violations(Some(base)).unwrap(), []);
                         assert_eq!(target.repair(Some(base)).unwrap().1, []);
                     }
                 });
@@ -385,10 +319,7 @@ mod tests {
             scope.spawn(|| {
                 barrier.wait();
                 for _ in 0..100 {
-                    assert_ne!(
-                        target.violations(Some(&invalid), Numbers::Check).unwrap(),
-                        []
-                    );
+                    assert_ne!(target.violations(Some(&invalid)).unwrap(), []);
                     assert_eq!(
                         target.repair(Some(&invalid)).unwrap_err().violations.len(),
                         2
@@ -404,14 +335,11 @@ mod tests {
         let target = GraphPlain::new(reserved_columns());
         let base = Arc::new(GraphPlain::new(reserved_columns()));
         let weak_graph = Arc::downgrade(&base);
-        assert_eq!(target.violations(Some(&base), Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(Some(&base)).unwrap(), []);
         let (repaired, fixes) = target.repair(Some(&base)).unwrap();
         assert_eq!(fixes, []);
         assert!(repaired.passed_against(Some(&base)));
-        assert_eq!(
-            repaired.violations(Some(&base), Numbers::Check).unwrap(),
-            []
-        );
+        assert_eq!(repaired.violations(Some(&base)).unwrap(), []);
         let (again, fixes) = repaired.repair(Some(&base)).unwrap();
         assert_eq!(fixes, []);
         assert!(std::ptr::eq(
@@ -432,16 +360,13 @@ mod tests {
     fn a_changed_repair_keeps_the_proof_for_its_repaired_value() {
         let target = GraphPlain::new(legacy_table());
         let base = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
-        assert_ne!(target.violations(Some(&base), Numbers::Check).unwrap(), []);
+        assert_ne!(target.violations(Some(&base)).unwrap(), []);
         let (repaired, fixes) = target.repair(Some(&base)).unwrap();
         assert_eq!(fixes.len(), 2);
         assert!(!Arc::ptr_eq(&target.identity, &repaired.identity));
         assert!(!target.passed_against(Some(&base)));
         assert!(repaired.passed_against(Some(&base)));
-        assert_eq!(
-            repaired.violations(Some(&base), Numbers::Check).unwrap(),
-            []
-        );
+        assert_eq!(repaired.violations(Some(&base)).unwrap(), []);
         let (again, fixes) = repaired.repair(Some(&base)).unwrap();
         assert_eq!(fixes, []);
         assert!(std::ptr::eq(
@@ -456,7 +381,7 @@ mod tests {
     fn checked_copies_are_safe_aliases_when_used_as_a_base() {
         let base = Arc::new(GraphPlain::new(legacy_table()));
         let weak_graph = Arc::downgrade(&base);
-        assert_eq!(base.violations(None, Numbers::Check).unwrap(), []);
+        assert_eq!(base.violations(None).unwrap(), []);
         let (alias, fixes) = base.repair(None).unwrap();
         assert_eq!(fixes, []);
         let (second_alias, fixes) = alias.repair(None).unwrap();
@@ -464,7 +389,7 @@ mod tests {
         assert!(Arc::ptr_eq(&base.identity, &alias.identity));
         assert!(Arc::ptr_eq(&base.identity, &second_alias.identity));
         let target = GraphPlain::new(legacy_table());
-        assert_eq!(target.violations(Some(&base), Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(Some(&base)).unwrap(), []);
         assert!(target.passed_against(Some(&alias)));
         assert!(target.passed_against(Some(&second_alias)));
         assert_eq!(target.repair(Some(&alias)).unwrap().1, []);
@@ -482,9 +407,9 @@ mod tests {
     fn consuming_a_base_alias_does_not_transfer_its_identity_to_mutable_values() {
         let base = Arc::new(GraphPlain::new(legacy_table()));
         let weak_graph = Arc::downgrade(&base);
-        assert_eq!(base.violations(None, Numbers::Check).unwrap(), []);
+        assert_eq!(base.violations(None).unwrap(), []);
         let target = GraphPlain::new(legacy_table());
-        assert_eq!(target.violations(Some(&base), Numbers::Check).unwrap(), []);
+        assert_eq!(target.violations(Some(&base)).unwrap(), []);
         let (alias, _) = base.repair(None).unwrap();
         let mut value = alias.into_value();
         value["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"] = flow_value!(2);

@@ -164,46 +164,9 @@
       ]
     },
     {
-      "name": "non-finite numbers become null",
-      "rule": "finite-numbers",
-      "flow_json": "{\"nodes\": [{\"id\": \"a\", \"data\": {\"id\": \"a\", \"type\": \"Prompt\", \"node\": {\"template\": {}}}, \"position\": {\"x\": 1e400, \"y\": 1}}], \"edges\": [], \"zoom\": -1e400}",
-      "expected": {
-        "nodes": [{"id": "a", "data": {"id": "a", "type": "Prompt", "node": {"template": {}}}, "position": {"x": null, "y": 1}}],
-        "edges": [],
-        "zoom": null
-      },
-      "fixes": [
-        {"code": "NON_FINITE_NUMBER", "path": ["zoom"], "action": "replaced with null"},
-        {"code": "NON_FINITE_NUMBER", "path": ["nodes", 0, "position", "x"], "action": "replaced with null"}
-      ]
-    },
-    {
-      "name": "an integer too large for a double becomes null",
-      "rule": "finite-numbers",
-      "flow_json": "{\"nodes\": [{\"id\": \"a\", \"data\": {\"id\": \"a\", \"type\": \"Prompt\", \"node\": {\"template\": {}}}, \"position\": {\"x\": 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000, \"y\": 9007199254740993}}], \"edges\": []}",
-      "expected": {
-        "nodes": [{"id": "a", "data": {"id": "a", "type": "Prompt", "node": {"template": {}}}, "position": {"x": null, "y": 9007199254740993}}],
-        "edges": []
-      },
-      "fixes": [{"code": "NON_FINITE_NUMBER", "path": ["nodes", 0, "position", "x"], "action": "replaced with null"}]
-    },
-    {
-      "name": "non-finite numbers in nested containers are found containers last first",
-      "rule": "finite-numbers",
-      "flow_json": "{\"nodes\": [], \"edges\": [], \"a\": [1e400, {\"b\": -1e400}], \"c\": {\"d\": [1e400], \"e\": 1e400}, \"f\": 1e400}",
-      "expected": {"nodes": [], "edges": [], "a": [null, {"b": null}], "c": {"d": [null], "e": null}, "f": null},
-      "fixes": [
-        {"code": "NON_FINITE_NUMBER", "path": ["f"], "action": "replaced with null"},
-        {"code": "NON_FINITE_NUMBER", "path": ["c", "e"], "action": "replaced with null"},
-        {"code": "NON_FINITE_NUMBER", "path": ["c", "d", 0], "action": "replaced with null"},
-        {"code": "NON_FINITE_NUMBER", "path": ["a", 0], "action": "replaced with null"},
-        {"code": "NON_FINITE_NUMBER", "path": ["a", 1, "b"], "action": "replaced with null"}
-      ]
-    },
-    {
       "name": "a badly broken graph comes out following every rule",
       "rule": "repair-direct-only",
-      "flow_json": "{\"nodes\": [null, {\"id\": 3}, {\"id\": \"a\", \"data\": []}, {\"id\": \"a\"}, {\"data\": {\"node\": {\"template\": 1}}}], \"edges\": [{\"id\": \"e\"}, {\"id\": \"e\", \"source\": \"a\", \"target\": \"a\", \"w\": 1e400}, 7]}",
+      "flow_json": "{\"nodes\": [null, {\"id\": 3}, {\"id\": \"a\", \"data\": []}, {\"id\": \"a\"}, {\"data\": {\"node\": {\"template\": 1}}}], \"edges\": [{\"id\": \"e\"}, {\"id\": \"e\", \"source\": \"a\", \"target\": \"a\", \"w\": null}, 7]}",
       "expected": {
         "nodes": [
           {"id": "node-YVbaX", "data": {"node": {"template": {}}, "id": "node-YVbaX"}},
@@ -214,7 +177,6 @@
         "edges": [{"id": "e", "source": "a", "target": "a", "w": null}]
       },
       "fixes": [
-        {"code": "NON_FINITE_NUMBER", "path": ["edges", 1, "w"], "action": "replaced with null"},
         {"code": "NODE_NOT_OBJECT", "path": ["nodes", 0], "action": "dropped the entry"},
         {"code": "NODE_DATA_NOT_OBJECT", "path": ["nodes", 1, "data"], "action": "replaced with an empty object"},
         {"code": "NODE_DATA_NOT_OBJECT", "path": ["nodes", 1, "data", "node"], "action": "replaced with an empty object"},

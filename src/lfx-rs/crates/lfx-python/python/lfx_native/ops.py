@@ -3,7 +3,8 @@
 A ``bytes`` argument is UTF-8 JSON text. Any other argument is a JSON value
 (dict, list, tuple, str, int, float, bool or None). A ``str`` is a JSON
 string, never text to parse. Values have the limits of text: at most 127
-levels deep, no lone surrogate, and finite numbers.
+levels deep and no lone surrogate. NaN and Infinity are kept, as Python's
+``json`` keeps them.
 
 An engine error raises ``EngineError``. Its ``kind`` names the matching
 Python exception class, for example ``FlowOperationValidationError``. Its

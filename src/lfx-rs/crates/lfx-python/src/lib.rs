@@ -131,9 +131,7 @@ fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut Interner) -> PyRe
             .map_err(|error| PyValueError::new_err(error.to_string()));
     }
     if let Ok(float) = object.cast::<PyFloat>() {
-        return Number::from_f64(float.value())
-            .map(FlowValue::Number)
-            .ok_or_else(|| not_json(object, "NaN and Infinity are not JSON numbers"));
+        return Ok(FlowValue::from(float.value()));
     }
     if let Ok(tuple) = object.cast::<PyTuple>() {
         nested(object, depth)?;
@@ -350,18 +348,11 @@ fn number_to_python<'py>(py: Python<'py>, number: &Number) -> PyResult<Bound<'py
     if let Some(int) = number.as_i64() {
         return Ok(int.into_pyobject(py)?.into_any());
     }
-    if let Some(int) = number.as_u64() {
-        return Ok(int.into_pyobject(py)?.into_any());
-    }
     if number.is_integer() {
         // An integer too large for 64 bits keeps its digits.
         return py.get_type::<PyInt>().call1((number.to_string(),));
     }
-    let float = number
-        .as_f64()
-        .filter(|float| float.is_finite())
-        .ok_or_else(|| PyValueError::new_err("a number is not finite"))?;
-    Ok(PyFloat::new(py, float).into_any())
+    Ok(PyFloat::new(py, number.as_f64()).into_any())
 }
 
 // --- Work and the GIL ----------------------------------------
@@ -890,8 +881,7 @@ impl GraphState {
                 Some(state.graph_hash())
             }
         })?
-        .ok_or_else(|| refused(Refused::NotStaged))?
-        .map_err(|error| engine_error(py, error))
+        .ok_or_else(|| refused(Refused::NotStaged))
     }
 
     /// The committed graph, without a staged batch, as a
@@ -1007,7 +997,9 @@ impl GraphSnapshot {
             .snapshot
             .as_ref()
             .expect("a live snapshot holds its graph");
-        run(py, self.work, || snapshot.graph_hash())
+        run(py, self.work, || {
+            Ok::<_, BindingError>(snapshot.graph_hash())
+        })
     }
 }
 
@@ -1081,16 +1073,15 @@ impl GraphPlain {
     }
 
     /// Every rule the graph breaks, as a list of violations.
-    #[pyo3(signature = (base = None, *, check_values = true))]
+    #[pyo3(signature = (base = None))]
     fn validate<'py>(
         &self,
         py: Python<'py>,
         base: Option<&Bound<'_, GraphPlain>>,
-        check_values: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         let (base, base_work) = plain(base);
         call(py, self.work + base_work, || {
-            bindings::plain_validate(self.core(), base, check_values)
+            bindings::plain_validate(self.core(), base)
         })
     }
 
@@ -1127,14 +1118,16 @@ impl GraphPlain {
 
     /// The SHA-256 hex digest of the graph's canonical form.
     fn graph_hash(&self, py: Python<'_>) -> PyResult<String> {
-        run(py, self.work, || self.core().graph_hash())
+        run(py, self.work, || {
+            Ok::<_, BindingError>(self.core().graph_hash())
+        })
     }
 
     /// Whether the two graphs are the same graph.
     fn equals(&self, py: Python<'_>, other: &Bound<'_, GraphPlain>) -> PyResult<bool> {
         let other = other.get();
         run(py, self.work + other.work, || {
-            self.core().equals(other.core())
+            Ok::<_, BindingError>(self.core().equals(other.core()))
         })
     }
 
@@ -1218,8 +1211,8 @@ engine_functions! {
     fn ops_diff(base, target) => bindings::ops_diff(base, target);
 
     /// Every rule a graph breaks, as a list of violations.
-    #[pyo3(signature = (flow, base = None, *, check_values = true))]
-    fn validate(flow [base]; check_values: bool) => bindings::validate(flow, base, check_values);
+    #[pyo3(signature = (flow, base = None))]
+    fn validate(flow [base]) => bindings::validate(flow, base);
 
     /// Repair what has one fix. Returns
     /// `{"flow_data", "fixes"}`.
@@ -1235,7 +1228,7 @@ engine_functions! {
     /// Whether two JSON values are the same value.
     fn values_equal(left, right) -> bool => bindings::values_equal(left, right);
 
-    /// A JSON value in RFC 8785 canonical form, as text.
+    /// A JSON value as canonical text: keys sorted, no spaces.
     fn canonical_json(value) -> String => bindings::canonical_json(value);
 
     /// A revision with a restore's fixes applied, after

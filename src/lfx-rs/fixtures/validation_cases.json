@@ -144,59 +144,6 @@
       ]
     },
     {
-      "name": "non-finite numbers are violations",
-      "rule": "finite-numbers",
-      "flow_json": "{\"nodes\": [{\"id\": \"a\", \"position\": {\"x\": 1e400, \"y\": -1e400, \"z\": 1.5}, \"data\": {\"node\": {\"template\": {}}}}, {\"id\": \"b\", \"data\": {\"node\": {\"template\": {}}}}], \"edges\": [{\"id\": \"e\", \"source\": \"a\", \"target\": \"b\"}]}",
-      "violations": [
-        {
-          "code": "NON_FINITE_NUMBER",
-          "path": ["nodes", 0, "position", "x"],
-          "message": "NaN, Infinity and integers too large for a double are not valid JSON",
-          "resolution": "auto"
-        },
-        {
-          "code": "NON_FINITE_NUMBER",
-          "path": ["nodes", 0, "position", "y"],
-          "message": "NaN, Infinity and integers too large for a double are not valid JSON",
-          "resolution": "auto"
-        }
-      ]
-    },
-    {
-      "name": "non-finite numbers are not checked when values are skipped",
-      "rule": "finite-numbers",
-      "flow_json": "{\"nodes\": [{\"id\": \"a\", \"position\": {\"x\": 1e400, \"y\": -1e400, \"z\": 1.5}, \"data\": {\"node\": {\"template\": {}}}}, {\"id\": \"b\", \"data\": {\"node\": {\"template\": {}}}}], \"edges\": [{\"id\": \"e\", \"source\": \"a\", \"target\": \"b\"}]}",
-      "check_values": false,
-      "violations": []
-    },
-    {
-      "name": "an integer too large for a double is a non-finite number",
-      "rule": "finite-numbers",
-      "flow_json": "{\"nodes\": [{\"id\": \"a\", \"position\": {\"x\": 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000, \"y\": 9007199254740993}, \"data\": {\"node\": {\"template\": {}}}}, {\"id\": \"b\", \"data\": {\"node\": {\"template\": {}}}}], \"edges\": [{\"id\": \"e\", \"source\": \"a\", \"target\": \"b\"}]}",
-      "violations": [
-        {
-          "code": "NON_FINITE_NUMBER",
-          "path": ["nodes", 0, "position", "x"],
-          "message": "NaN, Infinity and integers too large for a double are not valid JSON",
-          "resolution": "auto"
-        }
-      ]
-    },
-    {
-      "name": "a non-finite number in metadata is a violation",
-      "rule": "finite-numbers",
-      "flow_json": "{\"nodes\": [], \"edges\": [], \"zoom\": 1e999, \"list\": [1, -1e999]}",
-      "violations": [
-        {"code": "NON_FINITE_NUMBER", "path": ["zoom"], "message": "NaN, Infinity and integers too large for a double are not valid JSON", "resolution": "auto"},
-        {
-          "code": "NON_FINITE_NUMBER",
-          "path": ["list", 1],
-          "message": "NaN, Infinity and integers too large for a double are not valid JSON",
-          "resolution": "auto"
-        }
-      ]
-    },
-    {
       "name": "every violation is reported, in document order",
       "rule": "violations-reported",
       "flow": {
@@ -1636,12 +1583,6 @@
           "code": "TABLE_ROW_POS_INVALID",
           "path": ["nodes", 0, "data", "node", "template", "headers", "value", 0, "__pos__"],
           "message": "table row must have a finite numeric __pos__",
-          "resolution": "auto"
-        },
-        {
-          "code": "NON_FINITE_NUMBER",
-          "path": ["nodes", 0, "data", "node", "template", "headers", "value", 0, "__pos__"],
-          "message": "NaN, Infinity and integers too large for a double are not valid JSON",
           "resolution": "auto"
         }
       ]

@@ -18,7 +18,6 @@ pub enum ViolationCode {
     EdgeIdDuplicate,
     EdgeEndpointInvalid,
     NodeDataNotObject,
-    NonFiniteNumber,
     TableRowNotObject,
     TableRowIdMissing,
     TableRowIdDuplicate,
@@ -54,7 +53,6 @@ impl ViolationCode {
             Self::EdgeIdDuplicate => "EDGE_ID_DUPLICATE",
             Self::EdgeEndpointInvalid => "EDGE_ENDPOINT_INVALID",
             Self::NodeDataNotObject => "NODE_DATA_NOT_OBJECT",
-            Self::NonFiniteNumber => "NON_FINITE_NUMBER",
             Self::TableRowNotObject => "TABLE_ROW_NOT_OBJECT",
             Self::TableRowIdMissing => "TABLE_ROW_ID_MISSING",
             Self::TableRowIdDuplicate => "TABLE_ROW_ID_DUPLICATE",
@@ -85,7 +83,6 @@ impl ViolationCode {
             }
             Code::EdgeEndpointInvalid | Code::EdgeTouchesNote => "dropped the edge",
             Code::NodeDataNotObject => "replaced with an empty object",
-            Code::NonFiniteNumber => "replaced with null",
             Code::TableRowNotObject => "dropped the row",
             Code::TableRowIdMissing => "assigned a generated row id",
             Code::TableRowIdDuplicate => "assigned a generated row id; the first row keeps the id",

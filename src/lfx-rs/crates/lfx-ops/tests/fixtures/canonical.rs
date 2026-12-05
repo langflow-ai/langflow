@@ -6,7 +6,7 @@ use lfx_ops::flow_value;
 use lfx_ops::json::FlowValue;
 use libtest_mimic::{Failed, Trial};
 
-use crate::support::{assert_json_eq, error_json, load, section_cases};
+use crate::support::{assert_json_eq, load, section_cases};
 
 fn parse(text: &str) -> Result<FlowValue, Failed> {
     serde_json::from_str(text).map_err(|error| format!("not JSON: {error}").into())
@@ -22,16 +22,8 @@ pub fn trials() -> Vec<Trial> {
                 format!("canonical_cases::{section}::{name}"),
                 move || {
                     let value = parse(case["json"].as_str().unwrap_or_default())?;
-                    let actual = match canonical_json(&value) {
-                        Ok(text) => flow_value!({"canonical": text}),
-                        Err(error) => {
-                            flow_value!({"error": error_json(&lfx_ops::Error::from(error))})
-                        }
-                    };
-                    let expected = match case.get("error") {
-                        Some(error) => flow_value!({"error": error}),
-                        None => flow_value!({"canonical": &case["canonical"]}),
-                    };
+                    let actual = flow_value!({"canonical": canonical_json(&value)});
+                    let expected = flow_value!({"canonical": &case["canonical"]});
                     assert_json_eq("canonical form", &actual, &expected)
                 },
             ));
@@ -54,7 +46,7 @@ pub fn trials() -> Vec<Trial> {
                 .collect::<Result<_, Failed>>()?;
             for (left, left_canonical) in &samples {
                 for (right, right_canonical) in &samples {
-                    let equal = values_equal(left, right).map_err(|error| error.to_string())?;
+                    let equal = values_equal(left, right);
                     if equal != (left_canonical == right_canonical) {
                         return Err(format!("values_equal({left}, {right}) is {equal}").into());
                     }
@@ -67,9 +59,9 @@ pub fn trials() -> Vec<Trial> {
         trials.push(Trial::test(format!("canonical_cases::graphs::{name}"), move || {
             let (left, right) = (&case["left"], &case["right"]);
             let actual = flow_value!({
-                "equal": graphs_equal(left, right).map_err(|error| error.to_string())?,
-                "left_hash": graph_hash(left).map_err(|error| error.to_string())?,
-                "right_hash": graph_hash(right).map_err(|error| error.to_string())?,
+                "equal": graphs_equal(left, right),
+                "left_hash": graph_hash(left),
+                "right_hash": graph_hash(right),
             });
             let expected = flow_value!({"equal": &case["equal"], "left_hash": &case["left_hash"], "right_hash": &case["right_hash"]});
             assert_json_eq("graph comparison", &actual, &expected)

@@ -5,7 +5,7 @@
 
 use crate::flow_value;
 use crate::json::serialize;
-use crate::json::{FiniteFlowValue, FlowObj, FlowStr, FlowValue, NonFinite};
+use crate::json::{FlowObj, FlowStr, FlowValue};
 
 use crate::compare;
 use crate::flow::deserialize::FromFlowValue;
@@ -20,7 +20,7 @@ use crate::op::restore;
 use crate::op::{Applied, ApplyOptions, ReplayOptions, Replayed};
 use crate::state::GraphState;
 use crate::state::plain::GraphPlain;
-use crate::validate::{Numbers, Violation, find_graph_violations};
+use crate::validate::{Violation, find_graph_violations};
 use crate::violation::error::{Error, ErrorKind, invalid};
 
 /// An engine error, as the bindings raise it. [`Self::details`] gives it as JSON.
@@ -68,12 +68,6 @@ impl BindingError {
             out["violations"] = violations(&self.0.violations);
         }
         out
-    }
-}
-
-impl From<NonFinite> for BindingError {
-    fn from(error: NonFinite) -> Self {
-        Self(Error::from(error))
     }
 }
 
@@ -133,8 +127,7 @@ impl From<FlowValue> for Input<'_> {
     }
 }
 
-/// A graph, or any other value the engine reads as data. Text may hold a
-/// non-finite number, so validation can report it and repair can replace it.
+/// A graph, or any other value the engine reads.
 fn data(input: Input<'_>) -> BindingResult<FlowValue> {
     match input {
         Input::Text(text) => Ok(parse_json(text)?),
@@ -142,16 +135,7 @@ fn data(input: Input<'_>) -> BindingResult<FlowValue> {
     }
 }
 
-/// A graph that the engine keeps or changes. Text with a non-finite number
-/// is refused.
-fn value(input: Input<'_>) -> BindingResult<FlowValue> {
-    match input {
-        Input::Text(text) => Ok(parse_finite_json(text)?),
-        Input::Value(value) => Ok(value),
-    }
-}
-
-/// A list of operations. Text with a number that is not finite is refused.
+/// A list of operations.
 ///
 /// # Errors
 ///
@@ -163,14 +147,12 @@ pub fn operations(input: Input<'_>) -> BindingResult<Vec<Operation>> {
         return Ok(operations);
     }
     let value = match input {
-        Input::Text(text) => serde_json::from_str(text)
-            .map(|FiniteFlowValue(value)| value)
-            .map_err(|error| {
-                BindingError::from(invalid!(
-                    "operations are not valid JSON: {}",
-                    parse_problem(&error)
-                ))
-            })?,
+        Input::Text(text) => serde_json::from_str(text).map_err(|error| {
+            BindingError::from(invalid!(
+                "operations are not valid JSON: {}",
+                parse_problem(&error)
+            ))
+        })?,
         Input::Value(value) => value,
     };
     Ok(Operation::list_from_value(value)?)
@@ -234,7 +216,7 @@ pub fn apply(
     options: ApplyOptions,
 ) -> BindingResult<FlowValue> {
     let (flow_data, applied) =
-        apply_flow_operations(value(flow)?, operations(operations_in)?, options)?;
+        apply_flow_operations(data(flow)?, operations(operations_in)?, options)?;
     let mut out = applied_json(applied, options);
     out.insert("flow_data".into(), flow_data);
     Ok(FlowValue::Object(out))
@@ -246,7 +228,7 @@ pub fn apply(
 ///
 /// The graph does not parse, or breaks a structural rule.
 pub fn graph_state(flow: Input<'_>) -> BindingResult<GraphState> {
-    Ok(GraphState::new(value(flow)?)?)
+    Ok(GraphState::new(data(flow)?)?)
 }
 
 /// Apply a batch to a [`GraphState`]. The result is what [`applied_json`] lists.
@@ -291,7 +273,7 @@ pub fn replay(
     options: ReplayOptions,
 ) -> BindingResult<FlowValue> {
     let (flow_data, replayed) =
-        replay_flow_operations(value(flow)?, operations(operations_in)?, options)?;
+        replay_flow_operations(data(flow)?, operations(operations_in)?, options)?;
     let mut out = replayed_json(replayed, options);
     out.insert("flow_data".into(), flow_data);
     Ok(FlowValue::Object(out))
@@ -330,20 +312,10 @@ pub fn ops_diff(base: Input<'_>, target: Input<'_>) -> BindingResult<FlowValue> 
 /// # Errors
 ///
 /// A graph does not parse, or a check fails in a way that is not a violation.
-pub fn validate(
-    flow: Input<'_>,
-    base: Option<Input<'_>>,
-    check_values: bool,
-) -> BindingResult<FlowValue> {
+pub fn validate(flow: Input<'_>, base: Option<Input<'_>>) -> BindingResult<FlowValue> {
     let base = optional(base)?;
-    let numbers = if check_values {
-        Numbers::Check
-    } else {
-        Numbers::Skip
-    };
     Ok(violations(&find_graph_violations(
         &data(flow)?,
-        numbers,
         base.as_ref(),
     )?))
 }
@@ -369,9 +341,9 @@ pub fn repair(flow: Input<'_>, base: Option<Input<'_>>) -> BindingResult<FlowVal
 ///
 /// # Errors
 ///
-/// JSON text that does not parse, or holds a number that is not finite.
+/// JSON text that does not parse.
 pub fn graph_plain(flow: Input<'_>) -> BindingResult<GraphPlain> {
-    Ok(GraphPlain::new(value(flow)?))
+    Ok(GraphPlain::new(data(flow)?))
 }
 
 /// [`validate`] on plain graphs.
@@ -379,17 +351,8 @@ pub fn graph_plain(flow: Input<'_>) -> BindingResult<GraphPlain> {
 /// # Errors
 ///
 /// A check fails in a way that is not a violation.
-pub fn plain_validate(
-    flow: &GraphPlain,
-    base: Option<&GraphPlain>,
-    check_values: bool,
-) -> BindingResult<FlowValue> {
-    let numbers = if check_values {
-        Numbers::Check
-    } else {
-        Numbers::Skip
-    };
-    Ok(violations(&flow.violations(base, numbers)?))
+pub fn plain_validate(flow: &GraphPlain, base: Option<&GraphPlain>) -> BindingResult<FlowValue> {
+    Ok(violations(&flow.violations(base)?))
 }
 
 /// [`repair`] on plain graphs: the repaired graph, and the fixes as JSON.
@@ -435,36 +398,36 @@ pub fn text_sha256(text: &[u8]) -> String {
 ///
 /// # Errors
 ///
-/// The graph does not parse, or holds a number that is not finite.
+/// The graph does not parse.
 pub fn graph_hash(flow: Input<'_>) -> BindingResult<String> {
-    Ok(compare::graph_hash(&data(flow)?)?)
+    Ok(compare::graph_hash(&data(flow)?))
 }
 
 /// Whether two graphs are the same graph.
 ///
 /// # Errors
 ///
-/// A graph does not parse, or a compared number is not finite.
+/// A graph does not parse.
 pub fn graphs_equal(left: Input<'_>, right: Input<'_>) -> BindingResult<bool> {
-    Ok(compare::graphs_equal(&data(left)?, &data(right)?)?)
+    Ok(compare::graphs_equal(&data(left)?, &data(right)?))
 }
 
 /// Whether two JSON values are the same value.
 ///
 /// # Errors
 ///
-/// A value does not parse, or a compared number is not finite.
+/// A value does not parse.
 pub fn values_equal(left: Input<'_>, right: Input<'_>) -> BindingResult<bool> {
-    Ok(compare::values_equal(&data(left)?, &data(right)?)?)
+    Ok(compare::values_equal(&data(left)?, &data(right)?))
 }
 
-/// A JSON value in RFC 8785 canonical form, as text.
+/// A JSON value as canonical text.
 ///
 /// # Errors
 ///
-/// The value does not parse, or holds a number that is not finite.
+/// The value does not parse.
 pub fn canonical_json(value: Input<'_>) -> BindingResult<String> {
-    Ok(compare::canonical_json(&data(value)?)?)
+    Ok(compare::canonical_json(&data(value)?))
 }
 
 // --- Restore fixes --------------------------------------------------------------------------
@@ -490,7 +453,7 @@ pub fn apply_restore_fixes(
 ///
 /// # Errors
 ///
-/// The inputs do not parse, an input is not a list, or a handle holds a non-finite number.
+/// The inputs do not parse, or an input is not a list.
 pub fn edge_fixes(read: Input<'_>, shown: Input<'_>) -> BindingResult<FlowValue> {
     let fixes = restore::edge_fixes(&list(read, "read")?, &list(shown, "shown")?)?;
     Ok(operations_json(fixes))
@@ -535,14 +498,14 @@ pub fn strip_flow_table_row_keys(flow: Input<'_>) -> BindingResult<FlowValue> {
 ///
 /// # Errors
 ///
-/// The inputs do not parse, `rows` is not a list, or a row holds a non-finite number.
+/// The inputs do not parse, or `rows` is not a list.
 pub fn assign_row_ids(
     rows: Input<'_>,
     previous: Option<Input<'_>>,
     editor: bool,
 ) -> BindingResult<FlowValue> {
     let mut rows = list(rows, "rows")?;
-    table_input::assign_row_ids(&mut rows, optional(previous)?.as_ref(), renumber(editor))?;
+    table_input::assign_row_ids(&mut rows, optional(previous)?.as_ref(), renumber(editor));
     Ok(FlowValue::Array(rows))
 }
 
@@ -550,10 +513,10 @@ pub fn assign_row_ids(
 ///
 /// # Errors
 ///
-/// The node does not parse, or a compared row holds a number that is not finite.
+/// The node does not parse.
 pub fn assign_table_row_ids(node: Input<'_>, editor: bool) -> BindingResult<FlowValue> {
     let mut node = data(node)?;
-    table_input::assign_table_row_ids(&mut node, renumber(editor))?;
+    table_input::assign_table_row_ids(&mut node, renumber(editor));
     Ok(node)
 }
 
@@ -561,14 +524,14 @@ pub fn assign_table_row_ids(node: Input<'_>, editor: bool) -> BindingResult<Flow
 ///
 /// # Errors
 ///
-/// The graphs do not parse, or a compared row holds a number that is not finite.
+/// The graphs do not parse.
 pub fn assign_changed_table_row_ids(
     base: Input<'_>,
     target: Input<'_>,
     editor: bool,
 ) -> BindingResult<FlowValue> {
     let mut target = data(target)?;
-    table_input::assign_changed_table_row_ids(&data(base)?, &mut target, renumber(editor))?;
+    table_input::assign_changed_table_row_ids(&data(base)?, &mut target, renumber(editor));
     Ok(target)
 }
 
@@ -576,10 +539,10 @@ pub fn assign_changed_table_row_ids(
 ///
 /// # Errors
 ///
-/// The inputs do not parse, an input is not a list, or a row holds a non-finite number.
+/// The inputs do not parse, or an input is not a list.
 pub fn append_table_rows(rows: Input<'_>, new_rows: Input<'_>) -> BindingResult<FlowValue> {
     let mut rows = list(rows, "rows")?;
-    table_input::append_table_rows(&mut rows, &list(new_rows, "new_rows")?)?;
+    table_input::append_table_rows(&mut rows, &list(new_rows, "new_rows")?);
     Ok(FlowValue::Array(rows))
 }
 
@@ -588,7 +551,7 @@ pub fn append_table_rows(rows: Input<'_>, new_rows: Input<'_>) -> BindingResult<
 ///
 /// # Errors
 ///
-/// The inputs do not parse, or a compared row holds a number that is not finite.
+/// The inputs do not parse.
 pub fn assign_changed_node_table_row_ids(
     node: Input<'_>,
     previous: Option<Input<'_>>,
@@ -599,7 +562,7 @@ pub fn assign_changed_node_table_row_ids(
         &mut node,
         optional(previous)?.as_ref(),
         renumber(editor),
-    )?;
+    );
     Ok(node)
 }
 
@@ -634,14 +597,6 @@ fn parse_json(text: &str) -> Result<FlowValue, Error> {
     serde_json::from_str(text).map_err(|error| graph_not_json(&error))
 }
 
-/// [`parse_json`], but it refuses a number that is not finite as a double
-/// ([`FiniteFlowValue`]).
-fn parse_finite_json(text: &str) -> Result<FlowValue, Error> {
-    serde_json::from_str(text)
-        .map(|FiniteFlowValue(value)| value)
-        .map_err(|error| graph_not_json(&error))
-}
-
 fn graph_not_json(error: &serde_json::Error) -> Error {
     Error::graph_message(format!(
         "flow data is not valid JSON: {}",
@@ -649,8 +604,8 @@ fn graph_not_json(error: &serde_json::Error) -> Error {
     ))
 }
 
-/// Why JSON text does not parse. A refused value, such as `1e400`, is named
-/// without its place in the text, as Python names it.
+/// Why JSON text does not parse. A refused value is named without its place
+/// in the text, as Python names it.
 fn parse_problem(error: &serde_json::Error) -> String {
     let text = error.to_string();
     if error.is_data()
@@ -670,36 +625,18 @@ mod tests {
     }
 
     #[test]
-    fn kept_graphs_and_operations_refuse_a_number_that_is_not_finite() {
-        let flow = r#"{"nodes": [], "edges": [], "zoom": 1e400}"#;
-        let not_json = "flow data is not valid JSON: NaN and Infinity are not JSON numbers";
-        let errors = [
-            graph_state(flow.into()).unwrap_err(),
-            graph_plain(flow.into()).unwrap_err(),
-            apply(flow.into(), "[]".into(), ApplyOptions::default()).unwrap_err(),
-            replay(flow.into(), "[]".into(), ReplayOptions::default()).unwrap_err(),
-        ];
-        for error in errors {
-            assert_eq!(
-                (error.kind(), error.code()),
-                ("FlowDataValidationError", "FLOW_GRAPH_INVALID")
-            );
-            assert_eq!(error.message(), not_json);
-        }
-        let empty = r#"{"nodes": [], "edges": []}"#;
-        let operations = r#"[{"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["position"], "value": -1e400}]}]"#;
-        let error = apply(empty.into(), operations.into(), ApplyOptions::default()).unwrap_err();
-        assert_eq!(error.kind(), "FlowOperationValidationError");
+    fn numbers_are_kept_as_python_reads_them() {
+        let flow =
+            r#"{"nodes": [], "edges": [], "a": 1.0, "b": 1e400, "c": 12345678901234567890123}"#;
         assert_eq!(
-            error.message(),
-            "operations are not valid JSON: NaN and Infinity are not JSON numbers"
+            validate(flow.into(), None).unwrap(),
+            FlowValue::Array(Vec::new())
         );
-        // Validation and repair read the number, to report it and to replace it.
-        let violations = validate(flow.into(), None, true).unwrap();
-        assert_eq!(violations[0]["code"], "NON_FINITE_NUMBER");
+        assert!(graph_state(flow.into()).is_ok());
+        assert!(!values_equal("1".into(), "1.0".into()).unwrap());
         assert_eq!(
-            repair(flow.into(), None).unwrap()["flow_data"]["zoom"],
-            FlowValue::Null
+            canonical_json("[1e400, null]".into()).unwrap(),
+            "[inf,null]"
         );
     }
 

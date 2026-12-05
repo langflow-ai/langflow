@@ -11,13 +11,9 @@ use crate::json::FlowValue;
 use crate::map::hash::{HashMap, HashSet};
 
 use crate::compare::values_equal;
-use crate::flow::model::EntryExt;
-use crate::json::NonFinite;
-use crate::json::{as_double, is_row_position};
-
-type Result<T, E = NonFinite> = std::result::Result<T, E>;
 use crate::flow::id::{new_table_row_id, unused_id};
-use crate::flow::list::{Position, Renumber, fill_missing_positions, item_order};
+use crate::flow::list::{Position, Renumber, fill_missing_positions, is_row_position, item_order};
+use crate::flow::model::EntryExt;
 use crate::flow::model::{FLOW_MODEL, field_value_path};
 
 fn row_id_key() -> &'static str {
@@ -121,45 +117,29 @@ pub fn has_table_row_ids(rows: &[FlowValue]) -> bool {
 
 /// Give one table's rows ids and positions, in place ([`match_row_ids`],
 /// [`fill_missing_positions`]). A table with a row that is not an object stays as is.
-///
-/// # Errors
-///
-/// A compared row holds a number that is not finite.
-pub fn assign_row_ids(
-    rows: &mut [FlowValue],
-    previous: Option<&FlowValue>,
-    renumber: Renumber,
-) -> Result<()> {
+pub fn assign_row_ids(rows: &mut [FlowValue], previous: Option<&FlowValue>, renumber: Renumber) {
     if !rows.iter().all(FlowValue::is_object) {
-        return Ok(());
+        return;
     }
-    match_row_ids(rows, previous)?;
+    match_row_ids(rows, previous);
     fill_missing_positions(&FLOW_MODEL.table_input, rows, renumber);
-    Ok(())
 }
 
-/// Hash a value in its canonical form, without copying it.
-/// Example: `{"x":1,"y":-0.0}` and `{"y":0,"x":1.0}` have the same hash.
+/// Hash a value in any key order, without copying it.
+/// Example: `{"x":1,"y":2}` and `{"y":2,"x":1}` have the same hash.
 /// With `row`, the row keys at the top level do not count.
-fn content_hash(value: &FlowValue, state: &RandomState, row: bool) -> Result<u64> {
+fn content_hash(value: &FlowValue, state: &RandomState, row: bool) -> u64 {
     let mut hash = state.build_hasher();
     std::mem::discriminant(value).hash(&mut hash);
     match value {
         FlowValue::Null => {}
         FlowValue::Bool(value) => value.hash(&mut hash),
         FlowValue::String(value) => value.hash(&mut hash),
-        FlowValue::Number(value) => {
-            let value = as_double(value);
-            if !value.is_finite() {
-                return Err(NonFinite);
-            }
-            // Both zero signs have the same canonical form.
-            (if value == 0.0 { 0 } else { value.to_bits() }).hash(&mut hash);
-        }
+        FlowValue::Number(value) => value.hash(&mut hash),
         FlowValue::Array(values) => {
             values.len().hash(&mut hash);
             for value in values {
-                content_hash(value, state, false)?.hash(&mut hash);
+                content_hash(value, state, false).hash(&mut hash);
             }
         }
         FlowValue::Object(values) => {
@@ -171,7 +151,7 @@ fn content_hash(value: &FlowValue, state: &RandomState, row: bool) -> Result<u64
                 }
                 let mut entry = state.build_hasher();
                 key.hash(&mut entry);
-                content_hash(value, state, false)?.hash(&mut entry);
+                content_hash(value, state, false).hash(&mut entry);
                 sum = sum.wrapping_add(entry.finish());
                 count += 1;
             }
@@ -179,102 +159,57 @@ fn content_hash(value: &FlowValue, state: &RandomState, row: bool) -> Result<u64
             sum.hash(&mut hash);
         }
     }
-    Ok(hash.finish())
+    hash.finish()
 }
 
-fn row_contents_equal(left: &FlowValue, right: &FlowValue) -> Result<bool> {
+fn row_contents_equal(left: &FlowValue, right: &FlowValue) -> bool {
     let (Some(left), Some(right)) = (left.as_object(), right.as_object()) else {
         return values_equal(left, right);
     };
     let visible = |map: &crate::json::FlowObj| map.keys().filter(|key| !is_row_key(key)).count();
-    if visible(left) != visible(right) {
-        return Ok(false);
-    }
-    for (key, value) in left {
-        if !is_row_key(key)
-            && !right
-                .get(key)
-                .map(|right| values_equal(value, right))
-                .transpose()?
-                .unwrap_or(false)
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    visible(left) == visible(right)
+        && left.iter().all(|(key, value)| {
+            is_row_key(key)
+                || right
+                    .get(key)
+                    .is_some_and(|right| values_equal(value, right))
+        })
 }
 
 /// The rows of a table's previous version that a row may take its id from.
 struct PreviousRows<'p> {
-    /// Every previous row that is an object with an id, in order.
-    rows: Vec<&'p FlowValue>,
-    /// The rows not used at the start, by content hash. `None` when a row
-    /// fails to hash: then rows are compared one by one, so the error comes
-    /// only if that row is reached.
-    by_content: Option<HashMap<u64, VecDeque<&'p FlowValue>>>,
+    /// The rows with an id not used at the start, by content hash.
+    by_content: HashMap<u64, VecDeque<&'p FlowValue>>,
     state: RandomState,
 }
 
 impl<'p> PreviousRows<'p> {
     fn new(previous: Option<&'p FlowValue>, used: &HashSet<String>) -> Self {
         let id_key = row_id_key();
-        let rows: Vec<&FlowValue> = previous
-            .and_then(FlowValue::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|row| row.is_object() && row.non_empty_str(id_key).is_some())
-            .collect();
         let state = RandomState::new();
         let mut by_content: HashMap<u64, VecDeque<&FlowValue>> = HashMap::default();
-        let hashed = rows
-            .iter()
-            .filter(|row| !used.contains(row.non_empty_str(id_key).unwrap_or_default()))
-            .try_for_each(|row| -> Result<()> {
-                by_content
-                    .entry(content_hash(row, &state, true)?)
-                    .or_default()
-                    .push_back(*row);
-                Ok(())
-            });
-        Self {
-            rows,
-            by_content: hashed.is_ok().then_some(by_content),
-            state,
+        for row in previous.and_then(FlowValue::as_array).into_iter().flatten() {
+            if row.is_object()
+                && row
+                    .non_empty_str(id_key)
+                    .is_some_and(|id| !used.contains(id))
+            {
+                let hash = content_hash(row, &state, true);
+                by_content.entry(hash).or_default().push_back(row);
+            }
         }
+        Self { by_content, state }
     }
 
     /// Take the first previous row equal to `row` whose id is not in `used`.
-    fn take_match(
-        &mut self,
-        row: &FlowValue,
-        used: &HashSet<String>,
-    ) -> Result<Option<&'p FlowValue>> {
-        if self.rows.is_empty() {
-            return Ok(None);
+    fn take_match(&mut self, row: &FlowValue, used: &HashSet<String>) -> Option<&'p FlowValue> {
+        if self.by_content.is_empty() {
+            return None;
         }
-        let Some(by_content) = &mut self.by_content else {
-            return self.scan(row, used);
-        };
-        match content_hash(row, &self.state, true) {
-            Ok(hash) => match by_content.get_mut(&hash) {
-                Some(bucket) => take_matching_row(bucket, row, used),
-                None => Ok(None),
-            },
-            // A row with a number that is not finite has no hash.
-            Err(NonFinite) => self.scan(row, used),
-        }
-    }
-
-    /// The first previous row equal to `row` whose id is not in `used`,
-    /// found by comparing every row.
-    fn scan(&self, row: &FlowValue, used: &HashSet<String>) -> Result<Option<&'p FlowValue>> {
-        for candidate in &self.rows {
-            let id = candidate.non_empty_str(row_id_key()).unwrap_or_default();
-            if !used.contains(id) && row_contents_equal(candidate, row)? {
-                return Ok(Some(*candidate));
-            }
-        }
-        Ok(None)
+        let bucket = self
+            .by_content
+            .get_mut(&content_hash(row, &self.state, true))?;
+        take_matching_row(bucket, row, used)
     }
 }
 
@@ -284,7 +219,7 @@ fn take_matching_row<'a>(
     bucket: &mut VecDeque<&'a FlowValue>,
     row: &FlowValue,
     used: &HashSet<String>,
-) -> Result<Option<&'a FlowValue>> {
+) -> Option<&'a FlowValue> {
     let mut item_index = 0;
     while item_index < bucket.len() {
         if used.contains(
@@ -293,13 +228,13 @@ fn take_matching_row<'a>(
                 .unwrap_or_default(),
         ) {
             bucket.remove(item_index);
-        } else if row_contents_equal(bucket[item_index], row)? {
-            return Ok(bucket.remove(item_index));
+        } else if row_contents_equal(bucket[item_index], row) {
+            return bucket.remove(item_index);
         } else {
             item_index += 1;
         }
     }
-    Ok(None)
+    None
 }
 
 /// Give `row` the id of `previous`, the row it equals, and its position if
@@ -324,11 +259,7 @@ fn take_previous_id(row: &mut FlowValue, previous: &FlowValue) -> String {
 ///
 /// A row equal to an unmatched row of `previous` takes its id, and its position
 /// if the row has none. Other rows get a new random id.
-///
-/// # Errors
-///
-/// A compared row holds a number that is not finite.
-pub fn match_row_ids(rows: &mut [FlowValue], previous: Option<&FlowValue>) -> Result<()> {
+pub fn match_row_ids(rows: &mut [FlowValue], previous: Option<&FlowValue>) {
     let id_key = row_id_key();
     let mut used: HashSet<String> = HashSet::default();
     let mut need_id = Vec::new();
@@ -341,12 +272,12 @@ pub fn match_row_ids(rows: &mut [FlowValue], previous: Option<&FlowValue>) -> Re
         }
     }
     if need_id.is_empty() {
-        return Ok(());
+        return;
     }
     let mut previous_rows = PreviousRows::new(previous, &used);
     for index in need_id {
         let row = &mut rows[index];
-        let id = match previous_rows.take_match(row, &used)? {
+        let id = match previous_rows.take_match(row, &used) {
             Some(previous) => take_previous_id(row, previous),
             None => unused_id(&used, new_table_row_id),
         };
@@ -355,35 +286,25 @@ pub fn match_row_ids(rows: &mut [FlowValue], previous: Option<&FlowValue>) -> Re
             row.insert(id_key.to_owned(), FlowValue::from(id));
         }
     }
-    Ok(())
 }
 
 /// Give each table of a new node row ids and positions, in place.
-///
-/// # Errors
-///
-/// A compared row holds a number that is not finite.
-pub fn assign_table_row_ids(node: &mut FlowValue, renumber: Renumber) -> Result<()> {
+pub fn assign_table_row_ids(node: &mut FlowValue, renumber: Renumber) {
     for field in table_fields(node) {
         if let Some(rows) = table_value_mut(node, &field) {
-            assign_row_ids(rows, None, renumber)?;
+            assign_row_ids(rows, None, renumber);
         }
     }
-    Ok(())
 }
 
 /// Give row ids and positions to the tables of `node` that differ from `previous`, in place.
 ///
 /// A table equal to the stored one stays as is, so opening a flow does not rewrite it.
-///
-/// # Errors
-///
-/// A compared row holds a number that is not finite.
 pub fn assign_changed_node_table_row_ids(
     node: &mut FlowValue,
     previous: Option<&FlowValue>,
     renumber: Renumber,
-) -> Result<()> {
+) {
     let stored: HashMap<String, &FlowValue> = previous
         .map(|previous| {
             table_fields(previous)
@@ -395,27 +316,18 @@ pub fn assign_changed_node_table_row_ids(
     for field in table_fields(node) {
         let previous_value = stored.get(&field).copied();
         if let (Some(previous_value), Some(value)) = (previous_value, node.field_value(&field))
-            && values_equal(previous_value, value)?
+            && values_equal(previous_value, value)
         {
             continue;
         }
         if let Some(rows) = table_value_mut(node, &field) {
-            assign_row_ids(rows, previous_value, renumber)?;
+            assign_row_ids(rows, previous_value, renumber);
         }
     }
-    Ok(())
 }
 
 /// Give row ids and positions to the tables of `target` that differ from `base`, in place.
-///
-/// # Errors
-///
-/// A compared row holds a number that is not finite.
-pub fn assign_changed_table_row_ids(
-    base: &FlowValue,
-    target: &mut FlowValue,
-    renumber: Renumber,
-) -> Result<()> {
+pub fn assign_changed_table_row_ids(base: &FlowValue, target: &mut FlowValue, renumber: Renumber) {
     let mut stored: HashMap<&str, &FlowValue> = HashMap::default();
     for node in base
         .get("nodes")
@@ -441,20 +353,15 @@ pub fn assign_changed_table_row_ids(
             .and_then(FlowValue::as_str)
             .and_then(|id| stored.get(id))
             .copied();
-        assign_changed_node_table_row_ids(node, previous, renumber)?;
+        assign_changed_node_table_row_ids(node, previous, renumber);
     }
-    Ok(())
 }
 
 /// Append `new_rows`, each with a new `__id__` and the next whole `__pos__`.
 /// Example: after positions 1 and 2.5, a new row gets 3.
-///
-/// # Errors
-///
-/// A compared row holds a number that is not finite.
-pub fn append_table_rows(rows: &mut Vec<FlowValue>, new_rows: &[FlowValue]) -> Result<()> {
+pub fn append_table_rows(rows: &mut Vec<FlowValue>, new_rows: &[FlowValue]) {
     if !has_table_row_ids(rows) {
-        assign_row_ids(rows, None, Renumber::WhenNoRoom)?;
+        assign_row_ids(rows, None, Renumber::WhenNoRoom);
     }
     let id_key = row_id_key();
     let position_key = row_position_key();
@@ -481,12 +388,11 @@ pub fn append_table_rows(rows: &mut Vec<FlowValue>, new_rows: &[FlowValue]) -> R
         }
         rows.push(fresh);
     }
-    Ok(())
 }
 
 /// A table's rows in order: by `(__pos__, __id__)`, or as stored for a legacy table without them.
 ///
-/// The order is the editor's: positions as doubles, ids by UTF-16 code units.
+/// Positions compare as doubles, and ids by their bytes.
 #[must_use]
 pub fn ordered_rows(rows: &[FlowValue]) -> Vec<&FlowValue> {
     row_order(rows)
@@ -506,21 +412,27 @@ mod tests {
     use crate::flow_value;
 
     #[test]
-    fn row_matching_uses_canonical_content_and_previous_order() {
+    fn row_matching_uses_exact_content_in_any_key_order() {
         let previous = flow_value!([
-            {"__id__":"first", "__pos__":1, "v":{"x":1,"y":-0.0}},
-            {"__id__":"second", "__pos__":2, "v":{"y":0,"x":1.0}},
-            {"__id__":"large", "__pos__":3, "v":9_007_199_254_740_993_u64}
+            {"__id__":"first", "__pos__":1, "v":{"x":1,"y":2}},
+            {"__id__":"second", "__pos__":2, "v":{"x":1.0,"y":2}},
+            {"__id__":"large", "__pos__":3, "v":9_007_199_254_740_993_u64},
+            {"__id__":"nan", "__pos__":4, "v":f64::NAN}
         ]);
         let mut rows = vec![
-            flow_value!({"v":{"y":0.0,"x":1}}),
-            flow_value!({"v":{"x":1.0,"y":0}}),
+            flow_value!({"v":{"y":2,"x":1}}),
+            flow_value!({"v":{"y":2,"x":1.0}}),
+            flow_value!({"v":9_007_199_254_740_993_u64}),
+            flow_value!({"v":f64::NAN}),
             flow_value!({"v":9_007_199_254_740_992_u64}),
         ];
-        match_row_ids(&mut rows, Some(&previous)).unwrap();
-        for (row, id) in rows.iter().zip(["first", "second", "large"]) {
+        match_row_ids(&mut rows, Some(&previous));
+        for (row, id) in rows.iter().zip(["first", "second", "large", "nan"]) {
             assert_eq!(row["__id__"].as_str(), Some(id));
         }
+        assert!(
+            !["first", "second", "large", "nan"].contains(&rows[4]["__id__"].as_str().unwrap())
+        );
         assert_eq!(rows[0]["__pos__"], flow_value!(1));
         assert_eq!(rows[1]["__pos__"], flow_value!(2));
     }
@@ -537,7 +449,7 @@ mod tests {
             flow_value!({"v":{"__id__":"nested-a"}}),
             flow_value!({"v":{"__id__":"nested-b"},"__pos__":9}),
         ];
-        match_row_ids(&mut rows, Some(&previous)).unwrap();
+        match_row_ids(&mut rows, Some(&previous));
         assert_eq!(rows[1]["__id__"], flow_value!("other"));
         assert_eq!(rows[2]["__id__"], flow_value!("different"));
         assert_eq!(rows[2]["__pos__"], flow_value!(9));
@@ -548,23 +460,12 @@ mod tests {
         let different = flow_value!({"__id__":"wrong", "v":1});
         let equal = flow_value!({"__id__":"right", "v":2});
         let mut bucket = VecDeque::from([&different, &equal]);
-        let row = flow_value!({"v":2.0});
+        let row = flow_value!({"v":2});
         assert_eq!(
-            take_matching_row(&mut bucket, &row, &HashSet::default()).unwrap(),
+            take_matching_row(&mut bucket, &row, &HashSet::default()),
             Some(&equal)
         );
         assert_eq!(bucket, VecDeque::from([&different]));
-    }
-
-    #[test]
-    fn an_unused_invalid_candidate_does_not_change_short_circuit_errors() {
-        let previous: FlowValue =
-            serde_json::from_str(r#"[{"__id__":"ok","v":1},{"__id__":"bad","v":1e400}]"#).unwrap();
-        let mut rows = vec![flow_value!({"v":1})];
-        match_row_ids(&mut rows, Some(&previous)).unwrap();
-        assert_eq!(rows[0]["__id__"], flow_value!("ok"));
-        let mut rows: Vec<FlowValue> = serde_json::from_str(r#"[{"v":1e400}]"#).unwrap();
-        assert!(match_row_ids(&mut rows, Some(&previous)).is_err());
     }
 
     #[test]
@@ -575,7 +476,7 @@ mod tests {
                 .collect(),
         );
         let mut rows = vec![flow_value!({"v":1}); 2000];
-        match_row_ids(&mut rows, Some(&previous)).unwrap();
+        match_row_ids(&mut rows, Some(&previous));
         for (i, row) in rows.iter().enumerate() {
             assert_eq!(row["__id__"], flow_value!(i.to_string()));
         }

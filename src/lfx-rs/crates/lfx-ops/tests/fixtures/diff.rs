@@ -24,7 +24,7 @@ pub fn trials() -> Vec<Trial> {
 }
 
 fn same_graph(what: &str, actual: &FlowValue, expected: &FlowValue) -> Result<(), Failed> {
-    if graphs_equal(actual, expected).map_err(|error| error.to_string())? {
+    if graphs_equal(actual, expected) {
         return Ok(());
     }
     Err(format!(

@@ -12,17 +12,17 @@ use sha2::{Digest, Sha256};
 use crate::compare::canonical_json;
 use crate::flow::edge_handle::derive_missing_handle_forms;
 use crate::flow::id::{new_edge_id, unused_id};
+use crate::flow::list::is_row_position;
 use crate::flow::list::{Renumber, fill_missing_positions};
 use crate::flow::model::EntryExt;
 use crate::flow::model::{FLOW_MODEL, KeyedList, NODE_OBJECT_PATHS};
 use crate::json::pointer::resolve_mut;
-use crate::json::pointer::{GraphPath, PathPart, Step, owned_path};
-use crate::json::{is_finite_number, is_row_position};
+use crate::json::pointer::{GraphPath, PathPart};
 use crate::node_input::table_input::match_row_ids;
 use crate::rule::edge::find_edge_violations;
 use crate::rule::list::{changed_keyed_lists, changed_tables};
 use crate::state::plain::GraphPlain;
-use crate::validate::{Numbers, Resolution, ViolationCode, validate_flow_data};
+use crate::validate::{Resolution, ViolationCode, validate_flow_data};
 use crate::violation::error::Result;
 
 const GENERATED_ID_LENGTH: usize = 5;
@@ -103,7 +103,6 @@ pub fn repair_flow_data(flow: &FlowValue, base: Option<&FlowValue>) -> Result<Re
         });
     };
     let mut repaired = FlowValue::Object(flow.clone());
-    replace_non_finite(&mut repaired, &mut fixes);
     let FlowValue::Object(graph) = &mut repaired else {
         unreachable!("the repaired graph is an object");
     };
@@ -127,13 +126,13 @@ pub fn repair_flow_data(flow: &FlowValue, base: Option<&FlowValue>) -> Result<Re
     );
 
     if let Some(base) = base {
-        repair_tables(&mut repaired, base, &mut fixes)?;
-        repair_list_positions(&mut repaired, base, &mut fixes)?;
+        repair_tables(&mut repaired, base, &mut fixes);
+        repair_list_positions(&mut repaired, base, &mut fixes);
         repair_added_edges(&mut repaired, base, &mut fixes)?;
     }
 
     // Repair must never return a graph that the normal checks would refuse.
-    validate_flow_data(&repaired, Numbers::Check, "repaired flow.data", base)?;
+    validate_flow_data(&repaired, "repaired flow.data", base)?;
     Ok(Repaired {
         flow_data: repaired,
         fixes: fixes.0,
@@ -144,58 +143,6 @@ fn take_array(graph: &mut FlowObj, key: &str) -> Vec<FlowValue> {
     match graph.get_mut(key).map(std::mem::take) {
         Some(FlowValue::Array(items)) => items,
         _ => Vec::new(),
-    }
-}
-
-/// Replace each number that is not finite with `null`.
-/// It finds the paths first, so that it writes only where a number is invalid.
-fn replace_non_finite(value: &mut FlowValue, fixes: &mut Fixes) {
-    let mut paths = Vec::new();
-    non_finite_paths(value, &mut Vec::new(), &mut paths);
-    for path in paths {
-        if let Some(value) = resolve_mut(value, &path) {
-            *value = FlowValue::Null;
-            fixes.add(ViolationCode::NonFiniteNumber, path);
-        }
-    }
-}
-
-fn non_finite_paths<'a>(value: &'a FlowValue, at: &mut Vec<Step<'a>>, paths: &mut Vec<GraphPath>) {
-    let mut number = |step, value: &FlowValue| {
-        if let FlowValue::Number(number) = value
-            && !is_finite_number(number)
-        {
-            at.push(step);
-            paths.push(owned_path(at));
-            at.pop();
-        }
-    };
-    match value {
-        FlowValue::Object(map) => {
-            for (key, value) in map {
-                number(Step::Key(key), value);
-            }
-            for (key, value) in map.iter().rev() {
-                if value.is_object() || value.is_array() {
-                    at.push(Step::Key(key));
-                    non_finite_paths(value, at, paths);
-                    at.pop();
-                }
-            }
-        }
-        FlowValue::Array(items) => {
-            for (index, value) in items.iter().enumerate() {
-                number(Step::Index(index), value);
-            }
-            for (index, value) in items.iter().enumerate().rev() {
-                if value.is_object() || value.is_array() {
-                    at.push(Step::Index(index));
-                    non_finite_paths(value, at, paths);
-                    at.pop();
-                }
-            }
-        }
-        _ => {}
     }
 }
 
@@ -382,9 +329,9 @@ fn repair_added_edges(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes
 }
 
 /// Fix the rows of every table value `graph` adds or changes relative to `base`.
-fn repair_tables(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes) -> Result<()> {
+fn repair_tables(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes) {
     let stored = stored_tables(base);
-    let tables: Vec<(GraphPath, String, String)> = changed_tables(base, graph)?
+    let tables: Vec<(GraphPath, String, String)> = changed_tables(base, graph)
         .into_iter()
         .map(|table| {
             (
@@ -397,16 +344,15 @@ fn repair_tables(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes) -> 
     for (table_input_path, node_id, field) in tables {
         let previous = stored.get(&(node_id.as_str(), field.as_str())).copied();
         if let Some(FlowValue::Array(rows)) = resolve_mut(graph, &table_input_path) {
-            repair_table(rows, &table_input_path, previous, fixes)?;
+            repair_table(rows, &table_input_path, previous, fixes);
         }
     }
-    Ok(())
 }
 
 /// Give a position to each list item without one, in the lists that `graph`
 /// changes relative to `base`. Example: an item between positions 1 and 2 gets 1.5.
-fn repair_list_positions(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes) -> Result<()> {
-    let lists: Vec<(GraphPath, &'static KeyedList)> = changed_keyed_lists(base, graph)?
+fn repair_list_positions(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes) {
+    let lists: Vec<(GraphPath, &'static KeyedList)> = changed_keyed_lists(base, graph)
         .into_iter()
         .map(|changed| (changed.path, changed.keyed))
         .collect();
@@ -422,7 +368,6 @@ fn repair_list_positions(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fi
             fixes.add(ViolationCode::ListItemMissingPos, path(item_path));
         }
     }
-    Ok(())
 }
 
 /// Each list value `base` stores in a template field, by node id and field name.
@@ -454,7 +399,7 @@ fn repair_table(
     table_input_path: &[PathPart],
     previous: Option<&FlowValue>,
     fixes: &mut Fixes,
-) -> Result<()> {
+) {
     let id_key = &FLOW_MODEL.table_input_keys.id;
     let position_key = &FLOW_MODEL.table_input_keys.position;
     let row_path = |index: usize, key: Option<&str>| {
@@ -487,7 +432,7 @@ fn repair_table(
             row.shift_remove(id_key);
         }
     }
-    match_row_ids(rows, previous)?;
+    match_row_ids(rows, previous);
     for index in missing {
         fixes.add(
             ViolationCode::TableRowPosInvalid,
@@ -495,7 +440,6 @@ fn repair_table(
         );
     }
     fill_missing_positions(&FLOW_MODEL.table_input, rows, Renumber::Never);
-    Ok(())
 }
 
 /// A node id from the node's `data.type`, content and index. Example: `Text-a1B2c`.
@@ -508,7 +452,7 @@ fn generate_node_id(node: &FlowObj, index: usize, used: &HashSet<String>) -> Res
         .unwrap_or("node");
     let seed = format!(
         "{index}:{}",
-        canonical_json(&FlowValue::Object(node.clone()))?
+        canonical_json(&FlowValue::Object(node.clone()))
     );
     let mut attempt = 0u64;
     loop {
@@ -572,25 +516,5 @@ mod tests {
                 .get("node")
                 .unwrap()
         ));
-    }
-
-    #[test]
-    fn replacing_invalid_numbers_leaves_other_branches_shared() {
-        let source: FlowValue = serde_json::from_str(
-            r#"{"nodes":[],"edges":[],"first":{"bad":1e400},"second":{"keep":"text"}}"#,
-        )
-        .unwrap();
-        let repaired = repair_flow_data(&source, None).unwrap();
-        assert_eq!(repaired.flow_data["first"]["bad"], FlowValue::Null);
-        assert!(source["first"]["bad"].as_f64().unwrap().is_infinite());
-        assert!(std::ptr::eq(
-            source["second"].as_object().unwrap().get("keep").unwrap(),
-            repaired.flow_data["second"]
-                .as_object()
-                .unwrap()
-                .get("keep")
-                .unwrap()
-        ));
-        assert_eq!(repaired.fixes.len(), 1);
     }
 }

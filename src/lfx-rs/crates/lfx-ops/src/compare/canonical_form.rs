@@ -3,12 +3,10 @@
 use crate::json::{FlowObj, FlowValue};
 use crate::map::hash::{HashMap, HashSet, State};
 
-use crate::compare::Result;
 use crate::compare::graph_hash::canonical_json;
 use crate::compare::{JsonType, TYPE_LIST_KEYS, values_equal};
 use crate::flow::edge_handle::{HANDLE_KEYS, handle_spells, parse_handle};
 use crate::flow::model::{FLOW_MODEL, KeyedList, OUTPUTS_PATH, field_value_path};
-use crate::json::finite_double;
 
 // --- The canonical form of a graph --------------------------------------------------------
 
@@ -137,64 +135,53 @@ fn canonical_field<'a>(node: &'a FlowValue, key: &str, field: &'a FlowValue) -> 
 }
 
 /// An edge without its view state, its handles as objects with type sets.
-pub(super) fn canonical_edge(edge: &FlowValue) -> Result<CanonicalForm<'_>> {
+pub(super) fn canonical_edge(edge: &FlowValue) -> CanonicalForm<'_> {
     let FlowValue::Object(edge_map) = edge else {
-        return Ok(CanonicalForm::Raw(edge));
+        return CanonicalForm::Raw(edge);
     };
     let mut canon = without(edge_map, |key| FLOW_MODEL.edge_view_state.contains(key));
     for key in HANDLE_KEYS {
         if let Some(parsed) = edge_map.get(key).and_then(parse_handle) {
-            let handle = handle_with_type_sets(FlowValue::Object(parsed))?;
+            let handle = handle_with_type_sets(FlowValue::Object(parsed));
             canon.insert(key, CanonicalForm::Owned(handle));
         }
     }
     if let Some(data) = edge_map.get("data") {
-        canon.insert(
-            "data",
-            CanonicalForm::Owned(edge_data_with_type_sets(data)?),
-        );
+        canon.insert("data", CanonicalForm::Owned(edge_data_with_type_sets(data)));
     }
-    Ok(CanonicalForm::Object(canon))
+    CanonicalForm::Object(canon)
 }
 
 /// A handle object with each type list sorted and without repeats. Any other
 /// value is returned as it is.
-///
-/// # Errors
-///
-/// A type holds a number that is not finite.
-pub(crate) fn handle_with_type_sets(mut handle: FlowValue) -> Result<FlowValue> {
+pub(crate) fn handle_with_type_sets(mut handle: FlowValue) -> FlowValue {
     if let FlowValue::Object(map) = &mut handle {
         for key in TYPE_LIST_KEYS {
             if let Some(FlowValue::Array(types)) = map.get_mut(key) {
                 let mut by_text = std::mem::take(types)
                     .into_iter()
-                    .map(|item| Ok((canonical_json(&item)?, item)))
-                    .collect::<Result<Vec<_>>>()?;
+                    .map(|item| (canonical_json(&item), item))
+                    .collect::<Vec<_>>();
                 by_text.sort_by(|a, b| a.0.cmp(&b.0));
                 by_text.dedup_by(|a, b| a.0 == b.0);
                 *types = by_text.into_iter().map(|(_, item)| item).collect();
             }
         }
     }
-    Ok(handle)
+    handle
 }
 
 /// An edge's `data`, with [`handle_with_type_sets`] on each handle object in it.
-///
-/// # Errors
-///
-/// A type holds a number that is not finite.
-pub(crate) fn edge_data_with_type_sets(data: &FlowValue) -> Result<FlowValue> {
+pub(crate) fn edge_data_with_type_sets(data: &FlowValue) -> FlowValue {
     let mut data = data.clone();
     if let FlowValue::Object(map) = &mut data {
         for key in HANDLE_KEYS {
             if let Some(handle) = map.get_mut(key) {
-                *handle = handle_with_type_sets(std::mem::take(handle))?;
+                *handle = handle_with_type_sets(std::mem::take(handle));
             }
         }
     }
-    Ok(data)
+    data
 }
 
 /// A read-only view of one position in a canonical form.
@@ -264,26 +251,15 @@ impl<'c, 'a> CanonicalRef<'c, 'a> {
     }
 
     /// Whether `check` holds for every member of an object, stopping at a failure.
-    fn all_members(self, mut check: impl FnMut(&str, Self) -> Result<bool>) -> Result<bool> {
+    fn all_members(self, mut check: impl FnMut(&str, Self) -> bool) -> bool {
         match self {
-            Self::Object(map) => {
-                for (key, value) in map {
-                    if !check(key, Self::of(value))? {
-                        return Ok(false);
-                    }
-                }
-            }
-            Self::Value(FlowValue::Object(map)) => {
-                for (key, value) in map {
-                    if !check(key, Self::Value(value))? {
-                        return Ok(false);
-                    }
-                }
-            }
-            Self::Array(_) | Self::Value(_) => {}
+            Self::Object(map) => map.iter().all(|(key, value)| check(key, Self::of(value))),
+            Self::Value(FlowValue::Object(map)) => map
+                .iter()
+                .all(|(key, value)| check(key, Self::Value(value))),
+            Self::Array(_) | Self::Value(_) => true,
             Self::Node(_) | Self::Edge(_) => unreachable!("{NODE_READ}"),
         }
-        Ok(true)
     }
 }
 
@@ -298,7 +274,7 @@ pub(super) fn canonical_equal(
     left: CanonicalRef<'_, '_>,
     right: CanonicalRef<'_, '_>,
     known_equal: Option<&KnownEqual>,
-) -> Result<bool> {
+) -> bool {
     match (left, right) {
         (CanonicalRef::Value(left), CanonicalRef::Value(right)) => {
             return values_equal(left, right);
@@ -308,12 +284,12 @@ pub(super) fn canonical_equal(
         }
         (CanonicalRef::Edge(left), CanonicalRef::Edge(right)) => {
             // Equal edges whose handles spell their `data` handles have one
-            // canonical form, and `values_equal` checked all its numbers.
-            if matches!(values_equal(left, right), Ok(true)) && handles_spell_data(left) {
-                return Ok(true);
+            // canonical form.
+            if values_equal(left, right) && handles_spell_data(left) {
+                return true;
             }
-            let left = canonical_edge(left)?;
-            let right = canonical_edge(right)?;
+            let left = canonical_edge(left);
+            let right = canonical_edge(right);
             return canonical_equal(
                 CanonicalRef::of(&left),
                 CanonicalRef::of(&right),
@@ -321,7 +297,7 @@ pub(super) fn canonical_equal(
             );
         }
         (CanonicalRef::Edge(edge), other) | (other, CanonicalRef::Edge(edge)) => {
-            let edge = canonical_edge(edge)?;
+            let edge = canonical_edge(edge);
             return canonical_equal(CanonicalRef::of(&edge), other, known_equal);
         }
         (CanonicalRef::Node(node), other) | (other, CanonicalRef::Node(node)) => {
@@ -332,21 +308,19 @@ pub(super) fn canonical_equal(
     }
     let kind = left.json_type();
     if kind != right.json_type() || left.len() != right.len() {
-        return Ok(false);
+        return false;
     }
     if kind == JsonType::Object {
-        return left.all_members(|key, value| match right.member(key) {
-            Some(other) => canonical_equal(value, other, known_equal),
-            None => Ok(false),
+        return left.all_members(|key, value| {
+            right
+                .member(key)
+                .is_some_and(|other| canonical_equal(value, other, known_equal))
         });
     }
-    for index in 0..left.len() {
-        match (left.item(index), right.item(index)) {
-            (Some(a), Some(b)) if canonical_equal(a, b, known_equal)? => {}
-            _ => return Ok(false),
-        }
-    }
-    Ok(true)
+    (0..left.len()).all(|index| match (left.item(index), right.item(index)) {
+        (Some(a), Some(b)) => canonical_equal(a, b, known_equal),
+        _ => false,
+    })
 }
 
 /// Whether each handle string of `edge` spells the same handle in its `data`.
@@ -368,12 +342,8 @@ fn handles_spell_data(edge: &FlowValue) -> bool {
 /// Whether two nodes have the same canonical form.
 ///
 /// Nodes equal as they are skip the canonical form. The form parses nothing,
-/// so it cannot make them differ or fail.
-fn nodes_equal(
-    left: &FlowValue,
-    right: &FlowValue,
-    known_equal: Option<&KnownEqual>,
-) -> Result<bool> {
+/// so it cannot make them differ.
+fn nodes_equal(left: &FlowValue, right: &FlowValue, known_equal: Option<&KnownEqual>) -> bool {
     if let (Some(l), Some(r)) = (left.as_object(), right.as_object())
         && known_equal.is_some_and(|known_equal| {
             known_equal
@@ -381,10 +351,10 @@ fn nodes_equal(
                 .is_some_and(|(_, right)| *right == r.entries_ptr())
         })
     {
-        return Ok(true);
+        return true;
     }
-    if matches!(values_equal(left, right), Ok(true)) {
-        return Ok(true);
+    if values_equal(left, right) {
+        return true;
     }
     let left = canonical_node(left);
     let right = canonical_node(right);
@@ -396,11 +366,8 @@ fn nodes_equal(
 }
 
 /// Whether two flows are the same graph, stopping at the first difference.
-///
-/// # Errors
-///
-/// Either graph has a number that [`graph_hash`](fn@super::graph_hash) refuses.
-pub fn graphs_equal(left: &FlowValue, right: &FlowValue) -> Result<bool> {
+#[must_use]
+pub fn graphs_equal(left: &FlowValue, right: &FlowValue) -> bool {
     graphs_equal_given(left, right, None)
 }
 
@@ -409,45 +376,12 @@ pub(crate) fn graphs_equal_given(
     left: &FlowValue,
     right: &FlowValue,
     known_equal: Option<&KnownEqual>,
-) -> Result<bool> {
+) -> bool {
     let left = canonical_graph(left);
     let right = canonical_graph(right);
-    let equal = canonical_equal(
+    canonical_equal(
         CanonicalRef::of(&left),
         CanonicalRef::of(&right),
         known_equal,
-    )?;
-    // Check unequal graphs to the end, so an infinite number always fails,
-    // wherever the first difference is.
-    if !equal {
-        check_finite(CanonicalRef::of(&left))?;
-        check_finite(CanonicalRef::of(&right))?;
-    }
-    Ok(equal)
-}
-
-/// Refuse a number in a canonical form that is not finite.
-fn check_finite(view: CanonicalRef<'_, '_>) -> Result<()> {
-    match view {
-        CanonicalRef::Value(value) => check_finite_value(value),
-        CanonicalRef::Object(map) => map
-            .values()
-            .try_for_each(|value| check_finite(CanonicalRef::of(value))),
-        CanonicalRef::Array(items) => items
-            .iter()
-            .try_for_each(|item| check_finite(CanonicalRef::of(item))),
-        // A node that is finite as it is has a finite canonical form.
-        CanonicalRef::Node(node) => check_finite_value(node)
-            .or_else(|_| check_finite(CanonicalRef::of(&canonical_node(node)))),
-        CanonicalRef::Edge(edge) => check_finite(CanonicalRef::of(&canonical_edge(edge)?)),
-    }
-}
-
-fn check_finite_value(value: &FlowValue) -> Result<()> {
-    match value {
-        FlowValue::Number(number) => finite_double(number).map(drop),
-        FlowValue::Array(items) => items.iter().try_for_each(check_finite_value),
-        FlowValue::Object(map) => map.values().try_for_each(check_finite_value),
-        FlowValue::Null | FlowValue::Bool(_) | FlowValue::String(_) => Ok(()),
-    }
+    )
 }

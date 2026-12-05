@@ -16,7 +16,7 @@ use crate::op::ApplyOptions;
 use crate::op::apply::apply_flow_operations;
 use crate::op::operation::Operation;
 use crate::rule::edge::{endpoint, read_handles};
-use crate::validate::{Numbers, Resolution, ViolationCode, find_graph_violations};
+use crate::validate::{Resolution, ViolationCode, find_graph_violations};
 use crate::violation::error::{Error, ErrorCode, ErrorKind, Result};
 
 /// `revision` with `fixes` applied, after checking each one ([`check_restore_fixes`]).
@@ -79,7 +79,7 @@ impl<'r> AllowedFixes<'r> {
             .collect();
         let mut deletable: HashSet<String> = HashSet::default();
         let mut rewritable: HashSet<String> = HashSet::default();
-        for violation in find_graph_violations(revision, Numbers::Check, Some(stored))? {
+        for violation in find_graph_violations(revision, Some(stored))? {
             let Some(id) = violation.edge_id.as_deref() else {
                 continue;
             };
@@ -131,7 +131,7 @@ impl<'r> AllowedFixes<'r> {
                     let Some(before) = self.by_id.get(id) else {
                         return Err(refused(id, " does not exist"));
                     };
-                    if !only_handles_differ(before, edge.as_map())? {
+                    if !only_handles_differ(before, edge.as_map()) {
                         return Err(refused(id, ": a fix may only change the edge's handles"));
                     }
                 }
@@ -166,11 +166,8 @@ fn edges_into_the_same_input(edges: &[&FlowObj], edge: &FlowObj) -> Result<HashS
 }
 
 /// Whether two versions of an edge differ only in their handles.
-fn only_handles_differ(before: &FlowObj, after: &FlowObj) -> Result<bool> {
-    Ok(values_equal(
-        &without_handles(before),
-        &without_handles(after),
-    )?)
+fn only_handles_differ(before: &FlowObj, after: &FlowObj) -> bool {
+    values_equal(&without_handles(before), &without_handles(after))
 }
 
 /// An edge without its handles, and without a `data` that is not an object
@@ -202,7 +199,7 @@ fn without_handles(edge: &FlowObj) -> FlowValue {
 ///
 /// # Errors
 ///
-/// A handle holds a number that is not finite, or a rewritten edge is invalid.
+/// A rewritten edge is invalid.
 pub fn edge_fixes(read: &[FlowValue], shown: &[FlowValue]) -> Result<Vec<Operation>> {
     let shown_by_id: HashMap<&str, &FlowObj> = shown
         .iter()
@@ -221,7 +218,7 @@ pub fn edge_fixes(read: &[FlowValue], shown: &[FlowValue]) -> Result<Vec<Operati
         if !values_equal(
             &FlowValue::Object(edge.clone()),
             &FlowValue::Object(rewritten.clone()),
-        )? {
+        ) {
             deleted.push(id.clone());
             added.push(Edge::try_from(rewritten).map_err(|error| error.into_error("edge"))?);
         }

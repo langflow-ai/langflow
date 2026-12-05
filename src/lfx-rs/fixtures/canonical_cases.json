@@ -3,63 +3,63 @@
   "numbers": [
     {"name": "zero", "rule": "canonical-numbers", "json": "0", "canonical": "0"},
     {"name": "negative zero integer", "rule": "canonical-numbers", "json": "-0", "canonical": "0"},
-    {"name": "negative zero float", "rule": "canonical-numbers", "json": "-0.0", "canonical": "0"},
-    {"name": "an integral float", "rule": "canonical-numbers", "json": "1.0", "canonical": "1"},
+    {"name": "negative zero float", "rule": "canonical-numbers", "json": "-0.0", "canonical": "-0.0"},
+    {"name": "an integral float", "rule": "canonical-numbers", "json": "1.0", "canonical": "1.0"},
     {"name": "a negative fraction", "rule": "canonical-numbers", "json": "-1.5", "canonical": "-1.5"},
     {"name": "one tenth", "rule": "canonical-numbers", "json": "0.1", "canonical": "0.1"},
     {"name": "a fraction", "rule": "canonical-numbers", "json": "123.456", "canonical": "123.456"},
-    {"name": "an exponent that prints plainly", "rule": "canonical-numbers", "json": "1e20", "canonical": "100000000000000000000"},
-    {"name": "the first exponent that prints with e", "rule": "canonical-numbers", "json": "1e21", "canonical": "1e+21"},
+    {"name": "an exponent", "rule": "canonical-numbers", "json": "1e20", "canonical": "1e+20"},
+    {"name": "a larger exponent", "rule": "canonical-numbers", "json": "1e21", "canonical": "1e+21"},
     {"name": "a mantissa with an exponent", "rule": "canonical-numbers", "json": "1.5e21", "canonical": "1.5e+21"},
-    {"name": "the smallest plain fraction", "rule": "canonical-numbers", "json": "0.000001", "canonical": "0.000001"},
+    {"name": "a small fraction", "rule": "canonical-numbers", "json": "0.000001", "canonical": "1e-6"},
     {"name": "the largest small exponent", "rule": "canonical-numbers", "json": "1e-7", "canonical": "1e-7"},
     {"name": "a small mantissa", "rule": "canonical-numbers", "json": "1.25e-7", "canonical": "1.25e-7"},
     {"name": "the smallest double", "rule": "canonical-numbers", "json": "5e-324", "canonical": "5e-324"},
     {"name": "the largest double", "rule": "canonical-numbers", "json": "1.7976931348623157e308", "canonical": "1.7976931348623157e+308"},
     {"name": "many digits", "rule": "canonical-numbers", "json": "333333333.3333333", "canonical": "333333333.3333333"},
     {"name": "2^53", "rule": "canonical-numbers", "json": "9007199254740992", "canonical": "9007199254740992"},
-    {"name": "2^53 + 1 rounds as a double", "rule": "canonical-numbers", "json": "9007199254740993", "canonical": "9007199254740992"},
-    {"name": "a negative integer beyond 2^53", "rule": "canonical-numbers", "json": "-9007199254740993", "canonical": "-9007199254740992"},
-    {"name": "a large integer", "rule": "canonical-numbers", "json": "12345678901234567890123", "canonical": "1.2345678901234568e+22"},
-    {"name": "an upper-case exponent", "rule": "canonical-numbers", "json": "1E2", "canonical": "100"},
+    {"name": "2^53 + 1 keeps its digits", "rule": "canonical-numbers", "json": "9007199254740993", "canonical": "9007199254740993"},
+    {"name": "a negative integer beyond 2^53", "rule": "canonical-numbers", "json": "-9007199254740993", "canonical": "-9007199254740993"},
+    {"name": "a large integer", "rule": "canonical-numbers", "json": "12345678901234567890123", "canonical": "12345678901234567890123"},
+    {"name": "an upper-case exponent", "rule": "canonical-numbers", "json": "1E2", "canonical": "100.0"},
     {"name": "a float spelled with an exponent", "rule": "canonical-numbers", "json": "2.5e-3", "canonical": "0.0025"},
     {
-      "name": "the largest integer below the double overflow",
+      "name": "an integer larger than the largest double",
       "rule": "canonical-numbers",
       "json": "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791",
-      "canonical": "1.7976931348623157e+308"
+      "canonical": "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791"
     },
     {
-      "name": "an exponent beyond the double range",
-      "rule": "finite-numbers",
+      "name": "an exponent beyond the double range is infinite",
+      "rule": "canonical-numbers",
       "json": "1e400",
-      "error": {"error": "FlowDataValidationError", "code": "FLOW_GRAPH_INVALID"}
+      "canonical": "inf"
     },
     {
       "name": "a negative exponent beyond the double range",
-      "rule": "finite-numbers",
+      "rule": "canonical-numbers",
       "json": "-1e400",
-      "error": {"error": "FlowDataValidationError", "code": "FLOW_GRAPH_INVALID"}
+      "canonical": "-inf"
     },
     {
       "name": "the integer at the double overflow",
-      "rule": "finite-numbers",
+      "rule": "canonical-numbers",
       "json": "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792",
-      "error": {"error": "FlowDataValidationError", "code": "FLOW_GRAPH_INVALID"}
+      "canonical": "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792"
     },
     {
       "name": "an integer beyond the double range",
-      "rule": "finite-numbers",
+      "rule": "canonical-numbers",
       "json": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-      "error": {"error": "FlowDataValidationError", "code": "FLOW_GRAPH_INVALID"}
+      "canonical": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
     }
   ],
   "values": [
     {
-      "name": "keys sort by UTF-16 code units",
+      "name": "keys sort by their bytes",
       "rule": "canonical-form",
       "json": "{\"\\u20ac\": 1, \"\\r\": 2, \"\\ufb33\": 3, \"1\": 4, \"\\ud83d\\ude00\": 5, \"\\u0080\": 6, \"\\u00f6\": 7}",
-      "canonical": "{\"\\r\":2,\"1\":4,\"\":6,\"ö\":7,\"€\":1,\"😀\":5,\"דּ\":3}"
+      "canonical": "{\"\\r\":2,\"1\":4,\"\":6,\"ö\":7,\"€\":1,\"דּ\":3,\"😀\":5}"
     },
     {
       "name": "strings escape only what JSON requires",
@@ -85,31 +85,31 @@
     {"rule": "canonical-equality", "json": "true", "canonical": "true"},
     {"rule": "canonical-equality", "json": "false", "canonical": "false"},
     {"rule": "canonical-equality", "json": "0", "canonical": "0"},
-    {"rule": "canonical-equality", "json": "0.0", "canonical": "0"},
-    {"rule": "canonical-equality", "json": "-0.0", "canonical": "0"},
+    {"rule": "canonical-equality", "json": "0.0", "canonical": "0.0"},
+    {"rule": "canonical-equality", "json": "-0.0", "canonical": "-0.0"},
     {"rule": "canonical-equality", "json": "1", "canonical": "1"},
-    {"rule": "canonical-equality", "json": "1.0", "canonical": "1"},
+    {"rule": "canonical-equality", "json": "1.0", "canonical": "1.0"},
     {"rule": "canonical-equality", "json": "1.5", "canonical": "1.5"},
     {"rule": "canonical-equality", "json": "9007199254740992", "canonical": "9007199254740992"},
-    {"rule": "canonical-equality", "json": "9007199254740993", "canonical": "9007199254740992"},
-    {"rule": "canonical-equality", "json": "9007199254740992.0", "canonical": "9007199254740992"},
+    {"rule": "canonical-equality", "json": "9007199254740993", "canonical": "9007199254740993"},
+    {"rule": "canonical-equality", "json": "9007199254740992.0", "canonical": "9007199254740992.0"},
     {"rule": "canonical-equality", "json": "1e21", "canonical": "1e+21"},
     {"rule": "canonical-equality", "json": "\"\"", "canonical": "\"\""},
     {"rule": "canonical-equality", "json": "\"a\"", "canonical": "\"a\""},
     {"rule": "canonical-equality", "json": "\"1\"", "canonical": "\"1\""},
     {"rule": "canonical-equality", "json": "[]", "canonical": "[]"},
     {"rule": "canonical-equality", "json": "[1]", "canonical": "[1]"},
-    {"rule": "canonical-equality", "json": "[1.0]", "canonical": "[1]"},
+    {"rule": "canonical-equality", "json": "[1.0]", "canonical": "[1.0]"},
     {"rule": "canonical-equality", "json": "[1, 2]", "canonical": "[1,2]"},
     {"rule": "canonical-equality", "json": "[2, 1]", "canonical": "[2,1]"},
     {"rule": "canonical-equality", "json": "{}", "canonical": "{}"},
     {"rule": "canonical-equality", "json": "{\"a\": 1}", "canonical": "{\"a\":1}"},
-    {"rule": "canonical-equality", "json": "{\"a\": 1.0}", "canonical": "{\"a\":1}"},
+    {"rule": "canonical-equality", "json": "{\"a\": 1.0}", "canonical": "{\"a\":1.0}"},
     {"rule": "canonical-equality", "json": "{\"b\": 1}", "canonical": "{\"b\":1}"},
     {"rule": "canonical-equality", "json": "{\"a\": 1, \"b\": [true, null]}", "canonical": "{\"a\":1,\"b\":[true,null]}"},
     {"rule": "canonical-equality", "json": "{\"b\": [true, null], \"a\": 1}", "canonical": "{\"a\":1,\"b\":[true,null]}"},
     {"rule": "canonical-equality", "json": "{\"a\": {\"b\": {\"c\": 0}}}", "canonical": "{\"a\":{\"b\":{\"c\":0}}}"},
-    {"rule": "canonical-equality", "json": "{\"a\": {\"b\": {\"c\": -0.0}}}", "canonical": "{\"a\":{\"b\":{\"c\":0}}}"},
+    {"rule": "canonical-equality", "json": "{\"a\": {\"b\": {\"c\": -0.0}}}", "canonical": "{\"a\":{\"b\":{\"c\":-0.0}}}"},
     {"rule": "canonical-equality", "json": "{\"a\": {\"b\": {\"c\": 1}}}", "canonical": "{\"a\":{\"b\":{\"c\":1}}}"}
   ],
   "graphs": [
@@ -333,7 +333,7 @@
       "right_hash": "56d16465f7229f3e182522b70c975e21961f12b621c25181596462734542e4b5"
     },
     {
-      "name": "1 and 1.0 are one number",
+      "name": "1 and 1.0 are different numbers",
       "rule": "canonical-equality",
       "left": {
         "nodes": [
@@ -369,9 +369,9 @@
           }
         ]
       },
-      "equal": true,
+      "equal": false,
       "left_hash": "0e72754190c99fc3788984569419f1f82756d5956086bbb74300d7c43d10e267",
-      "right_hash": "0e72754190c99fc3788984569419f1f82756d5956086bbb74300d7c43d10e267"
+      "right_hash": "d1b9a9584b42a017cd742ab5198aba4171dc6ddc12a3139c6e063727adc603c1"
     },
     {
       "name": "true and 1 differ",

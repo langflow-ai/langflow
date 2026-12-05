@@ -25,10 +25,10 @@ pub fn parse_handle(handle: &FlowValue) -> Option<FlowObj> {
 /// A `false` does not mean the handle encodes another object.
 #[must_use]
 pub fn handle_spells(handle: &str, object: &FlowObj) -> bool {
-    // Leave a number that is not finite to [`values_equal`], which refuses it.
+    // NaN and Infinity have no JSON text to spell.
     fn finite(value: &FlowValue) -> bool {
         match value {
-            FlowValue::Number(number) => number.as_f64().is_some_and(f64::is_finite),
+            FlowValue::Number(number) => number.is_finite(),
             FlowValue::Array(items) => items.iter().all(finite),
             FlowValue::Object(map) => map.values().all(finite),
             _ => true,
@@ -129,13 +129,10 @@ mod tests {
         ] {
             assert!(handle_spells(text, &handle), "{text}");
             let parsed = parse_handle(&FlowValue::String(text.into())).unwrap();
-            assert!(
-                values_equal(
-                    &FlowValue::Object(parsed),
-                    &FlowValue::Object(handle.clone())
-                )
-                .unwrap()
-            );
+            assert!(values_equal(
+                &FlowValue::Object(parsed),
+                &FlowValue::Object(handle.clone())
+            ));
         }
         // Other text is left to the parse, which decides.
         for text in [
@@ -156,7 +153,7 @@ mod tests {
             "{œnameœ: œaœbœ}",
             &object(r#"{"name": "aœb"}"#)
         ));
-        // A number that is not finite is left to `values_equal`, which refuses it.
+        // A number that is not finite has no JSON text.
         assert!(!handle_spells("{œnœ: 1e400}", &object(r#"{"n": 1e400}"#)));
     }
 

@@ -4,12 +4,11 @@ use crate::json::{FlowObj, FlowValue};
 use crate::map::hash::{HashMap, HashSet};
 
 use crate::compare::values_equal;
+use crate::flow::list::is_row_position;
 use crate::flow::model::EntryExt;
 use crate::flow::model::KeyedList;
 use crate::flow::model::{FLOW_MODEL, field_value_path};
-use crate::json::is_row_position;
 use crate::rule::edge::list;
-use crate::violation::error::Result;
 use crate::violation::{GraphPath, PathPart, Violation, ViolationCode, path_of};
 
 /// A table value a write adds or changes, where it is, and its field's column definition.
@@ -40,7 +39,7 @@ pub(crate) struct ChangedList<'a> {
 pub(crate) fn changed_keyed_lists<'a>(
     base: &FlowValue,
     target: &'a FlowValue,
-) -> Result<Vec<ChangedList<'a>>> {
+) -> Vec<ChangedList<'a>> {
     let stored: HashMap<&str, &FlowValue> = list(base, "nodes")
         .iter()
         .filter_map(|node| Some((node.get("id")?.as_str()?, node)))
@@ -64,7 +63,7 @@ pub(crate) fn changed_keyed_lists<'a>(
                     .try_fold(*stored, |value, key| value.get(key))
             });
             if let Some(stored_list) = stored_list
-                && values_equal(stored_list, value)?
+                && values_equal(stored_list, value)
             {
                 continue;
             }
@@ -75,7 +74,7 @@ pub(crate) fn changed_keyed_lists<'a>(
             lists.push(ChangedList { path, items, keyed });
         }
     }
-    Ok(lists)
+    lists
 }
 
 /// A violation for each item without a finite `__pos__` in the outputs and
@@ -83,10 +82,10 @@ pub(crate) fn changed_keyed_lists<'a>(
 pub(crate) fn find_list_position_violations(
     base: &FlowValue,
     target: &FlowValue,
-) -> Result<Vec<Violation>> {
+) -> Vec<Violation> {
     let position_key = &FLOW_MODEL.table_input_keys.position;
     let mut violations = Vec::new();
-    for changed in changed_keyed_lists(base, target)? {
+    for changed in changed_keyed_lists(base, target) {
         for (index, item) in changed.items.iter().enumerate() {
             if !item.get(position_key).is_some_and(is_row_position) {
                 let mut item_path = changed.path.clone();
@@ -99,14 +98,11 @@ pub(crate) fn find_list_position_violations(
             }
         }
     }
-    Ok(violations)
+    violations
 }
 
 /// The tables that `target` changes relative to `base`, in graph order.
-pub(crate) fn changed_tables<'a>(
-    base: &FlowValue,
-    target: &'a FlowValue,
-) -> Result<Vec<ChangedTable<'a>>> {
+pub(crate) fn changed_tables<'a>(base: &FlowValue, target: &'a FlowValue) -> Vec<ChangedTable<'a>> {
     let mut stored: HashMap<&str, &FlowObj> = HashMap::default();
     for node in list(base, "nodes") {
         if let (Some(template), Some(id)) =
@@ -137,7 +133,7 @@ pub(crate) fn changed_tables<'a>(
                 .and_then(FlowValue::as_object)
                 .and_then(|field| field.get("value"));
             if let Some(stored_value) = stored_value
-                && values_equal(stored_value, &field["value"])?
+                && values_equal(stored_value, &field["value"])
             {
                 continue;
             }
@@ -158,16 +154,13 @@ pub(crate) fn changed_tables<'a>(
             });
         }
     }
-    Ok(tables)
+    tables
 }
 
 /// The column and row rules broken by the tables that `target` changes relative to `base`.
-pub(crate) fn find_table_violations(
-    base: &FlowValue,
-    target: &FlowValue,
-) -> Result<Vec<Violation>> {
+pub(crate) fn find_table_violations(base: &FlowValue, target: &FlowValue) -> Vec<Violation> {
     let mut violations = Vec::new();
-    for table in changed_tables(base, target)? {
+    for table in changed_tables(base, target) {
         if let Some(table_schema) = table.table_schema {
             let field_path = &table.path[..table.path.len() - 1];
             let schema_path = path_of(field_path, &["table_schema"]);
@@ -175,7 +168,7 @@ pub(crate) fn find_table_violations(
         }
         violations.extend(table_row_violations(table.rows, &table.path));
     }
-    Ok(violations)
+    violations
 }
 
 /// A violation for each column named after a row key.

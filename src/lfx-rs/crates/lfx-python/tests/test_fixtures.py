@@ -47,21 +47,21 @@ def plain(value: Any) -> Any:
     return value
 
 
-MODE = "text"
+_mode = "text"
 
 
 @pytest.fixture(autouse=True, params=["text", "objects"])
 def argument_mode(request):
     """Run each test with JSON text arguments, then with Python object arguments."""
-    global MODE  # noqa: PLW0603 -- read by arg() in every test
-    MODE = request.param
+    global _mode  # noqa: PLW0603 -- read by arg() in every test
+    _mode = request.param
     yield
-    MODE = "text"
+    _mode = "text"
 
 
 def arg(value: Any) -> Any:
     """A fixture value as an argument: JSON text (bytes) with each number as written, or Python objects."""
-    return dump(value).encode() if MODE == "text" else plain(value)
+    return dump(value).encode() if _mode == "text" else plain(value)
 
 
 def dump(value: Any) -> str:
@@ -267,9 +267,7 @@ def test_graph_comparison(case):
 def test_validation_case(case):
     base = arg(case["base"]) if "base" in case else None
     try:
-        actual = {
-            "violations": ops.validate(graph_arg(case, "flow"), base, check_values=case.get("check_values", True))
-        }
+        actual = {"violations": ops.validate(graph_arg(case, "flow"), base)}
     except ops.EngineError as error:
         actual = {"error": failure(error)}
     expected = {"error": case["error"]} if "error" in case else {"violations": case["violations"]}
