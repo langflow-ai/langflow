@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/popover";
 import { useGetFlowShares } from "@/controllers/API/queries/flows/use-get-flow-shares";
 import { useIsMobile } from "@/hooks/use-mobile";
+import useAuthStore from "@/stores/authStore";
 import useFlowStore from "@/stores/flowStore";
 import useMultiplayerStore from "@/stores/multiplayerStore";
 import { authorColor } from "@/utils/author-color";
@@ -37,7 +38,7 @@ function CollaboratorAvatar({ id, name, active }: Collaborator) {
     >
       {initials || <IconComponent name="User" className="size-3.5" />}
       {active && (
-        <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-accent-emerald-foreground ring-2 ring-background" />
+        <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border border-accent-emerald-foreground bg-status-green ring-2 ring-background" />
       )}
     </span>
   );
@@ -48,19 +49,26 @@ export default function Collaborators({ className }: { className?: string }) {
   const isMobile = useIsMobile();
   const activity = useMultiplayerStore((state) => state.activity);
   const ownerId = useFlowStore((state) => state.currentFlow?.user_id);
+  const viewer = useAuthStore((state) => state.userData);
   const shares = useGetFlowShares(activity?.flowId);
 
   if (!activity) return null;
 
   const unknownAuthor = t("flowHistory.unknownAuthor");
-  // Activity already orders editors by their most recent edit. A Map keeps
-  // that order when a direct share fills in an editor's display name.
-  const people = new Map<string, Collaborator>(
-    activity.editors.map(({ id, username }) => [
-      id,
-      { id, name: username ?? unknownAuthor, active: true },
-    ]),
-  );
+  // The local viewer stays visible while this editor is open. Other editors
+  // follow in the order of their most recent edit, then the remaining direct shares.
+  const people = new Map<string, Collaborator>();
+  if (viewer?.id) {
+    people.set(viewer.id, {
+      id: viewer.id,
+      name: viewer.username ?? unknownAuthor,
+      active: true,
+    });
+  }
+  for (const { id, username } of activity.editors) {
+    if (id === viewer?.id) continue;
+    people.set(id, { id, name: username ?? unknownAuthor, active: true });
+  }
   const otherShares = [];
   for (const share of shares.data ?? []) {
     if (share.scope === "private") continue;
