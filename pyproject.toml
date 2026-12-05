@@ -64,6 +64,7 @@ dev = [
     "pytest-instafail>=0.5.0",
     "ipykernel>=6.29.0",
     "ruff~=0.13.1",
+    "ty==1.0.0", # Each ty release changes diagnostics, so bump it with `make lint_baseline`.
     "httpx>=0.28.1",
     "pytest>=9.0.3",
     "requests>=2.33.0",
@@ -447,6 +448,17 @@ ignore_errors = true
 [tool.coverage.html]
 directory = "coverage"
 
+
+[tool.ty]
+baseline = "ty-baseline.json"
+
+[tool.ty.environment]
+# CI runs on Linux. Without this, ty assumes the host platform and Windows reports extra diagnostics.
+python-platform = "linux"
+
+[tool.ty.src]
+include = ["src/backend/base/langflow", "src/lfx/src/lfx", "src/bundles"]
+exclude = ["**/tests/**"]
 
 [tool.ruff]
 target-version = "py310"
