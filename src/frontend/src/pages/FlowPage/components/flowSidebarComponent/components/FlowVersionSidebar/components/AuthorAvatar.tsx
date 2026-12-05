@@ -1,4 +1,4 @@
-import { authorAvatarClasses } from "@/utils/author-color";
+import { authorColor } from "@/utils/author-color";
 import { cn } from "@/utils/utils";
 
 interface AuthorAvatarProps {
@@ -19,9 +19,17 @@ export default function AuthorAvatar({
       aria-hidden
       className={cn(
         "flex h-6 w-6 shrink-0 select-none items-center justify-center rounded-full text-[11px] font-semibold uppercase ring-2 ring-background",
-        name ? authorAvatarClasses(id) : "bg-muted text-muted-foreground",
+        name ? "border text-foreground" : "bg-muted text-muted-foreground",
         className,
       )}
+      style={
+        name
+          ? {
+              backgroundColor: authorColor(id, 0.14),
+              borderColor: authorColor(id),
+            }
+          : undefined
+      }
     >
       {(name ?? "?").charAt(0)}
     </span>
