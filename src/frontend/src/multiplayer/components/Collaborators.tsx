@@ -30,13 +30,10 @@ function CollaboratorAvatar({ id, name, active }: Collaborator) {
     <span
       aria-hidden="true"
       className={cn(
-        "relative inline-flex size-8 shrink-0 select-none items-center justify-center rounded-full border text-[11px] font-semibold uppercase leading-none text-foreground",
+        "relative inline-flex size-8 shrink-0 select-none items-center justify-center rounded-full text-xs font-semibold uppercase leading-none text-background",
         active && "shadow-sm",
       )}
-      style={{
-        backgroundColor: authorColor(id, active ? 0.44 : 0.3),
-        borderColor: authorColor(id, active ? 0.72 : 0.55),
-      }}
+      style={{ backgroundColor: authorColor(id) }}
     >
       {initials || <IconComponent name="User" className="size-3.5" />}
       {active && (
