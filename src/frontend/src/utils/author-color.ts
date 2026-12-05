@@ -1,20 +1,9 @@
-import { getAuthorColorToken } from "@/customization/utils/author-colors";
-
 const HUE_COUNT = 36;
 const COLOR_COUNT = HUE_COUNT * 2;
 const UINT32_RANGE = 0x1_0000_0000;
 
 /** Stable, theme-aware color for an author's avatars and edit highlights. */
 export function authorColor(key: string, alpha?: number): string {
-  const token = getAuthorColorToken(key);
-  if (token) {
-    const color = `hsl(var(${token}))`;
-    // Mixing applies opacity to both modern and comma-separated HSL tokens.
-    return alpha === undefined
-      ? color
-      : `color-mix(in srgb, ${color} ${alpha * 100}%, transparent)`;
-  }
-
   // Use the full unsigned FNV-1a hash to assign one of 36 hues at two lightness levels.
   let hash = 0x811c9dc5;
   for (const char of key) {
