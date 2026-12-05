@@ -255,6 +255,25 @@
       ]
     },
     {
+      "family": "project_reports",
+      "source": "api/v1/project_reports.py",
+      "resource": "flow",
+      "domain": "project folder, then workspace, then global",
+      "privacy": "project, flow, and report identifier denials are returned as 404; the list omits reports of flows the caller cannot read",
+      "side_effects": "read-only; authorize the project, then the report's flow, before storage I/O",
+      "frontend": "the project report reader lists and opens only reports the caller can read",
+      "personas": "canonical_v1",
+      "test_references": [
+        "src/backend/tests/unit/api/v1/test_project_reports.py::test_project_reports_do_not_cross_user_or_project_boundaries",
+        "src/backend/tests/unit/api/v1/test_project_reports.py::test_report_routes_honor_project_and_flow_policy"
+      ],
+      "routes": [
+        "GET||project_reports|read|authenticated",
+        "GET|/{flow_id}/{report_id}|project_report|read|authenticated",
+        "GET|/{flow_id}/{report_id}/download/{format}|download_project_report|read|authenticated"
+      ]
+    },
+    {
       "family": "provider_accounts",
       "source": "api/v1/deployments.py",
       "resource": "provider_account",
