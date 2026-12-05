@@ -15,6 +15,8 @@ over-blocking benign files and without letting denied entries walk past
 import json
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -39,6 +41,26 @@ def _make_component(base_dir: Path, monkeypatch: pytest.MonkeyPatch) -> FileSyst
     # user-isolation plumbing.
     monkeypatch.setattr(c, "_resolve_auto_login", lambda: True)
     return c
+
+
+def _force_scandir_name_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enumerate directories in name order so ceiling tests are deterministic.
+
+    ``os.scandir`` order is filesystem-dependent; these tests need ``abig``
+    walked before ``zbr`` so the ceiling fires inside the big branch rather
+    than depending on creation order. Production traversal order is
+    untouched: the replacement is installed through ``monkeypatch`` and
+    removed when the test ends. pathlib's own ``glob`` keeps native order
+    (it binds ``os.scandir`` at import), which these tests do not depend on.
+    """
+    real_scandir = os.scandir
+
+    @contextmanager
+    def sorted_scandir(path: str | bytes | os.PathLike) -> Iterator[list]:
+        with real_scandir(path) as entries:
+            yield sorted(entries, key=lambda entry: entry.name)
+
+    monkeypatch.setattr(filesystem_module.os, "scandir", sorted_scandir)
 
 
 @pytest.fixture
@@ -282,13 +304,16 @@ class TestGlobDeniedSubtreePruning:
     def test_exhausted_scan_names_branches_it_never_entered(
         self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Ceiling exhaustion must name unsearched branches, not just dropped matches.
+        """Ceiling exhaustion must name unfinished branches, not just dropped matches.
 
         The omitted-tail computation only knows branches whose matches were
         charged and then dropped. When the ceiling fires before any
         candidate from a branch is charged, that branch must still be
-        reported so the agent can retry with ``path=<branch>``.
+        reported so the agent can retry with ``path=<branch>``; a branch
+        the ceiling stopped part-way through must be reported too, since
+        its unsearched files are missing from the answer just the same.
         """
+        _force_scandir_name_order(monkeypatch)
         big = sandbox / "abig"
         big.mkdir()
         for i in range(40):
@@ -305,7 +330,33 @@ class TestGlobDeniedSubtreePruning:
         assert result["truncated"] is True
         branches = result["truncated_branches"]
         assert "zbr" in branches, f"unsearched branch missing from truncation signal: {branches}"
-        assert "abig" not in branches, "a partially searched branch was misreported as untouched"
+        assert "abig" in branches, "a partially scanned branch must be named so the agent can retry it"
+
+    def test_exhausted_scan_names_a_partially_scanned_branch(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A branch the ceiling stopped inside must be named for retry.
+
+        The walk enters ``abig`` and charges some of its files before the
+        ceiling fires. ``_unsearched_branches`` used to skip any branch the
+        walk had touched, so a workspace whose only real branch was
+        partially scanned reported ``truncated: true`` with no branch at
+        all and the agent had nowhere to retry.
+        """
+        big = sandbox / "abig"
+        big.mkdir()
+        for i in range(40):
+            (big / f"f{i:02d}.txt").write_text("x", encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 15)
+
+        result = component._glob_search("**/*")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True
+        assert "abig" in result["truncated_branches"], (
+            "a partially scanned branch must be named so the agent can retry it"
+        )
 
     def test_exhausted_scan_scoped_hints_are_workspace_relative(
         self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
@@ -325,6 +376,7 @@ class TestGlobDeniedSubtreePruning:
         late.mkdir()
         (late / "keep.txt").write_text(BENIGN_TEXT, encoding="utf-8")
 
+        _force_scandir_name_order(monkeypatch)
         monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 15)
 
         result = component._glob_search("**/*", path="subdir")

@@ -249,23 +249,10 @@ def _subtree_denied(rel: str) -> bool:
     return any(part.casefold() in _DENY_PATH_FRAGMENTS for part in PureWindowsPath(rel).parts)
 
 
-def _record_worked_branch(brel: str, worked: set[str]) -> None:
-    """Record the top-level branch a base-relative path belongs to.
-
-    Only paths below the top level count: a top-level entry by itself is
-    just a candidate, not evidence that a branch was traversed. Used to
-    distinguish branches an exhausted scan entered from branches it never
-    reached (see ``_unsearched_branches``).
-    """
-    rel = PureWindowsPath(brel)
-    if rel.parts and rel.parent != PureWindowsPath("."):
-        worked.add(rel.parts[0])
-
-
 def _iter_glob_candidates(
     base: Path,
     pattern_parts: tuple[str, ...],
-    worked_branches: set[str],
+    completed_branches: set[str],
     root_resolved: Path,
 ) -> Iterator[Path]:
     """Yield ``base.glob(pattern)`` equivalents while pruning denied subtrees.
@@ -287,9 +274,10 @@ def _iter_glob_candidates(
     would deny is either still yielded here (the enforcement point stays
     ``_check_deny_list`` in the caller) or provably denied as a whole
     subtree, so filtering the yielded paths reproduces native
-    ``Path.glob`` exactly. ``worked_branches`` collects top-level branch
-    names the walk entered so an exhausted scan can name the branches it
-    never reached.
+    ``Path.glob`` exactly. ``completed_branches`` records a top-level
+    branch name once its enumeration finishes, so an exhausted scan can
+    name every branch it left unfinished: never entered, or entered and
+    abandoned part-way.
     """
     seen: set[Path] = set()
 
@@ -334,8 +322,11 @@ def _iter_glob_candidates(
                     str(resolved_dir.relative_to(root_resolved))
                 ):
                     continue
-                _record_worked_branch(match_brel, worked_branches)
                 yield from walk(match, match_brel, segs[1:])
+                if brel == "":
+                    # Top-level branch fully enumerated: a later ceiling hit
+                    # must not report it as unfinished.
+                    completed_branches.add(match.name)
             return
         rest = segs[1:]
         while rest and rest[0] == "**":
@@ -366,8 +357,11 @@ def _iter_glob_candidates(
                         # nothing after the filter.
                         yield child
                     continue
-                _record_worked_branch(child_brel, worked_branches)
                 yield from walk(child, child_brel, segs)
+                if brel == "":
+                    # Top-level branch fully enumerated: a later ceiling hit
+                    # must not report it as unfinished.
+                    completed_branches.add(entry.name)
             elif final and sys.version_info >= (3, 13):
                 # Python 3.13+ pathlib yields files from a trailing ``**``;
                 # 3.12 and earlier yield directories only.
@@ -380,17 +374,19 @@ def _iter_glob_candidates(
         yield candidate
 
 
-def _unsearched_branches(base: Path, pattern_parts: tuple[str, ...], worked: set[str]) -> list[str]:
-    """Top-level directories of ``base`` that an exhausted scan never entered.
+def _unsearched_branches(base: Path, pattern_parts: tuple[str, ...], completed: set[str]) -> list[str]:
+    """Top-level directories of ``base`` that an exhausted scan did not finish.
 
     Reported inside ``truncated_branches`` when ``GLOB_SCAN_CEILING`` stops
     the walk, so a truncated answer names what it skipped instead of
     silently omitting whole branches: the omitted-tail computation only
-    knows branches whose matches were charged and then dropped, and a
-    ceiling hit can happen before any candidate from a branch is charged.
+    knows branches whose matches were charged and then dropped, a ceiling
+    hit can happen before any candidate from a branch is charged, and it
+    can also stop inside a branch that was already entered (a wall of
+    denied credential-shaped files, say), leaving unsearched files there.
     Only directories are listed (a file cannot be a glob base), denied
     subtrees are skipped (retrying them would only return the deny error),
-    branches already charged are skipped, and directories the pattern's
+    branches the walk finished are skipped, and directories the pattern's
     first segment cannot match would be noise.
     """
     if not pattern_parts:
@@ -409,7 +405,7 @@ def _unsearched_branches(base: Path, pattern_parts: tuple[str, ...], worked: set
         except OSError:
             continue
         name = entry.name
-        if name in worked or _subtree_denied(name):
+        if name in completed or _subtree_denied(name):
             continue
         if first != "**" and not fnmatch.fnmatch(name, first):
             continue
@@ -1353,20 +1349,15 @@ class FileSystemToolComponent(Component):
         collected: list[str] = []
         scanned = 0
         scan_exhausted = False
-        # Top-level branch names (relative to `base`) the walk has already
-        # charged or descended into; used to name branches an exhausted
-        # scan never reached.
-        worked_branches: set[str] = set()
-        for match in _iter_glob_candidates(base, pattern_parts, worked_branches, root_resolved):
+        # Top-level branch names (relative to `base`) whose enumeration
+        # finished; an exhausted scan names the rest, covering branches
+        # it never reached and branches it stopped part-way through.
+        completed_branches: set[str] = set()
+        for match in _iter_glob_candidates(base, pattern_parts, completed_branches, root_resolved):
             scanned += 1
             if scanned > GLOB_SCAN_CEILING:
                 scan_exhausted = True
                 break
-            try:
-                base_rel = str(match.relative_to(base))
-            except ValueError:
-                base_rel = ""
-            _record_worked_branch(base_rel, worked_branches)
             try:
                 resolved_match = match.resolve()
             except OSError:
@@ -1393,16 +1384,16 @@ class FileSystemToolComponent(Component):
             truncated_branches = []
         if scan_exhausted:
             # An exhausted scan may have charged zero candidates from a whole
-            # branch, so the omitted-tail computation above knows nothing
-            # about it. Add the directories the walk never entered so the
-            # agent can retry with `path=<branch>` instead of silently
-            # missing them. Hints are spelled relative to the workspace
-            # root, the same namespace the omitted-tail branches use, so a
-            # scoped search reports `sub/zbr` rather than a bare `zbr`
-            # that would retry at the wrong place.
+            # branch, or stopped part-way through one, so the omitted-tail
+            # computation above knows nothing about it. Add the directories
+            # the walk did not finish so the agent can retry with
+            # `path=<branch>` instead of silently missing them. Hints are
+            # spelled relative to the workspace root, the same namespace the
+            # omitted-tail branches use, so a scoped search reports `sub/zbr`
+            # rather than a bare `zbr` that would retry at the wrong place.
             unsearched = {
                 str((base / name).relative_to(root_resolved))
-                for name in _unsearched_branches(base, pattern_parts, worked_branches)
+                for name in _unsearched_branches(base, pattern_parts, completed_branches)
             }
             truncated_branches = sorted(set(truncated_branches) | unsearched)
 
