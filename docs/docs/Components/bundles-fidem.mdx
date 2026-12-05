@@ -32,7 +32,8 @@ The `text` is a one-line summary followed by Fidem's full JSON answer, and the `
 
 Branch on the `decision` field:
 
-* Only `verified` with `identity_verified` set to `true` means the shop proved it controls the domain and its company, and Fidem signed it.
+* Only `verified` with `identity_verified` set to `true` means the shop proved it controls the domain and Fidem signed it after matching the company in an official register. `mvf_file.representation_proven` says whether the shop also proved it represents the company.
+  A verified answer clears the identity check only. It says who runs the shop, not who receives the money or whether the payment is authorized, so check the payee and the amount separately and apply your spending limits before paying.
 * `not_verified` or `domain_proven` mean the identity is not verified. This is not a sign of fraud, so the agent should tell the user and let them decide.
 * `revoked`, `expired`, or `invalid_file` mean a past verification no longer holds.
 * `fictitious_demo` is Fidem's fictitious example shop, `tienda-demo.fidemcheck.com`. Never pay it.
