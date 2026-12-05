@@ -167,7 +167,7 @@ export class MultiplayerSession {
     this.transport = options.transport;
     this.view = options.view;
     this.loadedRevision = options.loadedRevision ?? null;
-    this.pollMs = options.pollMs ?? 2000;
+    this.pollMs = options.pollMs ?? 2500;
     this.hiddenPollMs = options.hiddenPollMs ?? 10000;
     this.captureMs = options.captureMs ?? 300;
     this.retryMs = options.retryMs ?? 1000;
