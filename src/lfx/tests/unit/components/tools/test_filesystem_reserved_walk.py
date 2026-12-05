@@ -307,6 +307,73 @@ class TestGlobDeniedSubtreePruning:
         assert "zbr" in branches, f"unsearched branch missing from truncation signal: {branches}"
         assert "abig" not in branches, "a partially searched branch was misreported as untouched"
 
+    def test_exhausted_scan_scoped_hints_are_workspace_relative(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hints from a scoped search must be retryable with ``path=<hint>``.
+
+        ``_unsearched_branches`` reports names relative to the search base,
+        but ``truncated_branches`` is consumed as workspace-relative paths.
+        A scoped search must therefore prefix the hint with the scope, or
+        the agent's retry lands in the wrong directory.
+        """
+        big = sandbox / "subdir" / "abig"
+        big.mkdir()
+        for i in range(40):
+            (big / f"f{i:02d}.txt").write_text("x", encoding="utf-8")
+        late = sandbox / "subdir" / "zbr"
+        late.mkdir()
+        (late / "keep.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 15)
+
+        result = component._glob_search("**/*", path="subdir")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True
+        branches = result["truncated_branches"]
+        hint = str(Path("subdir") / "zbr")
+        assert hint in branches, f"scoped hint is not workspace-relative: {branches}"
+        assert "zbr" not in branches, "base-relative hint would retry the wrong directory"
+
+    def test_symlink_alias_of_denied_subtree_does_not_starve_benign_files(
+        self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A symlink alias must not spend the budget inside the denied subtree.
+
+        Non-``**`` segments are delegated to ``Path.glob``, which follows
+        symlinks, so ``pub -> .git`` would otherwise list the aliased
+        directory's children; each child is charged against the ceiling
+        before the caller's resolved-path filter drops it, starving later
+        branches. The descent must be skipped on the resolved path.
+        """
+        git_dir = sandbox / ".git"
+        git_dir.mkdir()
+        for i in range(60):
+            (git_dir / f"o{i:02d}.txt").write_text("x", encoding="utf-8")
+        alias = sandbox / "pub"
+        try:
+            alias.symlink_to(git_dir, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks unavailable on this platform")
+        late = sandbox / "zok"
+        late.mkdir()
+        (late / "keep.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 30)
+
+        result = component._glob_search("*/*")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is False, (
+            "the scan descended through a symlink alias of a denied subtree "
+            "and exhausted its budget before reaching benign branches"
+        )
+        assert any(Path(m).parts[:2] == ("zok", "keep.txt") for m in result["matches"]), (
+            "benign branch starved by symlink-aliased denied tree"
+        )
+        assert _reserved_hits(result["matches"]) == []
+
 
 class TestGlobEquivalenceWithNativePathlib:
     """The pruned walker must return exactly what native ``Path.glob`` returns.
@@ -407,6 +474,25 @@ class TestGlobEquivalenceWithNativePathlib:
         else:
             with pytest.raises(ValueError, match="Invalid pattern"):
                 component._glob_search("x**")
+
+    def test_trailing_separator_matches_python_310_semantics(
+        self, component: FileSystemToolComponent, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """3.10 pathlib drops the trailing empty part, so ``*/`` also matches files.
+
+        ``parse_parts`` on 3.10 filters empty segments, leaving the final
+        selector non-``dironly``; the walker must append the empty part
+        only on 3.11+, or it diverges from native 3.10 behaviour on a
+        supported interpreter (lfx declares ``requires-python >=3.10``).
+        """
+        monkeypatch.setattr(sys, "version_info", (3, 10, 0, "final", 0))
+
+        result = component._glob_search("*/")
+
+        assert result.get("status") == "ok", result
+        assert "notes.txt" in result["matches"], (
+            "native 3.10 glob('*/') matches files; the walker appended the 3.11+ empty part unconditionally"
+        )
 
     def test_absolute_pattern_raises_like_native_pathlib(self, component: FileSystemToolComponent) -> None:
         with pytest.raises(NotImplementedError, match="Non-relative"):

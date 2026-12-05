@@ -266,6 +266,7 @@ def _iter_glob_candidates(
     base: Path,
     pattern_parts: tuple[str, ...],
     worked_branches: set[str],
+    root_resolved: Path,
 ) -> Iterator[Path]:
     """Yield ``base.glob(pattern)`` equivalents while pruning denied subtrees.
 
@@ -279,7 +280,10 @@ def _iter_glob_candidates(
     (review of #16788). The expansion walks directories lazily (zero-width
     match first, then descend, matching native yield order), never follows
     symlinks (``Path.walk`` / ``**`` semantics), and descends only into
-    subtrees ``_subtree_denied`` does not wholly deny. Every path native
+    subtrees ``_subtree_denied`` does not wholly deny. A directory whose
+    resolved path is wholly denied (a symlink aliasing ``.components``,
+    say) is skipped too, before its children consume ``GLOB_SCAN_CEILING``.
+    Every path native
     would deny is either still yielded here (the enforcement point stays
     ``_check_deny_list`` in the caller) or provably denied as a whole
     subtree, so filtering the yielded paths reproduces native
@@ -291,8 +295,9 @@ def _iter_glob_candidates(
 
     def walk(parent: Path, brel: str, segs: tuple[str, ...]) -> Iterator[Path]:
         if not segs or segs[0] == "":
-            # Terminating selector: the directory itself (zero-width ``**``
-            # and trailing-separator patterns end here in native pathlib).
+            # Terminating selector: the directory itself (zero-width ``**``,
+            # and on 3.11+ trailing-separator patterns, end here in native
+            # pathlib).
             yield parent
             return
         seg = segs[0]
@@ -312,6 +317,22 @@ def _iter_glob_candidates(
                     continue
                 match_brel = f"{brel}/{match.name}" if brel else match.name
                 if _subtree_denied(match_brel):
+                    continue
+                try:
+                    resolved_dir = match.resolve()
+                except OSError:
+                    continue
+                # A symlink with an innocuous name can alias a denied
+                # subtree (``pub -> .components``). Its children resolve
+                # into that subtree and would be dropped by the caller's
+                # filter anyway, but only after each one consumed a
+                # GLOB_SCAN_CEILING slot. The monotone predicate is
+                # deliberate: a directory whose own name matches a
+                # credential rule (``id_rsa``) may still hold allowed
+                # children, so the full deny-list must not prune it.
+                if resolved_dir.is_relative_to(root_resolved) and _subtree_denied(
+                    str(resolved_dir.relative_to(root_resolved))
+                ):
                     continue
                 _record_worked_branch(match_brel, worked_branches)
                 yield from walk(match, match_brel, segs[1:])
@@ -1302,9 +1323,12 @@ class FileSystemToolComponent(Component):
             raise NotImplementedError(msg)
         pattern_parts = tuple(pure_pattern.parts)
         separators = ("\\", "/") if os.name == "nt" else ("/",)
-        if pattern[-1] in separators:
-            # Native pathlib keeps a trailing separator as an empty part so
-            # ``sub/`` matches the directory ``sub`` itself.
+        if pattern[-1] in separators and sys.version_info >= (3, 11):
+            # Native pathlib keeps a trailing separator as an empty part on
+            # 3.11+ so ``sub/`` matches the directory ``sub`` itself. On
+            # 3.10 ``parse_parts`` drops the empty segment, the selector
+            # stays non-``dironly``, and ``*/`` matches files as well;
+            # appending unconditionally would diverge from native 3.10.
             pattern_parts += ("",)
         if not pattern_parts:
             msg = f"Unacceptable pattern: {pattern!r}"
@@ -1333,7 +1357,7 @@ class FileSystemToolComponent(Component):
         # charged or descended into; used to name branches an exhausted
         # scan never reached.
         worked_branches: set[str] = set()
-        for match in _iter_glob_candidates(base, pattern_parts, worked_branches):
+        for match in _iter_glob_candidates(base, pattern_parts, worked_branches, root_resolved):
             scanned += 1
             if scanned > GLOB_SCAN_CEILING:
                 scan_exhausted = True
@@ -1370,10 +1394,16 @@ class FileSystemToolComponent(Component):
         if scan_exhausted:
             # An exhausted scan may have charged zero candidates from a whole
             # branch, so the omitted-tail computation above knows nothing
-            # about it. Add the top-level directories the walk never
-            # entered so the agent can retry with `path=<branch>` instead
-            # of silently missing them.
-            unsearched = set(_unsearched_branches(base, pattern_parts, worked_branches))
+            # about it. Add the directories the walk never entered so the
+            # agent can retry with `path=<branch>` instead of silently
+            # missing them. Hints are spelled relative to the workspace
+            # root, the same namespace the omitted-tail branches use, so a
+            # scoped search reports `sub/zbr` rather than a bare `zbr`
+            # that would retry at the wrong place.
+            unsearched = {
+                str((base / name).relative_to(root_resolved))
+                for name in _unsearched_branches(base, pattern_parts, worked_branches)
+            }
             truncated_branches = sorted(set(truncated_branches) | unsearched)
 
         return {
