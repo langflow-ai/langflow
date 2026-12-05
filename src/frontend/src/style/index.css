@@ -6,6 +6,10 @@
 
 @layer base {
   :root {
+    --author-color-saturation: 70%;
+    --author-color-lightness: 29%;
+    --author-color-lightness-alt: 21%;
+
     --font-sans: "Inter", sans-serif;
     --font-mono: "JetBrains Mono", monospace;
     --font-chivo: "Chivo", sans-serif;
@@ -225,6 +229,10 @@
   }
 
   .dark {
+    --author-color-saturation: 76%;
+    --author-color-lightness: 70%;
+    --author-color-lightness-alt: 80%;
+
     --foreground: 0 0% 100%; /* hsl(0, 0%, 100%) */
     --background: 240 6% 10%; /* hsl(240, 6%, 10%) */
     --muted: 240 4% 16%; /* hsl(240, 4%, 16%) */
