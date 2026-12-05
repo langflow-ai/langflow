@@ -223,6 +223,15 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             show=True,
         ),
         *[set_advanced_true(inp) for inp in harness_runtime_inputs() if inp.name != "max_iterations"],
+        MultilineInput(
+            name="hook_bindings",
+            display_name="Reviewed hook flows",
+            value="[]",
+            advanced=True,
+            show=False,
+            override_skip=True,
+            info="Ordered Hook flow bindings managed by the harness.",
+        ),
         IntInput(
             name="max_tokens",
             display_name="Max Tokens",
@@ -686,6 +695,10 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             ApplyEffectiveArgsMiddleware,
             RecordEffectiveArgsMiddleware,
         )
+        from lfx.components.models_and_agents.agent_helpers.hook_middleware import (
+            HarnessHookMiddleware,
+            parse_hook_bindings,
+        )
         from lfx.components.models_and_agents.agent_helpers.permission_middleware import (
             DenyToolsMiddleware,
             ToolApprovalMiddleware,
@@ -693,15 +706,19 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
 
         if policy.tool_policy == "deny" and self.tools:
             middleware.append(DenyToolsMiddleware())
+        hooks = parse_hook_bindings(getattr(self, "hook_bindings", "[]"))
         interrupt_on = self._gated_interrupt_on()
         if interrupt_on and not allow_interrupts:
             msg = "Tool approvals are unavailable with structured output. Use Agent message output to review calls."
             raise ValueError(msg)
-        # The tool-call layers outside and inside the rest, each list outermost first. effective_args explains
-        # where Apply and Record go.
-        changes_calls = bool(interrupt_on)
+        # The tool-call layers outside and inside the rest, each list outermost first. A Hook changes a call
+        # before approval reviews it, and a failed controlling Hook cannot be retried away. effective_args
+        # explains where Apply and Record go.
+        changes_calls = bool(hooks or interrupt_on)
         outer = [ApplyEffectiveArgsMiddleware()] if changes_calls else []
         inner = []
+        if hooks:
+            outer.append(HarnessHookMiddleware(self, hooks))
         if interrupt_on:
             inner.append(ToolApprovalMiddleware(interrupt_on, policy=policy.tool_policy))
         if changes_calls:
@@ -994,7 +1011,9 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         output_schema = getattr(self, "output_schema", None) or []
         has_tools = bool(self.tools)
         uses_context_middleware = (
-            getattr(self, "context_strategy", "all") != "all" or getattr(self, "compaction", "off") != "off"
+            getattr(self, "context_strategy", "all") != "all"
+            or getattr(self, "compaction", "off") != "off"
+            or getattr(self, "hook_bindings", "[]").strip() not in {"", "[]"}
         )
 
         async def _run_agent_for_fallback(augmented_prompt: str) -> str:
