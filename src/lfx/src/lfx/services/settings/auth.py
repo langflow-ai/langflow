@@ -65,7 +65,10 @@ class AuthSettings(BaseSettings):
     )
     ALGORITHM: JWTAlgorithm = Field(
         default=JWTAlgorithm.HS256,
-        description="JWT signing algorithm. Use RS256 or RS512 for asymmetric signing (recommended for production).",
+        description=(
+            "JWT signing algorithm. HS256 is the default. RS256 and RS512 sign with an RSA key pair, for when a "
+            "service outside Langflow verifies Langflow's tokens. They are not quantum-resistant."
+        ),
     )
     CACHE_SIGNING_KEY: SecretStr = Field(
         default=SecretStr(""),

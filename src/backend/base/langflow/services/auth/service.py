@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import secrets
 import time
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING, NoReturn
 from uuid import UUID
 
 import jwt
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from fastapi import HTTPException, Request, WebSocketException, status
 from jwt import InvalidTokenError
 from lfx.log.logger import logger
@@ -89,6 +91,12 @@ _RETRYABLE_SQLSTATES = frozenset(
         "55P03",  # lock_not_available
     }
 )
+
+
+@functools.lru_cache(maxsize=1)
+def _load_rsa_signing_key(private_key_pem: str):
+    # Parsing checks the whole RSA key and costs about 60 signatures, so parse each key once.
+    return load_pem_private_key(private_key_pem.encode(), password=None)
 
 
 def _is_retryable_backend_failure(exc: BaseException) -> bool:
@@ -1523,6 +1531,8 @@ class AuthService(BaseAuthService):
         to_encode["exp"] = expire
 
         signing_key = get_jwt_signing_key(settings_service)
+        if settings_service.auth_settings.ALGORITHM.is_asymmetric():
+            signing_key = _load_rsa_signing_key(signing_key)
 
         return jwt.encode(
             to_encode,

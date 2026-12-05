@@ -145,3 +145,9 @@ def test_keys_not_persisted_derives_public_key_and_leaves_files(tmp_path):
 
     assert load_pem_public_key(settings.PUBLIC_KEY.encode()) == _public_key_of(new_private_key)
     assert [path.read_bytes() for path in _key_files(tmp_path)] == contents
+
+
+def test_generated_key_is_3072_bits(tmp_path):
+    settings = AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+
+    assert load_pem_public_key(settings.PUBLIC_KEY.encode()).key_size == 3072
