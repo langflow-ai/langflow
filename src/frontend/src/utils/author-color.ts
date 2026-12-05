@@ -1,4 +1,5 @@
 const HUE_COUNT = 36;
+const HUE_OFFSET = 20;
 const COLOR_COUNT = HUE_COUNT * 2;
 const UINT32_RANGE = 0x1_0000_0000;
 
@@ -11,12 +12,12 @@ export function authorColor(key: string, alpha?: number): string {
   }
 
   const slot = Math.floor(((hash >>> 0) / UINT32_RANGE) * COLOR_COUNT);
-  const hue = (slot % HUE_COUNT) * (360 / HUE_COUNT);
+  const hue = ((slot % HUE_COUNT) * (360 / HUE_COUNT) + HUE_OFFSET) % 360;
   const lightness =
     slot < HUE_COUNT
       ? "--author-color-lightness"
       : "--author-color-lightness-alt";
   const opacity = alpha === undefined ? "" : ` / ${alpha}`;
 
-  return `hsl(${hue} var(--author-color-saturation) var(${lightness})${opacity})`;
+  return `oklch(var(${lightness}) var(--author-color-chroma) ${hue}${opacity})`;
 }
