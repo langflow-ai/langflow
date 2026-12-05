@@ -63,7 +63,7 @@ const FlowToolbar = memo(function FlowToolbar(): JSX.Element {
             setOpenApiModal={setOpenApiModal}
           />
         </div>
-        <Collaborators className="pointer-events-auto rounded-md border bg-background p-1.5 shadow" />
+        <Collaborators className="pointer-events-auto rounded-full border border-border bg-background px-1.5 py-1 shadow-sm" />
       </Panel>
       <ExportModal open={openExportModal} setOpen={setOpenExportModal} />
     </>
