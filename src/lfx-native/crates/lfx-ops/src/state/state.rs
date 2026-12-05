@@ -24,8 +24,8 @@ use crate::flow::edge::Edge;
 use crate::flow::node::Node;
 use crate::rule::edge::{EdgeIndex, GraphRead};
 use crate::state::field_write::{self, PendingFieldWrites};
-use crate::validate::{Numbers, validate_flow_data};
-use crate::violation::error::{Error, Result};
+use crate::validate::validate_flow_data;
+use crate::violation::error::Result;
 
 use crate::snapshot::{GraphSnapshot, SnapshotData, encode_graph, sized_text};
 use crate::state::index::{EdgesAt, Graph, Lists};
@@ -75,15 +75,13 @@ impl GraphState {
     /// Load a flow graph and build its indexes.
     ///
     /// Loading checks every structural rule. Apply then checks
-    /// only what its batch changes. It does not check for
-    /// numbers that are not finite. The caller that accepts the
-    /// graph does that.
+    /// only what its batch changes.
     ///
     /// # Errors
     ///
     /// The graph breaks a structural rule.
     pub fn new(flow: FlowValue) -> Result<Self> {
-        validate_flow_data(&flow, Numbers::Skip, "flow.data", None)?;
+        validate_flow_data(&flow, "flow.data", None)?;
         Self::from_checked(flow)
     }
 
@@ -204,28 +202,21 @@ impl GraphState {
 
     /// [`compare::graph_hash`] of the committed graph, without
     /// a copy.
-    ///
-    /// # Errors
-    ///
-    /// A number that is not finite as JavaScript reads it.
-    pub fn graph_hash(&self) -> Result<String> {
-        Ok(compare::loaded_graph_hash(
+    #[must_use]
+    pub fn graph_hash(&self) -> String {
+        compare::loaded_graph_hash(
             &self.root,
             values(&self.graph.nodes.base)
                 .map(|node| Cow::Borrowed(node.as_value()))
                 .collect(),
             values(&self.graph.edges.base).map(Edge::as_map).collect(),
-        )?)
+        )
     }
 
     /// [`GraphState::graph_hash`] with the staged batch, or
     /// `None` when no batch is staged.
-    ///
-    /// # Errors
-    ///
-    /// A number that is not finite as JavaScript reads it.
     #[must_use]
-    pub fn staged_graph_hash(&self) -> Option<Result<String>> {
+    pub fn staged_graph_hash(&self) -> Option<String> {
         if !self.staged {
             return None;
         }
@@ -234,7 +225,7 @@ impl GraphState {
         let edges = staged_entries(&graph.edges)
             .map(|(_, edge)| edge.as_map())
             .collect();
-        Some(compare::loaded_graph_hash(&self.root, nodes, edges).map_err(Error::from))
+        Some(compare::loaded_graph_hash(&self.root, nodes, edges))
     }
 
     /// The top-level entries in order, borrowed. A binding
@@ -589,7 +580,7 @@ mod tests {
         let node = |id: &str| flow_value!({"id": id, "data": {"node": {"template": {"t": {"value": "x", "type": "str"}}}}});
         let flow = flow_value!({"nodes": [node("a"), node("b")], "edges": [{"id": "e", "source": "a", "target": "b"}], "name": "f"});
         let mut state = GraphState::new(flow).unwrap();
-        let (text, hash) = (state.to_json(), state.graph_hash().unwrap());
+        let (text, hash) = (state.to_json(), state.graph_hash());
         let snapshot = state.snapshot();
         let write = flow_value!([{"type": "update_nodes", "updates": [
             {"id": "a", "op": "set_field", "path": ["data", "node", "template", "t", "value"], "value": "y"}
@@ -610,13 +601,10 @@ mod tests {
             )
             .unwrap();
         let later = state.snapshot();
-        assert_eq!(
-            (snapshot.to_json(), snapshot.graph_hash().unwrap()),
-            (text, hash)
-        );
+        assert_eq!((snapshot.to_json(), snapshot.graph_hash()), (text, hash));
         assert_eq!(later.to_json(), state.to_json());
-        assert_eq!(later.graph_hash().unwrap(), state.graph_hash().unwrap());
-        assert_ne!(later.graph_hash().unwrap(), snapshot.graph_hash().unwrap());
+        assert_eq!(later.graph_hash(), state.graph_hash());
+        assert_ne!(later.graph_hash(), snapshot.graph_hash());
     }
 
     #[test]
@@ -659,7 +647,7 @@ mod tests {
             .unwrap();
         assert!(state.keep());
         assert!(!Arc::ptr_eq(&before.data, &state.snapshot().data));
-        assert_ne!(before.graph_hash().unwrap(), state.graph_hash().unwrap());
+        assert_ne!(before.graph_hash(), state.graph_hash());
     }
 
     #[test]

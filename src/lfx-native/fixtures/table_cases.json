@@ -14,7 +14,7 @@
       "expected": [{"k": 2}, {"k": 1}]
     },
     {
-      "name": "ids order by UTF-16 code units",
+      "name": "ids order by their bytes",
       "rule": "table-input-row-order",
       "rows": [{"__id__": "דּ", "__pos__": 1}, {"__id__": "😀", "__pos__": 1}],
       "expected": [{}, {}]
@@ -54,10 +54,10 @@
       "expected": [{"__id__": "a", "__pos__": 1, "k": 2}, {"__id__": "b", "__pos__": 1, "k": 1}]
     },
     {
-      "name": "ids order by UTF-16 code units",
+      "name": "ids order by their bytes",
       "rule": "table-input-row-order",
       "rows": [{"__id__": "דּ", "__pos__": 1}, {"__id__": "😀", "__pos__": 1}],
-      "expected": [{"__id__": "😀", "__pos__": 1}, {"__id__": "דּ", "__pos__": 1}]
+      "expected": [{"__id__": "דּ", "__pos__": 1}, {"__id__": "😀", "__pos__": 1}]
     },
     {
       "name": "1 and 1.0 are one position",

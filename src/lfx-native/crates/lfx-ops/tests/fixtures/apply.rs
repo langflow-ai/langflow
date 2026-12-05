@@ -124,7 +124,7 @@ fn backward_round_trip(case: &FlowValue) -> Result<(), Failed> {
             .map_err(|error| format!("backward operations {shown} refused: {error}"))?;
     }
     let restored = state.to_value();
-    if graphs_equal(&restored, base).map_err(|error| error.to_string())? {
+    if graphs_equal(&restored, base) {
         Ok(())
     } else {
         Err(format!(
@@ -160,7 +160,7 @@ fn merge_case(base: &FlowValue, case: &FlowValue) -> Result<(), Failed> {
     }
     assert_json_eq("outcomes", &FlowValue::Object(outcomes), &case["outcomes"])?;
     let graph = state.to_value();
-    if graphs_equal(&graph, &case["expected"]).map_err(|error| error.to_string())? {
+    if graphs_equal(&graph, &case["expected"]) {
         Ok(())
     } else {
         Err(format!(
@@ -196,7 +196,7 @@ fn property_sequence(
             )
             .map_err(|error| format!("transaction {index} refused: {error}"))?;
     }
-    let hash = graph_hash(&state.to_value()).map_err(|error| error.to_string())?;
+    let hash = graph_hash(&state.to_value());
     assert_json_eq("graph hash", &flow_value!(hash), &sequence["graph_hash"])
 }
 

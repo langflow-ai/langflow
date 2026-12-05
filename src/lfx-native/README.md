@@ -42,7 +42,7 @@ The dependency order starts with `types` and `json::serialize` in the same layer
 | `compare/` | when two flows are equal: `canonical_form`, `graph_hash` |
 | `node_input/` | what only some node inputs do: `table_input` (row ids, table input fields, stripping row keys for export) |
 | `violation/` | what a broken rule looks like (`Violation`, `ViolationCode`), and the engine's `Error` |
-| `invariant/` | what is true of every stored flow, checked on every load: `graph`, `number` |
+| `invariant/` | what is true of every stored flow, checked on every load: `graph` |
 | `rule/` | the rules a write must follow, checked only on what it adds or changes: `edge`, `list` |
 | `validate.rs` | runs the invariants and the rules |
 | `snapshot/` | `GraphSnapshot`, the committed flow that other threads read |
@@ -52,7 +52,7 @@ The dependency order starts with `types` and `json::serialize` in the same layer
 
 The public modules are `bindings`, `types`, `json`, `flow`, `compare`, `node_input`, `validate`, `repair` and `restore`.
 
-Each folder raises its own errors: `json` a `NonFinite` number, `flow` a `DeserializeError` or a `ListError`, and `compare` and `node_input` only `NonFinite`. `violation` turns each of them into the one `Error` the bindings see.
+Each folder raises its own errors: `flow` a `DeserializeError` or a `ListError`. `compare` and `node_input` raise none. `violation` turns each of them into the one `Error` the bindings see.
 
 ### Terms
 

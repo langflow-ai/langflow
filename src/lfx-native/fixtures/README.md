@@ -14,7 +14,7 @@ A rule change is a reviewed edit to the cases of that rule. The edit and the doc
 
 ## Conventions
 
-- A graph whose number text matters (a number that JavaScript reads as Infinity, or `1.0` against `1`) is stored as JSON text in a `*_json` field. A runner gives the engine that exact text.
+- A graph whose number text matters (a number beyond the double range, or `1.0` against `1`) is stored as JSON text in a `*_json` field. A runner gives the engine that exact text.
 - A double keeps its value, not its spelling: `1e2` and `100.0` are the same number. An integer keeps its digits, and `1` and `1.0` stay apart.
 - An id that the engine draws at random is stored as `<generated edge id>` or `<generated row id>`. A runner accepts any id of that shape there.
 - The property sequences in `property_cases.json` are fixed cases too. Their invariants are data: every transaction applies, and the final graph has the hash `graph_hash`. No runner or tool draws random sequences.
@@ -28,11 +28,10 @@ The doc names refer to the notes in `plans/multiplayer/` of the design vault. `o
 | `graph-structure` | Flow data is an object. `nodes` and `edges` are lists of objects. Node and edge ids are present and unique. An edge names existing nodes. Repair fixes each of these one way. | ops-history, "The engine is the validator" and "Repair" |
 | `node-objects` | A node's `data`, `data.node` and `data.node.template` are objects for its whole life. No write replaces them whole. | ops-history, "The engine is the validator" |
 | `base-graph-checked` | Apply and validation check the stored graph before they apply or compare anything, even for an empty batch. A graph state checks it once, when it loads; each batch then checks only itself. | ops-history, "The engine is the validator" |
-| `finite-numbers` | NaN, Infinity and an integer too large for a double are violations. Repair writes `null` in their place. A graph state, a plain graph, the graph of apply or replay, and operations refuse JSON text with a number too large for a double (such as `1e400`), as they refuse a Python `float` that is not finite. | ops-history, "Types and canonical equality" and "Repair" |
 | `violations-reported` | Validation reports every violation once, in document order. The edge rules run only on a sound structure. | ops-history, "The engine is the validator" |
-| `canonical-numbers` | The canonical form prints a number as JavaScript prints it (RFC 8785). | ops-history, "Types and canonical equality" |
-| `canonical-form` | The canonical form sorts object keys by UTF-16 code units and escapes only what JSON requires (RFC 8785). | ops-history, "Types and canonical equality" |
-| `canonical-equality` | Two values are equal when their canonical forms are equal: `1` and `1.0` are equal, `true` and `1` are not. | ops-history, "Types and canonical equality" |
+| `canonical-numbers` | The canonical form prints a number as Python's `json` reads it: an integer in full, a double in its shortest text (`1.0`, `1e+20`). A double beyond the double range is infinite, and prints as `inf` or `-inf`. | ops-history, "Types and canonical equality" |
+| `canonical-form` | The canonical form sorts object keys by their bytes and escapes only what JSON requires. | ops-history, "Types and canonical equality" |
+| `canonical-equality` | Two values are equal when their canonical forms are equal: `1` and `1.0` are not equal, and neither are `true` and `1`. | ops-history, "Types and canonical equality" |
 | `node-edge-order` | The array order of nodes and edges is not state. | ops-history, "Node and edge order" |
 | `view-state` | View state is kept in a save, but it is not recorded, diffed or compared. Positions are state. | ops-history, "View state" |
 | `view-state-top-level` | Every top-level key other than `nodes` and `edges` is view state. There is no `update_metadata`. | oplog-engine-cleanup, "No update_metadata" |

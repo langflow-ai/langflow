@@ -186,8 +186,7 @@ engine_functions! {
     fn ops_diff as opsDiff(base, target) => bindings::ops_diff(base, target);
 
     /// Every rule a graph breaks, as a JSON list of violations.
-    fn validate as validate(flow [base]; check_values = true) =>
-        bindings::validate(flow, base, check_values);
+    fn validate as validate(flow [base]) => bindings::validate(flow, base);
 
     /// Repair what has one fix. Returns `{"flow_data", "fixes"}`. It throws
     /// when a rule only the client can fix is broken.
@@ -202,7 +201,7 @@ engine_functions! {
     /// Whether two JSON values are the same value.
     fn values_equal as valuesEqual(left, right) -> bool => bindings::values_equal(left, right);
 
-    /// A JSON value in RFC 8785 canonical form.
+    /// A JSON value as canonical text: keys sorted, no spaces.
     fn canonical_json as canonicalJson(value) -> String => bindings::canonical_json(value);
 
     /// A revision with a restore's fixes applied, after checking each one.

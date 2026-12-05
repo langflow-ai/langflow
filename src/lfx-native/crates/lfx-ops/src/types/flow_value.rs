@@ -22,7 +22,7 @@ pub enum FlowValue {
     Object(FlowObj),
 }
 
-/// Equality is reflexive: a number is never NaN.
+/// Equality is reflexive: NaN equals NaN.
 impl Eq for FlowValue {}
 
 /// The value at a missing index, as [`Index`] returns it.
@@ -95,13 +95,13 @@ impl FlowValue {
     /// holds.
     #[must_use]
     pub fn as_u64(&self) -> Option<u64> {
-        self.as_number().and_then(Number::as_u64)
+        self.as_i64().and_then(|int| u64::try_from(int).ok())
     }
 
     /// The number as a double.
     #[must_use]
     pub fn as_f64(&self) -> Option<f64> {
-        self.as_number().and_then(Number::as_f64)
+        self.as_number().map(Number::as_f64)
     }
 
     /// The array, when the value is one.
@@ -287,10 +287,9 @@ value_from! {
     Number: i64, u64, i32, u32, usize;
 }
 
-/// A finite double, or `null` for a double that is not finite.
 impl From<f64> for FlowValue {
     fn from(float: f64) -> Self {
-        Number::from_f64(float).map_or(FlowValue::Null, FlowValue::Number)
+        FlowValue::Number(Number::from_f64(float))
     }
 }
 

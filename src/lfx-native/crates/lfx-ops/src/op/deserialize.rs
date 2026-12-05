@@ -209,7 +209,7 @@ impl FieldUpdate {
 /// error.
 #[cfg(feature = "bindings")]
 pub(crate) fn operations_from_text(text: &str) -> Option<Vec<Operation>> {
-    let mut builder = crate::json::Builder::<true>::default();
+    let mut builder = crate::json::Builder::default();
     let mut deserializer = serde_json::Deserializer::from_str(text);
     let operations =
         serde::de::DeserializeSeed::deserialize(text::Operations(&mut builder), &mut deserializer)
@@ -231,7 +231,7 @@ mod text {
         no_repeated_ids, no_repeated_paths,
     };
     use crate::flow::deserialize::FromFlowValue;
-    use crate::json::{Builder, FiniteSeed, FlowStr, FlowValue};
+    use crate::json::{Builder, FlowStr, FlowValue, FlowValueVisitor};
     use crate::json::{Interner, deserialize::StringSeed};
 
     /// Any failure: the caller reads the text the general way.
@@ -331,11 +331,11 @@ mod text {
     /// Reads the next item of a list with a seed, without
     /// naming the access type.
     trait ItemReader<'de> {
-        fn ops(&mut self, builder: &mut Builder<true>) -> Option<Operation>;
-        fn value(&mut self, builder: &mut Builder<true>) -> Option<FlowValue>;
+        fn ops(&mut self, builder: &mut Builder) -> Option<Operation>;
+        fn value(&mut self, builder: &mut Builder) -> Option<FlowValue>;
         fn text(&mut self) -> Option<String>;
         fn segment(&mut self, strings: &mut Interner) -> Option<Segment>;
-        fn update(&mut self, builder: &mut Builder<true>) -> Option<FieldUpdate>;
+        fn update(&mut self, builder: &mut Builder) -> Option<FieldUpdate>;
     }
 
     struct Reader<'s, A> {
@@ -361,11 +361,11 @@ mod text {
     }
 
     impl<'de, A: SeqAccess<'de>> ItemReader<'de> for Reader<'_, A> {
-        fn ops(&mut self, builder: &mut Builder<true>) -> Option<Operation> {
+        fn ops(&mut self, builder: &mut Builder) -> Option<Operation> {
             self.next(OperationSeed(builder))
         }
-        fn value(&mut self, builder: &mut Builder<true>) -> Option<FlowValue> {
-            self.next(FiniteSeed(builder))
+        fn value(&mut self, builder: &mut Builder) -> Option<FlowValue> {
+            self.next(FlowValueVisitor(builder))
         }
         fn text(&mut self) -> Option<String> {
             self.next(Text)
@@ -373,13 +373,13 @@ mod text {
         fn segment(&mut self, strings: &mut Interner) -> Option<Segment> {
             self.next(SegmentSeed(strings))
         }
-        fn update(&mut self, builder: &mut Builder<true>) -> Option<FieldUpdate> {
+        fn update(&mut self, builder: &mut Builder) -> Option<FieldUpdate> {
             self.next(UpdateSeed(builder))
         }
     }
 
     /// The batch: a list of operations.
-    pub(super) struct Operations<'b>(pub(super) &'b mut Builder<true>);
+    pub(super) struct Operations<'b>(pub(super) &'b mut Builder);
     impl<'de> DeserializeSeed<'de> for Operations<'_> {
         type Value = Vec<Operation>;
         fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<Operation>, D::Error> {
@@ -388,7 +388,7 @@ mod text {
         }
     }
 
-    struct OperationSeed<'b>(&'b mut Builder<true>);
+    struct OperationSeed<'b>(&'b mut Builder);
     impl<'de> DeserializeSeed<'de> for OperationSeed<'_> {
         type Value = Operation;
         fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Operation, D::Error> {
@@ -451,7 +451,7 @@ mod text {
         }
     }
 
-    struct Values<'b>(&'b mut Builder<true>);
+    struct Values<'b>(&'b mut Builder);
     impl<'de> DeserializeSeed<'de> for Values<'_> {
         type Value = Vec<FlowValue>;
         fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<FlowValue>, D::Error> {
@@ -472,7 +472,7 @@ mod text {
         }
     }
 
-    struct Updates<'b>(&'b mut Builder<true>);
+    struct Updates<'b>(&'b mut Builder);
     impl<'de> DeserializeSeed<'de> for Updates<'_> {
         type Value = Vec<FieldUpdate>;
         fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<FieldUpdate>, D::Error> {
@@ -526,7 +526,7 @@ mod text {
         }
     }
 
-    struct UpdateSeed<'b>(&'b mut Builder<true>);
+    struct UpdateSeed<'b>(&'b mut Builder);
     impl<'de> DeserializeSeed<'de> for UpdateSeed<'_> {
         type Value = FieldUpdate;
         fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<FieldUpdate, D::Error> {
@@ -553,7 +553,7 @@ mod text {
                         path = Some(map.next_value_seed(Path(&mut self.0.strings))?);
                     }
                     Key::Value if value.is_none() => {
-                        value = Some(map.next_value_seed(FiniteSeed(&mut *self.0))?);
+                        value = Some(map.next_value_seed(FlowValueVisitor(&mut *self.0))?);
                     }
                     _ => return Err(bail()),
                 }
@@ -626,10 +626,7 @@ mod tests {
 
     #[test]
     fn text_reads_and_writes_as_the_general_way_does() {
-        let general = |text: &str| {
-            let value: crate::json::FiniteFlowValue = serde_json::from_str(text).unwrap();
-            Operation::list_from_value(value.0)
-        };
+        let general = |text: &str| Operation::list_from_value(serde_json::from_str(text).unwrap());
         for text in [
             r#"[{"type":"add_nodes","nodes":[{"id":"a","data":{"node":{"template":{"t":{"value":"é 😀","n":1.5}}}}}]}]"#,
             r#"[{"type":"update_nodes","updates":[{"op":"set_field","id":"a","path":["data","node","outputs",{"key":"out"}],"value":{"name":"out","size":1}},{"id":"a","path":["data","node","template","rows","value",{"key":"r"}],"op":"delete_field"}]}]"#,

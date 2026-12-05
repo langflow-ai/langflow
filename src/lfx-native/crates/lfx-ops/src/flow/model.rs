@@ -5,8 +5,8 @@ use std::sync::LazyLock;
 
 use crate::json::{FlowObj, FlowStr, FlowValue};
 
+use crate::flow::list::is_row_position;
 use crate::flow::path::{AsKey, PathExt};
-use crate::json::is_row_position;
 use crate::json::pointer::PathPart;
 use crate::json::pointer::resolve;
 
@@ -360,7 +360,7 @@ fn named_list(entry: &FlowValue, path: &str) -> Result<(Vec<String>, KeyedList),
                 .map(|part| match part {
                     FlowValue::String(key) => Some(PathPart::Key(key.to_string())),
                     FlowValue::Number(index) => index
-                        .as_u64()
+                        .as_i64()
                         .and_then(|index| usize::try_from(index).ok())
                         .map(PathPart::Index),
                     _ => None,

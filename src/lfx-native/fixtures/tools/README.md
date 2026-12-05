@@ -41,6 +41,12 @@ uv run python ../lfx-native/fixtures/tools/compare_engines.py ..
 
 The Python and TypeScript engines are drafts. When a fixture changes, the checkers report the cases they do not meet yet.
 
+Dec 5, 2026:
+
+- Numbers follow the base branch, `release-1.14.0`, which stores what Python's `json` reads. `1` and `1.0` are different values, an integer keeps all its digits, and NaN and Infinity are kept.
+- The rule `finite-numbers` is gone, with the violation `NON_FINITE_NUMBER` and the `check_values` option of validation. The fixture cases of that rule are deleted.
+- The canonical form prints numbers as `canonical-numbers` says, not as JavaScript does (RFC 8785), and sorts keys by their bytes, not by UTF-16 code units. Graph hashes of graphs with such numbers or keys change.
+
 Nov 16, 2026:
 
 - The schema file is `model.json`, version 2. It has no `field_units` and no `whole_values`. Its keyed lists are `named` (was `natural`) and `table_input` (was `tables`).

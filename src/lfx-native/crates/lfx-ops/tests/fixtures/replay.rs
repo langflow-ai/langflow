@@ -93,7 +93,7 @@ fn log_replay(base: &FlowValue, batches: &[FlowValue]) -> Result<(), Failed> {
             .map_err(|error| format!("batch {index} does not replay: {error}"))?;
     }
     let (applied, replayed) = (applied.to_value(), replayed.to_value());
-    if graphs_equal(&applied, &replayed).map_err(|error| error.to_string())? {
+    if graphs_equal(&applied, &replayed) {
         return Ok(());
     }
     Err(format!(
@@ -111,7 +111,7 @@ fn derived_replay(case: &FlowValue) -> Result<(), Failed> {
         .map_err(|error| format!("derive fails: {error}"))?;
     let operations = FlowValue::Array(derived.operations.iter().map(Operation::to_value).collect());
     let replayed = one_call_per_operation(&case["base"], &operations)?;
-    if graphs_equal(&replayed, &case["target"]).map_err(|error| error.to_string())? {
+    if graphs_equal(&replayed, &case["target"]) {
         return Ok(());
     }
     Err(format!(
@@ -139,7 +139,7 @@ fn one_call_per_operation(base: &FlowValue, operations: &FlowValue) -> Result<Fl
             .map_err(|error| format!("operation {index} alone fails: {error}"))?;
     }
     let (batch, single) = (batch.to_value(), single.to_value());
-    if !graphs_equal(&batch, &single).map_err(|error| error.to_string())? {
+    if !graphs_equal(&batch, &single) {
         return Err(format!(
             "one call and one call per operation differ\n  one call:      {}\n  per operation: {}",
             compact(&batch),
@@ -166,7 +166,7 @@ fn forward_replay(case: &FlowValue) -> Result<(), Failed> {
         .map_err(|error| format!("refused: {error}"))?;
     let forward = FlowValue::Array(applied.forward.iter().map(Operation::to_value).collect());
     let replayed = one_call_per_operation(base, &forward)?;
-    if graphs_equal(&replayed, &state.to_value()).map_err(|error| error.to_string())? {
+    if graphs_equal(&replayed, &state.to_value()) {
         return Ok(());
     }
     Err(format!(
@@ -229,7 +229,7 @@ fn replay_case(case: &FlowValue) -> Result<(), Failed> {
             .map_err(|error| format!("a backward operation fails: {error}"))?;
     }
     let restored = state.to_value();
-    if graphs_equal(&restored, base).map_err(|error| error.to_string())? {
+    if graphs_equal(&restored, base) {
         return Ok(());
     }
     Err(format!(

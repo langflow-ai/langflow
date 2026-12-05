@@ -69,11 +69,8 @@ fn deletion_options_preserve_cascade_order_duplicates_and_rollback() {
                     state.replay(batch, ReplayOptions::default()).unwrap();
                 }
                 assert_eq!(
-                    state.graph_hash().unwrap(),
-                    GraphState::new(graph.clone())
-                        .unwrap()
-                        .graph_hash()
-                        .unwrap()
+                    state.graph_hash(),
+                    GraphState::new(graph.clone()).unwrap().graph_hash()
                 );
             } else {
                 assert_eq!(applied.backward, Vec::<Vec<Operation>>::new());
@@ -218,7 +215,7 @@ fn same_as_fresh(state: &mut GraphState, batch: Vec<Operation>) -> Result<()> {
     let kept = state.apply(batch, ApplyOptions::default());
     match (fresh, kept) {
         (Ok((graph, _)), Ok(_)) => {
-            assert!(crate::compare::graphs_equal(&state.to_value(), &graph).unwrap());
+            assert!(crate::compare::graphs_equal(&state.to_value(), &graph));
             Ok(())
         }
         (Err(_), Err(error)) => Err(error),
@@ -435,7 +432,7 @@ fn a_write_over_earlier_writes_undoes_to_the_graph_before_the_batch() {
     for list in applied.backward.into_iter().rev() {
         state.replay(list, ReplayOptions::default()).unwrap();
     }
-    assert!(crate::compare::graphs_equal(&state.to_value(), &graph).unwrap());
+    assert!(crate::compare::graphs_equal(&state.to_value(), &graph));
 }
 
 #[test]
@@ -464,17 +461,17 @@ fn a_staged_batch_is_not_read_until_it_is_kept() {
     // The staged graph is the graph that keep makes, while the
     // committed graph stays.
     let staged_text = state.staged_to_json().unwrap();
-    assert!(
-        crate::compare::graphs_equal(
-            &serde_json::from_str(&staged_text).unwrap(),
-            &expected_graph
-        )
-        .unwrap()
-    );
+    assert!(crate::compare::graphs_equal(
+        &serde_json::from_str(&staged_text).unwrap(),
+        &expected_graph
+    ));
     assert!(state.keep());
     assert!(!state.is_staged());
     assert_eq!(state.to_json(), staged_text);
-    assert!(crate::compare::graphs_equal(&state.to_value(), &expected_graph).unwrap());
+    assert!(crate::compare::graphs_equal(
+        &state.to_value(),
+        &expected_graph
+    ));
     assert!(!state.keep(), "nothing is staged after keep");
     assert!(
         state.staged_to_json().is_none(),

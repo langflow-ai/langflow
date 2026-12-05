@@ -23,7 +23,6 @@ use crate::json::FlowObj;
 use crate::json::serialize;
 
 use crate::compare;
-use crate::violation::error::Result;
 
 /// A read-only graph from
 /// [`GraphState::snapshot`](crate::GraphState::snapshot). Later
@@ -78,11 +77,8 @@ impl GraphSnapshot {
 
     /// The [graph hash](crate::GraphState::graph_hash) at the
     /// time of the snapshot.
-    ///
-    /// # Errors
-    ///
-    /// A number that is not finite as JavaScript reads it.
-    pub fn graph_hash(&self) -> Result<String> {
+    #[must_use]
+    pub fn graph_hash(&self) -> String {
         let data = &self.data;
         let nodes = data
             .nodes
@@ -90,7 +86,7 @@ impl GraphSnapshot {
             .map(|node| Cow::Borrowed(node.as_value()))
             .collect();
         let edges = data.edges.iter().map(Edge::as_map).collect();
-        Ok(compare::loaded_graph_hash(&data.root, nodes, edges)?)
+        compare::loaded_graph_hash(&data.root, nodes, edges)
     }
 }
 

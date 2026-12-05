@@ -4,11 +4,6 @@ pub(crate) mod deserialize;
 pub(crate) mod pointer;
 pub(crate) mod serialize;
 
-pub(crate) use crate::types::finite_double;
-pub use crate::types::{
-    FlowObj, FlowStr, FlowValue, FlowValueIndex, Interner, NonFinite, NotANumber, Number,
-    as_double, is_finite_number, is_row_position, utf16_cmp,
-};
+pub use crate::types::{FlowObj, FlowStr, FlowValue, FlowValueIndex, Interner, NotANumber, Number};
 #[cfg(feature = "bindings")]
-pub(crate) use deserialize::{Builder, FiniteSeed};
-pub use deserialize::{FiniteFlowValue, NOT_FINITE};
+pub(crate) use deserialize::{Builder, FlowValueVisitor};
