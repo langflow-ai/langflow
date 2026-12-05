@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import load_pem_private_key, load_pem_public_key
 
 from lfx.log.logger import logger
+from lfx.services.settings.constants import RSA_KEY_BITS
 
 
 class RSAKeyError(Exception):
@@ -76,7 +77,7 @@ def generate_rsa_key_pair() -> tuple[str, str]:
     """
     private_key = rsa.generate_private_key(
         public_exponent=65537,
-        key_size=2048,
+        key_size=RSA_KEY_BITS,
     )
 
     private_key_pem = private_key.private_bytes(

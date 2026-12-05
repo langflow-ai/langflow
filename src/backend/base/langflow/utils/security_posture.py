@@ -1,4 +1,4 @@
-"""Startup security-posture warnings for high-impact permissive configurations.
+"""Startup security-posture warnings for high-impact configurations.
 
 These helpers inspect the resolved settings and return an operator-facing warning
 string (or ``None``) so they can be unit-tested without booting the app. The
@@ -10,7 +10,9 @@ from __future__ import annotations
 from contextlib import suppress
 from typing import Any
 
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from lfx.log.logger import logger
+from lfx.services.settings.constants import RSA_KEY_BITS
 
 # Kept as a module constant so tests can assert the exact remediation guidance
 # without pinning the full sentence.
@@ -60,17 +62,45 @@ def custom_component_execution_warning(settings_service: Any) -> str | None:
     return CUSTOM_COMPONENT_EXECUTION_WARNING
 
 
-async def log_custom_component_execution_posture(settings_service: Any) -> None:
-    """Log the custom-component execution warning, if any, without ever raising.
+def rsa_session_signing_warning(settings_service: Any) -> str | None:
+    auth_settings = settings_service.auth_settings
+    algorithm = auth_settings.ALGORITHM
+    if not algorithm.is_asymmetric():
+        return None
+
+    warning = (
+        f"SECURITY: LANGFLOW_ALGORITHM={algorithm.value} signs session tokens with RSA, which is not "
+        "quantum-resistant. Use HS256 (the default) unless a service outside Langflow verifies "
+        "Langflow's tokens. Switching algorithm logs every user out once."
+    )
+    key_bits = load_pem_public_key(auth_settings.PUBLIC_KEY.encode()).key_size
+    if key_bits < RSA_KEY_BITS:
+        warning += (
+            f" The RSA key in use is {key_bits} bits. To replace it with a {RSA_KEY_BITS}-bit key, run "
+            f"`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:{RSA_KEY_BITS} -out private_key.pem`, "
+            "then set LANGFLOW_PRIVATE_KEY to its contents, or put the file in the config directory if "
+            "LANGFLOW_PRIVATE_KEY is unset. Restart every replica with the new key at once and give its "
+            "public key to every service that verifies Langflow's tokens. Replacing the key logs every "
+            "user out once."
+        )
+    return warning
+
+
+_POSTURE_CHECKS = (custom_component_execution_warning, rsa_session_signing_warning)
+
+
+async def log_security_posture(settings_service: Any) -> None:
+    """Log each security-posture warning that applies, without ever raising.
 
     Called from the app lifespan, where an exception would abort startup. The likeliest
     failure here is the log sink itself (closed stream, full disk), which would fail the
     fallback debug log too, so that fallback is suppressed as well.
     """
-    try:
-        warning = custom_component_execution_warning(settings_service)
-        if warning:
-            await logger.awarning(warning)
-    except Exception as exc:  # noqa: BLE001 — never block startup on a posture log
-        with suppress(Exception):
-            await logger.adebug(f"Custom-component security-posture check skipped: {exc}")
+    for check in _POSTURE_CHECKS:
+        try:
+            warning = check(settings_service)
+            if warning:
+                await logger.awarning(warning)
+        except Exception as exc:  # noqa: BLE001 — never block startup on a posture log
+            with suppress(Exception):
+                await logger.adebug(f"Security-posture check {check.__name__} skipped: {exc}")
