@@ -340,6 +340,7 @@
         "huggingface",
         "icosacomputing",
         "jigsawstack",
+        "jobspipe",
         "keenable",
         "langwatch",
         "litellm",

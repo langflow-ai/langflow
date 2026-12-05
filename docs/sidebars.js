@@ -594,6 +594,7 @@ module.exports = {
             "Components/bundles-ibm",
             "Components/bundles-icosacomputing",
             "Components/bundles-jira",
+            "Components/bundles-jobspipe",
             "Components/bundles-keenable",
             "Components/bundles-langchain",
             "Components/bundles-lite-llm",
