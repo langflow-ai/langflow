@@ -4578,6 +4578,8 @@
   "flowHistory.violation.EDGE_TARGET_OCCUPIED": "Tek bağlantı kabul eden bir girdide birden fazla bağlantı var",
   "flowHistory.violation.EDGE_TOUCHES_NOTE": "Bir bağlantı bir nota bağlı",
   "multiplayer.collaborators": "Ortak çalışanlar",
+  "multiplayer.moreCollaborators": "Diğer ortak çalışanlar",
+  "multiplayer.collaboratorStatus": "{{name}} ({{status}})",
   "multiplayer.activeEditor": "Etkin",
   "multiplayer.inactiveEditor": "Etkin değil",
   "multiplayer.flowOwner": "Sahibi",
