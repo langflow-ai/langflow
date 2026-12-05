@@ -904,12 +904,38 @@ def validate_model_provider_key(
             tags_url = f"{base_url}/api/tags"
             # OLLAMA_BASE_URL is tenant-controlled: block SSRF to internal/cloud-metadata hosts.
             validate_connector_url_for_ssrf(tags_url)
-            response = requests.get(tags_url, timeout=5, allow_redirects=False)
-            response.raise_for_status()
-
-            data = response.json()
-            if not isinstance(data, dict) or "models" not in data:
+            try:
+                response = requests.get(tags_url, timeout=5, allow_redirects=False)
+                response.raise_for_status()
+            except (
+                requests.exceptions.MissingSchema,
+                requests.exceptions.InvalidSchema,
+                requests.exceptions.InvalidURL,
+            ):
                 msg = "Invalid Ollama base URL"
+                logger.warning(msg)
+                raise ValueError(msg) from None
+            except requests.HTTPError as exc:
+                code = exc.response.status_code if exc.response is not None else None
+                msg = "Ollama server returned an HTTP error."
+                if code is not None:
+                    msg = f"Ollama server returned HTTP {code}."
+                logger.warning(msg)
+                raise ValueError(msg) from None
+            except requests.RequestException:
+                # Request exceptions can contain the URL and its credentials.
+                msg = "Could not reach the Ollama server. Check the server and network connection."
+                logger.warning(msg)
+                raise ValueError(msg) from None
+
+            try:
+                data = response.json()
+            except ValueError:
+                msg = "Ollama server returned invalid JSON."
+                logger.warning(msg)
+                raise ValueError(msg) from None
+            if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+                msg = "Ollama server response does not contain a models list."
                 logger.error(msg)
                 raise ValueError(msg)
 
