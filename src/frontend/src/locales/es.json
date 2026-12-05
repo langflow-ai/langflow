@@ -1707,7 +1707,6 @@
   "modelProviders.disconnectApiKeyWarning": "Al desactivar una clave API, se desactivarán todos los modelos del proveedor que se estén utilizando en un flujo.",
   "modelProviders.disconnectButton": "Desconectar",
   "modelProviders.decisionModels": "Modelos de decisión",
-  "modelProviders.decisionModelsNote": "Se activan por separado de los modelos de lenguaje.",
   "modelProviders.embeddingModels": "Incorporación de modelos",
   "modelProviders.enterVariable": "Introduce tu dirección de correo electrónico: {{variableName}}",
   "modelProviders.errorActivatingProvider": "Error al activar el proveedor",

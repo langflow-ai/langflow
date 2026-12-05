@@ -1522,7 +1522,6 @@
   "modelProviders.confirmButton": "Onayla",
   "modelProviders.languageModels": "Dil modelleri",
   "modelProviders.decisionModels": "Karar modelleri",
-  "modelProviders.decisionModelsNote": "Dil modellerinden ayrı olarak açılır.",
   "modelProviders.embeddingModels": "Embedding modelleri",
   "modelProviders.noModelsAvailable": "Kullanılabilir model yok",
   "modelProviders.ollamaNoModelsLlm": "Ollama için kurulu bir dil modeliniz yok gibi görünüyor. Kullanmak istediğiniz modelleri indirin (pull).",

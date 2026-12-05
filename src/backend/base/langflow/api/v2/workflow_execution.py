@@ -414,6 +414,7 @@ async def _stream_event_frames(
                         job_id=job_id,
                         resume=resume,
                         track_job_status=track_job_status,
+                        fail_on_component_error=protocol != "v2.public",
                         # The sync path applies tweaks before Graph construction; this loop
                         # builds from the DB (or request data), so without this the streaming
                         # and background paths silently drop request tweaks.

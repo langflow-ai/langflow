@@ -481,6 +481,27 @@ class SmartRouterComponent(Component):
             raise DecisionConfigurationError(msg)
         return _DECISION_KINDS[kind]
 
+    def migrate_saved_node(self, saved_node: dict[str, Any]) -> dict[str, Any]:
+        template = saved_node.get("template", {})
+        routes = template.get("routes")
+        if "last_route_number" in template or not isinstance(routes, dict) or routes.get("type") != "table":
+            return saved_node
+        rows = routes.get("value")
+        if not rows:
+            return saved_node
+
+        # Refreshes replay saved field values. Migrate the rows and counter together so each
+        # refresh starts from the same IDs and existing edges still match the output names.
+        keyed_rows, last = assign_route_ids(rows, 0)
+        return {
+            **saved_node,
+            "template": {
+                **template,
+                "routes": {**routes, "value": keyed_rows},
+                "last_route_number": {"type": "int", "value": last},
+            },
+        }
+
     async def update_frontend_node(self, new_frontend_node: dict, current_frontend_node: dict):
         """Re-apply the saved mode's fields and route IDs after a code update.
 
