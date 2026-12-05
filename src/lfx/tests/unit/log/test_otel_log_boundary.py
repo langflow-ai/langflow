@@ -38,9 +38,9 @@ import json, os, sys
 
 from opentelemetry import _logs
 from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import InMemoryLogExporter, SimpleLogRecordProcessor
+from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 
-exporter = InMemoryLogExporter()
+exporter = InMemoryLogRecordExporter()
 provider = LoggerProvider()
 provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
 _logs.set_logger_provider(provider)

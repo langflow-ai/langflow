@@ -278,14 +278,20 @@ def test_span_filter_redacts_url_attributes_without_losing_operational_details(a
 def test_span_filter_preserves_attribute_limits_and_drop_count():
     from opentelemetry.sdk.trace import SpanLimits
 
+    # One attribute over the limit, with url.full in the middle: opentelemetry-sdk before 1.46
+    # evicts the oldest attribute, 1.46 and later drop the newest, and url.full survives both.
     exported = _export_application_span(
-        {"discarded": "value", "url.full": "https://secret@example.com/flows/run?secret=x"},
-        span_limits=SpanLimits(max_span_attributes=1, max_span_attribute_length=14),
+        {
+            "first": "value",
+            "url.full": "https://secret@example.com/flows/run?secret=x",
+            "last": "value",
+        },
+        span_limits=SpanLimits(max_span_attributes=2, max_span_attribute_length=14),
     )
 
     assert exported.attributes["url.full"] == ""
     assert exported.dropped_attributes == 1
-    assert exported._attributes.maxlen == 1
+    assert exported._attributes.maxlen == 2
     assert exported._attributes.max_value_len == 14
 
 
