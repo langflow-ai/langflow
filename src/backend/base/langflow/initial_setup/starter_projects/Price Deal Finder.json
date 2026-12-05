@@ -2290,7 +2290,7 @@
                   },
                   {
                     "name": "sqlmodel",
-                    "version": "0.0.46"
+                    "version": null
                   }
                 ],
                 "total_dependencies": 4
