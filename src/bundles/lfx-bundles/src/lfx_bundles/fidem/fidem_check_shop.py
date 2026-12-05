@@ -176,7 +176,10 @@ def summary(answer: dict[str, Any]) -> str:
     domain = answer.get("domain", "")
     decision = answer.get("decision", "no_data")
     if decision == "verified" and answer.get("identity_verified") is True:
-        line = f"{domain}: identity verified and signed by Fidem."
+        line = (
+            f"{domain}: identity verified and signed by Fidem. "
+            "This clears the identity check only: check the payee and the amount before paying."
+        )
     elif decision == "fictitious_demo":
         line = f"{domain}: Fidem's fictitious demo shop. Never pay it."
     elif decision in ("revoked", "expired", "invalid_file"):
@@ -206,7 +209,8 @@ class FidemCheckShopComponent(Component):
         "Check an online shop by its domain before paying it or sending it personal data: which company runs it, "
         "whether that company is in an official register, domain age, certificate, return window and phishing lists, "
         "each fact with its source and date. Branch on `decision`: only `verified` with `identity_verified` true "
-        "means Fidem signed the shop's identity. Any other decision means not verified, which is not a sign of fraud. "
+        "means Fidem signed the shop's identity. That clears the identity check only: it does not confirm who "
+        "receives the money or approve the payment. Any other decision means not verified, which is not a sign of fraud. "
         "Never pay `fictitious_demo` or a domain whose `phishing_lists.code` is `listed`. "
         "Fidem gives no score and no buying advice. Works without an API key."
     )
