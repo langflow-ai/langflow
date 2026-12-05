@@ -1,19 +1,24 @@
-"""Unit tests for the custom-component execution security-posture warning (LE-2533)."""
+"""Unit tests for the startup security-posture warnings."""
 
 from types import SimpleNamespace
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from langflow.utils import security_posture
 from langflow.utils.security_posture import (
     CUSTOM_COMPONENT_EXECUTION_WARNING,
     custom_component_execution_warning,
-    log_custom_component_execution_posture,
+    log_security_posture,
+    rsa_session_signing_warning,
 )
+from lfx.services.settings.auth import JWTAlgorithm
+from lfx.services.settings.utils import generate_rsa_key_pair
 
 
 def _settings_service(*, auto_login: bool, allow_custom_components: bool, admin_only: bool):
     return SimpleNamespace(
-        auth_settings=SimpleNamespace(AUTO_LOGIN=auto_login),
+        auth_settings=SimpleNamespace(AUTO_LOGIN=auto_login, ALGORITHM=JWTAlgorithm.HS256),
         settings=SimpleNamespace(
             allow_custom_components=allow_custom_components,
             custom_component_admin_only=admin_only,
@@ -102,9 +107,7 @@ async def test_log_posture_warns_once_when_exposed(monkeypatch):
     recorder = _RecordingLogger()
     monkeypatch.setattr(security_posture, "logger", recorder)
 
-    await log_custom_component_execution_posture(
-        _settings_service(auto_login=False, allow_custom_components=True, admin_only=False)
-    )
+    await log_security_posture(_settings_service(auto_login=False, allow_custom_components=True, admin_only=False))
 
     assert recorder.calls == [("warning", CUSTOM_COMPONENT_EXECUTION_WARNING)]
 
@@ -113,9 +116,7 @@ async def test_log_posture_silent_when_locked_down(monkeypatch):
     recorder = _RecordingLogger()
     monkeypatch.setattr(security_posture, "logger", recorder)
 
-    await log_custom_component_execution_posture(
-        _settings_service(auto_login=False, allow_custom_components=True, admin_only=True)
-    )
+    await log_security_posture(_settings_service(auto_login=False, allow_custom_components=True, admin_only=True))
 
     assert recorder.calls == []
 
@@ -125,8 +126,66 @@ async def test_log_posture_never_raises_when_log_sink_fails(monkeypatch):
     recorder = _RecordingLogger(fail=True)
     monkeypatch.setattr(security_posture, "logger", recorder)
 
-    await log_custom_component_execution_posture(
-        _settings_service(auto_login=False, allow_custom_components=True, admin_only=False)
-    )
+    await log_security_posture(_settings_service(auto_login=False, allow_custom_components=True, admin_only=False))
 
     assert [level for level, _ in recorder.calls] == ["warning", "debug"]
+
+
+def _public_pem(bits: int) -> str:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=bits)
+    return (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
+
+
+def _rsa_service(algorithm: JWTAlgorithm, public_key: str):
+    return SimpleNamespace(auth_settings=SimpleNamespace(ALGORITHM=algorithm, PUBLIC_KEY=public_key, AUTO_LOGIN=True))
+
+
+@pytest.mark.parametrize("algorithm", [JWTAlgorithm.RS256, JWTAlgorithm.RS512])
+def test_rsa_warns_and_names_small_key_size(algorithm):
+    warning = rsa_session_signing_warning(_rsa_service(algorithm, _public_pem(2048)))
+    assert warning is not None
+    assert algorithm.value in warning
+    assert "2048" in warning
+
+
+@pytest.mark.parametrize("algorithm", [JWTAlgorithm.RS256, JWTAlgorithm.RS512])
+def test_rsa_with_generated_key_warns_without_size_sentence(algorithm):
+    _, public_key = generate_rsa_key_pair()
+    warning = rsa_session_signing_warning(_rsa_service(algorithm, public_key))
+    assert warning is not None
+    assert "bits" not in warning
+
+
+def test_rsa_warning_silent_for_hs256():
+    assert rsa_session_signing_warning(_rsa_service(JWTAlgorithm.HS256, "")) is None
+
+
+def _both_warnings_service():
+    return SimpleNamespace(
+        auth_settings=SimpleNamespace(AUTO_LOGIN=False, ALGORITHM=JWTAlgorithm.RS256, PUBLIC_KEY=_public_pem(2048)),
+        settings=SimpleNamespace(allow_custom_components=True, custom_component_admin_only=False),
+    )
+
+
+async def test_log_posture_logs_both_warnings_when_both_apply(monkeypatch):
+    recorder = _RecordingLogger()
+    monkeypatch.setattr(security_posture, "logger", recorder)
+
+    await log_security_posture(_both_warnings_service())
+
+    assert [level for level, _ in recorder.calls] == ["warning", "warning"]
+    assert recorder.calls[0][1] == CUSTOM_COMPONENT_EXECUTION_WARNING
+    assert "RS256" in recorder.calls[1][1]
+
+
+async def test_log_posture_failing_sink_does_not_skip_the_next_warning(monkeypatch):
+    recorder = _RecordingLogger(fail=True)
+    monkeypatch.setattr(security_posture, "logger", recorder)
+
+    await log_security_posture(_both_warnings_service())
+
+    assert [level for level, _ in recorder.calls] == ["warning", "debug", "warning", "debug"]

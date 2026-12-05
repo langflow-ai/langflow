@@ -12,6 +12,8 @@ SHORT_SECRET_KEY_WARNING = (
     "then use a planned credential rotation to replace it with a randomly generated key of at least 32 characters."
 )
 
+RSA_KEY_BITS = 3072
+
 VARIABLES_TO_GET_FROM_ENVIRONMENT = [
     "COMPOSIO_API_KEY",
     "OPENAI_API_KEY",
