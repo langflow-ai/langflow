@@ -193,7 +193,8 @@ class TestPiloterrWebsiteScraper:
         assert "expected the page HTML" in page.data["error"]
 
     @pytest.mark.parametrize(
-        "url", ["", "example.com", "file:///etc/passwd", "ftp://example.com/x", "https://[example"]
+        "url",
+        ["", "example.com", "file:///etc/passwd", "ftp://example.com/x", "https://[example", "https://example.com:abc"],
     )
     def test_rejects_non_http_urls_without_a_request(self, url: str) -> None:
         with patch("httpx.Client.request") as request:
@@ -223,3 +224,10 @@ def test_html_to_text_skips_scripts_and_keeps_blocks() -> None:
     )
     assert title == "T"
     assert text == "a\nb"
+
+
+@pytest.mark.unit
+def test_html_to_text_keeps_the_body_when_head_is_not_closed() -> None:
+    title, text = html_to_text("<head><title>T</title><body><p>Page text</p></body>")
+    assert title == "T"
+    assert text == "Page text"

@@ -26,7 +26,7 @@ ENGINES = {
     "Rendering": "rendering",
     "Web Unlocker": "webunlocker",
 }
-_SKIPPED_TAGS = {"script", "style", "noscript", "template", "svg", "head"}
+_SKIPPED_TAGS = {"script", "style", "noscript", "template", "svg"}
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt", "figcaption", "footer", "form",
     "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
@@ -43,10 +43,17 @@ class _TextExtractor(HTMLParser):
         self.title_parts: list[str] = []
         self._skip_depth = 0
         self._in_title = False
+        self._in_head = False
 
     def handle_starttag(self, tag: str, attrs) -> None:  # noqa: ARG002
         if tag == "title":
             self._in_title = True
+        elif tag == "head":
+            if not self._in_head:
+                self._in_head = True
+                self._skip_depth += 1
+        elif tag == "body":
+            self._close_head()  # HTML lets a page omit </head>: the body start ends the head
         elif tag in _SKIPPED_TAGS:
             self._skip_depth += 1
         elif tag in _BLOCK_TAGS:
@@ -55,10 +62,17 @@ class _TextExtractor(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "title":
             self._in_title = False
+        elif tag == "head":
+            self._close_head()
         elif tag in _SKIPPED_TAGS and self._skip_depth:
             self._skip_depth -= 1
         elif tag in _BLOCK_TAGS:
             self.parts.append("\n")
+
+    def _close_head(self) -> None:
+        if self._in_head:
+            self._in_head = False
+            self._skip_depth -= 1
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
@@ -149,6 +163,7 @@ class PiloterrWebsiteScraperComponent(Component):
         try:
             try:
                 parsed = urlsplit(url)
+                _port = parsed.port  # raises ValueError on a malformed port, such as example.com:abc
                 valid = parsed.scheme in {"http", "https"} and bool(parsed.hostname)
             except ValueError:  # e.g. an unmatched bracket in the host
                 valid = False
