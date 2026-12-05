@@ -33,7 +33,6 @@ const FlowToolbarOptions = ({
       <div className="flex items-center gap-1">
         <PlaygroundButton hasIO={hasIO} />
         <EvaluateButton hasIO={hasIO} />
-        <Collaborators />
         <PublishDropdown
           openApiModal={openApiModal}
           setOpenApiModal={setOpenApiModal}

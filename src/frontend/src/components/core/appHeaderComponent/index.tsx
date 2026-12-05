@@ -12,12 +12,21 @@ import CustomLangflowCounts from "@/customization/components/custom-langflow-cou
 import { CustomOrgSelector } from "@/customization/components/custom-org-selector";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useTheme from "@/customization/hooks/use-custom-theme";
+import Collaborators from "@/multiplayer/components/Collaborators";
 import useAlertStore from "@/stores/alertStore";
+import useMultiplayerStore from "@/stores/multiplayerStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import FlowMenu from "./components/FlowMenu";
 
 export default function AppHeader(): JSX.Element {
   const { t } = useTranslation();
   const notificationCenter = useAlertStore((state) => state.notificationCenter);
+  const hasCollaborators = useMultiplayerStore(
+    (state) => state.activity !== null,
+  );
+  const isPreviewActive = useVersionPreviewStore(
+    (state) => state.previewLabel !== null,
+  );
   const navigate = useCustomNavigate();
   const [activeState, setActiveState] = useState<"notifications" | null>(null);
   const notificationRef = useRef<HTMLButtonElement | null>(null);
@@ -72,13 +81,13 @@ export default function AppHeader(): JSX.Element {
       </div>
 
       {/* Middle Section */}
-      <div className="absolute left-1/2 -translate-x-1/2">
+      <div className="flex min-w-0 flex-1 justify-center px-2 xl:absolute xl:left-1/2 xl:max-w-[50%] xl:-translate-x-1/2 xl:px-0">
         <FlowMenu />
       </div>
 
       {/* Right Section */}
       <div
-        className={`relative left-3 z-30 flex shrink-0 items-center gap-3`}
+        className={`relative left-3 z-30 flex shrink-0 items-center gap-2 md:gap-3`}
         data-testid="header_right_section_wrapper"
       >
         {false && <ModelProviderCount />}
