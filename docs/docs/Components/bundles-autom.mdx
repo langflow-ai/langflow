@@ -16,7 +16,9 @@ This page describes the components that are available in the **Autom** bundle.
 [Autom](https://autom.dev) is a SERP API that returns live Google results as JSON.
 
 Both components need an Autom API key.
-Create one in the [Autom dashboard](https://app.autom.dev) and enter it in the **Autom API Key** field, or store it in a [global variable](/configuration-global-variables) named `AUTOM_API_KEY`.
+Create one in the [Autom dashboard](https://app.autom.dev) and enter it in the **Autom API Key** field.
+You can also store it in a [global variable](/configuration-global-variables) named `AUTOM_API_KEY`.
+Creating the variable does not fill the field: select the variable in **Autom API Key** with the <Icon name="Globe" aria-hidden="true"/> **Globe** icon, or add **Autom API Key** to the variable's **Apply To Fields**.
 
 For more information, see the [Autom documentation](https://docs.autom.dev).
 
@@ -26,6 +28,7 @@ This component searches Google with Autom.
 
 It returns the organic results as a [`Table`](/data-types#table), with one row per result.
 Each row has the result's `position`, `title`, `link`, and `snippet`.
+If the query is empty or the request fails, the component returns a single row with an `error` field that holds the message, and none of the result fields.
 
 When the component is used as a [tool](/agents-tools), the agent sets the search query.
 Google operators such as `site:` work in the query.
@@ -51,6 +54,7 @@ This component searches Google News with Autom.
 
 It returns the articles as a [`Table`](/data-types#table), with one row per article.
 Each row has the article's `title`, `link`, `source`, `date`, and `snippet`.
+If the query is empty or the request fails, the component returns a single row with an `error` field that holds the message, and none of the article fields.
 
 ### Autom Google News parameters
 
