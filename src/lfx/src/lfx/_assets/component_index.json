@@ -5784,7 +5784,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": null
+                  "version": "2.198.0"
                 }
               ],
               "total_dependencies": 4
@@ -8265,7 +8265,7 @@
                 },
                 {
                   "name": "sqlmodel",
-                  "version": null
+                  "version": "0.0.46"
                 }
               ],
               "total_dependencies": 4
@@ -8489,11 +8489,11 @@
                 },
                 {
                   "name": "boto3",
-                  "version": null
+                  "version": "1.43.117"
                 },
                 {
                   "name": "googleapiclient",
-                  "version": null
+                  "version": "2.198.0"
                 }
               ],
               "total_dependencies": 7
@@ -10810,6 +10810,161 @@
           },
           "tool_mode": false
         },
+        "RunFlow": {
+          "add_tool_output": true,
+          "base_classes": [],
+          "beta": true,
+          "conditional_paths": [],
+          "custom_fields": {},
+          "description": "Executes another flow from within the same project. Can also be used as a tool for agents. \n **Select a Flow to use the tool mode**",
+          "display_name": "Run Flow",
+          "documentation": "https://docs.langflow.org/run-flow",
+          "edited": false,
+          "field_order": [
+            "flow_name_selected",
+            "flow_id_selected",
+            "session_id",
+            "cache_flow"
+          ],
+          "frozen": false,
+          "icon": "Workflow",
+          "legacy": false,
+          "metadata": {
+            "code_hash": "ea901208037d",
+            "component_class_name": "RunFlowComponent",
+            "dependencies": {
+              "dependencies": [
+                {
+                  "name": "lfx",
+                  "version": null
+                }
+              ],
+              "total_dependencies": 1
+            },
+            "module": "lfx.components.flow_controls.run_flow.RunFlowComponent"
+          },
+          "minimized": false,
+          "output_types": [],
+          "outputs": [],
+          "pinned": false,
+          "template": {
+            "_type": "Component",
+            "cache_flow": {
+              "_input_type": "BoolInput",
+              "advanced": true,
+              "api_editable": false,
+              "display_name": "Cache Flow",
+              "dynamic": false,
+              "info": "Whether to cache the selected flow.",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "cache_flow",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "bool",
+              "value": false
+            },
+            "code": {
+              "advanced": true,
+              "api_editable": false,
+              "dynamic": true,
+              "fileTypes": [],
+              "file_path": "",
+              "info": "",
+              "list": false,
+              "load_from_db": false,
+              "multiline": true,
+              "name": "code",
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "type": "code",
+              "value": "from copy import deepcopy\nfrom datetime import datetime\nfrom typing import Any\n\nfrom lfx.base.tools.run_flow import RunFlowBaseComponent\nfrom lfx.log.logger import logger\nfrom lfx.schema.data import Data\nfrom lfx.schema.dotdict import dotdict\n\n\nclass RunFlowComponent(RunFlowBaseComponent):\n    display_name = \"Run Flow\"\n    description = (\n        \"Executes another flow from within the same project. Can also be used as a tool for agents.\"\n        \" \\n **Select a Flow to use the tool mode**\"\n    )\n    documentation: str = \"https://docs.langflow.org/run-flow\"\n    beta = True\n    name = \"RunFlow\"\n    icon = \"Workflow\"\n\n    # Keep the concrete class templates detached from the base-class templates;\n    # Component.__init__ still makes the per-instance copies used at runtime.\n    inputs = deepcopy(RunFlowBaseComponent.get_base_inputs())\n    outputs = deepcopy(RunFlowBaseComponent.get_base_outputs())\n\n    async def update_build_config(\n        self,\n        build_config: dotdict,\n        field_value: Any,\n        field_name: str | None = None,\n    ):\n        missing_keys = [key for key in self.default_keys if key not in build_config]\n        for key in missing_keys:  # TODO: create a defaults dict to avoid hardcoding the defaults here\n            if key == \"flow_name_selected\":\n                build_config[key] = {\"options\": [], \"options_metadata\": [], \"value\": None}\n            elif key == \"flow_id_selected\":\n                build_config[key] = {\"value\": None}\n            elif key == \"cache_flow\":\n                build_config[key] = {\"value\": False}\n            else:\n                build_config[key] = {}\n        if field_name == \"flow_name_selected\" and (build_config.get(\"is_refresh\", False) or field_value is None):\n            # refresh button was clicked or componented was initialized, so list the flows\n            options: list[str] = await self.alist_flows_by_flow_folder()\n            build_config[\"flow_name_selected\"][\"options\"] = [flow.data[\"name\"] for flow in options]\n            build_config[\"flow_name_selected\"][\"options_metadata\"] = []\n            for flow in options:\n                # populate options_metadata\n                build_config[\"flow_name_selected\"][\"options_metadata\"].append(\n                    {\"id\": flow.data[\"id\"], \"updated_at\": flow.data[\"updated_at\"]}\n                )\n                # update selected flow if it is stale\n                if str(flow.data[\"id\"]) == self.flow_id_selected:\n                    await self.check_and_update_stale_flow(flow, build_config)\n        elif field_name in {\"flow_name_selected\", \"flow_id_selected\"} and field_value is not None:\n            # flow was selected by name or id, so get the flow and update the bcfg\n            try:\n                # derive flow id if the field_name is flow_name_selected\n                build_config[\"flow_id_selected\"][\"value\"] = (\n                    self.get_selected_flow_meta(build_config, \"id\") or build_config[\"flow_id_selected\"][\"value\"]\n                )\n                updated_at = self.get_selected_flow_meta(build_config, \"updated_at\")\n                await self.load_graph_and_update_cfg(\n                    build_config, build_config[\"flow_id_selected\"][\"value\"], updated_at\n                )\n            except Exception as e:\n                msg = f\"Error building graph for flow {field_value}\"\n                await logger.aexception(msg)\n                raise RuntimeError(msg) from e\n\n        return build_config\n\n    def get_selected_flow_meta(self, build_config: dotdict, field: str) -> dict:\n        \"\"\"Get the selected flow's metadata from the build config.\"\"\"\n        return build_config.get(\"flow_name_selected\", {}).get(\"selected_metadata\", {}).get(field)\n\n    async def load_graph_and_update_cfg(\n        self,\n        build_config: dotdict,\n        flow_id: str,\n        updated_at: str | datetime,\n    ) -> None:\n        \"\"\"Load a flow's graph and update the build config.\"\"\"\n        graph = await self.get_graph(\n            flow_id_selected=flow_id,\n            updated_at=self.get_str_isots(updated_at),\n        )\n        self.update_build_config_from_graph(build_config, graph)\n\n    def should_update_stale_flow(self, flow: Data, build_config: dotdict) -> bool:\n        \"\"\"Check if the flow should be updated.\"\"\"\n        return (\n            (updated_at := self.get_str_isots(flow.data[\"updated_at\"]))  # true updated_at date just fetched from db\n            and (stale_at := self.get_selected_flow_meta(build_config, \"updated_at\"))  # outdated date in bcfg\n            and self._parse_timestamp(updated_at) > self._parse_timestamp(stale_at)  # stale flow condition\n        )\n\n    async def check_and_update_stale_flow(self, flow: Data, build_config: dotdict) -> None:\n        \"\"\"Check if the flow should be updated and update it if necessary.\"\"\"\n        # TODO: improve contract/return value\n        if self.should_update_stale_flow(flow, build_config):\n            await self.load_graph_and_update_cfg(\n                build_config,\n                flow.data[\"id\"],\n                flow.data[\"updated_at\"],\n            )\n\n    def get_str_isots(self, date: datetime | str) -> str:\n        \"\"\"Get a string timestamp from a datetime or string.\"\"\"\n        return date.isoformat() if hasattr(date, \"isoformat\") else date\n"
+            },
+            "flow_id_selected": {
+              "_input_type": "StrInput",
+              "advanced": false,
+              "api_editable": false,
+              "display_name": "Flow ID",
+              "dynamic": false,
+              "info": "The ID of the flow to run.",
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "flow_id_selected",
+              "override_skip": true,
+              "placeholder": "",
+              "required": false,
+              "show": false,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str"
+            },
+            "flow_name_selected": {
+              "_input_type": "DropdownInput",
+              "advanced": false,
+              "api_editable": false,
+              "combobox": false,
+              "dialog_inputs": {},
+              "display_name": "Flow Name",
+              "dynamic": false,
+              "external_options": {},
+              "info": "The name of the flow to run.",
+              "name": "flow_name_selected",
+              "options": [],
+              "options_metadata": [],
+              "override_skip": false,
+              "placeholder": "",
+              "real_time_refresh": true,
+              "refresh_button": true,
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "toggle": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "str"
+            },
+            "session_id": {
+              "_input_type": "MessageTextInput",
+              "advanced": true,
+              "api_editable": false,
+              "display_name": "Session ID",
+              "dynamic": false,
+              "info": "The session ID to run the flow in.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "session_id",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            }
+          },
+          "tool_mode": false
+        },
         "SubFlow": {
           "base_classes": [
             "JSON"
@@ -11936,7 +12091,7 @@
                 },
                 {
                   "name": "langchain_experimental",
-                  "version": null
+                  "version": "0.4.2"
                 }
               ],
               "total_dependencies": 2
@@ -16245,7 +16400,7 @@
                 },
                 {
                   "name": "langchain_experimental",
-                  "version": null
+                  "version": "0.4.2"
                 }
               ],
               "total_dependencies": 3
@@ -20101,6 +20256,329 @@
             }
           },
           "tool_mode": false
+        },
+        "StructuredOutput": {
+          "base_classes": [
+            "JSON",
+            "Table"
+          ],
+          "beta": false,
+          "conditional_paths": [],
+          "custom_fields": {},
+          "description": "Uses an LLM to generate structured data. Ideal for extraction and consistency.",
+          "display_name": "Structured Output",
+          "documentation": "https://docs.langflow.org/structured-output",
+          "edited": false,
+          "field_order": [
+            "model",
+            "api_key",
+            "input_value",
+            "system_prompt",
+            "schema_name",
+            "output_schema"
+          ],
+          "frozen": false,
+          "icon": "braces",
+          "legacy": false,
+          "metadata": {
+            "code_hash": "c87c265c9032",
+            "component_class_name": "StructuredOutputComponent",
+            "dependencies": {
+              "dependencies": [
+                {
+                  "name": "pydantic",
+                  "version": "2.14.4"
+                },
+                {
+                  "name": "trustcall",
+                  "version": "0.0.39"
+                },
+                {
+                  "name": "lfx",
+                  "version": null
+                }
+              ],
+              "total_dependencies": 3
+            },
+            "module": "lfx.components.llm_operations.structured_output.StructuredOutputComponent"
+          },
+          "minimized": false,
+          "output_types": [],
+          "outputs": [
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Structured Output",
+              "group_outputs": false,
+              "method": "build_structured_output",
+              "name": "structured_output",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            },
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Structured Output",
+              "group_outputs": false,
+              "method": "build_structured_dataframe",
+              "name": "dataframe_output",
+              "selected": "Table",
+              "tool_mode": true,
+              "types": [
+                "Table"
+              ],
+              "value": "__UNDEFINED__"
+            }
+          ],
+          "pinned": false,
+          "template": {
+            "_type": "Component",
+            "api_key": {
+              "_input_type": "SecretStrInput",
+              "advanced": true,
+              "api_editable": false,
+              "display_name": "API Key",
+              "dynamic": false,
+              "info": "Overrides global provider settings. Leave blank to use your pre-configured API Key.",
+              "input_types": [],
+              "load_from_db": true,
+              "name": "api_key",
+              "override_skip": false,
+              "password": true,
+              "placeholder": "",
+              "real_time_refresh": true,
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "code": {
+              "advanced": true,
+              "api_editable": false,
+              "dynamic": true,
+              "fileTypes": [],
+              "file_path": "",
+              "info": "",
+              "list": false,
+              "load_from_db": false,
+              "multiline": true,
+              "name": "code",
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "type": "code",
+              "value": "from pydantic import BaseModel, Field, create_model\nfrom trustcall import create_extractor\n\nfrom lfx.base.agents.token_callback import TokenUsageCallbackHandler\nfrom lfx.base.models.chat_result import get_chat_result\nfrom lfx.base.models.unified_models import (\n    get_llm,\n    handle_model_input_update,\n)\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.helpers.base_model import build_model_from_schema\nfrom lfx.io import (\n    MessageTextInput,\n    ModelInput,\n    MultilineInput,\n    Output,\n    SecretStrInput,\n    TableInput,\n)\nfrom lfx.log.logger import logger\nfrom lfx.schema.data import Data\nfrom lfx.schema.dataframe import DataFrame\nfrom lfx.schema.table import EditMode\n\n\nclass StructuredOutputComponent(Component):\n    display_name = \"Structured Output\"\n    description = \"Uses an LLM to generate structured data. Ideal for extraction and consistency.\"\n    documentation: str = \"https://docs.langflow.org/structured-output\"\n    name = \"StructuredOutput\"\n    icon = \"braces\"\n\n    inputs = [\n        ModelInput(\n            name=\"model\",\n            display_name=\"Language Model\",\n            info=\"Select your model provider\",\n            real_time_refresh=True,\n            required=True,\n        ),\n        SecretStrInput(\n            name=\"api_key\",\n            display_name=\"API Key\",\n            info=\"Overrides global provider settings. Leave blank to use your pre-configured API Key.\",\n            real_time_refresh=True,\n            advanced=True,\n        ),\n        MultilineInput(\n            name=\"input_value\",\n            display_name=\"Input Message\",\n            info=\"The input message to the language model.\",\n            tool_mode=True,\n            required=True,\n        ),\n        MultilineInput(\n            name=\"system_prompt\",\n            display_name=\"Format Instructions\",\n            info=\"The instructions to the language model for formatting the output.\",\n            value=(\n                \"You are an AI that extracts structured JSON objects from unstructured text. \"\n                \"Use a predefined schema with expected types (str, int, float, bool, dict). \"\n                \"Extract ALL relevant instances that match the schema - if multiple patterns exist, capture them all. \"\n                \"Fill missing or ambiguous values with defaults: null for missing values. \"\n                \"Remove exact duplicates but keep variations that have different field values. \"\n                \"Always return valid JSON in the expected format, never throw errors. \"\n                \"If multiple objects can be extracted, return them all in the structured format.\"\n            ),\n            required=True,\n            advanced=True,\n        ),\n        MessageTextInput(\n            name=\"schema_name\",\n            display_name=\"Schema Name\",\n            info=\"Provide a name for the output data schema.\",\n            advanced=True,\n        ),\n        TableInput(\n            name=\"output_schema\",\n            display_name=\"Output Schema\",\n            info=\"Define the structure and data types for the model's output.\",\n            required=True,\n            # TODO: remove default value\n            table_schema=[\n                {\n                    \"name\": \"name\",\n                    \"display_name\": \"Name\",\n                    \"type\": \"str\",\n                    \"description\": \"Specify the name of the output field.\",\n                    \"default\": \"field\",\n                    \"edit_mode\": EditMode.INLINE,\n                },\n                {\n                    \"name\": \"description\",\n                    \"display_name\": \"Description\",\n                    \"type\": \"str\",\n                    \"description\": \"Describe the purpose of the output field.\",\n                    \"default\": \"description of field\",\n                    \"edit_mode\": EditMode.POPOVER,\n                },\n                {\n                    \"name\": \"type\",\n                    \"display_name\": \"Type\",\n                    \"type\": \"str\",\n                    \"edit_mode\": EditMode.INLINE,\n                    \"description\": (\"Indicate the data type of the output field (e.g., str, int, float, bool, dict).\"),\n                    \"options\": [\"str\", \"int\", \"float\", \"bool\", \"dict\"],\n                    \"default\": \"str\",\n                },\n                {\n                    \"name\": \"multiple\",\n                    \"display_name\": \"As List\",\n                    \"type\": \"boolean\",\n                    \"description\": \"Set to True if this output field should be a list of the specified type.\",\n                    \"default\": \"False\",\n                    \"edit_mode\": EditMode.INLINE,\n                },\n            ],\n            value=[\n                {\n                    \"name\": \"field\",\n                    \"description\": \"description of field\",\n                    \"type\": \"str\",\n                    \"multiple\": \"False\",\n                }\n            ],\n        ),\n    ]\n\n    outputs = [\n        Output(\n            name=\"structured_output\",\n            display_name=\"Structured Output\",\n            method=\"build_structured_output\",\n        ),\n        Output(\n            name=\"dataframe_output\",\n            display_name=\"Structured Output\",\n            method=\"build_structured_dataframe\",\n        ),\n    ]\n\n    def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None):\n        \"\"\"Dynamically update build config with user-filtered model options.\"\"\"\n        return handle_model_input_update(self, build_config, field_value, field_name)\n\n    def build_structured_output_base(self):\n        schema_name = self.schema_name or \"OutputModel\"\n\n        llm = get_llm(model=self.model, user_id=self.user_id, api_key=self.api_key)\n\n        if not hasattr(llm, \"with_structured_output\"):\n            msg = \"Language model does not support structured output.\"\n            raise TypeError(msg)\n        if not self.output_schema:\n            msg = \"Output schema cannot be empty\"\n            raise ValueError(msg)\n\n        output_model_ = build_model_from_schema(self.output_schema)\n        output_model = create_model(\n            schema_name,\n            __doc__=f\"A list of {schema_name}.\",\n            objects=(\n                list[output_model_],\n                Field(\n                    description=f\"A list of {schema_name}.\",  # type: ignore[valid-type]\n                    min_length=1,  # help ensure non-empty output\n                ),\n            ),\n        )\n        # Tracing config with token usage handler injected into the callbacks chain.\n        # get_chat_result() reads \"get_langchain_callbacks\" as a callable, so we wrap\n        # the list in a lambda to match its expected interface.\n        token_handler = TokenUsageCallbackHandler()\n        base_callbacks = self.get_langchain_callbacks()\n        config_dict = {\n            \"display_name\": self.display_name,\n            \"get_project_name\": self.get_project_name,\n            \"get_langchain_callbacks\": lambda: [*base_callbacks, token_handler],\n        }\n        # Generate structured output using Trustcall first, then fallback to Langchain if it fails\n        result = self._extract_output_with_trustcall(llm, output_model, config_dict)\n        if result is None:\n            result = self._extract_output_with_langchain(llm, output_model, config_dict)\n        self._token_usage = token_handler.get_usage()\n\n        # OPTIMIZATION NOTE: Simplified processing based on trustcall response structure\n        # Handle non-dict responses (shouldn't happen with trustcall, but defensive)\n        if not isinstance(result, dict):\n            return result\n\n        # Extract first response and convert BaseModel to dict\n        responses = result.get(\"responses\", [])\n        if not responses:\n            return result\n\n        # Convert BaseModel to dict (creates the \"objects\" key)\n        first_response = responses[0]\n        structured_data = first_response\n        if isinstance(first_response, BaseModel):\n            structured_data = first_response.model_dump()\n        # Extract the objects array (guaranteed to exist due to our Pydantic model structure)\n        return structured_data.get(\"objects\", structured_data)\n\n    def build_structured_output(self) -> Data:\n        output = self.build_structured_output_base()\n        if not isinstance(output, list) or not output:\n            # handle empty or unexpected type case\n            msg = \"No structured output returned\"\n            raise ValueError(msg)\n        if len(output) == 1:\n            return Data(data=output[0])\n        if len(output) > 1:\n            # Multiple outputs - wrap them in a results container\n            return Data(data={\"results\": output})\n        return Data()\n\n    def build_structured_dataframe(self) -> DataFrame:\n        output = self.build_structured_output_base()\n        if not isinstance(output, list) or not output:\n            # handle empty or unexpected type case\n            msg = \"No structured output returned\"\n            raise ValueError(msg)\n        if len(output) == 1:\n            # For single dictionary, wrap in a list to create DataFrame with one row\n            return DataFrame([output[0]])\n        if len(output) > 1:\n            # Multiple outputs - convert to DataFrame directly\n            return DataFrame(output)\n        return DataFrame()\n\n    def _extract_output_with_trustcall(self, llm, schema: BaseModel, config_dict: dict) -> list[BaseModel] | None:\n        try:\n            llm_with_structured_output = create_extractor(llm, tools=[schema], tool_choice=schema.__name__)\n            result = get_chat_result(\n                runnable=llm_with_structured_output,\n                remediation_target=llm,\n                system_message=self.system_prompt,\n                input_value=self.input_value,\n                config=config_dict,\n            )\n        except Exception as e:  # noqa: BLE001\n            logger.warning(\n                f\"Trustcall extraction failed, falling back to Langchain: {e} \"\n                \"(Note: This may not be an error—some models or configurations do not support tool calling. \"\n                \"Falling back is normal in such cases.)\"\n            )\n            return None\n        return result or None  # langchain fallback is used if error occurs or the result is empty\n\n    def _extract_output_with_langchain(self, llm, schema: BaseModel, config_dict: dict) -> list[BaseModel] | None:\n        try:\n            llm_with_structured_output = llm.with_structured_output(schema)\n            result = get_chat_result(\n                runnable=llm_with_structured_output,\n                remediation_target=llm,\n                system_message=self.system_prompt,\n                input_value=self.input_value,\n                config=config_dict,\n            )\n            if isinstance(result, BaseModel):\n                result = result.model_dump()\n                result = result.get(\"objects\", result)\n        except Exception as fallback_error:\n            msg = (\n                f\"Model does not support tool calling (trustcall failed) \"\n                f\"and fallback with_structured_output also failed: {fallback_error}\"\n            )\n            raise ValueError(msg) from fallback_error\n\n        return result or None\n"
+            },
+            "input_value": {
+              "_input_type": "MultilineInput",
+              "advanced": false,
+              "ai_enabled": false,
+              "api_editable": false,
+              "copy_field": false,
+              "display_name": "Input Message",
+              "dynamic": false,
+              "info": "The input message to the language model.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "multiline": true,
+              "name": "input_value",
+              "override_skip": false,
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "tool_mode": true,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "model": {
+              "_input_type": "ModelInput",
+              "advanced": false,
+              "api_editable": false,
+              "display_name": "Language Model",
+              "dynamic": false,
+              "external_options": {
+                "fields": {
+                  "data": {
+                    "node": {
+                      "display_name": "Connect other models",
+                      "icon": "CornerDownLeft",
+                      "name": "connect_other_models"
+                    }
+                  }
+                }
+              },
+              "info": "Select your model provider",
+              "input_types": [
+                "LanguageModel"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "model_type": "language",
+              "name": "model",
+              "override_skip": false,
+              "placeholder": "Setup Provider",
+              "real_time_refresh": true,
+              "refresh_button": true,
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "model",
+              "value": ""
+            },
+            "output_schema": {
+              "_input_type": "TableInput",
+              "advanced": false,
+              "api_editable": false,
+              "display_name": "Output Schema",
+              "dynamic": false,
+              "info": "Define the structure and data types for the model's output.",
+              "input_types": [
+                "DataFrame",
+                "Table"
+              ],
+              "is_list": true,
+              "list_add_label": "Add More",
+              "name": "output_schema",
+              "override_skip": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "table_icon": "Table",
+              "table_schema": [
+                {
+                  "default": "field",
+                  "description": "Specify the name of the output field.",
+                  "display_name": "Name",
+                  "edit_mode": "inline",
+                  "name": "name",
+                  "type": "str"
+                },
+                {
+                  "default": "description of field",
+                  "description": "Describe the purpose of the output field.",
+                  "display_name": "Description",
+                  "edit_mode": "popover",
+                  "name": "description",
+                  "type": "str"
+                },
+                {
+                  "default": "str",
+                  "description": "Indicate the data type of the output field (e.g., str, int, float, bool, dict).",
+                  "display_name": "Type",
+                  "edit_mode": "inline",
+                  "name": "type",
+                  "options": [
+                    "str",
+                    "int",
+                    "float",
+                    "bool",
+                    "dict"
+                  ],
+                  "type": "str"
+                },
+                {
+                  "default": "False",
+                  "description": "Set to True if this output field should be a list of the specified type.",
+                  "display_name": "As List",
+                  "edit_mode": "inline",
+                  "name": "multiple",
+                  "type": "boolean"
+                }
+              ],
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "trigger_icon": "Table",
+              "trigger_text": "Open table",
+              "type": "table",
+              "value": [
+                {
+                  "description": "description of field",
+                  "multiple": "False",
+                  "name": "field",
+                  "type": "str"
+                }
+              ]
+            },
+            "schema_name": {
+              "_input_type": "MessageTextInput",
+              "advanced": true,
+              "api_editable": false,
+              "display_name": "Schema Name",
+              "dynamic": false,
+              "info": "Provide a name for the output data schema.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "schema_name",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "system_prompt": {
+              "_input_type": "MultilineInput",
+              "advanced": true,
+              "ai_enabled": false,
+              "api_editable": false,
+              "copy_field": false,
+              "display_name": "Format Instructions",
+              "dynamic": false,
+              "info": "The instructions to the language model for formatting the output.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "multiline": true,
+              "name": "system_prompt",
+              "override_skip": false,
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": "You are an AI that extracts structured JSON objects from unstructured text. Use a predefined schema with expected types (str, int, float, bool, dict). Extract ALL relevant instances that match the schema - if multiple patterns exist, capture them all. Fill missing or ambiguous values with defaults: null for missing values. Remove exact duplicates but keep variations that have different field values. Always return valid JSON in the expected format, never throw errors. If multiple objects can be extracted, return them all in the structured format."
+            }
+          },
+          "tool_mode": false
         }
       }
     ],
@@ -20145,7 +20623,7 @@
                 },
                 {
                   "name": "a2a",
-                  "version": null
+                  "version": "1.2.1"
                 },
                 {
                   "name": "langchain_core",
@@ -29444,7 +29922,7 @@
                 },
                 {
                   "name": "langchain_google_community",
-                  "version": null
+                  "version": "5.0.0"
                 }
               ],
               "total_dependencies": 3
@@ -29867,7 +30345,7 @@
                 },
                 {
                   "name": "langchain_experimental",
-                  "version": null
+                  "version": "0.4.2"
                 }
               ],
               "total_dependencies": 4
@@ -31935,7 +32413,7 @@
                 },
                 {
                   "name": "langchain_experimental",
-                  "version": null
+                  "version": "0.4.2"
                 }
               ],
               "total_dependencies": 2
@@ -32041,9 +32519,9 @@
     ]
   ],
   "metadata": {
-    "num_components": 128,
+    "num_components": 130,
     "num_modules": 17
   },
-  "sha256": "b9ae72002aaac6c391d409f69bf94a23e866c0a0ac15f84ee894e4454c932849",
+  "sha256": "d176304edb974e1546f30fea3750c408f85aa5498253def1fa4861f6f6ab8226",
   "version": "1.13.5"
 }
