@@ -1,0 +1,40 @@
+---
+title: Phase Router
+slug: /bundles-phase-router
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Phase Router** bundle.
+
+To configure Phase Router once for all flows, you can also use the [**OpenAI Compatible**](./bundles-openai-compatible) model provider with the base URL `https://router.phase.xyz/v1`.
+
+For more information about Phase Router features and functionality used by Phase Router components, see the [Phase Router documentation](https://router.phase.xyz/docs?utm_source=langflow&utm_medium=catalog&utm_campaign=distribution).
+
+## Phase Router text generation
+
+This component generates text using Phase Router's OpenAI-compatible API, which serves open and closed chat models behind one API key.
+The default model, `auto`, lets the router pick the cheapest model that can do the task for each request; any other model from the catalog can be selected by its ID.
+
+It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)).
+
+Use the **Language Model** output when you want to use a Phase Router model as the LLM for another LLM-driven component, such as an **Agent** or **Smart Transform** component.
+
+For more information, see [Language model components](/components-models).
+
+### Phase Router text generation parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Input parameter. Your Phase Router API key for authentication. You can also store it in a [global variable](/configuration-global-variables) named `PHASE_API_KEY`. |
+| model_name | Dropdown | Input parameter. The model to use for chat completion. Default: `auto`. Options are fetched live from Phase Router's public model list; only chat models are shown. |
+| temperature | Float | Input parameter. Controls randomness in the output. Range: [0.0, 2.0]. Default: 0.7. |
+| max_tokens | Integer | Input parameter. The maximum number of tokens to generate. |

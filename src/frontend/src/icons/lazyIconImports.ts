@@ -434,6 +434,10 @@ export const lazyIconsMapping = {
     import("@/icons/PerplexityComposio").then((mod) => ({
       default: mod.PerplexityIconComposio,
     })),
+  PhaseRouter: () =>
+    import("@/icons/PhaseRouter").then((mod) => ({
+      default: mod.PhaseRouterIcon,
+    })),
   Pinecone: () =>
     import("@/icons/Pinecone").then((mod) => ({ default: mod.PineconeIcon })),
   Plivo: () =>
