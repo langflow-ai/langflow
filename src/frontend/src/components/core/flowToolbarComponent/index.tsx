@@ -3,6 +3,7 @@ import { memo, useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { track } from "@/customization/utils/analytics";
 import ExportModal from "@/modals/exportModal";
+import Collaborators from "@/multiplayer/components/Collaborators";
 import { usePlaygroundStore } from "@/stores/playgroundStore";
 import useFlowStore from "../../../stores/flowStore";
 import { useShortcutsStore } from "../../../stores/shortcuts";
@@ -48,10 +49,13 @@ const FlowToolbar = memo(function FlowToolbar(): JSX.Element {
 
   return (
     <>
-      <Panel className="!top-auto !m-2" position="top-right">
+      <Panel
+        className="!top-auto !m-2 pointer-events-none flex flex-col items-end gap-2"
+        position="top-right"
+      >
         <div
           className={cn(
-            "hover:shadow-round-btn-shadow flex h-11 items-center justify-center gap-7 rounded-md border bg-background px-1.5 shadow transition-all",
+            "hover:shadow-round-btn-shadow pointer-events-auto flex h-11 items-center justify-center gap-7 rounded-md border bg-background px-1.5 shadow transition-all",
           )}
         >
           <FlowToolbarOptions
@@ -59,6 +63,7 @@ const FlowToolbar = memo(function FlowToolbar(): JSX.Element {
             setOpenApiModal={setOpenApiModal}
           />
         </div>
+        <Collaborators className="pointer-events-auto rounded-md border bg-background p-1.5 shadow" />
       </Panel>
       <ExportModal open={openExportModal} setOpen={setOpenExportModal} />
     </>
