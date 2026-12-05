@@ -30,17 +30,17 @@ function CollaboratorAvatar({ id, name, active }: Collaborator) {
     <span
       aria-hidden="true"
       className={cn(
-        "relative inline-flex size-7 shrink-0 select-none items-center justify-center rounded-full border text-[10px] font-semibold uppercase leading-none text-foreground",
+        "relative inline-flex size-8 shrink-0 select-none items-center justify-center rounded-full border text-[11px] font-semibold uppercase leading-none text-foreground",
         active && "shadow-sm",
       )}
       style={{
-        backgroundColor: authorColor(id, active ? 0.2 : 0.1),
-        borderColor: authorColor(id, active ? 0.6 : 0.32),
+        backgroundColor: authorColor(id, active ? 0.44 : 0.3),
+        borderColor: authorColor(id, active ? 0.72 : 0.55),
       }}
     >
       {initials || <IconComponent name="User" className="size-3.5" />}
       {active && (
-        <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-accent-emerald-foreground ring-2 ring-background" />
+        <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-accent-emerald-foreground ring-2 ring-background" />
       )}
     </span>
   );
@@ -128,7 +128,7 @@ export default function Collaborators({ className }: { className?: string }) {
             <Button
               variant="ghost"
               size="icon"
-              className="size-7 rounded-full border border-border bg-muted/60 text-muted-foreground hover:border-foreground/20 hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
+              className="size-8 rounded-full border border-border bg-muted/60 text-muted-foreground hover:border-foreground/20 hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
               aria-label={moreLabel}
               title={moreLabel}
             >
@@ -184,7 +184,7 @@ export default function Collaborators({ className }: { className?: string }) {
                   >
                     <span
                       aria-hidden="true"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-full border bg-muted/60 text-muted-foreground"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full border bg-muted/60 text-muted-foreground"
                     >
                       <IconComponent
                         name={share.scope === "public" ? "Link2" : "Users"}
