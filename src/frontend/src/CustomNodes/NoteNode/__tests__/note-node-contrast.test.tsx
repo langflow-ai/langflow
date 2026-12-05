@@ -6,9 +6,13 @@
  * 4.5:1 required). The fix adds a `text-foreground` override for presets in light
  * mode, alongside the pre-existing `dark:` overrides.
  */
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { COLOR_OPTIONS } from "@/constants/constants";
-import type { NoteDataType } from "@/types/flow";
+import useRevisionPlaybackStore from "@/stores/revisionPlaybackStore";
+import type { NoteDataType, NoteNodeType } from "@/types/flow";
+import type { RecordedOperation } from "@/types/flow/revision";
+import { buildHistoryTimeline } from "@/utils/flow-operations/history";
 import NoteNode from "../index";
 
 jest.mock("@xyflow/react", () => ({
@@ -97,4 +101,87 @@ describe("NoteNode text contrast on preset backgrounds", () => {
       "text-foreground",
     );
   });
+});
+
+describe("NoteNode history highlights", () => {
+  const data: NoteDataType = {
+    id: "note-1",
+    type: "note",
+    node: {
+      description: "Note",
+      display_name: "",
+      documentation: "",
+      template: {},
+    },
+  };
+  const node: NoteNodeType = {
+    id: data.id,
+    type: "noteNode",
+    position: { x: 0, y: 0 },
+    data,
+  };
+  const actor = { id: "author", username: "Note author" };
+
+  afterEach(() =>
+    useRevisionPlaybackStore.setState({ timeline: null, revision: null }),
+  );
+
+  it.each([
+    ["added", { type: "add_nodes", nodes: [node] }, []],
+    [
+      "edited",
+      {
+        type: "update_nodes",
+        updates: [
+          {
+            id: data.id,
+            op: "set_field",
+            path: ["data", "node", "description"],
+            value: "Edited",
+          },
+        ],
+      },
+      [node],
+    ],
+  ] as const)(
+    "shows authorship when a note was %s",
+    (change, operation, nodes) => {
+      const recorded: RecordedOperation = {
+        revision: 1,
+        actor,
+        request_id: "request",
+        operation,
+      };
+      const timeline = buildHistoryTimeline({
+        flowId: "flow-1",
+        baseRevision: 0,
+        base: { nodes: [...nodes], edges: [] },
+        entries: [
+          {
+            id: "entry",
+            start_revision: 1,
+            end_revision: 1,
+            created_at: null,
+            actors: [actor],
+            request_ids: ["request"],
+            versions: [],
+            operations: [recorded],
+          },
+        ],
+      });
+      useRevisionPlaybackStore.setState({ timeline, revision: 1 });
+
+      render(
+        <TooltipProvider>
+          <NoteNode data={data} />
+        </TooltipProvider>,
+      );
+
+      expect(screen.getByTestId("note_node")).toHaveAttribute(
+        "data-history-change",
+        change,
+      );
+      expect(screen.getByText(actor.username)).toBeVisible();
+    },
+  );
 });
