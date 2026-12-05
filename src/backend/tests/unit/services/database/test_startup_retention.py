@@ -215,16 +215,10 @@ async def test_should_keep_newest_builds_per_vertex_and_globally_when_startup_cl
 async def test_should_keep_same_rows_as_runtime_sweeper_for_the_same_caps(
     maker, monkeypatch, transactions, builds, per_vertex, tied
 ):
-    def not_paused() -> bool:
+    async def not_paused() -> bool:
         return False
 
-    async def no_maintenance_pause(_session_maker) -> bool:
-        return False
-
-    # The writer asks both pause sources: the file record through is_paused(), and the
-    # maintenance flag through its own engine via maintenance_pauses_writes().
-    monkeypatch.setattr(writer_module, "is_paused", not_paused)
-    monkeypatch.setattr(writer_module, "maintenance_pauses_writes", no_maintenance_pause)
+    monkeypatch.setattr(writer_module, "writes_paused", not_paused)
     caps = {
         "max_transactions_to_keep": transactions,
         "max_vertex_builds_to_keep": builds,
