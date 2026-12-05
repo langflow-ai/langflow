@@ -1,0 +1,69 @@
+---
+title: Fidem
+slug: /bundles-fidem
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Fidem** bundle.
+
+[Fidem](https://fidemcheck.com) tells an agent which company runs an online shop before the agent pays it.
+
+The component works without an API key, with up to 50 lookups a day per IP address.
+To raise that limit, enter a Fidem API key in the **Fidem API Key** field, or store it in a [global variable](/configuration-global-variables).
+
+For more information, see the [Fidem documentation for agents](https://fidemcheck.com/for-agents.html).
+
+## Fidem Check Shop
+
+This component checks an online shop by its domain.
+It answers which company runs the shop and whether that company is in an official register, such as EU VIES or UK Companies House.
+It also reports the domain age, the TLS certificate, the stated return window, open phishing lists, and whether the shop's `robots.txt` lets AI agents in.
+Each fact carries its source and date.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` is a one-line summary followed by Fidem's full JSON answer, and the `data` is the JSON answer itself.
+
+Branch on the `decision` field:
+
+* Only `verified` with `identity_verified` set to `true` means the shop proved it controls the domain and its company, and Fidem signed it.
+* `not_verified` or `domain_proven` mean the identity is not verified. This is not a sign of fraud, so the agent should tell the user and let them decide.
+* `revoked`, `expired`, or `invalid_file` mean a past verification no longer holds.
+* `fictitious_demo` is Fidem's fictitious example shop, `tienda-demo.fidemcheck.com`. Never pay it.
+
+If `phishing_lists.code` is `listed`, the agent should not pay.
+
+If the lookup itself fails, for example because the domain is not valid, the key is refused, the rate limit is reached, or Fidem cannot be reached, the output has no `decision` field.
+The `data` is then `{"error": "<message>"}` and the `text` is the same message.
+Check for `error` first and handle it apart from an unverified shop: a failed lookup says nothing about the shop.
+Fidem gives no score and no buying advice, and says nothing about product quality or delivery.
+
+Only the shop's domain is sent to `fidemcheck.com`. Langflow never connects to the shop itself.
+
+A domain that Fidem has never seen can first answer with `lookup_status` set to `in_progress`.
+The component then waits the time Fidem asks for and checks again, up to **Max Wait (seconds)**, so the agent does not act on a partial answer without knowing it.
+If the wait runs out, the answer is returned with its `lookup_status`, and the summary says that some facts may be missing.
+
+When the component is used as a [tool](/agents-tools), the agent sets the shop domain.
+
+### Fidem Check Shop parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Fidem API Key (`api_key`) | SecretString | Input parameter. Optional. Without a key, the component uses the free lookup, limited to 50 lookups a day per IP address. |
+| Shop Domain (`domain`) | String | Input parameter. The shop's domain or any URL on it, such as `tienda-demo.fidemcheck.com`. Only the domain is sent. |
+| Max Wait (seconds) (`max_wait`) | Float | Input parameter. How long to keep asking about a domain that Fidem is still checking. Default: `45`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each answer from Fidem. Default: `20`. |
+
+## See also
+
+* [**Agent** component](/components-agents)
+* [Use components as tools](/agents-tools)
