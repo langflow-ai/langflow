@@ -6,15 +6,17 @@ middleware, after those layers, records them on the call's result, and another, 
 into the AI message before a model, Context or Compaction flow reads the history again. Writing the AI message
 from each call instead would let parallel calls of one message overwrite each other's change.
 
-A call that still fails after its retries is recorded too. Its result was decided on those arguments, so the
-model needs to see them next to it.
+A call that the Skill layer refuses, or that still fails after its retries, is recorded too. Its result was
+decided on those arguments, so the model needs to see them next to it.
 """
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
+from langgraph.types import Command
 
 _EFFECTIVE_ARGS = "harness_effective_args"
 
@@ -31,12 +33,21 @@ class RecordEffectiveArgsMiddleware(AgentMiddleware):
 
     @staticmethod
     def _record(request, result):
-        if not isinstance(result, ToolMessage) or (
-            _model_args(request.state["messages"], request.tool_call["id"]) == request.tool_call["args"]
-        ):
+        if _model_args(request.state["messages"], request.tool_call["id"]) == request.tool_call["args"]:
             return result
         effective = deepcopy(request.tool_call["args"])
-        return result.model_copy(update={"response_metadata": {**result.response_metadata, _EFFECTIVE_ARGS: effective}})
+
+        def stamp(message):
+            if not isinstance(message, ToolMessage) or message.tool_call_id != request.tool_call["id"]:
+                return message
+            return message.model_copy(
+                update={"response_metadata": {**message.response_metadata, _EFFECTIVE_ARGS: effective}}
+            )
+
+        if isinstance(result, Command) and isinstance(result.update, dict) and "messages" in result.update:
+            # The Skill middleware answers activate_skill and finish_skill itself, with a Command.
+            return replace(result, update={**result.update, "messages": [stamp(m) for m in result.update["messages"]]})
+        return stamp(result)
 
     def wrap_tool_call(self, request, handler):
         return self._record(request, handler(request))
