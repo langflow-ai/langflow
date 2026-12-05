@@ -182,6 +182,11 @@ textarea[class^="ag-"] {
   z-index: -1 !important;
 }
 
+/* Keep an overlapping note's history outline and author label visible. */
+.react-flow__node-noteNode:not(.selected):has([data-history-change]) {
+  z-index: 1 !important;
+}
+
 /* A node awaiting human input paints above its neighbors (selected nodes sit at 1000),
    so the inline decision card is never occluded by an overlapping node. */
 .react-flow__node:has([data-testid="human-input-node-badge"]) {
