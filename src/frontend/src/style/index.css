@@ -6,8 +6,8 @@
 
 @layer base {
   :root {
-    --author-color-saturation: 70%;
-    --author-color-lightness: 29%;
+    --author-color-saturation: 78%;
+    --author-color-lightness: 26%;
     --author-color-lightness-alt: 21%;
 
     --font-sans: "Inter", sans-serif;
