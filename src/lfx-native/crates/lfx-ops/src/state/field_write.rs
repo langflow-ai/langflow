@@ -5,7 +5,9 @@ use std::sync::OnceLock;
 
 use crate::json::FlowValue;
 use crate::map::hash::HashMap;
-use crate::map::path_tree::{InvalidPath, Node, NodeValue, drop_path};
+use crate::map::path_tree::{
+    AttachToLeafScalarError, NoSuchPathError, Node, NodeValue, PathTreeError, drop_path,
+};
 use crate::map::pending::PENDING_MAP_MAX_CAPACITY;
 
 use crate::flow::list::{ListIndex, find_item, remove_item};
@@ -32,6 +34,40 @@ impl From<FlowValue> for FieldWrite {
 
 type FieldTree = Node<Segment, FieldWrite>;
 type ObjectWrites = HashMap<Path, OnceLock<FieldWrite>>;
+
+/// The path is empty.
+#[derive(Debug, thiserror::Error)]
+#[error("the path is empty")]
+pub(crate) struct EmptyPathError;
+
+/// A node above the path was set to [`FieldWrite::Remove`].
+#[derive(Debug, thiserror::Error)]
+#[error("a node above the path was removed")]
+pub(crate) struct WriteUnderRemovedAncError;
+
+/// Why a write cannot be made at a path.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum FieldWriteError {
+    #[error(transparent)]
+    NoSuchPath(#[from] NoSuchPathError),
+    #[error(transparent)]
+    AttachToLeafScalar(#[from] AttachToLeafScalarError),
+    #[error(transparent)]
+    EmptyPath(#[from] EmptyPathError),
+    #[error(transparent)]
+    WriteUnderRemovedAnc(#[from] WriteUnderRemovedAncError),
+    #[error(transparent)]
+    Other(#[from] Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl From<PathTreeError> for FieldWriteError {
+    fn from(error: PathTreeError) -> Self {
+        match error {
+            PathTreeError::NoSuchPath(error) => error.into(),
+            PathTreeError::AttachToLeafScalar(error) => error.into(),
+        }
+    }
+}
 
 /// The field edits of a batch, grouped by node id.
 #[derive(Debug, Default)]
@@ -84,7 +120,11 @@ impl PathWrites {
         self.tree.is_empty()
     }
 
-    pub(crate) fn set(&mut self, path: &[Segment], write: FieldWrite) -> Result<(), InvalidPath> {
+    pub(crate) fn set(
+        &mut self,
+        path: &[Segment],
+        write: FieldWrite,
+    ) -> Result<(), FieldWriteError> {
         let replaces_object = !self.object_writes.is_empty()
             && self
                 .node_at(path)
@@ -134,21 +174,23 @@ impl PathWrites {
         path: &[Segment],
         path_len: usize,
         write: FieldWrite,
-    ) -> Result<(), InvalidPath> {
-        let endpoint = path.get(..path_len).ok_or(InvalidPath)?;
-        let (key, parent_path) = path.split_last().ok_or(InvalidPath)?;
+    ) -> Result<(), FieldWriteError> {
+        let endpoint = path
+            .get(..path_len)
+            .ok_or_else(|| FieldWriteError::Other("path_len is longer than the path".into()))?;
+        let (key, parent_path) = path.split_last().ok_or(EmptyPathError)?;
         if let Some((length, leaf)) = self.tree.data_on_path_mut(parent_path) {
             let FieldWrite::Set(value) = leaf else {
-                return Err(InvalidPath);
+                return Err(WriteUnderRemovedAncError.into());
             };
-            let parent = descend_mut(value, parent_path, length).ok_or(InvalidPath)?;
+            let parent = descend_mut(value, parent_path, length).ok_or(NoSuchPathError)?;
             FieldWriter {
                 lists: None,
                 object_writes: &self.object_writes,
             }
             .make_write(parent, key, parent_path, write);
         } else if matches!(write, FieldWrite::Remove) {
-            let parent = self.tree.at_mut(parent_path).ok_or(InvalidPath)?;
+            let parent = self.tree.at_mut(parent_path).ok_or(NoSuchPathError)?;
             drop_path(parent, std::slice::from_ref(key));
         } else {
             set_at(&mut self.tree, path, write)?;
@@ -160,8 +202,12 @@ impl PathWrites {
     }
 }
 
-fn set_value(tree: &mut FieldTree, path: &[Segment], write: FieldWrite) -> Result<(), InvalidPath> {
-    let (key, parent_path) = path.split_last().ok_or(InvalidPath)?;
+fn set_value(
+    tree: &mut FieldTree,
+    path: &[Segment],
+    write: FieldWrite,
+) -> Result<(), FieldWriteError> {
+    let (key, parent_path) = path.split_last().ok_or(EmptyPathError)?;
     let mut node = &*tree;
     for (index, segment) in parent_path.iter().enumerate() {
         let Some(child) = node.child(segment) else {
@@ -174,14 +220,14 @@ fn set_value(tree: &mut FieldTree, path: &[Segment], write: FieldWrite) -> Resul
                 parent.attach(std::slice::from_ref(segment), subtree)?;
                 subtree = parent;
             }
-            return tree.attach(&path[..=index], subtree);
+            return Ok(tree.attach(&path[..=index], subtree)?);
         };
         node = child;
     }
-    set_at(tree, path, write)
+    Ok(set_at(tree, path, write)?)
 }
 
-fn set_at(tree: &mut FieldTree, path: &[Segment], write: FieldWrite) -> Result<(), InvalidPath> {
+fn set_at(tree: &mut FieldTree, path: &[Segment], write: FieldWrite) -> Result<(), PathTreeError> {
     match write {
         FieldWrite::Set(value @ FlowValue::Object(_)) => tree.attach(path, FieldTree::from(value)),
         _ => tree.set(path, write),

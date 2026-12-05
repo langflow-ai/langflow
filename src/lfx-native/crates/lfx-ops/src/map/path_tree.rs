@@ -1,28 +1,22 @@
-//! A tree with siblings
-//! sorted in insertion order.
+//! Provides a tree representing
+//! JSON structure.
+//! Preserves order of object keys.
 //!
-//! The tree path supplied
-//! in `Node`'s method arguments,
-//! e.g., [`Node::set`]
-//! are relative to
-//! the starting node,
-//! so an empty path refers
-//! to the starting node
-//! that was passed as
-//! an argument.
+//! The tree is built with
+//! the [`Node`] struct, recursively.
+//! Its' methods accept
+//! a `path` argument,
+//! which represents a JSON
+//! key path.
 
 use std::hash::Hash;
 
 use super::ordered::OrderedMap;
 use crate::types::{FlowStr, FlowValue};
 
-/// A tree node. It's `value` is
+/// A tree node. Its `value` is
 /// either a scalar or a collection
-/// of descendants. The parameter
-/// `K` describes the unique key
-/// (string-like), that identifies
-/// its children. `D` represents
-/// the scalar value that nodes can have.
+/// of descendants.
 #[derive(Debug, Clone)]
 pub(crate) struct Node<K, D> {
     pub(crate) value: NodeValue<K, D>,
@@ -30,15 +24,16 @@ pub(crate) struct Node<K, D> {
 /// The possible types
 /// inside [`Node::value`].
 /// `Scalar(D)` describes
-/// a flat value of type `D`,
+/// a flat `D`-typed value,
 /// typically a string, boolean, or integer.
+/// Whereas,
 /// `Children(OrderedMap<Node<K, D>, K>)`
-/// describes a nested value, i.e., an object
-/// where each key of type `K`
+/// describes an _object_ where
+/// each `K`-typed key
 /// identifies a child node.
 ///
 /// The value of a JSON key
-/// can be flat scalar type
+/// can be a flat scalar type
 /// or a nested object,
 /// This enum enforces the xor aspect.
 #[derive(Debug, Clone)]
@@ -47,9 +42,23 @@ pub(crate) enum NodeValue<K, D> {
     Children(OrderedMap<Node<K, D>, K>),
 }
 
-/// The requested write cannot be made at this path.
+/// The path does not exist in the tree.
+#[derive(Debug, thiserror::Error)]
+#[error("the path does not exist in the tree")]
+pub(crate) struct NoSuchPathError;
+
+/// The node at the second last key of `path` holds a scalar,
+/// so it cannot take a child.
+#[derive(Debug, thiserror::Error)]
+#[error("the second last key of the path holds a scalar")]
+pub(crate) struct AttachToLeafScalarError;
+
+/// Why a subtree cannot be put at a path.
 #[derive(Debug)]
-pub(crate) struct InvalidPath;
+pub(crate) enum PathTreeError {
+    NoSuchPath(NoSuchPathError),
+    AttachToLeafScalar(AttachToLeafScalarError),
+}
 
 impl<K, D> Default for Node<K, D> {
     fn default() -> Self {
@@ -117,8 +126,9 @@ impl<K: Clone + Eq + Hash, D> Node<K, D> {
     ///
     /// # Errors
     ///
-    /// An ancestor is missing or holds a scalar.
-    pub(crate) fn set(&mut self, path: &[K], data: D) -> Result<(), InvalidPath> {
+    /// There is no such path in the tree or the second last
+    /// node is a leaf holding a scalar.
+    pub(crate) fn set(&mut self, path: &[K], data: D) -> Result<(), PathTreeError> {
         self.attach(
             path,
             Self {
@@ -132,8 +142,9 @@ impl<K: Clone + Eq + Hash, D> Node<K, D> {
     ///
     /// # Errors
     ///
-    /// An ancestor is missing or holds a scalar.
-    pub(crate) fn attach(&mut self, path: &[K], subtree: Self) -> Result<(), InvalidPath> {
+    /// There is no such path in the tree or the second last
+    /// node is a leaf holding a scalar.
+    pub(crate) fn attach(&mut self, path: &[K], subtree: Self) -> Result<(), PathTreeError> {
         let Some((key, parent_path)) = path.split_last() else {
             // path is empty
             // so set self to
@@ -141,9 +152,11 @@ impl<K: Clone + Eq + Hash, D> Node<K, D> {
             *self = subtree;
             return Ok(());
         };
-        let parent = self.at_mut(parent_path).ok_or(InvalidPath)?;
+        let parent = self
+            .at_mut(parent_path)
+            .ok_or(PathTreeError::NoSuchPath(NoSuchPathError))?;
         let NodeValue::Children(children) = &mut parent.value else {
-            return Err(InvalidPath);
+            return Err(PathTreeError::AttachToLeafScalar(AttachToLeafScalarError));
         };
         children.insert(key.clone(), subtree);
         Ok(())
@@ -209,21 +222,21 @@ pub(crate) fn drop_path<K: Hash + Eq, D>(node: &mut Node<K, D>, path: &[K]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{InvalidPath, Node, NodeValue};
+    use super::{Node, NodeValue, PathTreeError};
 
     #[test]
     fn attach_leaves_the_tree_unchanged_when_the_parent_cannot_hold_children() {
         let mut tree = Node::<&str, i32>::default();
         assert!(matches!(
             tree.attach(&["missing", "leaf"], Node::default()),
-            Err(InvalidPath)
+            Err(PathTreeError::NoSuchPath(_))
         ));
         assert!(tree.is_empty());
 
         tree.set(&["scalar"], 1).unwrap();
         assert!(matches!(
             tree.attach(&["scalar", "leaf"], Node::default()),
-            Err(InvalidPath)
+            Err(PathTreeError::AttachToLeafScalar(_))
         ));
         assert!(matches!(
             tree.child(&"scalar").unwrap().value,

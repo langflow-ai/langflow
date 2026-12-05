@@ -186,9 +186,9 @@ impl GraphState {
             }
             _ => writes.set(path, write),
         }
-        .map_err(|_| {
+        .map_err(|error| {
             invalid!(
-                "{}: cannot write to path {}",
+                "{}: cannot write to path {}: {error}",
                 sequenced.context,
                 path_label(path)
             )
