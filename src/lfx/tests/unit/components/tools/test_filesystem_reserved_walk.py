@@ -545,6 +545,95 @@ class TestGlobDeniedSubtreePruning:
             f"branch hints were capped at the match limit: {len(branches)} hints"
         )
 
+    def test_exhausted_scan_names_base_when_only_files_remain_unsearched(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A wall of denied files in the base leaves no branch hint to name.
+
+        The ceiling charges every yielded candidate, so credential-shaped
+        files ahead of a later match exhaust the budget inside the search
+        base's own entry list. Files are not directories, so no branch hint
+        can name what was skipped: the search base itself must appear in
+        ``truncated_branches`` so the agent can retry ``path=<base>`` with a
+        narrower ``pattern``, which charges only the entries the narrowed
+        pattern yields and steps over the wall.
+        """
+        shared = tmp_path / "shared"
+        shared.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 5)
+        for i in range(5):
+            (shared / f"id_rsa_{i:02d}").write_text("x", encoding="utf-8")
+        (shared / "notes.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+        component = _make_component(tmp_path, monkeypatch)
+
+        result = component._glob_search("*")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is True, "the denied wall must exhaust the ceiling"
+        assert "." in result["truncated_branches"], "the search base holds unsearched files but no hint names it"
+        retry = component._glob_search("notes.txt", path=".")
+        assert retry.get("status") == "ok", retry
+        assert retry["truncated"] is False
+        assert "notes.txt" in retry["matches"], "path=<base hint> with a narrower pattern must recover the omitted file"
+
+    def test_out_of_workspace_results_do_not_consume_scan_budget(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A match resolving outside the workspace is dropped before charging.
+
+        The ceiling bounds scan time; candidates the workspace filter
+        discards must not consume it, or links pointing outward starve
+        in-workspace matches of their budget.
+        """
+        shared = tmp_path / "shared"
+        shared.mkdir(parents=True, exist_ok=True)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "o.txt").write_text("x", encoding="utf-8")
+        try:
+            (shared / "alink").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks unavailable on this platform")
+        (shared / "bgood.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+        component = _make_component(tmp_path, monkeypatch)
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 1)
+
+        result = component._glob_search("*")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is False, "an out-of-workspace candidate consumed the only scan slot"
+        assert "bgood.txt" in result["matches"]
+        assert not any(Path(m).name == "o.txt" for m in result["matches"]), (
+            "matches resolving outside the workspace must be filtered"
+        )
+
+    def test_out_of_workspace_directory_still_descends_for_nested_links(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An outside directory is never pruned before descending.
+
+        Filtering outside results must not become pruning outside
+        directories: a nested symlink can resolve back inside the
+        workspace, and matches behind it stay eligible.
+        """
+        shared = tmp_path / "shared"
+        shared.mkdir(parents=True, exist_ok=True)
+        (shared / "inner.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        try:
+            (shared / "alink").symlink_to(outside, target_is_directory=True)
+            (outside / "back").symlink_to(shared / "inner.txt")
+        except OSError:
+            pytest.skip("symlinks unavailable on this platform")
+        component = _make_component(tmp_path, monkeypatch)
+
+        result = component._glob_search("alink/*")
+
+        assert result.get("status") == "ok", result
+        assert result["truncated"] is False
+        assert "inner.txt" in result["matches"], "a nested link resolving back inside the workspace must stay eligible"
+
 
 class TestGlobEquivalenceWithNativePathlib:
     """The pruned walker must return exactly what native ``Path.glob`` returns.

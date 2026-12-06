@@ -868,7 +868,12 @@ class TestBug02GlobTruncationDropsNestedSilently:
     so the agent can narrow with a `path=` argument and recover them.
     Credential-shaped branch names (e.g. `id_rsa`) are denied as `path`
     bases by design; they stay in the list and are recovered by narrowing
-    `pattern` from the workspace root instead.
+    `pattern` from the workspace root instead. When the ceiling stops the
+    walk inside the search base's own entry list (a wall of denied files
+    before a later match), no directory hint can name the omitted files, so
+    the search base itself is listed - `.` for the workspace root - and the
+    agent retries `path=<base>` with a narrower `pattern`, which charges
+    only the entries the narrowed pattern yields.
     """
 
     def test_should_signal_truncated_branches_when_flat_dir_fills_cap_and_nested_branch_is_dropped(

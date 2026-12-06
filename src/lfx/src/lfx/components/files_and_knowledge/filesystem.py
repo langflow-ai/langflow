@@ -860,8 +860,10 @@ class FileSystemToolComponent(Component):
                 "List files matching a glob pattern inside the sandboxed workspace. "
                 f"Results are truncated at {GLOB_RESULT_LIMIT} entries; when truncated, "
                 "`truncated_branches` names omitted branches to retry with `path=` "
-                "(credential-shaped names such as `id_rsa` are denied as paths: "
-                "narrow `pattern` from the workspace root for those instead)."
+                "(it can also list the search base itself, `.` for the workspace root, "
+                "when the scan stopped inside it; credential-shaped names such as "
+                "`id_rsa` are denied as paths: narrow `pattern` from the workspace "
+                "root for those instead)."
             ),
             func=_run,
             args_schema=_GlobSearchArgs,
@@ -1363,14 +1365,18 @@ class FileSystemToolComponent(Component):
         # entries the filters drop (denied, reserved, unresolvable). If
         # only kept matches counted, a denied tree would be walked in full
         # with nothing charged against the budget, and the bound would no
-        # longer cap scan time on pathological trees. Wholly denied
-        # subtrees are pruned before any candidate is yielded (see
-        # ``_iter_glob_candidates``), so their entries are never charged;
-        # denied entries that still surface (a denied directory the pattern
-        # names, a credential-shaped file) are charged like any other
-        # candidate. An exhausted scan sets `truncated` below even when few
-        # matches were kept, so a short walk is never reported as a
-        # complete answer.
+        # longer cap scan time on pathological trees. Results resolving
+        # outside the workspace are the one exception: they are dropped
+        # before charging, so links pointing outward cannot burn the budget.
+        # Directories are still descended, never pruned for being outside:
+        # a nested link can resolve back inside the workspace and stay
+        # eligible for matching. Wholly denied subtrees are pruned before
+        # any candidate is yielded (see ``_iter_glob_candidates``), so their
+        # entries are never charged; denied entries that still surface (a
+        # denied directory the pattern names, a credential-shaped file) are
+        # charged like any other candidate. An exhausted scan sets
+        # `truncated` below even when few matches were kept, so a short walk
+        # is never reported as a complete answer.
         collected: list[str] = []
         scanned = 0
         scan_exhausted = False
@@ -1379,15 +1385,19 @@ class FileSystemToolComponent(Component):
         # it never reached and branches it stopped part-way through.
         completed_branches: set[str] = set()
         for match in _iter_glob_candidates(base, pattern_parts, completed_branches, root_resolved):
+            try:
+                resolved_match = match.resolve()
+            except OSError:
+                resolved_match = None
+            if resolved_match is not None and not resolved_match.is_relative_to(root_resolved):
+                # Filtered before charging: an out-of-workspace result must
+                # not consume scan budget.
+                continue
             scanned += 1
             if scanned > GLOB_SCAN_CEILING:
                 scan_exhausted = True
                 break
-            try:
-                resolved_match = match.resolve()
-            except OSError:
-                continue
-            if not resolved_match.is_relative_to(root_resolved):
+            if resolved_match is None:
                 continue
             relative_match = str(resolved_match.relative_to(root_resolved))
             if _check_deny_list(relative_match):
@@ -1427,7 +1437,15 @@ class FileSystemToolComponent(Component):
                 str((base / name).relative_to(root_resolved))
                 for name in _unsearched_branches(base, pattern_parts, completed_branches, root_resolved)
             }
-            truncated_branches = sorted(set(truncated_branches) | unsearched)
+            # The ceiling can also stop inside base's own entry list: a wall
+            # of denied credential-shaped files before a later match leaves
+            # that later file unyielded, and files are not directories, so
+            # no branch hint names them. Listing the search base itself lets
+            # the agent retry `path=<base>` with a narrower `pattern`, which
+            # charges only the entries the narrowed pattern yields and so
+            # steps over the wall.
+            base_hint = str(base.relative_to(root_resolved)) or "."
+            truncated_branches = sorted(set(truncated_branches) | unsearched | {base_hint})
 
         return {
             "status": "ok",
