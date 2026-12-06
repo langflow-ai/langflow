@@ -598,6 +598,7 @@ async def _generate_flow_events(
     run_id: str | None = None,
     track_job_status: bool = True,
     propagate_pause: bool = False,
+    fail_on_component_error: bool = False,
     tweaks: dict | None = None,
     expose_error_details: bool = False,
     redact_build_params: bool = False,
@@ -860,12 +861,12 @@ async def _generate_flow_events(
             logger.exception("Error sorting vertices")
             return graph.sort_vertices()
 
-    # _build_vertex converts a component failure into an error output instead of raising, so the
-    # flow span cannot observe it. Remember the type here and hand it to the span after the walk.
-    build_error_type: str | None = None
+    # Keep the first failure after producing the vertex response so workflow clients can get
+    # both the failed vertex and a terminal error.
+    build_error: tuple[str, Exception] | None = None
 
     async def _build_vertex(vertex_id: str, graph: Graph, event_manager: EventManager) -> VertexBuildResponse:
-        nonlocal build_error_type
+        nonlocal build_error
         flow_id_str = str(flow_id)
         next_runnable_vertices = []
         top_level_vertices = []
@@ -900,15 +901,14 @@ async def _generate_flow_events(
             except Exception as exc:  # noqa: BLE001
                 # First failure wins. Sibling vertices in a layer are gathered concurrently, so
                 # last-writer-wins would make the reported type depend on scheduling order.
-                if build_error_type is None:
-                    build_error_type = type(exc).__name__
+                if build_error is None:
+                    build_error = (vertex_id, exc)
                 if isinstance(exc, ComponentBuildError):
-                    params = exc.message
                     tb = exc.formatted_traceback
                 else:
                     tb = traceback.format_exc()
                     await logger.aexception("Error building Component")
-                    params = format_exception_message(exc)
+                params = format_exception_message(exc)
                 error_message = params
                 client_error = error_details_for_client(
                     exc,
@@ -1153,11 +1153,14 @@ async def _generate_flow_events(
             tasks.append(task)
         try:
             await asyncio.gather(*tasks)
+            if fail_on_component_error and build_error is not None:
+                vertex_id, error = build_error
+                raise error
         except asyncio.CancelledError:
             # Callers drain background_tasks on their own schedule, and a
             # cancelled v2 stream relies on a response queue that may never
             # run. Use create_task() so trace cleanup does not depend on it.
-            cleanup_task = asyncio.create_task(graph.end_all_traces_in_context()())
+            cleanup_task = asyncio.create_task(graph.end_all_traces_in_context(outputs={"status": "cancelled"})())
             cleanup_tasks.add(cleanup_task)
             cleanup_task.add_done_callback(cleanup_tasks.discard)
             raise
@@ -1199,8 +1202,8 @@ async def _generate_flow_events(
                 await _build_job_svc.execute_with_status(_build_run_id, _run_vertex_build, keep_alive=True)
             else:
                 await _run_vertex_build()
-            if build_error_type is not None:
-                flow_span.record_error(build_error_type)
+            if build_error is not None:
+                flow_span.record_error(type(build_error[1]).__name__)
     except GraphPausedException as exc:
         # Non-terminal: persist the card to history, emit the pause event, end without on_end.
         from langflow.api.v2.hitl import persist_human_input_card

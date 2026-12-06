@@ -36,6 +36,7 @@ export type TriggerAction = (typeof TRIGGER_ACTIONS)[number];
 export const TRIGGER_STATE_REASONS = [
   "pending",
   "config_invalid",
+  "run_at_passed",
   "degraded",
   "paused",
   "paused_by_admin",

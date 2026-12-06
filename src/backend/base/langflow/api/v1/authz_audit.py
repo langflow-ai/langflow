@@ -28,7 +28,7 @@ router = APIRouter(prefix="/authz/audit", tags=["Authorization"], include_in_sch
 _MAX_PAGE_SIZE = 200
 
 AuditResultFilter = Literal["allow", "deny", "owner_override", "skip"]
-AuditActorTypeFilter = Literal["user", "api_key", "unknown", "anonymous_public"]
+AuditActorTypeFilter = Literal["user", "api_key", "unknown", "anonymous_public", "system"]
 
 
 class AuthzAuditLogRead(BaseModel):
@@ -66,7 +66,7 @@ async def list_audit_log(
     user_id: Annotated[UUID | None, Query(description="Filter by acting user id.")] = None,
     actor_type: Annotated[
         AuditActorTypeFilter | None,
-        Query(description="Filter by credential actor type; ``unknown`` also includes legacy rows without a type."),
+        Query(description="Filter by actor type; ``unknown`` also includes legacy rows without a type."),
     ] = None,
     actor_id: Annotated[
         UUID | None,
