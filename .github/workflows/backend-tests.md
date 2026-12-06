@@ -2,8 +2,9 @@
 
 `python_test.yml` delegates the complete backend unit suite to
 `backend-unit-tests.yml`. Integration, LFX, bundle and CLI jobs remain separate.
-Both supported Python endpoints run the full unit selection. Python 3.10 also
-collects coverage and publishes the existing Codecov report.
+The default backend matrix runs the full unit selection on Python 3.11 and 3.14.
+Scheduled nightlies test every version from Python 3.11 through 3.14. Python 3.11
+also collects coverage and publishes the existing Codecov report.
 
 ## Timing baselines
 

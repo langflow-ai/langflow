@@ -10,6 +10,8 @@ on:
       - ".github/workflows/conventional-labels.yml"
       - ".github/workflows/conventional-labels-on-validation.yml"
       - ".github/workflows/backend-unit-tests.yml"
+      - ".github/workflows/cross-platform-test.yml"
+      - ".github/workflows/nightly_build.yml"
       - ".github/workflows/python_test.yml"
       - ".github/workflows/store_pytest_durations.yml"
       - ".github/workflows/test-coverage-advisor.yml"
