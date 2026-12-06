@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import inspect
 import uuid
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, cast
 
@@ -731,6 +732,13 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
                     stream_input = Command(
                         resume={"decisions": self._build_resume_decisions(decision, action_requests)}
                     )
+            if not isinstance(stream_input, Command):
+                # A fresh (non-resume) run must not load messages left behind in the checkpointer
+                # by a previous completed iteration sharing the same run_id (e.g. inside a Loop).
+                delete_thread = getattr(agent.checkpointer, "adelete_thread", None)
+                if inspect.iscoroutinefunction(delete_thread):
+                    with suppress(NotImplementedError):
+                        await delete_thread(thread_id)
         stream = adapt_graph_events_to_executor_shape(
             agent.astream_events(stream_input, config=agent_config, version="v2")
         )

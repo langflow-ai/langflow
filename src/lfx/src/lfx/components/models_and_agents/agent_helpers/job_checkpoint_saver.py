@@ -125,6 +125,11 @@ class JobCheckpointSaver(BaseCheckpointSaver):
         if tuple_ is not None:
             yield tuple_
 
+    async def adelete_thread(self, thread_id: str) -> None:  # noqa: ARG002
+        """Clear persisted checkpoint state so a fresh run does not inherit prior messages."""
+        async with self._lock:
+            await self._save_blob(self._job_id, _KIND, "{}")
+
     def put(self, *args, **kwargs):
         raise NotImplementedError(_ASYNC_ONLY)
 

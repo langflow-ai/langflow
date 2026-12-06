@@ -1982,3 +1982,59 @@ async def test_legacy_agent_provider_options_are_filtered_by_active_scope(monkey
 
     assert build_config["agent_llm"]["options"] == ["OpenAI"]
     assert build_config["agent_llm"]["options_metadata"] == [{"icon": "OpenAI"}]
+
+
+@pytest.mark.asyncio
+async def test_gated_agent_in_repeated_runs_with_same_run_id_starts_fresh() -> None:
+    """Regression #16707: a gated Agent running across Loop iterations shares graph.run_id.
+
+    Each fresh (non-resume) run must not inherit messages from a previous completed run's
+    HITL checkpoint.
+    """
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage, HumanMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    from langchain_core.tools import tool
+    from lfx.components.models_and_agents.agent import AgentComponent
+    from lfx.schema.message import Message
+
+    class _EchoModel(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "echo"
+
+        def bind_tools(self, tools, **kwargs):  # noqa: ARG002
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ARG002
+            humans = [m.content for m in messages if isinstance(m, HumanMessage)]
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=f"saw {humans}"))])
+
+    @tool
+    def record(value: str) -> str:
+        """Record a value."""
+        return value
+
+    record.metadata = {"approval_actions": ["approve"]}
+
+    async def _run_iteration(text: str) -> str:
+        component = AgentComponent(_id="agent-loop-test")
+        component._vertex = SimpleNamespace(
+            graph=SimpleNamespace(run_id="loop-run-16707", session_id=None, flow_id=None, user_id=None)
+        )
+        component.set_attributes({"input_value": Message(text=text), "n_messages": 0})
+        with (
+            patch.object(type(component), "_get_llm", return_value=_EchoModel()),
+            patch.object(type(component), "get_agent_requirements", return_value=(_EchoModel(), [], [record])),
+            patch.object(
+                type(component), "send_message", new_callable=AsyncMock, side_effect=lambda message, **_: message
+            ),
+        ):
+            response = await component.message_response()
+        return response.text
+
+    first = await _run_iteration("row0")
+    second = await _run_iteration("row1")
+
+    assert first == "saw ['row0']"
+    assert second == "saw ['row1']"
