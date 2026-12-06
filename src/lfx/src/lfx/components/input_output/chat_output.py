@@ -117,7 +117,8 @@ class ChatOutput(ChatComponent):
         source, _, display_name, source_id = self.get_properties_from_source_component()
 
         # Create or use existing Message object
-        if isinstance(self.input_value, Message) and not self.is_connected_to_chat_input():
+        reuses_upstream_message = isinstance(self.input_value, Message) and not self.is_connected_to_chat_input()
+        if reuses_upstream_message:
             message = self.input_value
             # Update message properties
             message.text = text
@@ -138,16 +139,34 @@ class ChatOutput(ChatComponent):
         message.flow_id = self.graph.flow_id if hasattr(self, "graph") else None
         message.properties.source = self._build_source(source_id, display_name, source)
 
+        is_streamed = message.text_stream is not None
+        has_vertex = hasattr(self, "_vertex") and self._vertex is not None
+
+        # For non-streamed messages, upstream vertices have already finished, so
+        # attach accumulated token usage before the first write to avoid a second
+        # SELECT + UPDATE round-trip and duplicate add_message event.
+        if not is_streamed and has_vertex:
+            accumulated_usage = self._vertex._accumulate_upstream_token_usage()  # noqa: SLF001
+            if accumulated_usage:
+                if reuses_upstream_message:
+                    # Copy the Message, its backing data dict, and its Properties so
+                    # other consumers of the shared upstream Message do not observe
+                    # the accumulated usage written for ChatOutput.
+                    message = message.model_copy()
+                    message.data = dict(message.data)
+                    message.properties = message.properties.model_copy(update={"usage": accumulated_usage})
+                else:
+                    message.properties.usage = accumulated_usage
+
         # Store message if needed
         if message.session_id and self.should_store_message:
             stored_message = await self.send_message(message)
             self.message.value = stored_message
             message = stored_message
 
-        # Set accumulated token usage from all upstream LLM vertices.
-        # This must happen AFTER send_message() because streaming captures
-        # usage from chunks and would overwrite accumulated totals.
-        if hasattr(self, "_vertex") and self._vertex is not None:
+        # Streaming path: streaming captures usage from chunks inside send_message()
+        # and would overwrite accumulated totals, so accumulate and update afterwards.
+        if is_streamed and has_vertex:
             accumulated_usage = self._vertex._accumulate_upstream_token_usage()  # noqa: SLF001
             if accumulated_usage:
                 message.properties.usage = accumulated_usage
