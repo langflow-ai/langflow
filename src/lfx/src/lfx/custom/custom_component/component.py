@@ -6,6 +6,7 @@ import inspect
 import logging
 from collections.abc import AsyncIterator, Iterator, Mapping
 from copy import deepcopy
+from enum import Enum
 from functools import WRAPPER_ASSIGNMENTS, update_wrapper
 from pathlib import Path
 from textwrap import dedent
@@ -124,8 +125,64 @@ def _fallback_default(input_obj: Any) -> Any:
     return input_obj.value or None
 
 
+_IMMUTABLE_ATOM_TYPES = (str, int, float, bool, bytes, type(None))
+
+
+def _fast_copy_value(value: Any) -> Any:
+    """Cheaply deep-copy common definition-field values, falling back to ``deepcopy``."""
+    vtype = type(value)
+    if vtype in _IMMUTABLE_ATOM_TYPES or isinstance(value, Enum):
+        return value
+    if vtype is list:
+        return [_fast_copy_value(item) for item in value]
+    if vtype is dict:
+        return {key: _fast_copy_value(val) for key, val in value.items()}
+    if vtype is tuple:
+        return tuple(_fast_copy_value(item) for item in value)
+    if vtype is set:
+        return {_fast_copy_value(item) for item in value}
+    if isinstance(value, BaseModel):
+        return _structural_copy_model(value)
+    return deepcopy(value)
+
+
+def _structural_copy_model(model: BaseModel) -> Any:
+    """Structurally copy a Pydantic BaseModel without generic ``copy.deepcopy`` dispatch.
+
+    Preserves ``__pydantic_fields_set__``, ``__pydantic_extra__``, and
+    ``__pydantic_private__``. Falls back to ``model.model_copy(deep=True)`` for
+    subclasses that override ``__deepcopy__``.
+    """
+    cls = type(model)
+    if cls.__deepcopy__ is not BaseModel.__deepcopy__:
+        return deepcopy(model)
+
+    copied = cls.__new__(cls)
+    object.__setattr__(copied, "__dict__", {key: _fast_copy_value(val) for key, val in model.__dict__.items()})
+    object.__setattr__(copied, "__pydantic_fields_set__", set(model.__pydantic_fields_set__))
+    extra = model.__pydantic_extra__
+    object.__setattr__(
+        copied,
+        "__pydantic_extra__",
+        {key: _fast_copy_value(val) for key, val in extra.items()} if extra is not None else None,
+    )
+    private = model.__pydantic_private__
+    object.__setattr__(
+        copied,
+        "__pydantic_private__",
+        {key: _fast_copy_value(val) for key, val in private.items()} if private is not None else None,
+    )
+    return copied
+
+
+def _copy_definition(item: Any) -> Any:
+    if isinstance(item, BaseModel):
+        return _structural_copy_model(item)
+    return deepcopy(item)
+
+
 def _copy_component_template(items: list[Any]) -> list[Any]:
-    return [item.model_copy(deep=True) if isinstance(item, BaseModel) else deepcopy(item) for item in items]
+    return [_copy_definition(item) for item in items]
 
 
 def check_model_provider_policy(method):
@@ -503,7 +560,7 @@ class Component(CustomComponent):
         # shares cached output.value across concurrent requests (first result leaks to all).
         try:
             new_component._outputs_map = deepcopy(self._outputs_map, memo)
-        except Exception:  # noqa: BLE001
+        except Exception:
             # Why: an output.value can hold a non-deepcopyable object (e.g. a Langfuse
             # handler whose __new__ needs kw-only args); without this every tool call fails.
             logger.warning(
@@ -532,7 +589,7 @@ class Component(CustomComponent):
             try:
                 # Attempt to deepcopy the entire input object
                 new_inputs[k] = deepcopy(v, memo)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 # If deepcopy fails (e.g. due to RLock), handle the value carefully.
                 # Pydantic's model_copy(deep=False) creates a shallow copy.
                 logger.warning(
@@ -544,7 +601,7 @@ class Component(CustomComponent):
                 input_copy = v.model_copy()
                 try:
                     input_copy.value = deepcopy(v.value, memo)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     # Keep the original value (shallow copy) if it can't be deepcopied.
                     # WARNING: this shares a mutable reference between original and copy.
                     logger.warning(
@@ -752,9 +809,9 @@ class Component(CustomComponent):
             if output.name is None:
                 msg = "Output name cannot be None."
                 raise ValueError(msg)
-            # Deepcopy is required to avoid modifying the original component;
+            # Structural copy is required to avoid modifying the original component;
             # allows each instance of each component to modify its own output
-            self._outputs_map[output.name] = deepcopy(output)
+            self._outputs_map[output.name] = _copy_definition(output)
 
     def map_inputs(self, inputs: list[InputTypes]) -> None:
         """Maps the given inputs to the component.
@@ -773,7 +830,7 @@ class Component(CustomComponent):
                 msg = self.build_component_error_message("Input name cannot be None")
                 raise ValueError(msg)
             try:
-                self._inputs[input_.name] = deepcopy(input_)
+                self._inputs[input_.name] = _copy_definition(input_)
             except TypeError:
                 self._inputs[input_.name] = input_
 
@@ -782,7 +839,7 @@ class Component(CustomComponent):
                 telemetry_values[input_.name] = serialize(input_.value)
 
         # Cache for later O(1) retrieval
-        self._telemetry_input_values = telemetry_values if telemetry_values else None
+        self._telemetry_input_values = telemetry_values or None
 
     def _should_track_input(self, input_obj: InputTypes) -> bool:
         """Check if input should be tracked in telemetry."""
@@ -797,7 +854,7 @@ class Component(CustomComponent):
     def get_telemetry_input_values(self) -> dict[str, Any] | None:
         """Get cached telemetry input values. O(1) lookup, no iteration."""
         # Return all values including descriptive strings and None
-        return self._telemetry_input_values if self._telemetry_input_values else None
+        return self._telemetry_input_values or None
 
     def validate(self, params: dict) -> None:
         """Validates the component parameters.
