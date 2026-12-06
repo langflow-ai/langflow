@@ -241,11 +241,6 @@ textarea[class^="ag-"] {
   transition-duration: 1.5s;
 }
 
-span.token {
-  display: inline-block;
-  max-width: 100%;
-}
-
 pre code {
   max-width: 100%;
   display: inline-block;
