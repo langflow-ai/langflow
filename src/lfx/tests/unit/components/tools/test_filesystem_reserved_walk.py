@@ -602,12 +602,26 @@ class TestGlobDeniedSubtreePruning:
         for i in range(5):
             (shared / f"id_rsa_{i:02d}").write_text("x", encoding="utf-8")
         (shared / "notes.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+        # The walker delegates ``*`` to native ``Path.glob``, whose entry
+        # order is filesystem-dependent. Sort matches by name so the denied
+        # wall is charged before ``notes.txt``: the first scan must omit the
+        # file for the retry to demonstrate recovery instead of re-finding
+        # a match that was never lost.
+        native_glob = Path.glob
+
+        def name_sorted_glob(self: Path, pattern: str, **kwargs: object) -> list[Path]:
+            return sorted(native_glob(self, pattern, **kwargs), key=lambda match: match.name)
+
+        monkeypatch.setattr(Path, "glob", name_sorted_glob)
         component = _make_component(tmp_path, monkeypatch)
 
         result = component._glob_search("*")
 
         assert result.get("status") == "ok", result
         assert result["truncated"] is True, "the denied wall must exhaust the ceiling"
+        assert "notes.txt" not in result["matches"], (
+            "the denied wall was charged before notes.txt; the first scan must omit it"
+        )
         assert "." in result["truncated_branches"], "the search base holds unsearched files but no hint names it"
         retry = component._glob_search("notes.txt", path=".")
         assert retry.get("status") == "ok", retry
