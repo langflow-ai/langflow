@@ -56,8 +56,15 @@ class PineconeVectorStoreComponent(LCVectorStoreComponent):
             wrapped_embeddings = Float32Embeddings(self.embedding)
 
             # Convert distance strategy
-            distance_strategy = self.distance_strategy.replace(" ", "_").upper()
-            distance_strategy = DistanceStrategy[distance_strategy]
+            distance_strategy_map = {
+                "Cosine": DistanceStrategy.COSINE,
+                "Euclidean": DistanceStrategy.EUCLIDEAN_DISTANCE,
+                "Dot Product": DistanceStrategy.MAX_INNER_PRODUCT,
+            }
+            if self.distance_strategy in distance_strategy_map:
+                distance_strategy = distance_strategy_map[self.distance_strategy]
+            else:
+                distance_strategy = DistanceStrategy[self.distance_strategy.replace(" ", "_").upper()]
 
             # Initialize Pinecone instance with wrapped embeddings
             pinecone = PineconeVectorStore(
@@ -93,10 +100,11 @@ class PineconeVectorStoreComponent(LCVectorStoreComponent):
     def search_documents(self) -> list[Data]:
         """Search documents in the vector store."""
         try:
+            vector_store = self.build_vector_store()
+
             if not self.search_query or not isinstance(self.search_query, str) or not self.search_query.strip():
                 return []
 
-            vector_store = self.build_vector_store()
             docs = vector_store.similarity_search(
                 query=self.search_query,
                 k=self.number_of_results,
