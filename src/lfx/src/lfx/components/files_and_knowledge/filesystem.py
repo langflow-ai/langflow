@@ -168,7 +168,9 @@ _WINDOWS_FORBIDDEN_CHARS = frozenset('<>"|?*')
 _DENY_BASENAME_LITERALS = frozenset({".env", ".netrc", ".pgpass", ".htpasswd", "authorized_keys"})
 _DENY_BASENAME_PREFIXES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials")
 _DENY_BASENAME_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
-_DENY_PATH_FRAGMENTS = frozenset({".ssh", ".aws", ".gnupg", ".docker", ".kube", ".git"})
+# The reserved segments are included so glob/grep, which filter walked files
+# only through this list, cannot reach what `_validate_path` refuses.
+_DENY_PATH_FRAGMENTS = frozenset({".ssh", ".aws", ".gnupg", ".docker", ".kube", ".git", *RESERVED_SEGMENTS})
 
 
 def _check_deny_list(path: str) -> str | None:
