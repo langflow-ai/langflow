@@ -12,6 +12,7 @@ import type {
 import { extractLanguage, isCodeBlock } from "@/utils/codeBlockUtils";
 import ForwardedIconComponent from "../../common/genericIconComponent";
 import SimplifiedCodeTabComponent from "../codeTabsComponent";
+import { PlaygroundArtifactCard } from "./artifact/playground-artifact-card";
 import DurationDisplay from "./DurationDisplay";
 import HumanInputCard, { type HumanInputDecision } from "./HumanInputCard";
 import {
@@ -318,6 +319,16 @@ export default function ContentDisplay({
         />
       );
       break;
+
+    case "artifact":
+      contentData = <PlaygroundArtifactCard content={content} />;
+      break;
+
+    // A block type this build does not know renders nothing. Without this
+    // branch an unknown type still painted the empty 16px-padded wrapper
+    // below, which reads as a stray gap in the transcript.
+    default:
+      return null;
   }
 
   return (

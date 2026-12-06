@@ -34,6 +34,7 @@ jest.mock("../flowStore", () => ({
 
 import type { FlowType } from "@/types/flow";
 import useFlowsManagerStore from "../flowsManagerStore";
+import { usePlaygroundStore } from "../playgroundStore";
 
 describe("useFlowsManagerStore", () => {
   // Mock flow data
@@ -60,6 +61,7 @@ describe("useFlowsManagerStore", () => {
     jest.clearAllMocks();
     mockCloneDeep.mockImplementation((obj) => JSON.parse(JSON.stringify(obj)));
     mockResetFlow.mockClear();
+    usePlaygroundStore.getState().reset();
     mockSetNodes.mockClear();
     mockSetEdges.mockClear();
 
@@ -216,6 +218,59 @@ describe("useFlowsManagerStore", () => {
       expect(result.current.currentFlow).toBeUndefined();
       expect(result.current.currentFlowId).toBe("");
       expect(mockResetFlow).toHaveBeenCalledWith(undefined);
+    });
+
+    it("should discard pending streamed artifacts when the open flow changes", () => {
+      const { result } = renderHook(() => useFlowsManagerStore());
+      act(() => {
+        result.current.setCurrentFlow(mockFlow1);
+        usePlaygroundStore.getState().markArtifactStreamed("art-1", 2);
+      });
+
+      act(() => {
+        result.current.setCurrentFlow(mockFlow2);
+      });
+
+      expect(
+        usePlaygroundStore.getState().claimStreamedArtifact("art-1", 2),
+      ).toBe(false);
+    });
+
+    it("should discard pending streamed artifacts when the flow is left", () => {
+      const { result } = renderHook(() => useFlowsManagerStore());
+      act(() => {
+        result.current.setCurrentFlow(mockFlow1);
+        usePlaygroundStore.getState().markArtifactStreamed("art-1", 2);
+      });
+
+      // Leaving the flow page sets the current flow to undefined; coming back
+      // to the same flow must not hand the entry to a history card.
+      act(() => {
+        result.current.setCurrentFlow(undefined);
+        result.current.setCurrentFlow(mockFlow1);
+      });
+
+      expect(
+        usePlaygroundStore.getState().claimStreamedArtifact("art-1", 2),
+      ).toBe(false);
+    });
+
+    it("should keep pending streamed artifacts when the same flow is set again", () => {
+      const { result } = renderHook(() => useFlowsManagerStore());
+      act(() => {
+        result.current.setCurrentFlow(mockFlow1);
+        usePlaygroundStore.getState().markArtifactStreamed("art-1", 2);
+      });
+
+      // A save or a version adoption re-sets the open flow mid-run: the
+      // artifact that run produced must still open the panel.
+      act(() => {
+        result.current.setCurrentFlow({ ...mockFlow1, name: "Renamed" });
+      });
+
+      expect(
+        usePlaygroundStore.getState().claimStreamedArtifact("art-1", 2),
+      ).toBe(true);
     });
 
     it("should set flows and update current flow", () => {

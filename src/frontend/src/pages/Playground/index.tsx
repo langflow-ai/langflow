@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useParams } from "react-router-dom";
 import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
+import { PlaygroundArtifactDialog } from "@/components/core/chatComponents/artifact/playground-artifact-dialog";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
 import { CustomIOModal } from "@/customization/components/custom-new-modal";
@@ -128,6 +129,7 @@ export default function PlaygroundPage() {
           <></>
         </CustomIOModal>
       )}
+      <PlaygroundArtifactDialog />
     </main>
   );
 }

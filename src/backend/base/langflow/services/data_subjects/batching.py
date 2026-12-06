@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete, update
 from sqlmodel import col, select
 
+from langflow.services.database.models.artifact.model import PlaygroundArtifact, PlaygroundArtifactVersion
 from langflow.services.database.models.jobs.model import ExecutionSignal, Job, JobCheckpoint, JobEvent
 from langflow.services.database.models.traces.model import SpanTable, TraceTable
 
@@ -50,6 +51,16 @@ async def delete_job_batch(session: AsyncSession, *where: ColumnElement[bool]) -
     for child in (JobEvent, ExecutionSignal, JobCheckpoint):
         await session.exec(delete(child).where(col(child.job_id).in_(ids)))
     await session.exec(delete(Job).where(col(Job.job_id).in_(ids)))
+    return len(ids)
+
+
+async def delete_artifact_batch(session: AsyncSession, *where: ColumnElement[bool]) -> int:
+    """Delete up to ``BATCH_SIZE`` artifacts and their versions (SQLite does not cascade)."""
+    ids = list((await session.exec(select(PlaygroundArtifact.id).where(*where).limit(BATCH_SIZE))).all())
+    if not ids:
+        return 0
+    await session.exec(delete(PlaygroundArtifactVersion).where(col(PlaygroundArtifactVersion.artifact_id).in_(ids)))
+    await session.exec(delete(PlaygroundArtifact).where(col(PlaygroundArtifact.id).in_(ids)))
     return len(ids)
 
 

@@ -1,6 +1,30 @@
 import { useMessagesStore } from "@/stores/messagesStore";
+import { usePlaygroundStore } from "@/stores/playgroundStore";
+import { type ContentBlockItem, isGroupedBlock } from "@/types/chat";
 import type { Message } from "@/types/messages";
 import { removeMessages, updateMessage } from "./message-utils";
+
+/**
+ * Records the artifacts this message carries as streamed, so the transcript
+ * can open the panel for them. A build stream is the only place that can tell
+ * a newly produced artifact from one read back out of stored history, which
+ * looks identical by the time it reaches a card.
+ */
+const markStreamedArtifacts = (
+  blocks: ContentBlockItem[] | null | undefined,
+): void => {
+  for (const block of blocks ?? []) {
+    if (isGroupedBlock(block)) {
+      markStreamedArtifacts(block.contents);
+      continue;
+    }
+    if (block.type === "artifact") {
+      usePlaygroundStore
+        .getState()
+        .markArtifactStreamed(block.artifact_id, block.version);
+    }
+  }
+};
 
 /**
  * Handles message-related events from the build process.
@@ -13,6 +37,7 @@ export const handleMessageEvent = (
 ): boolean => {
   switch (eventType) {
     case "add_message": {
+      markStreamedArtifacts((data as Message).content_blocks);
       // Update React Query cache (internal playground)
       updateMessage(data as Message);
       // Update Zustand store (shareable playground / IOModal)

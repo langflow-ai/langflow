@@ -1,11 +1,21 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import type {
   CitationContent,
   ContentBlockItem,
   FileContent,
+  PlaygroundArtifactContent,
   UsageContent,
 } from "@/types/chat";
 import ContentDisplay from "../ContentDisplay";
+
+// The artifact card reads the artifact query cache, so these renders need the
+// provider the app always gives it.
+const render = (ui: ReactNode) =>
+  rtlRender(
+    <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>,
+  );
 
 // Typed factories so fixtures fail to compile when a content type's shape
 // drifts, instead of leaning on `as unknown as ContentBlockItem` everywhere.
@@ -17,6 +27,18 @@ const makeCitation = (
   props: Partial<CitationContent> = {},
 ): CitationContent => ({
   type: "citation",
+  ...props,
+});
+const makeArtifact = (
+  props: Partial<PlaygroundArtifactContent> = {},
+): PlaygroundArtifactContent => ({
+  type: "artifact",
+  artifact_id: "art-1",
+  artifact_key: "sales-report",
+  version: 2,
+  kind: "html",
+  title: "Sales report",
+  size_bytes: 1024,
   ...props,
 });
 const makeUsage = (props: Partial<UsageContent> = {}): UsageContent => ({
@@ -52,6 +74,11 @@ jest.mock("@/components/core/codeTabsComponent", () => ({
       {code}
     </pre>
   ),
+}));
+jest.mock("@/stores/flowStore", () => ({
+  __esModule: true,
+  // biome-ignore lint/suspicious/noExplicitAny: test selector stub
+  default: (selector: any) => selector({ isBuilding: false }),
 }));
 jest.mock("../DurationDisplay", () => ({
   __esModule: true,
@@ -538,6 +565,56 @@ describe("ContentDisplay", () => {
       expect(screen.getByText("Inner step")).toBeInTheDocument();
       expect(screen.getByText(/Tokens: 1 in \/ 2 out/)).toBeInTheDocument();
       expect(screen.getByText("Cited source")).toBeInTheDocument();
+    });
+
+    it("renders an artifact card nested inside a group", () => {
+      // The producing tool emits the artifact reference as a child of its
+      // ContentBlock group, which is where it has to render.
+      const nested = {
+        type: "group",
+        title: "Agent Steps",
+        contents: [makeArtifact()],
+      } as unknown as ContentBlockItem;
+      render(<ContentDisplay content={nested} chatId="t7" />);
+      expect(
+        screen.getByTestId("playground-artifact-card"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Sales report")).toBeInTheDocument();
+    });
+  });
+
+  describe("artifact", () => {
+    it("renders the card for a top-level artifact reference", () => {
+      render(<ContentDisplay content={makeArtifact()} chatId="t8" />);
+      expect(
+        screen.getByTestId("playground-artifact-card"),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/Version 2/)).toBeInTheDocument();
+    });
+  });
+
+  describe("unknown block type", () => {
+    it("renders nothing at all, not an empty padded box", () => {
+      const unknown = {
+        type: "quantum_telemetry",
+        payload: { a: 1 },
+      } as unknown as ContentBlockItem;
+      const { container } = render(
+        <ContentDisplay content={unknown} chatId="t9" />,
+      );
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    it("renders nothing even when the unknown block carries a duration", () => {
+      // The duration badge used to render on its own inside the padded box.
+      const unknown = {
+        type: "quantum_telemetry",
+        duration: 1200,
+      } as unknown as ContentBlockItem;
+      const { container } = render(
+        <ContentDisplay content={unknown} chatId="t10" />,
+      );
+      expect(container).toBeEmptyDOMElement();
     });
   });
 });
