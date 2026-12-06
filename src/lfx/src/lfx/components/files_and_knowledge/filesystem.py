@@ -371,9 +371,20 @@ def _iter_glob_candidates(
                 yield child
 
     for candidate in walk(base, "", pattern_parts):
-        if candidate in seen:
-            continue
-        seen.add(candidate)
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            resolved = None
+        # Only candidates the consumer can keep join the dedup set: outside
+        # results are dropped without charging, so storing them would let a
+        # link to a large external tree grow `seen` without bound.
+        # Unresolvable candidates stay (the consumer charges them like
+        # in-workspace ones); duplicates of outside candidates are simply
+        # yielded again and dropped again.
+        if resolved is None or resolved.is_relative_to(root_resolved):
+            if candidate in seen:
+                continue
+            seen.add(candidate)
         yield candidate
 
 
@@ -1367,10 +1378,11 @@ class FileSystemToolComponent(Component):
         # with nothing charged against the budget, and the bound would no
         # longer cap scan time on pathological trees. Results resolving
         # outside the workspace are the one exception: they are dropped
-        # before charging, so links pointing outward cannot burn the budget.
-        # Directories are still descended, never pruned for being outside:
-        # a nested link can resolve back inside the workspace and stay
-        # eligible for matching. Wholly denied subtrees are pruned before
+        # before charging, so links pointing outward cannot burn the budget;
+        # time spent traversing outside-workspace trees is therefore not
+        # capped by this ceiling. Directories are still descended, never
+        # pruned for being outside: a nested link can resolve back inside
+        # the workspace and stay eligible for matching. Wholly denied subtrees are pruned before
         # any candidate is yielded (see ``_iter_glob_candidates``), so their
         # entries are never charged; denied entries that still surface (a
         # denied directory the pattern names, a credential-shaped file) are

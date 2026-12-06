@@ -634,6 +634,38 @@ class TestGlobDeniedSubtreePruning:
         assert result["truncated"] is False
         assert "inner.txt" in result["matches"], "a nested link resolving back inside the workspace must stay eligible"
 
+    def test_dedup_set_skips_outside_workspace_candidates(self, tmp_path: Path) -> None:
+        """`seen` must not track candidates the consumer drops anyway.
+
+        Outside results are filtered out without consuming scan budget, so
+        storing them in the walker's dedup set would let a symlink to a
+        large external tree grow it without bound. In-workspace candidates
+        still join the set, and outside candidates are still yielded --
+        only traversal is unchanged; the consumer drops them as before.
+        """
+        shared = tmp_path / "shared"
+        shared.mkdir(parents=True, exist_ok=True)
+        (shared / "notes.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "g1.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+        try:
+            (shared / "link").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks unavailable on this platform")
+        root_resolved = shared.resolve()
+
+        gen = filesystem_module._iter_glob_candidates(shared, ("*",), set(), root_resolved)
+        yielded = [next(gen), next(gen)]
+
+        assert gen.gi_frame is not None, "expected two top-level candidates"
+        seen = gen.gi_frame.f_locals["seen"]
+        assert any(p.name == "notes.txt" for p in seen), "in-workspace candidates must stay deduplicated"
+        outside_seen = [p for p in seen if not p.resolve().is_relative_to(root_resolved)]
+        assert outside_seen == [], f"outside candidates stored in seen: {outside_seen}"
+        yielded_outside = [p for p in yielded if not p.resolve().is_relative_to(root_resolved)]
+        assert yielded_outside, "outside traversal must be unchanged"
+
 
 class TestGlobEquivalenceWithNativePathlib:
     """The pruned walker must return exactly what native ``Path.glob`` returns.
