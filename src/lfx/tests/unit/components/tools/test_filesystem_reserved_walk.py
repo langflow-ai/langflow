@@ -122,6 +122,44 @@ class TestGlobWalkReservation:
         assert hits == [], f"glob leaked uppercase reserved variant: {hits}"
         assert "notes.txt" in result["matches"]
 
+    def test_backslash_posix_name_is_not_a_reserved_segment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        r"""On POSIX a backslash is a filename character, not a separator.
+
+        Splitting every path with ``PureWindowsPath`` read a directory
+        named ``x\.components`` as the reserved ``.components`` segment,
+        so its benign files vanished from glob, grep, and read_file alike.
+        The shared predicates must split with this platform's separators:
+        real reserved directories stay blocked on both platforms, and all
+        three tools agree on backslash names.
+        """
+        if os.name == "nt":
+            pytest.skip("a backslash cannot appear inside a name on Windows")
+        shared = tmp_path / "shared"
+        shared.mkdir(parents=True, exist_ok=True)
+        weird = shared / "x\\.components"
+        weird.mkdir()
+        (weird / "notes.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+        component = _make_component(tmp_path, monkeypatch)
+
+        assert filesystem_module._check_deny_list("x\\.components/notes.txt") is None
+        assert filesystem_module._subtree_denied("x\\.components") is False
+        assert filesystem_module._check_deny_list(".components/notes.txt") is not None, (
+            "a real reserved directory must stay blocked after the separator fix"
+        )
+
+        glob_result = component._glob_search("**/*")
+        assert glob_result.get("status") == "ok", glob_result
+        assert "x\\.components/notes.txt" in glob_result["matches"], glob_result
+
+        grep_result = component._grep_search(BENIGN_TEXT, output_mode="files_with_matches")
+        assert grep_result.get("status") == "ok", grep_result
+        assert grep_result["matches"] == ["x\\.components/notes.txt"], grep_result
+
+        read_result = component._read_file("x\\.components/notes.txt")
+        assert read_result.get("status") == "ok", read_result
+
 
 class TestGrepWalkReservation:
     def test_grep_content_should_not_leak_reserved_content(self, component: FileSystemToolComponent) -> None:

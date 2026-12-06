@@ -183,6 +183,19 @@ _DENY_PATH_FRAGMENTS = frozenset({".ssh", ".aws", ".gnupg", ".docker", ".kube", 
 _CANONICAL_RESERVED: dict[str, str] = {seg.casefold(): seg for seg in RESERVED_SEGMENTS}
 
 
+def _path_parts(path: str) -> tuple[str, ...]:
+    r"""Split ``path`` into components using this platform's separators.
+
+    Windows separates on both ``/`` and ``\``; POSIX allows a literal
+    backslash inside a name, so splitting on it there would turn a
+    directory named ``x\.components`` into the reserved ``.components``
+    segment and hide benign files from glob, grep, and read_file alike.
+    """
+    if os.name == "nt":
+        return PureWindowsPath(path).parts
+    return PurePosixPath(path).parts
+
+
 def _reserved_segment_error(path: str) -> str | None:
     """Return the reservation error if any path component is reserved.
 
@@ -194,7 +207,7 @@ def _reserved_segment_error(path: str) -> str | None:
     canonical segment name (with leading dot) so they stay stable across
     modes and OSes ("Path component '.lfsig' is reserved").
     """
-    for part in PureWindowsPath(path).parts:
+    for part in _path_parts(path):
         canonical = _CANONICAL_RESERVED.get(part.casefold())
         if canonical is not None:
             return f"Path component {canonical!r} is reserved"
@@ -209,7 +222,7 @@ def _check_deny_list(path: str) -> str | None:
     # because the walk side only consulted the credential rules).
     if reserved_error := _reserved_segment_error(path):
         return reserved_error
-    parts = PureWindowsPath(path).parts
+    parts = _path_parts(path)
     if not parts:
         return None
     *directories, basename = parts
@@ -246,7 +259,7 @@ def _subtree_denied(rel: str) -> bool:
     """
     if _reserved_segment_error(rel):
         return True
-    return any(part.casefold() in _DENY_PATH_FRAGMENTS for part in PureWindowsPath(rel).parts)
+    return any(part.casefold() in _DENY_PATH_FRAGMENTS for part in _path_parts(rel))
 
 
 def _iter_glob_candidates(
