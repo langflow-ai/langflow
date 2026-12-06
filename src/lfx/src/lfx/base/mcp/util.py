@@ -2203,7 +2203,8 @@ class _PooledSessionClient:
         if not hasattr(session, "send_ping"):
             return session
         try:
-            await asyncio.wait_for(session.send_ping(), timeout=min(ping_timeout, get_session_validation_timeout()))
+            async with asyncio.timeout(min(ping_timeout, get_session_validation_timeout())):
+                await session.send_ping()
         except Exception as exc:  # noqa: BLE001
             if _is_ping_unsupported_error(exc):
                 return session
