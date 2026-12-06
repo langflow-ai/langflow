@@ -49,6 +49,18 @@ describe("SIDEBAR_BUNDLES", () => {
     );
   });
 
+  it("classifies Postyard as a sidebar bundle", () => {
+    expect(SIDEBAR_BUNDLES).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          display_name: "Postyard",
+          icon: "Mail",
+          name: "postyard",
+        }),
+      ]),
+    );
+  });
+
   it("classifies Microsoft 365 as a sidebar bundle", () => {
     expect(SIDEBAR_BUNDLES).toEqual(
       expect.arrayContaining([
