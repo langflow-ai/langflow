@@ -48,7 +48,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
 from langflow.services.deps import get_settings_service
-from langflow.services.maintenance.state import MAINTENANCE_REFUSAL, maintenance_enabled
+from langflow.services.maintenance.state import MAINTENANCE_REFUSAL, changes_here, maintenance_enabled
 
 try:
     import fcntl
@@ -82,6 +82,15 @@ _places = itertools.count()
 _DRAIN_POLL = 0.05
 # Set only after the middleware verifies the actual caller's credential.
 _maintenance_caller: ContextVar[UUID | None] = ContextVar("maintenance_caller", default=None)
+# Seconds that this process uses one read of the shared maintenance flag. Each write request asks
+# for the flag, and a database read for each of them takes a second connection from the pool for
+# every write. A change made by another process is therefore seen here within this time.
+MAINTENANCE_READ_TTL = 1.0
+# The last verified read: the event loop it was made on, the flag changes this process had made,
+# when the read began, and what it said.
+_maintenance_read: tuple[asyncio.AbstractEventLoop, int, float, bool] | None = None
+# The read under way, which concurrent requests share instead of each starting one.
+_maintenance_reading: tuple[asyncio.AbstractEventLoop, int, asyncio.Task[bool | None]] | None = None
 
 
 def is_paused() -> bool:
@@ -116,19 +125,49 @@ def is_paused() -> bool:
 
 
 async def is_database_paused() -> bool:
-    """Read the shared flag without caching another pod's maintenance decision."""
+    """Whether the shared flag, as last read within MAINTENANCE_READ_TTL, pauses changes."""
     return await _database_pause_status() is not False
 
 
 async def _database_pause_status() -> bool | None:
-    """Keep an unavailable flag distinct from a verified maintenance decision."""
+    """Keep an unavailable flag distinct from a verified maintenance decision.
+
+    A verified read is used again for MAINTENANCE_READ_TTL seconds, measured from when the read
+    began, until this process changes the flag. A read that fails is not kept: the next request
+    reads again.
+    """
+    global _maintenance_reading  # noqa: PLW0603
+    loop = asyncio.get_running_loop()
+    changes = changes_here()
+    read = _maintenance_read
+    if (
+        read is not None
+        and read[0] is loop
+        and read[1] == changes
+        and time.monotonic() - read[2] < MAINTENANCE_READ_TTL
+    ):
+        return read[3]
+    reading = _maintenance_reading
+    if reading is None or reading[0] is not loop or reading[1] != changes or reading[2].done():
+        reading = (loop, changes, loop.create_task(_read_maintenance_flag(loop, changes)))
+        _maintenance_reading = reading
+    # A request that is cancelled must not cancel the read that other requests wait for.
+    return await asyncio.shield(reading[2])
+
+
+async def _read_maintenance_flag(loop: asyncio.AbstractEventLoop, changes: int) -> bool | None:
+    global _maintenance_read  # noqa: PLW0603
+    began = time.monotonic()
     try:
         async with session_scope_readonly() as session:
-            return await maintenance_enabled(session)
+            enabled = await maintenance_enabled(session)
     except SQLAlchemyError:
         # A failed read cannot authorize a write while the shared flag is unknown.
         await logger.awarning("Maintenance status is unavailable. New changes are paused.")
         return None
+    if changes == changes_here():
+        _maintenance_read = (loop, changes, began, enabled)
+    return enabled
 
 
 async def writes_paused() -> bool:

@@ -18,6 +18,15 @@ if TYPE_CHECKING:
 
 MAINTENANCE_REFUSAL = "This instance is in maintenance mode."
 
+# Counts the flag changes made by this process, so that a cached read of the flag made before a change
+# here is not used after it. Changes made by another process are seen when the cached read expires.
+_changes_here = 0
+
+
+def changes_here() -> int:
+    """How many times this process has changed the maintenance flag."""
+    return _changes_here
+
 
 class MaintenanceStatus(BaseModel):
     maintenance: bool
@@ -29,7 +38,7 @@ class MaintenanceStatus(BaseModel):
 
 
 async def maintenance_enabled(session: AsyncSession) -> bool:
-    """Read from the database on each admission so another pod's change is visible."""
+    """Read the shared flag from the database."""
     statement = select(MaintenanceState.enabled).where(MaintenanceState.id == MAINTENANCE_ID)
     enabled = (await session.exec(statement)).first()
     return enabled is True
@@ -71,3 +80,5 @@ async def set_maintenance(
         msg = "Maintenance controls are not initialized. Apply database migrations first."
         raise RuntimeError(msg)
     await session.flush()
+    global _changes_here  # noqa: PLW0603
+    _changes_here += 1

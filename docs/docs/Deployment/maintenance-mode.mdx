@@ -29,6 +29,7 @@ It cannot refresh profiles or reconcile directory access while the database is p
 Local login still validates credentials but skips last-login bookkeeping and default initialization.
 The shared flag works independently of the instance migration feature and config directory.
 Clearing it restores ordinary writes without restarting the servers.
+Each server reads the flag at most once a second, so every server sees a change within one second.
 
 The status command reports queued and running jobs separately.
 Setting the flag does not cancel existing jobs.

@@ -134,6 +134,8 @@ async def test_an_unavailable_flag_never_authorizes_a_superuser_write(
     monkeypatch.setattr(
         migration_pause, "maintenance_enabled", AsyncMock(side_effect=OperationalError("read", {}, None))
     )
+    # The fixtures read the flag before the read starts to fail. Drop that read so the request reads again.
+    monkeypatch.setattr(migration_pause, "_maintenance_read", None)
     response = await client.post("/api/v1/flows/", json={"name": "refused"}, headers=logged_in_headers_super_user)
     assert response.status_code == 503
 
