@@ -44,7 +44,7 @@
     "basic-ftp": "^6.2.6",
     "source-map-js": "^1.2.2",
     "handlebars": "^4.7.10",
-    "minimatch": "^11.0.8",
+    "minimatch": "^11.0.10",
     "serialize-javascript": "^7.0.5",
     "undici": "^8.12.2",
     "postcss-selector-parser": "^7.1.6",
