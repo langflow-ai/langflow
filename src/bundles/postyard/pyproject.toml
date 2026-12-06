@@ -1,0 +1,42 @@
+[project]
+name = "lfx-postyard"
+version = "0.1.0"
+description = "Postyard mailbox components (read, draft, send a draft) as a standalone Langflow Extension Bundle."
+readme = "README.md"
+requires-python = ">=3.10,<3.16"
+license = { text = "MIT" }
+authors = [
+    { name = "Langflow", email = "contact@langflow.org" },
+]
+keywords = ["langflow", "lfx", "extension", "bundle", "postyard", "email"]
+
+# Runtime deps: lfx (the BUNDLE_API surface) and the Postyard SDK, whose only
+# dependency is httpx. The lfx floor is re-synced on ``make patch`` via
+# scripts/ci/sync_bundle_lfx_pin.py.
+dependencies = [
+    "lfx>=1.14.0.dev0,<2.0.0",
+    "postyard>=0.1.0,<1.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/langflow-ai/langflow"
+Documentation = "https://docs.langflow.org/extensions"
+Repository = "https://github.com/langflow-ai/langflow"
+
+[project.entry-points."langflow.extensions"]
+lfx-postyard = "lfx_postyard"
+
+[build-system]
+requires = ["hatchling==1.31.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lfx_postyard"]
+include = ["src/lfx_postyard/extension.json", "src/lfx_postyard/components/**/*.py"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/lfx_postyard",
+    "README.md",
+    "pyproject.toml",
+]

@@ -5325,6 +5325,41 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "PostyardCreateDraftComponent",
+      "target": "ext:postyard:PostyardCreateDraftComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "PostyardCreateReplyDraftComponent",
+      "target": "ext:postyard:PostyardCreateReplyDraftComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "PostyardListConversationsComponent",
+      "target": "ext:postyard:PostyardListConversationsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "PostyardListMailboxesComponent",
+      "target": "ext:postyard:PostyardListMailboxesComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "PostyardMarkHandledComponent",
+      "target": "ext:postyard:PostyardMarkHandledComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "PostyardReadConversationComponent",
+      "target": "ext:postyard:PostyardReadConversationComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "PostyardSendDraftComponent",
+      "target": "ext:postyard:PostyardSendDraftComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [
