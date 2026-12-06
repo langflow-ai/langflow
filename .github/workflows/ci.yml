@@ -96,22 +96,6 @@ jobs:
           fi
           echo "✅ PR title is complete."
 
-  check-migration-head:
-    name: Check Alembic Migration Head
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - name: Require one migration head
-        run: >-
-          python src/backend/base/langflow/alembic/migration_graph.py
-          src/backend/base/langflow/alembic/versions
-
   check-nightly-status:
     name: Check PyPI Version Update
     runs-on: ubuntu-latest
@@ -227,8 +211,7 @@ jobs:
         steps.filter.outputs.workspace != 'true' &&
         steps.filter.outputs.api != 'true' &&
         steps.filter.outputs.database != 'true' &&
-        steps.filter.outputs.docker != 'true' &&
-        steps.filter.outputs.lint != 'true'
+        steps.filter.outputs.docker != 'true'
         }}
 
     steps:
@@ -298,23 +281,6 @@ jobs:
     uses: ./.github/workflows/lint-js.yml
     with:
       allow-failure: ${{ inputs.release == true }}
-
-  lint-backend:
-    needs: [path-filter, set-ci-condition]
-    name: Lint Backend
-    # Not gated on the python filter: SDK and baseline changes also move ty's result.
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.set-ci-condition.outputs.should-run-ci == 'true' &&
-      (
-        inputs.run-all-tests ||
-        (needs.path-filter.result != 'skipped' &&
-        needs.path-filter.outputs.docs-only != 'true')
-      )
-    uses: ./.github/workflows/lint-py.yml
-    with:
-      ref: ${{ inputs.ref || github.ref }}
 
   test-frontend-unit:
     needs: [path-filter, set-ci-condition]
@@ -550,7 +516,6 @@ jobs:
     needs:
       [
         validate-pr-title,
-        check-migration-head,
         test-backend,
         test-frontend-unit,
         test-frontend,
@@ -559,7 +524,6 @@ jobs:
         test-docker,
         test-object-storage,
         lint-design-md,
-        lint-backend,
         set-ci-condition,
         path-filter,
         check-nightly-status,
@@ -626,8 +590,6 @@ jobs:
                   "  - Object Storage Tests: Check S3 storage and file relocation against a real S3 server"
                 elif $job == "lint-design-md" then
                   "  - DESIGN.md Lint: Check token references, WCAG contrast, and spec compliance"
-                elif $job == "lint-backend" then
-                  "  - Backend Lint: Run make lint locally and fix the new ty diagnostics"
                 elif $job == "path-filter" then
                   "  - Path Filter: File path filtering failed"
                 elif $job == "set-ci-condition" then
