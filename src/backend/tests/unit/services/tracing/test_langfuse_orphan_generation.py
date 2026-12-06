@@ -4,6 +4,7 @@ import asyncio
 import os
 import threading
 import uuid
+from typing import TypedDict
 from unittest.mock import patch
 
 import pytest
@@ -292,6 +293,124 @@ async def test_async_callback_manager_exports_attributed_generation_and_restores
         assert spans["async model"].parent.span_id == spans["flow"].context.span_id
         assert spans["async model"].attributes["user.id"] == "user"
         assert spans["async model"].attributes["session.id"] == "session"
+    finally:
+        client.shutdown()
+        provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_out_of_task_chain_end_preserves_the_next_sibling_observation():
+    from langchain_core.callbacks.manager import AsyncCallbackManager
+    from langflow.services.tracing.langfuse import LangFuseTracer
+    from lfx.services.tracing.base import callback_invocation_scope
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    client = _build_real_langfuse_client_or_skip(provider)
+    try:
+        with patch("langflow.services.tracing.langfuse._get_or_create_shared_client", return_value=client):
+            tracer = LangFuseTracer("flow - id", "chain", "project", uuid.uuid4())
+        handler = tracer.get_langchain_callback()
+        assert handler is not None
+        manager = AsyncCallbackManager([handler], inheritable_handlers=[handler])
+
+        with callback_invocation_scope([handler]):
+            root = await manager.on_chain_start(None, {}, name="LangGraph")
+            child = await root.get_child().on_chain_start(None, {}, name="before_model")
+            await asyncio.create_task(child.on_chain_end({}))
+            tool_run = await root.get_child().on_tool_start({"name": "calculator"}, "2*2", name="calculator")
+            await tool_run.on_tool_end("4")
+            await root.on_chain_end({})
+        tracer.end({}, {})
+
+        spans = {span.name: span for span in exporter.get_finished_spans()}
+        assert spans["before_model"].parent.span_id == spans["LangGraph"].context.span_id
+        assert spans["calculator"].parent.span_id == spans["LangGraph"].context.span_id
+    finally:
+        client.shutdown()
+        provider.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True], ids=["completed", "canceled"])
+async def test_langgraph_exports_nested_agent_steps(cancel):
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from langchain_core.runnables import RunnableConfig
+    from langchain_core.tools import tool
+    from langflow.services.tracing.langfuse import LangFuseTracer
+    from langgraph.graph import START, StateGraph
+    from lfx.services.tracing.base import callback_invocation_scope
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    model_started = asyncio.Event()
+
+    class Model(FakeListChatModel):
+        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+            if cancel:
+                model_started.set()
+                await asyncio.Event().wait()
+            return await super()._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    @tool
+    async def calculate(value: int) -> int:
+        """Double a value."""
+        return value * 2
+
+    class State(TypedDict):
+        answer: str
+
+    model = Model(responses=["answer"], disable_streaming=True)
+
+    async def agent_step(state: State, config: RunnableConfig) -> State:
+        await calculate.ainvoke({"value": 2}, config=config)
+        response = await model.ainvoke(state["answer"], config=config)
+        return {"answer": str(response.content)}
+
+    graph = StateGraph(State).add_node("agent_step", agent_step).add_edge(START, "agent_step").compile(name="LangGraph")
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    client = _build_real_langfuse_client_or_skip(provider)
+    try:
+        with patch("langflow.services.tracing.langfuse._get_or_create_shared_client", return_value=client):
+            tracer = LangFuseTracer("flow - id", "chain", "project", uuid.uuid4(), session_id="session")
+        tracer.add_trace("agent", "Agent", "agent", {})
+        handler = tracer.get_langchain_callback()
+        assert handler is not None
+
+        async def run():
+            with callback_invocation_scope([handler]):
+                async for _ in graph.astream_events({"answer": "hi"}, {"callbacks": [handler]}, version="v2"):
+                    pass
+
+        if cancel:
+            task = asyncio.create_task(run())
+            await asyncio.wait_for(model_started.wait(), timeout=5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            tracer.end({}, {}, metadata={"status": "cancelled"})
+        else:
+            await run()
+            tracer.end_trace("agent", "Agent")
+            tracer.end({}, {})
+
+        spans = {span.name: span for span in exporter.get_finished_spans()}
+        assert spans["Agent"].parent.span_id == spans["flow"].context.span_id
+        assert spans["LangGraph"].parent.span_id == spans["Agent"].context.span_id
+        assert spans["agent_step"].parent.span_id == spans["LangGraph"].context.span_id
+        assert spans["calculate"].parent.span_id == spans["agent_step"].context.span_id
+        assert spans["Model"].parent.span_id == spans["agent_step"].context.span_id
+        assert spans["Model"].attributes["session.id"] == "session"
+        if cancel:
+            for name in ("flow", "Agent", "LangGraph", "Model"):
+                assert spans[name].attributes["langfuse.observation.status_message"] == "Canceled"
     finally:
         client.shutdown()
         provider.shutdown()

@@ -66,6 +66,7 @@ def offline_resolver(tmp_path: Path):
         dependencies = ["upstream"] + ([str(guard)] if guard else [])
         for name, version, requirements in (
             ("litellm", "1.103.10", []),
+            ("litellm", "1.103.11", []),
             ("litellm", "1.109.0", []),
             ("litellm", "1.109.1", []),
             ("litellm", "1.109.5", []),
