@@ -1046,7 +1046,7 @@ async def test_legacy_canvas_explains_blocked_resume_before_the_action(
 
 
 # --------------------------------------------------------------------------- #
-# A trigger only a listener can feed, with no listener running (LE-3607)
+# A trigger only a listener can feed, with no listener running
 # --------------------------------------------------------------------------- #
 
 

@@ -1,4 +1,4 @@
-"""An armed trigger that only a listener can feed says when none is running (LE-3607).
+"""An armed trigger that only a listener can feed says when none is running.
 
 ``LANGFLOW_LISTENERS_MODE`` defaults to ``off``, and the API arms a Slack Socket
 Mode or Telegram polling trigger either way. It then read as Active and healthy
@@ -188,7 +188,7 @@ async def test_the_api_and_the_listener_agree_on_which_triggers_are_listened_to(
 async def test_an_armed_listener_trigger_says_when_no_listener_is_running(
     trigger_owner, make_connected_trigger, fields
 ) -> None:
-    """The LE-3607 report: listeners off by default, and the trigger read as Active and healthy."""
+    """Listeners are off by default, and the trigger read as Active and healthy."""
     shown = await _shown(await make_connected_trigger(**fields), trigger_owner)
 
     assert shown.state == "active"
