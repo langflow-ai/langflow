@@ -19,6 +19,7 @@ from httpx import AsyncClient, codes
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.jobs.model import Job, JobStatus
 from langflow.services.database.models.message.model import MessageTable
+from langflow.services.deps import get_job_service
 from lfx.services.deps import session_scope
 from sqlmodel import func, select
 
@@ -102,10 +103,10 @@ async def approval_flow(client, created_api_key, logged_in_headers):
             await session.delete(flow)
 
 
-async def _branch_message_count() -> int:
+async def _branch_message_count(senders=_BRANCH_SENDERS) -> int:
     """Messages written by either branch's Chat Output, i.e. after the Human Input node."""
     async with session_scope() as session:
-        query = select(func.count()).where(MessageTable.sender_name.in_(_BRANCH_SENDERS))
+        query = select(func.count()).where(MessageTable.sender_name.in_(senders))
         return (await session.exec(query)).one()
 
 
@@ -199,6 +200,44 @@ async def test_background_run_of_hitl_flow_still_suspends(client, created_api_ke
     job_id = response.json()["job_id"]
     assert await _wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.SUSPENDED
     assert await _branch_message_count() == before
+
+
+async def test_a_run_up_to_the_human_input_builds_nothing_past_it_after_the_decision(
+    client, created_api_key, approval_flow
+):
+    # "Run up to this component" on the Human Input, with a Chat Output beside it that is out of that scope too.
+    async with session_scope() as session:
+        flow = await session.get(Flow, UUID(approval_flow))
+        data = json.loads(json.dumps(flow.data))
+        side = json.loads(json.dumps(next(node for node in data["nodes"] if node["id"] == "OutYes")))
+        side["id"] = side["data"]["id"] = "Side"
+        side["data"]["node"]["template"]["sender_name"]["value"] = "SIDE"
+        output_types = side["data"]["node"]["template"]["input_value"]["input_types"]
+        data["nodes"].append(side)
+        data["edges"].append(_edge("In", "message", "ChatInput", "Side", "input_value", output_types))
+        flow.data = data
+        session.add(flow)
+    senders = (*_BRANCH_SENDERS, "SIDE")
+    before = await _branch_message_count(senders)
+    headers = {"x-api-key": created_api_key.api_key}
+
+    response = await client.post(
+        "api/v2/workflows",
+        json={"flow_id": approval_flow, "input_value": "hi", "mode": "background", "stop_component_id": "Ask"},
+        headers=headers,
+    )
+    job_id = response.json()["job_id"]
+    assert await _wait_for_status(job_id, {JobStatus.SUSPENDED, JobStatus.FAILED}) == JobStatus.SUSPENDED
+    pending = await get_job_service().get_pending_human_request(UUID(job_id))
+    resume = await client.post(
+        f"api/v2/workflows/{job_id}/resume",
+        json={"request_id": pending["request_id"], "decision": {"action_id": "approve"}},
+        headers=headers,
+    )
+
+    assert resume.status_code == codes.OK, resume.text
+    assert await _wait_for_status(job_id, {JobStatus.COMPLETED, JobStatus.FAILED}) == JobStatus.COMPLETED
+    assert await _branch_message_count(senders) == before
 
 
 def _tool_flow(approval_actions: list[str]) -> dict:
