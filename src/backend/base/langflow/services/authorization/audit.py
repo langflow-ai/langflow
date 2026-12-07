@@ -34,7 +34,7 @@ from langflow.services.auth.context import (
 from langflow.services.deps import get_settings_service
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from lfx.services.authorization import AuthorizationPrincipal
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -630,7 +630,7 @@ _deferred_guard_decisions: ContextVar[list[dict[str, Any]] | None] = ContextVar(
 
 
 @contextmanager
-def collect_guard_decisions(decisions: list[dict[str, Any]]) -> Iterator[None]:
+def collect_guard_decisions(decisions: list[dict[str, Any]]) -> Generator[None]:
     """Collect decisions from guards and authorization plugins under a database lock."""
     token = _deferred_guard_decisions.set(decisions)
     try:
