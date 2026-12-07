@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -29,6 +29,9 @@ class HookDecision(BaseModel):
 
 
 class HookBinding(FlowBinding):
+    # A hook is one output on one event: the same output can run on several events.
+    identity_fields: ClassVar[tuple[str, ...]] = ("on_event",)
+
     on_event: HookEvent
     priority: int = Field(default=0, ge=-10000, le=10000)
     mode: Literal["observe", "control"] = "observe"
