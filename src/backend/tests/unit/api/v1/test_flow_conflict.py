@@ -268,6 +268,64 @@ async def test_a_refused_racer_is_told_who_won(client: AsyncClient, logged_in_he
         assert detail["current_version_token"] != flow["version_token"]
 
 
+async def test_concurrent_losers_are_told_the_real_current_token(client: AsyncClient, logged_in_headers):
+    """The token a loser is shown is the one its "Keep my version" sends back, so it must be the flow's."""
+    import asyncio
+    from datetime import datetime
+
+    flow = await _create_flow(client, logged_in_headers)
+    headers = {**logged_in_headers, "If-Match": flow["version_token"]}
+
+    responses = await asyncio.gather(
+        *(
+            client.patch(f"api/v1/flows/{flow['id']}", json={"data": _graph(f"racer-{i}")}, headers=headers)
+            for i in range(4)
+        )
+    )
+    state = (await client.get(f"api/v1/flows/{flow['id']}/version-state", headers=logged_in_headers)).json()
+
+    refused = [r.json()["detail"] for r in responses if r.status_code == status.HTTP_409_CONFLICT]
+    assert refused, [r.status_code for r in responses]
+    for detail in refused:
+        assert detail["current_version_token"] == state["version_token"]
+        assert datetime.fromisoformat(detail["modified_at"]) == datetime.fromisoformat(state["updated_at"])
+    kept = await client.post(
+        f"api/v1/flows/{flow['id']}/overwrite",
+        json={"data": _graph("mine")},
+        headers={**logged_in_headers, "If-Match": refused[0]["current_version_token"]},
+    )
+    assert kept.status_code == status.HTTP_200_OK, kept.text
+
+
+async def test_a_loser_whose_rival_committed_mid_save_reports_the_rivals_token(client: AsyncClient, logged_in_headers):
+    """Forces the race: the rival commits after the loser has read the flow and before it claims the turn."""
+    from fastapi import HTTPException
+    from langflow.api.v1.flow_conflict import claim_version_token
+    from langflow.services.database.models.flow.model import Flow
+    from langflow.services.deps import session_scope
+
+    flow = await _create_flow(client, logged_in_headers)
+    read_token = uuid.UUID(flow["version_token"])
+    rival_token = uuid.uuid4()
+
+    async with session_scope() as loser:
+        db_flow = await loser.get(Flow, uuid.UUID(flow["id"]))
+        assert db_flow is not None
+        async with session_scope() as rival:
+            rival_flow = await rival.get(Flow, uuid.UUID(flow["id"]))
+            assert rival_flow is not None
+            rival_flow.version_token = rival_token
+            rival.add(rival_flow)
+
+        with pytest.raises(HTTPException) as refused:
+            await claim_version_token(loser, db_flow, read_token)
+
+    detail = refused.value.detail
+    assert refused.value.status_code == status.HTTP_409_CONFLICT
+    assert isinstance(detail, dict)
+    assert detail["current_version_token"] == str(rival_token)
+
+
 async def test_overwrite_replaces_the_flow_with_the_merged_graph(client: AsyncClient, logged_in_headers):
     flow = await _create_flow(client, logged_in_headers)
     theirs = await client.patch(
