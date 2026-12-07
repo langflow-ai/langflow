@@ -1,8 +1,12 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { IntegrationProviderRead } from "@/controllers/API/queries/connections";
+import type {
+  IntegrationCapabilityRead,
+  IntegrationProviderRead,
+} from "@/controllers/API/queries/connections";
 import "@/i18n";
+import slackManifest from "../../../../../../../bundles/slack/src/lfx_slack/components/slack/capabilities.v1.json";
 import ManageProvidersPanel from "../components/ManageProvidersPanel";
 
 jest.unmock("react-i18next");
@@ -74,6 +78,26 @@ const servicenow: IntegrationProviderRead = {
   ],
 };
 
+// Slack as the catalog lists it: a user profile, a bot profile, and an
+// app-level token profile that no OAuth registration covers.
+const slack: IntegrationProviderRead = {
+  ...google,
+  provider_id: "slack",
+  display_name: "Slack",
+  capabilities: slackManifest.capabilities.map((capability) => ({
+    ...capability,
+    allowed: true,
+  })) as IntegrationCapabilityRead[],
+};
+
+const slackScopes = (authProfileId: string) => [
+  ...new Set(
+    slackManifest.capabilities
+      .filter((capability) => capability.auth_profile_id === authProfileId)
+      .flatMap((capability) => capability.required_scopes),
+  ),
+];
+
 function renderPanel(providers: IntegrationProviderRead[]) {
   return render(
     <TooltipProvider>
@@ -129,6 +153,41 @@ describe("ManageProvidersPanel", () => {
     expect(mockSetSuccessData).toHaveBeenCalledWith({
       title: "Provider saved. Restart Langflow to finish applying it.",
     });
+  });
+
+  it.each([
+    ["user", "slack-user-oauth"],
+    ["bot", "slack-bot-install"],
+  ])(
+    "saves a Slack %s registration under the profile name the server accepts",
+    async (profile, authProfileId) => {
+      const user = userEvent.setup();
+      renderPanel([slack]);
+
+      await user.click(screen.getByTestId("manage-providers-add"));
+      expect(screen.getByLabelText("Runs as")).toHaveValue("user");
+      await user.selectOptions(screen.getByLabelText("Runs as"), profile);
+      await user.type(screen.getByLabelText("Client ID"), "client-1");
+      await user.type(screen.getByLabelText("Client secret"), "s3cret");
+      await user.click(screen.getByTestId("manage-providers-save"));
+
+      await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+      const { id, registration } = mockSave.mock.calls[0][0];
+      expect(id).toBe("slack-work");
+      // The server reads "user" or "bot" here, never the catalog profile ID.
+      expect(registration).toMatchObject({ provider: "slack", profile });
+      expect(registration.scopes).toEqual(slackScopes(authProfileId));
+      // An app-level token scope is not one an OAuth install can request.
+      expect(registration.scopes).not.toContain("connections:write");
+    },
+  );
+
+  it("offers no profile choice for a provider with one OAuth profile", async () => {
+    const user = userEvent.setup();
+    renderPanel([google]);
+
+    await user.click(screen.getByTestId("manage-providers-add"));
+    expect(screen.queryByLabelText("Runs as")).not.toBeInTheDocument();
   });
 
   it("opens the form in a dialog and closes it on cancel", async () => {

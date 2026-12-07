@@ -51,8 +51,23 @@ const RESTART_HINTS: Partial<
 
 type ClientType = "confidential" | "public";
 
+/** A registration names its profile by who the provider's token acts as. */
+type RegistrationProfile = "user" | "bot";
+
+interface OAuthProfile {
+  profile: RegistrationProfile;
+  /** The catalog's ID for the profile, which its capabilities carry. */
+  authProfileId: string;
+}
+
+const PROFILE_KEYS = {
+  user: "connections.identity.user_delegated",
+  bot: "connections.identity.bot",
+} as const;
+
 interface ProviderForm {
   provider: string;
+  profile: RegistrationProfile;
   id: string;
   /** The administrator typed the ID, so a provider change keeps it. */
   idEdited: boolean;
@@ -67,14 +82,27 @@ interface ProviderForm {
   registration?: Record<string, unknown>;
 }
 
-/** OAuth profiles are the ones a provider does not list as manual-token profiles. */
-function oauthProfile(provider: IntegrationProviderRead): string | undefined {
+/**
+ * OAuth profiles are the ones a provider does not list as manual-token profiles.
+ * A registration names one by identity ("user" or "bot"), not by its catalog
+ * ID, so each identity takes the first catalog profile that has it. For a
+ * Slack bot that is the OAuth install, listed ahead of the app-level token.
+ */
+function oauthProfiles(provider: IntegrationProviderRead): OAuthProfile[] {
   const manual = new Set(
     (provider.manual_token_profiles ?? []).map((profile) => profile.id),
   );
-  return provider.capabilities
-    .map((capability) => capability.auth_profile_id)
-    .find((profile) => !manual.has(profile));
+  const profiles = new Map<RegistrationProfile, string>();
+  for (const capability of provider.capabilities) {
+    if (manual.has(capability.auth_profile_id)) continue;
+    const profile = capability.identity === "bot" ? "bot" : "user";
+    if (!profiles.has(profile))
+      profiles.set(profile, capability.auth_profile_id);
+  }
+  return [...profiles].map(([profile, authProfileId]) => ({
+    profile,
+    authProfileId,
+  }));
 }
 
 /** Suggest the distinct scopes required by capabilities using this OAuth profile. */
@@ -97,11 +125,15 @@ function defaultRegistrationId(providerId: string, taken: Set<string>) {
 function emptyForm(
   provider: IntegrationProviderRead | undefined,
   taken: Set<string>,
+  profile?: RegistrationProfile,
 ): ProviderForm {
   const providerId = provider?.provider_id ?? "";
-  const profile = provider ? oauthProfile(provider) : undefined;
+  const profiles = provider ? oauthProfiles(provider) : [];
+  const selected =
+    profiles.find((item) => item.profile === profile) ?? profiles[0];
   return {
     provider: providerId,
+    profile: selected?.profile ?? "user",
     id: providerId ? defaultRegistrationId(providerId, taken) : "",
     idEdited: false,
     clientId: "",
@@ -111,7 +143,10 @@ function emptyForm(
       ? (callbackUrl(providerId, window.location.origin) ?? "")
       : "",
     tenant: "",
-    scopes: provider && profile ? providerScopes(provider, profile) : "",
+    scopes:
+      provider && selected
+        ? providerScopes(provider, selected.authProfileId)
+        : "",
     replacing: false,
   };
 }
@@ -125,6 +160,7 @@ function savedForm(saved: SavedOAuthRegistrationRead): ProviderForm {
   const scopes = Array.isArray(registration.scopes) ? registration.scopes : [];
   return {
     provider: text(registration.provider),
+    profile: registration.profile === "bot" ? "bot" : "user",
     id: saved.id,
     idEdited: true,
     clientId: text(registration.client_id),
@@ -174,7 +210,7 @@ export default function ManageProvidersPanel({
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
 
   const oauthProviders = useMemo(
-    () => providers.filter((provider) => oauthProfile(provider)),
+    () => providers.filter((provider) => oauthProfiles(provider).length > 0),
     [providers],
   );
   const savedQuery = useSavedOAuthRegistrationsQuery();
@@ -249,16 +285,13 @@ export default function ManageProvidersPanel({
       setErrorData({ title: problem });
       return;
     }
-    const provider = oauthProviders.find(
-      (item) => item.provider_id === form.provider,
-    );
     // An instance URL is compared exactly, so a trailing slash would not match.
     const tenant = form.tenant.trim().replace(/\/+$/, "");
     const previousTenant = text(form.registration?.tenant).replace(/\/+$/, "");
     // The same shape the server reads from LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS.
     const registration = {
       ...(form.registration ?? {
-        profile: provider ? oauthProfile(provider) : "user",
+        profile: form.profile,
         owner: deploymentContext === "hosted" ? "langflow" : "customer",
         context: deploymentContext,
       }),
@@ -319,6 +352,10 @@ export default function ManageProvidersPanel({
   };
 
   const tenantExample = form ? REQUIRED_TENANT.get(form.provider) : undefined;
+  const formProvider = oauthProviders.find(
+    (item) => item.provider_id === form?.provider,
+  );
+  const formProfiles = formProvider ? oauthProfiles(formProvider) : [];
 
   return (
     <div className="flex flex-col gap-6 pb-10" data-testid="manage-providers">
@@ -402,6 +439,33 @@ export default function ManageProvidersPanel({
                     }
                   />
                 </div>
+                {formProfiles.length > 1 && (
+                  <div className="flex flex-col gap-1.5 md:col-span-2">
+                    <Label htmlFor="provider-config-profile">
+                      {t("connections.add.identity")}
+                    </Label>
+                    <select
+                      id="provider-config-profile"
+                      className="h-9 rounded-md border border-control bg-background px-2 text-sm"
+                      value={form.profile}
+                      disabled={form.replacing}
+                      onChange={(event) => {
+                        const next = emptyForm(
+                          formProvider,
+                          takenIds,
+                          event.target.value as RegistrationProfile,
+                        );
+                        update({ profile: next.profile, scopes: next.scopes });
+                      }}
+                    >
+                      {formProfiles.map(({ profile }) => (
+                        <option key={profile} value={profile}>
+                          {t(PROFILE_KEYS[profile])}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="provider-config-client-id">
                     {t("connections.providers.form.clientId")}
