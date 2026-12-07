@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 
 @pytest.mark.parametrize("cancellation", ["task", "cancel_scope"])
 async def test_cancelling_a_write_transaction_releases_the_sqlite_write_lock(tmp_path, cancellation):
+    """SQLAlchemy before 2.0.59 leaked the aiosqlite cursor here and kept the write lock (sqlalchemy#13831)."""
     settings = Settings.model_construct(
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'langflow.db'}",
         config_dir=str(tmp_path),
@@ -20,8 +21,6 @@ async def test_cancelling_a_write_transaction_releases_the_sqlite_write_lock(tmp
     service = DatabaseService(SimpleNamespace(settings=settings))
     loop = asyncio.get_running_loop()
     running, release = asyncio.Event(), threading.Event()
-    used, closed = [], []
-    event.listen(service.engine.sync_engine, "close", lambda dbapi_connection, _record: closed.append(dbapi_connection))
 
     def block_until_released():
         loop.call_soon_threadsafe(running.set)
@@ -31,7 +30,6 @@ async def test_cancelling_a_write_transaction_releases_the_sqlite_write_lock(tmp
     async def write_then_read():
         async with service.engine.begin() as connection:
             raw = await connection.get_raw_connection()
-            used.append(raw.dbapi_connection)
             await raw.driver_connection.create_function("block_until_released", 0, block_until_released)
             await connection.exec_driver_sql("UPDATE counter SET value = 1")
             await connection.exec_driver_sql("SELECT block_until_released()")
@@ -60,11 +58,10 @@ async def test_cancelling_a_write_transaction_releases_the_sqlite_write_lock(tmp
                 task_group.start_soon(write_in_scope)
                 await asyncio.wait_for(running.wait(), 5)
                 scope.cancel()
-            # A cancel scope cancels every await until the task leaves it, including the rollback
-            # that waits behind the blocked SELECT, so the task group exits before the release.
+            # A cancel scope cancels every await until the task leaves it, including the cursor and
+            # connection closes queued behind the blocked SELECT, so the group exits before the release.
             release.set()
 
-        assert used[0] in closed
         async with service.engine.begin() as connection:
             assert (await connection.exec_driver_sql("SELECT value FROM counter")).scalar() == 0
             await connection.exec_driver_sql("UPDATE counter SET value = 2")

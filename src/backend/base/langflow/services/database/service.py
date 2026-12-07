@@ -6,7 +6,7 @@ import re
 import sqlite3
 import sys
 import time
-from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
@@ -278,24 +278,6 @@ def _is_sqlite_memory_database(database_url: str, connect_args: Mapping[str, obj
     """Match SQLite's actual filename and URI options, including literal file names."""
     target = sqlite_database_target(database_url, connect_args)
     return target is not None and target.in_memory
-
-
-@event.listens_for(Engine, "invalidate")
-def _roll_back_invalidated_sqlite_connection(dbapi_connection, _connection_record, exception) -> None:
-    """Roll back an aiosqlite connection invalidated by a cancellation before SQLAlchemy closes it.
-
-    SQLAlchemy's aiosqlite cursor leaks when a cancellation interrupts it, and sqlite3 (Python 3.11+)
-    defers the close until that cursor is garbage collected. The open transaction keeps the database write
-    lock until then, so every other writer fails with "database is locked". Delete this once the
-    sqlalchemy floor includes the fix for https://github.com/sqlalchemy/sqlalchemy/issues/13831.
-    """
-    if isinstance(exception, asyncio.CancelledError) and isinstance(
-        dbapi_connection, dialect_sqlite.aiosqlite.AsyncAdapt_aiosqlite_connection
-    ):
-        # Anything raised here makes the pool skip closing the connection. A cancel scope cancels
-        # this wait too, after aiosqlite has already queued the rollback.
-        with suppress(Exception, asyncio.CancelledError):
-            dbapi_connection.rollback()
 
 
 class DatabaseService(Service):
