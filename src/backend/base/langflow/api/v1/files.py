@@ -8,7 +8,7 @@ from http import HTTPStatus
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,7 +19,7 @@ from lfx.services.settings.service import SettingsService
 from lfx.utils.file_path_security import flow_storage_scope
 from lfx.utils.helpers import build_content_type_from_extension
 from python_multipart.exceptions import MultipartParseError
-from starlette.datastructures import UploadFile
+from starlette.datastructures import FormData, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from langflow.api.utils import (
@@ -35,7 +35,7 @@ from langflow.api.v1.schemas import UploadFileResponse
 from langflow.services.auth.context import current_auth_is_restricted_api_key
 from langflow.services.authorization import FlowAction, ensure_flow_permission
 from langflow.services.database.models.flow.model import Flow
-from langflow.services.database.models.user.model import User
+from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import get_settings_service, get_storage_service
 from langflow.services.storage.service import StorageService
 
@@ -196,6 +196,21 @@ class _InvalidUploadBoundary(MultiPartException):
         super().__init__("Invalid multipart formatting")
 
 
+# The body cap counts the multipart delimiters and part headers too; the stored file is checked exactly.
+_MULTIPART_FRAMING_ALLOWANCE = 64 * 1024
+
+
+class _UploadTooLarge(MultiPartException):
+    """A flow upload body past the route's size limit."""
+
+    def __init__(self, max_size_mb: int) -> None:
+        super().__init__(_too_large_detail(max_size_mb))
+
+
+def _too_large_detail(max_size_mb: int) -> str:
+    return f"File size is larger than the maximum file size {max_size_mb}MB."
+
+
 def _upload_boundary(request: Request) -> bytes:
     content_type = request.headers.get("content-type", "")
     if "multipart/form-data" not in content_type or "boundary=" not in content_type:
@@ -210,12 +225,18 @@ def _upload_boundary(request: Request) -> bytes:
     return f"--{boundary}".encode()
 
 
-async def _validated_upload_stream(request: Request, boundary: bytes) -> AsyncIterator[bytes]:
-    """Validate the first and last delimiters as the parser spools the file."""
+async def _validated_upload_stream(
+    request: Request, boundary: bytes, max_size_mb: int | None = None
+) -> AsyncIterator[bytes]:
+    """Validate the first and last delimiters as the parser spools the file, and stop a body past the limit."""
     closing_boundary = boundary + b"--"
     tail_size = len(closing_boundary) + 2
     prefix = tail = b""
+    received = 0
     async for chunk in request.stream():
+        received += len(chunk)
+        if max_size_mb is not None and received > max_size_mb * 1024 * 1024 + _MULTIPART_FRAMING_ALLOWANCE:
+            raise _UploadTooLarge(max_size_mb)
         if len(prefix) < len(boundary):
             prefix += chunk[: len(boundary) - len(prefix)]
             if not boundary.startswith(prefix):
@@ -270,58 +291,69 @@ async def upload_file(
     # Return the connection used by the flow lookup to the pool before reading the upload.
     await release_db_transaction(session)
 
-    # A declared UploadFile parameter makes FastAPI parse the form before running auth dependencies.
-    boundary = _upload_boundary(request)
-    parser = MultiPartParser(request.headers, _validated_upload_stream(request, boundary))
-    try:
-        form = await parser.parse()
-    except _InvalidUploadBoundary as exc:
-        raise HTTPException(status_code=422, detail=exc.message) from exc
-    except MultiPartException as exc:
-        raise HTTPException(status_code=400, detail=exc.message) from exc
-    except MultipartParseError as exc:
-        raise HTTPException(status_code=400, detail="There was an error parsing the body") from exc
-
-    try:
-        file = form.get("file")
-        if not isinstance(file, UploadFile):
-            error = (
-                {"type": "missing", "msg": "Field required"}
-                if file is None
-                else {"type": "value_error", "msg": "Expected an uploaded file"}
-            )
-            raise RequestValidationError([{**error, "loc": ("body", "file")}])
-        return await _store_flow_upload(file, flow_id, current_user, storage_service, settings_service)
-    finally:
-        await form.close()
-
-
-async def _store_flow_upload(
-    file: UploadFile,
-    flow_id: UUID,
-    current_user: CurrentActiveUser,
-    storage_service: StorageService,
-    settings_service: SettingsService,
-) -> UploadFileResponse:
     try:
         max_file_size_upload = settings_service.settings.max_file_size_upload
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
+    # A declared UploadFile parameter makes FastAPI parse the form before running auth dependencies.
+    form = await _parse_upload_form(request)
+    try:
+        file = _form_upload_file(form)
+        return await _store_flow_upload(file, flow_id, current_user, storage_service, max_file_size_upload)
+    finally:
+        await form.close()
+
+
+async def _parse_upload_form(request: Request, *, max_size_mb: int | None = None) -> FormData:
+    boundary = _upload_boundary(request)
+    parser = MultiPartParser(request.headers, _validated_upload_stream(request, boundary, max_size_mb))
+    try:
+        return await parser.parse()
+    except _InvalidUploadBoundary as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from exc
+    except _UploadTooLarge as exc:
+        raise HTTPException(status_code=413, detail=exc.message) from exc
+    except MultiPartException as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    except MultipartParseError as exc:
+        raise HTTPException(status_code=400, detail="There was an error parsing the body") from exc
+
+
+def _form_upload_file(form: FormData) -> UploadFile:
+    file = form.get("file")
+    if not isinstance(file, UploadFile):
+        error = (
+            {"type": "missing", "msg": "Field required"}
+            if file is None
+            else {"type": "value_error", "msg": "Expected an uploaded file"}
+        )
+        raise RequestValidationError([{**error, "loc": ("body", "file")}])
+    return file
+
+
+async def _store_flow_upload(
+    file: UploadFile,
+    flow_id: UUID,
+    current_user: User | UserRead,
+    storage_service: StorageService,
+    max_size_mb: int,
+    *,
+    unguessable_name: bool = False,
+) -> UploadFileResponse:
     if file.size == 0:
         raise HTTPException(status_code=400, detail=EMPTY_FILE_DETAIL)
 
-    if file.size > max_file_size_upload * 1024 * 1024:
-        raise HTTPException(
-            status_code=413, detail=f"File size is larger than the maximum file size {max_file_size_upload}MB."
-        )
+    if file.size > max_size_mb * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=_too_large_detail(max_size_mb))
 
     from langflow.api.v2.files import save_file_routine  # v2's router imports would loop back here
 
     try:
         timestamp = datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
         file_name = file.filename or await asyncio.to_thread(_spooled_sha256, file.file)
-        full_file_name = f"{timestamp}_{file_name}"
+        # The public run accepts any name in the flow's folder, so a visitor's key must not be guessable.
+        full_file_name = f"{timestamp}_{uuid4().hex}_{file_name}" if unguessable_name else f"{timestamp}_{file_name}"
         folder = flow_storage_scope(flow_id)
         # Streamed as the v2 route streams: reading the body whole took an Editor's memory up by
         # twice the file's size.

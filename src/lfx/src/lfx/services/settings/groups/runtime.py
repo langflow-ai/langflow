@@ -381,6 +381,16 @@ class RuntimeSettings(BaseModel):
     max_file_size_upload: int = 1024
     """The maximum file size for the upload in MB."""
 
+    public_max_file_size_upload: int = Field(default=10, gt=0)
+    """The maximum size, in MB, of a file a shareable-playground visitor attaches without owning
+    the flow (LANGFLOW_PUBLIC_MAX_FILE_SIZE_UPLOAD). Anyone with the link can upload, so the limit
+    stays well below max_file_size_upload, which still caps it."""
+
+    @property
+    def public_upload_limit_mb(self) -> int:
+        """The limit a visitor's upload gets: public_max_file_size_upload, never above max_file_size_upload."""
+        return min(self.public_max_file_size_upload, self.max_file_size_upload)
+
     url_component_max_response_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
     """Maximum encoded or decoded size, in bytes, of a single response body the URL component
     will read (LANGFLOW_URL_COMPONENT_MAX_RESPONSE_BYTES). Bounds memory use against a huge or
