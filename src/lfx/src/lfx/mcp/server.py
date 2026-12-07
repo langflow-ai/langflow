@@ -303,22 +303,30 @@ async def login(username: str, password: str, server_url: str | None = None) -> 
 def _project_uuid(project_id: str) -> str:
     try:
         return str(UUID(project_id))
-    except ValueError:
+    except (ValueError, AttributeError, TypeError):
         msg = f"project_id {project_id!r} is not a valid UUID; use an id from list_projects"
         raise ValueError(msg) from None
 
 
-async def _require_project(project_id: str | None) -> str | None:
+async def _visible_projects() -> dict[str, dict[str, Any]]:
+    return {p["id"]: p for p in await _get_client().get("/projects/")}
+
+
+async def _require_project(project_id: str | None, *, owned_only: bool = False) -> str | None:
     """Return the canonical project id, or raise if the caller cannot use it.
 
     The API files an unknown or foreign folder id under the default project without an error,
     so the check has to happen here, before anything is created or moved.
     """
-    if not project_id:
+    if project_id is None:
         return None
     pid = _project_uuid(project_id)
-    if pid not in {p["id"] for p in await _get_client().get("/projects/")}:
+    project = (await _visible_projects()).get(pid)
+    if project is None:
         msg = f"Unknown project_id {project_id}; use an id from list_projects"
+        raise ValueError(msg)
+    if owned_only and project.get("is_owner") is False:
+        msg = f"Cannot move a flow into shared project {project_id}. Move targets must be projects you own."
         raise ValueError(msg)
     return pid
 
@@ -331,18 +339,22 @@ def _check_landed(flow_id: str, project_id: str | None, flow: dict[str, Any]) ->
         raise ValueError(msg)
 
 
-async def _post_flow(flow: dict[str, Any], project_id: str | None) -> dict[str, Any]:
-    pid = await _require_project(project_id)
-    if pid:
-        flow["folder_id"] = pid
+async def _create_flow_record(flow: dict[str, Any], project_id: str | None) -> dict[str, Any]:
+    if project_id is not None:
+        flow["folder_id"] = project_id
     result = await _get_client().post("/flows/", json_data=flow)
-    _check_landed(result["id"], pid, result)
+    _check_landed(result["id"], project_id, result)
     return {
         "id": result["id"],
         "name": result["name"],
         "description": result.get("description", ""),
         "project_id": result.get("folder_id"),
     }
+
+
+async def _post_flow(flow: dict[str, Any], project_id: str | None) -> dict[str, Any]:
+    pid = await _require_project(project_id)
+    return await _create_flow_record(flow, pid)
 
 
 @mcp.tool()
@@ -541,7 +553,7 @@ async def list_flows(query: str | None = None, project_id: str | None = None) ->
         query: Optional filter by name (case-insensitive).
         project_id: Optional filter to the flows in one project (from list_projects).
     """
-    wanted_project = _project_uuid(project_id) if project_id else None
+    wanted_project = _project_uuid(project_id) if project_id is not None else None
     flows = await _get_client().get("/flows/")
     results = []
     for f in flows:
@@ -577,6 +589,7 @@ async def get_flow_info(flow_id: str) -> dict[str, Any]:
     flow = await _get_flow(flow_id)
     info = fb_flow_info(flow)
     info["id"] = flow_id
+    info["project_id"] = flow.get("folder_id")
     info["graph"] = fb_graph_repr(flow)
     info["spec_summary"] = fb_spec_summary(flow)
     return info
@@ -611,7 +624,14 @@ async def duplicate_flow(flow_id: str, new_name: str | None = None, project_id: 
         "description": flow.get("description", ""),
         "data": flow.get("data", {}),
     }
-    return await _post_flow(copy_data, project_id or flow.get("folder_id"))
+    if project_id is not None:
+        return await _post_flow(copy_data, project_id)
+    source_folder = flow.get("folder_id")
+    if source_folder:
+        canonical = _project_uuid(str(source_folder))
+        if canonical in await _visible_projects():
+            return await _create_flow_record(copy_data, canonical)
+    return await _create_flow_record(copy_data, None)
 
 
 @mcp.tool()
@@ -1420,7 +1440,7 @@ async def move_flow(flow_id: str, project_id: str) -> dict[str, Any]:
         flow_id: The flow UUID.
         project_id: Destination project (from list_projects).
     """
-    pid = await _require_project(project_id)
+    pid = await _require_project(project_id, owned_only=True)
     result = await _get_client().patch(f"/flows/{flow_id}", json_data={"folder_id": pid})
     _check_landed(flow_id, pid, result)
     return {"id": flow_id, "name": result.get("name", ""), "project_id": result.get("folder_id")}

@@ -592,6 +592,9 @@ class TestFlowProjects:
 
     async def test_create_flow_from_spec_in_project(self, client, logged_in_headers, project_id):
         result = await mcp_server_module.create_flow_from_spec("name: S\nnodes:\n  A: ChatInput", project_id=project_id)
+        assert result["project_id"] == project_id
+        info = await mcp_server_module.get_flow_info(result["id"])
+        assert info["project_id"] == project_id
         assert await self._folder_of(client, logged_in_headers, result["id"]) == project_id
 
     async def test_list_flows_filters_by_project_in_any_uuid_form(self, project_id):
@@ -614,9 +617,18 @@ class TestFlowProjects:
         assert copy["project_id"] == project_id
         assert await self._folder_of(client, logged_in_headers, copy["id"]) == project_id
 
+    async def test_duplicate_flow_explicit_project_overrides_source_project(
+        self, client, logged_in_headers, project_id
+    ):
+        source = await mcp_server_module.create_flow("SourceDefault")
+        copy = await mcp_server_module.duplicate_flow(source["id"], project_id=project_id)
+        assert copy["project_id"] == project_id
+        assert await self._folder_of(client, logged_in_headers, copy["id"]) == project_id
+
     async def test_use_starter_project_in_project(self, client, logged_in_headers, project_id):
         starter = (await mcp_server_module.list_starter_projects())[0]["name"]
         result = await mcp_server_module.use_starter_project(starter, project_id=project_id)
+        assert result["project_id"] == project_id
         assert await self._folder_of(client, logged_in_headers, result["id"]) == project_id
 
     async def test_unknown_project_is_refused_on_every_create_tool(self):
@@ -647,11 +659,18 @@ class TestFlowProjects:
                 await mcp_server_module.move_flow(created["id"], target)
             assert await self._folder_of(client, logged_in_headers, created["id"]) == project_id
 
-    async def test_malformed_project_id_is_refused(self):
-        with pytest.raises(ValueError, match="not a valid UUID"):
-            await mcp_server_module.create_flow("X", project_id="not-a-uuid")
-        with pytest.raises(ValueError, match="not a valid UUID"):
-            await mcp_server_module.list_flows(project_id="not-a-uuid")
+    async def test_malformed_project_id_is_refused(self, client, logged_in_headers, project_id):
+        created = await mcp_server_module.create_flow("MalformedTarget", project_id=project_id)
+        for bad in ("not-a-uuid", ""):
+            with pytest.raises(ValueError, match="not a valid UUID"):
+                await mcp_server_module.create_flow("X", project_id=bad)
+            with pytest.raises(ValueError, match="not a valid UUID"):
+                await mcp_server_module.list_flows(project_id=bad)
+            with pytest.raises(ValueError, match="not a valid UUID"):
+                await mcp_server_module.duplicate_flow(created["id"], project_id=bad)
+            with pytest.raises(ValueError, match="not a valid UUID"):
+                await mcp_server_module.move_flow(created["id"], bad)
+            assert await self._folder_of(client, logged_in_headers, created["id"]) == project_id
 
 
 # ---------------------------------------------------------------------------
