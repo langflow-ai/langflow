@@ -3,8 +3,10 @@
 from langchain_core.runnables import RunnableLambda
 
 from lfx.base.agents.context_messages import messages_to_table
+from lfx.base.agents.events import AgentPausedError
 from lfx.base.agents.loop_rows import HARNESS_LOOP_KEY, LC_MESSAGE, row_to_message
 from lfx.base.agents.loop_runtime import LOOP_APPROVAL_UNSUPPORTED, HarnessLoopRuntime
+from lfx.graph.checkpoint.nested import NestedRunPaused, pausable_parent
 from lfx.graph.exceptions import NestedHITLUnsupportedError
 from lfx.projects.bindings import FlowBinding, FlowSourceChangedError, check_required_inputs, flow_revision
 from lfx.projects.context import AGENT_CONTEXT
@@ -65,19 +67,36 @@ def loop_flow_runnable(
     its calls in that context, so every harness control applies, the tools run under the Agent's scopes, and the chat
     shows one Agent message. The flow's Last Message is the answer, and `finish()` then runs the after-agent hooks.
 
-    A loop flow cannot pause yet, so the "ask" policy, which asks before every tool call, is refused here, before any
-    model call.
+    The flow runs nested, and its While Loop is the one vertex whose decision it carries: a tool approval that
+    Execute Tool asks for pauses the Agent's run, and any other decision in the flow is refused. The pause raises
+    AgentPausedError, so neither `finish()` nor the complete message runs, and on resume the flow continues where
+    it paused. When the Agent's run cannot pause, the "ask" policy, which asks before every tool call, is refused
+    here, before any model call.
     """
     from lfx.components.models_and_agents.agent_helpers.permission_middleware import ToolApprovalMiddleware
 
-    if any(isinstance(m, ToolApprovalMiddleware) and m.policy == "ask" for m in middleware):
-        raise NestedHITLUnsupportedError(LOOP_APPROVAL_UNSUPPORTED)
     runner = ReviewedFlowRunner(component, validate=validate_loop_binding, label="loop", field_name="agentic_loop")
+    if pausable_parent(component) is None and any(
+        isinstance(m, ToolApprovalMiddleware) and m.policy == "ask" for m in middleware
+    ):
+        raise NestedHITLUnsupportedError(LOOP_APPROVAL_UNSUPPORTED)
+    savers = component._loop_batch_savers()  # noqa: SLF001
 
     async def run(state: dict) -> dict:
-        runtime = HarnessLoopRuntime(model=llm, tools=tools, system_prompt=system_prompt, middleware=middleware)
+        runtime = HarnessLoopRuntime(
+            model=llm, tools=tools, system_prompt=system_prompt, middleware=middleware, savers=savers
+        )
         turn = {"messages": messages_to_table(state["messages"]).to_dict(orient="records")}
-        answer = await runner(binding, {AGENT_CONTEXT: turn}, live={HARNESS_LOOP_KEY: runtime}, quiet=True)
+        try:
+            answer = await runner(
+                binding,
+                {AGENT_CONTEXT: turn},
+                live={HARNESS_LOOP_KEY: runtime},
+                quiet=True,
+                pausing_vertex=binding.node_id,
+            )
+        except NestedRunPaused as paused:
+            raise AgentPausedError(paused.request) from None
         await runtime.finish()
         # The runtime state carries source evidence and run configurations, as a create_agent result does.
         return {"messages": [row_to_message(answer.data[LC_MESSAGE])], **runtime.state}

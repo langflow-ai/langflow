@@ -7,6 +7,7 @@ inside. Most tests run the same graph with and without the binding and compare w
 
 import asyncio
 import json
+import re
 from copy import deepcopy
 
 import pytest
@@ -14,11 +15,14 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import StructuredTool
+from lfx.base.agents.loop_runtime import LOOP_APPROVAL_UNSUPPORTED
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.components.models_and_agents.agent import AgentComponent
 from lfx.custom.custom_component.component import Component
 from lfx.events.event_manager import create_default_event_manager
 from lfx.graph import Graph
+from lfx.graph.checkpoint.store import InMemoryCheckpointStore
+from lfx.graph.exceptions import PAUSING_VERTEX_HITL_UNSUPPORTED
 from lfx.io import HandleInput, Output
 from lfx.memory.flow_context import get_current_flow_id
 from lfx.projects.artifacts import SOURCE_EVIDENCE_KIND
@@ -33,6 +37,7 @@ from tests.unit.components.models_and_agents.loop_flow_helpers import loop_flow
 from tests.unit.components.models_and_agents.test_agent_blocks import LoopModel
 
 AGENT_FLOW_ID = "11111111-1111-1111-1111-111111111111"
+REFUSAL = re.escape(LOOP_APPROVAL_UNSUPPORTED)
 
 
 class SharedModel(Component):
@@ -74,9 +79,17 @@ class EchoTools(Component):
             return_direct=kind == "direct",
             response_format="content_and_artifact" if kind == "source" else "content",
         )
-        if kind == "approval":
+        if kind in {"approval", "approval_and_note"}:
             built.metadata = {"approval_actions": ["approve", "reject"]}
-        return [built]
+        if kind != "approval_and_note":
+            return [built]
+
+        def note(text: str) -> str:
+            """Write a note. It needs no approval."""
+            ran.append(f"note {text}")
+            return "noted"
+
+        return [StructuredTool.from_function(note, name="note", description="Note"), built]
 
 
 class Observer(AgentMiddleware):
@@ -105,6 +118,17 @@ class FileInput(Component):
 
     def build_message(self) -> Message:
         return Message(text=self.ctx["text"], sender="User", sender_name="User", files=self.ctx["files"])
+
+
+class NoteThenEcho(LoopModel):
+    """Asks for `note` and `echo` in one message, then answers."""
+
+    def _reply(self, messages) -> AIMessage:
+        self.seen.append([type(m).__name__ for m in messages])
+        if any(isinstance(m, ToolMessage) for m in messages):
+            return AIMessage(content=self.answer)
+        calls = [{"name": name, "args": {"text": "hi"}, "id": f"call_{name}"} for name in ("note", "echo")]
+        return AIMessage(content="", tool_calls=calls)
 
 
 class NativeStructuredModel(LoopModel):
@@ -191,13 +215,18 @@ def answer(graph) -> str:
     return graph.get_vertex("Agent-ag001").results["response"].text
 
 
-async def both(tmp_path, *, model_class=LoopModel, model_kwargs=None, **graph_kwargs):
-    """Run the packaged loop and the bound loop flow on the same input. Returns (graph, model) for each."""
+async def both(tmp_path, *, model_class=LoopModel, model_kwargs=None, pausable=False, **graph_kwargs):
+    """Run the packaged loop and the bound loop flow on the same input. Returns (graph, model) for each.
+
+    `pausable` runs both where a decision could pause the run, as a run with checkpointing on.
+    """
     binding, _ = loop_flow(tmp_path)
     outcomes = []
     for bound in (None, binding):
         model = model_class(**(model_kwargs or {}))
         graph = agent_graph(tmp_path, bound, model=model, **graph_kwargs)
+        if pausable:
+            graph.checkpointing_enabled, graph.checkpoint_store = True, InMemoryCheckpointStore()
         await run(graph)
         outcomes.append((graph, model))
     return outcomes
@@ -382,8 +411,11 @@ class TestTheBoundLoopAnswersLikeThePackagedAgent:
         with pytest.raises(Exception, match=r"While Loop reached its Max Iterations \(2\)"):
             await run(looped)
 
-    async def test_block_all_tools_blocks_a_tool_that_asks_for_approval_like_the_packaged_agent(self, tmp_path):
-        (packaged, _), (looped, _) = await both(tmp_path, tool="approval", tool_policy="deny")
+    @pytest.mark.parametrize("pausable", [False, True], ids=["cannot-pause", "can-pause"])
+    async def test_block_all_tools_blocks_a_tool_that_asks_for_approval_like_the_packaged_agent(
+        self, tmp_path, pausable
+    ):
+        (packaged, _), (looped, _) = await both(tmp_path, tool="approval", tool_policy="deny", pausable=pausable)
 
         assert answer(looped) == answer(packaged) == "Let me echoFinal answer."
         assert looped.context["ran"] == packaged.context["ran"] == []
@@ -443,22 +475,38 @@ class TestTheBoundLoopAnswersLikeThePackagedAgent:
         assert len(graph.context["log"]) == 1  # under the harness middleware
 
 
-class TestTheBoundLoopRefusesWhatItCannotDoYet:
-    async def test_a_tool_that_asks_for_approval_fails_before_it_runs(self, tmp_path):
-        binding, _ = loop_flow(tmp_path)
-        graph = agent_graph(tmp_path, binding, tool="approval")
+class TestARunThatCannotPauseRefuses:
+    """Nothing can wait for the Agent's decision: no checkpointing, or a run that carries only another step's pause."""
 
-        with pytest.raises(Exception, match="loop flow cannot pause"):
+    async def test_a_gated_tool_is_refused_before_any_call_of_its_message_runs(self, tmp_path):
+        binding, _ = loop_flow(tmp_path)
+        graph = agent_graph(tmp_path, binding, model=NoteThenEcho(), tool="approval_and_note")
+
+        with pytest.raises(Exception, match=REFUSAL):
             await run(graph)
 
-        assert graph.context["ran"] == []
+        assert graph.context["ran"] == []  # not even the call that needs no approval
 
     async def test_the_ask_policy_fails_before_any_model_call(self, tmp_path):
         binding, _ = loop_flow(tmp_path)
         model = LoopModel()
         graph = agent_graph(tmp_path, binding, model=model, tool_policy="ask")
 
-        with pytest.raises(Exception, match="loop flow cannot pause"):
+        with pytest.raises(Exception, match=REFUSAL):
+            await run(graph)
+
+        assert model.seen == []
+        assert graph.context["ran"] == []
+
+    async def test_the_ask_policy_fails_before_any_model_call_where_the_run_carries_another_steps_pause(self, tmp_path):
+        binding, _ = loop_flow(tmp_path)
+        model = LoopModel()
+        graph = agent_graph(tmp_path, binding, model=model, tool_policy="ask")
+        # Checkpointing is on, but the run carries only another step's pause, as a loop flow carries its While Loop's.
+        graph.checkpointing_enabled, graph.checkpoint_store = True, InMemoryCheckpointStore()
+        graph.pausing_vertex_id = "ChatOutput-outer"
+
+        with pytest.raises(Exception, match=REFUSAL):
             await run(graph)
 
         assert model.seen == []
@@ -469,11 +517,54 @@ class TestTheBoundLoopRefusesWhatItCannotDoYet:
         permission, _, _ = permission_source(tmp_path, action="ask")
         graph = agent_graph(tmp_path, binding, permission_binding=permission.model_dump_json())
 
-        with pytest.raises(Exception, match="loop flow cannot pause") as raised:
+        with pytest.raises(Exception, match=REFUSAL) as raised:
             await run(graph)
 
         assert "parent flow" not in str(raised.value)
         assert graph.context["ran"] == []
+
+
+class TestALoopFlowCarriesOnlyItsToolApprovals:
+    """The Agent's run can pause, so its loop flow runs nested and carries its While Loop's pause."""
+
+    async def test_the_ask_policy_pauses_for_the_first_tool_call(self, tmp_path):
+        binding, _ = loop_flow(tmp_path)
+        model = LoopModel()
+        graph = agent_graph(tmp_path, binding, model=model, tool_policy="ask")
+        graph.checkpointing_enabled, graph.checkpoint_store = True, InMemoryCheckpointStore()
+
+        await run(graph)
+
+        request = graph.pause_info["data"]
+        assert request["kind"] == "tool_approval"
+        assert request["request_id"].startswith(f"Agent-ag001:{graph.run_id}:nested:WhileLoop-wl001:")
+        assert [action["name"] for action in request["action_requests"]] == ["echo"]
+        assert len(model.seen) == 1
+        assert graph.context["ran"] == []
+
+    async def test_a_decision_after_the_while_loop_refuses_before_the_loop_runs(self, tmp_path):
+        binding, _ = loop_flow(tmp_path, human_input=True)
+        model = LoopModel()
+        graph = agent_graph(tmp_path, binding, model=model)
+        graph.checkpointing_enabled, graph.checkpoint_store = True, InMemoryCheckpointStore()
+
+        with pytest.raises(Exception, match=re.escape(PAUSING_VERTEX_HITL_UNSUPPORTED)):
+            await run(graph)
+
+        assert model.seen == []
+
+    async def test_a_decision_only_the_running_step_shows_is_refused_when_it_asks(self, tmp_path, monkeypatch):
+        from lfx.services.deps import get_settings_service
+
+        monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", False)
+        binding, _ = loop_flow(tmp_path, asks=True)
+        graph = agent_graph(tmp_path, binding)
+        graph.checkpointing_enabled, graph.checkpoint_store = True, InMemoryCheckpointStore()
+
+        with pytest.raises(Exception, match=re.escape(PAUSING_VERTEX_HITL_UNSUPPORTED)):
+            await run(graph)
+
+        assert not graph.pause_requested
 
 
 class TestUnboundAgent:

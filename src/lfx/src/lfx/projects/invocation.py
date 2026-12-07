@@ -76,12 +76,22 @@ class ReviewedFlowRunner:
         self.field_name = field_name
         self.definitions = {}
 
-    async def __call__(self, binding, context: dict, *, live: dict | None = None, quiet: bool = False):
+    async def __call__(
+        self,
+        binding,
+        context: dict,
+        *,
+        live: dict | None = None,
+        quiet: bool = False,
+        pausing_vertex: str | None = None,
+    ):
         """Run the reviewed output.
 
         `live` puts objects in the child's context without the deepcopy `context` gets, for objects that hold a
         lock or a client. `quiet` keeps the child's chat messages out of the store, for a child whose answer the
         caller shows. Its transaction rows and build logs, failures included, are kept as for any reviewed flow.
+        `pausing_vertex` runs the child nested (`run_nested`): a decision that vertex asks for pauses the caller's
+        run (NestedRunPaused), and the child refuses any other.
         """
         active = _ACTIVE_FLOWS.get()
         if binding.flow_id in active:
@@ -89,12 +99,13 @@ class ReviewedFlowRunner:
             raise ValueError(msg)
         token = _ACTIVE_FLOWS.set((*active, binding.flow_id))
         try:
-            return await self._invoke(binding, context, live=live, quiet=quiet)
+            return await self._invoke(binding, context, live=live, quiet=quiet, pausing_vertex=pausing_vertex)
         finally:
             _ACTIVE_FLOWS.reset(token)
 
-    async def _invoke(self, binding, context, *, live=None, quiet=False):
+    async def _invoke(self, binding, context, *, live=None, quiet=False, pausing_vertex=None):
         from lfx.base.tools.run_flow import _model_provider_policy, get_user_is_superuser
+        from lfx.graph.checkpoint.nested import run_nested
         from lfx.graph.graph.base import Graph
         from lfx.helpers.flow import run_flow
         from lfx.memory.flow_context import reset_messages_persist, set_messages_persist
@@ -136,14 +147,21 @@ class ReviewedFlowRunner:
             # A component stores chat messages only while this flag and its graph's flag both allow it. Quiet turns
             # off only this one, because graph.persist_messages also gates the transaction rows and build logs.
             persist_token = set_messages_persist(False) if quiet else None
-            try:
-                await run_flow(
+
+            async def run():
+                return await run_flow(
                     graph=graph,
                     inputs={},
                     user_id=self.component.user_id,
                     output_type="any",
                     session_id=getattr(parent, "session_id", None),
                 )
+
+            try:
+                if pausing_vertex is None:
+                    await run()
+                else:
+                    await run_nested(self.component, graph, run, pausing_vertex=pausing_vertex)
             finally:
                 if persist_token is not None:
                     reset_messages_persist(persist_token)
