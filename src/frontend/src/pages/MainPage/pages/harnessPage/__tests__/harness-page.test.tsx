@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { type ComponentProps, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { ProjectTypeType } from "@/pages/MainPage/entities";
 import type { FlowType } from "@/types/flow";
+import { editorDraft } from "../editor-draft";
 import HarnessPage from "../harness-page";
 
 const mockPatch = jest.fn();
@@ -14,6 +15,30 @@ let projectFlows: FlowType[] | undefined;
 let isLoadingFlows = false;
 let isFlowsError = false;
 const mockRefetchFlows = jest.fn();
+const instructionsBinding = {
+  flow_id: "source",
+  node_id: "terminal",
+  output_name: "instructions",
+  revision: "reviewed",
+};
+
+jest.mock("../components/instructions-flow-picker", () => ({
+  InstructionsFlowPicker: ({
+    value,
+    onChange,
+  }: {
+    value?: unknown;
+    onChange: (value: unknown) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="bind-instructions"
+      onClick={() => onChange(value ? undefined : instructionsBinding)}
+    >
+      {value ? "Unbind" : "Bind"}
+    </button>
+  ),
+}));
 
 jest.mock("@/controllers/API/queries/folders/use-get-project-types", () => ({
   useGetProjectTypesQuery: () => ({ data: projectTypes, isLoading }),
@@ -28,8 +53,14 @@ jest.mock("@/controllers/API/queries/folders/use-get-project-flows", () => ({
   }),
 }));
 
+let mockPatchOptions:
+  | { onSuccess?: (result: unknown, variables: unknown) => void }
+  | undefined;
 jest.mock("@/controllers/API/queries/folders/use-patch-folders", () => ({
-  usePatchFolders: () => ({ mutate: mockPatch, isPending: false }),
+  usePatchFolders: (options?: typeof mockPatchOptions) => {
+    mockPatchOptions = options;
+    return { mutate: mockPatch, isPending: false };
+  },
 }));
 
 jest.mock("@/components/common/genericIconComponent", () => ({
@@ -75,19 +106,24 @@ jest.mock("@/components/core/parameterRenderComponent", () => ({
 }));
 
 jest.mock("../components/project-flow-picker", () => ({
+  ...jest.requireActual("../components/project-flow-picker"),
   ProjectFlowPicker: ({
     flows,
     value,
     onChange,
+    emptyTitle,
   }: {
     flows: { id: string }[];
     value: string[];
     onChange: (picked: string[]) => void;
+    emptyTitle?: string;
   }) => (
     <button
       type="button"
       data-testid="flow-picker"
+      data-empty-title={emptyTitle}
       data-flows={flows.length}
+      data-flow-ids={flows.map((flow) => flow.id).join(",")}
       data-value={value.join(",")}
       onClick={() => onChange([...value, "f2"])}
     />
@@ -165,6 +201,9 @@ beforeEach(() => {
   ];
   isLoadingFlows = false;
   isFlowsError = false;
+  // Unsaved edits outlive the page, so one test's edits must not open the next test's form.
+  editorDraft.clear("project-1");
+  editorDraft.clear("project-2");
 });
 
 describe("HarnessPage", () => {
@@ -525,4 +564,229 @@ it("offers a retry instead of treating a failed flow query as an empty project",
   expect(screen.queryByTestId("harness-save-btn")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(mockRefetchFlows).toHaveBeenCalledTimes(1);
+});
+
+it("saves an Instructions binding separately from the preserved form value", () => {
+  projectTypes = [
+    {
+      ...HARNESS,
+      template: {
+        ...HARNESS.template,
+        system_prompt: {
+          ...HARNESS.template.system_prompt,
+          supports_flow_binding: true,
+          renders: "long_text",
+        },
+      },
+    },
+  ];
+  projectFlows = [agentFlow("main")];
+  renderPage({ projectConfig: { system_prompt: "Saved form instructions" } });
+  fireEvent.click(screen.getByTestId("bind-instructions"));
+  expect(
+    screen.queryByTestId("long-text-system_prompt"),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("harness-save-btn"));
+  expect(mockPatch.mock.calls[0][0].data.project_config).toMatchObject({
+    system_prompt: "Saved form instructions",
+    flow_bindings: { system_prompt: instructionsBinding },
+  });
+});
+
+it("removes a saved binding and re-enables its preserved form value", () => {
+  projectTypes = [
+    {
+      ...HARNESS,
+      template: {
+        ...HARNESS.template,
+        system_prompt: {
+          ...HARNESS.template.system_prompt,
+          supports_flow_binding: true,
+          renders: "long_text",
+        },
+      },
+    },
+  ];
+  projectFlows = [agentFlow("main")];
+  renderPage({
+    projectConfig: {
+      system_prompt: "Saved form instructions",
+      flow_bindings: { system_prompt: instructionsBinding },
+    },
+  });
+  fireEvent.click(screen.getByTestId("bind-instructions"));
+  expect(screen.getByTestId("long-text-system_prompt")).toBeEnabled();
+  expect(screen.getByTestId("long-text-system_prompt")).toHaveValue(
+    "Saved form instructions",
+  );
+  fireEvent.click(screen.getByTestId("harness-save-btn"));
+  expect(mockPatch.mock.calls[0][0].data.project_config.flow_bindings).toEqual(
+    {},
+  );
+});
+
+it("keeps a flow bound to Instructions out of the tools picker", () => {
+  projectFlows = [
+    agentFlow("main"),
+    { id: "f1", name: "Search docs", description: "" } as FlowType,
+    { id: "source", name: "Instructions", description: "" } as FlowType,
+  ];
+  renderPage({
+    projectConfig: { flow_bindings: { system_prompt: instructionsBinding } },
+  });
+  expect(screen.getByTestId("flow-picker")).toHaveAttribute("data-flows", "1");
+});
+
+const hookFlow: FlowType = {
+  id: "hook-source",
+  name: "Hook",
+  description: "",
+  data: {
+    nodes: [],
+    edges: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    harness_contract: { slot: "Hook", field_name: "hooks" },
+  },
+};
+
+it("offers a flow made for a harness slot as a tool once no slot binds it", () => {
+  projectFlows = [
+    agentFlow("main"),
+    { id: "f1", name: "Search docs", description: "" } as FlowType,
+    hookFlow,
+  ];
+  renderPage();
+  expect(screen.getByTestId("flow-picker")).toHaveAttribute(
+    "data-flow-ids",
+    "f1,hook-source",
+  );
+});
+
+it("lists a saved tool as selected even when a harness slot made or binds it", () => {
+  projectFlows = [
+    agentFlow("main"),
+    { id: "f1", name: "Search docs", description: "" } as FlowType,
+    { id: "source", name: "Instructions", description: "" } as FlowType,
+    hookFlow,
+  ];
+  renderPage({
+    projectConfig: {
+      tools: ["source", "hook-source"],
+      flow_bindings: { system_prompt: instructionsBinding },
+    },
+  });
+  const picker = screen.getByTestId("flow-picker");
+  expect(picker).toHaveAttribute("data-flow-ids", "f1,source,hook-source");
+  expect(picker).toHaveAttribute("data-value", "source,hook-source");
+});
+
+it("tells the tools picker when the project's only flows have another job", () => {
+  projectFlows = [agentFlow("main")];
+  const view = renderPage();
+  expect(screen.getByTestId("flow-picker")).toHaveAttribute(
+    "data-empty-title",
+    "No other flows to use as tools yet",
+  );
+  projectFlows = [];
+  view.rerender(<HarnessPage {...defaultProps} />);
+  expect(screen.getByTestId("flow-picker")).not.toHaveAttribute(
+    "data-empty-title",
+  );
+});
+
+it("keeps a switched-off slot flow listed until the save", () => {
+  projectFlows = [agentFlow("main"), hookFlow];
+  editorDraft.keep("project-1", { tools: [] });
+  renderPage({ projectConfig: { tools: ["hook-source"] } });
+  const picker = screen.getByTestId("flow-picker");
+  expect(picker).toHaveAttribute("data-flow-ids", "hook-source");
+  expect(picker).toHaveAttribute("data-value", "");
+});
+
+it("restores a kept draft and leaves none behind once the save succeeds", () => {
+  editorDraft.keep("project-1", {
+    system_prompt: "Unsaved research instructions",
+    n_messages: 25,
+    flow_bindings: { system_prompt: instructionsBinding },
+  });
+  projectFlows = [agentFlow("main")];
+  mockPatch.mockImplementation((variables, handlers) => {
+    mockPatchOptions?.onSuccess?.({ flows_updated: 1 }, variables);
+    handlers.onSuccess({ flows_updated: 1 });
+  });
+  const first = renderPage();
+  expect(screen.getByTestId("input-n_messages")).toHaveValue("25");
+  fireEvent.click(screen.getByTestId("harness-save-btn"));
+  expect(mockPatch.mock.calls[0][0].data.project_config).toMatchObject({
+    system_prompt: "Unsaved research instructions",
+    n_messages: 25,
+    flow_bindings: { system_prompt: instructionsBinding },
+  });
+  first.unmount();
+  renderPage();
+  expect(screen.getByTestId("input-n_messages")).not.toHaveValue("25");
+  expect(screen.queryByTestId("harness-unsaved")).not.toBeInTheDocument();
+});
+
+it("keeps unsaved edits when the form closes without saving, as on a tab switch", () => {
+  projectFlows = [agentFlow("main")];
+  const first = renderPage();
+  fireEvent.change(screen.getByTestId("input-n_messages"), {
+    target: { value: "31" },
+  });
+  first.unmount();
+  renderPage();
+  expect(screen.getByTestId("input-n_messages")).toHaveValue("31");
+  expect(screen.getByTestId("harness-unsaved")).toBeInTheDocument();
+});
+
+it("asks before the page unloads while edits are unsaved", () => {
+  renderPage();
+  const unload = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(unload()).toBe(false);
+  fireEvent.change(screen.getByTestId("input-n_messages"), {
+    target: { value: "31" },
+  });
+  expect(unload()).toBe(true);
+});
+
+it("keeps the last edit when the form remounts in one render, as when the project gets its first flow", () => {
+  projectFlows = [agentFlow("main")];
+  let fillProject = () => {};
+  const Home = () => {
+    const [empty, setEmpty] = useState(true);
+    fillProject = () => setEmpty(false);
+    const form = <HarnessPage key="project-1" {...defaultProps} />;
+    return empty ? <section>{form}</section> : <div>{form}</div>;
+  };
+  render(<Home />, { wrapper: MemoryRouter });
+  for (const value of ["3", "31"])
+    fireEvent.change(screen.getByTestId("input-n_messages"), {
+      target: { value },
+    });
+  act(() => fillProject());
+  expect(screen.getByTestId("input-n_messages")).toHaveValue("31");
+});
+
+it("leaves no draft behind when a save lands after the form closed", () => {
+  projectFlows = [agentFlow("main")];
+  const first = renderPage();
+  fireEvent.change(screen.getByTestId("input-n_messages"), {
+    target: { value: "31" },
+  });
+  fireEvent.click(screen.getByTestId("harness-save-btn"));
+  first.unmount();
+  act(() =>
+    mockPatchOptions?.onSuccess?.(
+      { flows_updated: 1 },
+      mockPatch.mock.lastCall[0],
+    ),
+  );
+  renderPage({ projectConfig: { n_messages: 40 } });
+  expect(screen.getByTestId("input-n_messages")).toHaveValue("40");
+  expect(screen.queryByTestId("harness-unsaved")).not.toBeInTheDocument();
 });
