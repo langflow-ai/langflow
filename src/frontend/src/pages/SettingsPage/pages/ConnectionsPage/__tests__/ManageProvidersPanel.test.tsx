@@ -7,6 +7,7 @@ import type {
   IntegrationProviderRead,
 } from "@/controllers/API/queries/connections";
 import "@/i18n";
+import salesforceManifest from "../../../../../../../bundles/salesforce/src/lfx_salesforce/components/salesforce/capabilities.v1.json";
 import slackManifest from "../../../../../../../bundles/slack/src/lfx_slack/components/slack/capabilities.v1.json";
 import ManageProvidersPanel from "../components/ManageProvidersPanel";
 
@@ -122,6 +123,22 @@ const active = (id: string) => ({
   scopes: [],
   allowed_tenants: [],
 });
+
+// Salesforce as the catalog lists it: no action requires `id`, which the
+// registration needs to verify the account at consent.
+const salesforce: IntegrationProviderRead = {
+  ...google,
+  provider_id: "salesforce",
+  display_name: "Salesforce",
+  capabilities: salesforceManifest.capabilities.map((capability) => ({
+    ...capability,
+    allowed: true,
+  })) as IntegrationProviderRead["capabilities"],
+  auth_profiles: salesforceManifest.auth_profiles.map((profile) => ({
+    id: profile.id,
+    default_scopes: profile.default_scopes,
+  })),
+};
 
 describe("ManageProvidersPanel", () => {
   beforeEach(() => {
@@ -318,6 +335,31 @@ describe("ManageProvidersPanel", () => {
       tenant: "https://dev1.service-now.com",
       allowed_tenants: ["https://dev1.service-now.com"],
       scopes: ["langflow_table_read"],
+    });
+  });
+
+  it("prefills the scopes a Salesforce registration requires", async () => {
+    const user = userEvent.setup();
+    renderPanel([salesforce]);
+
+    await user.click(screen.getByTestId("manage-providers-add"));
+    expect(screen.getByLabelText("Scopes (comma-separated)")).toHaveValue(
+      "api, id, refresh_token",
+    );
+    await user.type(screen.getByLabelText("Client ID"), "client-1");
+    await user.type(screen.getByLabelText("Client secret"), "s3cret");
+    await user.type(
+      screen.getByLabelText("Tenant (optional)"),
+      "https://example.my.salesforce.com",
+    );
+    await user.click(screen.getByTestId("manage-providers-save"));
+
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0][0].registration).toMatchObject({
+      provider: "salesforce",
+      profile: "user",
+      tenant: "https://example.my.salesforce.com",
+      scopes: ["api", "id", "refresh_token"],
     });
   });
 
