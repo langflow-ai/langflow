@@ -199,6 +199,57 @@ async def test_superuser_saves_lists_and_removes_without_exposing_secrets(client
     assert await statuses() == []
 
 
+async def test_salesforce_registration_saves_with_the_scopes_the_catalog_lists(
+    client, logged_in_headers_super_user, monkeypatch
+):
+    """The provider form prefills these scopes, so the server has to accept them unedited."""
+    from dataclasses import replace
+
+    from langflow.services.connection.oauth import adapter
+    from langflow.services.triggers.providers.salesforce import oauth
+
+    org = "https://example.my.salesforce.com"
+    monkeypatch.setenv("LANGFLOW_SALESFORCE_ORIGIN", org)
+    # The adapter read its allowed origin at import, before this test configured the org.
+    monkeypatch.setattr(adapter, "provider_adapter", lambda _provider: replace(oauth.OAUTH, allowed_origins=(org,)))
+
+    response = await client.get(
+        "api/v1/integrations", params={"provider": "salesforce"}, headers=logged_in_headers_super_user
+    )
+    provider = response.json()["providers"][0]
+    profile = provider["auth_profiles"][0]
+    action_scopes = [
+        scope
+        for capability in provider["capabilities"]
+        if capability["auth_profile_id"] == profile["id"]
+        for scope in capability["required_scopes"]
+    ]
+    scopes = list(dict.fromkeys([*profile["default_scopes"], *action_scopes]))
+    # ``id`` verifies the account at consent, which no single action requires.
+    assert "id" not in action_scopes
+    assert scopes == ["api", "id", "refresh_token"]
+
+    registration = {
+        **_registration("salesforce-app"),
+        "provider": "salesforce",
+        "redirect_uri": "http://localhost:7860/api/v1/connections/oauth/salesforce/callback",
+        "tenant": org,
+        "allowed_tenants": [org],
+    }
+    refused = await client.put(
+        f"{SAVED_URL}/salesforce-work",
+        json={"registration": {**registration, "scopes": list(dict.fromkeys(action_scopes))}},
+        headers=logged_in_headers_super_user,
+    )
+    assert refused.status_code == 422
+    saved = await client.put(
+        f"{SAVED_URL}/salesforce-work",
+        json={"registration": {**registration, "scopes": scopes}},
+        headers=logged_in_headers_super_user,
+    )
+    assert saved.status_code == 204, saved.text
+
+
 async def test_another_superuser_replaces_the_registration_and_keeps_its_secret(active_super_user):
     async with session_scope() as session:
         other = User(username="second-admin", password="unused", is_active=True, is_superuser=True)  # noqa: S106

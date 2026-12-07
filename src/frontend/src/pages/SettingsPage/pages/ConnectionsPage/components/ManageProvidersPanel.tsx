@@ -77,12 +77,18 @@ function oauthProfile(provider: IntegrationProviderRead): string | undefined {
     .find((profile) => !manual.has(profile));
 }
 
-/** Suggest the distinct scopes required by capabilities using this OAuth profile. */
+/**
+ * Suggest the scopes this OAuth profile's registration needs: its own, which
+ * no single action requires, then those of the capabilities using it.
+ */
 function providerScopes(provider: IntegrationProviderRead, profile: string) {
+  const defaults =
+    provider.auth_profiles?.find((item) => item.id === profile)
+      ?.default_scopes ?? [];
   const scopes = provider.capabilities
     .filter((capability) => capability.auth_profile_id === profile)
     .flatMap((capability) => capability.required_scopes ?? []);
-  return [...new Set(scopes)].join(", ");
+  return [...new Set([...defaults, ...scopes])].join(", ");
 }
 
 /** Choose an unused provider-based ID without replacing an existing registration. */
