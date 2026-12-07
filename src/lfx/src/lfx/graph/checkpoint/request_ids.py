@@ -1,7 +1,9 @@
 """Request ids: how a resume decision finds the vertex that paused.
 
 A vertex pauses under ``vertex_id:run_id``. An Agent appends the interrupt id of each approval, and a
-vertex that runs a nested flow appends ``nested:`` and the child's own request id.
+vertex that runs a nested flow appends ``nested:`` and the child's own request id. A While Loop carries
+its iteration's pause the same way, with the iteration's number after ``nested:``
+(``vertex_id:run_id:nested:{iteration}:`` and the child's id).
 """
 
 from __future__ import annotations

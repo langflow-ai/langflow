@@ -27,7 +27,12 @@ from lfx.graph.checkpoint.request_ids import (  # noqa: F401 - their import path
 )
 from lfx.graph.checkpoint.resume import resume_graph_with_decision
 from lfx.graph.checkpoint.store import CheckpointStore, InMemoryCheckpointStore
-from lfx.graph.exceptions import NESTED_HITL_UNSUPPORTED, GraphPausedException, NestedHITLUnsupportedError
+from lfx.graph.exceptions import (
+    NESTED_HITL_UNSUPPORTED,
+    PAUSING_VERTEX_HITL_UNSUPPORTED,
+    GraphPausedException,
+    NestedHITLUnsupportedError,
+)
 from lfx.graph.graph.schema import VertexBuildResult
 from lfx.run._defaults import apply_run_defaults
 
@@ -161,36 +166,39 @@ def flow_has_pausing_node(graph: Graph) -> bool:
 
 
 def flow_has_blocking_pausing_node(graph: Graph) -> bool:
-    """True when a non-pausable run of this graph would need to pause.
+    """True when a non-pausable run of this graph would need to pause."""
+    return any(_is_blocking_pausing_node(graph, vertex) for vertex in graph.vertices)
+
+
+def _is_blocking_pausing_node(graph: Graph, vertex) -> bool:
+    """Whether a non-pausable run would need ``vertex`` to pause.
 
     Mirrors the v1 API guard's two HITL shapes: a Human Input wired to a downstream consumer
     (an isolated one skips at runtime, so it is not blocking), or an agent tool carrying a
     non-empty ``approval_actions``.
     """
-    for vertex in graph.vertices:
-        data = getattr(vertex, "data", None) or {}
-        if data.get("type") == "HumanInput" and graph.successor_map.get(vertex.id):
+    data = getattr(vertex, "data", None) or {}
+    if data.get("type") == "HumanInput" and graph.successor_map.get(vertex.id):
+        return True
+    template = ((data.get("node") or {}).get("template")) or {}
+    if data.get("type") == "Agent":
+        permission = (template.get("permission_binding") or {}).get("value")
+        if (template.get("tool_policy") or {}).get("value") == "ask" or (
+            permission is not None and str(permission).strip() not in {"", "null", "{}"}
+        ):
             return True
-        template = ((data.get("node") or {}).get("template")) or {}
-        if data.get("type") == "Agent":
-            permission = (template.get("permission_binding") or {}).get("value")
-            if (template.get("tool_policy") or {}).get("value") == "ask" or (
-                permission is not None and str(permission).strip() not in {"", "null", "{}"}
-            ):
-                return True
-        rows = (template.get("tools_metadata") or {}).get("value")
-        if isinstance(rows, list) and any(isinstance(row, dict) and row.get("approval_actions") for row in rows):
-            return True
-    return False
+    rows = (template.get("tools_metadata") or {}).get("value")
+    return isinstance(rows, list) and any(isinstance(row, dict) and row.get("approval_actions") for row in rows)
 
 
 def raise_if_nested_hitl_unsupported(graph: Graph) -> None:
     """Reject a nested run of a pausing flow with a clear error instead of a silent non-pause.
 
-    A child that run_nested armed with checkpointing carries its pause to the parent, so it may hold one.
+    It refuses before the run starts when a blocking node's decision would not reach the parent (``Graph.can_pause``).
     """
-    if not graph.checkpointing_enabled and flow_has_blocking_pausing_node(graph):
-        raise NestedHITLUnsupportedError(NESTED_HITL_UNSUPPORTED)
+    if any(_is_blocking_pausing_node(graph, v) and not graph.can_pause(v.id) for v in graph.vertices):
+        text = NESTED_HITL_UNSUPPORTED if graph.pausing_vertex_id is None else PAUSING_VERTEX_HITL_UNSUPPORTED
+        raise NestedHITLUnsupportedError(text)
 
 
 def _collect_results(graph: Graph) -> list[VertexBuildResult]:

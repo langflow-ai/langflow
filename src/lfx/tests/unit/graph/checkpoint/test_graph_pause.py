@@ -7,12 +7,18 @@ design, so supplying a scripted probe is legitimate test input.
 from __future__ import annotations
 
 import asyncio
+import re
 
 import pytest
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.graph import Graph
 from lfx.graph.checkpoint.store import InMemoryCheckpointStore
-from lfx.graph.exceptions import GraphPausedException, PauseConflictError
+from lfx.graph.exceptions import (
+    PAUSING_VERTEX_HITL_UNSUPPORTED,
+    GraphPausedException,
+    NestedHITLUnsupportedError,
+    PauseConflictError,
+)
 
 
 def _graph(store=None, probe=None, job_id="job-1") -> Graph:
@@ -89,6 +95,18 @@ def test_a_second_decision_while_one_is_pending_is_refused():
     with pytest.raises(PauseConflictError, match="asked for a decision at the same time"):
         graph.request_pause(reason="human_input_required", data={"request_id": "second:run"})
     assert graph.pause_info["data"]["request_id"] == "first:run"
+
+
+def test_a_graph_that_carries_one_vertexs_decision_refuses_any_other():
+    graph = _graph(store=InMemoryCheckpointStore())
+    graph.pausing_vertex_id = "loop"
+
+    with pytest.raises(NestedHITLUnsupportedError, match=re.escape(PAUSING_VERTEX_HITL_UNSUPPORTED)):
+        graph.request_pause(reason="human_input_required", data={"request_id": f"other:{graph.run_id}"})
+    assert not graph.pause_requested
+
+    graph.request_pause(reason="human_input_required", data={"request_id": f"loop:{graph.run_id}:nested:0:asks"})
+    assert graph.pause_requested
 
 
 async def test_a_refused_second_decision_fails_the_next_pause_boundary_without_a_checkpoint():
