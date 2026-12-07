@@ -59,6 +59,83 @@ def binding_problems(exc: ValidationError) -> str:
     return "; ".join(causes)
 
 
+OUTPUT_KEYS = ("flow_id", "node_id", "output_name")
+
+
+def bind_flow_output(
+    flow_bindings: dict,
+    field_name: str,
+    candidate: dict,
+    options: dict | None = None,
+    *,
+    live_outputs: set[tuple[str, str, str]],
+) -> dict:
+    """Return ``flow_bindings`` with ``candidate``, a ``flow-outputs`` row, bound to ``field_name``.
+
+    ``live_outputs`` holds the ``(flow_id, node_id, output_name)`` of every current candidate. A binding matches
+    when it has the candidate's output, or the same flow and output name on a node that is no longer live, as
+    after ``update_flow_from_spec``. Without ``options`` (None or empty), every match takes the candidate's
+    revision and keeps its settings. With ``options``, a match must also have the same ``identity_fields``, such
+    as a hook's event, and takes the new settings; a list field appends the binding when nothing matches.
+    Raises ``ValueError`` naming each cause and the settings ``options`` takes.
+    """
+    slot = HARNESS_BINDING_SLOTS.get(field_name)
+    if slot is None:
+        msg = f"{field_name!r} is not a flow binding field. Choose one of {sorted(HARNESS_BINDING_SLOTS)}."
+        raise ValueError(msg)
+    model = slot.binding_contract()[0]
+    many = slot.cardinality is Cardinality.MULTI
+    options = options or None  # Some MCP clients send {} for an unset object.
+    binding = {key: value for key, value in candidate.items() if key in model.model_fields}
+    current = flow_bindings.get(field_name)
+    if not current:
+        entries = []
+    elif many:
+        entries = list(current)
+    else:
+        entries = [current]
+    new = binding if options is None else {**options, **binding}
+    identity = () if options is None else model.identity_fields
+
+    output = tuple(new[key] for key in OUTPUT_KEYS)
+
+    def matches(entry: dict) -> bool:
+        entry_output = tuple(entry.get(key) for key in OUTPUT_KEYS)
+        # Rebuilding a flow from a spec gives every node a new id, so an output that is gone matches by its flow
+        # and output name.
+        same_name = entry.get("flow_id") == new["flow_id"] and entry.get("output_name") == new["output_name"]
+        same_output = entry_output == output or (same_name and entry_output not in live_outputs)
+        return same_output and all(entry.get(key) == new.get(key) for key in identity)
+
+    matched = [entry for entry in entries if matches(entry)]
+
+    def rebound(entry: dict) -> dict:
+        settings = {key: value for key, value in entry.items() if key not in FlowBinding.model_fields}
+        if options is not None:
+            # Options replace the settings, but the entry keeps its place in the run order.
+            settings = {key: value for key, value in settings.items() if key == "priority"}
+        return {**settings, **new}
+
+    if matched:
+        entries = [rebound(entry) if entry in matched else entry for entry in entries]
+    elif many:
+        if "priority" in model.model_fields and "priority" not in new:
+            # Same cap and step as the harness page, so an appended hook runs last.
+            new = {**new, "priority": min(10000, max([0, *(entry.get("priority", 0) for entry in entries)]) + 1)}
+        entries = [*entries, new]
+    else:
+        entries = [new]
+    updated = {**flow_bindings, field_name: entries if many else entries[0]}
+    try:
+        ProjectFlowBindings.model_validate(updated)
+    except ValidationError as exc:
+        option_names = [key for key in model.model_fields if key not in FlowBinding.model_fields]
+        hint = f"Pass its settings in options: {', '.join(option_names)}." if option_names else "It takes no options."
+        msg = f"Cannot bind {field_name}. {hint} {binding_problems(exc)}"
+        raise ValueError(msg) from exc
+    return updated
+
+
 def binding_slot(field_name: str, project_type: ProjectTypeDefinition | None = None) -> SlotDefinition:
     if project_type is None:
         slot = BINDING_SLOTS.get(field_name)

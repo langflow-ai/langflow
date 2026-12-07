@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ConfigDict, with_config
+from typing_extensions import NotRequired, TypedDict
+
 from lfx.mcp.server import _get_client, _tracked, mcp
+from lfx.projects.flow_slots import OUTPUT_KEYS, bind_flow_output
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -97,6 +101,7 @@ async def update_project_config(project_id: str, changes: dict[str, Any]) -> dic
     Args:
         project_id: The project UUID.
         changes: Config keys to set, for example {"agent_flow_id": "...", "system_prompt": "..."}.
+            Bind flows with bind_slots rather than writing ``flow_bindings`` here.
     """
 
     def merge(config: dict) -> dict:
@@ -106,10 +111,172 @@ async def update_project_config(project_id: str, changes: dict[str, Any]) -> dic
     return await _write_project_config(project_id, merge)
 
 
+@mcp.tool()
+@_tracked
+async def create_slot_flow(
+    project_id: str,
+    field_name: str,
+    initial_value: str | None = None,
+    initial_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a flow for a project field that runs a flow, from the field's working baseline.
+
+    The flow is created in the project with the start and end components the field's contract needs.
+    Next, customize it with update_flow_from_spec, check it with check_slot_flow, and bind it with bind_slots.
+
+    Args:
+        project_id: The project UUID.
+        field_name: A field with a ``flow_contract`` in list_project_types, such as "system_prompt", "hooks",
+            "context_strategy", "compaction", "tool_policy" or "agentic_loop".
+        initial_value: Starting text, such as the instructions for "system_prompt".
+        initial_config: Starting settings named by the contract's ``initial_config_fields``.
+    """
+    client = _get_client()
+    baseline = await client.post(
+        f"/projects/{project_id}/flow-baseline",
+        json_data={"initial_value": initial_value, "initial_config": initial_config},
+        params={"field_name": field_name},
+    )
+    created = await client.post("/flows/", json_data=baseline)
+    return {
+        "id": created["id"],
+        "name": created["name"],
+        "description": created.get("description", ""),
+        "project_id": created.get("folder_id"),
+    }
+
+
+@mcp.tool()
+@_tracked
+async def check_slot_flow(project_id: str, field_name: str, flow_id: str) -> dict[str, Any]:
+    """Check a saved flow against a project field's contract, without running it.
+
+    Returns ``valid``, the ``outputs`` that can be bound, and a ``reason`` when none can.
+
+    Args:
+        project_id: The project UUID.
+        field_name: The field the flow should fill.
+        flow_id: The flow UUID.
+    """
+    client = _get_client()
+    flow = await client.get(f"/flows/{flow_id}")
+    return await client.post(
+        f"/projects/{project_id}/flow-outputs/validate",
+        json_data={"data": flow["data"]},
+        params={"field_name": field_name},
+    )
+
+
+async def _binding_candidates(project_id: str, field_name: str) -> list[dict[str, Any]]:
+    return await _get_client().get(f"/projects/{project_id}/flow-outputs", params={"field_name": field_name})
+
+
+@with_config(ConfigDict(extra="forbid"))  # A setting outside options is refused, not dropped.
+class SlotBinding(TypedDict):
+    field_name: str
+    flow_id: str
+    output_name: NotRequired[str | None]
+    node_id: NotRequired[str | None]
+    options: NotRequired[dict[str, Any] | None]
+
+
+def _bound_output(candidates: list[dict[str, Any]], item: SlotBinding) -> dict[str, Any]:
+    """The one candidate output that matches ``item``, or an error that lists the choices."""
+    field_name, flow_id = item["field_name"], item["flow_id"]
+    output_name, node_id = item.get("output_name"), item.get("node_id")
+    matches = [
+        row
+        for row in candidates
+        if row["flow_id"] == flow_id
+        and (output_name is None or row["output_name"] == output_name)
+        and (node_id is None or row["node_id"] == node_id)
+    ]
+    if len(matches) != 1:
+        choices = [
+            {key: row[key] for key in ("flow_id", "flow_name", "node_id", "output_name")}
+            for row in matches or candidates
+        ]
+        reason = "Pass output_name or node_id to choose one" if matches else "Run check_slot_flow to see why"
+        msg = f"{len(matches)} outputs of flow {flow_id} can fill {field_name}. {reason}. Candidates: {choices}"
+        raise ValueError(msg)
+    return matches[0]
+
+
+async def _bind(project_id: str, items: list[SlotBinding]) -> dict[str, Any]:
+    """Bind each item's output and save once, since every save checks every binding."""
+    candidates: dict[str, list[dict[str, Any]]] = {}
+    chosen = []
+    for item in items:
+        # batch passes items as plain dicts, without the tool's schema check.
+        problems = [f"missing {key}" for key in ("field_name", "flow_id") if key not in item]
+        problems += [f"unknown {key}" for key in sorted(set(item) - set(SlotBinding.__annotations__))]
+        if problems:
+            msg = (
+                "A binding takes field_name and flow_id, and optionally output_name, node_id and options "
+                f"({', '.join(problems)})."
+            )
+            raise ValueError(msg)
+        field_name = item["field_name"]
+        if field_name not in candidates:
+            candidates[field_name] = await _binding_candidates(project_id, field_name)
+        chosen.append((field_name, _bound_output(candidates[field_name], item), item.get("options")))
+
+    def bind(config: dict) -> dict:
+        flow_bindings = config.get("flow_bindings") or {}
+        for field_name, output, options in chosen:
+            live = {tuple(row[key] for key in OUTPUT_KEYS) for row in candidates[field_name]}
+            flow_bindings = bind_flow_output(flow_bindings, field_name, output, options, live_outputs=live)
+        return {**config, "flow_bindings": flow_bindings}
+
+    return await _write_project_config(project_id, bind)
+
+
+@mcp.tool()
+@_tracked
+async def list_binding_candidates(project_id: str, field_name: str) -> list[dict[str, Any]]:
+    """List the outputs of the project's flows that can fill a field, each at its flow's current revision.
+
+    Args:
+        project_id: The project UUID.
+        field_name: The field to fill.
+    """
+    return await _binding_candidates(project_id, field_name)
+
+
+@mcp.tool()
+@_tracked
+async def bind_slots(project_id: str, bindings: list[SlotBinding]) -> dict[str, Any]:
+    """Bind flow outputs to project fields at their flows' current revisions, and save the config once.
+
+    Binding the current revision counts as reviewing it. Every save checks every binding, so bind a new
+    output, or rebind every bound flow you changed, in one bind_slots call. Returns the same save summary as
+    update_project_config.
+
+    With ``options``, a binding takes those settings, and binding it again with the same options leaves one
+    binding. On "hooks", a hook is one output on one event: binding the output on another ``on_event`` adds a
+    hook that runs after the others, and binding it on an event it has replaces that hook. Without
+    ``options``, every binding of the output moves to the flow's current revision and keeps its settings,
+    which accepts an edited flow. A rebind also follows a bound component that update_flow_from_spec
+    replaced, by its flow and output name.
+
+    Args:
+        project_id: The project UUID. Each flow must be in this project.
+        bindings: One object per output: ``field_name``, such as "hooks" or "tool_policy", and ``flow_id``.
+            Add ``output_name`` or ``node_id`` when the flow has more than one output that fits, or two
+            components share the output name. Add ``options`` for the binding's settings, such as
+            {"on_event": "before_tool_call", "mode": "control", "on_failure": "stop"} for a hook.
+    """
+    return await _bind(project_id, bindings)
+
+
 TOOLS = {
     "list_project_types": list_project_types,
     "create_project": create_project,
     "create_project_from_starter": create_project_from_starter,
     "get_project": get_project,
     "update_project_config": update_project_config,
+    "create_slot_flow": create_slot_flow,
+    "check_slot_flow": check_slot_flow,
+    "list_binding_candidates": list_binding_candidates,
+    "bind_slots": bind_slots,
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from copy import deepcopy
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
@@ -39,6 +40,8 @@ class BoundFlowDependency(BaseModel):
 
 class FlowBinding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    # Settings that make two bindings of one output distinct, such as a hook's event.
+    identity_fields: ClassVar[tuple[str, ...]] = ()
 
     flow_id: str = Field(min_length=1)
     node_id: str = Field(min_length=1)

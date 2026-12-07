@@ -173,6 +173,10 @@ The server exposes the following tool groups to the connected MCP client.
 | `create_project_from_starter` | Create an editable project, with its flows, from a project starter such as `research` |
 | `get_project` | Get a project's type, saved `project_config`, and flows |
 | `update_project_config` | Change top-level config keys and save; keys you leave out stay, a `null` value removes a key. Returns the save summary, including restore points. |
+| `create_slot_flow` | Create a flow for a field that runs a flow, from the field's working baseline, inside the project |
+| `check_slot_flow` | Check a saved flow against a field's contract without running it |
+| `list_binding_candidates` | List the outputs that can fill a field, each at its flow's current revision |
+| `bind_slots` | Bind flow outputs to fields at their current revisions and save once. Binding the current revision counts as reviewing it. Each item takes `field_name` and `flow_id`, and optionally `output_name`, `node_id` (when two components share the output name), and `options`. |
 
 ## How to use the server
 
@@ -201,6 +205,18 @@ The `batch` tool lets you send multiple actions in a single call, with `$N.field
   }}
 ]
 ```
+
+### Build an agent harness
+
+An Agent Harness is a typed project whose fields can each run a flow: Instructions, Hooks, Context, Compaction, Permissions, and the Loop.
+
+1. Create the project with `create_project` and `project_type` `agent-harness`.
+2. Put a flow with an Agent in the project, and set it with `update_project_config` as `agent_flow_id`.
+3. For each field to customize, call `create_slot_flow`. The flow starts with the components the field's contract needs.
+4. Change the flow with `update_flow_from_spec`, then call `check_slot_flow` to check its contract.
+5. Call `bind_slots` with one item per output. A hook also needs `options`, such as `{"on_event": "before_tool_call"}`. A hook is one output on one event: to run the same hook flow on a second event, bind it again with that `on_event`.
+
+Every save checks every binding, so bind a new output, or rebind every bound flow you changed, in one `bind_slots` call. After a bound flow changes, every save of the project is refused until you bind that flow again. Without `options`, the rebind moves every binding of the flow's output to the current revision and keeps its settings. It also finds the binding when `update_flow_from_spec` gave the bound component a new id, by matching the flow and the output name. `get_project` returns the saved bindings.
 
 ## Quickstart: build and run a flow with Claude Code
 
