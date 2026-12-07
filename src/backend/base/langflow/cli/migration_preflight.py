@@ -311,8 +311,11 @@ async def check_target_key(session: AsyncSession, target_secret_key: str | None)
         "Give the new instance this instance's secret key before its first start; an instance that starts "
         "without one makes its own, which cannot open these values"
     )
-    if not target_secret_key:
+    if target_secret_key is None:
         return CheckResult(name, "warn", f"not checked: pass --target-secret-key-file. {key_note}")
+    key = target_secret_key.strip()
+    if not key:
+        return CheckResult(name, "fail", f"the key file holds no key. {key_note}")
 
     # Tested as the file holds it, trailing newline and all: a Secret created from the
     # file with --from-file carries it to the target, which reads the key as it is.
@@ -320,7 +323,6 @@ async def check_target_key(session: AsyncSession, target_secret_key: str | None)
     summary = result.summary.replace("the configured", "the target's")
     if result.status == "ok":
         return CheckResult(name, "ok", summary, result.problems)
-    key = target_secret_key.strip()
     if key != target_secret_key and (await check_credentials(session, _settings_with_key(key))).status == "ok":
         return CheckResult(
             name,
