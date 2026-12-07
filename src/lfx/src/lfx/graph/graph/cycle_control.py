@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 import networkx as nx
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from lfx.graph.edge.base import CycleEdge, Edge
     from lfx.graph.graph.base import Graph
     from lfx.graph.vertex.base import Vertex
@@ -32,13 +34,29 @@ def vertex_label(vertex: Vertex) -> str:
     return f"{vertex.display_name} ({vertex.id})" if vertex.display_name else vertex.id
 
 
-def _if_elses_with_a_way_out(regular: nx.DiGraph, vertex_by_id: dict[str, Vertex]) -> set[str]:
-    """If-Else vertices with a route leaving their cycle; one whose routes all re-enter can never leave."""
+def _route_targets(if_else: Vertex, regular_edges: Sequence[Edge | CycleEdge]) -> list[set[str]]:
+    """The vertices each of the If-Else's routes leads to; a route left unconnected leads nowhere."""
+    targets: dict[str | None, set[str]] = {output["name"]: set() for output in if_else.outputs}
+    for edge in regular_edges:
+        if edge.source_id == if_else.id:
+            targets.setdefault(edge.source_handle.name, set()).add(edge.target_id)
+    return list(targets.values())
+
+
+def _if_elses_with_a_way_out(
+    regular: nx.DiGraph, regular_edges: Sequence[Edge | CycleEdge], vertex_by_id: dict[str, Vertex]
+) -> set[str]:
+    """If-Else vertices with a route that leaves their cycle.
+
+    A route leaves when none of its edges lead back into the cycle, unconnected routes included. One whose
+    routes all re-enter only swaps which route it stops at Max Iterations, so it can never leave.
+    """
     controllers: set[str] = set()
     for component in nx.strongly_connected_components(regular):
         for vertex_id in component:
-            if vertex_by_id[vertex_id].vertex_type == IF_ELSE_TYPE and any(
-                successor not in component for successor in regular.successors(vertex_id)
+            vertex = vertex_by_id[vertex_id]
+            if vertex.vertex_type == IF_ELSE_TYPE and any(
+                targets.isdisjoint(component) for targets in _route_targets(vertex, regular_edges)
             ):
                 controllers.add(vertex_id)
     return controllers
@@ -51,12 +69,12 @@ def check_cycles_are_controlled(graph: Graph) -> None:
     including one that only shares a node with an If-Else loop.
     """
     vertex_by_id = {vertex.id: vertex for vertex in graph.vertices}
+    regular_edges = [edge for edge in graph.edges if not _is_loop_feedback(edge, vertex_by_id)]
     regular = nx.DiGraph()
     regular.add_nodes_from(vertex_by_id)
-    regular.add_edges_from(
-        (edge.source_id, edge.target_id) for edge in graph.edges if not _is_loop_feedback(edge, vertex_by_id)
-    )
-    uncontrolled = regular.subgraph(set(vertex_by_id) - _if_elses_with_a_way_out(regular, vertex_by_id))
+    regular.add_edges_from((edge.source_id, edge.target_id) for edge in regular_edges)
+    controllers = _if_elses_with_a_way_out(regular, regular_edges, vertex_by_id)
+    uncontrolled = regular.subgraph(set(vertex_by_id) - controllers)
     try:
         cycle = nx.find_cycle(uncontrolled)
     except nx.NetworkXNoCycle:

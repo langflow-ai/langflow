@@ -173,6 +173,43 @@ def test_an_if_else_whose_routes_both_lead_back_into_the_cycle_is_refused():
     assert "(if_else)" in str(refused.value)
 
 
+def test_an_if_else_route_that_also_leads_back_into_the_cycle_is_not_a_way_out():
+    root = TextInputComponent(_id="root", input_value="in")
+    join = Join(_id="join")
+    router = ConditionalRouterComponent(_id="if_else").set(
+        input_text=join.join, match_text="never matches", operator="equals"
+    )
+    join.set(first=root.text_response, second=router.true_response, third=router.false_response)
+    # true_result also reaches a node outside the cycle, but taking it still re-enters the cycle.
+    outside = TextOutputComponent(_id="outside")
+    outside.set(input_value=router.true_response)
+
+    with pytest.raises(ValueError, match="cycle") as refused:
+        _flow(root, join, router, outside).prepare()
+
+    assert "(if_else)" in str(refused.value)
+
+
+async def test_an_if_else_whose_exit_route_is_left_unconnected_still_runs():
+    text_input = TextInputComponent(_id="text_in", input_value="in")
+    router = ConditionalRouterComponent(_id="if_else").set(
+        input_text=text_input.text_response,
+        match_text="never matches",
+        operator="equals",
+        max_iterations=3,
+        default_route="true_result",
+    )
+    text_input.set(input_value=router.false_response)
+    # Taking true_result ends the run: an unconnected route leaves the cycle.
+    shown = TextOutputComponent(_id="shown")
+    shown.set(input_value=text_input.text_response)
+
+    # A start component, so the engine always enters the cycle; without one it picks a start by hash order.
+    builds = await _run(Graph(text_input, shown))
+
+    assert builds["if_else"] == 3
+
+
 def test_a_partial_run_of_a_flow_with_an_uncontrolled_cycle_is_refused_too():
     text_input = TextInputComponent(_id="text_in", input_value="hi")
     text_output = TextOutputComponent(_id="text_out")
