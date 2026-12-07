@@ -18,6 +18,7 @@ from lfx.io import (
 from lfx.schema.message import Message
 from lfx.schema.table import EditMode
 from lfx.schema.token_usage import extract_usage_from_message
+from lfx.utils.format_security import format_template
 
 
 class SmartRouterComponent(Component):
@@ -219,7 +220,7 @@ class SmartRouterComponent(Component):
             simple_routes = ", ".join(
                 [f'"{cat.get("route_category", f"Category {i + 1}")}"' for i, cat in enumerate(categories)]
             )
-            formatted_custom = custom_prompt.format(input_text=input_text, routes=simple_routes)
+            formatted_custom = format_template(custom_prompt, {"input_text": input_text, "routes": simple_routes})
             prompt = f"{base_prompt}\n\nAdditional Instructions:\n{formatted_custom}"
         else:
             self.status = "Using default prompt for LLM categorization"
