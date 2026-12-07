@@ -11,13 +11,16 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from fastapi.encoders import jsonable_encoder
 from langchain_core.language_models.fake_chat_models import FakeListChatModel, FakeMessagesListChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.prompts import ChatPromptTemplate
 from lfx.custom.custom_component.component import Component
+from lfx.schema.message import Message
 from lfx_bundles.tensorust.tensorust_business_screen import TensorustBusinessScreenComponent, parse_names
 from lfx_bundles.tensorust.tensorust_common import ROUTER_BASE_URL, SHOP_BASE_URL, USER_AGENT
 from lfx_bundles.tensorust.tensorust_grounding import TensorustGroundingCheckComponent
-from lfx_bundles.tensorust.tensorust_router import TensorustRouterComponent, model_aliases
+from lfx_bundles.tensorust.tensorust_router import TensorustRouterComponent, model_aliases, routing_messages
 
 CATALOG = {
     "models": [
@@ -203,6 +206,56 @@ class TestTensorustRouter:
         with pytest.raises(ValueError, match="Connect at least one"):
             _router([]).route_and_run()
 
+    def test_routing_sends_text_only(self) -> None:
+        message = Message(text="  Describe the chart  ")
+        assert routing_messages(message, "Be brief.") == [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "Describe the chart"},
+        ]
+        assert routing_messages(Message(text=""), None) == []
+
+    def test_prompt_with_a_system_message_reaches_the_model(self) -> None:
+        prompt = ChatPromptTemplate.from_messages([SystemMessage(content="Be terse."), HumanMessage(content="2 + 2?")])
+        message = Message(text="2 + 2?")
+        message.prompt = jsonable_encoder(prompt.to_json())
+        first = NamedFake(responses=["first"], model_name="gpt-4o")
+        second = NamedFake(responses=["four"], model_name="gpt-4o-mini")
+        calls, handler = _router_api()
+        component = _router([first, second], input_value=message)
+        with patch("httpx.Client.request", autospec=True, side_effect=handler):
+            assert component.route_and_run() == "four"
+        route = next(c for c in calls if c["url"].endswith("/v1/route"))
+        assert route["json"]["messages"] == [{"role": "user", "content": "2 + 2?"}]
+
+    def test_usage_does_not_carry_over_between_runs(self) -> None:
+        big = NamedFake(responses=["big"], model_name="gpt-4o")
+        first_usage = {"input_tokens": 120, "output_tokens": 30, "total_tokens": 150}
+        second_usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+        small = NamedMessagesFake(
+            responses=[
+                AIMessage(content="one", usage_metadata=first_usage),
+                AIMessage(content="two", usage_metadata=second_usage),
+            ]
+        )
+        calls, handler = _router_api()
+        component = _router([big, small], api_key="trk_test")
+        with patch("httpx.Client.request", autospec=True, side_effect=handler):
+            component.route_and_run()
+            component.route_and_run()
+        reports = [c["json"] for c in calls if c["url"].endswith("/v1/usage")]
+        assert [(r["input_tokens"], r["output_tokens"]) for r in reports] == [(120, 30), (10, 5)]
+
+    def test_selected_model_alone_routes_without_calling_a_model(self) -> None:
+        big = NamedFake(responses=[], model_name="gpt-4o")
+        small = NamedFake(responses=[], model_name="gpt-4o-mini")
+        calls, handler = _router_api()
+        component = _router([big, small])
+        with patch("httpx.Client.request", autospec=True, side_effect=handler):
+            assert component.get_selected_model() == "gpt-4o-mini"
+            assert component.get_decision().data["model"] == "openai/gpt-4o-mini"
+        # One routing decision serves both outputs.
+        assert len([c for c in calls if c["url"].endswith("/v1/route")]) == 1
+
 
 def _grounding(**values) -> TensorustGroundingCheckComponent:
     component = TensorustGroundingCheckComponent()
@@ -359,7 +412,29 @@ class TestTensorustBusinessScreen:
         component.set(names="A\nB", api_key="")
         with patch("httpx.Client.request", autospec=True, side_effect=handler):
             frame = component.screen_businesses()
-        assert "returned 1 results for 2 names" in frame.to_dict(orient="records")[0]["error"]
+        rows = frame.to_dict(orient="records")
+        assert [(r["name"], r["decision"]) for r in rows] == [("A", "error"), ("B", "error")]
+        assert "returned 1 results for 2 names" in rows[0]["reasons"]
+
+    def test_a_failed_batch_keeps_the_completed_one(self) -> None:
+        names = [f"Company {i}" for i in range(30)]
+        calls, ok = _screen_api()
+
+        def handler(client, method, url, **kwargs):
+            if len(calls) == 1:
+                calls.append(kwargs)
+                return _response(502, text="Bad Gateway")
+            return ok(client, method, url, **kwargs)
+
+        component = TensorustBusinessScreenComponent()
+        component.set(names="\n".join(names), api_key="")
+        with patch("httpx.Client.request", autospec=True, side_effect=handler):
+            frame = component.screen_businesses()
+        rows = frame.to_dict(orient="records")
+        assert [r["name"] for r in rows] == names
+        assert {r["decision"] for r in rows[:25]} == {"clear"}
+        assert {r["decision"] for r in rows[25:]} == {"error"}
+        assert "Not screened: Tensorust API error (502)" in rows[29]["reasons"]
 
     def test_empty_and_oversized_input_make_no_request(self) -> None:
         component = TensorustBusinessScreenComponent()
