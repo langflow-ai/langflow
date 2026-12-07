@@ -19,8 +19,12 @@ import type { CapabilityReference, SkillPackManifest } from "../skills";
 import { packProjectPath, shortRevision } from "../tool-packs";
 import { ProjectChoiceField } from "./project-choice-field";
 
+export function capabilityKind(value: string | undefined) {
+  return value === "skill-pack" || value === "tool-pack" ? value : undefined;
+}
+
 type Props = {
-  kind: "skill-pack" | "tool-pack";
+  kind?: "skill-pack" | "tool-pack";
   value: CapabilityReference[];
   disabled?: boolean;
   projectId: string;
@@ -39,6 +43,7 @@ export function CapabilityPackPicker({
   const [reviewing, setReviewing] = useState<string>();
   const choices = (folders.data ?? []).filter(
     (folder) =>
+      kind !== undefined &&
       folder.project_type === kind &&
       !value.some((ref) => ref.project_id === folder.id),
   );
@@ -71,7 +76,7 @@ export function CapabilityPackPicker({
               ignoreTitleCase
               size="sm"
               variant="outline"
-              disabled={disabled}
+              disabled={disabled || !kind}
               onClick={() => setReviewing(reference.project_id)}
             >
               {t("skills.review")}
@@ -116,7 +121,7 @@ export function CapabilityPackPicker({
               : "skills.chooseToolPack",
           )}
           value=""
-          disabled={disabled || folders.isLoading}
+          disabled={disabled || folders.isLoading || !kind}
           onChange={setReviewing}
           placeholder={t(
             kind === "skill-pack"
@@ -147,7 +152,7 @@ export function CapabilityPackPicker({
         <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
           <DialogTitle>{t("skills.reviewTitle")}</DialogTitle>
           <DialogDescription>{t("skills.reviewHelp")}</DialogDescription>
-          {reviewing && (
+          {reviewing && kind && (
             <Review
               key={reviewing}
               id={reviewing}
