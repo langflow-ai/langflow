@@ -4,7 +4,8 @@ Connects to a running Langflow server via REST API. Flow data is never
 cached — every mutating tool does GET -> modify -> PATCH. The component
 registry is cached on first access.
 
-Tools are organized into groups: auth, flow, component, connection, execution, batch.
+Tools are organized into groups: auth, flow, component, connection, execution, project, batch.
+The project tools, for typed projects and agent harnesses, live in ``project_tools.py``.
 """
 
 from __future__ import annotations
@@ -1529,6 +1530,9 @@ async def notify_done(flow_id: str, summary: str | None = None) -> dict[str, str
     return {"status": "ok", "flow_id": flow_id}
 
 
+# Project tools register on ``mcp`` when imported, so they load after it exists.
+from lfx.mcp import project_tools  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # Batch
 # ---------------------------------------------------------------------------
@@ -1572,6 +1576,7 @@ def _get_tool_map() -> dict[str, Any]:
             "unfreeze_component": unfreeze_component,
             "layout_flow": layout_flow_tool,
             "notify_done": notify_done,
+            **project_tools.TOOLS,
         }
     return _TOOL_MAP
 

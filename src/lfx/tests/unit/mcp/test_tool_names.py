@@ -27,14 +27,11 @@ async def test_batch_tool_map_keys_match_exposed_tool_names() -> None:
     """Keep batch dispatch keys in sync with exposed MCP tool names.
 
     A caller reading the MCP tool list should be able to drive batch
-    without translating names.
+    without translating names, and every tool it lists must be batchable.
     """
     from lfx.mcp.server import _get_tool_map, mcp
 
     tools = await mcp.list_tools()
     exposed = {t.name for t in tools}
-    # batch itself is a tool but is not dispatched through the map -- skip it.
-    batch_keys = {k for k in _get_tool_map() if k != "batch"}
-
-    missing = batch_keys - exposed
-    assert not missing, f"batch tool_map keys not exposed via MCP: {sorted(missing)}"
+    # batch does not nest, and run_assistant reports progress through the caller's MCP context.
+    assert exposed - {"batch", "run_assistant"} == set(_get_tool_map())

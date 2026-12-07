@@ -164,6 +164,16 @@ The server exposes the following tool groups to the connected MCP client.
 | `notify_done` | Signal that you are done modifying a flow so the UI updates immediately. Optional `summary` string is forwarded in the `flow_settled` event payload visible in the UI (e.g. `"Built a RAG pipeline with OpenAI and Pinecone"`). |
 | `batch` | Execute multiple actions in sequence; use `$N.field` to reference results from previous steps. Cannot nest `batch` inside another `batch` (excluded from its own tool map). |
 
+### Typed projects and harnesses
+
+| Tool | Description |
+|------|-------------|
+| `list_project_types` | List project types, including plugin types, with each type's form and starters. A field that runs a flow has a `flow_contract`. |
+| `create_project` | Create a project of one type, such as `agent-harness`, `tool-pack` or `skill-pack` |
+| `create_project_from_starter` | Create an editable project, with its flows, from a project starter such as `research` |
+| `get_project` | Get a project's type, saved `project_config`, and flows |
+| `update_project_config` | Change top-level config keys and save; keys you leave out stay, a `null` value removes a key. Returns the save summary, including restore points. |
+
 ## How to use the server
 
 The server's instructions describe the intended usage pattern:
