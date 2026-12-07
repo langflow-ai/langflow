@@ -3324,6 +3324,7 @@
   "triggers.operator.resumeAll": "Reanudar todos los de {{provider}}",
   "triggers.operator.pauseAllNoProvider": "Pausar todos",
   "triggers.operator.resumeAllNoProvider": "Reanudar todos",
+  "triggers.operator.chooseProvider": "Elige primero un proveedor.",
   "triggers.operator.pauseOne": "Pausar como administrador",
   "triggers.operator.resumeOne": "Reanudar pausa de administrador",
   "triggers.operator.pauseNotEligible": "{{name}} no estaba en ejecución, así que no ha cambiado nada.",

@@ -3324,6 +3324,7 @@
   "triggers.operator.resumeAll": "Alle {{provider}} fortsetzen",
   "triggers.operator.pauseAllNoProvider": "Alle pausieren",
   "triggers.operator.resumeAllNoProvider": "Alle fortsetzen",
+  "triggers.operator.chooseProvider": "Wählen Sie zuerst einen Anbieter aus.",
   "triggers.operator.pauseOne": "Als Administrator pausieren",
   "triggers.operator.resumeOne": "Administrator-Pause aufheben",
   "triggers.operator.pauseNotEligible": "{{name}} lief nicht, daher wurde nichts geändert.",

@@ -3324,6 +3324,7 @@
   "triggers.operator.resumeAll": "{{provider}} をすべて再開",
   "triggers.operator.pauseAllNoProvider": "すべて一時停止",
   "triggers.operator.resumeAllNoProvider": "すべて再開",
+  "triggers.operator.chooseProvider": "先にプロバイダーを選択してください。",
   "triggers.operator.pauseOne": "管理者として一時停止",
   "triggers.operator.resumeOne": "管理者による一時停止を再開",
   "triggers.operator.pauseNotEligible": "{{name}} は実行中ではなかったため、変更はありません。",

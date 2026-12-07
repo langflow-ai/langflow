@@ -175,13 +175,16 @@ dispatcher retires those events without running them.
 ### Operator bulk pause and resume (B3)
 
 `POST /api/v1/triggers/bulk/pause` and `POST /api/v1/triggers/bulk/resume`, superuser only (403 otherwise), body
-`{"provider": "slack", "trigger_ids": [...], "dry_run": false}`. At least one of `provider` and `trigger_ids` is
-required (422 otherwise); both together select their intersection. `dry_run: true` returns the same answer and
+`{"provider": "slack", "kind": "slack.message", "trigger_ids": [...], "dry_run": false}`. At least one of `provider`,
+`kind` and `trigger_ids` is required (422 otherwise); together they select their intersection. `dry_run: true` returns the same answer and
 changes nothing, so the confirmation dialog's counts come from the server.
+
+The provider filter also lists the core kinds (Schedule, Webhook). They have no provider, so the page selects them
+with `kind`. Both bulk buttons stay disabled, with a reason, until the operator picks an entry.
 
 | Route | Changes | Leaves alone |
 |---|---|---|
-| pause | armed triggers (`active`, `error`, `needs_reconnect`): paused exactly as the owner's pause does, and marked `paused_by_admin` | `pending` (never consented to, so a resume must not arm it), already `paused`, `expired`, `dead` |
+| pause | armed triggers (`active`, `error`, `needs_reconnect`): paused exactly as the owner's pause does, and marked `paused_by_admin` | `pending` (never consented to, so a resume must not arm it), already `paused`, `expired`, `dead`, and a run-once schedule that already ran |
 | resume | triggers still held by an operator's pause: enabled exactly as the owner's resume does | anything the owner paused, including an operator-paused trigger the owner then paused again |
 
 The response is `{action, dry_run, matched, changed, unchanged, failed, owners}`: every matched id lands in exactly

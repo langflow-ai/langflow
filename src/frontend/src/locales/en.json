@@ -3323,6 +3323,7 @@
   "triggers.operator.resumeAll": "Resume all {{provider}}",
   "triggers.operator.pauseAllNoProvider": "Pause all",
   "triggers.operator.resumeAllNoProvider": "Resume all",
+  "triggers.operator.chooseProvider": "Choose a provider first.",
   "triggers.operator.pauseOne": "Pause as admin",
   "triggers.operator.resumeOne": "Resume admin pause",
   "triggers.operator.pauseNotEligible": "{{name}} wasn't running, so nothing changed.",
