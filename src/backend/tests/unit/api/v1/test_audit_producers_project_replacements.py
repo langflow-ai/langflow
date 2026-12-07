@@ -6,6 +6,7 @@ import asyncio
 import csv
 import io
 import json
+from collections import Counter
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -14,7 +15,7 @@ from fastapi import HTTPException
 from langflow.api.v1 import projects as projects_module
 from langflow.api.v1.schemas.replacement_operations import ProjectReplacementRequest
 from langflow.services.audit.details import DESCRIPTION_LIMIT
-from langflow.services.authorization.audit import audit_decision
+from langflow.services.authorization.audit import AUDIT_EVENT_DECISION, audit_decision
 from langflow.services.authorization.refusal import mark_authorization_refusal
 from langflow.services.database.models.audit_event.model import AuditEvent
 from langflow.services.database.models.auth.authz import AuthzAuditLog
@@ -263,6 +264,15 @@ async def test_replacement_records_one_project_event_and_replays_without_more_ev
     assert len(await events_for(flow["id"])) == 1
 
 
+async def _project_decisions(user_id):
+    async with session_scope() as session:
+        return (
+            await session.exec(
+                select(AuthzAuditLog).where(AuthzAuditLog.user_id == user_id, AuthzAuditLog.resource_type == "project")
+            )
+        ).all()
+
+
 @pytest.mark.parametrize("create", [True, False])
 async def test_replacement_persists_durable_decisions_without_a_second_writer(
     client, active_user, logged_in_headers, monkeypatch, create
@@ -282,20 +292,63 @@ async def test_replacement_persists_durable_decisions_without_a_second_writer(
     body = {"description": "saved", "flows": [_flow("first")]}
     if create:
         body["project_name"] = name
-    url = _url(project_id)
+    operation_id = uuid4()
+    url = _url(project_id, operation_id)
+    assert not projects_module.registered_replacement_committed_hooks()
     wrote = await asyncio.wait_for(client.put(url, json=body, headers=logged_in_headers), timeout=8)
     assert wrote.status_code == 200, wrote.text
     replay = await asyncio.wait_for(client.put(url, json=body, headers=logged_in_headers), timeout=8)
     assert replay.status_code == 200, replay.text
     assert replay.json() == wrote.json()
     assert len(await events_for(project_id, resource_type="project")) == 1
+    decisions = await _project_decisions(active_user.id)
+    assert sum(row.action == "project:guard_test" and row.resource_id == project_id for row in decisions) == 3
+    expected = Counter(
+        {
+            ("project:create", None) if create else ("project:write", project_id): 1,
+            ("project:read", project_id): 1,
+        }
+    )
+    expected["project:write", project_id] += 1
+    real_decisions = [row for row in decisions if row.action != "project:guard_test"]
+    assert Counter((row.action, row.resource_id) for row in real_decisions) == expected
+    assert all(row.details["event"] == AUDIT_EVENT_DECISION for row in real_decisions)
+
+    conflict = await client.put(url, json={**body, "description": "different"}, headers=logged_in_headers)
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.headers["X-Langflow-Error-Code"] == "replacement_operation_id_conflict"
     async with session_scope() as session:
-        decisions = await session.exec(
-            select(AuthzAuditLog).where(
-                AuthzAuditLog.resource_id == project_id, AuthzAuditLog.action == "project:guard_test"
-            )
-        )
-        assert len(decisions.all()) >= 2
+        receipt = await session.get(ProjectReplacementOperation, (project_id, operation_id))
+        receipt.result = None
+    expired = await client.put(url, json=body, headers=logged_in_headers)
+    assert expired.status_code == 410, expired.text
+    assert expired.headers["X-Langflow-Error-Code"] == "replacement_receipt_expired"
+
+    decisions = await _project_decisions(active_user.id)
+    assert sum(row.action == "project:guard_test" and row.resource_id == project_id for row in decisions) == 5
+    expected["project:write", project_id] += 2
+    real_decisions = [row for row in decisions if row.action != "project:guard_test"]
+    assert Counter((row.action, row.resource_id) for row in real_decisions) == expected
+    assert all(row.details["event"] == AUDIT_EVENT_DECISION for row in real_decisions)
+
+
+async def test_replacement_name_conflict_preserves_the_create_decision(
+    client, active_user, logged_in_headers, monkeypatch
+):
+    settings = get_settings_service().auth_settings
+    monkeypatch.setattr(settings, "AUTHZ_AUDIT_ENABLED", True)
+    monkeypatch.setattr(settings, "AUTHZ_AUDIT_DURABLE", True)
+    name = await _seed_project(active_user, uuid4())
+    response = await client.put(
+        _url(uuid4()),
+        json={"project_name": name, "description": "duplicate", "flows": [_flow("first")]},
+        headers=logged_in_headers,
+    )
+    assert response.status_code == 409, response.text
+    assert response.headers["X-Langflow-Error-Code"] == "replacement_project_name_conflict"
+    [decision] = await _project_decisions(active_user.id)
+    assert (decision.action, decision.result, decision.resource_id) == ("project:create", "allow", None)
+    assert decision.details["event"] == AUDIT_EVENT_DECISION
 
 
 async def test_replacement_records_added_updated_and_removed_flows(client, active_user, logged_in_headers):
@@ -376,7 +429,10 @@ class _DeadlockError(Exception):
 async def test_replacement_rolls_back_staged_events_before_retry_or_failure(
     client, active_user, logged_in_headers, monkeypatch, create, failure, failure_point
 ):
-    """Discard aborted success events before retrying or recording a final failure."""
+    """Discard aborted success events but persist decisions from every attempt."""
+    settings = get_settings_service().auth_settings
+    monkeypatch.setattr(settings, "AUTHZ_AUDIT_ENABLED", True)
+    monkeypatch.setattr(settings, "AUTHZ_AUDIT_DURABLE", True)
     project_id = uuid4()
     kept, removed = _flow("before-flow"), _flow("removed")
     name = (
@@ -410,6 +466,12 @@ async def test_replacement_rolls_back_staged_events_before_retry_or_failure(
     response = await client.put(url, json=body, headers=logged_in_headers)
     assert response.status_code == {"recover": 200, "exhaust": 503, "error": 500}[failure], response.text
     assert attempts == {"recover": 2, "exhaust": projects_module._REPLACEMENT_MAX_ATTEMPTS, "error": 1}[failure]
+    decisions = await _project_decisions(active_user.id)
+    assert Counter(row.action for row in decisions) == {
+        "project:create" if create else "project:write": attempts,
+        "project:read": attempts,
+    }
+    assert all(row.details["event"] == AUDIT_EVENT_DECISION for row in decisions)
     [event] = await events_for(project_id)
     assert (event.action, event.operation) == (
         "project:create" if create else "project:write",

@@ -88,12 +88,12 @@ from langflow.services.authorization import (
     restrict_to_owned_or_visible_scope,
     visible_scope_prefilter,
 )
+from langflow.services.authorization.audit import audit_decision, collect_guard_decisions, stage_audit_decision
 from langflow.services.authorization.fetch import (
     authorized_or_owner_scoped,
     deny_to_404,
     deny_to_404_unless_readable,
 )
-from langflow.services.authorization.guards import audit_guard_in_transaction
 from langflow.services.authorization.utils import _resolve_authz_domain
 from langflow.services.creation_hooks import (
     ERROR_CODE_HEADER,
@@ -1052,6 +1052,12 @@ async def _read_replacement_receipt(
     ).first()
 
 
+async def _commit_replacement_with_guard_decisions(session: DbSession, decisions: list[dict[str, Any]]) -> None:
+    unstaged = [decision for decision in decisions if not stage_audit_decision(session=session, **decision)]
+    await session.commit()
+    decisions[:] = unstaged
+
+
 @router.put(
     "/{project_id}/replacement-operations/{operation_id}",
     response_model=ProjectReplacementResult,
@@ -1082,19 +1088,27 @@ async def replace_project_operation(
             operation=audit_vocab.AuditOperation.CREATE,
         )
     for attempt in range(_REPLACEMENT_MAX_ATTEMPTS):
+        decisions: list[dict[str, Any]] = []
         try:
-            # Save helpers mutate the body. Each aborted transaction must start
-            # from the original graph and its original receipt digest.
-            async with activation_attempt(session):
-                with batch_audit_events(session):
-                    return await _replace_project_operation_once(
-                        session=session,
-                        project_id=project_id,
-                        operation_id=operation_id,
-                        request_body=request_body.model_copy(deep=True),
-                        current_user=current_user,
-                        storage_service=storage_service,
-                    )
+            try:
+                # Save helpers mutate the body. Each aborted transaction must start
+                # from the original graph and its original receipt digest.
+                async with activation_attempt(session):
+                    with batch_audit_events(session):
+                        return await _replace_project_operation_once(
+                            session=session,
+                            project_id=project_id,
+                            operation_id=operation_id,
+                            request_body=request_body.model_copy(deep=True),
+                            current_user=current_user,
+                            storage_service=storage_service,
+                            decisions=decisions,
+                        )
+            finally:
+                # The commit removes durable rows from this list. If the attempt
+                # fails, activation_attempt releases the lock before we write them.
+                for decision in decisions:
+                    await audit_decision(**decision)
         except DBAPIError as exc:
             # Replacement locks the project's Folder row and then its existing
             # Flow rows (see the ``with_for_update()`` loads below). A concurrent
@@ -1135,6 +1149,7 @@ async def _replace_project_operation_once(
     request_body: ProjectReplacementRequest,
     current_user: User,
     storage_service: StorageService,
+    decisions: list[dict[str, Any]],
 ):
     """Apply one replacement attempt, committing its content and receipt together."""
     request_digest = _replacement_request_digest(request_body)
@@ -1155,7 +1170,7 @@ async def _replace_project_operation_once(
                 # its digest) survives as a tombstone so a retry can be told the
                 # receipt is gone, but replaying it - even with a matching digest -
                 # must never silently re-execute and overwrite newer content.
-                async with audit_guard_in_transaction(session):
+                with collect_guard_decisions(decisions):
                     await _authorize_replacement_receipt_project_only(
                         current_user=current_user,
                         project_id=project_id,
@@ -1213,7 +1228,7 @@ async def _replace_project_operation_once(
                     headers={ERROR_CODE_HEADER: _REPLACEMENT_RECEIPT_EXPIRED_CODE},
                 )
             saved_result = ProjectReplacementResult.model_validate(receipt.result)
-            async with audit_guard_in_transaction(session):
+            with collect_guard_decisions(decisions):
                 await _authorize_replacement_result(
                     current_user=current_user,
                     result=saved_result,
@@ -1229,10 +1244,11 @@ async def _replace_project_operation_once(
                     detail="Operation ID already used with a different request",
                     headers={ERROR_CODE_HEADER: "replacement_operation_id_conflict"},
                 )
-            if registered_replacement_committed_hooks():
-                # Commit any staged decision audits and release the project lock before the hooks.
-                # The hooks open their own sessions, so SQLite needs the writer slot back.
-                await session.commit()
+            has_committed_hooks = bool(registered_replacement_committed_hooks())
+            if decisions or has_committed_hooks:
+                # Persist replay decisions and release the project lock before any hooks.
+                await _commit_replacement_with_guard_decisions(session, decisions)
+            if has_committed_hooks:
                 mark_committed()
                 await run_replacement_committed_hooks(
                     ReplacementCommittedContext(
@@ -1294,7 +1310,7 @@ async def _replace_project_operation_once(
                     headers={ERROR_CODE_HEADER: "replacement_flows_span_multiple_workspaces"},
                 )
             workspace_id = next(iter(workspace_ids), None)
-            async with audit_guard_in_transaction(session):
+            with collect_guard_decisions(decisions):
                 await audited_permission(
                     ensure_project_permission(current_user, ProjectAction.CREATE, workspace_id=workspace_id),
                 )
@@ -1359,7 +1375,7 @@ async def _replace_project_operation_once(
                     )
         else:
             try:
-                async with audit_guard_in_transaction(session):
+                with collect_guard_decisions(decisions):
                     await audited_permission(
                         ensure_project_permission(
                             current_user,
@@ -1476,7 +1492,7 @@ async def _replace_project_operation_once(
         # instead of one plugin round-trip per flow.
         if stale_flows:
             try:
-                async with audit_guard_in_transaction(session):
+                with collect_guard_decisions(decisions):
                     await ensure_flows_permission(
                         current_user,
                         FlowAction.DELETE,
@@ -1491,7 +1507,7 @@ async def _replace_project_operation_once(
                 ) from exc
         if updated_flows:
             try:
-                async with audit_guard_in_transaction(session):
+                with collect_guard_decisions(decisions):
                     await ensure_flows_permission(
                         current_user,
                         FlowAction.WRITE,
@@ -1510,7 +1526,7 @@ async def _replace_project_operation_once(
             # the same project, so the CREATE decision is identical for all of
             # them. One check suffices.
             try:
-                async with audit_guard_in_transaction(session):
+                with collect_guard_decisions(decisions):
                     await ensure_flow_permission(
                         current_user,
                         FlowAction.CREATE,
@@ -1706,7 +1722,7 @@ async def _replace_project_operation_once(
             flows=result_flows,
             dependencies=request_body.dependencies,
         )
-        async with audit_guard_in_transaction(session):
+        with collect_guard_decisions(decisions):
             await _authorize_replacement_result(
                 current_user=current_user,
                 result=result,
@@ -1794,7 +1810,7 @@ async def _replace_project_operation_once(
             flows_after=flows_after,
         )
         await flush_audit_event_batch(session)
-        await session.commit()
+        await _commit_replacement_with_guard_decisions(session, decisions)
         mark_activation_committed()
         mark_committed()
     except (HTTPException, DBAPIError):
