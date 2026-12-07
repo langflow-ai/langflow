@@ -119,9 +119,18 @@ for attempt in range(1, 9):
         resp = session.get(f"{base}/api/v1/auto_login", timeout=8)
         last_status = ("auto_login", resp.status_code)
         if resp.status_code == 200:
-            # Auto-login returns its tokens only as cookies.
-            token = resp.cookies["access_token_lf"]
-            break
+            # Auto-login returns its tokens only as cookies. Under a root path the
+            # cookie name carries a suffix, so match on the prefix too.
+            token = next(
+                (
+                    cookie.value
+                    for cookie in resp.cookies
+                    if cookie.name == "access_token_lf" or cookie.name.startswith("access_token_lf_")
+                ),
+                None,
+            )
+            if token:
+                break
 
         resp2 = session.post(
             f"{base}/api/v1/login",
