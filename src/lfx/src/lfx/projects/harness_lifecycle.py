@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from lfx.base.agents.harness import HarnessRuntimeConfig
 from lfx.projects.bindings import compose_instructions, reject_recursive_binding
 from lfx.projects.builtin_slots import HARNESS_BINDING_SLOTS
 from lfx.projects.dependencies import validate_binding_dependencies
-from lfx.projects.flow_slots import BINDING_LABELS, ProjectFlowBindings, validate_project_binding
+from lfx.projects.flow_slots import BINDING_LABELS, ProjectFlowBindings, binding_problems, validate_project_binding
 from lfx.projects.hooks import compose_hooks
 from lfx.projects.lifecycle import FlowChange, PreparedSave, ProjectConfigError
 from lfx.projects.local_tools import local_tool_bindings, local_tool_definition
@@ -271,10 +273,10 @@ async def prepare_harness(request: SaveRequest, ctx: ProjectSaveContext) -> Prep
         config["agent_flow_id"] = str(agent.id)
     try:
         bindings = ProjectFlowBindings.model_validate(config.get("flow_bindings", {}))
-    except ProjectConfigError:
-        raise
-    except ValueError as exc:
-        msg = "Invalid flow bindings. Choose compatible harness outputs and valid binding settings."
+    except ValidationError as exc:
+        # API and MCP callers write bindings by hand, so name each cause.
+        causes = binding_problems(exc)
+        msg = f"Invalid flow bindings. Choose compatible harness outputs and valid binding settings. {causes}"
         raise ProjectConfigError(msg) from exc
     sources = {str(flow.id): flow for flow in flows if not flow.is_component}
 

@@ -2,7 +2,7 @@
 
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lfx.base.agents.hooks import HookBinding
 from lfx.projects.bindings import FlowBinding, flow_revision
@@ -48,6 +48,15 @@ class ProjectFlowBindings(BaseModel):
             + ([("tool_policy", self.tool_policy)] if self.tool_policy else [])
             + ([("agentic_loop", self.agentic_loop)] if self.agentic_loop else [])
         )
+
+
+def binding_problems(exc: ValidationError) -> str:
+    """Each validation error's location under ``flow_bindings`` and its message, never the input value."""
+    causes = []
+    for error in exc.errors(include_input=False):
+        location = ".".join(["flow_bindings", *map(str, error["loc"])])
+        causes.append(f"{location}: {error['msg'].removeprefix('Value error, ')}")
+    return "; ".join(causes)
 
 
 def binding_slot(field_name: str, project_type: ProjectTypeDefinition | None = None) -> SlotDefinition:
