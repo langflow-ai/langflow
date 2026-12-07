@@ -146,6 +146,7 @@ LANGFLOW_CACHE_TYPE=async
 
 Langflow officially supports only the default asynchronous, in-memory cache, which is suitable for most use cases.
 Other cache options, such as Redis, are experimental and can change without notice.
+Redis-compatible servers, such as Dragonfly, can be used in place of Redis for the `redis` cache type.
 If you want to use a non-default cache setting, you can use the following environment variables:
 
 | Variable | Type | Default | Description |

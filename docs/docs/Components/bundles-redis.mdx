@@ -14,6 +14,18 @@ import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-ins
 
 This page describes the components that are available in the **Redis** bundle.
 
+## Use a Redis-compatible server
+
+The Redis components connect with the standard Redis client, so they also work with Redis-compatible servers such as [Dragonfly](https://www.dragonflydb.io/).
+To start a local Dragonfly server, run its Docker image:
+
+```bash title="terminal"
+docker run -d --name dragonfly -p 6379:6379 docker.dragonflydb.io/dragonflydb/dragonfly
+```
+
+Then enter the Dragonfly host and port in the **Redis Chat Memory** component, or use a `redis://` connection string in the **Redis** vector store component.
+The vector store component uses the `FT.CREATE` and `FT.SEARCH` commands, which Dragonfly supports.
+
 ## Redis Chat Memory
 
 The **Redis Chat Memory** component retrieves and stores chat messages using Redis memory storage.
