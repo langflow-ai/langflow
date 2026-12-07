@@ -152,7 +152,8 @@ State reasons (`reason`, and `blocked_actions` values):
 | Reason | When |
 |---|---|
 | `pending` | created by a canvas save, not yet enabled; or a push source still subscribing |
-| `config_invalid` | `pending` with a configuration error in `last_error` |
+| `config_invalid` | `pending` with a configuration error in `last_error`, or a stopped schedule whose configuration cannot be enabled |
+| `run_at_passed` | a stopped run-once schedule whose date and time has passed; it needs a later one before it can be enabled |
 | `degraded` | `active`, but `last_error` reports a problem (for example a listener that cannot connect) |
 | `paused` | paused by someone with write on the flow |
 | `paused_by_admin` | paused by an operator's bulk pause; the owner can still resume it |
