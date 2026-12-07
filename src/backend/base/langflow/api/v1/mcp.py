@@ -22,6 +22,7 @@ from langflow.api.v1.mcp_utils import (
     handle_list_tools,
     handle_mcp_errors,
     handle_read_resource,
+    raise_if_mcp_server_disabled,
     raise_if_sse_disabled,
 )
 
@@ -93,7 +94,15 @@ def _ensure_mcp_root_models_ready() -> None:
 
 _ensure_mcp_root_models_ready()
 
-router = APIRouter(prefix="/mcp", tags=["mcp"], include_in_schema=False)
+# Every route on this router is an MCP server transport endpoint, so the server flag guards the
+# whole router. A router dependency runs before route dependencies and before authentication:
+# with the server off, each path answers 404 to any caller, like the unversioned alias.
+router = APIRouter(
+    prefix="/mcp",
+    tags=["mcp"],
+    include_in_schema=False,
+    dependencies=[Depends(raise_if_mcp_server_disabled)],
+)
 
 server = Server("langflow-mcp-server")
 

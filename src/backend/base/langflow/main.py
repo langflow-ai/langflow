@@ -733,12 +733,17 @@ def get_lifespan(*, fix_migration=False, version=None):
             else:
                 await logger.adebug("models.dev refresh disabled via LANGFLOW_MODELS_DEV_REFRESH")
 
-            # v1 and project MCP server context managers
-            from langflow.api.v1.mcp import start_streamable_http_manager
-            from langflow.api.v1.mcp_projects import start_project_task_group
+            # v1 and project MCP server context managers. With the MCP server off the
+            # transports answer 404, so nothing would ever use them; the matching stop
+            # calls at shutdown are no-ops when these never started.
+            if get_settings_service().settings.mcp_server_enabled:
+                from langflow.api.v1.mcp import start_streamable_http_manager
+                from langflow.api.v1.mcp_projects import start_project_task_group
 
-            await start_streamable_http_manager()
-            await start_project_task_group()
+                await start_streamable_http_manager()
+                await start_project_task_group()
+            else:
+                await logger.adebug("MCP server disabled; skipping MCP session managers (mcp_server_enabled=False)")
 
             # Started in the lifespan rather than with the rest of the telemetry setup: it
             # needs the running loop, and under gunicorn the services are initialized in the
