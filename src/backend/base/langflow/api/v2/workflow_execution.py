@@ -475,6 +475,7 @@ async def _stream_event_frames(
     side_channel_events = frozenset({"add_message", "token", "remove_message", "error", "end"})
     terminal_error_type = getattr(adapter, "terminal_error_type", None)
     terminal_error_seen = False
+    error_card_sent = False
     stream_paused = False
     _stream_completed = False
     _stream_cancelled = False
@@ -498,9 +499,13 @@ async def _stream_event_frames(
             event_type = payload.get("event", "")
             event_data = payload.get("data") or {}
             non_fatal_error = event_type == "error" and is_non_fatal_error(event_data)
+            # A stored component error is a Playground card with owner diagnostics. The run's final error repeats it.
+            error_card = non_fatal_error and expose_error_details and bool(event_data.get("id"))
+            skip_mirror = event_type == "error" and not error_card and (non_fatal_error or error_card_sent)
+            error_card_sent = error_card_sent or error_card
             # Nothing may follow the terminal error on the wire, so the build
             # loop's trailing ``end`` is not mirrored after RUN_ERROR.
-            if emit_side_channel and event_type in side_channel_events and not (terminal_error_seen or non_fatal_error):
+            if emit_side_channel and event_type in side_channel_events and not (terminal_error_seen or skip_mirror):
                 # The mirror forwards EventManager payloads verbatim, and a message
                 # names the component that produced it (an LLM's ``source.source``
                 # is the model name). A run without graph state must not leak that
