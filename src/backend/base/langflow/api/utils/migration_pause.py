@@ -81,18 +81,16 @@ _places = itertools.count()
 _DRAIN_POLL = 0.05
 # Set only after the middleware verifies the actual caller's credential.
 _maintenance_caller: ContextVar[UUID | None] = ContextVar("maintenance_caller", default=None)
-# Seconds that this process uses one read of the shared maintenance flag. Each write request asks
-# for the flag, and a database read for each of them takes a second connection from the pool for
-# every write. A change made by another process is therefore seen here within this time.
-# After maintenance turns on in another process, this process can still let ordinary writes in for
-# up to this time. Upgrade repairs and the final backup must wait at least this long after maintenance
-# turns on, so that no ordinary write lands during them.
+# Seconds that this process can reuse or join a read of the shared maintenance flag.
+# A separate read for each write request would take a second connection from the pool.
+# After maintenance turns on in another process, wait for this window to pass and for
+# already admitted writes to finish before applying repairs or taking the final backup.
 MAINTENANCE_READ_TTL = 3.0
 # The last verified read: the event loop it was made on, the flag changes this process had made,
 # when the read began, and what it said.
 _maintenance_read: tuple[asyncio.AbstractEventLoop, int, float, bool] | None = None
-# The read under way, which concurrent requests share instead of each starting one.
-_maintenance_reading: tuple[asyncio.AbstractEventLoop, int, asyncio.Task[bool | None]] | None = None
+# The same fields for the read under way, with its task in place of the result.
+_maintenance_reading: tuple[asyncio.AbstractEventLoop, int, float, asyncio.Task[bool | None]] | None = None
 
 
 def is_paused() -> bool:
@@ -141,25 +139,26 @@ async def _database_pause_status() -> bool | None:
     global _maintenance_reading  # noqa: PLW0603
     loop = asyncio.get_running_loop()
     changes = changes_here()
+    now = time.monotonic()
     read = _maintenance_read
-    if (
-        read is not None
-        and read[0] is loop
-        and read[1] == changes
-        and time.monotonic() - read[2] < MAINTENANCE_READ_TTL
-    ):
+    if read is not None and read[0] is loop and read[1] == changes and now - read[2] < MAINTENANCE_READ_TTL:
         return read[3]
     reading = _maintenance_reading
-    if reading is None or reading[0] is not loop or reading[1] != changes or reading[2].done():
-        reading = (loop, changes, loop.create_task(_read_maintenance_flag(loop, changes)))
+    if (
+        reading is None
+        or reading[0] is not loop
+        or reading[1] != changes
+        or now - reading[2] >= MAINTENANCE_READ_TTL
+        or reading[3].done()
+    ):
+        reading = (loop, changes, now, loop.create_task(_read_maintenance_flag(loop, changes, now)))
         _maintenance_reading = reading
     # A request that is cancelled must not cancel the read that other requests wait for.
-    return await asyncio.shield(reading[2])
+    return await asyncio.shield(reading[3])
 
 
-async def _read_maintenance_flag(loop: asyncio.AbstractEventLoop, changes: int) -> bool | None:
+async def _read_maintenance_flag(loop: asyncio.AbstractEventLoop, changes: int, began: float) -> bool | None:
     global _maintenance_read  # noqa: PLW0603
-    began = time.monotonic()
     try:
         async with session_scope_readonly() as session:
             enabled = await maintenance_enabled(session)
@@ -167,7 +166,8 @@ async def _read_maintenance_flag(loop: asyncio.AbstractEventLoop, changes: int) 
         # A failed read cannot authorize a write while the shared flag is unknown.
         await logger.awarning("Maintenance status is unavailable. New changes are paused.")
         return None
-    if changes == changes_here():
+    # An expired read can finish after its replacement has already filled the cache.
+    if changes == changes_here() and time.monotonic() - began < MAINTENANCE_READ_TTL:
         _maintenance_read = (loop, changes, began, enabled)
     return enabled
 

@@ -107,6 +107,36 @@ async def test_a_change_by_this_server_is_seen_at_once(flag, clock, monkeypatch)
     assert flag.count == 2
 
 
+@pytest.mark.parametrize("invalidate", ["expiry", "local_commit"])
+async def test_a_later_request_starts_a_new_read_after_invalidation(flag, clock, monkeypatch, invalidate):
+    first_query_finished = asyncio.Event()
+    release_first_session = asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def finish_first_query_before_closing_session():
+        yield None
+        if flag.count == 1:
+            first_query_finished.set()
+            await release_first_session.wait()
+
+    monkeypatch.setattr(migration_pause, "session_scope_readonly", finish_first_query_before_closing_session)
+    earlier = asyncio.create_task(migration_pause._database_pause_status())
+    await first_query_finished.wait()
+
+    flag.enabled = True
+    if invalidate == "expiry":
+        clock.now += migration_pause.MAINTENANCE_READ_TTL
+    else:
+        monkeypatch.setattr(state, "_changes_here", state.changes_here() + 1)
+
+    later = asyncio.create_task(migration_pause._database_pause_status())
+    await asyncio.sleep(0)
+    release_first_session.set()
+
+    assert await asyncio.gather(earlier, later) == [False, True]
+    assert flag.count == 2
+
+
 async def test_a_failed_read_pauses_writes_and_is_not_kept(flag, clock):  # noqa: ARG001
     flag.fail = True
     assert await migration_pause._database_pause_status() is None

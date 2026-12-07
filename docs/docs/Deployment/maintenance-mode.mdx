@@ -29,8 +29,10 @@ It cannot refresh profiles or reconcile directory access while the database is p
 Local login still validates credentials but skips last-login bookkeeping and default initialization.
 The shared flag works independently of the instance migration feature and config directory.
 Clearing it restores ordinary writes without restarting the servers.
-Each server reads the flag at most once every three seconds, so every server sees a change within three seconds.
-After you turn maintenance on, other servers can still accept ordinary changes for up to three seconds.
+Each server process can reuse a successful maintenance flag read for up to three seconds.
+After the process commits a change to the flag, its next check reads the flag again.
+If a read fails, the next check retries it.
+After you turn maintenance on, other server processes, including workers on the same server, can still accept ordinary changes for up to three seconds.
 Wait at least three seconds before you apply repairs or take the final backup.
 
 The status command reports queued and running jobs separately.
