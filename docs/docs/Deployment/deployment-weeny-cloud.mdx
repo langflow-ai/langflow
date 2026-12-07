@@ -1,0 +1,18 @@
+---
+title: Deploy Langflow on Weeny Cloud
+description: Deploy a self-hosted Langflow instance on a Weeny Cloud VM.
+slug: /deployment-weeny-cloud
+---
+
+The [Langflow template on Weeny Cloud](https://weeny.cloud/deploy/langflow) runs Langflow on a VM you administer, with persistent SQLite storage and private HTTPS access.
+
+1. Open the [Langflow template](https://weeny.cloud/deploy/langflow) and deploy it to a server.
+2. Connect to the server and retrieve the initial password for the `operator` account:
+
+   ```bash
+   sudo grep '^ADMIN_PASSWORD=' /data/langflow/config.env
+   ```
+
+3. Open the private HTTPS address shown in the deployment and sign in as `operator`.
+
+Grant editor access only to trusted users. Langflow editors can execute code on the server. See the [Langflow recipe](https://weeny.cloud/recipes/langflow) for configuration and backups.
