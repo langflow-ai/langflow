@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import os
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from http import HTTPStatus
 from io import BytesIO
@@ -227,7 +227,7 @@ def _upload_boundary(request: Request) -> bytes:
 
 async def _validated_upload_stream(
     request: Request, boundary: bytes, max_size_mb: int | None = None
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Validate the first and last delimiters as the parser spools the file, and stop a body past the limit."""
     closing_boundary = boundary + b"--"
     tail_size = len(closing_boundary) + 2
@@ -344,7 +344,7 @@ async def _store_flow_upload(
     if file.size == 0:
         raise HTTPException(status_code=400, detail=EMPTY_FILE_DETAIL)
 
-    if file.size > max_size_mb * 1024 * 1024:
+    if file.size is not None and file.size > max_size_mb * 1024 * 1024:
         raise HTTPException(status_code=413, detail=_too_large_detail(max_size_mb))
 
     from langflow.api.v2.files import save_file_routine  # v2's router imports would loop back here
