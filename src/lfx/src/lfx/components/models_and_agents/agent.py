@@ -242,6 +242,15 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             info="The reviewed Compactor flow that replaces conversation state at the token threshold.",
         ),
         MultilineInput(
+            name="permission_binding",
+            display_name="Reviewed permission flow",
+            value="",
+            advanced=True,
+            show=False,
+            override_skip=True,
+            info="The reviewed PermissionGate flow applied before tool execution.",
+        ),
+        MultilineInput(
             name="hook_bindings",
             display_name="Reviewed hook flows",
             value="[]",
@@ -738,8 +747,10 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             DenyToolsMiddleware,
             ToolApprovalMiddleware,
         )
+        from lfx.projects.permissions import parse_permission_binding
 
-        if policy.tool_policy == "deny" and self.tools:
+        permission_binding = parse_permission_binding(getattr(self, "permission_binding", ""))
+        if not permission_binding and policy.tool_policy == "deny" and self.tools:
             middleware.append(DenyToolsMiddleware())
         hooks = parse_hook_bindings(getattr(self, "hook_bindings", "[]"))
         interrupt_on = self._gated_interrupt_on()
@@ -747,14 +758,20 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             msg = "Tool approvals are unavailable with structured output. Use Agent message output to review calls."
             raise ValueError(msg)
         # The tool-call layers outside and inside the rest, each list outermost first. A Hook changes a call
-        # before approval reviews it, and a failed controlling Hook cannot be retried away. effective_args
-        # explains where Apply and Record go.
+        # before the Permission flow or approval reviews it. Neither a failed controlling Hook nor a failed
+        # Permission flow can be retried away. effective_args explains where Apply and Record go.
         changes_calls = bool(hooks or interrupt_on)
         outer: list = [ApplyEffectiveArgsMiddleware()] if changes_calls else []
         inner = []
         if hooks:
             outer.append(HarnessHookMiddleware(self, hooks))
-        if interrupt_on:
+        if interrupt_on and permission_binding:
+            from lfx.components.models_and_agents.agent_helpers.permission_flow_middleware import (
+                PermissionFlowMiddleware,
+            )
+
+            outer.append(PermissionFlowMiddleware(self, permission_binding, interrupt_on))
+        elif interrupt_on:
             inner.append(ToolApprovalMiddleware(interrupt_on, policy=policy.tool_policy))
         if changes_calls:
             inner.append(RecordEffectiveArgsMiddleware())
@@ -1051,6 +1068,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             or getattr(self, "hook_bindings", "[]").strip() not in {"", "[]"}
             or getattr(self, "context_binding", "").strip() not in {"", "null", "{}"}
             or getattr(self, "compaction_binding", "").strip() not in {"", "null", "{}"}
+            or getattr(self, "permission_binding", "").strip() not in {"", "null", "{}"}
         )
 
         async def _run_agent_for_fallback(augmented_prompt: str) -> str:

@@ -69,6 +69,19 @@ def test_an_empty_value_in_another_shape_is_a_real_change_outside_a_model_input(
     assert template_of(result.data)["prefix"]["value"] == ""
 
 
+def test_new_untargeted_nodes_do_not_change_saved_field_baselines(harness):
+    config = {"tool_policy": "deny"}
+    first = apply_project_config(flow_with(agent_node()), harness, config)
+    # Binding Instructions adds a Run Flow node after scalar values are written.
+    expanded = {
+        **first.data,
+        "nodes": [*first.data["nodes"], {"id": "generated", "data": {"type": "RunFlow", "node": {"template": {}}}}],
+    }
+    repeated = apply_project_config(expanded, harness, config, previous_values=first.applied_values)
+    assert not repeated.changed
+    assert repeated.applied_values == first.applied_values
+
+
 class TestWritingThrough:
     def test_a_targeted_field_lands_on_the_component(self, harness):
         flow = flow_with(agent_node())
