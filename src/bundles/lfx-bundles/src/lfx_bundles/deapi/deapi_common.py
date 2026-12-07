@@ -140,11 +140,16 @@ def find_model(api_key: Any, inference_type: str, slug: str) -> dict[str, Any]:
     raise DeapiAPIError(msg)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    """Return ``value`` when it is a dict, else an empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 def model_info(model: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return the model's ``(defaults, limits)``; either is empty when the catalog omits it."""
-    info = model.get("info") if isinstance(model.get("info"), dict) else {}
-    defaults = info.get("defaults") if isinstance(info.get("defaults"), dict) else {}
-    limits = info.get("limits") if isinstance(info.get("limits"), dict) else {}
+    info = _as_dict(model.get("info"))
+    defaults = _as_dict(info.get("defaults"))
+    limits = _as_dict(info.get("limits"))
     return defaults, limits
 
 
@@ -179,7 +184,7 @@ def run_job(path: str, payload: dict[str, Any], *, api_key: Any, max_wait_second
         DeapiAPIError: When the submission is rejected or the job fails.
     """
     body = deapi_request("POST", path, api_key=api_key, json=payload)
-    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    data = _as_dict(body.get("data"))
     request_id = data.get("request_id")
     if not request_id:
         msg = "deAPI accepted the request but returned no request_id."
@@ -198,7 +203,7 @@ def run_job(path: str, payload: dict[str, Any], *, api_key: Any, max_wait_second
             time.sleep(POLL_INTERVAL_SECONDS)
             continue
         poll_errors = 0
-        job = status_body.get("data") if isinstance(status_body.get("data"), dict) else {}
+        job = _as_dict(status_body.get("data"))
         # ``preview`` is a large in-progress base64 thumbnail, not useful as output.
         job = {key: value for key, value in job.items() if key != "preview"}
         job["request_id"] = request_id
