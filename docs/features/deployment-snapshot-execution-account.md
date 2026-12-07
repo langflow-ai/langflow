@@ -29,6 +29,8 @@ register_snapshot_execution_account_resolver(execution_account)
 The resolver runs inside the snapshot's read-only transaction. Don't write to the database from it.
 
 Pass `None` to remove the resolver and restore the default.
+The last registration takes effect.
+If an installed extension loads after that call, the extension registers its resolver again.
 
 ## Safety properties
 

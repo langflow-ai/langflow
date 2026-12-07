@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import status
@@ -235,3 +235,24 @@ async def test_registering_none_restores_the_owner_only_default(monkeypatch) -> 
     activation.register_snapshot_execution_account_resolver(None)
     assert activation._snapshot_execution_account_resolver is None
     assert await activation.snapshot_execution_account(session=None, project_id=None, project_user_id=None) is None
+
+
+async def test_an_extension_that_loads_after_a_reset_registers_its_resolver_again(monkeypatch) -> None:
+    account_id = uuid4()
+
+    async def resolver(**_context) -> UUID | None:
+        return account_id
+
+    class _Extension:
+        def load(self):
+            return lambda: activation.register_snapshot_execution_account_resolver(resolver)
+
+    monkeypatch.setattr(activation, "_extensions_loaded", False)
+    monkeypatch.setattr(activation, "_snapshot_execution_account_resolver", None)
+    monkeypatch.setattr(activation, "entry_points", lambda **_kwargs: [_Extension()])
+
+    activation.register_snapshot_execution_account_resolver(None)
+
+    assert (
+        await activation.snapshot_execution_account(session=None, project_id=None, project_user_id=None) == account_id
+    )
