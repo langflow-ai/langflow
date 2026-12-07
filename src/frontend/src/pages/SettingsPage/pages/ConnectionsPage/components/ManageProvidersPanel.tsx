@@ -82,13 +82,26 @@ interface ProviderForm {
   registration?: Record<string, unknown>;
 }
 
+/** The server accepts a Slack bot registration only from a confidential client. */
+function needsConfidentialClient(
+  providerId: string,
+  profile: RegistrationProfile,
+) {
+  return providerId === "slack" && profile === "bot";
+}
+
 /**
  * OAuth profiles are the ones a provider does not list as manual-token profiles.
  * A registration names one by identity ("user" or "bot"), not by its catalog
  * ID, so each identity takes the first catalog profile that has it. For a
  * Slack bot that is the OAuth install, listed ahead of the app-level token.
+ * Desktop accepts public clients only, so it leaves out a profile that needs a
+ * confidential one.
  */
-function oauthProfiles(provider: IntegrationProviderRead): OAuthProfile[] {
+function oauthProfiles(
+  provider: IntegrationProviderRead,
+  context: DeploymentContext,
+): OAuthProfile[] {
   const manual = new Set(
     (provider.manual_token_profiles ?? []).map((profile) => profile.id),
   );
@@ -96,6 +109,11 @@ function oauthProfiles(provider: IntegrationProviderRead): OAuthProfile[] {
   for (const capability of provider.capabilities) {
     if (manual.has(capability.auth_profile_id)) continue;
     const profile = capability.identity === "bot" ? "bot" : "user";
+    if (
+      context === "desktop" &&
+      needsConfidentialClient(provider.provider_id, profile)
+    )
+      continue;
     if (!profiles.has(profile))
       profiles.set(profile, capability.auth_profile_id);
   }
@@ -125,10 +143,11 @@ function defaultRegistrationId(providerId: string, taken: Set<string>) {
 function emptyForm(
   provider: IntegrationProviderRead | undefined,
   taken: Set<string>,
+  context: DeploymentContext,
   profile?: RegistrationProfile,
 ): ProviderForm {
   const providerId = provider?.provider_id ?? "";
-  const profiles = provider ? oauthProfiles(provider) : [];
+  const profiles = provider ? oauthProfiles(provider, context) : [];
   const selected =
     profiles.find((item) => item.profile === profile) ?? profiles[0];
   return {
@@ -210,8 +229,11 @@ export default function ManageProvidersPanel({
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
 
   const oauthProviders = useMemo(
-    () => providers.filter((provider) => oauthProfiles(provider).length > 0),
-    [providers],
+    () =>
+      providers.filter(
+        (provider) => oauthProfiles(provider, deploymentContext).length > 0,
+      ),
+    [providers, deploymentContext],
   );
   const savedQuery = useSavedOAuthRegistrationsQuery();
   const activeQuery = useOAuthRegistrationsQuery(undefined);
@@ -355,7 +377,12 @@ export default function ManageProvidersPanel({
   const formProvider = oauthProviders.find(
     (item) => item.provider_id === form?.provider,
   );
-  const formProfiles = formProvider ? oauthProfiles(formProvider) : [];
+  const formProfiles = formProvider
+    ? oauthProfiles(formProvider, deploymentContext)
+    : [];
+  const confidentialOnly = form
+    ? needsConfidentialClient(form.provider, form.profile)
+    : false;
 
   return (
     <div className="flex flex-col gap-6 pb-10" data-testid="manage-providers">
@@ -366,7 +393,9 @@ export default function ManageProvidersPanel({
         <Button
           size="sm"
           variant="outline"
-          onClick={() => setForm(emptyForm(oauthProviders[0], takenIds))}
+          onClick={() =>
+            setForm(emptyForm(oauthProviders[0], takenIds, deploymentContext))
+          }
           disabled={oauthProviders.length === 0 || loading || loadFailed}
           data-testid="manage-providers-add"
         >
@@ -408,6 +437,7 @@ export default function ManageProvidersPanel({
                           (item) => item.provider_id === event.target.value,
                         ),
                         takenIds,
+                        deploymentContext,
                       );
                       setForm(
                         form.idEdited
@@ -453,9 +483,17 @@ export default function ManageProvidersPanel({
                         const next = emptyForm(
                           formProvider,
                           takenIds,
+                          deploymentContext,
                           event.target.value as RegistrationProfile,
                         );
-                        update({ profile: next.profile, scopes: next.scopes });
+                        update({
+                          profile: next.profile,
+                          scopes: next.scopes,
+                          ...(needsConfidentialClient(
+                            form.provider,
+                            next.profile,
+                          ) && { clientType: "confidential" }),
+                        });
                       }}
                     >
                       {formProfiles.map(({ profile }) => (
@@ -512,7 +550,7 @@ export default function ManageProvidersPanel({
                     <option value="confidential">
                       {t("connections.providers.form.confidential")}
                     </option>
-                    <option value="public">
+                    <option value="public" disabled={confidentialOnly}>
                       {t("connections.providers.form.public")}
                     </option>
                   </select>

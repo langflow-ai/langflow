@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type {
+  DeploymentContext,
   IntegrationCapabilityRead,
   IntegrationProviderRead,
 } from "@/controllers/API/queries/connections";
@@ -98,10 +99,16 @@ const slackScopes = (authProfileId: string) => [
   ),
 ];
 
-function renderPanel(providers: IntegrationProviderRead[]) {
+function renderPanel(
+  providers: IntegrationProviderRead[],
+  deploymentContext?: DeploymentContext,
+) {
   return render(
     <TooltipProvider>
-      <ManageProvidersPanel providers={providers} />
+      <ManageProvidersPanel
+        providers={providers}
+        deploymentContext={deploymentContext}
+      />
     </TooltipProvider>,
   );
 }
@@ -181,6 +188,40 @@ describe("ManageProvidersPanel", () => {
       expect(registration.scopes).not.toContain("connections:write");
     },
   );
+
+  it("keeps a Slack bot registration on a confidential client", async () => {
+    const user = userEvent.setup();
+    renderPanel([slack]);
+
+    await user.click(screen.getByTestId("manage-providers-add"));
+    await user.selectOptions(screen.getByLabelText("Client type"), "public");
+    await user.selectOptions(screen.getByLabelText("Runs as"), "bot");
+
+    // The server refuses a public Slack bot client, so the form never sends one.
+    expect(screen.getByLabelText("Client type")).toHaveValue("confidential");
+    expect(screen.getByRole("option", { name: "Public" })).toBeDisabled();
+
+    await user.selectOptions(screen.getByLabelText("Runs as"), "user");
+    expect(screen.getByRole("option", { name: "Public" })).toBeEnabled();
+  });
+
+  it("offers no Slack bot choice on Desktop, which accepts public clients only", async () => {
+    const user = userEvent.setup();
+    renderPanel([slack], "desktop");
+
+    await user.click(screen.getByTestId("manage-providers-add"));
+    expect(screen.queryByLabelText("Runs as")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Client ID"), "client-1");
+    await user.selectOptions(screen.getByLabelText("Client type"), "public");
+    await user.click(screen.getByTestId("manage-providers-save"));
+
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0][0].registration).toMatchObject({
+      provider: "slack",
+      profile: "user",
+      context: "desktop",
+    });
+  });
 
   it("offers no profile choice for a provider with one OAuth profile", async () => {
     const user = userEvent.setup();
