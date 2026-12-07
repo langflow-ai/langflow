@@ -1,13 +1,14 @@
 """API schemas for durable project replacement operations."""
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, field_validator
+from pydantic import ConfigDict, Field, field_validator
 from sqlmodel import SQLModel
 
 from langflow.services.database.models.flow.model import FlowCreate, FlowRead
 from langflow.services.database.models.folder.model import FolderRead
+from langflow.utils.flow_secrets import strip_secret_field_values
 
 
 class ReplacementFlowCreate(FlowCreate):
@@ -32,6 +33,33 @@ class ReplacementFlowCreate(FlowCreate):
         return value
 
 
+class ReplacementVariableDeclaration(SQLModel):
+    """A value-free variable dependency validated by the serving plane."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    name: str = Field(min_length=1, max_length=512)
+    kind: Literal["secret", "plain"] | None
+
+
+class ReplacementVariables(SQLModel):
+    """The approved execution target and an optional staged transfer."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    target_id: UUID
+    transfer_id: UUID | None = None
+    declarations: list[ReplacementVariableDeclaration] = Field(max_length=2000)
+
+    @field_validator("declarations")
+    @classmethod
+    def unique_names(cls, value: list[ReplacementVariableDeclaration]) -> list[ReplacementVariableDeclaration]:
+        if len({item.name for item in value}) != len(value):
+            msg = "Variable declarations must be unique"
+            raise ValueError(msg)
+        return value
+
+
 class ProjectReplacementRequest(SQLModel):
     """Complete target flow set, description, and opaque dependency snapshot."""
 
@@ -42,9 +70,16 @@ class ProjectReplacementRequest(SQLModel):
     description: str | None
     flows: list[ReplacementFlowCreate]
     project_name: str | None = None
-    # The Control Plane owns dependency validation and provisioning. The serving
-    # plane stores the manifest as opaque JSON alongside the committed receipt.
+    # The Control Plane validates the manifest. Serving stores it with the receipt;
+    # the activation extension may also prepare declared empty Memory Bases.
     dependencies: dict[str, Any] | None = None
+    variables: ReplacementVariables | None = None
+    # Validated by registered replacement hooks (see langflow.services.replacement_hooks) and ignored otherwise.
+    # Part of the request digest, so a retry that names a different value is refused like any other changed body.
+    execution_principal_id: UUID | None = None
+    # Explicit capability requirement: older serving versions reject this field.
+    # The activation extension creates missing empty Memory Bases in this transaction.
+    prepare_memory_bases: bool = False
 
     @field_validator("project_name")
     @classmethod
@@ -62,3 +97,9 @@ class ProjectReplacementResult(SQLModel):
     flows: list[FlowRead]
     # Optional for receipts written before dependency snapshots were introduced.
     dependencies: dict[str, Any] | None = None
+
+    @field_validator("flows")
+    @classmethod
+    def redact_flow_graphs(cls, flows: list[FlowRead]) -> list[FlowRead]:
+        """Keep persisted secrets out of new receipts and responses from older receipts."""
+        return [flow.model_copy(update={"data": strip_secret_field_values(flow.data)}) for flow in flows]

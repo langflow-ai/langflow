@@ -143,7 +143,7 @@ To resolve this error, clear Langflow Desktop's Python virtual environment:
 3. Delete the `venv` or `python_env` folder.
 4. Restart Langflow Desktop.
 
-If the issue persists, ensure you have installed Python version 3.10 or later, and it is accessible by your Langflow installation. If the Python version is correct, try reinstalling Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
+If the issue persists, ensure you have installed Python 3.11–3.14 (3.15 is in preview), and it is accessible by your Langflow installation. If the Python version is correct, try reinstalling Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
 
 ### Langflow startup failed
 
@@ -213,7 +213,7 @@ To resolve this error, do the following:
 4. Delete the `venv` or `python_env` folder in the Langflow Desktop data directory.
 5. Restart Langflow Desktop.
 
-If the issue persists, ensure Python version 3.10 or later is installed and accessible, or reinstall Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
+If the issue persists, ensure Python 3.11–3.14 is installed and accessible (3.15 is in preview), or reinstall Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
 
 ### Python environment failed: Python check failed
 
@@ -1013,6 +1013,18 @@ If the deployment is headless and never uses the visual editor or MCP over SSE, 
 ### Builds are cancelled unexpectedly
 
 The polling watchdog reclaims builds whose client heartbeat has gone stale. The default threshold is 90 seconds (`LANGFLOW_REDIS_QUEUE_POLLING_STALE_THRESHOLD_S=90`). If legitimate long-running builds are being cancelled, increase this value or set it to `0` to disable the watchdog entirely.
+
+### Background runs stay queued
+
+With `LANGFLOW_BACKGROUND_BACKEND=scaled`, the API only queues background runs, and `langflow worker` processes execute them. If no worker is running against the same database, runs stay `queued` indefinitely.
+
+Start at least one `langflow worker` with the same `LANGFLOW_DATABASE_URL` and `LANGFLOW_SECRET_KEY` as the API. For more information, see [Scale background runs](./deployment-multi-worker#scale-background-runs).
+
+### Background runs fail with `worker_lost`
+
+The worker running the job stopped sending heartbeats for longer than `LANGFLOW_BACKGROUND_LEASE_TTL_S` (45 seconds by default), so the run was marked failed. This usually means the worker process crashed or was killed, for example by the out-of-memory killer.
+
+Check the worker logs around the time of the failure. If workers are healthy but under heavy load, increase `LANGFLOW_BACKGROUND_LEASE_TTL_S`, keeping it well above `LANGFLOW_BACKGROUND_HEARTBEAT_INTERVAL_S`.
 
 ## Voice input {#voice-mode}
 

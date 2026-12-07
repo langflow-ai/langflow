@@ -282,12 +282,14 @@ async def test_defaults_when_no_overrides(client: AsyncClient, active_user, flow
 
 
 @pytest.mark.usefixtures("a2a_flag_on")
-async def test_security_schemes_apikey(client: AsyncClient, active_user, flow_data):
+async def test_security_schemes_apikey(client: AsyncClient, active_user, created_api_key, flow_data):
     """A folder with apikey auth reflects an x-api-key security scheme onto the card."""
     folder_id = await _create_folder(active_user.id, auth_settings={"auth_type": "apikey"})
     flow_id = await _create_flow(active_user.id, data=flow_data, folder_id=folder_id)
 
-    body = (await client.get(_card_url(flow_id))).json()
+    response = await client.get(_card_url(flow_id), headers={"x-api-key": created_api_key.api_key})
+    assert response.status_code == 200
+    body = response.json()
 
     assert body["securitySchemes"] == {
         "apiKey": {
@@ -301,7 +303,9 @@ async def test_security_schemes_apikey(client: AsyncClient, active_user, flow_da
 
 
 @pytest.mark.usefixtures("a2a_flag_on")
-async def test_card_with_overrides_and_apikey_is_spec_valid(client: AsyncClient, active_user, flow_data):
+async def test_card_with_overrides_and_apikey_is_spec_valid(
+    client: AsyncClient, active_user, logged_in_headers, flow_data
+):
     """The full card revalidates against the spec model on the override + apikey path.
 
     The default-card test pins the bare path; the override and apikey tests above assert
@@ -319,7 +323,9 @@ async def test_card_with_overrides_and_apikey_is_spec_valid(client: AsyncClient,
     folder_id = await _create_folder(active_user.id, auth_settings={"auth_type": "apikey"})
     flow_id = await _create_flow(active_user.id, data=flow_data, folder_id=folder_id, overrides=overrides)
 
-    body = (await client.get(_card_url(flow_id))).json()
+    response = await client.get(_card_url(flow_id), headers=logged_in_headers)
+    assert response.status_code == 200
+    body = response.json()
 
     # The served card carries inputSchema; drop the non-model key, then the card round-trips through the spec model.
     assert "inputSchema" in body["skills"][0]
@@ -333,7 +339,7 @@ async def test_card_with_overrides_and_apikey_is_spec_valid(client: AsyncClient,
 
 
 @pytest.mark.usefixtures("a2a_flag_on")
-async def test_security_schemes_oauth_folder(client: AsyncClient, active_user, flow_data):
+async def test_security_schemes_oauth_folder(client: AsyncClient, active_user, created_api_key, flow_data):
     """An oauth folder advertises the same x-api-key scheme as apikey.
 
     The broker fronts the OAuth dance, but the A2A transport still takes an owner-scoped api
@@ -342,7 +348,9 @@ async def test_security_schemes_oauth_folder(client: AsyncClient, active_user, f
     folder_id = await _create_folder(active_user.id, auth_settings={"auth_type": "oauth"})
     flow_id = await _create_flow(active_user.id, data=flow_data, folder_id=folder_id)
 
-    body = (await client.get(_card_url(flow_id))).json()
+    response = await client.get(_card_url(flow_id), headers={"x-api-key": created_api_key.api_key})
+    assert response.status_code == 200
+    body = response.json()
 
     assert body["securitySchemes"] == {
         "apiKey": {
@@ -353,6 +361,19 @@ async def test_security_schemes_oauth_folder(client: AsyncClient, active_user, f
         }
     }
     assert body["security"] == [{"apiKey": []}]
+
+
+@pytest.mark.usefixtures("a2a_flag_on")
+@pytest.mark.parametrize("auth_type", ["apikey", "oauth"])
+async def test_protected_agent_card_requires_credentials(client: AsyncClient, active_user, flow_data, auth_type):
+    folder_id = await _create_folder(active_user.id, auth_settings={"auth_type": auth_type})
+    flow_id = await _create_flow(active_user.id, data=flow_data, folder_id=folder_id)
+    client.cookies.clear()
+
+    response = await client.get(_card_url(flow_id))
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}
 
 
 @pytest.mark.usefixtures("a2a_flag_on")
@@ -519,13 +540,25 @@ async def test_list_agents_includes_direct_team_and_scoped_grants(
 async def test_list_agents_scoped_api_key_does_not_inherit_owner_override(
     client: AsyncClient,
     active_user,
-    created_api_key,
     flow_data,
 ):
     """An API-key scope remains authoritative even for resources owned by the key's user."""
     scoped_folder_id = await _create_folder(active_user.id, auth_settings={"auth_type": "none"})
     scoped_flow = await _create_flow(active_user.id, data=flow_data, folder_id=scoped_folder_id)
     unscoped_flow = await _create_flow(active_user.id, data=flow_data)
+    key = await _create_api_key(
+        active_user.id,
+        permissions={
+            "restrictions": [
+                {
+                    "resource_type": "flow",
+                    "actions": ["read"],
+                    "domain_type": "project",
+                    "domain_id": str(scoped_folder_id),
+                }
+            ]
+        },
+    )
 
     async with session_scope() as session:
         role = AuthzRole(
@@ -548,7 +581,7 @@ async def test_list_agents_scoped_api_key_does_not_inherit_owner_override(
     with install_policy_authz(get_settings_service()):
         response = await client.get(
             "api/v1/a2a/agents",
-            headers={"x-api-key": created_api_key.api_key},
+            headers={"x-api-key": key},
         )
 
     assert response.status_code == 200
@@ -603,13 +636,19 @@ async def _jsonrpc(client: AsyncClient, flow_id, method, params, rpc_id=1, heade
     )
 
 
-async def _create_api_key(user_id):
+async def _create_api_key(user_id, *, permissions=None):
     """Create a real langflow API key for a user; returns the raw (unmasked) key."""
     from langflow.services.database.models.api_key.crud import create_api_key
-    from langflow.services.database.models.api_key.model import ApiKeyCreate
+    from langflow.services.database.models.api_key.model import ApiKey, ApiKeyCreate
 
     async with session_scope() as session:
         unmasked = await create_api_key(session, ApiKeyCreate(name=f"a2a-key-{uuid.uuid4().hex[:8]}"), user_id)
+        if permissions is not None:
+            # Seed an existing restricted key; issuance validation belongs to the API-key tests.
+            key = await session.get(ApiKey, unmasked.id)
+            assert key is not None
+            key.permissions = permissions
+            session.add(key)
         await session.commit()
         return unmasked.api_key
 
@@ -1990,7 +2029,10 @@ async def test_apikey_folder_enforces_scoped_execute_permission(
     """An owner key is still subject to plugin API-key scope policy before dispatch."""
     folder_id = await _create_folder(active_user.id, auth_settings={"auth_type": "apikey"})
     flow_id = await _create_flow(active_user.id, data=echo_flow_data, folder_id=folder_id)
-    key = await _create_api_key(active_user.id)
+    key = await _create_api_key(
+        active_user.id,
+        permissions={"restrictions": [{"resource_type": "flow", "actions": ["execute"]}]},
+    )
     settings_service = get_settings_service()
 
     with install_policy_authz(settings_service):
@@ -2118,11 +2160,14 @@ async def test_unknown_folder_auth_type_fails_closed(client: AsyncClient, active
 
 
 @pytest.mark.usefixtures("a2a_flag_on")
-async def test_card_get_public_for_apikey_folder(client: AsyncClient, active_user, echo_flow_data):
-    """Discovery stays public even for an apikey folder (only the jsonrpc route enforces)."""
+async def test_card_denies_credentials_without_flow_access(client: AsyncClient, active_user, echo_flow_data):
     flow_id = await _apikey_flow(active_user, echo_flow_data)
+    other_user_id = await _create_other_user()
+    key = await _create_api_key(other_user_id)
 
-    assert (await client.get(_card_url(flow_id))).status_code == 200
+    response = await client.get(_card_url(flow_id), headers={"x-api-key": key})
+
+    assert response.status_code == 404
 
 
 @pytest.mark.usefixtures("a2a_flag_on")

@@ -3,8 +3,9 @@ import json
 import time
 import traceback
 import uuid
-from collections.abc import AsyncIterator
-from functools import wraps
+from collections.abc import AsyncIterator, Awaitable, Callable
+from functools import partial, wraps
+from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException, Response
 from lfx.exceptions.tweaks import TweakRefusedError
@@ -41,11 +42,13 @@ from langflow.api.v1.schemas import (
     VertexBuildResponse,
 )
 from langflow.events.event_manager import EventManager
+from langflow.exceptions.api import WorkflowServiceUnavailableError
 from langflow.exceptions.component import ComponentBuildError
 from langflow.schema.message import ErrorMessage
 from langflow.schema.schema import OutputValue
+from langflow.services.auth.context import AUTH_METHOD_API_KEY, get_current_auth_context
 from langflow.services.database.models.flow.model import Flow
-from langflow.services.database.models.jobs.model import JobType
+from langflow.services.database.models.jobs.model import JobStatus, JobType
 from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import (
     get_chat_service,
@@ -196,6 +199,78 @@ def _log_component_input_telemetry(
             )
 
 
+def _requires_api_key_admission() -> bool:
+    """Keep every database-key build bound to its credential while it is queued."""
+    context = get_current_auth_context()
+    return (
+        context is not None
+        and context.method == AUTH_METHOD_API_KEY
+        and (context.api_key_source != "env" or context.api_key_restricted)  # pragma: allowlist secret
+    )
+
+
+async def _execute_admitted_build(job_service, job_id: uuid.UUID, **kwargs) -> None:
+    async def run() -> None:
+        from langflow.services.auth.api_key_context import refresh_database_api_key_user
+
+        kwargs["current_user"] = await refresh_database_api_key_user(kwargs["current_user"])
+        await generate_flow_events(job_id=job_id, propagate_pause=True, **kwargs)
+
+    try:
+        await job_service.execute_with_status(
+            job_id,
+            run,
+            keep_alive=True,
+        )
+    except GraphPausedException:
+        # The driver already emitted the approval card and stream sentinel.
+        # No durable runner owns this legacy queue callback's pause transition.
+        await job_service.update_job_status(job_id, JobStatus.SUSPENDED)
+        return
+
+
+async def _run_background_tasks_isolated(background_tasks: BackgroundTasks) -> None:
+    """Run every queued callback once; a failing callback does not stop the ones after it."""
+    while background_tasks.tasks:
+        # Take the batch first so a callback that queues more work is picked up by the next pass.
+        batch, background_tasks.tasks = background_tasks.tasks, []
+        for task in batch:
+            try:
+                await task()
+            except Exception:  # noqa: BLE001 - one optional side effect must not discard the rest
+                await logger.aexception("Flow build background callback failed")
+
+
+async def _drain_job_background_tasks(background_tasks: BackgroundTasks) -> None:
+    """Finish the job's queued callbacks even if the job is cancelled while they run.
+
+    Cancelling the job during the drain (more than once, if need be) does not
+    interrupt the callbacks; the job still ends cancelled once they finish.
+    """
+    drain = asyncio.create_task(_run_background_tasks_isolated(background_tasks))
+    cancelled: asyncio.CancelledError | None = None
+    while not drain.done():
+        try:
+            # asyncio.wait, unlike awaiting the task, does not forward a cancel into it.
+            await asyncio.wait({drain})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        raise cancelled
+
+
+async def _run_build_with_job_background_tasks(
+    build_task: Callable[..., Awaitable[None]],
+    background_tasks: BackgroundTasks,
+    **kwargs: Any,
+) -> None:
+    """Run a detached build with a callback queue whose lifetime is the job's, not the request's."""
+    try:
+        await build_task(background_tasks=background_tasks, **kwargs)
+    finally:
+        await _drain_job_background_tasks(background_tasks)
+
+
 async def start_flow_build(
     *,
     flow_id: uuid.UUID,
@@ -220,7 +295,10 @@ async def start_flow_build(
 
     Args:
         flow_id: The flow ID used for tracking, sessions, and messages.
-        background_tasks: FastAPI background tasks for async operations.
+        background_tasks: The request's FastAPI background tasks. The build runs
+            after the response is sent, when FastAPI has already executed this
+            queue, so the job gets its own queue of the same class (keeping
+            per-vertex log limiting) and drains it when the job ends.
         inputs: Optional input values for the flow.
         data: Optional flow data request.
         files: Optional list of file paths.
@@ -251,11 +329,34 @@ async def start_flow_build(
     validate_targeted_inputs([inputs] if inputs is not None else None)
 
     job_id = str(uuid.uuid4())
+    admitted_job_service = None
+    admitted = False
+    task_coro = None
     try:
+        build_task = generate_flow_events
+        if _requires_api_key_admission():
+            admitted_job_service = get_job_service()
+            durable_job_id = uuid.UUID(job_id)
+            await admitted_job_service.create_job(
+                job_id=durable_job_id,
+                flow_id=provider_policy_flow.id,
+                user_id=current_user.id,
+                job_type=JobType.WORKFLOW,
+                heartbeat=True,
+            )
+            admitted = True
+            # Revalidate before graph construction. The driver reuses this row
+            # and leaves status ownership with the outer job-service wrapper.
+            build_task = partial(
+                _execute_admitted_build,
+                admitted_job_service,
+                durable_job_id,
+            )
         _, event_manager = queue_service.create_queue(job_id)
-        task_coro = generate_flow_events(
+        task_coro = _run_build_with_job_background_tasks(
+            build_task,
+            type(background_tasks)() if background_tasks is not None else BackgroundTasks(),
             flow_id=flow_id,
-            background_tasks=background_tasks,
             event_manager=event_manager,
             inputs=inputs,
             data=data,
@@ -274,6 +375,13 @@ async def start_flow_build(
         )
         queue_service.start_job(job_id, task_coro)
     except Exception as e:
+        if admitted_job_service is not None:
+            if task_coro is not None:
+                task_coro.close()
+            if admitted:
+                await admitted_job_service.update_job_status(
+                    uuid.UUID(job_id), JobStatus.FAILED, finished_timestamp=True
+                )
         await logger.aexception("Failed to create queue and start task")
         client_error = error_for_client(e, expose_details=expose_error_details)
         if isinstance(client_error, HTTPException):
@@ -489,6 +597,8 @@ async def _generate_flow_events(
     resume: dict | None = None,
     run_id: str | None = None,
     track_job_status: bool = True,
+    propagate_pause: bool = False,
+    fail_on_component_error: bool = False,
     tweaks: dict | None = None,
     expose_error_details: bool = False,
     redact_build_params: bool = False,
@@ -506,6 +616,8 @@ async def _generate_flow_events(
     When ``run_id`` is provided the graph adopts it instead of minting a fresh
     one, so callers (e.g. background jobs) can later look up the run's vertex
     builds by that id. Defaults to a fresh uuid for the live build path.
+    ``propagate_pause`` lets an outer status wrapper observe a pause after the
+    driver emits the approval card, preserving the legacy nonterminal status.
     """
     chat_service = get_chat_service()
     telemetry_service = get_telemetry_service()
@@ -556,6 +668,9 @@ async def _generate_flow_events(
         if sanitized_payload is not None:
             checkpoint = checkpoint.model_copy(update={"flow_payload": sanitized_payload})
         graph = LfxGraph.resume_from_checkpoint(checkpoint, checkpoint_store=store)
+        # A background checkpoint holds the untweaked flow, so re-apply the run's tweaks as the fresh path does.
+        if tweaks:
+            process_tweaks_on_graph(graph, tweaks)
         # A checkpoint stores flow payload + user_id and deliberately never persists an
         # execution principal, so a restored graph carries ``unknown()`` and would deny
         # every connection. Re-stamp from the principal admitted for THIS resume request.
@@ -746,12 +861,12 @@ async def _generate_flow_events(
             logger.exception("Error sorting vertices")
             return graph.sort_vertices()
 
-    # _build_vertex converts a component failure into an error output instead of raising, so the
-    # flow span cannot observe it. Remember the type here and hand it to the span after the walk.
-    build_error_type: str | None = None
+    # Keep the first failure after producing the vertex response so workflow clients can get
+    # both the failed vertex and a terminal error.
+    build_error: tuple[str, Exception] | None = None
 
     async def _build_vertex(vertex_id: str, graph: Graph, event_manager: EventManager) -> VertexBuildResponse:
-        nonlocal build_error_type
+        nonlocal build_error
         flow_id_str = str(flow_id)
         next_runnable_vertices = []
         top_level_vertices = []
@@ -786,15 +901,14 @@ async def _generate_flow_events(
             except Exception as exc:  # noqa: BLE001
                 # First failure wins. Sibling vertices in a layer are gathered concurrently, so
                 # last-writer-wins would make the reported type depend on scheduling order.
-                if build_error_type is None:
-                    build_error_type = type(exc).__name__
+                if build_error is None:
+                    build_error = (vertex_id, exc)
                 if isinstance(exc, ComponentBuildError):
-                    params = exc.message
                     tb = exc.formatted_traceback
                 else:
                     tb = traceback.format_exc()
                     await logger.aexception("Error building Component")
-                    params = format_exception_message(exc)
+                params = format_exception_message(exc)
                 error_message = params
                 client_error = error_details_for_client(
                     exc,
@@ -852,6 +966,7 @@ async def _generate_flow_events(
             vertex.add_build_time(timedelta)
             # Capture both inactivated and conditionally excluded vertices
             inactivated_vertices = list(graph.inactivated_vertices.union(graph.conditionally_excluded_vertices))
+            branch_skips = graph.branch_skips()
             graph.reset_inactivated_vertices(vertex.id)
             graph.reset_activated_vertices()
 
@@ -865,11 +980,9 @@ async def _generate_flow_events(
             if graph.stop_vertex and graph.stop_vertex in next_runnable_vertices:
                 next_runnable_vertices = [graph.stop_vertex]
 
-            if not graph.run_manager.vertices_being_run and not next_runnable_vertices:
-                background_tasks.add_task(graph.end_all_traces_in_context())
-
             build_response = VertexBuildResponse(
                 inactivated_vertices=list(set(inactivated_vertices)),
+                branch_skips=branch_skips or None,
                 next_vertices_ids=list(set(next_runnable_vertices)),
                 top_level_vertices=list(set(top_level_vertices)),
                 valid=valid,
@@ -993,7 +1106,8 @@ async def _generate_flow_events(
         raise client_error from e
 
     # Create a WORKFLOW job record so memory-base on_flow_output can track this run.
-    # Best-effort: failures here must never break the build path.
+    # Best-effort for non-database credentials. Database-key builds must never
+    # continue into components without their durable authorization record.
     _build_job_svc = None
     _build_run_id: uuid.UUID | None = None
     try:
@@ -1012,7 +1126,9 @@ async def _generate_flow_events(
                     # for a runner-owned job, never for this one.
                     heartbeat=True,
                 )
-    except Exception:  # noqa: BLE001
+    except Exception:
+        if _requires_api_key_admission():
+            raise
         await logger.awarning(
             "Failed to create workflow job for /build — memory base tracking disabled for flow %s",
             flow_id,
@@ -1026,8 +1142,8 @@ async def _generate_flow_events(
     event_manager.on_build_start(data={})
 
     # Strong references for fire-and-forget cleanup tasks created outside the
-    # FastAPI background_tasks queue (which is already drained by the time we
-    # reach the cancel path below). Each task removes itself on completion.
+    # background_tasks queue on the cancel path below. Each task removes itself
+    # on completion.
     cleanup_tasks: set[asyncio.Task] = set()
 
     async def _run_vertex_build() -> None:
@@ -1037,11 +1153,14 @@ async def _generate_flow_events(
             tasks.append(task)
         try:
             await asyncio.gather(*tasks)
+            if fail_on_component_error and build_error is not None:
+                vertex_id, error = build_error
+                raise error
         except asyncio.CancelledError:
-            # background_tasks is already drained after the POST /build response
-            # is sent; add_task() is silently dropped here. Use create_task()
-            # so the trace cleanup runs independently of background_tasks lifecycle.
-            cleanup_task = asyncio.create_task(graph.end_all_traces_in_context()())
+            # Callers drain background_tasks on their own schedule, and a
+            # cancelled v2 stream relies on a response queue that may never
+            # run. Use create_task() so trace cleanup does not depend on it.
+            cleanup_task = asyncio.create_task(graph.end_all_traces_in_context(outputs={"status": "cancelled"})())
             cleanup_tasks.add(cleanup_task)
             cleanup_task.add_done_callback(cleanup_tasks.discard)
             raise
@@ -1083,8 +1202,8 @@ async def _generate_flow_events(
                 await _build_job_svc.execute_with_status(_build_run_id, _run_vertex_build, keep_alive=True)
             else:
                 await _run_vertex_build()
-            if build_error_type is not None:
-                flow_span.record_error(build_error_type)
+            if build_error is not None:
+                flow_span.record_error(type(build_error[1]).__name__)
     except GraphPausedException as exc:
         # Non-terminal: persist the card to history, emit the pause event, end without on_end.
         from langflow.api.v2.hitl import persist_human_input_card
@@ -1097,6 +1216,8 @@ async def _generate_flow_events(
             await logger.awarning("Failed to flush partial trace on pause for flow %s", flow_id, exc_info=True)
         event_manager.send_event(event_type="human_input_required", data=exc.data or {})
         await event_manager.queue.put((None, None, time.time()))
+        if propagate_pause:
+            raise
         return
 
     build_duration = sum(vertex_timedeltas)
@@ -1104,10 +1225,8 @@ async def _generate_flow_events(
     await graph.end_all_traces()
 
     # Fire memory-base auto-capture hook — non-blocking background effect.
-    # Must use fire_and_forget_task (not background_tasks.add_task) because
-    # generate_flow_events runs as an asyncio task; by the time the flow
-    # finishes, FastAPI has already drained the background_tasks queue and any
-    # tasks added after that point are silently dropped.
+    # Uses fire_and_forget_task (not background_tasks.add_task) so the hook
+    # does not wait on, or depend on, whichever queue the caller drains.
     # Gated on ``track_job_status`` for the same reason as the job row above:
     # when a caller owns the run's lifecycle (the v2 durable background path
     # passes ``track_job_status=False`` and fires this hook itself with the
@@ -1121,7 +1240,7 @@ async def _generate_flow_events(
                 session_id=graph.session_id or str(flow_id),
                 job_id=_run_id_uuid,
             )
-        except (RuntimeError, ValueError, OSError):
+        except (RuntimeError, ValueError, OSError, WorkflowServiceUnavailableError):
             await logger.awarning("Memory base hook scheduling failed for flow %s", flow_id, exc_info=True)
 
     await event_manager.queue.put((None, None, time.time()))

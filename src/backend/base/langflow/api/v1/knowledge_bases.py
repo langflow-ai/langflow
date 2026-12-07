@@ -32,7 +32,7 @@ from lfx.services.model_provider_policy import (
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
-from langflow.api.utils import CurrentActiveUser, ingestion_run_service, knowledge_base_service
+from langflow.api.utils import EMPTY_FILE_DETAIL, CurrentActiveUser, ingestion_run_service, knowledge_base_service
 from langflow.api.utils.execution_errors import integration_http_error
 from langflow.api.utils.kb_helpers import (
     KBIngestionHelper,
@@ -60,11 +60,13 @@ from langflow.schema.knowledge_base import (
     TestBackendConnectionRequest,
     TestBackendConnectionResponse,
 )
+from langflow.services.auth.context import current_auth_is_restricted_api_key
 from langflow.services.authorization import (
     KnowledgeBaseAction,
     ensure_knowledge_base_permission,
 )
-from langflow.services.authorization.listing import visible_scope_prefilter
+from langflow.services.authorization.listing import filter_visible_resources, visible_scope_prefilter
+from langflow.services.creation_hooks import RESOURCE_KNOWLEDGE_BASE, PostCreationContext, run_post_creation_hooks
 from langflow.services.database.models.jobs.model import JobStatus, JobType
 from langflow.services.database.models.knowledge_base.model import KnowledgeBaseRecord
 from langflow.services.deps import get_job_service, get_settings_service, get_task_service
@@ -561,45 +563,6 @@ def _backend_from_record(record) -> tuple[str, dict[str, Any]]:
     )
 
 
-async def _cancel_inflight_ingestion_for_kb(
-    *,
-    kb_name: str,
-    asset_id: uuid.UUID,
-    job_service: JobService,
-) -> None:
-    """Cancel queued / in-progress ingestion jobs for the named KB.
-
-    Transitions every job with ``asset_type='knowledge_base'`` and
-    ``status in (QUEUED, IN_PROGRESS)`` to ``CANCELLED``. The ingestion polls
-    :func:`KBIngestionHelper.is_job_cancelled` between batches and bails out via
-    :class:`IngestionCancelledError` to stop unnecessary work promptly.
-
-    Cancellation is best-effort. The deletion path independently fences the KB,
-    drains guarded storage operations, and persists a SQLite tombstone or drops
-    the remote collection before removing routing. Cancellation failure cannot
-    allow an old writer to recreate deleted SQLite storage.
-
-    Not filtered by user: ``asset_id`` is the KB row the caller is already
-    authorized to delete, and a collaborator's run on a shared KB must stop
-    too, or it keeps writing into the deleted KB's storage.
-    """
-    try:
-        cancelled = await job_service.cancel_in_flight_jobs_by_asset(
-            asset_id=asset_id,
-            asset_type="knowledge_base",
-        )
-    except Exception as exc:  # noqa: BLE001
-        await logger.awarning("Cancel-on-delete failed for KB %s: %s", kb_name, exc)
-        return
-
-    if cancelled:
-        await logger.ainfo(
-            "Cancelled %d in-flight ingestion job(s) before deleting KB '%s'",
-            len(cancelled),
-            kb_name,
-        )
-
-
 @router.post("/test-connection", status_code=HTTPStatus.OK)
 async def test_backend_connection(
     request: TestBackendConnectionRequest,
@@ -845,6 +808,17 @@ async def create_knowledge_base(
                 ),
             ) from exc
 
+        # The record is committed. A hook that fails with an HTTPException fails the request without undoing the
+        # create (the outer ``except HTTPException`` re-raises it and removes nothing).
+        await run_post_creation_hooks(
+            PostCreationContext(
+                resource=RESOURCE_KNOWLEDGE_BASE,
+                resource_id=kb_id,
+                owner_id=current_user.id,
+                name=kb_name,
+            )
+        )
+
         return KnowledgeBaseInfo(
             id=str(kb_id),
             dir_name=kb_name,
@@ -1058,8 +1032,11 @@ async def ingest_files_to_knowledge_base(
 
         files_data = []
 
+        # The loop only reads bytes: every file is checked before the KB, job or task is touched.
         for uploaded_file in files:
             file_size = uploaded_file.size
+            if file_size == 0:
+                raise HTTPException(status_code=400, detail=EMPTY_FILE_DETAIL)
             if file_size > max_file_size_upload * 1024 * 1024:
                 raise HTTPException(
                     status_code=413,
@@ -1314,7 +1291,8 @@ async def list_knowledge_bases(
     # but a role with ``knowledge_base:read`` revoked entirely is rejected
     # here. Per-row filtering is the authorization plugin's responsibility once
     # KB share grants exist.
-    await _guard_kb_action(current_user=current_user, action=KnowledgeBaseAction.READ, kb_name=None)
+    if not current_auth_is_restricted_api_key():
+        await _guard_kb_action(current_user=current_user, action=KnowledgeBaseAction.READ, kb_name=None)
     try:
         knowledge_bases: list[KnowledgeBaseInfo] = []
         kb_ids_to_fetch: list[uuid.UUID] = []
@@ -1329,6 +1307,13 @@ async def list_knowledge_bases(
             if visibility is None
             else await knowledge_base_service.list_owned_or_visible(current_user.id, visibility)
         )
+        if visibility is None and current_auth_is_restricted_api_key():
+            rows = await filter_visible_resources(
+                current_user,
+                resource_type="knowledge_base",
+                candidates=rows,
+                act=KnowledgeBaseAction.READ,
+            )
 
         for row in rows:
             metadata = knowledge_base_service.record_to_metadata_dict(row)
@@ -1839,19 +1824,18 @@ async def list_ingestion_runs(
 ) -> PaginatedIngestionRunResponse:
     """Paginated list of ingestion runs for a KB (newest first).
 
-    Scoped to the requesting user so one account can't observe
-    another's run history. Returns counter-only rows; the UI fetches
-    the detail endpoint for the drill-down.
+    Readers of this KB can see its ingestion runs, including runs started by a collaborator.
     """
     _kb_guard = await _guard_kb_action(current_user=current_user, action=KnowledgeBaseAction.READ, kb_name=kb_name)
     # Verify the KB exists before exposing run history — otherwise a crafted
     # ``kb_name`` could be used to probe for other users' KBs by timing
     # list_runs_for_kb.
-    await _require_kb_record(kb_name, _kb_guard.owner_user, _kb_guard)
+    record = await _require_kb_record(kb_name, _kb_guard.owner_user, _kb_guard)
 
     rows, total = await ingestion_run_service.list_runs_for_kb(
         kb_name=kb_name,
         user_id=_kb_guard.owner_user.id,
+        authorized_kb_id=record.id,
         page=page,
         limit=limit,
     )
@@ -1874,9 +1858,9 @@ async def get_ingestion_run(
 ) -> IngestionRunDetail:
     """Full run detail including per-item breakdown + error messages."""
     _kb_guard = await _guard_kb_action(current_user=current_user, action=KnowledgeBaseAction.READ, kb_name=kb_name)
-    await _require_kb_record(kb_name, _kb_guard.owner_user, _kb_guard)
+    record = await _require_kb_record(kb_name, _kb_guard.owner_user, _kb_guard)
 
-    row = await ingestion_run_service.get_run(run_id, user_id=_kb_guard.owner_user.id)
+    row = await ingestion_run_service.get_run(run_id, user_id=_kb_guard.owner_user.id, authorized_kb_id=record.id)
     if row is None or row.kb_name != kb_name:
         raise HTTPException(status_code=404, detail="Ingestion run not found.")
 
@@ -1956,15 +1940,7 @@ async def delete_knowledge_base(
         # KB removable from any replica.
         record = await _require_kb_record(kb_name, kb_owner, _kb_guard)
 
-        # Request cancellation promptly, then let the storage deletion fence
-        # drain existing writers before deleting their collection.
-        await _cancel_inflight_ingestion_for_kb(
-            kb_name=kb_name,
-            asset_id=record.id,
-            job_service=job_service,
-        )
-
-        await knowledge_base_service.delete_record(record.id)
+        await knowledge_base_service.delete_record(record.id, job_service=job_service)
 
     except StorageUnavailableError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -1989,7 +1965,7 @@ async def delete_knowledge_bases_bulk(
     # owner context (path + DB row owner) when an authorization plugin authorizes
     # a non-owner via a share grant.
     kb_guards: dict[str, _KbGuardResult] = {}
-    for kb_name in request.kb_names:
+    for kb_name in dict.fromkeys(request.kb_names):
         kb_guards[kb_name] = await _guard_kb_action(
             current_user=current_user,
             action=KnowledgeBaseAction.DELETE,
@@ -2001,10 +1977,9 @@ async def delete_knowledge_bases_bulk(
         failed_kbs = []
         memory_base_kbs: list[str] = []
         remote_warnings: list[str] = []
+        deletions = []
 
-        for kb_name in request.kb_names:
-            kb_guard = kb_guards[kb_name]
-
+        for kb_name, kb_guard in kb_guards.items():
             # DB-backed Memory-Base guard — mirrors the per-KB guard the
             # single-delete / ingest / chunks routes apply, so Memory-Base KBs
             # (managed through the Memory Base APIs) are not deletable through
@@ -2023,21 +1998,14 @@ async def delete_knowledge_bases_bulk(
 
             _validate_kb_name_or_403(kb_name, kb_guard.owner_user)
 
-            # Resolved OUTSIDE the per-KB try below: a containment failure is a
-            # 403 that must abort the whole request, not be downgraded to a
-            # per-item "failed" entry in a 200 response.
+            context = await knowledge_base_service.prepare_record_deletion(record)
+            deletions.append((kb_name, record, context))
 
+        # A pre-hook refusal aborts the entire request before any ingestion
+        # cancellation or storage deletion. Provider failures stay per-item.
+        for kb_name, record, context in deletions:
             try:
-                # Cancel any in-flight ingestion before tearing down
-                # this KB. See the matching call in the single-delete
-                # endpoint for the failure mode this prevents. Owner-
-                # scoped so a shared-KB delete clears the owner's job.
-                await _cancel_inflight_ingestion_for_kb(
-                    kb_name=kb_name,
-                    asset_id=record.id,
-                    job_service=job_service,
-                )
-                await knowledge_base_service.delete_record(record.id)
+                await knowledge_base_service.delete_prepared_record(record, context, job_service=job_service)
                 deleted_count += 1
             except (HTTPException, OSError, ValueError) as e:
                 await logger.aexception("Error deleting knowledge base '%s': %s", kb_name, e)
@@ -2111,8 +2079,11 @@ async def cancel_ingestion(
             raise HTTPException(status_code=400, detail=f"Cannot cancel job with status '{job_status}'")
 
         revoked = await task_service.revoke_task(job.job_id)
-        # Update status immediately so background task can see it
-        await job_service.update_job_status(job.job_id, JobStatus.CANCELLED)
+        # Update status immediately so background task can see it. Stamp the
+        # finish time with it: retention dates an unstamped terminal row from
+        # its creation, which deletes a long-running job the moment it is
+        # cancelled instead of after the configured window.
+        await job_service.update_job_status(job.job_id, JobStatus.CANCELLED, finished_timestamp=True)
 
         # Clean up any partially ingested chunks from this job. Forward the KB's
         # configured backend and its owner's id: remote backends name their

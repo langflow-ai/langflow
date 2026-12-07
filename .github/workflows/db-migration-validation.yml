@@ -121,15 +121,28 @@ jobs:
           fi
           echo "✅ Authentication token obtained"
 
-          # Create a witness flow (proves row persistence)
+          # Create a witness flow (proves row persistence). Real starter nodes plus a retired
+          # Chroma node give upgrade-check both a component to judge and a problem to catch.
+          python - <<'PY'
+          import json
+          from importlib.resources import files
+
+          starter = files("langflow.initial_setup") / "starter_projects" / "Basic Prompting.json"
+          data = json.loads(starter.read_text())["data"]
+          chat_input = next(node for node in data["nodes"] if node["data"].get("type") == "ChatInput")
+          chat_input["data"]["type"] = "Chroma"
+          witness = {
+              "name": "Migration Witness Flow",
+              "description": "Test flow to verify data persistence across migration",
+              "data": data,
+          }
+          with open("witness_flow.json", "w") as output:
+              json.dump(witness, output)
+          PY
           curl -fsSL -X POST http://127.0.0.1:7860/api/v1/flows/ \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $TOKEN" \
-            -d '{
-              "name": "Migration Witness Flow",
-              "description": "Test flow to verify data persistence across migration",
-              "data": {"nodes": [], "edges": []}
-            }' > flow_response.json
+            -d @witness_flow.json > flow_response.json
 
           if ! grep -q '"id"' flow_response.json; then
             echo "❌ Flow creation failed - no id in response"
@@ -211,6 +224,52 @@ jobs:
 
           # Verify upgrade
           python -c 'from importlib.metadata import version; print("Upgraded to Langflow Nightly version:", version("langflow"))'
+
+      - name: Check saved flows against the nightly before migrating
+        working-directory: migration-test
+        env:
+          SOURCE_DATABASE_URL: postgresql://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}  # pragma: allowlist secret
+        run: |
+          source .venv/bin/activate
+
+          # The witness flow holds a retired node, so a finished check exits 1.
+          status=0
+          python -m langflow upgrade-check --database-url "$SOURCE_DATABASE_URL" --json \
+            --output upgrade-check-report.json > upgrade-check.jsonl || status=$?
+          echo "upgrade-check exited with $status"
+          if [ "$status" -ne 1 ]; then
+            echo "❌ upgrade-check did not flag the witness flow's retired node"
+            tail -n 1 upgrade-check.jsonl || true
+            exit 1
+          fi
+
+          # Live starter components can be outdated, but the nightly must still recognize them.
+          python - <<'PY'
+          import json
+
+          report = json.load(open("upgrade-check-report.json"))
+          last = json.loads(open("upgrade-check.jsonl").read().splitlines()[-1])
+          assert report["format_version"] == 1, report["format_version"]
+          assert last == {"event": "report", "report": report}, "the last --json line is not the report"
+          witness = next(flow for flow in report["flows"] if flow["name"] == "Migration Witness Flow")
+          assert witness["ok_nodes"] + len(witness["nodes"]) > 1, witness
+          retired = [node["type"] for node in witness["nodes"] if node["status"] == "retired"]
+          assert retired == ["Chroma"], witness["nodes"]
+          blocked = [node["type"] for node in witness["nodes"] if node["status"] == "blocked"]
+          assert not blocked, f"Blocked witness components: {blocked}"
+          print(json.dumps(report["summary"]))
+          PY
+
+      - name: Upload upgrade-check report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-check-report
+          path: |
+            migration-test/upgrade-check-report.json
+            migration-test/upgrade-check.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Run migration and verify startup
         working-directory: migration-test
