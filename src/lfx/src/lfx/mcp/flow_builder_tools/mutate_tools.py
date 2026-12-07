@@ -16,6 +16,7 @@ from lfx.graph.flow_builder.component import (
     CUSTOM_COMPONENT_CANVAS_TYPE,
     FLOW_BUILDER_REGISTRY_TYPE_KEY,
     FLOW_BUILDER_UNTRUSTED_CUSTOM_KEY,
+    reject_harness_binding_inputs,
     validate_router_mode_update,
 )
 from lfx.graph.flow_builder.component import (
@@ -412,6 +413,15 @@ def _require_allowed_model_providers(providers: set[str]) -> None:
         policy.require(provider)
 
 
+def _check_configure_params(flow: dict, component_id: str, params: dict) -> None:
+    """Refuse params that configure_component's alternate paths must not apply or propose."""
+    _require_allowed_model_providers(_model_providers_in_params(flow, component_id, params))
+    reject_harness_binding_inputs(component_id, params)
+    node = _find_node(flow, component_id)
+    if node and node["data"].get("type") == "SmartRouter":
+        validate_router_mode_update(node["data"]["node"].get("template", {}), params)
+
+
 class ConnectComponents(Component):
     display_name = "Connect Components"
     description = "Connect an output of one component to an input of another."
@@ -503,10 +513,7 @@ class ConfigureComponent(Component):
                 return Data(data={"error": f'Invalid JSON in params: {raw!r}. Use format: {{"key": "value"}}'})
 
         try:
-            _require_allowed_model_providers(_model_providers_in_params(flow, self.component_id, params))
-            node = _find_node(flow, self.component_id)
-            if node and node["data"].get("type") == "SmartRouter":
-                validate_router_mode_update(node["data"]["node"].get("template", {}), params)
+            _check_configure_params(flow, self.component_id, params)
         except (ModelProviderPolicyError, ValueError) as e:
             logger.warning("configure_component rejected: %s", e)
             return Data(data={"error": str(e)})

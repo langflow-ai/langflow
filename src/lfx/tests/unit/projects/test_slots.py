@@ -217,6 +217,29 @@ def test_slot_owns_discovery_validation_and_binding_defaults(slot_name, timeout)
             slot.validate_binding(data, FlowBinding(**values))
 
 
+def test_a_plugin_slot_that_the_harness_save_writes_guards_its_agent_input():
+    from lfx.graph.flow_builder import add_component, configure_component, empty_flow
+    from lfx.graph.flow_builder.builder import load_local_registry
+
+    definition = register_slot(
+        SlotDefinition(
+            "ResearchEvidence",
+            "Data",
+            FireTiming.ON_RESULT,
+            agent_input_name="evidence_binding",
+            origin_key="evidence",
+        )
+    )
+    project = project_using(definition, name="research-harness", field_name="evidence")
+    project.fields = (replace(project.fields[0], supports_flow_binding=True),)
+    register_project_type(project)
+
+    flow = empty_flow()
+    agent = add_component(flow, "Agent", load_local_registry())["id"]
+    with pytest.raises(ValueError, match=r"'evidence_binding'.*bind_slots"):
+        configure_component(flow, agent, {"evidence_binding": "{}"})
+
+
 def test_project_field_resolves_its_slot_without_a_builtin_field_name():
     from lfx.projects.flow_slots import binding_outputs, binding_slot
 

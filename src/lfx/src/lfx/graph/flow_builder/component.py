@@ -413,6 +413,19 @@ def validate_router_mode_update(template: dict, params: dict[str, Any]) -> None:
             raise ValueError(msg)
 
 
+def reject_harness_binding_inputs(component_id: str, params: dict[str, Any]) -> None:
+    """Refuse a write to an Agent input that holds a reviewed harness binding. Only a harness save writes one."""
+    from lfx.projects.flow_slots import harness_binding_inputs
+
+    refused = sorted(harness_binding_inputs().intersection(params))
+    if refused:
+        msg = (
+            f"'{refused[0]}' on '{component_id}' holds a reviewed harness binding, which only a harness save "
+            "writes. Bind the flow with bind_slots from MCP, or in the harness's project config in Langflow."
+        )
+        raise ValueError(msg)
+
+
 def configure_component(
     flow: dict,
     component_id: str,
@@ -444,6 +457,7 @@ def configure_component(
 
     template = node["data"].get("node", {}).get("template", {})
     normalized_params: dict[str, Any] = {}
+    reject_harness_binding_inputs(component_id, params)
     for key, raw_value in params.items():
         if key not in template:
             available = [k for k in template if isinstance(template[k], dict)]

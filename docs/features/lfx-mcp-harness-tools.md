@@ -50,6 +50,14 @@ Every save checks every binding, so a save that binds one flow is refused while 
 
 The items are typed, so MCP clients see their fields, and the schema forbids any other key. A setting written next to `field_name` instead of inside `options` is refused rather than dropped. `batch` passes items as plain dicts without that check, so `bind_slots` also checks the keys and names the expected ones when a key is missing or unknown.
 
+### Hand-written binding inputs are refused
+
+The Agent component holds each binding in a hidden input, such as `context_binding` or `hook_bindings`. Only a harness save may write those inputs: the save checks the binding, pins the flow's version, and records which project wrote it. A value written any other way skips that review, and the next harness save for that Agent fails with "independent canvas edits".
+
+`reject_harness_binding_inputs` in `lfx/graph/flow_builder/component.py` refuses these inputs. The set comes from `harness_binding_inputs` in `lfx/projects/flow_slots.py`, which reads every registered project type, plugin types included. A field's slot names its input as `agent_input_name`, and the harness save writes that input when the slot has an `origin_key`, the same test that `runtime_binding_fields` uses. `runtime_binding_fields` reads builtin slots only, so it would miss plugin types. Instructions have no `origin_key`, so `system_prompt` stays ordinary Agent text. The set adds `skill_bindings`. `api_editable` cannot be the filter, because `model` and `system_prompt` are also not API-editable.
+
+Three paths call the guard: `configure_component`, which serves MCP's `configure_component` and the Assistant's live edits, and the two Assistant paths that skip it, the review-mode proposal in `ConfigureComponent` and `ProposeFieldEdit`. Those two share `_check_configure_params` in `mutate_tools.py`, which also runs the model provider gate and the SmartRouter mode check. The error names `bind_slots` for MCP callers and the harness's project config for the Langflow UI.
+
 ## How a config write works
 
 `PATCH /projects/{id}` replaces `project_config` as a whole. A client that sends part of a config unbinds every field it leaves out. For that reason, every MCP config write goes through one function, `_write_project_config`. It reads the saved config, applies a change, and saves the whole config.

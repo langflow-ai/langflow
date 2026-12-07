@@ -269,3 +269,12 @@ class TestSlots:
         (rebound,) = (await flow_bindings(project))["hooks"]
         assert {key: rebound[key] for key in observe} == observe
         await project_tools.update_project_config(project, {"n_messages": 3})
+
+    async def test_configure_component_cannot_write_a_binding_by_hand(self, client, logged_in_headers):
+        _, agent = await harness(client, logged_in_headers)
+        flow = (await client.get(f"api/v1/flows/{agent}", headers=logged_in_headers)).json()
+        node = flow["data"]["nodes"][0]["id"]
+        with pytest.raises(ValueError, match=r"'context_binding'.*bind_slots"):
+            await server.configure_component(agent, node, {"context_binding": "{}"})
+        after = (await client.get(f"api/v1/flows/{agent}", headers=logged_in_headers)).json()
+        assert after["data"] == flow["data"]
