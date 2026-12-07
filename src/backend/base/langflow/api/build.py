@@ -11,6 +11,7 @@ from fastapi import BackgroundTasks, HTTPException, Response
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.base import Graph
+from lfx.graph.graph.unbuilt_terminals import never_built_message, never_built_terminal_ids
 from lfx.graph.utils import log_vertex_build
 from lfx.log.logger import logger
 from lfx.processing.process import process_tweaks_on_graph, validate_targeted_inputs
@@ -1156,6 +1157,10 @@ async def _generate_flow_events(
             if fail_on_component_error and build_error is not None:
                 vertex_id, error = build_error
                 raise error
+            # A failed component already explains the components after it; anything else unbuilt was never reached.
+            if build_error is None and (never_built := never_built_terminal_ids(graph)):
+                vertex_id = never_built[0]
+                raise ValueError(never_built_message(graph, never_built))
         except asyncio.CancelledError:
             # Callers drain background_tasks on their own schedule, and a
             # cancelled v2 stream relies on a response queue that may never
