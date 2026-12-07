@@ -1,22 +1,26 @@
 """The MCP project and harness tools against the real app (ASGITransport), with no mocks."""
 
+import json
 import re
 from uuid import uuid4
 
 import pytest
+from langflow.api.v1 import agentic_mcp
+from langflow.services.deps import get_storage_service
 from lfx.mcp import project_tools, server
+from lfx.projects.artifacts import ArtifactExecution, SourcedReport, SourceRecord, store_report
 from mcp.server.fastmcp.exceptions import ToolError
 
 from tests.unit.api.v1.test_mcp_client_server import mcp_client  # noqa: F401
-from tests.unit.api.v1.test_project_config_write_through import agent_flow_data
+from tests.unit.api.v1.test_project_config_write_through import agent_flow_data, echo_flow_data
 
 pytestmark = pytest.mark.usefixtures("mcp_client")
 
 
-async def agent_flow(client, headers, project_id: str) -> str:
+async def agent_flow(client, headers, project_id: str, data: dict | None = None, name: str = "Agent") -> str:
     created = await client.post(
         "api/v1/flows/",
-        json={"name": "Agent", "data": agent_flow_data(), "folder_id": project_id},
+        json={"name": name, "data": data or agent_flow_data(), "folder_id": project_id},
         headers=headers,
     )
     assert created.status_code == 201, created.text
@@ -278,3 +282,71 @@ class TestSlots:
             await server.configure_component(agent, node, {"context_binding": "{}"})
         after = (await client.get(f"api/v1/flows/{agent}", headers=logged_in_headers)).json()
         assert after["data"] == flow["data"]
+
+
+class TestPacksReportsAndCandidates:
+    async def test_packs_attach_by_reference_and_the_candidate_is_written_once(
+        self, client, logged_in_headers, tmp_path
+    ):
+        tools = (await project_tools.create_project("Tools", "tool-pack"))["id"]
+        source = await agent_flow(client, logged_in_headers, tools, echo_flow_data(), name="Lookup")
+        await project_tools.update_project_config(tools, {"tools": [source]})
+        tool_pack = await project_tools.get_tool_pack(tools)
+        assert [tool["name"] for tool in tool_pack["tools"]] == ["Lookup"]
+        skills = (await project_tools.create_project("Skills", "skill-pack"))["id"]
+        skill = {
+            "name": "research",
+            "description": "Research a question",
+            "instructions": "Use original sources.",
+            "tool_packs": [tool_pack["reference"]],
+        }
+        await project_tools.update_project_config(skills, {"skills": [skill]})
+        skill_pack = await project_tools.get_skill_pack(skills)
+
+        project, _ = await harness(client, logged_in_headers)
+        references = {"tool_packs": [tool_pack["reference"]], "skill_packs": [skill_pack["reference"]]}
+        assert (await project_tools.update_project_config(project, references))["flows_updated"] == 1
+        config = (await project_tools.get_project(project))["project_config"]
+        assert {key: config[key] for key in references} == references
+
+        target = tmp_path / "harness.lfpkg"
+        exported = await project_tools.export_harness_candidate(project, str(target))
+        assert exported["path"] == str(target.resolve())
+        assert exported["bytes"] == target.stat().st_size
+        assert target.read_bytes()[:2] == b"PK"
+        assert exported["digest"]
+        with pytest.raises(ValueError, match="already exists"):
+            await project_tools.export_harness_candidate(project, str(target))
+        assert target.stat().st_size == exported["bytes"]
+
+    async def test_the_http_mount_never_writes_a_candidate_on_the_server(self, client, logged_in_headers, tmp_path):
+        project, _ = await harness(client, logged_in_headers)
+        target = tmp_path / "server.lfpkg"
+        export = {"tool": "export_harness_candidate", "args": {"project_id": project, "path": str(target)}}
+        # A JSON-string actions list reaches batch after the mount's per-action check, so the tool refuses itself.
+        token = agentic_mcp.current_loopback_client_ctx.set(server._get_client())
+        try:
+            with pytest.raises(ToolError, match="not available inside Langflow"):
+                await agentic_mcp.handle_call_tool("batch", {"actions": json.dumps([export])})
+        finally:
+            agentic_mcp.current_loopback_client_ctx.reset(token)
+        assert not target.exists()
+
+    async def test_a_saved_report_is_listed_and_read(self, client, logged_in_headers):
+        project = (await project_tools.create_project("Reports", "agent-harness"))["id"]
+        flow = await agent_flow(client, logged_in_headers, project, {"nodes": [], "edges": []}, name="Writer")
+        source = SourceRecord(uri="fixture://study", title="Study", content="Original evidence.")
+        report = SourcedReport(
+            title="Findings",
+            markdown=f"The study holds evidence. [@{source.id}]",
+            execution=ArtifactExecution(flow_id=flow, run_id=uuid4(), node_id="report"),
+            sources=(source,),
+        )
+        saved = await store_report(report, get_storage_service())
+
+        page = await project_tools.list_reports(project)
+        assert [item["id"] for item in page["items"]] == [str(saved.report.id)]
+        read = await project_tools.get_report(project, flow, page["items"][0]["id"])
+        assert SourcedReport.model_validate(read) == saved.report
+        with pytest.raises(RuntimeError, match=r"\(404\): Report not found"):
+            await project_tools.get_report(project, flow, str(uuid4()))

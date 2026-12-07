@@ -243,6 +243,15 @@ class TestAgenticMcpToolDelegation:
         with pytest.raises(ValueError, match="not available over HTTP"):
             await agentic_mcp.handle_call_tool("login", {"username": "u", "password": "p"})
 
+    async def test_should_not_write_candidate_files_on_the_server(self):
+        from langflow.api.v1 import agentic_mcp
+
+        tools = await agentic_mcp.handle_list_tools()
+        assert "export_harness_candidate" not in {tool.name for tool in tools}
+
+        with pytest.raises(ValueError, match="not available over HTTP"):
+            await agentic_mcp.handle_call_tool("export_harness_candidate", {"project_id": "p", "path": "x.lfpkg"})
+
     async def test_should_not_expose_login_through_batch(self):
         from langflow.api.v1 import agentic_mcp
 

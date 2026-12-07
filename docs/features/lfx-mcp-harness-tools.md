@@ -58,6 +58,24 @@ The Agent component holds each binding in a hidden input, such as `context_bindi
 
 Three paths call the guard: `configure_component`, which serves MCP's `configure_component` and the Assistant's live edits, and the two Assistant paths that skip it, the review-mode proposal in `ConfigureComponent` and `ProposeFieldEdit`. Those two share `_check_configure_params` in `mutate_tools.py`, which also runs the model provider gate and the SmartRouter mode check. The error names `bind_slots` for MCP callers and the harness's project config for the Langflow UI.
 
+## Pack, report, and candidate tools
+
+| Tool | Route | What it does |
+|---|---|---|
+| `get_tool_pack` | `GET /projects/{id}/tool-pack` | Returns the manifest. Its `reference` goes in a harness's `tool_packs` or a skill's `tool_packs`. |
+| `get_skill_pack` | `GET /projects/{id}/skill-pack` | Returns the manifest. Its `reference` goes in a harness's `skill_packs`. |
+| `list_reports` | `GET /projects/{id}/reports` | Returns a page of report summaries. Pass `next_cursor` as `cursor` for the next page. |
+| `get_report` | `GET /projects/{id}/reports/{flow_id}/{report_id}` | Returns one report with its sources. |
+| `export_harness_candidate` | `GET /projects/{id}/harness-artifact` | Writes the `.lfpkg` candidate to a new local file and returns its path, size, and digest. |
+
+`export_harness_candidate` opens the file in exclusive-create mode, so it never replaces a file that exists. The stdio server runs on the user's machine, so the path is local to the user. The HTTP mount at `/api/v1/agentic/mcp` runs inside the Langflow server, where a caller-chosen path would be on the server's file system, so the mount excludes this tool the same way it excludes `login`.
+
+The exclusion list is not enough on its own. The mount checks each action of a `batch` call only when `actions` arrives as a list. When `actions` arrives as a JSON string, FastMCP parses it after that check, so the tool would still run. For that reason, the tool also refuses whenever it runs inside a host mount, which `client_scope` marks with the request scope. The same gap reaches `login`, which predates this work and gets its own fix.
+
+Serving stays in the CLI: `lfx serve <path>`. A candidate needs durable approval when its `tool_policy` is `ask` or when it binds a Permissions flow, because that flow can answer "ask". `lfx serve` cannot provision durable approval, so it refuses that candidate.
+
+The client method `LangflowClient.get_file` returns the response of a file download, because the other client methods parse JSON. It uses the same send method, so a refusal keeps the server's `detail`.
+
 ## How a config write works
 
 `PATCH /projects/{id}` replaces `project_config` as a whole. A client that sends part of a config unbinds every field it leaves out. For that reason, every MCP config write goes through one function, `_write_project_config`. It reads the saved config, applies a change, and saves the whole config.

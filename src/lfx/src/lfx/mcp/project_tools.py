@@ -6,12 +6,14 @@ every write reads it, changes it, and saves it whole through ``_write_project_co
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ConfigDict, with_config
 from typing_extensions import NotRequired, TypedDict
 
-from lfx.mcp.server import _get_client, _tracked, mcp
+from lfx.mcp.server import _get_client, _request_scope_var, _tracked, mcp
 from lfx.projects.flow_slots import OUTPUT_KEYS, bind_flow_output
 
 if TYPE_CHECKING:
@@ -269,6 +271,93 @@ async def bind_slots(project_id: str, bindings: list[SlotBinding]) -> dict[str, 
     return await _bind(project_id, bindings)
 
 
+@mcp.tool()
+@_tracked
+async def get_tool_pack(project_id: str) -> dict[str, Any]:
+    """Get a Tool Pack's manifest: its tools and its current ``reference``.
+
+    To attach the pack to a harness, put the ``reference`` in the harness's ``tool_packs`` with
+    update_project_config. A skill uses the same reference in its ``tool_packs``.
+
+    Args:
+        project_id: The Tool Pack project UUID.
+    """
+    return await _get_client().get(f"/projects/{project_id}/tool-pack")
+
+
+@mcp.tool()
+@_tracked
+async def get_skill_pack(project_id: str) -> dict[str, Any]:
+    """Get a Skill Pack's manifest: its skills and its current ``reference``.
+
+    To attach the pack to a harness, put the ``reference`` in the harness's ``skill_packs`` with
+    update_project_config.
+
+    Args:
+        project_id: The Skill Pack project UUID.
+    """
+    return await _get_client().get(f"/projects/{project_id}/skill-pack")
+
+
+@mcp.tool()
+@_tracked
+async def list_reports(project_id: str, cursor: str | None = None) -> dict[str, Any]:
+    """List the saved reports of a project's flows, newest first, a page at a time.
+
+    Args:
+        project_id: The project UUID.
+        cursor: The ``next_cursor`` of the previous page, to read the next one.
+    """
+    params = {"cursor": cursor} if cursor else {}
+    return await _get_client().get(f"/projects/{project_id}/reports", params=params)
+
+
+@mcp.tool()
+@_tracked
+async def get_report(project_id: str, flow_id: str, report_id: str) -> dict[str, Any]:
+    """Get one saved report with its sources and evidence.
+
+    Args:
+        project_id: The project UUID.
+        flow_id: The flow that produced the report, from list_reports.
+        report_id: The report id, from list_reports.
+    """
+    return await _get_client().get(f"/projects/{project_id}/reports/{flow_id}/{report_id}")
+
+
+@mcp.tool()
+@_tracked
+async def export_harness_candidate(project_id: str, path: str) -> dict[str, Any]:
+    """Freeze a saved Agent Harness into a runtime candidate (``.lfpkg``) and write it to a new local file.
+
+    Serve the file with ``lfx serve <path>``. The file must not exist yet; an existing file is never replaced.
+    Only the local stdio server writes it: inside a Langflow host mount, the path would be on the server.
+
+    Args:
+        project_id: The Agent Harness project UUID.
+        path: Where to write the candidate on this machine, for example "harness.lfpkg".
+    """
+    if _request_scope_var.get():
+        msg = (
+            "export_harness_candidate writes a file on the machine that runs lfx-mcp, so it is not available "
+            "inside Langflow. Run it from the local lfx-mcp server."
+        )
+        raise ValueError(msg)
+    response = await _get_client().get_file(f"/projects/{project_id}/harness-artifact")
+    target = Path(path).expanduser().resolve()
+
+    def write() -> None:
+        with target.open("xb") as file:
+            file.write(response.content)
+
+    try:
+        await asyncio.to_thread(write)
+    except FileExistsError:
+        msg = f"{target} already exists. Choose a new path."
+        raise ValueError(msg) from None
+    return {"path": str(target), "bytes": len(response.content), "digest": response.headers.get("ETag", "").strip('"')}
+
+
 TOOLS = {
     "list_project_types": list_project_types,
     "create_project": create_project,
@@ -279,4 +368,9 @@ TOOLS = {
     "check_slot_flow": check_slot_flow,
     "list_binding_candidates": list_binding_candidates,
     "bind_slots": bind_slots,
+    "get_tool_pack": get_tool_pack,
+    "get_skill_pack": get_skill_pack,
+    "list_reports": list_reports,
+    "get_report": get_report,
+    "export_harness_candidate": export_harness_candidate,
 }
