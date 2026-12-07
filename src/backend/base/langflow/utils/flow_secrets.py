@@ -657,6 +657,13 @@ def _strip_structured_secret_values_in_place(value: object) -> object:
     return value
 
 
+def strip_structured_secret_values(value: dict | None) -> dict | None:
+    """Detach and scrub structured configuration before exporting it with flow graphs."""
+    copy = deepcopy(value)
+    _strip_structured_secret_values_in_place(copy)
+    return copy
+
+
 def _cell_loads_from_db(row_metadata: object, column: str) -> bool | None:
     """Return one row's explicit ``load_from_db`` choice for a column.
 
