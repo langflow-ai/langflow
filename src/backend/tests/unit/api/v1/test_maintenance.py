@@ -14,6 +14,7 @@ from langflow.services.database.models.api_key.model import ApiKey, ApiKeyCreate
 from langflow.services.database.models.jobs.model import Job, JobStatus
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_auth_service, session_scope
+from langflow.services.maintenance.state import changes_here, set_maintenance
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
 from sqlmodel import select
 
@@ -285,3 +286,34 @@ async def test_notice_status_does_not_query_other_users_jobs():
     assert status.maintenance is True
     assert status.set_by is None
     assert status.queued_jobs == status.running_jobs == 0
+
+
+async def test_a_read_before_the_commit_is_not_kept_after_it(client, monkeypatch):  # noqa: ARG001
+    from langflow.api.utils import migration_pause
+
+    # Keep a read for the whole test, so that only a flag change here can make the server read again.
+    monkeypatch.setattr(migration_pause, "MAINTENANCE_READ_TTL", 3600.0)
+    before = changes_here()
+    async with session_scope() as session:
+        await set_maintenance(session, enabled=True)
+        assert changes_here() == before
+        # Another request reads the flag before the change commits, and sees the old value.
+        assert await migration_pause._database_pause_status() is False
+    assert changes_here() == before + 1
+    assert await migration_pause._database_pause_status() is True
+    async with session_scope() as session:
+        await set_maintenance(session, enabled=False)
+    assert await migration_pause._database_pause_status() is False
+
+
+async def test_a_rolled_back_flag_change_is_not_counted(client):  # noqa: ARG001
+    async def change_then_fail() -> None:
+        async with session_scope() as session:
+            await set_maintenance(session, enabled=True)
+            msg = "rolled back"
+            raise RuntimeError(msg)
+
+    before = changes_here()
+    with pytest.raises(RuntimeError, match="rolled back"):
+        await change_then_fail()
+    assert changes_here() == before

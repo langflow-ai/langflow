@@ -42,12 +42,11 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request, WebSocket, WebSocketException
 from lfx.log.logger import logger
-from lfx.services.deps import session_scope_readonly
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
-from langflow.services.deps import get_settings_service
+from langflow.services.deps import get_settings_service, session_scope_readonly
 from langflow.services.maintenance.state import MAINTENANCE_REFUSAL, changes_here, maintenance_enabled
 
 try:

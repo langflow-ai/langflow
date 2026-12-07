@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import func, update
+from sqlalchemy import event, func, update
 from sqlmodel import col, select
 
 from langflow.services.database.models.jobs.model import Job, JobStatus
@@ -18,14 +18,21 @@ if TYPE_CHECKING:
 
 MAINTENANCE_REFUSAL = "This instance is in maintenance mode."
 
-# Counts the flag changes made by this process, so that a cached read of the flag made before a change
-# here is not used after it. Changes made by another process are seen when the cached read expires.
+# Counts the flag changes that this process committed, so that a cached read of the flag made before a
+# change here is not used after it. Changes made by another process are seen when the cached read expires.
 _changes_here = 0
 
 
 def changes_here() -> int:
-    """How many times this process has changed the maintenance flag."""
+    """How many flag changes this process has committed."""
     return _changes_here
+
+
+def _count_change(_session) -> None:
+    # A read that begins before the commit sees the old flag. Counting the change only after the commit
+    # makes sure that such a read is not used after the commit.
+    global _changes_here  # noqa: PLW0603
+    _changes_here += 1
 
 
 class MaintenanceStatus(BaseModel):
@@ -80,5 +87,4 @@ async def set_maintenance(
         msg = "Maintenance controls are not initialized. Apply database migrations first."
         raise RuntimeError(msg)
     await session.flush()
-    global _changes_here  # noqa: PLW0603
-    _changes_here += 1
+    event.listen(session.sync_session, "after_commit", _count_change, once=True)
