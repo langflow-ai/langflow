@@ -179,12 +179,23 @@ class ToolApprovalMixin:
     def _build_resume_decisions(
         self, decision: dict[str, Any], action_requests: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """One Decision per interrupted tool call (count must match), all from the human pick."""
-        count = max(len(action_requests), 1)
-        return [
-            self._to_langgraph_decision(decision, action_requests[i] if i < len(action_requests) else {})
-            for i in range(count)
-        ]
+        """Apply a single human decision only to the shown call (``action_requests[0]``).
+
+        ``_map_interrupt_to_request`` surfaces only ``action_requests[0]`` in the
+        approval prompt. Broadcasting a single approve/edit decision to additional
+        parallel tool calls would execute unreviewed calls, so ``action_requests[1:]``
+        are rejected and must be requested again by the model.
+        """
+        if not action_requests:
+            return [self._to_langgraph_decision(decision, {})]
+        first = self._to_langgraph_decision(decision, action_requests[0])
+        if len(action_requests) == 1:
+            return [first]
+        unreviewed_reject = {
+            "type": "reject",
+            "message": "Tool call was not shown in the approval prompt; please request it separately.",
+        }
+        return [first, *(dict(unreviewed_reject) for _ in range(1, len(action_requests)))]
 
     def _suspend_for_tool_approval(self, request: dict[str, Any], agent_message: Message) -> Message:
         """Request a graph pause carrying the tool-approval request, mirroring HumanInput.
