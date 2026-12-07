@@ -269,7 +269,11 @@ async def test_a_refused_racer_is_told_who_won(client: AsyncClient, logged_in_he
 
 
 async def test_concurrent_losers_are_told_the_real_current_token(client: AsyncClient, logged_in_headers):
-    """The token a loser is shown is the one its "Keep my version" sends back, so it must be the flow's."""
+    """The token a loser is shown is the one its "Keep my version" sends back, so it must be the flow's.
+
+    End to end only: a loser can be refused by ensure_version_precondition before it reaches the claim,
+    and this test cannot tell which refused it. The forced race below covers the claim itself.
+    """
     import asyncio
     from datetime import datetime
 
@@ -319,6 +323,8 @@ async def test_a_loser_whose_rival_committed_mid_save_reports_the_rivals_token(c
 
         with pytest.raises(HTTPException) as refused:
             await claim_version_token(loser, db_flow, read_token)
+        # The refused caller's cached row keeps the token it read, not the one it failed to claim.
+        assert db_flow.version_token == read_token
 
     detail = refused.value.detail
     assert refused.value.status_code == status.HTTP_409_CONFLICT
