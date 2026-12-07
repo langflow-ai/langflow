@@ -522,10 +522,11 @@ def test_end_vertex_success_emits_step_finished_and_state_delta():
         {"build_data": {"id": "node-x", "valid": True, "data": {"outputs": {"out": "hello"}}}},
     )
 
-    assert isinstance(out[0], StepFinishedEvent)
-    assert out[0].step_name == "node-x"
-    assert isinstance(out[1], StateDeltaEvent)
-    op = out[1].delta[0]
+    finished = [e for e in out if isinstance(e, StepFinishedEvent)]
+    assert finished
+    assert finished[0].step_name == "node-x"
+    assert isinstance(out[-1], StateDeltaEvent)
+    op = out[-1].delta[0]
     assert op["op"] == "add"
     assert op["path"] == "/nodes/node-x"
     assert op["value"] == {"status": "success", "output": {"outputs": {"out": "hello"}}}
@@ -537,7 +538,7 @@ def test_end_vertex_failure_sets_error_status():
 
     out = t.translate("end_vertex", {"build_data": {"id": "node-x", "valid": False, "data": None}})
 
-    op = out[1].delta[0]
+    op = out[-1].delta[0]
     assert op["value"]["status"] == "error"
 
 
@@ -564,7 +565,7 @@ def test_end_vertex_marks_inactivated_vertices_inactive():
         },
     )
 
-    ops = out[1].delta
+    ops = out[-1].delta
     assert ops[0]["path"] == "/nodes/branch"
     assert ops[0]["value"]["status"] == "success"
     inactive = {op["path"]: op["value"]["status"] for op in ops[1:]}
@@ -594,7 +595,7 @@ def test_inactivated_vertex_is_emitted_once_across_end_vertices():
     )
 
     def inactive_paths(out):
-        return [op["path"] for op in out[1].delta if op["value"]["status"] == "inactive"]
+        return [op["path"] for op in out[-1].delta if op["value"]["status"] == "inactive"]
 
     assert inactive_paths(first) == ["/nodes/node-b"]
     assert inactive_paths(second) == []  # already emitted, not repeated
@@ -609,7 +610,7 @@ def test_reactivated_vertex_can_emit_inactive_again():
         "end_vertex",
         {"build_data": {"id": "router", "valid": True, "data": None, "inactivated_vertices": ["node-b"]}},
     )
-    assert [op["path"] for op in excluded[1].delta if op["value"]["status"] == "inactive"] == ["/nodes/node-b"]
+    assert [op["path"] for op in excluded[-1].delta if op["value"]["status"] == "inactive"] == ["/nodes/node-b"]
 
     # node-b actually runs on a later pass, then gets excluded again.
     t.translate("build_start", {"id": "node-b"})
@@ -617,7 +618,7 @@ def test_reactivated_vertex_can_emit_inactive_again():
         "end_vertex",
         {"build_data": {"id": "router", "valid": True, "data": None, "inactivated_vertices": ["node-b"]}},
     )
-    assert [op["path"] for op in again[1].delta if op["value"]["status"] == "inactive"] == ["/nodes/node-b"]
+    assert [op["path"] for op in again[-1].delta if op["value"]["status"] == "inactive"] == ["/nodes/node-b"]
 
 
 def test_node_state_deltas_use_add_so_they_apply_without_vertices_sorted():
@@ -1617,8 +1618,40 @@ def test_end_vertex_sends_the_router_and_taken_outputs_of_each_skipped_vertex():
         },
     )
 
-    values = {op["path"]: op["value"] for op in out[1].delta}
+    values = {op["path"]: op["value"] for op in out[-1].delta}
     assert values["/nodes/skipped-by-a"]["skipped_by"] == "router-a"
     assert values["/nodes/skipped-by-a"]["taken_outputs"] == ["true_result"]
     assert values["/nodes/skipped-by-b"]["skipped_by"] == "router-b"
     assert values["/nodes/loop-body"] == {"status": "inactive", "output": None}
+
+
+def _step_types(events: list) -> list[str]:
+    """Names of STEP_STARTED / STEP_FINISHED events in order."""
+    out = []
+    for e in events:
+        if isinstance(e, StepStartedEvent):
+            out.append(f"START:{e.step_name}")
+        elif isinstance(e, StepFinishedEvent):
+            out.append(f"FINISH:{e.step_name}")
+    return out
+
+
+def test_end_vertex_without_build_start_synthesizes_step_started():
+    """A STEP_FINISHED must be preceded by a STEP_STARTED, even if build_start never fired (BUG-02).
+
+    On the v2 workflow path a per-node ``build_start`` does not always precede
+    ``end_vertex``; the AG-UI verifier aborts on a STEP_FINISHED whose step was
+    never started. The translator must synthesize the missing STEP_STARTED.
+    """
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    events = t.translate("end_vertex", {"build_data": {"id": "ChatInput-1", "valid": True}})
+    assert _step_types(events) == ["START:ChatInput-1", "FINISH:ChatInput-1"]
+
+
+def test_build_start_then_end_vertex_emits_a_single_step_started():
+    """A real build_start supplies the STEP_STARTED; end_vertex must not add a second."""
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    started = t.translate("build_start", {"id": "ChatInput-1"})
+    finished = t.translate("end_vertex", {"build_data": {"id": "ChatInput-1", "valid": True}})
+    assert _step_types(started) == ["START:ChatInput-1"]
+    assert _step_types(finished) == ["FINISH:ChatInput-1"]

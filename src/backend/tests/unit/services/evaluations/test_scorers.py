@@ -1,8 +1,9 @@
 import json
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
-from langflow.services.evaluations.scorers import llm_judge
+from langflow.services.evaluations.scorers import llm_judge, text
 from langflow.services.evaluations.scorers.llm_judge import JudgeVerdict, build_judge_messages, score_llm_judge
 from langflow.services.evaluations.scorers.pass_rule import row_passed, weighted_score
 from langflow.services.evaluations.scorers.text import score_contains, score_exact_match, score_similarity
@@ -43,14 +44,16 @@ class TestTextScorers:
         assert 0 < partial < 1
         assert score_similarity("", "", {}).value == 1.0
 
-    def test_should_bound_similarity_cost_on_huge_inputs(self):
-        import time
-
+    def test_should_limit_similarity_comparison_to_prefixes_on_huge_inputs(self):
+        left_prefix, right_prefix = "ab" * 1000, "ba" * 1000
         huge = "a" * 200_000
-        assert score_similarity(huge, huge + "b", {}).value == 1.0
-        started = time.perf_counter()
-        score_similarity("ab" * 50_000, "ba" * 50_000, {})
-        assert time.perf_counter() - started < 1.0
+
+        with patch.object(text, "SequenceMatcher") as matcher:
+            matcher.return_value.ratio.return_value = 0.5
+            assert score_similarity(huge, huge + "b", {}).value == 1.0
+            score_similarity(left_prefix * 50, right_prefix * 50, {})
+
+        matcher.assert_called_once_with(None, left_prefix, right_prefix, autojunk=False)
 
     async def test_should_score_text_off_the_event_loop(self, monkeypatch):
         import threading

@@ -43,7 +43,11 @@ from langflow.services.deps import get_settings_service, get_variable_service
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
 from langflow.utils.canonical_json import canonical_json_bytes
 from langflow.utils.flow_files import FileKeyCollisionError, rewrite_flow_file_keys_in_place
-from langflow.utils.flow_secrets import UnresolvedVariableBindingError, strip_secret_field_values_in_place
+from langflow.utils.flow_secrets import (
+    UncarriedCredentialError,
+    UnresolvedVariableBindingError,
+    strip_secret_field_values_in_place,
+)
 from langflow.utils.mcp_config_secrets import (
     MCP_SECRET_CONFIG_MAPS,
     NON_SECRET_HEADERS,
@@ -1114,6 +1118,15 @@ def _normalized_flow_data(
             keep_mcp_config=keep_mcp_config,
             reject_unknown_bindings=reject_unknown_bindings,
         )
+    except UncarriedCredentialError as exc:
+        msg = (
+            f"Field {exc} in flow '{snapshot.name}' ({snapshot.flow_id}) holds a credential the deploy "
+            "cannot carry. Bind the field to a global variable and save the flow. For table or dict entries, "
+            "update the component if available and re-enter the credential before saving. "
+            "Move credentials from URLs into headers. For cURL, clear the original command after retaining "
+            "the parsed request fields."
+        )
+        raise ProjectArtifactVariableBindingError(msg) from exc
     except UnresolvedVariableBindingError as exc:
         msg = (
             f"Rebind field {exc} in flow '{snapshot.name}' ({snapshot.flow_id}) "
