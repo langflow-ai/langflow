@@ -360,10 +360,11 @@ class RuntimeSettings(BaseModel):
     """
 
     public_flow_cleanup_interval: int = Field(default=3600, gt=600)
-    """The interval in seconds at which public temporary flows will be cleaned up.
+    """The interval in seconds at which public temporary flows and expired visitor uploads will be cleaned up.
     Default is 1 hour (3600 seconds). Minimum is 600 seconds (10 minutes)."""
     public_flow_expiration: int = Field(default=86400, gt=600)
-    """The time in seconds after which a public temporary flow will be considered expired and eligible for cleanup.
+    """The time in seconds after which a public temporary flow, or a file a shareable-playground visitor
+    uploaded, will be considered expired and eligible for cleanup.
     Default is 24 hours (86400 seconds). Minimum is 600 seconds (10 minutes)."""
 
     webhook_polling_interval: int = 0

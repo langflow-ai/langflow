@@ -9,6 +9,7 @@ anyone may run, under the same direct-link grant as the public run.
 from __future__ import annotations
 
 import re
+import time
 from uuid import uuid4
 
 import pytest
@@ -153,6 +154,82 @@ async def test_a_file_name_with_a_path_is_refused(client: AsyncClient, public_fl
     response = await _upload(client, public_flow_id, name=name)
 
     assert response.status_code == codes.BAD_REQUEST, response.text
+
+
+@pytest.mark.security
+async def test_a_visitors_upload_is_removed_once_it_expires_and_the_owners_stays(
+    client: AsyncClient, public_flow_id, logged_in_headers
+):
+    from datetime import datetime, timedelta, timezone
+
+    from langflow.services.deps import get_settings_service, get_storage_service
+    from langflow.services.task.temp_flow_cleanup import cleanup_expired_visitor_uploads
+
+    owner = await client.post(
+        f"api/v1/files/upload/{public_flow_id}",
+        files={"file": ("owner.txt", b"owner notes", "text/plain")},
+        headers=logged_in_headers,
+    )
+    assert owner.status_code == codes.CREATED, owner.text
+    _as_visitor(client)
+    visitor = await _upload(client, public_flow_id)
+    assert visitor.status_code == codes.CREATED, visitor.text
+    folder = flow_storage_scope(public_flow_id)
+    owner_name = owner.json()["file_path"].removeprefix(f"{folder}/")
+    visitor_name = visitor.json()["file_path"].removeprefix(f"{folder}/")
+    storage = get_storage_service()
+
+    await cleanup_expired_visitor_uploads()
+    assert {owner_name, visitor_name} <= set(await storage.list_files(folder))
+
+    expiration = get_settings_service().settings.public_flow_expiration
+    await cleanup_expired_visitor_uploads(now=datetime.now(timezone.utc) + timedelta(seconds=expiration + 60))
+
+    remaining = set(await storage.list_files(folder))
+    assert visitor_name not in remaining
+    assert owner_name in remaining
+
+
+@pytest.fixture
+def server_time_zone(monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("Switching the process time zone needs time.tzset")
+
+    def switch(zone: str) -> None:
+        monkeypatch.setenv("TZ", zone)
+        time.tzset()
+
+    yield switch
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.security
+async def test_a_visitors_upload_expires_on_time_when_the_sweeping_server_is_in_another_time_zone(
+    client: AsyncClient, public_flow_id, server_time_zone
+):
+    from datetime import datetime, timedelta, timezone
+
+    from langflow.services.deps import get_settings_service, get_storage_service
+    from langflow.services.task.temp_flow_cleanup import cleanup_expired_visitor_uploads
+
+    # Replicas of one deployment can run in different time zones: this one stores, another sweeps.
+    server_time_zone("UTC-14")
+    uploaded_at = datetime.now(timezone.utc)
+    _as_visitor(client)
+    visitor = await _upload(client, public_flow_id)
+    assert visitor.status_code == codes.CREATED, visitor.text
+    folder = flow_storage_scope(public_flow_id)
+    visitor_name = visitor.json()["file_path"].removeprefix(f"{folder}/")
+    server_time_zone("UTC+10")
+    expiration = timedelta(seconds=get_settings_service().settings.public_flow_expiration)
+    storage = get_storage_service()
+
+    await cleanup_expired_visitor_uploads(now=uploaded_at + expiration - timedelta(minutes=2))
+    assert visitor_name in await storage.list_files(folder)
+
+    await cleanup_expired_visitor_uploads(now=uploaded_at + expiration + timedelta(minutes=2))
+    assert visitor_name not in await storage.list_files(folder)
 
 
 @pytest.fixture

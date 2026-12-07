@@ -363,6 +363,13 @@ def get_lifespan(*, fix_migration=False, version=None):
                 await audit_event_cleanup_worker.start()
             except Exception as exc:  # noqa: BLE001
                 await logger.awarning(f"Failed to start audit event cleanup worker: {exc}")
+            # Shareable-playground visitors can upload without signing in; this frees their expired files.
+            try:
+                from langflow.services.task.temp_flow_cleanup import visitor_upload_cleanup_worker
+
+                await visitor_upload_cleanup_worker.start()
+            except Exception as exc:  # noqa: BLE001
+                await logger.awarning(f"Failed to start visitor upload cleanup worker: {exc}")
             from langflow.services.audit.exclusions import warn_about_ignored_exclusions
 
             await warn_about_ignored_exclusions()
@@ -908,6 +915,12 @@ def get_lifespan(*, fix_migration=False, version=None):
                         await audit_event_cleanup_worker.stop()
                     except Exception as e:  # noqa: BLE001
                         await logger.aerror(f"Failed to stop audit event cleanup worker: {e}")
+                    try:
+                        from langflow.services.task.temp_flow_cleanup import visitor_upload_cleanup_worker
+
+                        await visitor_upload_cleanup_worker.stop()
+                    except Exception as e:  # noqa: BLE001
+                        await logger.aerror(f"Failed to stop visitor upload cleanup worker: {e}")
                     try:
                         from langflow.services.task.model_provider_policy_refresh import (
                             model_provider_policy_refresh_worker,

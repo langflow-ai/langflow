@@ -38,6 +38,7 @@ from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import get_settings_service, get_storage_service
 from langflow.services.storage.service import StorageService
+from langflow.services.task.temp_flow_cleanup import UPLOAD_TIME_FORMAT
 
 router = APIRouter(tags=["Files"], prefix="/files")
 
@@ -350,10 +351,14 @@ async def _store_flow_upload(
     from langflow.api.v2.files import save_file_routine  # v2's router imports would loop back here
 
     try:
-        timestamp = datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
+        now = datetime.now(tz=timezone.utc)
         file_name = file.filename or await asyncio.to_thread(_spooled_sha256, file.file)
-        # The public run accepts any name in the flow's folder, so a visitor's key must not be guessable.
-        full_file_name = f"{timestamp}_{uuid4().hex}_{file_name}" if unguessable_name else f"{timestamp}_{file_name}"
+        if unguessable_name:
+            # The public run accepts any name in the flow's folder, so a visitor's key must not be guessable.
+            # Stamped in UTC: the expiry sweep may run on a replica in another time zone.
+            full_file_name = f"{now.strftime(UPLOAD_TIME_FORMAT)}_{uuid4().hex}_{file_name}"
+        else:
+            full_file_name = f"{now.astimezone().strftime(UPLOAD_TIME_FORMAT)}_{file_name}"
         folder = flow_storage_scope(flow_id)
         # Streamed as the v2 route streams: reading the body whole took an Editor's memory up by
         # twice the file's size.
