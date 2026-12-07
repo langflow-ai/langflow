@@ -6,9 +6,9 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from lfx.integrations.errors import ConnectionNotAuthorizedError
+from lfx.integrations.errors import ConnectionNotAuthorizedError, InvalidRequestError
 from lfx.integrations.models import ConnectionAccount, ConnectionRef
-from lfx_whatsapp._client import WhatsAppClient, settings
+from lfx_whatsapp._client import SERVER_CONFIGURATION_HINT, Settings, WhatsAppClient, settings
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
@@ -32,6 +32,21 @@ if TYPE_CHECKING:
 
 
 MAX_CALLBACK = 200
+
+
+def _server_settings() -> Settings:
+    """Read the server's WhatsApp settings, or refuse the enable when they are missing.
+
+    ``settings()`` reports a missing setting as an integration error, which the
+    enable routes do not treat as a refusal. Enabling on an unconfigured server
+    is a refusal the owner can act on, like every other reason ``prepare`` gives.
+    """
+    try:
+        return settings()
+    except InvalidRequestError as exc:
+        if exc.safe_message != SERVER_CONFIGURATION_HINT:
+            raise
+        raise SourceConfigurationError(SERVER_CONFIGURATION_HINT) from None
 
 
 async def finish_pending_cleanup(trigger_id: UUID) -> None:
@@ -107,7 +122,7 @@ async def finish_pending_cleanup(trigger_id: UUID) -> None:
 
 
 async def prepare(session: AsyncSession, trigger: Trigger) -> None:
-    config = settings()
+    config = _server_settings()
     key = f"waba:{config.tenant}"
     connection = await session.get(Connection, trigger.connection_id) if trigger.connection_id else None
     identity = connection.executing_identity if connection else {}
