@@ -100,6 +100,25 @@ async def test_execute_denial_keeps_its_resource_error(tool):  # noqa: F811
     assert ctx.snapshots == {}
 
 
+async def test_refused_bindings_name_each_cause_without_its_value():
+    project, agent = harness()
+    output = {"flow_id": "f", "node_id": "n", "output_name": "o", "revision": "r"}
+    bindings = {
+        "hooks": [{**output, "on_event": "before_tool_call", "mode": "control", "on_failure": "continue"}],
+        "compaction": {**output, "trigger_tokens": "secret-text"},
+    }
+    request = SaveRequest(
+        project, "replace", {"agent_flow_id": str(agent.id), "flow_bindings": bindings}, None, (agent,)
+    )
+    with pytest.raises(ProjectConfigError) as refused:
+        await get_project_type("agent-harness").save_config(request, MemoryContext())
+    message = str(refused.value)
+    assert message.startswith("Invalid flow bindings.")
+    assert "flow_bindings.hooks.0: Controlling hooks must stop on failure" in message
+    assert "flow_bindings.compaction.trigger_tokens: Input should be a valid integer" in message
+    assert "secret-text" not in message
+
+
 async def test_composition_is_pure_and_preserves_independent_canvas_edits():
     project, agent = harness()
     definition = get_project_type("agent-harness")
