@@ -12,8 +12,10 @@ from fastapi import HTTPException
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
     from contextlib import AbstractAsyncContextManager
+    from uuid import UUID
 
 _activation_guard: Callable[..., Awaitable[None]] | None = None
+_snapshot_execution_account_resolver: Callable[..., Awaitable[UUID | None]] | None = None
 _prepares_memory_bases = False
 _extensions_loaded = False
 _worker_lifespans: list[Callable[[], AbstractAsyncContextManager[None]]] = []
@@ -125,3 +127,23 @@ async def guard_project_activation(**context: Any) -> None:
             detail="Variable provisioning is unavailable on this serving plane",
             headers={"X-Langflow-Error-Code": "variable_provisioning_unavailable"},
         )
+
+
+def register_snapshot_execution_account_resolver(resolver: Callable[..., Awaitable[UUID | None]] | None) -> None:
+    """Name the account a project's flows run as when that is not the project's owner; None restores the OSS default.
+
+    A deployment snapshot keeps a variable reference only when it names a variable its project's owner holds. A
+    serving plane that runs a project as another account keeps that account's variables under the same rule: the
+    resolver names the account, and the snapshot reads the names itself. It is called with ``session``,
+    ``project_id`` and ``project_user_id``, inside the snapshot's read-only transaction.
+    """
+    global _snapshot_execution_account_resolver  # noqa: PLW0603 - explicit process-wide extension registration
+    _snapshot_execution_account_resolver = resolver
+
+
+async def snapshot_execution_account(**context: Any) -> UUID | None:
+    """The other account whose variables a snapshot may keep references to, or None for the owner alone."""
+    load_activation_extensions()
+    if _snapshot_execution_account_resolver is None:
+        return None
+    return await _snapshot_execution_account_resolver(**context)
