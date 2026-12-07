@@ -1275,11 +1275,14 @@ it("steps through report history with Previous and Next", async () => {
   expect(await screen.findByText("1 of 2")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Previous report" }),
-  ).toBeDisabled();
+  ).toHaveAttribute("aria-disabled", "true");
   await userEvent.click(screen.getByRole("button", { name: "Next report" }));
   expect(await screen.findByText("2 of 2")).toBeVisible();
   expect(screen.getByLabelText("Choose a report")).toHaveValue(second.id);
-  expect(screen.getByRole("button", { name: "Next report" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Next report" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
 });
 
 it("warns before turning maintenance off with reviewed updates not applied", async () => {
@@ -1362,6 +1365,33 @@ it("keeps history paging when the selected report is on another page", async () 
   expect(await screen.findByText("1 of 25")).toBeVisible();
 });
 
+it.each([
+  ["Previous report", "r1", 1],
+  ["Next report", "r19", 25],
+])(
+  "leaves %s focusable and in place at the end of the history",
+  async (name, start, end) => {
+    pagedHistory();
+    open(true, `/settings/upgrade-reports?report=${start}`);
+    const button = await screen.findByRole("button", { name });
+    let position = Number(start.slice(1)) + 1;
+    await screen.findByText(`${position} of 25`);
+    button.focus();
+    while (position !== end) {
+      await userEvent.keyboard("{Enter}");
+      position += Math.sign(end - position);
+      await screen.findByText(`${position} of 25`);
+    }
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    await act(async () => {});
+    expect(screen.getByText(`${end} of 25`)).toBeVisible();
+    expect(button).toHaveFocus();
+  },
+);
+
 it("keeps the position and the pressed button while crossing history pages", async () => {
   let hold = false;
   const release = pagedHistory(() => hold);
@@ -1370,11 +1400,14 @@ it("keeps the position and the pressed button while crossing history pages", asy
   hold = true;
   const next = screen.getByRole("button", { name: "Next report" });
   const previous = screen.getByRole("button", { name: "Previous report" });
-  // Disabling the pressed button drops its keyboard focus in the browser, so neither may toggle.
+  // A toggle flashes the pressed button as unavailable, so neither may toggle.
   const toggles: MutationRecord[] = [];
   const watch = new MutationObserver((records) => toggles.push(...records));
   for (const button of [next, previous])
-    watch.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+    watch.observe(button, {
+      attributes: true,
+      attributeFilter: ["aria-disabled"],
+    });
 
   await userEvent.click(next);
   expect(screen.getByText("20 of 25")).toBeVisible();
@@ -1422,7 +1455,7 @@ it.each([
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["disabled"],
+      attributeFilter: ["aria-disabled"],
     });
 
     await release();
