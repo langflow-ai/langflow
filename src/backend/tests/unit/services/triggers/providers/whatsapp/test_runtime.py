@@ -264,6 +264,36 @@ async def test_noninteractive_consent_is_required_before_callback_creation(insta
     assert installed["callback"] is None
 
 
+async def test_token_less_connection_cannot_reserve_the_app_receiver(installed, trigger_owner, owned_flow):
+    """A phone and WABA the client typed in were never verified with Meta."""
+    from langflow.services.database.models.trigger.model import TriggerSubscription
+
+    async with session_scope() as session:
+        owner = await session.get(User, trigger_owner)
+        forged = await DatabaseConnectionResolverService().create(
+            session,
+            user=owner,
+            payload=ConnectionCreate(
+                provider_key="whatsapp",
+                name="business",
+                display_name="forged",
+                granted_scopes=DEBUG["data"]["scopes"],
+                executing_identity={"identity": "service", "account": {"id": "333", "tenant_id": "111:222"}},
+                allow_non_interactive=True,
+            ),
+        )
+        assert not forged.has_credentials
+    trigger = await reconcile(owned_flow, trigger_owner)
+    async with session_scope() as session:
+        row = await session.get(Trigger, trigger.id)
+        with pytest.raises(SourceConfigurationError, match="no verified credential"):
+            await TriggerService().enable_and_activate(session, row=row)
+    async with session_scope() as session:
+        assert not (await session.exec(select(TriggerSubscription))).all()
+    assert installed["callback"] is None
+    assert installed["requests"] == []
+
+
 async def test_revoke_stops_ingress_and_marks_trigger_before_reconciliation(
     installed, trigger_owner, owned_flow, client
 ):
