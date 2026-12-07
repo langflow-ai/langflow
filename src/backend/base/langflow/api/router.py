@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 from lfx.schema.workflow import WORKFLOW_EXECUTION_RESPONSES
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
 from lfx.workflow.host import WorkflowHost
-from lfx.workflow.router import create_workflow_router
+from lfx.workflow.router import check_developer_api_enabled, create_workflow_router
 
 from langflow.api.v1 import (
     a2a_router,
@@ -198,9 +198,10 @@ router_v2.include_router(registration_router_v2)
 # langflow host. ``supports_background=True`` lets the background-submit branch
 # dispatch to the host; ``auto_register_job_routes=False`` suppresses the lfx
 # generic GET-status/POST-stop routes so the langflow durable router below owns
-# them (one handler per method+path). ``developer_api_guard=False`` because the
-# authenticated langflow v2 router has never carried a developer-api gate; the
-# default-off setting would otherwise 403 every authenticated request.
+# them (one handler per method+path). ``developer_api_guard=True`` wires the
+# ``developer_api_enabled`` gate: the setting defaults to True so the GA API stays
+# on for everyone (no behavior change on upgrade), and an operator who sets it
+# False disables the v2 Workflow API (403) so new callers cannot reach it.
 # One host serves every profile. Warming is selected at request/build time from
 # ``settings.warm_registry_enabled`` while authentication and per-flow authorization
 # remain identical whether the cache is enabled or not. This module is imported before
@@ -210,14 +211,18 @@ assert isinstance(_workflow_host, WorkflowHost)  # noqa: S101
 router_v2.include_router(
     create_workflow_router(
         _workflow_host,
-        developer_api_guard=False,
+        developer_api_guard=True,
         auto_register_job_routes=False,
         responses=WORKFLOW_EXECUTION_RESPONSES,
         extra_dependencies=[Depends(reject_legacy_global_var_headers)],
     )
 )
 # The langflow-owned durable routes: GET status, POST /stop, GET /{job_id}/events.
-router_v2.include_router(workflow_background_router_v2)
+# Gated by the same ``developer_api_enabled`` setting as the execution router so
+# disabling the v2 Workflow API closes its whole authenticated surface, not just
+# the submit endpoint. The public playground router is a separate access model
+# (public shared flows) and is intentionally left on its own gating.
+router_v2.include_router(workflow_background_router_v2, dependencies=[Depends(check_developer_api_enabled)])
 router_v2.include_router(workflow_public_router_v2)
 
 router = APIRouter(

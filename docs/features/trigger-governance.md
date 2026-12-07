@@ -115,6 +115,9 @@ pauses on a denial before submitting a job. A policy refresh failure denies a
 configured ceiling instead of retaining stale allows. Explicit Resume is needed
 after approval is restored. Policy denials use `trigger:policy_denied` in the
 existing audit API, with safe kind, purpose, and flow identifiers.
+Pauses during a policy refresh have purpose `policy_refresh` and actor type
+`system`. To find them, filter by `action=trigger:policy_denied` and
+`actor_type=system`.
 
 An Enterprise trigger service may override `authorize_trigger(context=...)` to
 add approval or quota restrictions. The immutable context contains the owner,

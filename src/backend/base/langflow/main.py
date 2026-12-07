@@ -32,6 +32,7 @@ from lfx.observability import (
 )
 from pydantic import PydanticDeprecatedSince20
 from pydantic_core import PydanticSerializationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
@@ -1010,6 +1011,30 @@ def get_lifespan(*, fix_migration=False, version=None):
     return lifespan
 
 
+# The Workflow API's documented error shape is a top-level {error, code, message}.
+_WORKFLOW_API_PATH = "/api/v2/workflows"
+
+
+async def backend_only_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Give a Workflow API 404 its documented top-level shape when no frontend is served.
+
+    When the frontend is served, ``setup_static_files`` replaces this handler with one that
+    unwraps a dict detail for every /api path. Here only the Workflow API's dict detail goes to
+    the top level, and it is kept under ``detail`` too, because backend-only clients read
+    ``body["detail"]["code"]``. Every other 404 keeps FastAPI's ``{"detail": ...}``.
+    """
+    # Starlette's base class, so a StaticFiles or mounted-app 404 keeps its own message.
+    detail = exc.detail if isinstance(exc, StarletteHTTPException) else "Not Found"
+    headers = getattr(exc, "headers", None)
+    path = request.url.path
+    root_path = request.scope.get("root_path", "").rstrip("/")
+    if root_path and path.startswith(f"{root_path}/"):
+        path = path[len(root_path) :]
+    if isinstance(detail, dict) and (path == _WORKFLOW_API_PATH or path.startswith(f"{_WORKFLOW_API_PATH}/")):
+        return JSONResponse(status_code=HTTPStatus.NOT_FOUND, content={**detail, "detail": detail}, headers=headers)
+    return JSONResponse(status_code=HTTPStatus.NOT_FOUND, content={"detail": detail}, headers=headers)
+
+
 def create_app():
     """Create the FastAPI app and include the router."""
     from langflow.services.triggers.listeners.guard import is_listener_process
@@ -1201,6 +1226,8 @@ def create_app():
     # Replaces FastAPI's default 422 handler, which echoes each submitted value
     # (credentials included) back in the error body.
     app.add_exception_handler(RequestValidationError, request_validation_exception_handler)
+
+    app.add_exception_handler(404, backend_only_not_found_handler)
 
     @app.exception_handler(AuditIdentityError)
     async def audit_identity_exception_handler(_request: Request, exc: AuditIdentityError):

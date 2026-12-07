@@ -419,6 +419,70 @@ class _MockLLM:
         return [AIMessage(content=f"Response to: {conv[-1]['content']}") for conv in conversations]
 
 
+@pytest.mark.asyncio
+async def test_run_batch_extracts_text_from_content_blocks():
+    """Return text and character counts for both block and string responses."""
+    responses = [
+        AIMessage(
+            content=[
+                {"type": "text", "text": "red", "extras": {"signature": "test-signature"}},
+                {"type": "reasoning", "reasoning": "private reasoning"},
+                {"type": "text", "text": " apple"},
+            ]
+        ),
+        AIMessage(content="blue"),
+    ]
+    component = BatchRunComponent(
+        model=_BatchModel(lambda _batch: responses),
+        df=DataFrame({"text": ["first", "second"]}),
+        column_name="text",
+        enable_metadata=True,
+    )
+
+    result = await component.run_batch()
+
+    assert result["model_response"].tolist() == ["red apple", "blue"]
+    assert [metadata["response_length"] for metadata in result["metadata"]] == [9, 4]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refusal_block",
+    [
+        pytest.param({"type": "refusal", "refusal": "I cannot share that."}, id="openai"),
+        pytest.param(
+            {"type": "non_standard", "value": {"type": "refusal", "refusal": "I cannot share that."}},
+            id="langchain-v1",
+        ),
+    ],
+)
+async def test_run_batch_preserves_refusal_text(refusal_block):
+    """Keep refusal text in order and count it in successful rows."""
+    responses = [
+        AIMessage(content=[refusal_block]),
+        AIMessage(
+            content=[
+                {"type": "text", "text": "About that question. "},
+                refusal_block,
+                {"type": "text", "text": " I can help with a summary."},
+            ]
+        ),
+    ]
+    component = BatchRunComponent(
+        model=_BatchModel(lambda _batch: responses),
+        df=DataFrame({"text": ["first", "second"]}),
+        column_name="text",
+        enable_metadata=True,
+    )
+
+    result = await component.run_batch()
+
+    expected = ["I cannot share that.", "About that question. I cannot share that. I can help with a summary."]
+    assert result["model_response"].tolist() == expected
+    assert [metadata["response_length"] for metadata in result["metadata"]] == [len(reply) for reply in expected]
+    assert [metadata["processing_status"] for metadata in result["metadata"]] == ["success", "success"]
+
+
 class TestBatchRunComponent(ComponentTestBaseWithoutClient):
     @pytest.fixture
     def component_class(self):

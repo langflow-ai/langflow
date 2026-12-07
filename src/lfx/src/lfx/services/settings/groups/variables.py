@@ -49,8 +49,9 @@ class VariablesSettings(BaseModel):
     """List of environment variables to get from the environment and store in the database."""
 
     # Developer API
-    developer_api_enabled: bool = False
-    """If set to True, Langflow will enable developer API endpoints for advanced debugging and introspection."""
+    developer_api_enabled: bool = True
+    """Gates the v2 Workflow API. Enabled by default (the API is GA); set to False to disable it
+    so callers get a 403 and new users cannot reach ``/api/v2/workflows``."""
 
     @field_validator("variables_to_get_from_environment", mode="before")
     @classmethod
