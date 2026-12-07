@@ -8,7 +8,8 @@ import type {
 
 /**
  * Blocked configuration needs attention, while ordinary pending setup is busy.
- * Dead triggers share the Error treatment.
+ * So does an armed trigger with no listener process to feed it: it must not
+ * read as Active. Dead triggers share the Error treatment.
  */
 export type TriggerBadgeState =
   | Exclude<TriggerState, "dead">
@@ -23,6 +24,17 @@ const isSetupBlocked = (
   reason?: TriggerRead["reason"],
 ): boolean => state === "pending" && isScheduleBlock(reason);
 
+/** Armed, but no listener process is running to feed it. */
+const isUnheard = (
+  state: TriggerState,
+  reason?: TriggerRead["reason"],
+): boolean => state === "active" && reason === "listener_unavailable";
+
+const isBlocked = (
+  state: TriggerState,
+  reason?: TriggerRead["reason"],
+): boolean => isSetupBlocked(state, reason) || isUnheard(state, reason);
+
 export const badgeStateOf = (
   state: TriggerState,
   reason?: TriggerRead["reason"],
@@ -30,7 +42,7 @@ export const badgeStateOf = (
   (state === "needs_reconnect" || state === "pending") &&
   reason === "ready_to_resume"
     ? "ready_to_resume"
-    : isSetupBlocked(state, reason)
+    : isBlocked(state, reason)
       ? "blocked"
       : state === "dead"
         ? "error"
@@ -242,7 +254,7 @@ export const sourceIconOf = (
 export const needsAttention = (
   trigger: Pick<TriggerRead, "state"> & Partial<Pick<TriggerRead, "reason">>,
 ): boolean =>
-  isSetupBlocked(trigger.state, trigger.reason) ||
+  isBlocked(trigger.state, trigger.reason) ||
   trigger.state === "needs_reconnect" ||
   trigger.state === "error" ||
   trigger.state === "dead" ||

@@ -3219,6 +3219,7 @@
   "triggers.reason.config_invalid": "The trigger's settings are invalid. Fix them on the node and save the flow.",
   "triggers.reason.run_at_passed": "The date and time to run at has already passed. Pick a later one.",
   "triggers.reason.degraded": "Active, but the last attempt to listen reported a problem.",
+  "triggers.reason.listener_unavailable": "No trigger listener is running for this instance, so this trigger receives no events. Set LANGFLOW_LISTENERS_MODE=subprocess and restart Langflow, or run langflow listeners as a service.",
   "triggers.reason.paused": "Paused. Resume to start listening again.",
   "triggers.reason.paused_by_admin": "Paused by an admin. You can resume it.",
   "triggers.reason.node_removed": "The trigger node was removed from the flow.",
