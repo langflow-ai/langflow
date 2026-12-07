@@ -29,7 +29,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlmodel import select, update
+from sqlmodel import col, select, update
 
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
@@ -195,7 +195,7 @@ async def claim_version_token(
     # Callers assign *claimed* on success; syncing would also copy it onto a refused caller's cached row.
     result = await session.exec(
         update(Flow)
-        .where(Flow.id == db_flow.id, Flow.version_token == expected)
+        .where(col(Flow.id) == db_flow.id, col(Flow.version_token) == expected)
         .values(version_token=claimed)
         .execution_options(synchronize_session=False)
     )
