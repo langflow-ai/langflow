@@ -464,6 +464,13 @@ class TestTargetKey:
     async def test_no_target_key_is_a_warning(self, safe_superuser):  # noqa: ARG002
         assert _check(await run_preflight(), "target key").status == "warn"
 
+    @pytest.mark.parametrize("blank", ["", "\n"])
+    async def test_a_key_file_with_no_key_fails(self, safe_superuser, blank):  # noqa: ARG002
+        check = _check(await run_preflight(target_secret_key=blank), "target key")
+
+        assert check.status == "fail"
+        assert "holds no key" in check.summary
+
     @pytest.mark.parametrize("malformed", ["x" * 40, "@" * 44])
     async def test_a_malformed_key_fails_cleanly_and_the_other_checks_still_run(
         self, safe_superuser, monkeypatch, malformed
