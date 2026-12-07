@@ -214,8 +214,9 @@ class WhatsAppClient:
         code = code if type(code) is int else None
         if status == httpx.codes.UNAUTHORIZED or code == TOKEN_EXPIRED_CODE:
             if path == "debug_token":
-                # The app credential signs this call, so the rejection says nothing about the saved token.
-                raise AuthExpiredError(provider="whatsapp")
+                # The app credential signs this call, so the rejection points at the
+                # server's app settings and says nothing about the saved token.
+                raise InvalidRequestError(SERVER_CONFIGURATION_HINT, provider="whatsapp")
             raise await self._token_rejected(token)
         if status == httpx.codes.TOO_MANY_REQUESTS or code in {4, 17, 32, 613, 130429, 131056}:
             raise RateLimitedError(provider="whatsapp")

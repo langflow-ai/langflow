@@ -28,6 +28,7 @@ from lfx_whatsapp import (
 )
 from lfx_whatsapp._client import PUBLIC_ERROR_MESSAGES, WhatsAppClient, settings
 from lfx_whatsapp._components import recipient, text_body
+from lfx_whatsapp._messages import SERVER_CONFIGURATION_HINT
 from pydantic import SecretStr
 
 
@@ -217,7 +218,7 @@ async def test_rejected_token_is_reported_to_the_connection_once_and_never_resen
 
 
 @pytest.mark.parametrize("response", [(401, {}), (400, {"error": {"code": 190}})], ids=["unauthorized", "code-190"])
-async def test_rejected_app_credential_leaves_the_saved_token_alone(monkeypatch, response):
+async def test_rejected_app_credential_points_at_server_settings(monkeypatch, response):
     """The app ID and secret sign the token check, so its rejection is not about the saved token."""
     resolutions = []
 
@@ -228,8 +229,9 @@ async def test_rejected_app_credential_leaves_the_saved_token_alone(monkeypatch,
 
     transport = GraphTransport([response]).install(monkeypatch)
     async with WhatsAppClient(lease(RecordingResolver())) as client:
-        with pytest.raises(AuthExpiredError):
+        with pytest.raises(InvalidRequestError) as caught:
             await client.verify_account()
+    assert caught.value.safe_message == SERVER_CONFIGURATION_HINT
     assert resolutions == [None]
     assert len(transport.requests) == 1
 
