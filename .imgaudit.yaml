@@ -1,0 +1,9 @@
+# Advisory container image audit configuration.
+# Findings are reported but never fail the build.
+fail-on: none
+
+# Langflow's own published images are expected to be referenced by tag and are
+# not third-party dependencies.
+ignore-images:
+  - langflowai/langflow
+  - langflowai/langflow-*
