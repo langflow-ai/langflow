@@ -2076,9 +2076,9 @@ async def _prepare_project_snapshot_data(
     project = await authorized_or_owner_scoped(
         session,
         Folder,
-        id_column=Folder.id,
+        id_column=col(Folder.id),
         resource_id=project_id,
-        owner_column=Folder.user_id,
+        owner_column=col(Folder.user_id),
         owner_id=user.id,
     )
     if project is None:

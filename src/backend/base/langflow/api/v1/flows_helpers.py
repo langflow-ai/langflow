@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from lfx.log import logger
 from pydantic import ValidationError
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from langflow.api.utils import (
@@ -352,9 +352,9 @@ async def _get_flow_destination_folder(
         folder = await authorized_or_owner_scoped(
             session,
             Folder,
-            id_column=Folder.id,
+            id_column=col(Folder.id),
             resource_id=folder_id,
-            owner_column=Folder.user_id,
+            owner_column=col(Folder.user_id),
             owner_id=user_id,
         )
     else:
@@ -655,9 +655,9 @@ async def _read_flow(
     return await authorized_or_owner_scoped(
         session,
         Flow,
-        id_column=Flow.id,
+        id_column=col(Flow.id),
         resource_id=flow_id,
-        owner_column=Flow.user_id,
+        owner_column=col(Flow.user_id),
         owner_id=user_id,
         for_update=for_update,
     )

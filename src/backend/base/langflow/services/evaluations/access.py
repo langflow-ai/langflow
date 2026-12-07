@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
-from sqlmodel import select
+from sqlmodel import col, select
 
 from langflow.services.authorization import DatasetAction, FlowAction, ensure_dataset_permission, ensure_flow_permission
 from langflow.services.authorization.fetch import authorized_or_owner_scoped, deny_to_404
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 async def load_eval_flow(session: AsyncSession, user: User, flow_id: UUID, action: FlowAction) -> Flow:
     flow = await authorized_or_owner_scoped(
-        session, Flow, id_column=Flow.id, resource_id=flow_id, owner_column=Flow.user_id, owner_id=user.id
+        session, Flow, id_column=col(Flow.id), resource_id=flow_id, owner_column=col(Flow.user_id), owner_id=user.id
     )
     if flow is None:
         msg = "Flow not found"
@@ -44,7 +44,12 @@ async def load_eval_flow(session: AsyncSession, user: User, flow_id: UUID, actio
 
 async def load_eval_dataset(session: AsyncSession, user: User, dataset_id: UUID, action: DatasetAction) -> Dataset:
     dataset = await authorized_or_owner_scoped(
-        session, Dataset, id_column=Dataset.id, resource_id=dataset_id, owner_column=Dataset.user_id, owner_id=user.id
+        session,
+        Dataset,
+        id_column=col(Dataset.id),
+        resource_id=dataset_id,
+        owner_column=col(Dataset.user_id),
+        owner_id=user.id,
     )
     if dataset is None and user.is_superuser:
         # The OSS floor is owner or superuser; the permission check below still has the last word.
@@ -68,9 +73,9 @@ async def load_evaluation(session: AsyncSession, user: User, evaluation_id: UUID
     evaluation = await authorized_or_owner_scoped(
         session,
         Evaluation,
-        id_column=Evaluation.id,
+        id_column=col(Evaluation.id),
         resource_id=evaluation_id,
-        owner_column=Evaluation.user_id,
+        owner_column=col(Evaluation.user_id),
         owner_id=user.id,
     )
     # Owner only, also for a superuser: with a cross-user plugin the row loads by id alone, and no

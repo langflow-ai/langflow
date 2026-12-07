@@ -10,7 +10,7 @@ from fastapi import HTTPException, status
 from lfx.log.logger import logger
 from pydantic.v1 import BaseModel, Field, create_model
 from sqlalchemy.orm import aliased
-from sqlmodel import asc, desc, select
+from sqlmodel import asc, col, desc, select
 
 from langflow.schema.schema import INPUT_FIELD_NAME
 from langflow.services.database.models.flow.model import Flow, FlowRead, FlowType
@@ -316,9 +316,9 @@ async def _resolve_authorized_target_flow(
         flow = await authorized_or_owner_scoped(
             session,
             Flow,
-            id_column=Flow.id,
+            id_column=col(Flow.id),
             resource_id=uuid_flow_id,
-            owner_column=Flow.user_id,
+            owner_column=col(Flow.user_id),
             owner_id=uuid_user_id,
         )
         if flow is None:
