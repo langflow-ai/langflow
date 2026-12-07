@@ -1,6 +1,6 @@
 import type { CellKeyDownEvent, RowClickedEvent } from "ag-grid-community";
 import type { AgGridReact } from "ag-grid-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
@@ -352,12 +352,14 @@ const KnowledgeBasesTab = ({
 
   // --- Error handling ---
 
-  if (error) {
+  useEffect(() => {
+    if (!error) return;
+
     setErrorData({
       title: t("knowledge.failedToLoad"),
-      list: [error?.message || t("knowledge.unknownError")],
+      list: [error.message || t("knowledge.unknownError")],
     });
-  }
+  }, [error, setErrorData, t]);
 
   // --- Render ---
 

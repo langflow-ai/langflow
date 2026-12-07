@@ -80,7 +80,9 @@ class TriggerReason(str, Enum):
     # State reasons.
     PENDING = "pending"
     CONFIG_INVALID = "config_invalid"
+    RUN_AT_PASSED = "run_at_passed"
     DEGRADED = "degraded"
+    LISTENER_UNAVAILABLE = "listener_unavailable"
     PAUSED = "paused"
     PAUSED_BY_ADMIN = "paused_by_admin"
     NODE_REMOVED = "node_removed"

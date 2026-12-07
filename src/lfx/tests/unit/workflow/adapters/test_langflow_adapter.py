@@ -55,11 +55,12 @@ class TestNoFramingFromInitialAndFinal:
 class TestErrorHandling:
     """Errors mid-run emit a single ``error`` event and are terminal for the run."""
 
-    def test_error_events_emit_error_payload(self):
+    @pytest.mark.parametrize(("message", "expected"), [("boom", "boom"), ("", "Unknown error")])
+    def test_error_events_emit_error_payload(self, message, expected):
         adapter = get_stream_adapter("langflow", _ctx())
-        [evt] = list(adapter.error_events(RuntimeError("boom")))
+        [evt] = list(adapter.error_events(RuntimeError(message)))
         payload = json.loads(evt.data_json)
-        assert payload == {"event": "error", "data": {"error": "boom"}}
+        assert payload == {"event": "error", "data": {"error": expected}}
         assert evt.type == "error"
 
     def test_cancel_events_emit_cancelled_payload_not_error(self):
