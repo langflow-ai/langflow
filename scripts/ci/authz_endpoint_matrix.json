@@ -250,6 +250,7 @@
         "PUT|/{project_id}|upsert_project|write|authenticated",
         "DELETE|/{project_id}|delete_project|delete|authenticated",
         "GET|/download/{project_id}|download_file|read|authenticated",
+        "GET|/{project_id}/harness-artifact|download_harness_artifact|read|authenticated",
     "GET|/{project_id}/deployment-snapshot|read_project_deployment_snapshot|read|authenticated",
     "PUT|/{project_id}/replacement-operations/{operation_id}|replace_project_operation|write|authenticated",
     "GET|/{project_id}/replacement-operations/{operation_id}|get_project_replacement_operation|read|authenticated",
