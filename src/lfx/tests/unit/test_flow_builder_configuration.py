@@ -5,6 +5,14 @@ from copy import deepcopy
 import pytest
 from lfx.graph.flow_builder import add_component, configure_component, empty_flow
 from lfx.graph.flow_builder.builder import load_local_registry
+from lfx.mcp.flow_builder_tools import (
+    ConfigureComponent,
+    ProposeFieldEdit,
+    drain_flow_events,
+    init_working_flow,
+    reset_working_flow,
+    set_propose_existing_edits,
+)
 from lfx.mcp.registry import describe_component
 
 
@@ -130,3 +138,53 @@ def test_conditional_choices_can_require_an_empty_selection():
     assert fields["choices"]["value"] == []
     configure_component(flow, component_id, {"mode": "on", "choices": ["a"]})
     assert fields["choices"]["value"] == ["a"]
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["hook_bindings", "context_binding", "compaction_binding", "permission_binding", "loop_binding", "skill_bindings"],
+)
+def test_harness_binding_inputs_are_refused_with_the_path_that_writes_them(field):
+    flow, component_id, _ = component_flow("Agent")
+    before = deepcopy(flow)
+    with pytest.raises(ValueError, match=f"'{field}'.*bind_slots.*project config"):
+        configure_component(flow, component_id, {"system_prompt": "Be brief", field: '{"flow_id": "f"}'})
+    assert flow == before
+
+
+def test_instructions_stay_configurable_on_the_agent():
+    flow, component_id, template = component_flow("Agent")
+    configure_component(flow, component_id, {"system_prompt": "Be brief"})
+    assert template["system_prompt"]["value"] == "Be brief"
+
+
+@pytest.fixture
+def assistant_agent():
+    """An Agent already on the Assistant's canvas, so edits to its text fields become review proposals."""
+    reset_working_flow()
+    flow, component_id, template = component_flow("Agent")
+    init_working_flow(flow, "flow-1")
+    set_propose_existing_edits(enabled=True)
+    yield component_id, template
+    reset_working_flow()
+
+
+def test_the_assistants_review_proposal_refuses_a_harness_binding_input(assistant_agent):
+    component_id, template = assistant_agent
+    tool = ConfigureComponent()
+    tool.set(component_id=component_id, params={"context_binding": '{"flow_id": "f"}'})
+    result = tool.configure_component()
+    assert "'context_binding'" in result.data["error"]
+    assert "bind_slots" in result.data["error"]
+    assert not [event for event in drain_flow_events() if event["action"] == "edit_field"]
+    assert template["context_binding"]["value"] == ""
+
+
+def test_the_assistants_field_edit_refuses_a_harness_binding_input(assistant_agent):
+    component_id, _ = assistant_agent
+    tool = ProposeFieldEdit()
+    tool.set(component_id=component_id, field_name="hook_bindings", new_value="[]")
+    result = tool.propose_field_edit()
+    assert "'hook_bindings'" in result.data["error"]
+    assert "bind_slots" in result.data["error"]
+    assert not [event for event in drain_flow_events() if event["action"] == "edit_field"]

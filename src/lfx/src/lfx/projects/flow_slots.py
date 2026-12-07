@@ -10,6 +10,7 @@ from lfx.projects.builtin_slots import BINDING_SLOTS, HARNESS_BINDING_SLOTS
 from lfx.projects.compaction import CompactionBinding
 from lfx.projects.context import ContextBinding
 from lfx.projects.permissions import PermissionBinding
+from lfx.projects.registry import all_project_types
 from lfx.projects.schema import Cardinality, ProjectTypeDefinition, SlotDefinition
 
 BINDING_LABELS = {name: slot.binding_label for name, slot in HARNESS_BINDING_SLOTS.items()}
@@ -26,6 +27,21 @@ def runtime_binding_fields():
         for name, slot in HARNESS_BINDING_SLOTS.items()
         if slot.origin_key
     }
+
+
+def harness_binding_inputs() -> set[str]:
+    """The Agent inputs that only a harness save writes, across every registered project type.
+
+    The save writes the input of each slot with an ``origin_key``, the test ``runtime_binding_fields`` uses
+    for builtin slots only. Plugin types register their fields here. Instructions have no ``origin_key``
+    and stay ordinary Agent text.
+    """
+    return {
+        field.slot_definition.agent_input_name
+        for project_type in all_project_types()
+        for field in project_type.fields
+        if field.supports_flow_binding and field.slot_definition is not None and field.slot_definition.origin_key
+    } | {"skill_bindings"}
 
 
 class ProjectFlowBindings(BaseModel):
