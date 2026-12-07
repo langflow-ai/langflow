@@ -6,6 +6,11 @@ from unittest.mock import MagicMock
 import pytest
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    # pytest reads pytest_plugins only from the rootdir conftest; registering here scopes the guard to these tests.
+    config.pluginmanager.import_plugin("lfx.testing.strict_mocks")
+
+
 @pytest.fixture
 def fake_googleapiclient(monkeypatch):
     if importlib.util.find_spec("googleapiclient") is not None:
