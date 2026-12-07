@@ -230,7 +230,7 @@ Your flows are still in the database.
 To recover them, temporarily re-enable auto-login and set a password on that same account:
 
 1. Back up the database and configuration directory.
-2. Stop Langflow. Set `LANGFLOW_AUTO_LOGIN=true` in the environment or `.env` file, then start Langflow with the same database and configuration directory. Keep the instance restricted to trusted local access until you finish. If `LANGFLOW_COOKIE_DOMAIN` is set, unset it until step 6, because curl doesn't save a cookie whose domain doesn't match `localhost`.
+2. Stop Langflow. Set `LANGFLOW_AUTO_LOGIN=true` in the environment or `.env` file. If `LANGFLOW_COOKIE_DOMAIN` is set, unset it until step 6, because curl doesn't save a cookie whose domain doesn't match `localhost`. Then start Langflow with the same database and configuration directory. Keep the instance restricted to trusted local access until you finish.
 3. Request an auto-login session, and save its cookies to a file. The response sets the session in cookies and doesn't include a token in its body.
 
     ```bash
