@@ -36,6 +36,18 @@ To find your **Base URL**, see your provider's documentation.
 5. Enable the models you want to use.
 6. In any **Language Model**, **Embedding Model**, or **Agent** field, select **OpenAI Compatible** and a discovered model.
 
+### Example: Inference.net
+
+To use [Inference.net](https://inference.net) open-weight models through the **OpenAI Compatible** provider, point **Base URL** at `https://api.inference.net/v1` and supply your Inference.net API key:
+
+```bash
+export OPENAI_COMPATIBLE_BASE_URL="https://api.inference.net/v1"
+export OPENAI_COMPATIBLE_API_KEY="your-inference-net-api-key"
+```
+
+When you save the provider configuration, Langflow queries `https://api.inference.net/v1/models` and automatically lists available models such as `deepseek-v4.1-flash-1017`, `moonshotai/kimi-k3.1-pro`, and `glm-5.3`.
+For API keys and endpoint details, see the [Inference.net documentation](https://inference.net/docs).
+
 ### Local and private endpoints
 
 Langflow enables [SSRF protection](/api-keys-and-authentication#ssrf-protection) by default.
