@@ -193,8 +193,9 @@ async def test_provider_failures_are_sanitized_and_not_retried(monkeypatch, stat
         [DEBUG, PHONES, (401, {})],
         [DEBUG, PHONES, (400, {"error": {"code": 190}})],
         [{"data": {**DEBUG["data"], "expires_at": 1}}],
+        [{"data": {"is_valid": False, "error": {"code": 190}}}],
     ],
-    ids=["unauthorized", "code-190", "expired"],
+    ids=["unauthorized", "code-190", "expired", "reported-invalid"],
 )
 async def test_rejected_token_is_reported_to_the_connection_once_and_never_resent(monkeypatch, responses):
     resolutions = []
@@ -213,6 +214,24 @@ async def test_rejected_token_is_reported_to_the_connection_once_and_never_resen
             await client.send({"messaging_product": "whatsapp"})
     assert resolutions == [None, hashlib.sha256(TOKEN.encode()).hexdigest()]
     assert len(transport.requests) == len(responses)
+
+
+@pytest.mark.parametrize("response", [(401, {}), (400, {"error": {"code": 190}})], ids=["unauthorized", "code-190"])
+async def test_rejected_app_credential_leaves_the_saved_token_alone(monkeypatch, response):
+    """The app ID and secret sign the token check, so its rejection is not about the saved token."""
+    resolutions = []
+
+    class RecordingResolver(Resolver):
+        async def resolve(self, request):
+            resolutions.append(request.rejected_token_digest)
+            return await super().resolve(request)
+
+    transport = GraphTransport([response]).install(monkeypatch)
+    async with WhatsAppClient(lease(RecordingResolver())) as client:
+        with pytest.raises(AuthExpiredError):
+            await client.verify_account()
+    assert resolutions == [None]
+    assert len(transport.requests) == 1
 
 
 def test_rejected_token_message_is_safe_to_show_on_the_failed_event():

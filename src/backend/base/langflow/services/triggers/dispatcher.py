@@ -379,15 +379,15 @@ async def _reconnect_after_rejected_whatsapp_token(session: AsyncSession, *, tri
     """
     from langflow.services.database.models.connection.model import Connection
     from langflow.services.triggers.listeners.supervisor import mark_needs_reconnect
+    from langflow.services.triggers.locking import lock_trigger
     from langflow.services.triggers.ownership import UNUSABLE_CONNECTION_STATUSES
 
     trigger = await session.get(Trigger, trigger_id)
-    if (
-        trigger is None
-        or trigger.provider != "whatsapp"
-        or trigger.state != TriggerState.ACTIVE.value
-        or trigger.connection_id is None
-    ):
+    if trigger is None or trigger.provider != "whatsapp":
+        return
+    # Read the state under the trigger's write lock, so a Pause that lands first is kept.
+    trigger = await lock_trigger(session, trigger_id)
+    if trigger is None or trigger.state != TriggerState.ACTIVE.value or trigger.connection_id is None:
         return
     connection = await session.get(Connection, trigger.connection_id)
     if connection is None or connection.status not in UNUSABLE_CONNECTION_STATUSES:

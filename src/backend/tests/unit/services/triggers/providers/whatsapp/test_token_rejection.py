@@ -37,15 +37,21 @@ _CLASSES = {"whatsapp-source": "WhatsAppOnEventTriggerComponent", "whatsapp-repl
 
 @pytest.fixture
 def rejected(installed, monkeypatch):  # noqa: ARG001
-    """Graph operations on which Meta rejects the token with HTTP 401 and error code 190."""
+    """Graph operations on which Meta rejects the saved token with error code 190.
+
+    Meta answers a token check with HTTP 200 and names the invalid token in the
+    payload. Every other operation gets HTTP 401.
+    """
     accept = lfx_whatsapp._client.httpx.AsyncHTTPTransport().handler
     operations: set[str] = set()
 
     def graph(request):
         operation = request.url.path.rsplit("/", 1)[-1]
-        if operation in operations:
-            return httpx.Response(401, json={"error": {"code": 190}})
-        return accept(request)
+        if operation not in operations:
+            return accept(request)
+        if operation == "debug_token":
+            return httpx.Response(200, json={"data": {"is_valid": False, "error": {"code": 190}}})
+        return httpx.Response(401, json={"error": {"code": 190}})
 
     monkeypatch.setattr("lfx_whatsapp._client.httpx.AsyncHTTPTransport", lambda **_kwargs: httpx.MockTransport(graph))
     return operations
@@ -184,3 +190,26 @@ async def test_resume_rejected_by_meta_asks_to_reconnect_instead_of_reporting_an
 
     rejected.clear()
     await _assert_reconnect_then_resume(client, logged_in_headers, trigger_id=trigger.id, connection_id=created.id)
+
+
+async def test_pause_that_lands_before_the_recovery_is_kept(rejected, client, active_user, logged_in_headers):  # noqa: ARG001
+    """The recovery reads the trigger's current state, so it never replaces a Pause with Needs reconnect."""
+    created = await connection(active_user.id)
+    trigger = await reconcile(await _flow(active_user.id), active_user.id)
+    enabled = await client.post(f"/api/v1/triggers/{trigger.id}/enable", headers=logged_in_headers)
+    assert enabled.status_code == 200, enabled.text
+
+    async with session_scope() as session:
+        # Keep the row loaded, as the reconciler does, so the session holds the state it read before the Pause.
+        loaded = await session.get(Trigger, trigger.id)
+        assert loaded.state == "active"
+        await session.commit()
+        async with session_scope() as other:
+            paused = await other.get(Trigger, trigger.id)
+            paused.state = "paused"
+            saved = await other.get(Connection, created.id)
+            saved.status = "expired"
+            other.add_all([paused, saved])
+        await dispatcher._reconnect_after_rejected_whatsapp_token(session, trigger_id=trigger.id)
+
+    assert (await _read(client, logged_in_headers, trigger.id))["state"] == "paused"
