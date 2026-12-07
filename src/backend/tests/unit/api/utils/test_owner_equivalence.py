@@ -165,3 +165,11 @@ def test_an_equivalent_webhook_caller_resolves_its_own_connections_never_the_own
     )
     assert (principal.user_id, principal.actor_id, principal.interactive) == (str(caller), str(caller), False)
     assert principal.kind == "flow_owner"
+
+
+async def test_the_candidate_lookup_finds_a_flow_by_id_and_by_endpoint_name(client, added_webhook_test) -> None:  # noqa: ARG001
+    flow_id, name = added_webhook_test["id"], added_webhook_test["endpoint_name"]
+    for identifier in (flow_id, name):
+        rows = await equivalence._flows_with_id_or_endpoint_name(identifier)
+        assert [str(row.id) for row in rows] == [flow_id]
+    assert await equivalence._flows_with_id_or_endpoint_name("no-such-endpoint") == []

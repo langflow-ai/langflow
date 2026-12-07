@@ -113,17 +113,17 @@ async def webhook_caller_may_act_as_owner(flow_id_or_name: str, user: object) ->
 async def _flows_with_id_or_endpoint_name(flow_id_or_name: str) -> list[FlowRead]:
     from uuid import UUID
 
-    from lfx.services.deps import session_scope_readonly
-    from sqlmodel import select
+    from sqlmodel import col, select
 
     from langflow.services.database.models.flow.model import Flow, FlowRead
+    from langflow.services.deps import session_scope
 
     try:
         condition = Flow.id == UUID(flow_id_or_name)
     except ValueError:
         condition = Flow.endpoint_name == flow_id_or_name
-    async with session_scope_readonly() as session:
-        rows = (await session.exec(select(Flow).where(condition).order_by(Flow.id))).all()
+    async with session_scope() as session:
+        rows = (await session.exec(select(Flow).where(condition).order_by(col(Flow.id)))).all()
     return [FlowRead.model_validate(row, from_attributes=True) for row in rows]
 
 
