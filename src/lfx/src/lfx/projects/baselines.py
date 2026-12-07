@@ -120,3 +120,42 @@ def context_baseline(initial_config: dict | None = None) -> dict:
     add_connection(flow, source["id"], "messages", target["id"], "messages")
     flow["data"]["harness_contract"] = {"slot": "ContextManager", "field_name": "context_strategy"}
     return flow
+
+
+def loop_baseline(initial_config: dict | None = None) -> dict:
+    """The packaged Agent's loop as blocks: the model and the tools take turns until Last Message is the answer.
+
+    The While Loop's cap stays above the Agent's Max Iterations, so the Agent's own limit ends a long run.
+    """
+    from lfx.base.agents.harness import HarnessRuntimeConfig
+    from lfx.components.flow_controls.while_loop import WhileLoopComponent
+    from lfx.components.input_output import ChatOutput
+    from lfx.components.models_and_agents.agent_context import AgentContextComponent
+    from lfx.components.models_and_agents.agent_step import AgentStepComponent
+    from lfx.components.models_and_agents.execute_tool import ExecuteToolComponent
+    from lfx.graph.flow_builder import add_component, add_connection, empty_flow
+
+    policy = HarnessRuntimeConfig.model_validate(initial_config or {})
+    while_loop = WhileLoopComponent()
+    while_loop.set(max_iterations=max(while_loop.max_iterations, policy.max_iterations + 1))
+    flow = empty_flow("Loop", "Call the model and run the tools it asks for until it answers.")
+    for component in (
+        AgentContextComponent(),
+        while_loop,
+        AgentStepComponent(),
+        ExecuteToolComponent(),
+        ChatOutput(),
+    ):
+        data = component.to_frontend_node()["data"]
+        add_component(flow, data["type"], {data["type"]: data["node"]})
+    context, loop, step, execute, output = flow["data"]["nodes"]
+    for node, (x, y) in zip(
+        flow["data"]["nodes"], [(0, 200), (450, 200), (900, 0), (1350, 0), (900, 600)], strict=True
+    ):
+        node["position"] = {"x": x, "y": y}
+    add_connection(flow, context["id"], "messages", loop["id"], "input_value")
+    add_connection(flow, loop["id"], "loop", step["id"], "messages")
+    add_connection(flow, step["id"], "history", execute["id"], "messages")
+    add_connection(flow, execute["id"], "new_messages", loop["id"], "loop")
+    add_connection(flow, loop["id"], "last_message", output["id"], "input_value")
+    return flow

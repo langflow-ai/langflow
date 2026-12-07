@@ -71,6 +71,11 @@ class LoopSlot(SlotDefinition):
 
         return FlowBinding, loop_outputs, validate_loop_binding
 
+    def build_baseline(self, initial_value=None, *, initial_config=None):  # noqa: ARG002 -- shared factory interface
+        from lfx.projects.baselines import loop_baseline
+
+        return loop_baseline(initial_config)
+
 
 class ToolSlot(SlotDefinition):
     def validate_binding(self, data, binding):
@@ -90,8 +95,10 @@ AGENTIC_LOOP = register_slot(
         "AgenticLoop",
         "Message",
         FireTiming.ORCHESTRATOR,
-        binding_kind="agentic_loop",
+        default_flow_ref="builtin:loop",
+        binding_kind="loop",
         binding_label="Loop",
+        initial_config_fields=("max_iterations",),
         agent_input_name="loop_binding",
         origin_key="_harness_agentic_loop",
         validation_hint="Bind the Last Message output of a While Loop whose body is Agent Step and Execute Tool.",

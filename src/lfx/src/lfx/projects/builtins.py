@@ -10,7 +10,15 @@ from __future__ import annotations
 from lfx.base.agents.default_system_prompt import DEFAULT_SYSTEM_PROMPT_TEMPLATE
 from lfx.base.agents.harness import harness_runtime_inputs
 from lfx.inputs.inputs import IntInput, ModelInput, MultilineInput, StrInput
-from lfx.projects.builtin_slots import COMPACTOR, CONTEXT_MANAGER, HOOK, INSTRUCTIONS, PERMISSION_GATE, TOOL
+from lfx.projects.builtin_slots import (
+    AGENTIC_LOOP,
+    COMPACTOR,
+    CONTEXT_MANAGER,
+    HOOK,
+    INSTRUCTIONS,
+    PERMISSION_GATE,
+    TOOL,
+)
 from lfx.projects.registry import register_project_type
 from lfx.projects.schema import FieldTarget, ProjectTypeDefinition, ProjectTypeField
 
@@ -212,6 +220,23 @@ class AgentHarnessType(ProjectTypeDefinition):
                 list=True,
                 value=[],
                 info="Ordered flows that observe or control model and tool calls.",
+            ),
+        ),
+        # Only a binding: prepare_harness refuses a value, and no binding runs the packaged loop.
+        ProjectTypeField(
+            name="agentic_loop",
+            section="Loop",
+            slot_definition=AGENTIC_LOOP,
+            supports_flow_binding=True,
+            renders="loop_flow",
+            input=StrInput(
+                name="agentic_loop",
+                display_name="Loop",
+                info=(
+                    "Bind a loop flow in flow_bindings.agentic_loop to run the agent's model and tool calls. "
+                    "This value stays empty; with no binding the agent uses its built-in loop."
+                ),
+                value="",
             ),
         ),
     )

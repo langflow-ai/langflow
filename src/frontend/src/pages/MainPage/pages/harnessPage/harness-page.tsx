@@ -31,6 +31,7 @@ import {
   asStringList,
   PROJECT_FLOWS_WIDGET,
   renderProjectField,
+  summarizeProjectField,
 } from "./project-field-widgets";
 import { type SkillDefinition, validSkills } from "./skills";
 import { selectedToolPacks } from "./tool-packs";
@@ -232,38 +233,17 @@ const HarnessPage = ({
             // A long free-text field says nothing useful at a glance.
             !field?.multiline,
         )
-        .map(([fieldName, field]) => {
-          const binding = bindings[fieldName];
-          return {
-            name: fieldName,
-            label: field?.display_name ?? fieldName,
-            value:
-              field.renders === "skill_pack_refs" ||
-              field.renders === "skill_definitions"
-                ? String(
-                    Array.isArray(values[fieldName])
-                      ? values[fieldName].length
-                      : 0,
-                  )
-                : (field as { renders?: string }).renders === "hook_flows"
-                  ? t("harness.hookCount", {
-                      count: Array.isArray(bindings[fieldName])
-                        ? bindings[fieldName].length
-                        : 0,
-                    })
-                  : binding && !Array.isArray(binding)
-                    ? t("harness.flowImplementation", {
-                        name:
-                          flows.find((flow) => flow.id === binding.flow_id)
-                            ?.name ?? t("harness.boundFlowUnavailable"),
-                      })
-                    : values[fieldName] === undefined ||
-                        values[fieldName] === ""
-                      ? "—"
-                      : (field.option_labels?.[String(values[fieldName])] ??
-                        String(values[fieldName])),
-          };
-        }),
+        .map(([fieldName, field]) => ({
+          name: fieldName,
+          label: field?.display_name ?? fieldName,
+          value: summarizeProjectField({
+            fieldName,
+            field,
+            values,
+            bindings,
+            flows,
+          }),
+        })),
     [type, toolsFieldName, modelFieldName, values, bindings, flows, t],
   );
 

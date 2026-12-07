@@ -14,6 +14,7 @@ const contracts = [
   { slot: "ContextManager", field: "context_strategy", kind: "context" },
   { slot: "Compactor", field: "compaction", kind: "compaction" },
   { slot: "PermissionGate", field: "tool_policy", kind: "permission" },
+  { slot: "AgenticLoop", field: "agentic_loop", kind: "loop" },
 ] as const;
 
 /** Inspect the live graph using the same static contract resolver as the harness picker. */

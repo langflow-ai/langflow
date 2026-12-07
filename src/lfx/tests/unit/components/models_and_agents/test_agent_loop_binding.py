@@ -9,6 +9,8 @@ import asyncio
 import json
 import re
 from copy import deepcopy
+from functools import partial
+from uuid import uuid4
 
 import pytest
 from langchain.agents.middleware import AgentMiddleware
@@ -26,7 +28,8 @@ from lfx.graph.exceptions import PAUSING_VERTEX_HITL_UNSUPPORTED
 from lfx.io import HandleInput, Output
 from lfx.memory.flow_context import get_current_flow_id
 from lfx.projects.artifacts import SOURCE_EVIDENCE_KIND
-from lfx.projects.bindings import FlowSourceChangedError
+from lfx.projects.baselines import build_slot_baseline
+from lfx.projects.bindings import FlowBinding, FlowSourceChangedError, flow_revision
 from lfx.projects.builtin_slots import AGENTIC_LOOP
 from lfx.projects.loop import loop_outputs, validate_loop_binding
 from lfx.schema.data import Data
@@ -215,12 +218,19 @@ def answer(graph) -> str:
     return graph.get_vertex("Agent-ag001").results["response"].text
 
 
-async def both(tmp_path, *, model_class=LoopModel, model_kwargs=None, pausable=False, **graph_kwargs):
+def loop_flow_binding(tmp_path) -> FlowBinding:
+    return loop_flow(tmp_path)[0]
+
+
+async def both(
+    tmp_path, *, model_class=LoopModel, model_kwargs=None, pausable=False, make_loop=loop_flow_binding, **graph_kwargs
+):
     """Run the packaged loop and the bound loop flow on the same input. Returns (graph, model) for each.
 
-    `pausable` runs both where a decision could pause the run, as a run with checkpointing on.
+    `pausable` runs both where a decision could pause the run, as a run with checkpointing on. `make_loop` writes
+    the loop flow to bind and returns its binding.
     """
-    binding, _ = loop_flow(tmp_path)
+    binding = make_loop(tmp_path)
     outcomes = []
     for bound in (None, binding):
         model = model_class(**(model_kwargs or {}))
@@ -303,9 +313,24 @@ class TestSlotContract:
         assert AGENTIC_LOOP.parse_binding("null") is None
 
 
+def baseline_loop(tmp_path, initial_config=None) -> FlowBinding:
+    """The harness form's baseline loop flow on disk, bound to the output its contract offers."""
+    flow = {**build_slot_baseline(AGENTIC_LOOP.default_flow_ref, initial_config=initial_config), "id": str(uuid4())}
+    (tmp_path / f"{flow['id']}.json").write_text(json.dumps(flow))
+    (output,) = AGENTIC_LOOP.binding_outputs(flow["data"])
+    return FlowBinding(
+        flow_id=flow["id"],
+        node_id=output["node_id"],
+        output_name=output["output_name"],
+        revision=flow_revision(flow["data"]),
+        version_id="reviewed-version",
+    )
+
+
 class TestTheBoundLoopAnswersLikeThePackagedAgent:
-    async def test_the_answer_and_what_the_model_saw_match(self, tmp_path):
-        (packaged, packaged_model), (looped, looped_model) = await both(tmp_path)
+    @pytest.mark.parametrize("make_loop", [loop_flow_binding, baseline_loop], ids=["loop-flow", "form-baseline"])
+    async def test_the_answer_and_what_the_model_saw_match(self, tmp_path, make_loop):
+        (packaged, packaged_model), (looped, looped_model) = await both(tmp_path, make_loop=make_loop)
 
         assert answer(looped) == answer(packaged) == "Let me echoFinal answer."
         assert looped.context["ran"] == ["hi"]
@@ -388,6 +413,17 @@ class TestTheBoundLoopAnswersLikeThePackagedAgent:
 
     async def test_the_agents_call_limit_ends_the_loop_with_its_message(self, tmp_path):
         (packaged, _), (looped, _) = await both(tmp_path, model_kwargs={"always_call": True}, max_iterations=1)
+
+        assert "limit" in answer(looped).lower()
+        assert answer(looped) == answer(packaged)
+
+    async def test_a_form_baseline_made_for_a_raised_call_limit_lets_that_limit_end_the_loop(self, tmp_path):
+        (packaged, _), (looped, _) = await both(
+            tmp_path,
+            make_loop=partial(baseline_loop, initial_config={"max_iterations": 60}),
+            model_kwargs={"always_call": True},
+            max_iterations=60,
+        )
 
         assert "limit" in answer(looped).lower()
         assert answer(looped) == answer(packaged)

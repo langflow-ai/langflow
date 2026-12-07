@@ -80,5 +80,19 @@
         "timeout_seconds": 10
       }
     }
+  },
+  "agentic_loop": {
+    "name": "AgenticLoop",
+    "terminal_output_type": "Message",
+    "fire_timing": "orchestrator",
+    "cardinality": "single",
+    "default_flow_ref": "builtin:loop",
+    "binding": {
+      "kind": "loop",
+      "label": "Loop",
+      "validation_hint": "Bind the Last Message output of a While Loop whose body is Agent Step and Execute Tool.",
+      "initial_config_fields": ["max_iterations"],
+      "defaults": {}
+    }
   }
 }

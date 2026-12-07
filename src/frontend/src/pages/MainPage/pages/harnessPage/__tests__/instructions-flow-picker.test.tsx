@@ -602,6 +602,65 @@ describe("Permission flow selection", () => {
   );
 });
 
+describe("Loop flow selection", () => {
+  const loop = { ...binding, output_name: "last_message" };
+  beforeEach(() => {
+    choices = [
+      {
+        ...loop,
+        flow_name: "Research loop",
+        display_name: "While Loop · Last Message",
+      },
+    ];
+  });
+
+  it("creates the baseline loop and binds its one output without timeouts", async () => {
+    createFlow.mockResolvedValue({ id: "created" });
+    refetch.mockResolvedValue({
+      data: [{ ...choices[0], flow_id: "created" }],
+    });
+    const onChange = setup({ fieldName: "agentic_loop" });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Use a flow instead/i }),
+    );
+    expect(screen.getByText("Loop from a flow")).toBeVisible();
+    expect(
+      screen.getByText(
+        /Agent Context, While Loop, Agent Step and Execute Tool/,
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Create Loop Flow/i }));
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    expect(createFlow).toHaveBeenCalledWith("project", "agentic_loop", "");
+    expect(onChange.mock.calls[0][0]).toEqual({
+      flow_id: "created",
+      node_id: "output",
+      output_name: "last_message",
+      revision: "reviewed",
+    });
+  });
+
+  it("opens the bound loop and goes back to the built-in loop", () => {
+    const onChange = setup({ fieldName: "agentic_loop", value: loop });
+    expect(
+      screen.getByRole("link", { name: "Open loop flow" }),
+    ).toHaveAttribute("href", "/flow/source?harnessField=agentic_loop");
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Use the built-in loop" }),
+    );
+    expect(onChange).toHaveBeenCalledWith(undefined);
+  });
+
+  it("points a removed loop output back to the built-in loop", () => {
+    choices = [];
+    setup({ fieldName: "agentic_loop", value: loop });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Choose another output or use the built-in loop.",
+    );
+  });
+});
+
 describe("Compaction flow selection", () => {
   const compaction = {
     ...binding,
