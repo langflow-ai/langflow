@@ -25,7 +25,7 @@ Your model provider keys never leave Langflow.
 
 This component picks, for each request, which of the connected language models answers.
 The router predicts each model's answer quality for the prompt and its cost, and picks the cheapest model that holds quality.
-Only the message text and the candidate model ids are sent to Tensorust; the chosen model then runs in Langflow with its own credentials.
+Only the message text, the system message, and the candidate model ids are sent to Tensorust. Images and files are not sent. The chosen model then runs in Langflow with its own credentials and receives the input unchanged.
 
 Models the router doesn't know are left out of the choice.
 If fewer than two connected models are known, or the router can't be reached, the first connected model answers, so routing never blocks a flow.
@@ -47,7 +47,7 @@ It outputs the model's answer as a [`Message`](/data-types#message), the selecte
 | Tensorust Router API Key (`api_key`) | SecretString | Input parameter. Optional `trk_` key. Without one, the router answers as a rate-limited demo and nothing is billed. |
 | Baseline Model (`baseline`) | String | Input parameter. Router id of the model you would otherwise use, such as `openai/gpt-4o`. Default: the most expensive connected model the router knows. |
 | Cost Weight (`cost_weight`) | Float | Input parameter. How strongly to favor cheaper models. Empty or `0` uses the router default. |
-| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for the routing decision before falling back to the first model. Default: `10`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each router request, first the model list and then the decision, before falling back to the first model. Default: `10`. |
 
 ## Tensorust Grounding Check
 
@@ -80,6 +80,7 @@ It also checks OFAC SDN and Consolidated names, and the companies those parties 
 
 It outputs a [`Table`](/data-types#table) with one row per business: `decision` (`hit`, `review`, or `clear`), plain-language `reasons`, the restricted and sanctions lists hit, the number of affiliate hits, and the full `result`.
 Names are sent in batches of 25.
+If a batch fails, its names get `decision` `error` with the reason, and the other batches' results are kept, so a failure never reads as `clear`.
 
 When the component is used as a [tool](/agents-tools), the agent can set the business names.
 

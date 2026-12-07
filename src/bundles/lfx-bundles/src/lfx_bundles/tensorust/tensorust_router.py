@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import warnings
 from typing import Any
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from lfx.base.models.chat_result import get_chat_result
 from lfx.base.models.model_utils import get_model_name
 from lfx.custom.custom_component.component import Component
@@ -57,13 +55,20 @@ def list_price(catalog: dict[str, Any], model_id: str) -> float:
     return 0.0
 
 
-def to_openai_messages(messages: list[BaseMessage]) -> list[dict[str, Any]]:
-    out = []
-    for msg in messages:
-        role = {HumanMessage: "user", AIMessage: "assistant", SystemMessage: "system"}.get(type(msg))
-        if role:
-            out.append({"role": role, "content": msg.content})
-    return out
+def routing_messages(input_value: Any, system_message: str | None) -> list[dict[str, str]]:
+    """Text-only messages for the routing request.
+
+    Uses the input's text and the system message only, so images and files are never sent, and
+    never loads the input's prompt, so the chosen model receives the input unchanged.
+    """
+    text = input_value.text if isinstance(input_value, Message) else input_value
+    text = text.strip() if isinstance(text, str) else ""
+    messages = []
+    if system_message and str(system_message).strip():
+        messages.append({"role": "system", "content": str(system_message).strip()})
+    if text:
+        messages.append({"role": "user", "content": text})
+    return messages
 
 
 class TensorustRouterComponent(Component):
@@ -90,6 +95,7 @@ class TensorustRouterComponent(Component):
         super().__init__(*args, **kwargs)
         self._selected_model_name: str | None = None
         self._decision: dict[str, Any] = {}
+        self._routed_key: tuple[Any, ...] | None = None
 
     inputs = [
         MessageInput(name="input_value", display_name="Input", required=True),
@@ -129,7 +135,8 @@ class TensorustRouterComponent(Component):
         FloatInput(
             name="timeout",
             display_name="Timeout (seconds)",
-            info="How long to wait for the routing decision before falling back to the first model.",
+            info="How long to wait for each router request (the model list, then the decision) before "
+            "falling back to the first model.",
             value=DEFAULT_TIMEOUT_SECONDS,
             advanced=True,
         ),
@@ -152,26 +159,44 @@ class TensorustRouterComponent(Component):
     ]
 
     def get_selected_model(self) -> str:
+        self._route_if_stale()
         return self._selected_model_name or ""
 
     def get_decision(self) -> Data:
+        self._route_if_stale()
         return Data(data=self._decision)
 
+    def _route_key(self) -> tuple[Any, ...]:
+        text = self.input_value.text if isinstance(self.input_value, Message) else self.input_value
+        return (text, self.system_message, tuple(str(get_model_name(m)) for m in self.models or []))
+
+    def _route_if_stale(self) -> None:
+        """Route when only Selected Model or Routing Decision is connected, at most once per input."""
+        if self._routed_key != self._route_key():
+            self._route()
+
     def route_and_run(self) -> Message:
+        self._token_usage = None
+        chosen, decision_id = self._route()
+        result = self._call_get_chat_result(chosen, self.input_value, self.system_message)
+        self._report_usage(decision_id)
+        return result
+
+    def _route(self) -> tuple[Any, str | None]:
+        """Make this run's routing decision once; the outputs share it."""
         if not self.models:
             msg = "Connect at least one language model."
             raise ValueError(msg)
-        chosen = self.models[0]
-        decision_id = None
+        self._decision = {}
+        chosen, decision_id = self.models[0], None
         try:
             chosen, decision_id = self._choose_model()
         except TensorustAPIError as exc:
             logger.warning(f"Tensorust router unavailable, using the first model: {exc}")
             self._decision = {"routed": False, "reason": str(exc)}
         self._selected_model_name = get_model_name(chosen)
-        result = self._call_get_chat_result(chosen, self.input_value, self.system_message)
-        self._report_usage(decision_id)
-        return result
+        self._routed_key = self._route_key()
+        return chosen, decision_id
 
     def _choose_model(self) -> tuple[Any, str | None]:
         timeout = float(self.timeout or DEFAULT_TIMEOUT_SECONDS)
@@ -191,9 +216,13 @@ class TensorustRouterComponent(Component):
             }
             return self.models[0], None
 
+        messages = routing_messages(self.input_value, self.system_message)
+        if not messages:
+            self._decision = {"routed": False, "reason": "The input has no text to route on; the first model answers."}
+            return self.models[0], None
         baseline = (self.baseline or "").strip() or max(candidates, key=lambda m: list_price(catalog, m))
         payload: dict[str, Any] = {
-            "messages": to_openai_messages(self._format_input(self.input_value, self.system_message)),
+            "messages": messages,
             "models": list(candidates),
             "baseline": baseline,
         }
@@ -244,27 +273,3 @@ class TensorustRouterComponent(Component):
                 self, "_token_usage", accumulate_usage(self._token_usage, extract_usage_from_message(msg))
             ),
         )
-
-    def _format_input(self, input_value: str | Message, system_message: str | None = None) -> list[BaseMessage]:
-        messages: list[BaseMessage] = []
-        if not input_value and not system_message:
-            msg = "The message you want to send to the router is empty."
-            raise ValueError(msg)
-        system_message_added = False
-        if input_value:
-            if isinstance(input_value, Message):
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore")
-                    if "prompt" in input_value:
-                        prompt = input_value.load_lc_prompt()
-                        if system_message:
-                            prompt.messages = [SystemMessage(content=system_message), *prompt.messages]
-                            system_message_added = True
-                        messages.extend(prompt.messages)
-                    else:
-                        messages.append(input_value.to_lc_message())
-            else:
-                messages.append(HumanMessage(content=input_value))
-        if system_message and not system_message_added:
-            messages.insert(0, SystemMessage(content=system_message))
-        return messages

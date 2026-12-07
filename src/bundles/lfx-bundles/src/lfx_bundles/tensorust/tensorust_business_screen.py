@@ -58,6 +58,20 @@ def screen_row(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def error_row(name: str, error: str) -> dict[str, Any]:
+    """A name that was not screened: ``decision`` is ``error``, never ``clear``."""
+    return {
+        "name": name,
+        "decision": "error",
+        "reasons": f"Not screened: {error}",
+        "restricted_lists": "",
+        "sanctions_lists": "",
+        "affiliate_hits": 0,
+        "as_of": None,
+        "result": {"error": error},
+    }
+
+
 class TensorustBusinessScreenComponent(Component):
     """Screen businesses before you pay, onboard or contract with them.
 
@@ -65,7 +79,8 @@ class TensorustBusinessScreenComponent(Component):
     Consolidated Screening List (DoD 1260H with its named subsidiaries, Section 889, the FCC
     Covered List, the UFLPA Entity List, BIOSECURE), OFAC SDN and Consolidated names, and the
     companies those parties own or control (OFAC 50 Percent Rule, BIS Affiliates Rule). Each
-    row has a decision (hit, review or clear) with plain reasons.
+    row has a decision (hit, review or clear) with plain reasons. A name that could not be
+    screened gets its own row with decision ``error``, so a failure never reads as clear.
 
     The free ``preview`` key is a working sandbox with the same fields; production keys are paid.
     """
@@ -124,10 +139,10 @@ class TensorustBusinessScreenComponent(Component):
         key = secret_value(self.api_key) or SCREEN_PREVIEW_KEY
         as_of = str(self.as_of or "").strip() or None
         rows: list[dict[str, Any]] = []
-        try:
-            for start in range(0, len(names), SCREEN_BATCH_LIMIT):
-                batch = names[start : start + SCREEN_BATCH_LIMIT]
-                entities = [{"name": n, **({"as_of": as_of} if as_of else {})} for n in batch]
+        for start in range(0, len(names), SCREEN_BATCH_LIMIT):
+            batch = names[start : start + SCREEN_BATCH_LIMIT]
+            entities = [{"name": n, **({"as_of": as_of} if as_of else {})} for n in batch]
+            try:
                 body = tensorust_request(
                     "POST",
                     f"{SHOP_BASE_URL}/api/v1/kyb/screen",
@@ -135,15 +150,16 @@ class TensorustBusinessScreenComponent(Component):
                     payload={"entities": entities},
                     headers={"X-API-Key": key},
                 )
-                results = body.get("results") or []
+                results = [r for r in body.get("results") or [] if isinstance(r, dict)]
                 if len(results) != len(batch):
                     msg = f"Tensorust returned {len(results)} results for {len(batch)} names."
                     raise TensorustAPIError(msg)
-                rows.extend(screen_row(r) for r in results if isinstance(r, dict))
-        except TensorustAPIError as exc:
-            logger.error(str(exc))
-            self.status = str(exc)
-            return DataFrame([{"error": str(exc)}])
-        counts = {d: sum(r["decision"] == d for r in rows) for d in ("hit", "review", "clear")}
+            except TensorustAPIError as exc:
+                # Keep a row for every name: completed batches stay, this batch is marked for a retry.
+                logger.error(str(exc))
+                rows.extend(error_row(n, str(exc)) for n in batch)
+                continue
+            rows.extend(screen_row(r) for r in results)
+        counts = {d: sum(r["decision"] == d for r in rows) for d in ("hit", "review", "clear", "error")}
         self.status = Data(data={"screened": len(rows), **counts, "sandbox": key == SCREEN_PREVIEW_KEY})
         return DataFrame(rows)
