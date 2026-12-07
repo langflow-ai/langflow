@@ -1,5 +1,6 @@
 import type {
   TriggerAction,
+  TriggerBulkRequest,
   TriggerEventRead,
   TriggerRead,
   TriggerReason,
@@ -8,7 +9,8 @@ import type {
 
 /**
  * Blocked configuration needs attention, while ordinary pending setup is busy.
- * Dead triggers share the Error treatment.
+ * So does an armed trigger with no listener process to feed it: it must not
+ * read as Active. Dead triggers share the Error treatment.
  */
 export type TriggerBadgeState =
   | Exclude<TriggerState, "dead">
@@ -23,6 +25,17 @@ const isSetupBlocked = (
   reason?: TriggerRead["reason"],
 ): boolean => state === "pending" && isScheduleBlock(reason);
 
+/** Armed, but no listener process is running to feed it. */
+const isUnheard = (
+  state: TriggerState,
+  reason?: TriggerRead["reason"],
+): boolean => state === "active" && reason === "listener_unavailable";
+
+const isBlocked = (
+  state: TriggerState,
+  reason?: TriggerRead["reason"],
+): boolean => isSetupBlocked(state, reason) || isUnheard(state, reason);
+
 export const badgeStateOf = (
   state: TriggerState,
   reason?: TriggerRead["reason"],
@@ -30,7 +43,7 @@ export const badgeStateOf = (
   (state === "needs_reconnect" || state === "pending") &&
   reason === "ready_to_resume"
     ? "ready_to_resume"
-    : isSetupBlocked(state, reason)
+    : isBlocked(state, reason)
       ? "blocked"
       : state === "dead"
         ? "error"
@@ -205,6 +218,28 @@ export const sourceKeyOf = (
     ? `triggers.provider.${trigger.provider}`
     : `triggers.kind.${trigger.kind === "inbound_webhook" ? "webhook" : trigger.kind}`;
 
+/** No provider name can contain a colon, so a kind is never read as a provider. */
+const KIND_PREFIX = "kind:";
+
+/** A trigger's entry in the operator's provider filter: its provider, or a core trigger's kind. */
+export const providerFilterIdOf = (
+  trigger: Pick<TriggerRead, "kind" | "provider">,
+): string => trigger.provider || `${KIND_PREFIX}${trigger.kind}`;
+
+/** What the bulk routes select for an entry of that filter. */
+export const bulkSelectionOf = (
+  id: string,
+): Pick<TriggerBulkRequest, "kind" | "provider"> =>
+  id.startsWith(KIND_PREFIX)
+    ? { kind: id.slice(KIND_PREFIX.length) }
+    : { provider: id };
+
+/** Names an entry of that filter. */
+export const providerFilterKey = (id: string): string => {
+  const { kind = "", provider = null } = bulkSelectionOf(id);
+  return sourceKeyOf({ kind, provider });
+};
+
 export const sourceIconOf = (
   trigger: Pick<TriggerRead, "kind" | "provider">,
 ): string => {
@@ -242,7 +277,7 @@ export const sourceIconOf = (
 export const needsAttention = (
   trigger: Pick<TriggerRead, "state"> & Partial<Pick<TriggerRead, "reason">>,
 ): boolean =>
-  isSetupBlocked(trigger.state, trigger.reason) ||
+  isBlocked(trigger.state, trigger.reason) ||
   trigger.state === "needs_reconnect" ||
   trigger.state === "error" ||
   trigger.state === "dead" ||

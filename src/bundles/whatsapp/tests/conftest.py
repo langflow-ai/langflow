@@ -52,9 +52,9 @@ class Resolver:
         )
 
 
-def lease():
+def lease(resolver=None):
     return CredentialLease(
-        Resolver(),
+        resolver or Resolver(),
         ConnectionResolutionRequest(
             ref=ConnectionRef(provider="whatsapp", name="business"),
             principal=ExecutionPrincipal(kind="actor", user_id="owner", interactive=True),
