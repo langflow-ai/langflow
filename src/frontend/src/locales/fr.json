@@ -3220,6 +3220,7 @@
   "triggers.reason.config_invalid": "Les paramètres du déclencheur ne sont pas valides. Corrigez-les sur le nœud et enregistrez le flux.",
   "triggers.reason.run_at_passed": "La date et l’heure d’exécution sont déjà passées. Choisissez une date ultérieure.",
   "triggers.reason.degraded": "Actif, mais la dernière tentative d’écoute a signalé un problème.",
+  "triggers.reason.listener_unavailable": "Aucun listener de déclencheurs n’est en cours d’exécution pour cette instance : ce déclencheur ne reçoit donc aucun événement. Définissez LANGFLOW_LISTENERS_MODE=subprocess et redémarrez Langflow, ou exécutez langflow listeners en tant que service.",
   "triggers.reason.paused": "Suspendu. Reprenez-le pour recommencer l’écoute.",
   "triggers.reason.paused_by_admin": "Suspendu par un administrateur. Vous pouvez le reprendre.",
   "triggers.reason.node_removed": "Le nœud du déclencheur a été retiré du flux.",

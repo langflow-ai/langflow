@@ -38,6 +38,7 @@ export const TRIGGER_STATE_REASONS = [
   "config_invalid",
   "run_at_passed",
   "degraded",
+  "listener_unavailable",
   "paused",
   "paused_by_admin",
   "node_removed",

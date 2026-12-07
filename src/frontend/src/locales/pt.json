@@ -3220,6 +3220,7 @@
   "triggers.reason.config_invalid": "As configurações do gatilho são inválidas. Corrija-as no nó e salve o fluxo.",
   "triggers.reason.run_at_passed": "A data e hora de execução já passou. Escolha uma posterior.",
   "triggers.reason.degraded": "Ativo, mas a última tentativa de escuta relatou um problema.",
+  "triggers.reason.listener_unavailable": "Nenhum listener de gatilhos está em execução para esta instância, então este gatilho não recebe eventos. Defina LANGFLOW_LISTENERS_MODE=subprocess e reinicie o Langflow, ou execute langflow listeners como serviço.",
   "triggers.reason.paused": "Pausado. Retome para voltar a escutar.",
   "triggers.reason.paused_by_admin": "Pausado por um administrador. Você pode retomá-lo.",
   "triggers.reason.node_removed": "O nó do gatilho foi removido do fluxo.",
