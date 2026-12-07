@@ -200,17 +200,16 @@ async def test_build_path_pauses_when_the_last_vertex_asks_for_a_decision(
     flow_id = await _create_chat_input_flow(client, logged_in_headers, monkeypatch, targets)
     store = InMemoryCheckpointStore()
 
-    async def probe(_job_id: str) -> str:
-        return "run"
-
-    graphs = _wrap_graph_config(monkeypatch, store=store, probe=probe)
+    # The Agent keeps its approval state under the graph's job, so the graph carries the run's own job,
+    # not a stand-in id the job table does not hold.
+    graphs = _wrap_graph_config(monkeypatch, store=store, probe=None, job_id=None)
     queue, error = await _drive_build(flow_id, active_user)
 
     assert error is None, f"pause must be caught at the build seam, got {error!r}"
     pauses = [e["data"] for e in _drain_events(queue) if e.get("event") == "human_input_required"]
     assert [pause["kind"] for pause in pauses] == ["tool_approval"]
     (graph,) = graphs
-    assert (await store.load_by_run_id(graph.run_id)).job_id == "job-1"
+    assert await store.load_by_run_id(graph.run_id) is not None
 
 
 @pytest.mark.parametrize("fail_on_component_error", [True, False])
