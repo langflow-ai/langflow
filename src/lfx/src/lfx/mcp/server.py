@@ -16,6 +16,7 @@ import os
 import re
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -299,18 +300,76 @@ async def login(username: str, password: str, server_url: str | None = None) -> 
 # ---------------------------------------------------------------------------
 
 
+def _project_uuid(project_id: str) -> str:
+    try:
+        return str(UUID(project_id))
+    except (ValueError, AttributeError, TypeError):
+        msg = f"project_id {project_id!r} is not a valid UUID; use an id from list_projects"
+        raise ValueError(msg) from None
+
+
+async def _visible_projects() -> dict[str, dict[str, Any]]:
+    return {p["id"]: p for p in await _get_client().get("/projects/")}
+
+
+async def _require_project(project_id: str | None, *, owned_only: bool = False) -> str | None:
+    """Return the canonical project id, or raise if the caller cannot use it.
+
+    The API files an unknown or foreign folder id under the default project without an error,
+    so the check has to happen here, before anything is created or moved.
+    """
+    if project_id is None:
+        return None
+    pid = _project_uuid(project_id)
+    project = (await _visible_projects()).get(pid)
+    if project is None:
+        msg = f"Unknown project_id {project_id}; use an id from list_projects"
+        raise ValueError(msg)
+    if owned_only and project.get("is_owner") is False:
+        msg = f"Cannot move a flow into shared project {project_id}. Move targets must be projects you own."
+        raise ValueError(msg)
+    return pid
+
+
+def _check_landed(flow_id: str, project_id: str | None, flow: dict[str, Any]) -> None:
+    # Backstop for a project the API refuses to use even though list_projects shows it
+    # (an authorization plugin resolves the folder under the flow's owner).
+    if project_id and str(flow.get("folder_id")) != project_id:
+        msg = f"Flow {flow_id} is in project {flow.get('folder_id')}, not the requested {project_id}"
+        raise ValueError(msg)
+
+
+async def _create_flow_record(flow: dict[str, Any], project_id: str | None) -> dict[str, Any]:
+    if project_id is not None:
+        flow["folder_id"] = project_id
+    result = await _get_client().post("/flows/", json_data=flow)
+    _check_landed(result["id"], project_id, result)
+    return {
+        "id": result["id"],
+        "name": result["name"],
+        "description": result.get("description", ""),
+        "project_id": result.get("folder_id"),
+    }
+
+
+async def _post_flow(flow: dict[str, Any], project_id: str | None) -> dict[str, Any]:
+    pid = await _require_project(project_id)
+    return await _create_flow_record(flow, pid)
+
+
 @mcp.tool()
 @_tracked
-async def create_flow(name: str = "Untitled Flow", description: str = "") -> dict[str, Any]:
-    """Create a new empty flow. Returns the flow's id, name, and description.
+async def create_flow(
+    name: str = "Untitled Flow", description: str = "", project_id: str | None = None
+) -> dict[str, Any]:
+    """Create a new empty flow. Returns the flow's id, name, description, and project_id.
 
     Args:
         name: Flow name.
         description: Flow description.
+        project_id: Project to create the flow in (from list_projects). Omit for the default project.
     """
-    flow = empty_flow(name=name, description=description)
-    result = await _get_client().post("/flows/", json_data=flow)
-    return {"id": result["id"], "name": result["name"], "description": result.get("description", "")}
+    return await _post_flow(empty_flow(name=name, description=description), project_id)
 
 
 _TEMPLATE_VAR_RE = re.compile(r"\{(\w+)\}")
@@ -392,7 +451,7 @@ async def _create_prompt_template_vars(flow_id: str, parsed: dict, id_map: dict[
 
 @mcp.tool()
 @_tracked
-async def create_flow_from_spec(spec: str, *, validate: bool = True) -> dict[str, Any]:
+async def create_flow_from_spec(spec: str, *, validate: bool = True, project_id: str | None = None) -> dict[str, Any]:
     """Create a complete flow from a compact text spec. Best for building full flows.
 
     Format:
@@ -419,6 +478,7 @@ async def create_flow_from_spec(spec: str, *, validate: bool = True) -> dict[str
     Args:
         spec: The flow spec as a text string.
         validate: Build the flow's graph to validate components and connections (default: True).
+        project_id: Project to create the flow in (from list_projects). Omit for the default project.
     """
     parsed = parse_flow_spec(spec)
 
@@ -429,6 +489,7 @@ async def create_flow_from_spec(spec: str, *, validate: bool = True) -> dict[str
     created = await create_flow(
         name=parsed.get("name", "Untitled Flow"),
         description=parsed.get("description", ""),
+        project_id=project_id,
     )
     flow_id = created["id"]
 
@@ -485,17 +546,21 @@ async def create_flow_from_spec(spec: str, *, validate: bool = True) -> dict[str
 
 @mcp.tool()
 @_tracked
-async def list_flows(query: str | None = None) -> list[dict[str, Any]]:
-    """List flows on the server. Each result includes an ASCII graph diagram.
+async def list_flows(query: str | None = None, project_id: str | None = None) -> list[dict[str, Any]]:
+    """List flows on the server. Each result includes its project_id and an ASCII graph diagram.
 
     Args:
         query: Optional filter by name (case-insensitive).
+        project_id: Optional filter to the flows in one project (from list_projects).
     """
+    wanted_project = _project_uuid(project_id) if project_id is not None else None
     flows = await _get_client().get("/flows/")
     results = []
     for f in flows:
         name = f.get("name", "")
         if query and query.lower() not in name.lower():
+            continue
+        if wanted_project and f.get("folder_id") != wanted_project:
             continue
         data = f.get("data", {})
         results.append(
@@ -503,6 +568,7 @@ async def list_flows(query: str | None = None) -> list[dict[str, Any]]:
                 "id": f["id"],
                 "name": name,
                 "description": f.get("description", ""),
+                "project_id": f.get("folder_id"),
                 "graph": fb_graph_repr(f),
                 "spec_summary": fb_spec_summary(f),
                 "node_count": len(data.get("nodes", [])),
@@ -523,6 +589,7 @@ async def get_flow_info(flow_id: str) -> dict[str, Any]:
     flow = await _get_flow(flow_id)
     info = fb_flow_info(flow)
     info["id"] = flow_id
+    info["project_id"] = flow.get("folder_id")
     info["graph"] = fb_graph_repr(flow)
     info["spec_summary"] = fb_spec_summary(flow)
     return info
@@ -542,12 +609,13 @@ async def delete_flow(flow_id: str) -> dict[str, str]:
 
 @mcp.tool()
 @_tracked
-async def duplicate_flow(flow_id: str, new_name: str | None = None) -> dict[str, Any]:
+async def duplicate_flow(flow_id: str, new_name: str | None = None, project_id: str | None = None) -> dict[str, Any]:
     """Create a copy of an existing flow.
 
     Args:
         flow_id: The UUID of the flow to duplicate.
         new_name: Name for the copy (defaults to original name + " (copy)").
+        project_id: Project for the copy (from list_projects). Omit to keep the copy in the source flow's project.
     """
     flow = await _get_flow(flow_id)
     name = new_name or f"{flow.get('name', 'Untitled')} (copy)"
@@ -556,8 +624,14 @@ async def duplicate_flow(flow_id: str, new_name: str | None = None) -> dict[str,
         "description": flow.get("description", ""),
         "data": flow.get("data", {}),
     }
-    result = await _get_client().post("/flows/", json_data=copy_data)
-    return {"id": result["id"], "name": result["name"], "description": result.get("description", "")}
+    if project_id is not None:
+        return await _post_flow(copy_data, project_id)
+    source_folder = flow.get("folder_id")
+    if source_folder:
+        canonical = _project_uuid(str(source_folder))
+        if canonical in await _visible_projects():
+            return await _create_flow_record(copy_data, canonical)
+    return await _create_flow_record(copy_data, None)
 
 
 @mcp.tool()
@@ -577,12 +651,15 @@ async def list_starter_projects() -> list[dict[str, Any]]:
 
 @mcp.tool()
 @_tracked
-async def use_starter_project(starter_name: str, new_name: str | None = None) -> dict[str, Any]:
+async def use_starter_project(
+    starter_name: str, new_name: str | None = None, project_id: str | None = None
+) -> dict[str, Any]:
     """Create a new flow from a starter project template.
 
     Args:
         starter_name: Exact name from list_starter_projects (case-insensitive).
         new_name: Name for the new flow (defaults to starter name).
+        project_id: Project for the new flow (from list_projects). Omit for the default project.
     """
     flows = await _get_client().get("/flows/basic_examples/")
     starter = None
@@ -601,8 +678,24 @@ async def use_starter_project(starter_name: str, new_name: str | None = None) ->
         "description": starter.get("description", ""),
         "data": starter.get("data", {}),
     }
-    result = await _get_client().post("/flows/", json_data=copy_data)
-    return {"id": result["id"], "name": result["name"], "description": result.get("description", "")}
+    return await _post_flow(copy_data, project_id)
+
+
+# ---------------------------------------------------------------------------
+# Projects
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+@_tracked
+async def list_projects() -> list[dict[str, Any]]:
+    """List projects (the folders that hold flows). Not templates: use list_starter_projects for those.
+
+    The default project is the one named "Starter Project". Use an id as project_id on create_flow,
+    list_flows or move_flow.
+    """
+    projects = await _get_client().get("/projects/")
+    return [{"id": p["id"], "name": p["name"], "description": p.get("description") or ""} for p in projects]
 
 
 # ---------------------------------------------------------------------------
@@ -1340,6 +1433,21 @@ async def rename_flow(
 
 @mcp.tool()
 @_tracked
+async def move_flow(flow_id: str, project_id: str) -> dict[str, Any]:
+    """Move a flow into a project. Raises, before moving anything, if project_id is not one of your projects.
+
+    Args:
+        flow_id: The flow UUID.
+        project_id: Destination project (from list_projects).
+    """
+    pid = await _require_project(project_id, owned_only=True)
+    result = await _get_client().patch(f"/flows/{flow_id}", json_data={"folder_id": pid})
+    _check_landed(flow_id, pid, result)
+    return {"id": flow_id, "name": result.get("name", ""), "project_id": result.get("folder_id")}
+
+
+@mcp.tool()
+@_tracked
 async def export_flow(flow_id: str) -> dict[str, Any]:
     """Export a flow as a complete JSON object for backup or sharing.
 
@@ -1548,6 +1656,8 @@ def _get_tool_map() -> dict[str, Any]:
             "get_flow_info": get_flow_info,
             "delete_flow": delete_flow,
             "duplicate_flow": duplicate_flow,
+            "list_projects": list_projects,
+            "move_flow": move_flow,
             "list_starter_projects": list_starter_projects,
             "use_starter_project": use_starter_project,
             "add_component": add_component,
