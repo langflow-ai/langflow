@@ -786,6 +786,15 @@ class TestRunFlow:
         event_types = {e.get("event") for e in events}
         assert "end" in event_types
 
+    async def test_run_flow_raises_the_component_error(self, mcp_client, created_api_key):
+        """A component that fails during the run surfaces its reason, not the error flag."""
+        mcp_client.api_key = created_api_key.api_key
+        created = await mcp_server_module.create_flow("RunBroken")
+        await mcp_server_module.add_component(created["id"], "ChatOutput")
+
+        with pytest.raises(RuntimeError, match=r"^Input data cannot be None$"):
+            await mcp_server_module.run_flow(created["id"], input_value="hi")
+
 
 # ---------------------------------------------------------------------------
 # Build results / component outputs
@@ -848,6 +857,49 @@ class TestValidateFlow:
         assert result["valid"] is True
         assert result["component_count"] == 2
         assert result["errors"] == []
+
+    async def test_validate_flow_reports_why_the_build_failed(self, mcp_client, created_api_key):
+        """A flow that cannot be built returns the server's reason, not the error flag."""
+        mcp_client.api_key = created_api_key.api_key
+        created = await mcp_server_module.create_flow("ValidateBroken")
+        c1 = await mcp_server_module.add_component(created["id"], "ChatInput")
+        flow = await mcp_server_module._get_flow(created["id"])
+        flow["data"]["edges"].append(
+            {
+                "id": "edge-to-missing",
+                "source": c1["id"],
+                "target": "ChatOutput-missing",
+                "data": {
+                    "sourceHandle": {
+                        "dataType": "ChatInput",
+                        "id": c1["id"],
+                        "name": "message",
+                        "output_types": ["Message"],
+                    },
+                    "targetHandle": {
+                        "fieldName": "input_value",
+                        "id": "ChatOutput-missing",
+                        "inputTypes": ["Data"],
+                        "type": "str",
+                    },
+                },
+            }
+        )
+        await mcp_server_module._patch_flow(created["id"], flow)
+
+        result = await mcp_server_module.validate_flow(created["id"])
+        assert result["valid"] is False
+        assert result["errors"] == [{"component_id": "flow", "error": "Vertex ChatOutput-missing not found"}]
+
+    async def test_validate_flow_names_the_failing_component(self, mcp_client, created_api_key):
+        """A component that fails to build is reported under its own id."""
+        mcp_client.api_key = created_api_key.api_key
+        created = await mcp_server_module.create_flow("ValidateUnconnected")
+        output = await mcp_server_module.add_component(created["id"], "ChatOutput")
+
+        result = await mcp_server_module.validate_flow(created["id"])
+        assert result["valid"] is False
+        assert result["errors"] == [{"component_id": output["id"], "error": "Input data cannot be None"}]
 
     async def test_validate_empty_flow(self):
         """An empty flow should validate as valid (no components to fail)."""
