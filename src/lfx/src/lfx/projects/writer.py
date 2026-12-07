@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from lfx.inputs.inputs import ModelInput
 
 if TYPE_CHECKING:
-    from lfx.projects.schema import ProjectType, ProjectTypeField
+    from lfx.projects.schema import ProjectTypeDefinition, ProjectTypeField
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,7 @@ def _same_value(first: Any, second: Any, config_field: ProjectTypeField) -> bool
 
 def apply_project_config(
     flow_data: dict | None,
-    project_type: ProjectType,
+    project_type: ProjectTypeDefinition,
     config: dict | None,
     *,
     previous_values: dict[str, dict[str, Any]] | None = None,
