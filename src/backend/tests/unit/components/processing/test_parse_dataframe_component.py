@@ -1,4 +1,5 @@
 import asyncio
+from uuid import UUID
 
 import pandas as pd
 import pytest
@@ -140,3 +141,30 @@ class TestParseDataFrameComponent(ComponentTestBaseWithoutClient):
         assert len(result.text) > 0
         # Optionally, you can assert the result includes a substring from the middle
         assert "Row5000" in result.text
+
+    @pytest.mark.parametrize(
+        "template",
+        ["{id.__class__.__name__}", "{id.hex}", "{details[source]}", "{text:{id.hex}}"],
+    )
+    def test_template_rejects_nested_fields(self, component_class, template):
+        """A template field may not read an attribute or an item of a cell value."""
+        test_dataframe = DataFrame(
+            {
+                "id": [UUID("12345678-1234-5678-1234-567812345678")],
+                "details": [{"source": "chat"}],
+                "text": ["Hello"],
+            }
+        )
+        component = component_class(df=test_dataframe, template=template, sep="\n")
+
+        with pytest.raises(ValueError, match=r"Templates only support top-level field names\."):
+            component.parse_data()
+
+    def test_template_keeps_conversions_and_format_specifiers(self, component_class):
+        """Conversions, format specifiers and escaped braces render as before."""
+        test_dataframe = DataFrame({"id": [UUID("12345678-1234-5678-1234-567812345678")], "text": ["Hello"]})
+        component = component_class(df=test_dataframe, template="{id}|{text!r}|{text:>7}|{{text}}", sep="\n")
+
+        result = component.parse_data()
+
+        assert result.text == "12345678-1234-5678-1234-567812345678|'Hello'|  Hello|{text}"

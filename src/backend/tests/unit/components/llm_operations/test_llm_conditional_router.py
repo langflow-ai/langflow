@@ -140,3 +140,43 @@ class TestSmartRouterComponent(ComponentTestBaseWithoutClient):
         assert result1 == "Positive"
         assert result2 == "Positive"
         assert mock_llm.invoke.call_count == 1  # LLM only called once due to caching
+
+    @staticmethod
+    def _router_with_custom_prompt(custom_prompt, input_text="Great product!"):
+        component = SmartRouterComponent()
+        component.routes = [{"route_category": "Positive", "route_description": "", "output_value": ""}]
+        component.input_text = input_text
+        component.custom_prompt = custom_prompt
+        component.model = [{"name": "test-model", "provider": "Test"}]
+        component._user_id = "test-user"
+        component.api_key = "test-key"  # pragma: allowlist secret
+        return component
+
+    def test_custom_prompt_replaces_input_text_and_routes(self):
+        component = self._router_with_custom_prompt("Classify {input_text!r} as one of {routes}. Reply as {{json}}.")
+        mock_llm = MagicMock()
+        mock_llm.invoke.return_value = MagicMock(content="Positive")
+
+        with patch("lfx.components.llm_operations.llm_conditional_router.get_llm", return_value=mock_llm):
+            component._get_categorization()
+
+        prompt = mock_llm.invoke.call_args.args[0]
+        assert prompt.endswith(
+            "Additional Instructions:\nClassify 'Great product!' as one of \"Positive\". Reply as {json}."
+        )
+
+    @pytest.mark.parametrize(
+        "custom_prompt",
+        ["{input_text.__class__}", "{input_text.text}", "{routes[0]}", "{routes:{input_text.sender}}"],
+    )
+    def test_custom_prompt_rejects_nested_fields(self, custom_prompt):
+        component = self._router_with_custom_prompt(custom_prompt, input_text=Message(text="Great product!"))
+        mock_llm = MagicMock()
+
+        with (
+            patch("lfx.components.llm_operations.llm_conditional_router.get_llm", return_value=mock_llm),
+            pytest.raises(ValueError, match=r"Templates only support top-level field names\."),
+        ):
+            component._get_categorization()
+
+        mock_llm.invoke.assert_not_called()

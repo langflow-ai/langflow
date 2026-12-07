@@ -7,6 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from langchain_core.documents import Document
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
+from lfx.utils.format_security import format_template
 
 from langflow.schema.message import Message
 
@@ -96,7 +97,7 @@ def data_to_text_list(template: str, data: Data | list[Data]) -> tuple[list[str]
         safe_dict = defaultdict(str, format_dict)
 
         try:
-            formatted_text.append(template.format_map(safe_dict))
+            formatted_text.append(format_template(template, safe_dict))
             processed_data.append(data_obj)
         except ValueError as e:
             msg = f"Error formatting template: {e!s}"
@@ -142,7 +143,9 @@ def messages_to_text(template: str, messages: Message | list[Message]) -> str:
             raise TypeError(msg)
         messages_.append(message)
 
-    formated_messages = [template.format(data=message.model_dump(), **message.model_dump()) for message in messages_]
+    formated_messages = [
+        format_template(template, {**message.model_dump(), "data": message.model_dump()}) for message in messages_
+    ]
     return "\n".join(formated_messages)
 
 
