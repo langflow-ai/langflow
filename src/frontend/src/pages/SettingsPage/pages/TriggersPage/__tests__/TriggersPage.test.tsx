@@ -298,6 +298,27 @@ describe("TriggersPage", () => {
     },
   );
 
+  it("shows an admin pause and why the trigger still can't be resumed", () => {
+    mockMine = [
+      makeTrigger({
+        id: "held",
+        kind: "schedule",
+        provider: null,
+        state: "paused",
+        reason: "paused_by_admin",
+        allowed_actions: ["delete"],
+        blocked_actions: { resume: "run_at_passed" },
+      }),
+    ];
+    render(<TriggersPage />);
+
+    const row = screen.getByTestId("trigger-row-held");
+    expect(row).toHaveTextContent("Paused by an admin. You can resume it.");
+    expect(within(row).getByTestId("trigger-schedule-block")).toHaveTextContent(
+      "The date and time to run at has already passed. Pick a later one.",
+    );
+  });
+
   it("resumes a reconnected Jira trigger only after its inline fix is clicked", async () => {
     mockMine = [
       makeTrigger({

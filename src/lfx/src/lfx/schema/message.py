@@ -942,11 +942,28 @@ class ErrorMessage(Message):
         return rendered or None
 
     @staticmethod
+    def _typed_client_body(exception: BaseException) -> dict | None:
+        """Return the typed error body an HTTP error carries in ``detail``, if any.
+
+        The API error policy replaces an integration failure with an HTTP error
+        whose ``detail`` is a dict: ``error_code``, ``message`` and, when set,
+        ``hint``. Formatting that ``detail`` as text printed the dict's repr in
+        the build error toast instead of the sentence written for the reader.
+        """
+        detail = getattr(exception, "detail", None)
+        if not isinstance(detail, dict) or not isinstance(detail.get("error_code"), str):
+            return None
+        message = detail.get("message")
+        return detail if isinstance(message, str) and message.strip() else None
+
+    @staticmethod
     def _format_markdown_reason(exception: BaseException) -> str:
         """Format the error reason with markdown formatting."""
         reason = f"**{exception.__class__.__name__}**\n"
         if hasattr(exception, "body") and isinstance(exception.body, dict) and "message" in exception.body:
             reason += f" - **{exception.body.get('message')}**\n"
+        elif (typed_body := ErrorMessage._typed_client_body(exception)) is not None:
+            reason = f"**{typed_body['message'].strip()}**\n - **Code: {typed_body['error_code']}**\n"
         elif hasattr(exception, "code"):
             message = ErrorMessage._coded_exception_message(exception)
             if message:
@@ -968,6 +985,8 @@ class ErrorMessage(Message):
         """Format the error reason without markdown."""
         if hasattr(exception, "body") and isinstance(exception.body, dict) and "message" in exception.body:
             reason = f"{exception.body.get('message')}\n"
+        elif (typed_body := ErrorMessage._typed_client_body(exception)) is not None:
+            reason = f"{typed_body['message'].strip()}\n"
         elif hasattr(exception, "_message"):
             reason = f"{exception._message()}\n" if callable(exception._message) else f"{exception._message}\n"  # noqa: SLF001
         elif hasattr(exception, "code"):
@@ -1014,6 +1033,14 @@ class ErrorMessage(Message):
         solution = getattr(exception, "solution", None)
         if solution is None and isinstance(exception, IntegrationError):
             solution = exception.hint
+        code = exception.code if isinstance(exception, IntegrationError) else None
+        # The typed body is the same failure after the API error policy, so its
+        # hint and code fill the same fields an IntegrationError fills directly.
+        typed_body = self._typed_client_body(exception)
+        if typed_body is not None:
+            if solution is None:
+                solution = typed_body.get("hint")
+            code = typed_body["error_code"]
         # Get the sender ID
         if trace_name:
             match = re.search(r"\((.*?)\)", trace_name)
@@ -1047,7 +1074,7 @@ class ErrorMessage(Message):
                             field=str(exception.field) if hasattr(exception, "field") else None,
                             reason=markdown_reason,
                             solution=str(solution) if solution is not None else None,
-                            code=exception.code if isinstance(exception, IntegrationError) else None,
+                            code=code,
                             traceback=traceback.format_exc() if include_traceback else "",
                         )
                     ],

@@ -9,6 +9,7 @@ from lfx.integrations.errors import InvalidRequestError
 from lfx.integrations.telemetry import integration_action
 from lfx.io import ConnectionRefInput, DropdownInput, IntInput, MultilineInput, Output, StrInput
 from lfx.schema.data import Data
+from lfx.schema.message import Message
 
 from lfx_github.client import GitHubClient, bounded_text, positive_id, repository_path
 
@@ -50,6 +51,13 @@ class GitHubActionComponent(Component):
     capability_id: ClassVar[str] = ""
     operation: ClassVar[str] = ""
     resource: ClassVar[str] = ""
+
+    def set_attributes(self, params: dict) -> None:
+        number = params.get("number")
+        if isinstance(number, Message):
+            # IntInput would truncate "1.12" to 1 and the action would run on another issue.
+            params = {**params, "number": positive_id(str(number.text).strip())}
+        super().set_attributes(params)
 
     def _pre_run_setup(self) -> None:
         self.__dict__.pop("_github_result", None)

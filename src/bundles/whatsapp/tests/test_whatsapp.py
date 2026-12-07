@@ -1,6 +1,7 @@
 """Installed declarations and observable Cloud API request contracts."""
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from types import SimpleNamespace
 import httpx
 import lfx_whatsapp
 import pytest
-from conftest import DEBUG, PHONES, TOKEN, GraphTransport, component, lease
+from conftest import DEBUG, PHONES, TOKEN, GraphTransport, Resolver, component, lease
 from lfx.extension import load_extension, validate_extension
 from lfx.integrations.errors import (
     AuthExpiredError,
@@ -25,8 +26,9 @@ from lfx_whatsapp import (
     WhatsAppSendTemplateComponent,
     WhatsAppSendTextComponent,
 )
-from lfx_whatsapp._client import WhatsAppClient, settings
+from lfx_whatsapp._client import PUBLIC_ERROR_MESSAGES, WhatsAppClient, settings
 from lfx_whatsapp._components import recipient, text_body
+from lfx_whatsapp._messages import SERVER_CONFIGURATION_HINT
 from pydantic import SecretStr
 
 
@@ -184,6 +186,58 @@ async def test_provider_failures_are_sanitized_and_not_retried(monkeypatch, stat
             await client.request("POST", "333/messages", body={})
     assert TOKEN not in str(caught.value)
     assert len(transport.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "responses",
+    [
+        [DEBUG, PHONES, (401, {})],
+        [DEBUG, PHONES, (400, {"error": {"code": 190}})],
+        [{"data": {**DEBUG["data"], "expires_at": 1}}],
+        [{"data": {"is_valid": False, "error": {"code": 190}}}],
+    ],
+    ids=["unauthorized", "code-190", "expired", "reported-invalid"],
+)
+async def test_rejected_token_is_reported_to_the_connection_once_and_never_resent(monkeypatch, responses):
+    resolutions = []
+
+    class RecordingResolver(Resolver):
+        async def resolve(self, request):
+            resolutions.append(request.rejected_token_digest)
+            if request.rejected_token_digest is not None:
+                # The database resolver marks the saved connection expired and raises.
+                raise AuthExpiredError(provider="whatsapp")
+            return await super().resolve(request)
+
+    transport = GraphTransport(responses).install(monkeypatch)
+    async with WhatsAppClient(lease(RecordingResolver())) as client:
+        with pytest.raises(AuthExpiredError):
+            await client.send({"messaging_product": "whatsapp"})
+    assert resolutions == [None, hashlib.sha256(TOKEN.encode()).hexdigest()]
+    assert len(transport.requests) == len(responses)
+
+
+@pytest.mark.parametrize("response", [(401, {}), (400, {"error": {"code": 190}})], ids=["unauthorized", "code-190"])
+async def test_rejected_app_credential_points_at_server_settings(monkeypatch, response):
+    """The app ID and secret sign the token check, so its rejection is not about the saved token."""
+    resolutions = []
+
+    class RecordingResolver(Resolver):
+        async def resolve(self, request):
+            resolutions.append(request.rejected_token_digest)
+            return await super().resolve(request)
+
+    transport = GraphTransport([response]).install(monkeypatch)
+    async with WhatsAppClient(lease(RecordingResolver())) as client:
+        with pytest.raises(InvalidRequestError) as caught:
+            await client.verify_account()
+    assert caught.value.safe_message == SERVER_CONFIGURATION_HINT
+    assert resolutions == [None]
+    assert len(transport.requests) == 1
+
+
+def test_rejected_token_message_is_safe_to_show_on_the_failed_event():
+    assert AuthExpiredError(provider="whatsapp").message in PUBLIC_ERROR_MESSAGES
 
 
 async def test_uncertain_send_network_failure_is_not_retried(monkeypatch):
