@@ -4,6 +4,24 @@ from __future__ import annotations
 
 from typing import Any
 
+NESTED_HITL_UNSUPPORTED = (
+    "This flow uses Human-in-the-Loop (a Human Input node or a tool that requires approval) and cannot "
+    "run as a nested flow (Run Flow / Sub Flow / flow-as-tool), because a nested run cannot pause for "
+    "a decision. Move the approval to the parent flow."
+)
+LOOP_BODY_HITL_UNSUPPORTED = (
+    "A Human Input node or a tool that requires approval cannot ask for a decision inside a loop, because a "
+    "loop iteration cannot pause. Move the approval outside the Loop."
+)
+
+
+class PauseGuidanceError(ValueError):
+    """A run cannot wait for a decision a step asked for. User guidance: wrappers surface it verbatim."""
+
+
+class NestedHITLUnsupportedError(PauseGuidanceError):
+    """The step asking for a decision runs where nothing can suspend it."""
+
 
 class GraphPausedException(Exception):  # noqa: N818
     """Raised when a run suspends at a safe boundary after persisting a checkpoint.

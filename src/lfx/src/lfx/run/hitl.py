@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from lfx.graph.checkpoint.resume import resume_graph_with_decision
 from lfx.graph.checkpoint.store import CheckpointStore, InMemoryCheckpointStore
-from lfx.graph.exceptions import GraphPausedException
+from lfx.graph.exceptions import NESTED_HITL_UNSUPPORTED, GraphPausedException, NestedHITLUnsupportedError
 from lfx.graph.graph.schema import VertexBuildResult
 from lfx.run._defaults import apply_run_defaults
 
@@ -165,17 +165,6 @@ def flow_has_pausing_node(graph: Graph) -> bool:
     return any(
         (getattr(vertex, "data", None) or {}).get("type") in pausing_types for vertex in graph.vertices
     ) or flow_has_blocking_pausing_node(graph)
-
-
-NESTED_HITL_UNSUPPORTED = (
-    "This flow uses Human-in-the-Loop (a Human Input node or a tool that requires approval) and cannot "
-    "run as a nested flow (Run Flow / Sub Flow / flow-as-tool), because a nested run cannot pause for "
-    "a decision. Move the approval to the parent flow."
-)
-
-
-class NestedHITLUnsupportedError(ValueError):
-    """Deliberate user guidance — wrappers must surface it verbatim, not genericize it."""
 
 
 def flow_has_blocking_pausing_node(graph: Graph) -> bool:
