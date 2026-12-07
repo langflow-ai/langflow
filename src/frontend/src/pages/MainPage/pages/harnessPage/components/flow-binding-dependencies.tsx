@@ -5,9 +5,11 @@ import type { BoundFlowDependency } from "@/pages/MainPage/entities";
 export function FlowBindingDependencies({
   dependencies = [],
   reviewed,
+  title,
 }: {
   dependencies?: BoundFlowDependency[];
   reviewed?: BoundFlowDependency[];
+  title?: string;
 }) {
   const { t } = useTranslation();
   const records = [
@@ -21,7 +23,7 @@ export function FlowBindingDependencies({
   return (
     <details className="rounded-md border border-border p-3 text-xs">
       <summary className="cursor-pointer font-medium">
-        {t("toolPacks.nestedDependencies")} · {records.length}
+        {title ?? t("toolPacks.nestedDependencies")} · {records.length}
       </summary>
       <ul className="mt-3 space-y-3">
         {records.map((item) => {
