@@ -365,8 +365,34 @@ async def reconcile_dispatched(session: AsyncSession, *, limit: int = 200) -> in
             await _terminalize(session, event=event, state=TriggerEventState.COMPLETED)
         else:
             await _terminalize(session, event=event, state=TriggerEventState.FAILED, error=f"job_{job.status.value}")
+            await _reconnect_after_rejected_whatsapp_token(session, trigger_id=event.trigger_id)
         closed += 1
     return closed
+
+
+async def _reconnect_after_rejected_whatsapp_token(session: AsyncSession, *, trigger_id: UUID) -> None:
+    """Ask the owner to reconnect when a failed run left the trigger's connection unusable.
+
+    A run records a token Meta rejected on the saved connection. WhatsApp ingress
+    then refuses deliveries for that connection, so no later event would reach
+    the delivery check that reports an unusable connection on the trigger.
+    """
+    from langflow.services.database.models.connection.model import Connection
+    from langflow.services.triggers.listeners.supervisor import mark_needs_reconnect
+    from langflow.services.triggers.ownership import UNUSABLE_CONNECTION_STATUSES
+
+    trigger = await session.get(Trigger, trigger_id)
+    if (
+        trigger is None
+        or trigger.provider != "whatsapp"
+        or trigger.state != TriggerState.ACTIVE.value
+        or trigger.connection_id is None
+    ):
+        return
+    connection = await session.get(Connection, trigger.connection_id)
+    if connection is None or connection.status not in UNUSABLE_CONNECTION_STATUSES:
+        return
+    await mark_needs_reconnect(session, trigger_ids=[trigger.id], reason=TriggerErrorCode.CONNECTION_UNUSABLE.value)
 
 
 # --------------------------------------------------------------------------- #

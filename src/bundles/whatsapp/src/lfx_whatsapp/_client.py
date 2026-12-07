@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -13,6 +14,7 @@ import httpx
 from lfx.integrations.errors import (
     AuthExpiredError,
     ConnectionNotAuthorizedError,
+    IntegrationError,
     InvalidRequestError,
     ProviderUnavailableError,
     RateLimitedError,
@@ -142,6 +144,19 @@ class WhatsAppClient:
     async def __aexit__(self, *args: object) -> None:
         await self.transport.__aexit__(*args)
 
+    async def _token_rejected(self) -> AuthExpiredError:
+        """Record a token Meta rejected on the saved connection and return the error to raise.
+
+        A pasted token cannot refresh, so the connection is marked expired and the
+        rejected request is never sent again.
+        """
+        rejection = AuthExpiredError(provider="whatsapp")
+        report = getattr(self.lease, "get_token_after_auth_error", None)
+        if report is not None:
+            with contextlib.suppress(IntegrationError):
+                await report(rejection)
+        return rejection
+
     async def request(self, method: str, path: str, *, params: dict | None = None, body: dict | None = None) -> dict:
         allowed = {
             "debug_token",
@@ -191,7 +206,7 @@ class WhatsAppClient:
         code = error.get("code") if isinstance(error, dict) else None
         code = code if type(code) is int else None
         if status == httpx.codes.UNAUTHORIZED or code == TOKEN_EXPIRED_CODE:
-            raise AuthExpiredError(provider="whatsapp")
+            raise await self._token_rejected()
         if status == httpx.codes.TOO_MANY_REQUESTS or code in {4, 17, 32, 613, 130429, 131056}:
             raise RateLimitedError(provider="whatsapp")
         if status >= httpx.codes.INTERNAL_SERVER_ERROR:
@@ -234,7 +249,7 @@ class WhatsAppClient:
                 raise ConnectionNotAuthorizedError(provider="whatsapp")
             if value:
                 if value <= time.time() + 60:
-                    raise AuthExpiredError(provider="whatsapp")
+                    raise await self._token_rejected()
                 expirations.append(datetime.fromtimestamp(value, timezone.utc))
         after = None
         seen = set()
