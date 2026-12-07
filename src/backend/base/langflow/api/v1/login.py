@@ -169,7 +169,10 @@ async def auto_login(request: Request, response: Response, db: DbSession):
 
                 await initialize_agentic_user_variables(user.id, db)
 
-        return tokens
+        # The session is delivered only through the cookies set above. This
+        # route takes no credentials, so any origin the CORS policy allows can
+        # read its body, and the body must not carry the tokens.
+        return {"message": "Auto login successful", "auto_login": True}
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

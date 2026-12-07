@@ -49,7 +49,8 @@ async def authenticate_setup_client(client) -> tuple[str, str, str]:
             "Authentication failed. Set LANGFLOW_SUPERUSER_PASSWORD and optionally LANGFLOW_SUPERUSER, "
             "or enable LANGFLOW_AUTO_LOGIN."
         )
-    return auto_login_response.json()["access_token"], "auto-login", ""
+    # Auto-login returns its tokens only as cookies.
+    return auto_login_response.cookies["access_token_lf"], "auto-login", ""
 
 
 async def get_starter_projects_from_api(host: str, access_token: str) -> list[dict]:
