@@ -365,6 +365,7 @@
         "plivo",
         "popnow",
         "qdrant",
+        "qstate",
         "redis",
         "sambanova",
         "scrapegraph",

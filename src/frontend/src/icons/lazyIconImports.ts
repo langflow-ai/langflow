@@ -450,6 +450,8 @@ export const lazyIconsMapping = {
     import("@/icons/QianFanChat").then((mod) => ({
       default: mod.QianFanChatIcon,
     })),
+  Qstate: () =>
+    import("@/icons/Qstate").then((mod) => ({ default: mod.QstateIcon })),
   Redis: () =>
     import("@/icons/Redis").then((mod) => ({ default: mod.RedisIcon })),
   Reddit: () =>

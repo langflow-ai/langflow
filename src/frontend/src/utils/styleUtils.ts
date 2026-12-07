@@ -524,6 +524,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Plivo", name: "plivo", icon: "Plivo" },
   { display_name: "PopNow", name: "popnow", icon: "PopNow" },
   { display_name: "Qdrant", name: "qdrant", icon: "Qdrant" },
+  { display_name: "qstate", name: "qstate", icon: "Qstate" },
   { display_name: "Redis", name: "redis", icon: "Redis" },
   { display_name: "Salesforce", name: "salesforce", icon: "Salesforce" },
   { display_name: "SambaNova", name: "sambanova", icon: "SambaNova" },

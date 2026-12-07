@@ -623,6 +623,7 @@ module.exports = {
             "Components/bundles-plivo",
             "Components/bundles-popnow",
             "Components/bundles-qdrant",
+            "Components/bundles-qstate",
             "Components/bundles-redis",
             "Components/bundles-salesforce",
             "Components/bundles-sambanova",
