@@ -223,7 +223,7 @@ class TestAGUIRequestContract:
         )
 
         assert response.status_code == 404
-        assert response.json()["detail"]["code"] == "FLOW_NOT_FOUND"
+        assert response.json()["code"] == "FLOW_NOT_FOUND"
 
     async def test_missing_flow_id_returns_422(
         self,
@@ -267,7 +267,7 @@ class TestAGUIRequestContract:
 
         # Auth passes via the session token; 404 only because the flow does not exist.
         assert response.status_code == 404
-        assert response.json()["detail"]["code"] == "FLOW_NOT_FOUND"
+        assert response.json()["code"] == "FLOW_NOT_FOUND"
 
     async def test_rejects_non_agui_body(
         self,
@@ -1342,7 +1342,7 @@ class TestAGUIStreaming:
         )
 
         assert response.status_code == 404
-        assert response.json()["detail"]["code"] == "FLOW_NOT_FOUND"
+        assert response.json()["code"] == "FLOW_NOT_FOUND"
 
     async def test_stream_real_flow_runs_without_error(
         self,

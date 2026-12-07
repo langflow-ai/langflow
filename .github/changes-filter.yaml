@@ -31,6 +31,12 @@ frontend:
   - "src/lfx/src/lfx/_assets/component_index.json"
 docs:
   - "docs/**"
+# Files outside the python filter that still change the ty result.
+lint:
+  - "ty-baseline.json"
+  - "Makefile"
+  - ".github/workflows/lint-py.yml"
+  - "src/sdk/**"
 docker:
   - "docker/**"
   - "uv.lock"
