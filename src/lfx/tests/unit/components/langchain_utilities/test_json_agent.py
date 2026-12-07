@@ -222,7 +222,7 @@ class TestJsonAgentComponent:
 
                 assert agent == mock_agent
                 # Verify real file was used
-                mock_json_spec.from_file.assert_called_once_with(json_file)
+                mock_json_spec.from_file.assert_called_once_with(Path(json_file))
         finally:
             Path(json_file).unlink()
 
@@ -306,11 +306,37 @@ class TestJsonAgentComponent:
             call_path = mock_json_spec.from_file.call_args[0][0]
             import tempfile
 
-            temp_dir = tempfile.gettempdir()
-            assert call_path.startswith(temp_dir)
-            assert call_path.endswith(".json")
+            assert call_path.is_relative_to(tempfile.gettempdir())
+            assert call_path.suffix == ".json"
             # Cleanup should have been called
             assert not Path(call_path).exists()
+
+    def test_build_agent_loads_json_spec_with_real_langchain_classes(self, component_class, tmp_path):
+        """A .json spec builds through the real JsonSpec.from_file, which requires a Path."""
+        from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+        spec_file = tmp_path / "spec.json"
+        spec_file.write_text('{"servers": [{"url": "https://api.example.com"}]}')
+        component = component_class()
+        component.set_attributes({"llm": FakeListChatModel(responses=["x"]), "path": str(spec_file)})
+
+        agent = component.build_agent()
+
+        assert {tool.spec.dict_["servers"][0]["url"] for tool in agent.tools} == {"https://api.example.com"}
+
+    def test_build_agent_rejects_malformed_json_spec_with_real_langchain_classes(self, component_class, tmp_path):
+        """Malformed JSON fails with the parser's error, not an attribute error on the path."""
+        import json
+
+        from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+        spec_file = tmp_path / "spec.json"
+        spec_file.write_text('{"invalid')
+        component = component_class()
+        component.set_attributes({"llm": FakeListChatModel(responses=["x"]), "path": str(spec_file)})
+
+        with pytest.raises(json.JSONDecodeError):
+            component.build_agent()
 
     def test_build_agent_cleans_up_on_error(self, component_class, mock_langchain_community):
         """Test that temp file is cleaned up even when agent creation fails."""

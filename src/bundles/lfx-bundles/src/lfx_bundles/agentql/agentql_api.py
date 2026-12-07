@@ -69,7 +69,7 @@ class AgentQL(Component):
             display_name="Wait For",
             info="Seconds to wait for the page to load before extracting data.",
             value=0,
-            range_spec=RangeSpec(min=0, max=10, step_type="int"),
+            range_spec=RangeSpec(min=0, max=10, step=1, step_type="int"),
             advanced=True,
         ),
         BoolInput(
