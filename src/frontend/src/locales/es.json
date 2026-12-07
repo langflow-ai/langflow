@@ -3220,6 +3220,7 @@
   "triggers.reason.config_invalid": "La configuración del disparador no es válida. Corrígela en el nodo y guarda el flujo.",
   "triggers.reason.run_at_passed": "La fecha y hora de ejecución ya pasó. Elige una posterior.",
   "triggers.reason.degraded": "Activo, pero el último intento de escucha notificó un problema.",
+  "triggers.reason.listener_unavailable": "No hay ningún listener de triggers en ejecución para esta instancia, así que este disparador no recibe eventos. Configura LANGFLOW_LISTENERS_MODE=subprocess y reinicia Langflow, o ejecuta langflow listeners como servicio.",
   "triggers.reason.paused": "En pausa. Reanúdalo para volver a escuchar.",
   "triggers.reason.paused_by_admin": "Pausado por un administrador. Puedes reanudarlo.",
   "triggers.reason.node_removed": "El nodo del disparador se ha eliminado del flujo.",

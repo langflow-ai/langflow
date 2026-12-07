@@ -3220,6 +3220,7 @@
   "triggers.reason.config_invalid": "トリガーの設定が正しくありません。ノードで修正し、フローを保存してください。",
   "triggers.reason.run_at_passed": "実行日時はすでに過ぎています。より後の日時を選択してください。",
   "triggers.reason.degraded": "アクティブですが、直近の待ち受けで問題が報告されました。",
+  "triggers.reason.listener_unavailable": "このインスタンスではトリガーリスナーが実行されていないため、このトリガーはイベントを受信しません。LANGFLOW_LISTENERS_MODE=subprocess を設定して Langflow を再起動するか、langflow listeners をサービスとして実行してください。",
   "triggers.reason.paused": "一時停止中です。再開すると待ち受けを再び開始します。",
   "triggers.reason.paused_by_admin": "管理者によって一時停止されました。再開できます。",
   "triggers.reason.node_removed": "トリガーノードがフローから削除されました。",
