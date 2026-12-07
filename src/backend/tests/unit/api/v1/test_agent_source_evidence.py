@@ -16,6 +16,7 @@ from lfx.components.files_and_knowledge.sourced_report import SourcedReportCompo
 from lfx.components.flow_controls.run_flow import RunFlowComponent
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.components.models_and_agents.agent import AgentComponent
+from lfx.components.models_and_agents.agent_helpers.job_checkpoint_saver import agent_state_kind
 from lfx.custom import Component
 from lfx.graph.flow_builder import add_component, add_connection, configure_component, empty_flow
 from lfx.graph.graph.base import Graph
@@ -230,7 +231,7 @@ async def test_saved_agent_collects_flow_tool_evidence_and_downloads_report(
             assert graph.pause_requested
             request = graph.pause_info["data"]
             assert request["action_requests"][0]["tool_call_id"] == call_id
-            assert await jobs.load_checkpoint(job_id, "agent")
+            assert await jobs.load_checkpoint(job_id, agent_state_kind(str(job_id), "Agent-research"))
             checkpoint = None
             if nested:
                 from lfx.graph.checkpoint.builder import build_checkpoint

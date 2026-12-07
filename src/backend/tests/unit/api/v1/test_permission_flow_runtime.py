@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from langflow.services.deps import get_job_service
+from lfx.components.models_and_agents.agent_helpers.job_checkpoint_saver import agent_state_kind
 from lfx.graph.graph.base import Graph
 from lfx.projects.baselines import permission_baseline
 from lfx.projects.bindings import flow_revision
@@ -96,7 +97,7 @@ async def test_permission_binding_executes_from_stored_graph(client, logged_in_h
         assert graph.pause_requested
         request = graph.pause_info["data"]
         assert request["action_requests"][0]["tool_call_id"] == "call-1"
-        assert await jobs.load_checkpoint(job_id, "agent")
+        assert await jobs.load_checkpoint(job_id, agent_state_kind(str(job_id), "Agent-1"))
         # Rebuild the stored graph and Agent with a new saver; only DB checkpoint
         # data carries the pending task and completed permission decision forward.
         graph, vertex = await build()
@@ -109,5 +110,5 @@ async def test_permission_binding_executes_from_stored_graph(client, logged_in_h
     assert "permission_decision" in str(public)
     assert binding.revision in str(public)
     assert source in str(public)
-    assert await jobs.load_checkpoint(job_id, "agent")
+    assert await jobs.load_checkpoint(job_id, agent_state_kind(str(job_id), "Agent-1"))
     assert (await stored_flow(source)).data == source_data
