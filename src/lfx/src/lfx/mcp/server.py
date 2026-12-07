@@ -258,15 +258,18 @@ def _extract_vertex_error(build_data: dict[str, Any]) -> str:
     return "Unknown error"
 
 
-def _extract_build_error(data: dict[str, Any]) -> str:
-    """Reason from the `error` event of a failed build.
+def _extract_build_error(data: dict[str, Any], default: str = "Build error") -> str:
+    """Reason from the `error` event of a failed build or run.
 
-    The build sends an ErrorMessage, whose reason is in "text" ("error" is only
-    its boolean flag). A task that fails outside the build sends {"error": reason}.
-    A blank reason falls back to a generic string.
+    A failing component or graph sends an ErrorMessage, whose reason is in "text"
+    ("error" is only its boolean flag). A task that fails outside the graph sends
+    {"error": reason}. A blank reason falls back to `default`.
     """
-    reason = data.get("text") or data.get("error")
-    return reason.strip() if isinstance(reason, str) and reason.strip() else "Build error"
+    for key in ("text", "error"):
+        value = data.get(key)
+        if isinstance(value, str) and (reason := value.strip()):
+            return reason
+    return default
 
 
 # ---------------------------------------------------------------------------
@@ -1133,8 +1136,7 @@ async def run_flow(
             break
 
         elif event_type == "error":
-            msg = data.get("error", "Flow execution failed")
-            raise RuntimeError(msg)
+            raise RuntimeError(_extract_build_error(data, default="Flow execution failed"))
 
     if not result:
         logger.warning("Streaming produced no result for flow %s, falling back to synchronous execution", flow_id)
@@ -1297,11 +1299,12 @@ async def validate_flow(flow_id: str) -> dict[str, Any]:
                     }
 
             elif event_type == "error":
-                # Top-level build failure (e.g. graph could not be constructed).
+                # A failing component names itself as the source; a graph that cannot be built has none.
+                source = (data.get("properties") or {}).get("source") or {}
                 return {
                     "valid": False,
                     "component_count": len(completed),
-                    "errors": [{"component_id": "flow", "error": _extract_build_error(data)}],
+                    "errors": [{"component_id": source.get("id") or "flow", "error": _extract_build_error(data)}],
                 }
 
             elif event_type == "end":

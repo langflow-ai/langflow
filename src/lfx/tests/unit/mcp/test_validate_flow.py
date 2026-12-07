@@ -12,6 +12,8 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 
 def _flow_with_nodes(count: int) -> dict:
     return {
@@ -173,17 +175,41 @@ class TestValidateFlow:
 
         assert result["errors"] == [{"component_id": "flow", "error": "Build task crashed"}]
 
-    async def test_blank_error_reason_falls_back_to_build_error(self) -> None:
+    @pytest.mark.parametrize("exception", [ValueError(""), TimeoutError()])
+    async def test_blank_error_reason_falls_back_to_build_error(self, exception: Exception) -> None:
         """An exception with no message must not produce an empty error."""
         from lfx.mcp.server import validate_flow
 
-        for exception in (ValueError(""), TimeoutError()):
-            client = _stream_client([_build_error_event(exception)])
+        client = _stream_client([_build_error_event(exception)])
 
-            with _patch_validate(flow=_flow_with_nodes(1), client=client):
-                result = await validate_flow("flow-1")
+        with _patch_validate(flow=_flow_with_nodes(1), client=client):
+            result = await validate_flow("flow-1")
 
-            assert result["errors"] == [{"component_id": "flow", "error": "Build error"}]
+        assert result["errors"] == [{"component_id": "flow", "error": "Build error"}]
+
+    @pytest.mark.parametrize("payload", [{"text": "", "error": True}, {"error": "   "}])
+    async def test_flag_only_or_blank_string_error_falls_back_to_build_error(self, payload: dict) -> None:
+        """An empty text with only the boolean flag, or a blank string error, still fails the flow."""
+        from lfx.mcp.server import validate_flow
+
+        client = _stream_client([_error_event(payload)])
+
+        with _patch_validate(flow=_flow_with_nodes(1), client=client):
+            result = await validate_flow("flow-1")
+
+        assert result["valid"] is False
+        assert result["errors"] == [{"component_id": "flow", "error": "Build error"}]
+
+    async def test_blank_text_falls_through_to_string_error(self) -> None:
+        """A blank text does not hide a string error in the same payload."""
+        from lfx.mcp.server import validate_flow
+
+        client = _stream_client([_error_event({"text": "  ", "error": "Build task crashed"})])
+
+        with _patch_validate(flow=_flow_with_nodes(1), client=client):
+            result = await validate_flow("flow-1")
+
+        assert result["errors"] == [{"component_id": "flow", "error": "Build task crashed"}]
 
     async def test_build_request_failure_is_surfaced(self) -> None:
         """Network / HTTP failure during the streaming build is reported."""
