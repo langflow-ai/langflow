@@ -13,6 +13,10 @@ LOOP_BODY_HITL_UNSUPPORTED = (
     "A Human Input node or a tool that requires approval cannot ask for a decision inside a loop, because a "
     "loop iteration cannot pause. Move the approval outside the Loop."
 )
+PAUSE_CONFLICT = (
+    "Two steps in this run asked for a decision at the same time, and only one can wait. "
+    "Connect them so they run one after the other."
+)
 
 
 class PauseGuidanceError(ValueError):
@@ -21,6 +25,10 @@ class PauseGuidanceError(ValueError):
 
 class NestedHITLUnsupportedError(PauseGuidanceError):
     """The step asking for a decision runs where nothing can suspend it."""
+
+
+class PauseConflictError(PauseGuidanceError):
+    """Two steps asked for a human decision at once."""
 
 
 class GraphPausedException(Exception):  # noqa: N818
