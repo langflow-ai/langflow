@@ -330,3 +330,43 @@ async def test_should_leave_existing_duplicates_untouched(agentic_engine):
     rows = await _rows(agentic_engine)
     assert {row.id: row.value for row in rows if row.name == "FLOW_ID"} == before
     assert _counts(rows) == Counter({(user_id, "FLOW_ID"): 2, (user_id, "COMPONENT_ID"): 1, (user_id, "FIELD_NAME"): 1})
+
+
+@pytest.fixture
+def refused_accounts():
+    """An extension that keeps one account out of the automatic defaults, as a serving plane does for its deployers."""
+    from langflow.services.variable import runtime_policy
+
+    refused: set[UUID] = set()
+
+    async def predicate(user_id: UUID) -> bool:
+        return user_id not in refused
+
+    runtime_policy.register_env_import_predicate(predicate)
+    yield refused
+    runtime_policy.register_env_import_predicate(None)
+
+
+@pytest.mark.asyncio
+async def test_should_seed_nothing_for_an_account_the_extension_keeps_out_at_startup(async_session, refused_accounts):
+    """A deployer's or service account's variables are its own to create: seeding them also blocks its delete."""
+    kept_out, ordinary = await _seed_user(async_session), await _seed_user(async_session)
+    refused_accounts.add(kept_out.id)
+
+    for _ in range(2):
+        await initialize_agentic_global_variables(async_session)
+        await async_session.commit()
+
+    assert await _variable_names(async_session, kept_out.id) == []
+    assert sorted(await _variable_names(async_session, ordinary.id)) == ["COMPONENT_ID", "FIELD_NAME", "FLOW_ID"]
+
+
+@pytest.mark.asyncio
+async def test_should_seed_nothing_for_an_account_the_extension_keeps_out_at_login(async_session, refused_accounts):
+    kept_out = await _seed_user(async_session)
+    refused_accounts.add(kept_out.id)
+
+    await initialize_agentic_user_variables(kept_out.id, async_session)
+    await async_session.commit()
+
+    assert await _variable_names(async_session, kept_out.id) == []

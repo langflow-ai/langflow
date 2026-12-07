@@ -61,6 +61,7 @@ from langflow.api.utils.execution_principal import (
     stamp_execution_principal,
 )
 from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
+from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
 from langflow.api.v1.schemas import FlowDataRequest, RunResponse
 from langflow.api.v2.workflow_validation import _validate_output_ids
 from langflow.api.warm_graph import warm_deepcopy
@@ -1024,7 +1025,7 @@ async def execute_sync_workflow(
         # shared executor is also used by PUBLIC/A2A and delegated-share runs;
         # letting either caller schedule this hook would spend another user's
         # credentials and persist into their private knowledge base.
-        if caller_owns_flow(flow, current_user):
+        if await caller_may_act_as_owner(flow, current_user, "memory_base_capture"):
             try:
                 _run_id_uuid = UUID(graph.run_id) if graph.run_id else None  # type-cast only; same run_id set on graph
                 await get_task_service().fire_and_forget_task(
