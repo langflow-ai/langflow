@@ -119,7 +119,8 @@ for attempt in range(1, 9):
         resp = session.get(f"{base}/api/v1/auto_login", timeout=8)
         last_status = ("auto_login", resp.status_code)
         if resp.status_code == 200:
-            token = resp.json()["access_token"]
+            # Auto-login returns its tokens only as cookies.
+            token = resp.cookies["access_token_lf"]
             break
 
         resp2 = session.post(
