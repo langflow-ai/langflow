@@ -93,9 +93,18 @@ async def test_resume_crypto_unavailable_returns_503_and_preserves_suspension(
 
 
 async def test_resume_unknown_job_404(client, created_api_key):
+    job_id = uuid4()
     body = {"request_id": "req-1", "decision": {}}
-    resp = await client.post(f"api/v2/workflows/{uuid4()}/resume", json=body, headers=_headers(created_api_key))
+    resp = await client.post(f"api/v2/workflows/{job_id}/resume", json=body, headers=_headers(created_api_key))
+
     assert resp.status_code == 404
+    expected = {
+        "error": "Workflow job not found",
+        "code": "JOB_NOT_FOUND",
+        "message": f"Workflow job {job_id} not found",
+        "job_id": str(job_id),
+    }
+    assert resp.json() == {**expected, "detail": expected}
 
 
 async def test_resume_non_suspended_job_409(client, created_api_key):
