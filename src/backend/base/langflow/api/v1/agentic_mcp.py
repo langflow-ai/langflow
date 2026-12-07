@@ -8,14 +8,16 @@ The mounted server is ``lfx.mcp.server``: the same tool definitions the local
 ``lfx-mcp`` stdio bridge ships, so there is exactly one MCP toolkit. Every tool
 call goes through the REST API in loopback with the caller's own credentials
 (taken from the authenticated request), so authorization is enforced by the API on
-every operation and no tool ever touches the database directly. The ``login``
-tool is excluded over HTTP: the caller is already authenticated, and accepting
+every operation and no tool ever touches the database directly. Two tools are
+excluded over HTTP. ``login``: the caller is already authenticated, and accepting
 credentials/server URLs from tool arguments would be a credential-forwarding
-surface.
+surface. ``export_harness_candidate``: it writes a caller-chosen path, which here
+is the Langflow server's own filesystem, so the tool also refuses inside any host
+mount.
 
 The mount itself is NOT gated on ``agentic_experience``. Every tool here is a
 REST call the API already authorizes, and the ``lfx-mcp`` stdio bridge serves
-the same toolkit ungated -- gating the whole mount would hold 32 ungated tools
+the same toolkit ungated -- gating the whole mount would hold every other tool
 hostage to the one tool that needs the gate, and make HTTP arbitrarily weaker
 than stdio for no security gain. Instead ``run_assistant`` alone is excluded
 while the gate is off, since it is the only tool that reaches the assistant's
@@ -46,7 +48,9 @@ router = APIRouter(prefix="/agentic/mcp", tags=["agentic-mcp"], include_in_schem
 
 # login() would accept credentials and an arbitrary server_url from tool
 # arguments; the route already authenticates the caller, so keep it stdio-only.
-_HTTP_EXCLUDED_TOOLS = frozenset({"login"})
+# export_harness_candidate writes a caller-chosen local path, which over HTTP is
+# the Langflow server's own filesystem.
+_HTTP_EXCLUDED_TOOLS = frozenset({"login", "export_harness_candidate"})
 
 # run_assistant drives the assistant's codegen endpoints, which agentic_experience gates.
 _AGENTIC_GATED_TOOLS = frozenset({"run_assistant"})

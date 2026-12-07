@@ -167,6 +167,10 @@ class LangflowClient:
     async def get(self, path: str, **kwargs: Any) -> Any:
         return (await self._send("GET", path, **kwargs)).json()
 
+    async def get_file(self, path: str, timeout: float = 120.0) -> httpx.Response:
+        """GET a file, such as a package download, and return the response with its body read."""
+        return await self._send("GET", path, timeout=timeout)
+
     async def post(self, path: str, json_data: Any = None, timeout: float = 30.0, **kwargs: Any) -> Any:
         return (await self._send("POST", path, json=json_data, timeout=timeout, **kwargs)).json()
 

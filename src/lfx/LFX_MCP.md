@@ -177,6 +177,11 @@ The server exposes the following tool groups to the connected MCP client.
 | `check_slot_flow` | Check a saved flow against a field's contract without running it |
 | `list_binding_candidates` | List the outputs that can fill a field, each at its flow's current revision |
 | `bind_slots` | Bind flow outputs to fields at their current revisions and save once. Binding the current revision counts as reviewing it. Each item takes `field_name` and `flow_id`, and optionally `output_name`, `node_id` (when two components share the output name), and `options`. |
+| `get_tool_pack` | Get a Tool Pack's tools and its `reference`, which a harness lists in `tool_packs` |
+| `get_skill_pack` | Get a Skill Pack's skills and its `reference`, which a harness lists in `skill_packs` |
+| `list_reports` | List the saved reports of a project's flows, a page at a time (`cursor`) |
+| `get_report` | Get one saved report with its sources |
+| `export_harness_candidate` | Freeze a saved Agent Harness into a `.lfpkg` runtime candidate and write it to a new local file. Not available over the HTTP mount, where the file would land on the server. |
 
 ## How to use the server
 
@@ -217,6 +222,14 @@ An Agent Harness is a typed project whose fields can each run a flow: Instructio
 5. Call `bind_slots` with one item per output. A hook also needs `options`, such as `{"on_event": "before_tool_call"}`. A hook is one output on one event: to run the same hook flow on a second event, bind it again with that `on_event`.
 
 Every save checks every binding, so bind a new output, or rebind every bound flow you changed, in one `bind_slots` call. After a bound flow changes, every save of the project is refused until you bind that flow again. Without `options`, the rebind moves every binding of the flow's output to the current revision and keeps its settings. It also finds the binding when `update_flow_from_spec` gave the bound component a new id, by matching the flow and the output name. `get_project` returns the saved bindings.
+
+To give the harness reusable tools and skills, save the packs first, then attach them by reference:
+
+1. In a `tool-pack` project, set `tools` to the flow ids with `update_project_config`, then read the `reference` from `get_tool_pack`.
+2. In a `skill-pack` project, set `skills`, then read the `reference` from `get_skill_pack`.
+3. In the harness, set `tool_packs` and `skill_packs` to those references with `update_project_config`.
+
+To run the harness outside Langflow, call `export_harness_candidate` with a new file path, then serve the file with `lfx serve <path>`. `lfx serve` refuses a candidate that needs durable approval: one whose `tool_policy` is `ask`, or one that binds a Permissions flow.
 
 ## Quickstart: build and run a flow with Claude Code
 
