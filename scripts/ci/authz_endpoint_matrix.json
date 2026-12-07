@@ -282,13 +282,15 @@
       "domain": "workspace, then global",
       "privacy": "project identifier denials and denied exported flows are returned as 404",
       "side_effects": "read-only; authorize the project, then every exported flow, before the manifest is built",
-      "frontend": "the agent harness reviews Tool Pack exports through this route; a pack the caller cannot read answers 404",
+      "frontend": "the agent harness reviews Tool Pack and Skill Pack contents through these routes; a pack the caller cannot read answers 404",
       "personas": "canonical_v1",
       "test_references": [
-        "src/backend/tests/unit/api/v1/test_tool_pack_exports.py::test_tool_pack_discovery_checks_identity_type_and_project_flow_permissions"
+        "src/backend/tests/unit/api/v1/test_tool_pack_exports.py::test_tool_pack_discovery_checks_identity_type_and_project_flow_permissions",
+        "src/backend/tests/unit/api/v1/test_harness_skill_packs.py::test_skill_pack_discovery_hides_other_users_packs"
       ],
       "routes": [
-        "GET|/{project_id}/tool-pack|read_tool_pack|read|authenticated"
+        "GET|/{project_id}/tool-pack|read_tool_pack|read|authenticated",
+        "GET|/{project_id}/skill-pack|read_skill_pack|read|authenticated"
       ]
     },
     {
