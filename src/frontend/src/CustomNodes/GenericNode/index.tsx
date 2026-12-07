@@ -11,6 +11,10 @@ import {
 } from "@/CustomNodes/helpers/check-code-validity";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import TriggerNodeControls from "@/components/core/triggers/TriggerNodeControls";
+import {
+  VoiceClipRecorder,
+  VoiceReplyPlayer,
+} from "@/components/core/voiceClip/VoiceClipControls";
 import { useIsFlowReadOnly } from "@/contexts/permissionsContext";
 import { usePostValidateComponentCode } from "@/controllers/API/queries/nodes/use-post-validate-component-code";
 import { CustomNodeStatus } from "@/customization/components/custom-NodeStatus";
@@ -789,6 +793,12 @@ function GenericNode({
               />{" "}
               {ENABLE_TRIGGERS && isTriggerComponent(data.node) && (
                 <TriggerNodeControls nodeId={data.id} />
+              )}
+              {data.type === "VoiceInput" && (
+                <VoiceClipRecorder nodeId={data.id} />
+              )}
+              {data.type === "VoiceOutput" && (
+                <VoiceReplyPlayer nodeId={data.id} />
               )}
               <div
                 className={classNames(

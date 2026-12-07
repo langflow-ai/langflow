@@ -30,8 +30,9 @@ const ICE_GATHER_TIMEOUT_MS = 10_000;
 // Lets session.close reach GPT-Live before the connection drops; closing the
 // peer connection ends the session (and billing) either way.
 const CLOSE_GRACE_MS = 2000;
+const METER_SAMPLES = 512;
 
-const errorMessage = (error: unknown): string => {
+export const errorMessage = (error: unknown): string => {
   const detail = (error as { response?: { data?: { detail?: unknown } } })
     ?.response?.data?.detail;
   if (typeof detail === "string") return detail;
@@ -41,7 +42,7 @@ const errorMessage = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error);
 };
 
-const waitForIce = (pc: RTCPeerConnection) =>
+export const waitForIce = (pc: RTCPeerConnection) =>
   new Promise<void>((resolve) => {
     if (pc.iceGatheringState === "complete") return resolve();
     const timer = setTimeout(resolve, ICE_GATHER_TIMEOUT_MS);
@@ -67,6 +68,11 @@ export function useLiveVoice({
 }: UseLiveVoiceProps) {
   const [state, setState] = useState<LiveVoiceState>("idle");
   const [caption, setCaption] = useState("");
+  // Who the caption is quoting, so the caller's words and the agent's read differently.
+  const [captionSpeaker, setCaptionSpeaker] = useState<"caller" | "agent">(
+    "caller",
+  );
+  const [muted, setMuted] = useState(false);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const eventsRef = useRef<RTCDataChannel | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -76,6 +82,24 @@ export function useLiveVoice({
   sessionIdRef.current = sessionId;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  // Loudness of the caller's mic and the agent's voice, for the call bar's glow.
+  const meterRef = useRef<{
+    ctx: AudioContext;
+    analysers: AnalyserNode[];
+  } | null>(null);
+  const meter = useCallback((stream: MediaStream) => {
+    if (typeof AudioContext === "undefined") return;
+    meterRef.current ??= { ctx: new AudioContext(), analysers: [] };
+    const { ctx, analysers } = meterRef.current;
+    // Created after the microphone prompt, outside the click, so the browser may
+    // start it paused; a paused meter reads silence.
+    if (ctx.state === "suspended") void ctx.resume();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = METER_SAMPLES;
+    // Measured only, never played: the agent's voice already plays through <audio>.
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    analysers.push(analyser);
+  }, []);
 
   const stop = useCallback(() => {
     const pc = pcRef.current;
@@ -86,6 +110,9 @@ export function useLiveVoice({
     if (audioRef.current) audioRef.current.srcObject = null;
     setState("idle");
     setCaption("");
+    setMuted(false);
+    void meterRef.current?.ctx.close();
+    meterRef.current = null;
     if (!pc) return;
     pc.getSenders().forEach((sender) => sender.track?.stop());
     if (eventsRef.current?.readyState === "open") {
@@ -112,6 +139,7 @@ export function useLiveVoice({
       audioRef.current = audio;
       pc.ontrack = (event) => {
         audio.srcObject = event.streams[0];
+        meter(event.streams[0]);
       };
 
       const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -122,6 +150,7 @@ export function useLiveVoice({
       }
       // The mic stays open while the model talks: that is what makes it full duplex.
       mic.getTracks().forEach((track) => pc.addTrack(track, mic));
+      meter(mic);
 
       // Must exist before the offer so it is part of the negotiated session.
       const events = pc.createDataChannel("oai-events");
@@ -202,11 +231,13 @@ export function useLiveVoice({
             if (turn.agentSpoke) saveTurn();
             turn.user += event.delta ?? "";
             setCaption(turn.user);
+            setCaptionSpeaker("caller");
             break;
           case "session.output_transcript.delta":
             turn.agentSpoke = true;
             turn.agent += event.delta ?? "";
             setCaption(turn.agent);
+            setCaptionSpeaker("agent");
             setState("speaking");
             clearTimeout(speakingTimer.current);
             speakingTimer.current = setTimeout(
@@ -247,7 +278,42 @@ export function useLiveVoice({
       stop();
       onErrorRef.current(errorMessage(error));
     }
-  }, [flowId, stop]);
+  }, [flowId, stop, meter]);
 
-  return { state, caption, start, stop };
+  // Muting stops sending the caller's audio; the call and the agent's voice stay up.
+  const toggleMute = useCallback(() => {
+    const senders = pcRef.current?.getSenders() ?? [];
+    setMuted((wasMuted) => {
+      senders.forEach((sender) => {
+        if (sender.track) sender.track.enabled = wasMuted;
+      });
+      return !wasMuted;
+    });
+  }, []);
+
+  /** How loud the call is right now, 0 to 1: whichever of caller or agent is louder. */
+  const getLevel = useCallback(() => {
+    const analysers = meterRef.current?.analysers ?? [];
+    const samples = new Uint8Array(METER_SAMPLES);
+    let level = 0;
+    for (const analyser of analysers) {
+      analyser.getByteTimeDomainData(samples);
+      let sum = 0;
+      for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
+      level = Math.max(level, Math.sqrt(sum / samples.length));
+    }
+    // Speech rarely passes 0.25 RMS; stretch it to fill the range.
+    return Math.min(1, level * 4);
+  }, []);
+
+  return {
+    state,
+    caption,
+    captionSpeaker,
+    muted,
+    start,
+    stop,
+    toggleMute,
+    getLevel,
+  };
 }

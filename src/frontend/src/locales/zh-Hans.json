@@ -4210,5 +4210,19 @@
   "settings.upgrade.applyNeedsPreview": "请先选择流程并预览。",
   "settings.upgrade.applyNothingReady": "预览的流程都无法自动更新。",
   "settings.upgrade.applyNeedsConfirmation": "请确认你已检查更新并有最新的备份。",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "voiceClip.record": "录音",
+  "voiceClip.stop": "停止",
+  "voiceClip.recordAgain": "重新录音",
+  "voiceClip.clear": "删除录音",
+  "voiceClip.recordHint": "录下来电者说的话，然后运行流程。",
+  "voiceClip.runHint": "运行流程即可通过实时语音通话发送此录音。",
+  "voiceClip.reply": "语音回复",
+  "voiceClip.micBlocked": "麦克风已被阻止",
+  "voiceClip.callFailed": "语音通话失败",
+  "chat.liveVoiceMute": "静音麦克风",
+  "chat.liveVoiceUnmute": "取消麦克风静音",
+  "voiceClip.phase.sending": "正在通过语音通话发送录音…",
+  "voiceClip.phase.answering": "流程正在回答…",
+  "voiceClip.phase.replying": "正在录制语音回复…"
 }

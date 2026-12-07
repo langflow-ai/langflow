@@ -4210,5 +4210,19 @@
   "settings.upgrade.applyNeedsPreview": "Select flows and preview them first.",
   "settings.upgrade.applyNothingReady": "None of the previewed flows can be updated automatically.",
   "settings.upgrade.applyNeedsConfirmation": "Confirm that you reviewed the updates and have a current backup.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "voiceClip.record": "Record",
+  "voiceClip.stop": "Stop",
+  "voiceClip.recordAgain": "Record again",
+  "voiceClip.clear": "Delete recording",
+  "voiceClip.recordHint": "Record what the caller says, then run the flow.",
+  "voiceClip.runHint": "Run the flow to send this recording over a live voice call.",
+  "voiceClip.reply": "Spoken reply",
+  "voiceClip.micBlocked": "Microphone is blocked",
+  "voiceClip.callFailed": "Voice call failed",
+  "chat.liveVoiceMute": "Mute microphone",
+  "chat.liveVoiceUnmute": "Unmute microphone",
+  "voiceClip.phase.sending": "Sending your recording over the voice call…",
+  "voiceClip.phase.answering": "The flow is answering…",
+  "voiceClip.phase.replying": "Recording the spoken reply…"
 }

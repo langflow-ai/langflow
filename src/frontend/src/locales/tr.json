@@ -4210,5 +4210,19 @@
   "settings.upgrade.applyNeedsPreview": "Önce Flow'ları seçip önizleyin.",
   "settings.upgrade.applyNothingReady": "Önizlenen Flow'ların hiçbiri otomatik olarak güncellenemiyor.",
   "settings.upgrade.applyNeedsConfirmation": "Güncellemeleri gözden geçirdiğinizi ve güncel bir yedeğiniz olduğunu onaylayın.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "voiceClip.record": "Kaydet",
+  "voiceClip.stop": "Durdur",
+  "voiceClip.recordAgain": "Yeniden kaydet",
+  "voiceClip.clear": "Kaydı sil",
+  "voiceClip.recordHint": "Arayanın söylediklerini kaydedin, ardından akışı çalıştırın.",
+  "voiceClip.runHint": "Bu kaydı canlı bir sesli aramayla göndermek için akışı çalıştırın.",
+  "voiceClip.reply": "Sesli yanıt",
+  "voiceClip.micBlocked": "Mikrofon engellendi",
+  "voiceClip.callFailed": "Sesli arama başarısız oldu",
+  "chat.liveVoiceMute": "Mikrofonu sessize al",
+  "chat.liveVoiceUnmute": "Mikrofonun sesini aç",
+  "voiceClip.phase.sending": "Kaydınız sesli arama üzerinden gönderiliyor…",
+  "voiceClip.phase.answering": "Akış yanıtlıyor…",
+  "voiceClip.phase.replying": "Sesli yanıt kaydediliyor…"
 }

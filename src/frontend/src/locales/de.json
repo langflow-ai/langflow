@@ -4211,5 +4211,19 @@
   "settings.upgrade.applyNeedsPreview": "Wählen Sie Flows aus und zeigen Sie zuerst eine Vorschau an.",
   "settings.upgrade.applyNothingReady": "Keiner der geprüften Flows kann automatisch aktualisiert werden.",
   "settings.upgrade.applyNeedsConfirmation": "Bestätigen Sie, dass Sie die Aktualisierungen geprüft haben und eine aktuelle Sicherung besitzen.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "voiceClip.record": "Aufnehmen",
+  "voiceClip.stop": "Stopp",
+  "voiceClip.recordAgain": "Neu aufnehmen",
+  "voiceClip.clear": "Aufnahme löschen",
+  "voiceClip.recordHint": "Nehmen Sie auf, was der Anrufer sagt, und führen Sie dann den Flow aus.",
+  "voiceClip.runHint": "Führen Sie den Flow aus, um diese Aufnahme über einen Live-Sprachanruf zu senden.",
+  "voiceClip.reply": "Gesprochene Antwort",
+  "voiceClip.micBlocked": "Mikrofon ist blockiert",
+  "voiceClip.callFailed": "Sprachanruf fehlgeschlagen",
+  "chat.liveVoiceMute": "Mikrofon stummschalten",
+  "chat.liveVoiceUnmute": "Mikrofon einschalten",
+  "voiceClip.phase.sending": "Aufnahme wird über den Sprachanruf gesendet…",
+  "voiceClip.phase.answering": "Der Flow antwortet…",
+  "voiceClip.phase.replying": "Gesprochene Antwort wird aufgenommen…"
 }

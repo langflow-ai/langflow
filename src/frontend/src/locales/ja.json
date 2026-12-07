@@ -4211,5 +4211,19 @@
   "settings.upgrade.applyNeedsPreview": "先にフローを選択してプレビューしてください。",
   "settings.upgrade.applyNothingReady": "プレビューしたフローはどれも自動で更新できません。",
   "settings.upgrade.applyNeedsConfirmation": "更新を確認し、最新のバックアップがあることを確認してください。",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "voiceClip.record": "録音",
+  "voiceClip.stop": "停止",
+  "voiceClip.recordAgain": "録音し直す",
+  "voiceClip.clear": "録音を削除",
+  "voiceClip.recordHint": "発信者の発話を録音してから、フローを実行します。",
+  "voiceClip.runHint": "フローを実行すると、この録音をライブ音声通話で送信します。",
+  "voiceClip.reply": "音声の返答",
+  "voiceClip.micBlocked": "マイクがブロックされています",
+  "voiceClip.callFailed": "音声通話に失敗しました",
+  "chat.liveVoiceMute": "マイクをミュート",
+  "chat.liveVoiceUnmute": "マイクのミュートを解除",
+  "voiceClip.phase.sending": "録音を音声通話で送信しています…",
+  "voiceClip.phase.answering": "フローが回答しています…",
+  "voiceClip.phase.replying": "音声の返答を録音しています…"
 }

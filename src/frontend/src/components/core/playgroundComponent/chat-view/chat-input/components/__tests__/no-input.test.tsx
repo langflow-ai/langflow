@@ -1,4 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { act } from "react";
+import { useVoiceClipStore } from "@/components/core/voiceClip/voice-clip-store";
+import useFlowStore from "@/stores/flowStore";
+import type { AllNodeType } from "@/types/flow";
 import NoInputView from "../no-input";
 
 // Mock dependencies
@@ -80,5 +84,51 @@ describe("NoInputView", () => {
       "https://docs.langflow.org/components-io#chat-input",
     );
     expect(link).toHaveAttribute("target", "_blank");
+  });
+});
+
+describe("NoInputView voice run", () => {
+  const props = {
+    isBuilding: false,
+    sendMessage: jest.fn(),
+    stopBuilding: jest.fn(),
+  };
+  const voiceNodes = [
+    { id: "VoiceInput-1", data: { type: "VoiceInput" } },
+    { id: "VoiceOutput-1", data: { type: "VoiceOutput" } },
+  ] as unknown as AllNodeType[];
+
+  beforeEach(() => {
+    act(() => {
+      useFlowStore.setState({ nodes: voiceNodes });
+      useVoiceClipStore.setState({ runPhase: "idle", replies: {} });
+    });
+  });
+
+  it("says what the voice run is doing while it runs, and hides the old reply", () => {
+    act(() =>
+      useVoiceClipStore.setState({
+        runPhase: "answering",
+        replies: { "VoiceOutput-1": "data:audio/webm;base64,AA==" },
+      }),
+    );
+    render(<NoInputView {...props} />);
+
+    expect(screen.getByTestId("voice-run-phase")).toHaveTextContent(
+      "The flow is answering…",
+    );
+    expect(screen.queryByTestId("voice-reply-player")).not.toBeInTheDocument();
+  });
+
+  it("shows the spoken reply once the run is done", () => {
+    act(() =>
+      useVoiceClipStore.setState({
+        replies: { "VoiceOutput-1": "data:audio/webm;base64,AA==" },
+      }),
+    );
+    render(<NoInputView {...props} />);
+
+    expect(screen.queryByTestId("voice-run-phase")).not.toBeInTheDocument();
+    expect(screen.getByTestId("voice-reply-player")).toBeInTheDocument();
   });
 });

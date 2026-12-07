@@ -925,6 +925,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
     stream = true,
     eventDelivery = EventDeliveryType.STREAMING,
     onUserMessage,
+    skipVoiceClip,
   }: {
     startNodeId?: string;
     stopNodeId?: string;
@@ -935,6 +936,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
     stream?: boolean;
     eventDelivery?: EventDeliveryType;
     onUserMessage?: (message: Message) => void;
+    skipVoiceClip?: boolean;
   }) => {
     // Running a flow whose save was refused executes a graph the server has already
     // moved past, and writes build results back into it — manufacturing new changes
@@ -985,6 +987,27 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
             : i18n.t("multiEdit.notice.runAdoptedUnknown"),
         });
         return;
+      }
+    }
+
+    // A voice flow with a recorded clip runs as a voice call: the clip goes over
+    // WebRTC and each handoff comes back here as an ordinary build.
+    if (
+      isEditor &&
+      !skipVoiceClip &&
+      get().nodes.some((node) => node.data?.type === "VoiceInput")
+    ) {
+      // Imported lazily: that module reaches back into this store.
+      const voice = await import(
+        "@/components/core/voiceClip/run-flow-with-voice-clip"
+      );
+      const voiceInputId = voice.voiceClipRunFor(stopNodeId, startNodeId);
+      if (voiceInputId) {
+        return voice.runFlowWithVoiceClip({
+          voiceInputId,
+          stopNodeId,
+          session,
+        });
       }
     }
 

@@ -242,6 +242,7 @@ export type FlowStoreType = {
     stream,
     eventDelivery,
     onUserMessage,
+    skipVoiceClip,
   }: {
     startNodeId?: string;
     stopNodeId?: string;
@@ -252,6 +253,8 @@ export type FlowStoreType = {
     stream?: boolean;
     eventDelivery?: EventDeliveryType;
     onUserMessage?: (message: Message) => void;
+    /** Run as an ordinary build even when a Voice Input holds a recorded clip. */
+    skipVoiceClip?: boolean;
   }) => Promise<void>;
   getFlow: () => { nodes: Node[]; edges: EdgeType[]; viewport: Viewport };
   updateVerticesBuild: (

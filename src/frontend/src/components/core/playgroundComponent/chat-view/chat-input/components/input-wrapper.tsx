@@ -72,7 +72,7 @@ const InputWrapper = ({
     e.preventDefault();
   };
   return (
-    <div className="flex w-full flex-col">
+    <div className="relative flex w-full flex-col">
       {/* Input container */}
       <div
         data-testid="input-wrapper"

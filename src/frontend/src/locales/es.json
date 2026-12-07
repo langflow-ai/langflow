@@ -4211,5 +4211,19 @@
   "settings.upgrade.applyNeedsPreview": "Primero seleccione flujos y previsualícelos.",
   "settings.upgrade.applyNothingReady": "Ninguno de los flujos previsualizados se puede actualizar automáticamente.",
   "settings.upgrade.applyNeedsConfirmation": "Confirme que revisó las actualizaciones y que tiene una copia de seguridad reciente.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "voiceClip.record": "Grabar",
+  "voiceClip.stop": "Detener",
+  "voiceClip.recordAgain": "Grabar de nuevo",
+  "voiceClip.clear": "Eliminar grabación",
+  "voiceClip.recordHint": "Graba lo que dice quien llama y luego ejecuta el flujo.",
+  "voiceClip.runHint": "Ejecuta el flujo para enviar esta grabación en una llamada de voz en vivo.",
+  "voiceClip.reply": "Respuesta hablada",
+  "voiceClip.micBlocked": "El micrófono está bloqueado",
+  "voiceClip.callFailed": "La llamada de voz falló",
+  "chat.liveVoiceMute": "Silenciar micrófono",
+  "chat.liveVoiceUnmute": "Activar micrófono",
+  "voiceClip.phase.sending": "Enviando tu grabación por la llamada de voz…",
+  "voiceClip.phase.answering": "El flujo está respondiendo…",
+  "voiceClip.phase.replying": "Grabando la respuesta hablada…"
 }

@@ -26,7 +26,7 @@ class FakeChannel {
 }
 
 let channel: FakeChannel;
-const micTrack = { stop: jest.fn() };
+const micTrack = { stop: jest.fn(), enabled: true };
 
 class FakePeer {
   iceGatheringState = "complete";
@@ -61,6 +61,7 @@ beforeEach(() => {
   mockPost.mockResolvedValue({ data: {} });
   mockInvalidate.mockReset();
   micTrack.stop.mockReset();
+  micTrack.enabled = true;
   Object.assign(globalThis, {
     RTCPeerConnection: FakePeer,
     Audio: class {
@@ -160,6 +161,72 @@ describe("useLiveVoice", () => {
 
     await waitFor(() => expect(channel.sent).toHaveLength(1));
     expect(mockPost).toHaveBeenCalledTimes(1); // only the session call
+  });
+
+  it("mute stops sending the caller's audio and unmute resumes it", async () => {
+    const { result } = await startCall();
+
+    act(() => result.current.toggleMute());
+    expect(result.current.muted).toBe(true);
+    expect(micTrack.enabled).toBe(false);
+
+    act(() => result.current.toggleMute());
+    expect(result.current.muted).toBe(false);
+    expect(micTrack.enabled).toBe(true);
+  });
+
+  it("reports how loud the call is and drops to silence once it ends", async () => {
+    // A square wave at a quarter of full scale: RMS 0.25, which reads as full level.
+    let amplitude = 32;
+    const close = jest.fn().mockResolvedValue(undefined);
+    Object.assign(globalThis, {
+      AudioContext: class {
+        createAnalyser() {
+          return {
+            fftSize: 0,
+            getByteTimeDomainData(samples: Uint8Array) {
+              samples.forEach((_, i) => {
+                samples[i] = 128 + (i % 2 ? amplitude : -amplitude);
+              });
+            },
+          };
+        }
+        createMediaStreamSource() {
+          return { connect: jest.fn() };
+        }
+        close = close;
+      },
+    });
+    const { result } = await startCall();
+    expect(result.current.getLevel()).toBeCloseTo(1);
+
+    amplitude = 0;
+    expect(result.current.getLevel()).toBe(0);
+
+    amplitude = 32;
+    act(() => result.current.stop());
+    expect(close).toHaveBeenCalled();
+    expect(result.current.getLevel()).toBe(0);
+    delete (globalThis as { AudioContext?: unknown }).AudioContext;
+  });
+
+  it("tags the caption with who is speaking", async () => {
+    const { result } = await startCall();
+
+    act(() =>
+      channel.emit({ type: "session.input_transcript.delta", delta: "hi" }),
+    );
+    expect(result.current.caption).toBe("hi");
+    expect(result.current.captionSpeaker).toBe("caller");
+
+    act(() =>
+      channel.emit({
+        type: "session.output_transcript.delta",
+        delta: "Hello!",
+      }),
+    );
+    expect(result.current.caption).toBe("Hello!");
+    expect(result.current.captionSpeaker).toBe("agent");
   });
 
   it("stop closes the session and releases the microphone", async () => {

@@ -4210,5 +4210,19 @@
   "settings.upgrade.applyNeedsPreview": "먼저 Flow를 선택하고 미리 보세요.",
   "settings.upgrade.applyNothingReady": "미리 본 Flow 중 자동으로 업데이트할 수 있는 항목이 없습니다.",
   "settings.upgrade.applyNeedsConfirmation": "업데이트를 검토했고 최신 백업이 있음을 확인하세요.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "voiceClip.record": "녹음",
+  "voiceClip.stop": "중지",
+  "voiceClip.recordAgain": "다시 녹음",
+  "voiceClip.clear": "녹음 삭제",
+  "voiceClip.recordHint": "발신자의 말을 녹음한 다음 플로를 실행하세요.",
+  "voiceClip.runHint": "플로를 실행하면 이 녹음이 실시간 음성 통화로 전송됩니다.",
+  "voiceClip.reply": "음성 응답",
+  "voiceClip.micBlocked": "마이크가 차단되었습니다",
+  "voiceClip.callFailed": "음성 통화에 실패했습니다",
+  "chat.liveVoiceMute": "마이크 음소거",
+  "chat.liveVoiceUnmute": "마이크 음소거 해제",
+  "voiceClip.phase.sending": "녹음을 음성 통화로 보내는 중…",
+  "voiceClip.phase.answering": "플로가 답변하는 중…",
+  "voiceClip.phase.replying": "음성 응답을 녹음하는 중…"
 }

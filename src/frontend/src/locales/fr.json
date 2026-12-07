@@ -4211,5 +4211,19 @@
   "settings.upgrade.applyNeedsPreview": "Sélectionnez des flux et prévisualisez-les d’abord.",
   "settings.upgrade.applyNothingReady": "Aucun des flux prévisualisés ne peut être mis à jour automatiquement.",
   "settings.upgrade.applyNeedsConfirmation": "Confirmez que vous avez examiné les mises à jour et disposez d’une sauvegarde récente.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "voiceClip.record": "Enregistrer",
+  "voiceClip.stop": "Arrêter",
+  "voiceClip.recordAgain": "Réenregistrer",
+  "voiceClip.clear": "Supprimer l'enregistrement",
+  "voiceClip.recordHint": "Enregistrez ce que dit l'appelant, puis exécutez le flux.",
+  "voiceClip.runHint": "Exécutez le flux pour envoyer cet enregistrement dans un appel vocal en direct.",
+  "voiceClip.reply": "Réponse vocale",
+  "voiceClip.micBlocked": "Le microphone est bloqué",
+  "voiceClip.callFailed": "L'appel vocal a échoué",
+  "chat.liveVoiceMute": "Couper le micro",
+  "chat.liveVoiceUnmute": "Réactiver le micro",
+  "voiceClip.phase.sending": "Envoi de votre enregistrement dans l'appel vocal…",
+  "voiceClip.phase.answering": "Le flux répond…",
+  "voiceClip.phase.replying": "Enregistrement de la réponse vocale…"
 }
