@@ -60,13 +60,13 @@ async def test_cancelling_a_write_transaction_releases_the_sqlite_write_lock(tmp
                 task_group.start_soon(write_in_scope)
                 await asyncio.wait_for(running.wait(), 5)
                 scope.cancel()
-                # A cancel scope cancels every await until the task leaves it, including the
-                # rollback that waits behind the blocked SELECT.
-                await anyio.sleep(0.05)
-                release.set()
+            # A cancel scope cancels every await until the task leaves it, including the rollback
+            # that waits behind the blocked SELECT, so the task group exits before the release.
+            release.set()
 
         assert used[0] in closed
         async with service.engine.begin() as connection:
+            assert (await connection.exec_driver_sql("SELECT value FROM counter")).scalar() == 0
             await connection.exec_driver_sql("UPDATE counter SET value = 2")
     finally:
         release.set()
