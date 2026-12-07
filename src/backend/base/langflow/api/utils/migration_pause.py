@@ -84,7 +84,10 @@ _maintenance_caller: ContextVar[UUID | None] = ContextVar("maintenance_caller", 
 # Seconds that this process uses one read of the shared maintenance flag. Each write request asks
 # for the flag, and a database read for each of them takes a second connection from the pool for
 # every write. A change made by another process is therefore seen here within this time.
-MAINTENANCE_READ_TTL = 1.0
+# After maintenance turns on in another process, this process can still let ordinary writes in for
+# up to this time. Upgrade repairs and the final backup must wait at least this long after maintenance
+# turns on, so that no ordinary write lands during them.
+MAINTENANCE_READ_TTL = 3.0
 # The last verified read: the event loop it was made on, the flag changes this process had made,
 # when the read began, and what it said.
 _maintenance_read: tuple[asyncio.AbstractEventLoop, int, float, bool] | None = None
