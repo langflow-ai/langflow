@@ -48,6 +48,15 @@ def _global_var_headers() -> dict[str, str]:
     return headers
 
 
+def _refusal_detail(response: httpx.Response) -> str:
+    """``": <detail>"`` when a refusal's JSON body has a ``detail``, else nothing."""
+    try:
+        detail = response.json()["detail"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    return f": {detail if isinstance(detail, str) else json.dumps(detail)}"
+
+
 class LangflowClient:
     """Async HTTP client for Langflow's REST API.
 
@@ -141,33 +150,25 @@ class LangflowClient:
     def _url(self, path: str) -> str:
         return f"{self.server_url}/api/v1{path}"
 
-    async def get(self, path: str, **kwargs: Any) -> Any:
-        url = self._url(path)
+    async def _send(self, method: str, path: str, *, timeout: float = 30.0, **kwargs: Any) -> httpx.Response:
+        """Send one request. A refusal names the server's ``detail``, since it says what to change."""
         try:
             client = await self._client()
-            resp = await client.get(url, headers=self._headers(), timeout=30.0, **kwargs)
+            resp = await client.request(method, self._url(path), headers=self._headers(), timeout=timeout, **kwargs)
             resp.raise_for_status()
-            return resp.json()
         except httpx.HTTPStatusError as exc:
-            msg = f"GET {path} failed ({exc.response.status_code})"
+            msg = f"{method} {path} failed ({exc.response.status_code}){_refusal_detail(exc.response)}"
             raise RuntimeError(msg) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"GET {path} failed: {exc}"
+            msg = f"{method} {path} failed: {exc}"
             raise RuntimeError(msg) from exc
+        return resp
+
+    async def get(self, path: str, **kwargs: Any) -> Any:
+        return (await self._send("GET", path, **kwargs)).json()
 
     async def post(self, path: str, json_data: Any = None, timeout: float = 30.0, **kwargs: Any) -> Any:
-        url = self._url(path)
-        try:
-            client = await self._client()
-            resp = await client.post(url, headers=self._headers(), json=json_data, timeout=timeout, **kwargs)
-            resp.raise_for_status()
-            return resp.json()
-        except httpx.HTTPStatusError as exc:
-            msg = f"POST {path} failed ({exc.response.status_code})"
-            raise RuntimeError(msg) from exc
-        except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"POST {path} failed: {exc}"
-            raise RuntimeError(msg) from exc
+        return (await self._send("POST", path, json=json_data, timeout=timeout, **kwargs)).json()
 
     async def stream_post(
         self, path: str, json_data: Any = None, timeout: float = 300.0
@@ -193,34 +194,13 @@ class LangflowClient:
                     continue
 
     async def patch(self, path: str, json_data: Any = None, **kwargs: Any) -> Any:
-        url = self._url(path)
-        try:
-            client = await self._client()
-            resp = await client.patch(url, headers=self._headers(), json=json_data, timeout=30.0, **kwargs)
-            resp.raise_for_status()
-            return resp.json()
-        except httpx.HTTPStatusError as exc:
-            msg = f"PATCH {path} failed ({exc.response.status_code})"
-            raise RuntimeError(msg) from exc
-        except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"PATCH {path} failed: {exc}"
-            raise RuntimeError(msg) from exc
+        return (await self._send("PATCH", path, json=json_data, **kwargs)).json()
 
     async def delete(self, path: str, **kwargs: Any) -> Any:
-        url = self._url(path)
-        try:
-            client = await self._client()
-            resp = await client.delete(url, headers=self._headers(), timeout=30.0, **kwargs)
-            resp.raise_for_status()
-            if resp.status_code == HTTP_204_NO_CONTENT or not resp.content:
-                return {}
-            return resp.json()
-        except httpx.HTTPStatusError as exc:
-            msg = f"DELETE {path} failed ({exc.response.status_code})"
-            raise RuntimeError(msg) from exc
-        except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"DELETE {path} failed: {exc}"
-            raise RuntimeError(msg) from exc
+        resp = await self._send("DELETE", path, **kwargs)
+        if resp.status_code == HTTP_204_NO_CONTENT or not resp.content:
+            return {}
+        return resp.json()
 
     async def login(self, username: str, password: str) -> str:
         """Authenticate and create an API key.
