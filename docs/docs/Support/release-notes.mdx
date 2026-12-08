@@ -60,6 +60,7 @@ Highlights of this release include the following changes. For all changes, see t
 - Python 3.10 support is discontinued
 
     Python 3.10 is end of life, and Langflow 1.14 no longer supports it.
+    Install Langflow with Python 3.11 through 3.14.
     Python 3.15 support remains in preview.
 
     For installation requirements, see [Install Langflow](/get-started-installation#install-and-run-the-langflow-oss-python-package).
@@ -72,6 +73,11 @@ Highlights of this release include the following changes. For all changes, see t
 
     For more information, see [Pass request-level global variables](./workflow-api#request-level-global-variables) and [Resume a suspended run](./workflow-api#resume-a-suspended-run).
 
+- Parser: templates only support top-level fields
+
+    A **Parser** template that reads a nested value, such as `{customer[name]}`, or an attribute, such as `{text.upper}`, now fails with the error `Parser templates only support top-level field names`.
+
+    For more information, see [Parser](./parser).
 
 ### New features
 
@@ -94,6 +100,7 @@ Highlights of this release include the following changes. For all changes, see t
 - Evaluations
 
     Langflow 1.14 can run a flow against a dataset of test cases and return a score for every answer.
+    The feature is on by default. To turn it off, set `LANGFLOW_FEATURE_EVALS=false`.
     For more information, see [Evaluate flows](./evaluations).
 
 - Decision models
@@ -118,10 +125,6 @@ For 1.11.x release notes, see the [1.11.x documentation](https://docs.langflow.o
 ## 1.10.x
 
 For 1.10.x release notes, see the [1.10.x documentation](https://docs.langflow.org/1.10.0/release-notes).
-
-## 1.9.x
-
-For 1.9.x release notes, see the [1.9.x documentation](https://docs.langflow.org/1.9.0/release-notes).
 
 ## Earlier releases
 
