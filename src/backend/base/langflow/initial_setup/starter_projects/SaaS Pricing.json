@@ -1077,7 +1077,7 @@
                   },
                   {
                     "name": "sqlalchemy",
-                    "version": "2.0.51"
+                    "version": "2.0.59"
                   },
                   {
                     "name": "lfx",
