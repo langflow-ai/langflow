@@ -26862,7 +26862,7 @@
           "icon": "message-square-share",
           "legacy": true,
           "metadata": {
-            "code_hash": "cc86df1d6415",
+            "code_hash": "07e8f0e173f0",
             "component_class_name": "MessageToDataComponent",
             "dependencies": {
               "dependencies": [
@@ -26916,7 +26916,7 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "from lfx.custom.custom_component.component import Component\nfrom lfx.io import MessageInput, Output\nfrom lfx.log.logger import logger\nfrom lfx.schema.data import Data\n\n\nclass MessageToDataComponent(Component):\n    display_name = \"Message to Data\"\n    description = \"Convert a Message object to a Data object\"\n    icon = \"message-square-share\"\n    beta = True\n    name = \"MessagetoData\"\n    legacy = True\n    replacement = [\"processing.TypeConverterComponent\"]\n\n    inputs = [\n        MessageInput(\n            name=\"message\",\n            display_name=\"Message\",\n            info=\"The Message object to convert to a Data object\",\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"JSON\", name=\"data\", method=\"convert_message_to_data\"),\n    ]\n\n    def convert_message_to_data(self) -> Data:\n        # Check for Message by checking if it has the expected attributes instead of isinstance\n        if hasattr(self.message, \"data\") and hasattr(self.message, \"text\") and hasattr(self.message, \"get_text\"):\n            # Convert Message to Data - this works for both langflow.Message and lfx.Message\n            return Data(data=self.message.data)\n\n        msg = \"Error converting Message to Data: Input must be a Message object\"\n        logger.debug(msg, exc_info=True)\n        self.status = msg\n        return Data(data={\"error\": msg})\n"
+              "value": "from lfx.custom.custom_component.component import Component\nfrom lfx.io import MessageInput, Output\nfrom lfx.log.logger import logger\nfrom lfx.schema.data import Data\n\n\nclass MessageToDataComponent(Component):\n    display_name = \"Message to Data\"\n    description = \"Convert a Message object to a Data object\"\n    icon = \"message-square-share\"\n    beta = True\n    name = \"MessagetoData\"\n    legacy = True\n    replacement = [\"processing.TypeConverterComponent\"]\n\n    inputs = [\n        MessageInput(\n            name=\"message\",\n            display_name=\"Message\",\n            info=\"The Message object to convert to a Data object\",\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"JSON\", name=\"data\", method=\"convert_message_to_data\"),\n    ]\n\n    def convert_message_to_data(self) -> Data:\n        # Check for Message by checking if it has the expected attributes instead of isinstance\n        if hasattr(self.message, \"data\") and hasattr(self.message, \"text\") and hasattr(self.message, \"get_text\"):\n            # Convert Message to Data - this works for both langflow.Message and lfx.Message.\n            # The dump keeps the same keys and turns nested models, such as `properties` and\n            # `content_blocks`, into plain dicts, so the result holds values and no message internals.\n            return Data(data=self.message.model_dump()[\"data\"])\n\n        msg = \"Error converting Message to Data: Input must be a Message object\"\n        logger.debug(msg, exc_info=True)\n        self.status = msg\n        return Data(data={\"error\": msg})\n"
             },
             "message": {
               "_input_type": "MessageInput",
@@ -34478,6 +34478,6 @@
     "num_components": 132,
     "num_modules": 17
   },
-  "sha256": "7c3cda04be33f306201027395179ce6560dc232a78ca07b1a8945d3bbaf25e6d",
+  "sha256": "3096219058cc0b182f6ad41f60e84e0777252ef7797de71dc7a40a4ee73bdbe0",
   "version": "1.14.0"
 }
