@@ -142,12 +142,12 @@ def test_python_support_contract_runs_in_pr_ci() -> None:
     )
 
 
-def test_backend_coverage_follows_the_supported_floor() -> None:
+def test_backend_coverage_runs_on_the_newest_supported_python() -> None:
     text = (WORKFLOWS / "backend-unit-tests.yml").read_text()
-    assert "if [ \"$PYTHON_VERSION\" == '3.11' ]; then" in text
+    assert "if [ \"$PYTHON_VERSION\" == '3.14' ]; then" in text
     job = workflow("backend-unit-tests.yml")["jobs"]["test"]
     upload = next(step for step in job["steps"] if step.get("name") == "Upload coverage to Codecov")
-    assert upload["if"] == "inputs.publish-coverage && matrix.python-version == '3.11'"
+    assert upload["if"] == "inputs.publish-coverage && matrix.python-version == '3.14'"
 
 
 @pytest.mark.parametrize(

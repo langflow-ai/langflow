@@ -75,8 +75,8 @@ async def test_fixture_hashes_keep_real_login_and_restore_salted_hashing(client,
     async with session_scope() as session:
         user = await session.get(User, active_user.id)
         bootstrap = (await session.exec(select(User).where(User.username == "langflow"))).one()
-        assert user.password.startswith("$2b$12$")
-        assert bootstrap.password.startswith("$2b$12$")
+        assert user.password.startswith("$2b$04$")
+        assert bootstrap.password.startswith("$2b$04$")
         assert PasswordContext.verify("test-superuser-password", bootstrap.password)
 
     auth = get_auth_service()

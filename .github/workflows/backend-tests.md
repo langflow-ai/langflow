@@ -2,11 +2,13 @@
 
 `python_test.yml` delegates the complete backend unit suite to
 `backend-unit-tests.yml`. Integration, LFX, bundle and CLI jobs remain separate.
-The supported Python endpoints run the full unit selection. Python 3.11 also
-collects coverage and publishes the existing Codecov report. Application and
-workspace test matrices run Python 3.11-3.14; they require every selected version
-to pass. Python 3.15 is excluded because the application metadata caps Python at
-`<3.15`, which prevents workspace setup before tests can run.
+The supported Python endpoints run the full unit selection. Python 3.14 also
+collects coverage and publishes the existing Codecov report. Coverage runs on
+3.14 because coverage.py uses `sys.monitoring` there, which adds about 3% to the
+run. The older tracer on 3.11 made those shards about 50% slower than the
+3.14 shards. Application and workspace test matrices run Python 3.11-3.14;
+they require every selected version to pass. Python 3.15 is excluded because
+the application metadata caps Python at `<3.15`, which prevents workspace setup before tests can run.
 
 Python 3.15 remains an independent, non-blocking experimental signal in the
 native SQLite and clean-environment LFX/bundle jobs. The release metadata
@@ -94,7 +96,18 @@ failure counts and collection size. Run both cold-cache and warm-cache compariso
 More workers or shards are adopted only after those measurements show a benefit.
 Local worker benchmarks should run sequentially to avoid competing for CPU.
 
-The default is ten shards with two workers each. The initial Linux/Python 3.10
+The default is ten shards with four workers each. A December 2026 comparison
+on the same commit, with coverage on Python 3.14, measured these results:
+
+| Shards × workers | Slowest shard | Runner minutes (3.11 + 3.14) |
+|---|---|---|
+| 10 × 2 | 18.6 min | 308 |
+| 10 × 4 | 11.8 min | 194 |
+| 5 × 4 | 22.7 min | 185 |
+
+The runners have four vCPUs, and two workers used fewer than two of them.
+
+The initial Linux/Python 3.10
 comparison on the same commit reduced the longest test job from approximately
 23 minutes (five shards, two workers) to 13 minutes (ten shards, two workers).
 Five shards with four workers took approximately 17 minutes and exposed a
