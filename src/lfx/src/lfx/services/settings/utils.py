@@ -1,3 +1,4 @@
+import functools
 import platform
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -5,7 +6,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from cryptography.hazmat.primitives.serialization import load_pem_private_key, load_pem_public_key
 
 from lfx.log.logger import logger
 
@@ -58,6 +59,13 @@ def derive_public_key_from_private(private_key_pem: str) -> str:
         msg = f"Failed to derive public key from private key: {e}"
         logger.error(msg)
         raise RSAKeyError(msg) from e
+
+
+def public_keys_match(public_key_pem: str, other_public_key_pem: str) -> bool:
+    try:
+        return load_pem_public_key(public_key_pem.encode()) == load_pem_public_key(other_public_key_pem.encode())
+    except ValueError:
+        return False
 
 
 def generate_rsa_key_pair() -> tuple[str, str]:
@@ -171,3 +179,25 @@ def write_public_key_to_file(path: Path, value: str) -> None:
             path.chmod(0o644)
     except Exception:  # noqa: BLE001
         logger.exception("Failed to set permissions on public key file")
+
+
+def write_rsa_key_files_if_changed(
+    private_key_path: Path, public_key_path: Path, private_key_pem: str, public_key_pem: str
+) -> None:
+    if not private_key_path.exists() or read_secret_from_file(private_key_path).split() != private_key_pem.split():
+        write_secret_to_file(private_key_path, private_key_pem)
+    try:
+        if public_key_path.exists() and public_keys_match(public_key_path.read_text(encoding="utf-8"), public_key_pem):
+            return
+        write_public_key_to_file(public_key_path, public_key_pem)
+    except (OSError, ValueError) as e:
+        _warn_stale_public_key_file(public_key_path, private_key_path, str(e))
+
+
+@functools.cache
+def _warn_stale_public_key_file(public_key_path: Path, private_key_path: Path, error: str) -> None:
+    logger.warning(
+        f"Could not check or update {public_key_path} ({error}). "
+        f"Langflow verifies tokens with the public key derived from {private_key_path}, "
+        "so only outside verifiers that read this file are affected."
+    )
