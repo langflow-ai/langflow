@@ -213,9 +213,9 @@ For more information, see [Deploy Langflow on Docker](/deployment-docker).
 
 1. Make sure you have the required dependencies and infrastructure:
 
-    - [Python](https://www.python.org/downloads/) version 3.11 to 3.14
+    - [Python](https://www.python.org/downloads/) version 3.11 through 3.14
 
-        The Langflow and Langflow Base packages do not install on Python 3.15. Selected LFX and bundle checks on Python 3.15 are experimental.
+        The Langflow and Langflow Base packages do not install on Python 3.15. The LFX and bundle packages allow Python 3.15, but that support is experimental.
 
     - [uv](https://docs.astral.sh/uv/getting-started/installation/)
     - Sufficient infrastructure:
@@ -19180,7 +19180,7 @@ If you have installed Langflow OSS version 1.6 or later, `lfx` is already includ
 - [Python](https://www.python.org/downloads/) 3.11 through 3.14
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.4 or later
 
-Selected LFX and bundle checks on Python 3.15 are experimental. The Langflow and Langflow Base packages do not install on Python 3.15.
+The LFX and bundle packages allow Python 3.15, but that support is experimental. The Langflow and Langflow Base packages do not install on Python 3.15.
 
 ## Install from PyPI
 
@@ -51022,7 +51022,7 @@ Highlights of this release include the following changes. For all changes, see t
     Python 3.10 is end of life, and Langflow 1.14 no longer supports it.
     Install Langflow with Python 3.11 through 3.14.
     The Langflow and Langflow Base packages do not install on Python 3.15.
-    Selected LFX and bundle checks on Python 3.15 are experimental.
+    The LFX and bundle packages allow Python 3.15, but that support is experimental.
 
     For installation requirements, see [Install Langflow](/get-started-installation#install-and-run-the-langflow-oss-python-package).
 
