@@ -12,6 +12,7 @@ from langchain_core.tools import StructuredTool  # noqa: TC002
 from pydantic import BaseModel
 
 from lfx.base.agents.utils import maybe_unflatten_dict, safe_cache_get, safe_cache_set
+from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
 from lfx.base.mcp.util import (
     MCPStdioClient,
     MCPStreamableHttpClient,
@@ -637,7 +638,9 @@ class MCPToolsComponent(ComponentWithCache):
                 # Only servers saved through the server manager receive account variables.
                 # Deployment-bound variables are the exception: an approved deploy activated them
                 # for this account, and a deployed flow embeds its server config with no saved row.
-                db_variables = bound_variables
+                # A server that a tweak supplied is not the one the deploy approved, so it is left out.
+                set_by_tweak = isinstance(mcp_server, dict) and MCP_SERVER_SET_BY_TWEAK in mcp_server
+                db_variables = bound_variables if allows_variable_resolution or not set_by_tweak else None
                 if (
                     allows_variable_resolution
                     and bound_variables is None
