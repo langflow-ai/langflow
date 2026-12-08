@@ -108,3 +108,24 @@ async def test_a_component_the_stream_never_built_fails_the_run(client: AsyncCli
 
     assert _types(body)[-1] == "RUN_ERROR", body
     assert "TextOutput-no000" in body
+
+
+async def test_a_run_that_fails_for_a_never_built_component_closes_its_traces_with_the_error(
+    client: AsyncClient, created_api_key, monkeypatch
+):
+    monkeypatch.setattr(
+        "langflow.api.build.never_built_terminal_ids", lambda _graph: ["TextOutput-no000"], raising=False
+    )
+    closed_with: list[Exception | None] = []
+
+    async def record(_graph, _outputs=None, error=None):
+        closed_with.append(error)
+
+    monkeypatch.setattr(Graph, "end_all_traces", record)
+
+    body = await _stream(client, created_api_key, "yes")
+
+    assert _types(body)[-1] == "RUN_ERROR", body
+    assert [str(error) for error in closed_with] == [
+        "The run finished without building these components: Text Output (TextOutput-no000)."
+    ]
