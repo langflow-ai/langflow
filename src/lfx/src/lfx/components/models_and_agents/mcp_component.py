@@ -12,6 +12,7 @@ from langchain_core.tools import StructuredTool  # noqa: TC002
 from pydantic import BaseModel
 
 from lfx.base.agents.utils import maybe_unflatten_dict, safe_cache_get, safe_cache_set
+from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
 from lfx.base.mcp.util import (
     MCPStdioClient,
     MCPStreamableHttpClient,
@@ -634,12 +635,12 @@ class MCPToolsComponent(ComponentWithCache):
                     end_user_id = getattr(self.graph, "end_user_id", None)
 
                 # A flow may choose a server or carry its own connection settings.
-                # An unmanaged account resolves its variables only for servers saved through
-                # the server manager. A deployment policy already limits a bound account to
-                # the variables approved for it, so the config its flow carries resolves
-                # from that approved set.
-                allows_variable_resolution = allows_variable_resolution or bound_variables is not None
-                db_variables = bound_variables if allows_variable_resolution else None
+                # Only servers saved through the server manager receive account variables.
+                # Deployment-bound variables are the exception: an approved deploy activated them
+                # for this account, and a deployed flow embeds its server config with no saved row.
+                # A server that a tweak supplied is not the one the deploy approved, so it is left out.
+                set_by_tweak = isinstance(mcp_server, dict) and MCP_SERVER_SET_BY_TWEAK in mcp_server
+                db_variables = bound_variables if allows_variable_resolution or not set_by_tweak else None
                 if (
                     allows_variable_resolution
                     and bound_variables is None
@@ -662,12 +663,11 @@ class MCPToolsComponent(ComponentWithCache):
                     except Exception as e:  # noqa: BLE001
                         await logger.awarning("Failed to load global variables for MCP component", exc_info=e)
 
-                # A bound account never takes per-request overrides. On other accounts they
-                # reach headers on managed servers only.
-                if not allows_variable_resolution:
-                    request_variables = None
-                elif bound_variables is not None:
+                # Per-request overrides are limited to headers on managed servers.
+                if bound_variables is not None:
                     request_variables = db_variables
+                elif not allows_variable_resolution:
+                    request_variables = None
                 else:
                     request_variables = {**(db_variables or {}), **(request_variables or {})} or None
 

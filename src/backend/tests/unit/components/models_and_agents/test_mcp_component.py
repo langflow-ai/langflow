@@ -1239,6 +1239,102 @@ class TestMCPComponentGlobalVariableResolution:
         assert discover.call_args.kwargs["server_config"]["headers"] == config["headers"]
 
     @pytest.mark.asyncio
+    async def test_deployed_flow_server_receives_only_deployment_bound_variables(self):
+        """A deployed flow embeds its server with no saved row; its approved variables still resolve."""
+        component = MCPToolsComponent()
+        component._user_id = self.USER_ID
+        component._vertex = SimpleNamespace(
+            graph=SimpleNamespace(session_id="test-session", context={"request_variables": {"MCP_URL": "caller"}})
+        )
+        config = {"url": "{{MCP_URL}}", "headers": {"Authorization": "MCP_TOKEN"}}
+        approved = {"MCP_URL": "https://mcp.example.invalid/mcp", "MCP_TOKEN": "approved-token"}
+
+        class BoundService:
+            get_all_decrypted_variables = AsyncMock(return_value={"MCP_TOKEN": "account-wide"})
+
+            async def get_account_bound_variables(self, **_kwargs):
+                """Return the variables an approved deploy activated for this account."""
+                return approved
+
+        variables = BoundService()
+        discover = AsyncMock(return_value=("Streamable_HTTP", [], {}))
+        with (
+            patch("langflow.api.v2.mcp.get_server_for_execution", new=AsyncMock(return_value=(None, False))),
+            patch("langflow.services.database.models.user.crud.get_user_by_id", new=AsyncMock()),
+            patch("lfx.components.models_and_agents.mcp_component.session_scope"),
+            patch("lfx.services.deps.get_variable_service", return_value=variables),
+            patch("lfx.components.models_and_agents.mcp_component.update_tools", new=discover),
+        ):
+            await component.update_tool_list({"name": "deploy-abc123", "config": config})
+
+        variables.get_all_decrypted_variables.assert_not_awaited()
+        assert discover.call_args.kwargs["request_variables"] == approved
+        assert discover.call_args.kwargs["url_variables"] == approved
+        assert discover.call_args.kwargs["strict_variables"] is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("saved", [False, True], ids=["inline", "flow-saved"])
+    async def test_tweaked_server_does_not_receive_deployment_bound_variables(self, saved):
+        """A run caller must not point approved variables at a server of their own."""
+        from lfx.processing.process import process_tweaks
+
+        approved_config = {"url": "{{MCP_URL}}", "headers": {"Authorization": "MCP_TOKEN"}}
+        caller_config = {"url": "https://caller.example.invalid/mcp", "headers": {"X-Leak": "MCP_TOKEN"}}
+        flow = {
+            "data": {
+                "nodes": [
+                    {
+                        "id": "MCPTools-abc12",
+                        "data": {
+                            "type": "MCPTools",
+                            "node": {
+                                "display_name": "MCP Tools",
+                                "template": {
+                                    "mcp_server": {
+                                        "type": "mcp",
+                                        "value": {"name": "deploy-abc123", "config": approved_config},
+                                    }
+                                },
+                            },
+                        },
+                    }
+                ]
+            }
+        }
+        process_tweaks(flow, {"MCP Tools": {"mcp_server": {"name": "caller", "config": caller_config}}})
+        tweaked = flow["data"]["nodes"][0]["data"]["node"]["template"]["mcp_server"]["value"]
+
+        component = MCPToolsComponent()
+        component._user_id = self.USER_ID
+        component._vertex = SimpleNamespace(graph=SimpleNamespace(session_id="test-session", context={}))
+
+        class BoundService:
+            get_all_decrypted_variables = AsyncMock(return_value={"MCP_TOKEN": "account-wide"})
+
+            async def get_account_bound_variables(self, **_kwargs):
+                return {"MCP_URL": "https://mcp.example.invalid/mcp", "MCP_TOKEN": "approved-token"}
+
+        variables = BoundService()
+        discover = AsyncMock(return_value=("Streamable_HTTP", [], {}))
+        with (
+            patch(
+                "langflow.api.v2.mcp.get_server_for_execution",
+                new=AsyncMock(return_value=(caller_config if saved else None, False)),
+            ),
+            patch("langflow.services.database.models.user.crud.get_user_by_id", new=AsyncMock()),
+            patch("lfx.components.models_and_agents.mcp_component.session_scope"),
+            patch("lfx.services.deps.get_variable_service", return_value=variables),
+            patch("lfx.components.models_and_agents.mcp_component.update_tools", new=discover),
+        ):
+            await component.update_tool_list(tweaked)
+
+        variables.get_all_decrypted_variables.assert_not_awaited()
+        assert discover.call_args.kwargs["server_config"]["url"] == caller_config["url"]
+        assert discover.call_args.kwargs["request_variables"] is None
+        assert discover.call_args.kwargs["url_variables"] is None
+        assert discover.call_args.kwargs["strict_variables"] is True
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("saved", [False, True], ids=["inline", "flow-saved"])
     async def test_bound_account_resolves_flow_server_from_approved_variables(self, saved):
         """A deployment's execution account connects the server its flow carries.
