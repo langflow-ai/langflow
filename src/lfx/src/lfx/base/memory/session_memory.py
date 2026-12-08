@@ -148,7 +148,10 @@ def _notes_message(state: SessionMemoryState, session_id: str | None) -> Message
     if not text:
         return None
     # A user-role message, never system, so user-derived text cannot act as instructions.
-    return Message(text=text, sender=MESSAGE_SENDER_USER, sender_name=MESSAGE_SENDER_NAME_USER, session_id=session_id)
+    # The text goes in `data`: `text` is a computed property, so ty reads `text=` as a discarded argument.
+    return Message(
+        data={"text": text}, sender=MESSAGE_SENDER_USER, sender_name=MESSAGE_SENDER_NAME_USER, session_id=session_id
+    )
 
 
 def _scope_key(scope: dict) -> tuple[str, ...]:
