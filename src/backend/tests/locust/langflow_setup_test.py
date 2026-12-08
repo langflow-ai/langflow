@@ -49,7 +49,19 @@ async def authenticate_setup_client(client) -> tuple[str, str, str]:
             "Authentication failed. Set LANGFLOW_SUPERUSER_PASSWORD and optionally LANGFLOW_SUPERUSER, "
             "or enable LANGFLOW_AUTO_LOGIN."
         )
-    return auto_login_response.json()["access_token"], "auto-login", ""
+    # Auto-login returns its tokens only as cookies. Under a root path the cookie
+    # name carries a suffix, so match on the prefix too.
+    access_token = next(
+        (
+            value
+            for name, value in auto_login_response.cookies.items()
+            if name == "access_token_lf" or name.startswith("access_token_lf_")
+        ),
+        None,
+    )
+    if not access_token:
+        raise RuntimeError("Auto-login succeeded but set no access token cookie.")
+    return access_token, "auto-login", ""
 
 
 async def get_starter_projects_from_api(host: str, access_token: str) -> list[dict]:
