@@ -635,7 +635,9 @@ class MCPToolsComponent(ComponentWithCache):
 
                 # A flow may choose a server or carry its own connection settings.
                 # Only servers saved through the server manager receive account variables.
-                db_variables = bound_variables if allows_variable_resolution else None
+                # Deployment-bound variables are the exception: an approved deploy activated them
+                # for this account, and a deployed flow embeds its server config with no saved row.
+                db_variables = bound_variables
                 if (
                     allows_variable_resolution
                     and bound_variables is None
@@ -659,10 +661,10 @@ class MCPToolsComponent(ComponentWithCache):
                         await logger.awarning("Failed to load global variables for MCP component", exc_info=e)
 
                 # Per-request overrides are limited to headers on managed servers.
-                if not allows_variable_resolution:
-                    request_variables = None
-                elif bound_variables is not None:
+                if bound_variables is not None:
                     request_variables = db_variables
+                elif not allows_variable_resolution:
+                    request_variables = None
                 else:
                     request_variables = {**(db_variables or {}), **(request_variables or {})} or None
 
