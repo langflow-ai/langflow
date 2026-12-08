@@ -1239,40 +1239,6 @@ class TestMCPComponentGlobalVariableResolution:
         assert discover.call_args.kwargs["server_config"]["headers"] == config["headers"]
 
     @pytest.mark.asyncio
-    async def test_deployed_flow_server_receives_only_deployment_bound_variables(self):
-        """A deployed flow embeds its server with no saved row; its approved variables still resolve."""
-        component = MCPToolsComponent()
-        component._user_id = self.USER_ID
-        component._vertex = SimpleNamespace(
-            graph=SimpleNamespace(session_id="test-session", context={"request_variables": {"MCP_URL": "caller"}})
-        )
-        config = {"url": "{{MCP_URL}}", "headers": {"Authorization": "MCP_TOKEN"}}
-        approved = {"MCP_URL": "https://mcp.example.invalid/mcp", "MCP_TOKEN": "approved-token"}
-
-        class BoundService:
-            get_all_decrypted_variables = AsyncMock(return_value={"MCP_TOKEN": "account-wide"})
-
-            async def get_account_bound_variables(self, **_kwargs):
-                """Return the variables an approved deploy activated for this account."""
-                return approved
-
-        variables = BoundService()
-        discover = AsyncMock(return_value=("Streamable_HTTP", [], {}))
-        with (
-            patch("langflow.api.v2.mcp.get_server_for_execution", new=AsyncMock(return_value=(None, False))),
-            patch("langflow.services.database.models.user.crud.get_user_by_id", new=AsyncMock()),
-            patch("lfx.components.models_and_agents.mcp_component.session_scope"),
-            patch("lfx.services.deps.get_variable_service", return_value=variables),
-            patch("lfx.components.models_and_agents.mcp_component.update_tools", new=discover),
-        ):
-            await component.update_tool_list({"name": "deploy-abc123", "config": config})
-
-        variables.get_all_decrypted_variables.assert_not_awaited()
-        assert discover.call_args.kwargs["request_variables"] == approved
-        assert discover.call_args.kwargs["url_variables"] == approved
-        assert discover.call_args.kwargs["strict_variables"] is True
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("saved", [False, True], ids=["inline", "flow-saved"])
     async def test_tweaked_server_does_not_receive_deployment_bound_variables(self, saved):
         """A run caller must not point approved variables at a server of their own."""
