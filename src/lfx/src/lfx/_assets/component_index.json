@@ -4264,7 +4264,7 @@
                 },
                 {
                   "name": "sqlalchemy",
-                  "version": "2.0.51"
+                  "version": "2.0.59"
                 },
                 {
                   "name": "lfx",
@@ -15881,7 +15881,7 @@
                 },
                 {
                   "name": "sqlalchemy",
-                  "version": "2.0.51"
+                  "version": "2.0.59"
                 },
                 {
                   "name": "lfx",
@@ -34478,6 +34478,6 @@
     "num_components": 132,
     "num_modules": 17
   },
-  "sha256": "989e2299f3ccc9904fe063173f3f4cadd63fb976577106457d85c3b400fdda7d",
+  "sha256": "84fbd2440e413c8641e3fa03cdef76211c143f5f5299605ca859c37228ba085f",
   "version": "1.14.0"
 }
