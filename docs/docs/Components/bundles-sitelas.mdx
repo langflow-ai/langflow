@@ -1,0 +1,122 @@
+---
+title: Sitelas
+slug: /bundles-sitelas
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Sitelas** bundle.
+
+[Sitelas](https://sitelas.com) builds and runs small-business websites.
+Your flows can use the **Sitelas** components to list an account's sites and the template catalogue, create a draft site from a template, ask the Sitelas assistant to change a site in plain words, and read the contact, quote, and booking requests visitors send through a site.
+Every component can run in [**Tool Mode**](/agents-tools), so an **Agent** component can call them.
+
+All components need a Sitelas API key.
+Create one at [sitelas.com](https://sitelas.com) → **Dashboard** → **Account** → **API keys**, then enter it in the **Sitelas API Key** field, or store it in a [global variable](/configuration-global-variables) named `SITELAS_API_KEY`.
+Creating a site or asking the assistant needs a key with **read & write** permission; the other components work with a read-only key.
+
+The components call `https://sitelas.com/api/v1`.
+To use another Sitelas deployment, set the `SITELAS_BASE_URL` environment variable on the Langflow server.
+
+For more information, see the [Sitelas REST API documentation](https://sitelas.com/docs/agents#rest-api).
+
+## Sitelas List Sites
+
+This component lists the websites on the account.
+It outputs a [`Table`](/data-types#table) with one row per site, including `id`, `subdomain`, `published`, `preview_url` or `live_url`, and `plan`.
+The other components need the site `id` from this table.
+
+### Sitelas List Sites parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Sitelas API Key (`api_key`) | SecretString | Input parameter. Your Sitelas API key. |
+| Search (`search`) | String | Input parameter. Only sites whose subdomain contains this text. Leave empty to list every site. |
+
+## Sitelas List Templates
+
+This component lists the website templates a new site can start from.
+It outputs a [`Table`](/data-types#table) with one row per template: `slug`, `name`, `category`, and a one-line `description`.
+
+### Sitelas List Templates parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Sitelas API Key (`api_key`) | SecretString | Input parameter. Your Sitelas API key. |
+| Category (`category`) | String | Input parameter. Only templates in this category, such as `business`, `food`, or `portfolio`. Leave empty for all. |
+
+## Sitelas Create Site
+
+This component creates a new website from a template, as a draft that is not published.
+It outputs a [`Data`](/data-types#json) object with the new site's `id` and `preview_url`; the `text` is the preview URL.
+To fill the site with the business's own words, photos, and pages, follow up with the **Sitelas Ask Assistant** component.
+
+Sitelas can refuse to create a site, for example for an account that is less than three days old or that reached its daily limit.
+The component then outputs the API's error code and message.
+
+### Sitelas Create Site parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Sitelas API Key (`api_key`) | SecretString | Input parameter. A Sitelas API key with read & write permission. |
+| Template (`template_slug`) | String | Input parameter. The template slug from **Sitelas List Templates**. |
+| Site Name (`site_name`) | String | Input parameter. The business or site name, up to 60 characters. |
+| Subdomain (`subdomain`) | String | Input parameter. Optional address: 3 to 32 of `a-z`, `0-9`, and `-` (`name.sitelas.com`). |
+
+## Sitelas Ask Assistant
+
+This component asks the Sitelas website assistant to change a site: copy, pages, sections, images, theme, SEO, or collections.
+The assistant does the work and replies with what it did and a preview URL.
+It never publishes: the change waits for the site owner's approval, shown as `awaiting_approval` and `approve_url`.
+Each request uses the owner's Sitelas AI credits.
+
+It outputs a [`Data`](/data-types#json) object with the request's `id`, `status`, `reply`, and `preview_url`; the `text` is the assistant's reply.
+
+A request can take a few minutes.
+The component checks on it every five seconds until it finishes or **Max Wait** passes.
+A request still running then is returned with the status `working` and its `id`; read it later with the **Sitelas Get Request** component instead of sending it again.
+Each request carries its own idempotency key, so a retry after a dropped connection does not start, or charge for, a second request.
+
+### Sitelas Ask Assistant parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Sitelas API Key (`api_key`) | SecretString | Input parameter. A Sitelas API key with read & write permission. |
+| Site ID (`site_id`) | String | Input parameter. The site `id` from **Sitelas List Sites**. |
+| Instruction (`instruction`) | String | Input parameter. What to do, in plain words, up to 4000 characters. |
+| Image URLs (`image_urls`) | String | Input parameter. Up to five public `https://` image URLs the assistant may use, separated by commas or new lines. |
+| Max Wait (seconds) (`max_wait`) | Integer | Input parameter. How long to wait for the result before returning the request as `working`. Default: `600`. |
+
+## Sitelas Get Request
+
+This component reads an assistant request as it stands now: its status, and the reply and preview URL once it is done.
+It outputs a [`Data`](/data-types#json) object; the `text` is the reply, or the status while the request is still running.
+
+### Sitelas Get Request parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Sitelas API Key (`api_key`) | SecretString | Input parameter. A Sitelas API key with read & write permission. |
+| Request ID (`request_id`) | String | Input parameter. The `id` that **Sitelas Ask Assistant** returned. |
+
+## Sitelas List Submissions
+
+This component reads the newest form submissions, such as contact, quote, and booking requests, that visitors sent through a site.
+It outputs a [`Table`](/data-types#table) with one row per submission, newest first.
+
+### Sitelas List Submissions parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Sitelas API Key (`api_key`) | SecretString | Input parameter. Your Sitelas API key. |
+| Site ID (`site_id`) | String | Input parameter. The site `id` from **Sitelas List Sites**. |
+| Limit (`limit`) | Integer | Input parameter. How many submissions to return, from 1 to 100. Default: `20`. |
+| Form Type (`form_type`) | String | Input parameter. Only this kind of form, such as `contact`, `quote`, or `booking`. Leave empty for all. |

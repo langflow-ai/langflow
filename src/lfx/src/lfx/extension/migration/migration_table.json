@@ -5325,6 +5325,36 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SitelasAskAssistantComponent",
+      "target": "ext:sitelas:SitelasAskAssistantComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SitelasCreateSiteComponent",
+      "target": "ext:sitelas:SitelasCreateSiteComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SitelasGetRequestComponent",
+      "target": "ext:sitelas:SitelasGetRequestComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SitelasListSitesComponent",
+      "target": "ext:sitelas:SitelasListSitesComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SitelasListSubmissionsComponent",
+      "target": "ext:sitelas:SitelasListSubmissionsComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SitelasListTemplatesComponent",
+      "target": "ext:sitelas:SitelasListTemplatesComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [
