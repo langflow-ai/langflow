@@ -88,9 +88,9 @@ export function DropdownOptionsList({
               <div>
                 <CommandItem
                   value={option}
-                  onSelect={(currentValue) => {
+                  onSelect={() => {
                     onSelect(
-                      currentValue,
+                      option,
                       undefined,
                       undefined,
                       filteredMetadata?.[index],
