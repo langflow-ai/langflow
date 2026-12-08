@@ -57,6 +57,17 @@ DEFAULT_TEXT_EXTENSIONS: tuple[str, ...] = (
 # etc. Public API routes overwrite this config value from operator settings.
 DEFAULT_MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024
 
+# One answer for every path outside the allow-list, whatever it resolves to.
+# It names neither the submitted path nor the configured roots.
+_OUTSIDE_ALLOW_LIST_MESSAGE = "Folder is outside the configured allow-list."
+_UNC_PATH_MESSAGE = "UNC and device folder paths are not supported."
+
+
+def _is_unc_or_device_path(raw_path: str) -> bool:
+    # Windows accepts either slash as a separator, including mixed prefixes
+    # such as ``\\/server`` and ``/\\server``.
+    return raw_path.replace("\\", "/").startswith("//")
+
 
 class FolderSource(KBIngestionSource):
     """Walks ``path`` and yields every matching file.
@@ -97,25 +108,53 @@ class FolderSource(KBIngestionSource):
             msg = "FolderSource requires a non-empty 'path' string in source_config."
             raise ValueError(msg)
 
-        path = Path(path_str).expanduser().resolve()
-        if not path.exists():
-            msg = f"Folder {path} does not exist."
-            raise ValueError(msg)
-        if not path.is_dir():
-            msg = f"Path {path} is not a directory."
-            raise ValueError(msg)
-
+        # The allow-list gates the filesystem. Until a path is known to sit
+        # inside a configured root, nothing about it may be probed or echoed.
+        # The caller is any authenticated user, and a different answer for
+        # "exists", "is a file" or "is missing" would map the host for them.
         allowed_roots = self.source_config.get("allowed_roots") or []
         if not allowed_roots:
             msg = "FolderSource refuses to walk without an allow-list. Configure LANGFLOW_KB_ALLOWED_FOLDER_ROOTS."
             raise ValueError(msg)
 
+        if "\x00" in path_str:
+            msg = "Folder path must not contain a null byte."
+            raise ValueError(msg)
+        # On Windows, resolving a UNC or device path can open an SMB connection
+        # before the containment check runs.
+        if _is_unc_or_device_path(path_str):
+            raise ValueError(_UNC_PATH_MESSAGE)
+
+        try:
+            expanded = Path(path_str).expanduser()
+        except RuntimeError as exc:
+            # An unknown ``~user`` gets the same answer as any other path
+            # outside the allow-list.
+            raise ValueError(_OUTSIDE_ALLOW_LIST_MESSAGE) from exc
+        # A home directory can sit on a share, so ``~`` can expand to a UNC
+        # path that the check on the submitted text never saw.
+        if _is_unc_or_device_path(str(expanded)):
+            raise ValueError(_UNC_PATH_MESSAGE)
+
         resolved_roots = [Path(r).expanduser().resolve() for r in allowed_roots]
+        try:
+            path = expanded.resolve()
+        except (OSError, RuntimeError) as exc:
+            # An unresolvable path also gets the outside-the-allow-list answer.
+            raise ValueError(_OUTSIDE_ALLOW_LIST_MESSAGE) from exc
         # Path.is_relative_to is the right primitive — it rejects symlink
         # escapes because ``resolve()`` already followed them.
         if not any(path == root or path.is_relative_to(root) for root in resolved_roots):
-            allowed_display = ", ".join(str(r) for r in resolved_roots)
-            msg = f"Folder {path} is outside the configured allow-list ({allowed_display})."
+            raise ValueError(_OUTSIDE_ALLOW_LIST_MESSAGE)
+
+        # Inside the allow-list the caller may read the tree anyway, so these
+        # two answers disclose nothing new. They still leave out the resolved
+        # path, which can differ from what was submitted (``~``, symlinks).
+        if not path.exists():
+            msg = "Folder does not exist."
+            raise ValueError(msg)
+        if not path.is_dir():
+            msg = "Path is not a directory."
             raise ValueError(msg)
 
         max_size = self.source_config.get("max_file_size_bytes", DEFAULT_MAX_FILE_SIZE_BYTES)
