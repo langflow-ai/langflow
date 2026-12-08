@@ -2,14 +2,14 @@
   "application": {
     "distribution": "langflow",
     "requested": ">=1.14.0,<1.15.0",
-    "requirement": "langflow==1.14.0",
-    "resolved_version": "1.14.0"
+    "requirement": "langflow==1.14.1",
+    "resolved_version": "1.14.1"
   },
   "bundle_api": {
     "distribution": "lfx",
     "requested": ">=1.14.0.dev0,<1.15.0",
-    "requirement": "lfx==1.14.0",
-    "resolved_version": "1.14.0"
+    "requirement": "lfx==1.14.1",
+    "resolved_version": "1.14.1"
   },
   "bundles": [
     {
