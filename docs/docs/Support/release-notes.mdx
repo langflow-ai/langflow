@@ -65,41 +65,37 @@ Highlights of this release include the following changes. For all changes, see t
 
     For installation requirements, see [Install Langflow](/get-started-installation#install-and-run-the-langflow-oss-python-package).
 
-- Workflow API: global variables move to the request body
+- Workflow API requests
 
-    The `X-LANGFLOW-GLOBAL-VAR-*` request headers are no longer accepted. A request that sends them returns `400 LEGACY_GLOBAL_VAR_HEADER`.
-    Pass global variables in the request body `globals` object instead. The `globals` field is supported only in `sync` mode; sending it with `mode: stream` or `mode: background` returns `422 MODE_UNSUPPORTED_FIELDS`.
+    `X-LANGFLOW-GLOBAL-VAR-*` headers are no longer accepted.
+    Request-level variables are moved to the body `globals` field, which is accepted only in `sync` mode. A `stream` or `background` request that includes `globals` returns `422`.
+    Flows that contain a Human Input component no longer run in `sync` or `stream` mode, and require `background` mode.
 
-- Workflow API: Human Input flows require background mode
-
-    Running a flow that contains a Human Input component in `sync` or `stream` mode now returns `400 HITL_REQUIRES_BACKGROUND` instead of running both branches unapproved. Run such flows with `mode: background` and resume them with the chosen decision.
-    For more information, see [Workflow API](./workflow-api).
-
-- Workflow API: read a 404's `code` at the top level
-
-    A `404` from the Workflow API, such as `FLOW_NOT_FOUND` or `JOB_NOT_FOUND`, returns `error`, `code`, and `message` at the top level of the body, as described in [Error response format](../API-Reference/workflows-api.mdx#error-response-format).
-    On an install that runs without the frontend (`langflow run --backend-only`), the body also repeats the same object under `detail`, so clients that read `body["detail"]["code"]` keep working. That copy is deprecated: read the top-level fields.
-    Other error statuses, such as `403`, `409`, and `500`, keep their error object under `detail`.
-    Job timestamps (`created_timestamp` on a status poll and `created_at` in the pending list) now always include a UTC offset, also on SQLite.
+    For more information, see [Pass request-level global variables](./workflow-api#request-level-global-variables) and [Resume a suspended run](./workflow-api#resume-a-suspended-run).
 
 - Parser: templates only support top-level fields
 
     A **Parser** template that reads a nested value, such as `{customer[name]}`, or an attribute, such as `{text.upper}`, now fails with the error `Parser templates only support top-level field names`.
-    Flows saved in an earlier release keep their **Parser** version until you update the component, with two exceptions that change as soon as you upgrade: flows in the **Shareable Playground**, and all flows on a server that [blocks custom components](../Deployment/deployment-block-custom-components.mdx).
-    To fix a template, extract the nested value into its own field before the **Parser** component.
-    For more information, see [Parser](../Components/parser.mdx).
+
+    For more information, see [Parser](./parser).
 
 ### New features
+
+- Workflow API is generally available
+
+    The Workflow API is generally available in Langflow 1.14, and is no longer in beta.
+
+    For more information, see the [Workflow API](./workflow-api) and the [Workflow API quickstart](./workflow-api-quickstart).
 
 - Connections
 
     Langflow 1.14 includes new persistent connections to Jira Cloud, GitHub, GitLab, Confluence Cloud, ServiceNow, Telegram, and WhatsApp Business accounts.
     For more information, see [Connections](./connections).
 
-- Secret-key audit and rotation
+- Secret-key audit and rotation CLI
 
     The Langflow CLI command `langflow secrets audit` reads stored encrypted values, and `langflow secrets rotate` rewraps the secret values under a new root key.
-    For more information, see [langflow secrets audit](./configuration-cli#langflow-secrets-audit) and [langflow secrets rotate](./configuration-cli#langflow-secrets-rotate).
+    For more information, see [`langflow secrets audit`](./configuration-cli#langflow-secrets-audit) and [`langflow secrets rotate`](./configuration-cli#langflow-secrets-rotate).
 
 - Evaluations
 
@@ -111,16 +107,16 @@ Highlights of this release include the following changes. For all changes, see t
 
     A decision model answers one fixed question about text and returns probabilities instead of generated text.
     The **Smart Router** component can call the same decision models in **Decision Model** mode, and uses the probabilities to choose a route.
-    Enable a model under **Decision Models** in **Model Providers** before either component can select it.
+
     For more information, see [Decision Model](./decision-model) and [Decision Model mode](./smart-router#decision-model-mode).
 
 ## 1.13.x
 
-For 1.13.x release notes, see the [1.13.x documentation](@site/versioned_docs/version-1.13.0/Support/release-notes.mdx).
+For 1.13.x release notes, see the [1.13.x documentation](https://docs.langflow.org/1.13.0/release-notes).
 
 ## 1.12.x
 
-For 1.12.x release notes, see the [1.12.x documentation](@site/versioned_docs/version-1.12.0/Support/release-notes.mdx).
+For 1.12.x release notes, see the [1.12.x documentation](https://docs.langflow.org/1.12.0/release-notes).
 
 ## 1.11.x
 
@@ -129,10 +125,6 @@ For 1.11.x release notes, see the [1.11.x documentation](https://docs.langflow.o
 ## 1.10.x
 
 For 1.10.x release notes, see the [1.10.x documentation](https://docs.langflow.org/1.10.0/release-notes).
-
-## 1.9.x
-
-For 1.9.x release notes, see the [1.9.x documentation](https://docs.langflow.org/1.9.0/release-notes).
 
 ## Earlier releases
 
