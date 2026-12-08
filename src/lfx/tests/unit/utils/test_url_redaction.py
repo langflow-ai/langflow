@@ -19,6 +19,11 @@ class TestSanitizeUrlForDisplay:
     def test_should_leave_a_url_without_a_host(self):
         assert sanitize_url_for_display("file:///tmp/x") == "file:///tmp/x"
 
+    def test_should_drop_userinfo_and_query_when_the_host_is_empty(self):
+        """A Unix-socket DSN names no host, and still carries a password."""
+        assert sanitize_url_for_display("postgresql://user:hunter2@/app?host=/cloudsql/p:r:i") == "postgresql:///app"
+        assert sanitize_url_for_display("redis://:hunter2@/0") == "redis:///0"
+
 
 class TestRedactUrlsInText:
     def test_should_redact_a_url_embedded_in_a_sentence(self):
