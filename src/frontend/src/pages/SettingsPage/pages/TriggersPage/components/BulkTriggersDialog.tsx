@@ -1,5 +1,9 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  bulkSelectionOf,
+  providerFilterKey,
+} from "@/components/core/triggers/helpers/trigger-presentation";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -39,13 +43,13 @@ export function BulkTriggersDialog({
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const dryRun = useBulkTriggersDryRunMutation();
   const bulk = useBulkTriggersMutation();
-  const providerName = t(`triggers.provider.${provider}`, {
+  const providerName = t(providerFilterKey(provider), {
     defaultValue: provider,
   });
 
   const { mutate: preview, reset: resetPreview } = dryRun;
   useEffect(() => {
-    if (open) preview({ action, body: { provider } });
+    if (open) preview({ action, body: bulkSelectionOf(provider) });
     else resetPreview();
   }, [open, action, provider, preview, resetPreview]);
 
@@ -54,7 +58,10 @@ export function BulkTriggersDialog({
 
   const confirm = async () => {
     try {
-      const result = await bulk.mutateAsync({ action, body: { provider } });
+      const result = await bulk.mutateAsync({
+        action,
+        body: bulkSelectionOf(provider),
+      });
       if (result.failed.length > 0) {
         setErrorData({
           title: t(`triggers.bulk.${action}.partial`, {

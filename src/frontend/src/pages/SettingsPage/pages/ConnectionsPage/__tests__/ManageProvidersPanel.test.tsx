@@ -1,8 +1,14 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { IntegrationProviderRead } from "@/controllers/API/queries/connections";
+import type {
+  DeploymentContext,
+  IntegrationCapabilityRead,
+  IntegrationProviderRead,
+} from "@/controllers/API/queries/connections";
 import "@/i18n";
+import salesforceManifest from "../../../../../../../bundles/salesforce/src/lfx_salesforce/components/salesforce/capabilities.v1.json";
+import slackManifest from "../../../../../../../bundles/slack/src/lfx_slack/components/slack/capabilities.v1.json";
 import ManageProvidersPanel from "../components/ManageProvidersPanel";
 
 jest.unmock("react-i18next");
@@ -74,10 +80,36 @@ const servicenow: IntegrationProviderRead = {
   ],
 };
 
-function renderPanel(providers: IntegrationProviderRead[]) {
+// Slack as the catalog lists it: a user profile, a bot profile, and an
+// app-level token profile that no OAuth registration covers.
+const slack: IntegrationProviderRead = {
+  ...google,
+  provider_id: "slack",
+  display_name: "Slack",
+  capabilities: slackManifest.capabilities.map((capability) => ({
+    ...capability,
+    allowed: true,
+  })) as IntegrationCapabilityRead[],
+};
+
+const slackScopes = (authProfileId: string) => [
+  ...new Set(
+    slackManifest.capabilities
+      .filter((capability) => capability.auth_profile_id === authProfileId)
+      .flatMap((capability) => capability.required_scopes),
+  ),
+];
+
+function renderPanel(
+  providers: IntegrationProviderRead[],
+  deploymentContext?: DeploymentContext,
+) {
   return render(
     <TooltipProvider>
-      <ManageProvidersPanel providers={providers} />
+      <ManageProvidersPanel
+        providers={providers}
+        deploymentContext={deploymentContext}
+      />
     </TooltipProvider>,
   );
 }
@@ -91,6 +123,22 @@ const active = (id: string) => ({
   scopes: [],
   allowed_tenants: [],
 });
+
+// Salesforce as the catalog lists it: no action requires `id`, which the
+// registration needs to verify the account at consent.
+const salesforce: IntegrationProviderRead = {
+  ...google,
+  provider_id: "salesforce",
+  display_name: "Salesforce",
+  capabilities: salesforceManifest.capabilities.map((capability) => ({
+    ...capability,
+    allowed: true,
+  })) as IntegrationProviderRead["capabilities"],
+  auth_profiles: salesforceManifest.auth_profiles.map((profile) => ({
+    id: profile.id,
+    default_scopes: profile.default_scopes,
+  })),
+};
 
 describe("ManageProvidersPanel", () => {
   beforeEach(() => {
@@ -129,6 +177,75 @@ describe("ManageProvidersPanel", () => {
     expect(mockSetSuccessData).toHaveBeenCalledWith({
       title: "Provider saved. Restart Langflow to finish applying it.",
     });
+  });
+
+  it.each([
+    ["user", "slack-user-oauth"],
+    ["bot", "slack-bot-install"],
+  ])(
+    "saves a Slack %s registration under the profile name the server accepts",
+    async (profile, authProfileId) => {
+      const user = userEvent.setup();
+      renderPanel([slack]);
+
+      await user.click(screen.getByTestId("manage-providers-add"));
+      expect(screen.getByLabelText("Runs as")).toHaveValue("user");
+      await user.selectOptions(screen.getByLabelText("Runs as"), profile);
+      await user.type(screen.getByLabelText("Client ID"), "client-1");
+      await user.type(screen.getByLabelText("Client secret"), "s3cret");
+      await user.click(screen.getByTestId("manage-providers-save"));
+
+      await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+      const { id, registration } = mockSave.mock.calls[0][0];
+      expect(id).toBe("slack-work");
+      // The server reads "user" or "bot" here, never the catalog profile ID.
+      expect(registration).toMatchObject({ provider: "slack", profile });
+      expect(registration.scopes).toEqual(slackScopes(authProfileId));
+      // An app-level token scope is not one an OAuth install can request.
+      expect(registration.scopes).not.toContain("connections:write");
+    },
+  );
+
+  it("keeps a Slack bot registration on a confidential client", async () => {
+    const user = userEvent.setup();
+    renderPanel([slack]);
+
+    await user.click(screen.getByTestId("manage-providers-add"));
+    await user.selectOptions(screen.getByLabelText("Client type"), "public");
+    await user.selectOptions(screen.getByLabelText("Runs as"), "bot");
+
+    // The server refuses a public Slack bot client, so the form never sends one.
+    expect(screen.getByLabelText("Client type")).toHaveValue("confidential");
+    expect(screen.getByRole("option", { name: "Public" })).toBeDisabled();
+
+    await user.selectOptions(screen.getByLabelText("Runs as"), "user");
+    expect(screen.getByRole("option", { name: "Public" })).toBeEnabled();
+  });
+
+  it("offers no Slack bot choice on Desktop, which accepts public clients only", async () => {
+    const user = userEvent.setup();
+    renderPanel([slack], "desktop");
+
+    await user.click(screen.getByTestId("manage-providers-add"));
+    expect(screen.queryByLabelText("Runs as")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Client ID"), "client-1");
+    await user.selectOptions(screen.getByLabelText("Client type"), "public");
+    await user.click(screen.getByTestId("manage-providers-save"));
+
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0][0].registration).toMatchObject({
+      provider: "slack",
+      profile: "user",
+      context: "desktop",
+    });
+  });
+
+  it("offers no profile choice for a provider with one OAuth profile", async () => {
+    const user = userEvent.setup();
+    renderPanel([google]);
+
+    await user.click(screen.getByTestId("manage-providers-add"));
+    expect(screen.queryByLabelText("Runs as")).not.toBeInTheDocument();
   });
 
   it("opens the form in a dialog and closes it on cancel", async () => {
@@ -218,6 +335,31 @@ describe("ManageProvidersPanel", () => {
       tenant: "https://dev1.service-now.com",
       allowed_tenants: ["https://dev1.service-now.com"],
       scopes: ["langflow_table_read"],
+    });
+  });
+
+  it("prefills the scopes a Salesforce registration requires", async () => {
+    const user = userEvent.setup();
+    renderPanel([salesforce]);
+
+    await user.click(screen.getByTestId("manage-providers-add"));
+    expect(screen.getByLabelText("Scopes (comma-separated)")).toHaveValue(
+      "api, id, refresh_token",
+    );
+    await user.type(screen.getByLabelText("Client ID"), "client-1");
+    await user.type(screen.getByLabelText("Client secret"), "s3cret");
+    await user.type(
+      screen.getByLabelText("Tenant (optional)"),
+      "https://example.my.salesforce.com",
+    );
+    await user.click(screen.getByTestId("manage-providers-save"));
+
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0][0].registration).toMatchObject({
+      provider: "salesforce",
+      profile: "user",
+      tenant: "https://example.my.salesforce.com",
+      scopes: ["api", "id", "refresh_token"],
     });
   });
 

@@ -87,7 +87,7 @@ def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, 
         "msgpack": "1.2.3",
         "nltk": "3.10.4",
         "pyasn1": "0.6.5",
-        "pymongo": "4.20.1",
+        "pymongo": "4.20.2",
         "python-multipart": "0.0.31",
         "setuptools": "84.1.0",
     }.items():
@@ -189,6 +189,7 @@ def test_published_security_floors_reject_affected_versions(
         if dependency == "litellm":
             assert "1.104.0rc1" not in requirement.specifier
             assert "1.107.0" not in requirement.specifier
+            assert "1.109.0" not in requirement.specifier
             for affected_branch in ("1.104.7", "1.105.5", "1.106.4"):
                 assert affected_branch not in requirement.specifier
         if dependency == "fastmcp":

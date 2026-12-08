@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 from langflow.api.v1.connections import OAuthStartRequest, OAuthStartResponse
 from langflow.api.v1.integrations import (
+    AuthProfileRead,
     EffectiveIntegrationPolicyRead,
     IntegrationCapabilityRead,
     IntegrationListRead,
@@ -220,8 +221,12 @@ def test_integration_catalog_schemas_are_frozen() -> None:
         "enabled",
         "connection_count",
         "capabilities",
+        "auth_profiles",
         "manual_token_profiles",
     }
+    # ``auth_profiles`` is additive: the provider registration form reads the
+    # scopes a profile needs that no single action requires.
+    assert _fields(AuthProfileRead) == {"id", "default_scopes"}
     # ``deployment_context`` (TRG-5) is additive: the connection dialog reads it
     # to keep Slack's app-level-token option off hosted.
     assert _fields(IntegrationListRead) == {"providers", "deployment_context"}

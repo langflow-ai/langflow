@@ -2493,6 +2493,27 @@ class TestOnFlowOutputHook:
         return scope
 
     @pytest.mark.asyncio
+    async def test_an_anonymous_serving_session_is_never_captured(self, service):
+        """An anonymous serving run persists nothing, so it is never captured.
+
+        Its ``anon::`` session is a throwaway: no memory-base session is created and no run is recorded, whoever ran it.
+        """
+        from langflow.services.memory_base.ingestion import on_flow_output
+        from lfx.workflow.end_user_identity import ANONYMOUS_SESSION_PREFIX
+
+        with (
+            patch("langflow.services.memory_base.ingestion.session_scope", side_effect=AssertionError("queried")),
+            patch("langflow.services.memory_base.ingestion._maybe_trigger", AsyncMock()) as trigger,
+        ):
+            await on_flow_output(
+                uuid.uuid4(),
+                f"{ANONYMOUS_SESSION_PREFIX}{uuid.uuid4()}",
+                None,
+                get_or_create_session=service._get_or_create_session,
+            )
+        trigger.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_on_flow_output_skips_when_below_threshold(self, service):
         """No job must be created when pending message count is below the threshold."""
         from langflow.services.memory_base.ingestion import _maybe_trigger
