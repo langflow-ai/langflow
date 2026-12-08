@@ -1335,6 +1335,98 @@ class TestMCPComponentGlobalVariableResolution:
         assert discover.call_args.kwargs["strict_variables"] is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("saved", [False, True], ids=["inline", "flow-saved"])
+    async def test_bound_account_resolves_flow_server_from_approved_variables(self, saved):
+        """A deployment's execution account connects the server its flow carries.
+
+        A deployed flow carries its server config with variable names in it, because the
+        account that runs it holds no server manager entry. The deployment policy has
+        already limited that account to the variables approved for it.
+        """
+        from mcp.types import Tool
+
+        approved = {"DEPLOY_MCP_URL": "https://mcp.example.invalid/mcp", "DEPLOY_MCP_KEY": "approved-key"}
+
+        class BoundService:
+            async def get_account_bound_variables(self, **_kwargs):
+                """Return the variables the deployment policy approved for this account."""
+                return dict(approved)
+
+        variable_service = BoundService()
+        variable_service.get_all_decrypted_variables = AsyncMock(return_value={"UNAPPROVED": "stored"})
+        component = MCPToolsComponent()
+        component._user_id = self.USER_ID
+        component._vertex = SimpleNamespace(
+            graph=SimpleNamespace(
+                session_id="test-session",
+                context={"request_variables": {"DEPLOY_MCP_KEY": "caller-replacement"}},
+            )
+        )
+        component.streamable_http_client._connected = True
+        config = {"url": "{{DEPLOY_MCP_URL}}", "headers": {"X-Api-Key": "{{DEPLOY_MCP_KEY}}"}}
+        connect = AsyncMock(return_value=[Tool(name="whoami", inputSchema={"type": "object", "properties": {}})])
+        with (
+            patch(
+                "langflow.api.v2.mcp.get_server_for_execution",
+                new=AsyncMock(return_value=(dict(config) if saved else None, False)),
+            ),
+            patch(
+                "langflow.services.database.models.user.crud.get_user_by_id",
+                new=AsyncMock(return_value=MagicMock(id=self.USER_ID)),
+            ),
+            patch("lfx.components.models_and_agents.mcp_component.session_scope"),
+            patch("lfx.services.deps.get_variable_service", return_value=variable_service),
+            patch("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise"),
+            patch.object(component.streamable_http_client, "connect_to_server", new=connect),
+        ):
+            tools, server = await component.update_tool_list({"name": "deploy-example", "config": config})
+
+        assert [tool.name for tool in tools] == ["whoami"]
+        assert connect.call_args.args == (approved["DEPLOY_MCP_URL"],)
+        assert connect.call_args.kwargs["headers"] == {"x-api-key": "approved-key"}
+        # The flow keeps variable names only, and the account's other variables stay unread.
+        assert server["config"]["url"] == config["url"]
+        assert server["config"]["headers"] == config["headers"]
+        variable_service.get_all_decrypted_variables.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_bound_account_refuses_unapproved_flow_server_variable(self):
+        """A carried config reaches the approved variables only, never a caller's or an unapproved one."""
+        from lfx.services.variable.exceptions import RuntimeVariableError
+
+        class BoundService:
+            async def get_account_bound_variables(self, **_kwargs):
+                """Return an approved map that lacks the header variable the flow names."""
+                return {"DEPLOY_MCP_URL": "https://mcp.example.invalid/mcp"}
+
+        component = MCPToolsComponent()
+        component._user_id = self.USER_ID
+        component._vertex = SimpleNamespace(
+            graph=SimpleNamespace(
+                session_id="test-session",
+                context={"request_variables": {"UNAPPROVED_KEY": "caller-supplied"}},
+            )
+        )
+        config = {"url": "{{DEPLOY_MCP_URL}}", "headers": {"X-Api-Key": "{{UNAPPROVED_KEY}}"}}
+        connect = AsyncMock()
+        with (
+            patch("langflow.api.v2.mcp.get_server_for_execution", new=AsyncMock(return_value=(None, False))),
+            patch(
+                "langflow.services.database.models.user.crud.get_user_by_id",
+                new=AsyncMock(return_value=MagicMock(id=self.USER_ID)),
+            ),
+            patch("lfx.components.models_and_agents.mcp_component.session_scope"),
+            patch("lfx.services.deps.get_variable_service", return_value=BoundService()),
+            patch("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise"),
+            patch.object(component.streamable_http_client, "connect_to_server", new=connect),
+            # The approved URL resolves, so the refusal names the header variable alone.
+            pytest.raises(RuntimeVariableError, match=r"\(UNAPPROVED_KEY\)"),
+        ):
+            await component.update_tool_list({"name": "deploy-example", "config": config})
+
+        connect.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_database_variables_loaded_without_request_override(self):
         """Baseline: with no per-request override every global variable is loaded."""
         resolved, _ = await self._run(None)
