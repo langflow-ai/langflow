@@ -57,10 +57,23 @@ jobs:
 - **Linux**: AMD64
 - **macOS**: Intel (AMD64), Apple Silicon (ARM64)
 - **Windows**: AMD64
-- Python 3.11 through 3.14 must pass on Linux, Windows, and Apple Silicon.
-- Intel macOS runs on Python 3.12. Python 3.14 cannot resolve the required
-  `onnxruntime>=1.26` on Intel macOS.
-- Langflow and Langflow Base require Python `<3.15`.
+- **Python versions**:
+  - **Supported application versions**: 3.11, 3.12, 3.13, and 3.14 are required to pass (blocking)
+  - **Python 3.15**: Excluded from application installation and startup tests because
+    Langflow and Langflow Base advertise `>=3.11,<3.15`. The release inventory workflow
+    tests this metadata exclusion separately; an expected rejection does not validate
+    application runtime support.
+  - **Note**: macOS Intel (x86_64) is tested only on Python 3.12. macOS x86_64 is
+    being dropped across the ecosystem — PyTorch ships no x86_64 wheels for py>=3.13
+    and onnxruntime shipped none after 1.23 — and langflow requires `onnxruntime>=1.26`
+    on py>=3.14, so macOS Intel + py>=3.14 cannot resolve. Python 3.13/3.14 application
+    tests therefore run on Linux, Windows, and macOS arm64 only.
+
+Independent Python 3.15 runtime checks remain experimental and non-blocking in
+[`sqlite-runtime.yml`](./sqlite-runtime.yml), [`cross-bundle-test.yml`](./cross-bundle-test.yml),
+and the SDK/LFX/bundle wheel smoke tests in [`release_bundles.yml`](./release_bundles.yml).
+They test those dependencies and packages in separate environments; they do not
+claim Langflow application compatibility.
 
 ## What Gets Tested
 
@@ -103,6 +116,10 @@ gh workflow run cross-platform-test.yml \
 - **Timeout**: Configurable timeout with proper cross-platform handling
 
 ### Platform-Specific Optimizations
+- **Stable versions**: Python 3.11, 3.12, 3.13, and 3.14 provide reliable package ecosystem support
+- **Metadata exclusion**: The release inventory workflow verifies that candidate application
+  wheels reject Python 3.15. Independent SQLite and LFX/bundle runtime checks remain
+  experimental and non-blocking in their own workflows.
 - **Virtual Environments**: Uses `uv venv --seed` for consistent pip availability
 
 ### Workflow Architecture
@@ -185,8 +202,13 @@ error: command '/usr/bin/clang++' failed with exit code 1
 3. **macOS clang** doesn't support `-march=native` flag used by `chroma-hnswlib` compilation
 
 **Current Status**:
+- **Stable testing**: Python 3.11, 3.12, 3.13, and 3.14 are required to pass (blocking jobs)
+- **Metadata exclusion**: The release inventory workflow verifies that candidate application
+  wheels reject Python 3.15. Independent SQLite and LFX/bundle runtime checks remain
+  experimental and non-blocking in their own workflows.
 - **Compilation issues**: the historical `chroma-hnswlib` failure is avoided on the tested install
-  paths because workspace and source builds exclude `chromadb`.
+  paths (workspace/source builds exclude `chromadb`). Failures on the supported application
+  Python versions remain blocking.
 - **Manual testing**: Source builds now use the same dependency transformation as nightly builds for testing parity
 
 **Files Involved**:

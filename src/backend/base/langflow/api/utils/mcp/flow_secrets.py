@@ -12,12 +12,13 @@ resolving through the same precedence, so no saved flow changes behavior.
 
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
+from langflow.api.v2.mcp import validate_mcp_server_config
 from langflow.logging import logger
 from langflow.services.auth.mcp_encryption import (
     MCP_CONFIG_VALUE_MASK,
@@ -30,7 +31,13 @@ from langflow.services.database.lock_retry import is_database_lock_error
 from langflow.services.database.models import MCPServer
 from langflow.services.deps import get_variable_service
 from langflow.services.variable.constants import CREDENTIAL_TYPE
-from langflow.utils.flow_secrets import is_secret_header_name, iter_mcp_header_cells, mcp_header_scope
+from langflow.utils.flow_secrets import (
+    bind_table_credentials_in_place,
+    is_secret_header_name,
+    iter_mcp_header_cells,
+    iter_node_templates,
+    mcp_header_scope,
+)
 from langflow.utils.mcp_config_secrets import (
     HEADER_ARG_FLAG,
     NON_SECRET_HEADERS,
@@ -77,40 +84,10 @@ def _iter_mcp_server_fields(flow_data: dict[str, Any] | None, flow_id: UUID | No
     The template comes too because the component's own Headers box lives beside the
     server field and holds credentials for the same server.
     """
-    if not isinstance(flow_data, dict):
-        return
-    frames = [(flow_id or uuid4(), iter(flow_data.get("nodes") or []))]
-    while frames:
-        try:
-            parent_scope, nodes = frames[-1]
-            node = next(nodes)
-        except StopIteration:
-            frames.pop()
-            continue
-        if not isinstance(node, dict):
-            continue
-        node_data = node.get("data")
-        if not isinstance(node_data, dict):
-            continue
-        inner = node_data.get("node")
-        if not isinstance(inner, dict):
-            continue
-        node_id = node.get("id")
-        # A node id is stable across autosaves. Nest its namespace so identical ids
-        # inside separate subflows cannot collide. Id-less legacy nodes get isolation.
-        scope = uuid5(parent_scope, node_id) if isinstance(node_id, str) and node_id else uuid4()
-
-        template = inner.get("template")
-        if isinstance(template, dict):
-            field = template.get("mcp_server")
-            if isinstance(field, dict):
-                yield field, template, scope
-
-        nested = inner.get("flow")
-        if isinstance(nested, dict):
-            nested_data = nested.get("data")
-            if isinstance(nested_data, dict) and isinstance(nested_data.get("nodes"), list):
-                frames.append((scope, iter(nested_data["nodes"])))
+    for template, scope in iter_node_templates(flow_data, flow_id):
+        field = template.get("mcp_server")
+        if isinstance(field, dict):
+            yield field, template, scope
 
 
 def _strip_component_headers(
@@ -156,13 +133,18 @@ def extract_and_strip_mcp_secrets(
     masked_targets: list[MCPSecretTarget] | None = None,
     flow_id: UUID | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any]]], dict[str, str]]:
-    """Strip MCP secrets from ``flow_data`` in place, returning what has to be stored instead.
+    """Strip the credentials ``flow_data`` carries, returning what has to be stored instead.
 
     Each entry is the server name and the *original* config, so the caller can persist a
     runnable config while the flow keeps only what is safe to hand around.
+
+    Bindable table cells are bound here too, not at the individual save routes. Every
+    path that saves flow data reaches this one function, and a route that was missed
+    would not fail -- it would save a literal that packaging later nulls, leaving a
+    deployed flow calling its API unauthenticated with nothing in the manifest to say so.
     """
     carried: list[tuple[str, dict[str, Any]]] = []
-    variables: dict[str, str] = {}
+    variables: dict[str, str] = dict(bind_table_credentials_in_place(flow_data, flow_id=flow_id))
 
     for field, template, scope in _iter_mcp_server_fields(flow_data, flow_id):
         value = field.get("value")
@@ -289,6 +271,14 @@ async def stage_mcp_secrets(
             resolved_config = restore_mcp_config_secrets(config, previous)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Validate what will be stored before any write: on SQLite the variables' savepoints
+        # commit as they are released, so a refusal after them would leave them behind.
+        if previous is None:
+            validate_mcp_server_config(resolved_config)
+        elif rotatable_servers and name in rotatable_servers:
+            rotated = _rotated_config(previous, resolved_config)
+            if rotated is not None:
+                validate_mcp_server_config(rotated)
         _, config_variables, _ = strip_config_secrets(resolved_config, name)
         for variable_name, value in config_variables.items():
             if resolved_variables.get(variable_name) == MCP_CONFIG_VALUE_MASK:
@@ -303,8 +293,10 @@ async def stage_mcp_secrets(
         raise HTTPException(
             status_code=500,
             detail=(
-                "Could not store an MCP credential securely, so the flow was not saved. "
-                "Retry, or set the credential as a global variable and reference it from the server config."
+                # Not "MCP credential": a table cell reaches this too, and its owner has no
+                # server config to reference the variable from.
+                "Could not store a credential securely, so the flow was not saved. "
+                "Retry, or create the global variable yourself and reference it by name."
             ),
         )
 
@@ -397,17 +389,21 @@ async def _ensure_variables(variables: dict[str, str], user_id: UUID, session) -
     return failed
 
 
-def _apply_rotated_secrets(existing: MCPServer, config: dict[str, Any]) -> None:
-    """Overwrite only the secret-bearing maps of a stored server config."""
-    stored = decrypt_mcp_config(existing.config or {})
-    changed = False
+def _rotated_config(stored: dict[str, Any], config: dict[str, Any]) -> dict[str, Any] | None:
+    """``stored`` with the secret-bearing maps that ``config`` carries, or None when nothing changes."""
+    rotated = dict(stored)
     for key in MCP_SECRET_CONFIG_MAPS:
         incoming = config.get(key)
-        if isinstance(incoming, dict) and incoming and stored.get(key) != incoming:
-            stored[key] = incoming
-            changed = True
-    if changed:
-        existing.config = encrypt_mcp_config(stored)
+        if isinstance(incoming, dict) and incoming:
+            rotated[key] = incoming
+    return rotated if rotated != stored else None
+
+
+def _apply_rotated_secrets(existing: MCPServer, config: dict[str, Any]) -> None:
+    """Overwrite only the secret-bearing maps of a stored server config."""
+    rotated = _rotated_config(decrypt_mcp_config(existing.config or {}), config)
+    if rotated is not None:
+        existing.config = encrypt_mcp_config(rotated)
 
 
 async def _rotate_variable(variable_service, name: str, value: str, user_id: UUID, session) -> bool:

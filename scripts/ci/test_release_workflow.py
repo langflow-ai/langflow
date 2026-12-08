@@ -54,6 +54,7 @@ def test_workspace_python_jobs_preserve_required_failures() -> None:
     matrix_jobs = {
         "backend-unit-tests.yml": ["test", "report"],
         "python_test.yml": ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"],
+        "release-lfx.yml": ["run-tests"],
     }
     for name, job_names in matrix_jobs.items():
         jobs = yaml.safe_load((WORKFLOWS_DIR / name).read_text())["jobs"]
@@ -61,20 +62,6 @@ def test_workspace_python_jobs_preserve_required_failures() -> None:
             job = jobs[job_name]
             assert not job.get("continue-on-error", False), (name, job_name)
             assert "3.15" not in str(job["strategy"]["matrix"]), (name, job_name)
-            assert job["strategy"]["fail-fast"] is False, (name, job_name)
-
-
-def test_release_python_preview_failures_cannot_cancel_required_jobs() -> None:
-    matrix_jobs = {
-        "release-inventory-gate.yml": ["python-base-inventory", "python-inventory"],
-        "release-lfx.yml": ["run-tests"],
-        "release_bundles.yml": ["test-install"],
-    }
-    for name, job_names in matrix_jobs.items():
-        jobs = yaml.safe_load((WORKFLOWS_DIR / name).read_text())["jobs"]
-        for job_name in job_names:
-            job = jobs[job_name]
-            assert job["continue-on-error"] == "${{ matrix.python-version == '3.15' }}", (name, job_name)
             assert job["strategy"]["fail-fast"] is False, (name, job_name)
 
 

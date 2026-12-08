@@ -25,9 +25,13 @@ def _load_pyproject(relative_path: str) -> dict:
 
 
 def _requirement(requirements: list[str], name: str) -> Requirement:
-    matches = [requirement for spec in requirements if (requirement := Requirement(spec)).name.lower() == name.lower()]
-    assert len(matches) == 1, f"Expected one {name} requirement, found {matches}"
-    assert matches[0].marker is None, f"Security floor for {name} must be unconditional"
+    """Find the unconditional security floor, allowing extra Python-specific constraints."""
+    matches = [
+        requirement
+        for spec in requirements
+        if (requirement := Requirement(spec)).name.lower() == name.lower() and requirement.marker is None
+    ]
+    assert len(matches) == 1, f"Expected one unconditional {name} requirement, found {matches}"
     return matches[0]
 
 
@@ -84,7 +88,7 @@ def test_workspace_security_constraints_enforce_patched_versions() -> None:
     _assert_floor(_requirement(constraints, "langgraph-sdk"), "0.4.6")
 
     # An override replaces every requirement on the package, dropping caps such as
-    # aiohttp's multidict<7.0, langgraph's langgraph-sdk<0.5.0, and Opik's LiteLLM cap. Keep these floors
+    # aiohttp's multidict<7.0 and langgraph's langgraph-sdk<0.5.0. Keep these floors
     # as constraints so `uv pip compile` (the Mend export) cannot resolve past them.
     override_names = {Requirement(spec).name.lower() for spec in uv_settings["override-dependencies"]}
     assert not {"multidict", "langgraph-sdk", "litellm"} & override_names
@@ -126,11 +130,11 @@ def test_published_packages_enforce_patched_pypdf_floor() -> None:
 
 
 def test_marker_specific_security_floors_match_supported_python() -> None:
-    """Keep Python 3.10 compatibility while selecting patched 3.11+ dependencies."""
+    """Select patched dependencies across the Langflow 1.14 Python range."""
     envs = {
-        "3.10": {"python_version": "3.10", "python_full_version": "3.10.20", "sys_platform": "linux"},
         "3.11": {"python_version": "3.11", "python_full_version": "3.11.14", "sys_platform": "linux"},
         "3.14": {"python_version": "3.14", "python_full_version": "3.14.5", "sys_platform": "linux"},
+        "3.15": {"python_version": "3.15", "python_full_version": "3.15.0", "sys_platform": "linux"},
     }
 
     base_project = _load_pyproject("src/backend/base/pyproject.toml")["project"]
@@ -141,16 +145,12 @@ def test_marker_specific_security_floors_match_supported_python() -> None:
     for python_version, env in envs.items():
         datasets = [req for req in datasets_requirements if req.marker and req.marker.evaluate(env)]
         assert len(datasets) == 1
-        if python_version == "3.10":
-            assert any(spec.operator == ">" and spec.version == "2.14.7" for spec in datasets[0].specifier)
-            assert not any(spec.operator == ">=" and spec.version == "5.2.0" for spec in datasets[0].specifier)
-        else:
-            _assert_floor(datasets[0], "5.2.0")
+        _assert_floor(datasets[0], "5.2.0")
 
         loguru = [req for req in loguru_requirements if req.name.lower() == "loguru" and req.marker]
         applicable_loguru = [req for req in loguru if req.marker.evaluate(env)]
         assert len(applicable_loguru) == 2
-        if python_version == "3.14":
+        if python_version in {"3.14", "3.15"}:
             for req in applicable_loguru:
                 _assert_floor(req, "0.8.0")
                 _assert_specifier(req, "<", "1.0.0")
@@ -164,15 +164,7 @@ def test_marker_specific_security_floors_match_supported_python() -> None:
 
     with (REPO_ROOT / "uv.lock").open("rb") as lock_file:
         packages = tomllib.load(lock_file)["package"]
-    matches = [package for package in packages if package["name"] == "datasets"]
-    for python_version, env in envs.items():
-        applicable = [
-            Version(package["version"])
-            for package in matches
-            if any(Marker(marker).evaluate(env) for marker in package.get("resolution-markers", []))
-        ]
-        expected = "5.0.1" if python_version == "3.10" else "5.2.0"
-        assert applicable == [Version(expected)]
+    assert [Version(package["version"]) for package in packages if package["name"] == "datasets"] == [Version("5.2.0")]
 
     loguru_packages = [package for package in packages if package["name"] == "loguru"]
     for python_version, env in envs.items():
@@ -181,7 +173,7 @@ def test_marker_specific_security_floors_match_supported_python() -> None:
             for package in loguru_packages
             if any(Marker(marker).evaluate(env) for marker in package.get("resolution-markers", []))
         ]
-        expected = "0.8.0" if python_version == "3.14" else "0.7.3"
+        expected = "0.8.0" if python_version in {"3.14", "3.15"} else "0.7.3"
         assert applicable == [Version(expected)]
 
 
@@ -211,25 +203,18 @@ def test_published_extras_enforce_patched_gitpython_floor() -> None:
 def test_workspace_constraints_enforce_patched_pymongo() -> None:
     constraints = _load_pyproject("pyproject.toml")["tool"]["uv"]["constraint-dependencies"]
 
-    for python_version, minimum in (("3.10", "4.18.3"), ("3.11", "4.20.2")):
-        pymongo = _requirement_for_python(constraints, "pymongo", python_version)
-        _assert_floor(pymongo, minimum)
-        _assert_specifier(pymongo, "<", "5.0.0")
+    pymongo = _requirement(constraints, "pymongo")
+    _assert_floor(pymongo, "4.20.2")
+    _assert_specifier(pymongo, "<", "5.0.0")
 
     with (REPO_ROOT / "uv.lock").open("rb") as lock_file:
         packages = tomllib.load(lock_file)["package"]
-    for python_version, expected in (("3.10", "4.18.3"), ("3.11", "4.20.2")):
-        env = {"python_version": python_version, "python_full_version": f"{python_version}.0", "sys_platform": "linux"}
-        versions = [
-            Version(package["version"])
-            for package in packages
-            if package["name"] == "pymongo"
-            and any(Marker(marker).evaluate(env) for marker in package.get("resolution-markers", []))
-        ]
-        assert versions == [Version(expected)]
+    versions = [Version(package["version"]) for package in packages if package["name"] == "pymongo"]
+    assert versions
+    assert min(versions) >= Version("4.20.2")
 
 
-@pytest.mark.parametrize(("python_version", "minimum"), [("3.10", "6.5.10"), ("3.11", "6.6.1"), ("3.14", "6.6.1")])
+@pytest.mark.parametrize(("python_version", "minimum"), [("3.11", "6.6.1"), ("3.14", "6.6.1"), ("3.15", "6.6.1")])
 def test_tornado_floor_and_lock_match_supported_python(python_version: str, minimum: str) -> None:
     env = {"python_version": python_version, "python_full_version": python_version + ".0"}
     constraints = _load_pyproject("pyproject.toml")["tool"]["uv"]["constraint-dependencies"]
@@ -263,12 +248,15 @@ def test_published_packages_enforce_patched_pymongo_floor() -> None:
     for requirements in (
         base_project["dependencies"],
         base_project["optional-dependencies"]["mongodb"],
-        bundle_extras["mongodb"],
     ):
-        for python_version, minimum in (("3.10", "4.18.3"), ("3.11", "4.20.2")):
-            pymongo = _requirement_for_python(requirements, "pymongo", python_version)
-            _assert_floor(pymongo, minimum)
-            _assert_specifier(pymongo, "<", "5.0.0")
+        pymongo = _requirement(requirements, "pymongo")
+        _assert_floor(pymongo, "4.20.2")
+        _assert_specifier(pymongo, "<", "5.0.0")
+
+    for python_version, minimum in (("3.10", "4.18.3"), ("3.11", "4.20.2")):
+        pymongo = _requirement_for_python(bundle_extras["mongodb"], "pymongo", python_version)
+        _assert_floor(pymongo, minimum)
+        _assert_specifier(pymongo, "<", "5.0.0")
 
     generator = runpy.run_path(str(REPO_ROOT / "scripts/migrate/consolidate_bundles.py"))
     assert generator["PROVIDER_DEPS"]["mongodb"] == bundle_extras["mongodb"]
@@ -299,7 +287,7 @@ def test_provider_upgrades_remove_indirect_community_requirements() -> None:
 
 
 def test_workspace_security_overrides_enforce_current_python_floors() -> None:
-    """Preserve current Python security floors and the LiteLLM maintenance cap."""
+    """Preserve current Python security floors and the LiteLLM security line."""
     project = _load_pyproject("pyproject.toml")
     constraints = project["tool"]["uv"]["constraint-dependencies"]
     overrides = project["tool"]["uv"]["override-dependencies"]
@@ -392,16 +380,15 @@ def test_published_packages_enforce_current_python_floors() -> None:
 
 
 def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None:
-    """Keep standalone LFX aliases on the release's patched bundle metadata."""
+    """Keep the PyMongo and LiteLLM security floors in standalone bundle installs."""
     extras = _load_pyproject("src/lfx/pyproject.toml")["project"]["optional-dependencies"]
     legacy_bundle = _requirement(extras["bundles"], "lfx-bundles")
-    assert "1.2.11" not in legacy_bundle.specifier
-    assert "1.2.13" in legacy_bundle.specifier
-    assert "1.2.12" not in legacy_bundle.specifier
-    assert not legacy_bundle.specifier.prereleases
+    assert "1.3.9" not in legacy_bundle.specifier
+    assert "1.3.10" not in legacy_bundle.specifier
+    assert "1.3.12" in legacy_bundle.specifier
+    assert "1.3.12rc1" in legacy_bundle.specifier
 
     toolguard = _requirement(extras["toolguard"], "lfx-toolguard")
-    assert "0.2.3" not in toolguard.specifier
-    assert "0.2.5" in toolguard.specifier
-    assert "0.2.4" not in toolguard.specifier
-    assert not toolguard.specifier.prereleases
+    assert "0.3.3" not in toolguard.specifier
+    assert "0.3.5" in toolguard.specifier
+    assert "0.3.5rc1" in toolguard.specifier

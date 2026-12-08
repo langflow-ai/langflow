@@ -16,7 +16,7 @@ import pytest
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from langgraph.checkpoint.base import empty_checkpoint
@@ -121,6 +121,34 @@ async def test_durable_saver_round_trip_pauses_persists_and_resumes() -> None:
     assert any(isinstance(m, ToolMessage) and "transferred 200" in m.content for m in messages)
     assert any(isinstance(m, AIMessage) and "Done" in m.content for m in messages)
     assert not final.interrupts
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 11),
+    reason="langgraph HITL interrupt() needs asyncio create_task context= (Python 3.11+)",
+)
+@pytest.mark.asyncio
+async def test_saver_that_is_not_resuming_starts_a_new_thread_over_the_stored_one() -> None:
+    blobs, save_blob, load_blob = _store()
+    config = {"configurable": {"thread_id": "job-1"}}
+    # An earlier run of the Agent under this job id left its thread in the store.
+    async for _ in _agent(JobCheckpointSaver("job-1", save_blob, load_blob)).astream_events(
+        {"messages": [("user", "send 200")]}, version="v2", config=config
+    ):
+        pass
+
+    fresh = JobCheckpointSaver("job-1", save_blob, load_blob, resume=False)
+    assert await fresh.aget_tuple(config) is None
+
+    agent = _agent(fresh)
+    async for _ in agent.astream_events({"messages": [("user", "send 300")]}, version="v2", config=config):
+        pass
+
+    state = await agent.aget_state(config)
+    assert [m.content for m in state.values["messages"] if isinstance(m, HumanMessage)] == ["send 300"]
+    # After its first save the saver reads its own thread, so its pause is found.
+    assert state.interrupts
+    assert ("job-1", "agent") in blobs
 
 
 @pytest.mark.asyncio
