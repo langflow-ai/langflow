@@ -48,6 +48,11 @@ def _canonical_provider_name(provider: str) -> str:
     return provider_name_for_id(provider_id) or provider
 
 
+ACEDATACLOUD_MODELS_DETAILED: list[dict] = [
+    {"provider": "Ace Data Cloud", "name": "gpt-4.1-mini", "icon": "Bot", "model_type": "llm", "default": True},
+]
+
+
 _STATIC_MODELS_DETAILED: list[list[dict]] = [
     ANTHROPIC_MODELS_DETAILED,
     OPENAI_MODELS_DETAILED,
@@ -63,9 +68,7 @@ _STATIC_MODELS_DETAILED: list[list[dict]] = [
     # Foundry after established providers for 1.8.x backwards compat.
     AZURE_AI_FOUNDRY_MODELS_DETAILED,
     DECISION_MODELS_DETAILED,
-    [
-        {"provider": "Ace Data Cloud", "name": "gpt-4.1-mini", "icon": "Bot", "model_type": "llm", "default": True},
-    ],
+    ACEDATACLOUD_MODELS_DETAILED,
 ]
 
 

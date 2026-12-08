@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from functools import cached_property
 from threading import Lock
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
-import anthropic
 import httpx
-from langchain_anthropic import ChatAnthropic
-from langchain_openai import ChatOpenAI
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
@@ -68,29 +64,12 @@ def _public_catalog() -> dict[str, dict[str, Any]]:
         return _catalog_state["rows"]
 
 
-class _AceMessages(ChatAnthropic):
-    """Reuse LangChain's native Messages implementation with the Ace credential."""
-
-    @cached_property
-    def _client_params(self) -> dict[str, Any]:
-        params = dict(super()._client_params)
-        params["api_key"] = ""  # Prevent the SDK reading an ambient Anthropic API key.
-        params["auth_token"] = self.anthropic_api_key.get_secret_value()
-        params["default_headers"] = {
-            **{
-                key: value
-                for key, value in params["default_headers"].items()
-                if key.lower() not in {"authorization", "x-api-key"}
-            },
-            "X-Api-Key": anthropic.Omit(),
-        }
-        return params
-
-
 class ChatAceDataCloud:
     """Construct the standard LangChain client for the selected model's published API."""
 
     def __new__(cls, **kwargs: Any) -> BaseChatModel:
+        from langchain_openai import ChatOpenAI
+
         base_url = kwargs.pop("base_url", kwargs.pop("openai_api_base", API_BASE))
         kwargs.setdefault("max_retries", 0)
         # The same ID at another provider does not establish Ace capabilities or limits.
@@ -126,7 +105,9 @@ class ChatAceDataCloud:
         if not kwargs.get("api_key"):
             msg = "An Ace Data Cloud API key is required."
             raise ValueError(msg)
-        return _AceMessages(base_url="https://api.acedata.cloud", **kwargs)
+        from lfx.base.models.acedatacloud_messages import AceMessages
+
+        return AceMessages(base_url="https://api.acedata.cloud", **kwargs)
 
 
 def _metadata(row: dict[str, Any]) -> dict[str, Any]:
@@ -140,7 +121,7 @@ def _metadata(row: dict[str, Any]) -> dict[str, Any]:
         reasoning="reasoning" in row.get("capabilities", []),
     )
     metadata.pop("tool_calling")  # The public catalog does not declare this capability.
-    return metadata
+    return dict(metadata)
 
 
 def fetch_live_models(user_id: Any, model_type: str = "llm") -> list[dict[str, Any]]:

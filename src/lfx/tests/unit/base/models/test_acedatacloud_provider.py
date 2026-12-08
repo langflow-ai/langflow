@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import json
 
-import anthropic
 import httpx
 import pytest
-from langchain_openai import ChatOpenAI
 from lfx.base.models import acedatacloud as provider
 from lfx.base.models import model_utils, unified_models
 
@@ -37,15 +35,18 @@ def catalog(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_factory_uses_each_published_protocol_and_preserves_settings() -> None:
+    chat_class = pytest.importorskip("langchain_openai").ChatOpenAI
+    from lfx.base.models.acedatacloud_messages import AceMessages
+
     chat = provider.ChatAceDataCloud(model="chat-model", api_key="test-only", max_tokens=41)
-    assert isinstance(chat, ChatOpenAI)
+    assert isinstance(chat, chat_class)
     assert chat.max_tokens == 41
     assert chat.profile == {}
     responses = provider.ChatAceDataCloud(model="responses-model", api_key="test-only")
-    assert isinstance(responses, ChatOpenAI)
+    assert isinstance(responses, chat_class)
     assert responses.use_responses_api is True
     messages = provider.ChatAceDataCloud(model="messages-model", api_key="test-only", max_completion_tokens=42)
-    assert isinstance(messages, provider._AceMessages)
+    assert isinstance(messages, AceMessages)
     assert messages.max_tokens == 42
     assert messages.profile == {}
     with pytest.raises(ValueError, match="does not publish a Responses"):
@@ -53,6 +54,7 @@ def test_factory_uses_each_published_protocol_and_preserves_settings() -> None:
 
 
 def test_factory_enforces_ace_endpoint_and_explicit_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("langchain_openai")
     monkeypatch.setenv("OPENAI_API_KEY", "other-provider")
     with pytest.raises(ValueError, match="API key"):
         provider.ChatAceDataCloud(model="chat-model")
@@ -61,6 +63,8 @@ def test_factory_enforces_ace_endpoint_and_explicit_key(monkeypatch: pytest.Monk
 
 
 def test_native_messages_uses_bearer_and_existing_tool_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("langchain_openai")
+    anthropic = pytest.importorskip("anthropic")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "ambient-must-not-be-sent")
     seen = []
 
@@ -105,7 +109,7 @@ def test_native_messages_uses_bearer_and_existing_tool_adapter(monkeypatch: pyte
     assert body["tools"][0]["name"] == "lookup"
 
 
-def test_default_provider_appears_and_constructs_native_model(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_provider_appears_without_an_sdk() -> None:
     from lfx.base.models.provider_registry import get_provider_descriptor
     from lfx.services.settings.constants import VARIABLES_TO_GET_FROM_ENVIRONMENT
 
@@ -117,9 +121,13 @@ def test_default_provider_appears_and_constructs_native_model(monkeypatch: pytes
     assert any(
         item["provider"] == provider.PROVIDER for group in unified_models.get_models_detailed() for item in group
     )
+
+
+def test_selector_constructs_configured_chat_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    chat_class = pytest.importorskip("langchain_openai").ChatOpenAI
     monkeypatch.setattr(unified_models, "get_api_key_for_provider", lambda *_args, **_kwargs: "test-only")
     model = unified_models.get_llm([{"name": "responses-model", "provider": provider.PROVIDER}], user_id=None)
-    assert isinstance(model, ChatOpenAI)
+    assert isinstance(model, chat_class)
     assert model.use_responses_api
     assert str(model.openai_api_base).rstrip("/") == provider.API_BASE
 
