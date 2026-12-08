@@ -1,3 +1,5 @@
+import asyncio
+import sys
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -7,6 +9,8 @@ from httpx import AsyncClient
 from langflow.api.utils.mcp.config_utils import (
     MCPServerValidationResult,
     auto_configure_starter_projects_mcp,
+    communicate_or_kill,
+    get_url_by_os,
     mcp_server_config_uses_current_uvx_constraint,
     project_mcp_server_name_candidates,
     validate_mcp_server_for_project,
@@ -63,6 +67,45 @@ def test_generated_uvx_config_matches_current_sdk_constraint(constraint_args, se
 )
 def test_generated_uvx_config_rejects_non_generated_shapes(config):
     assert mcp_server_config_uses_current_uvx_constraint(config, "mcp-proxy") is False
+
+
+async def _spawn_sleeper(*_args, **kwargs):
+    return await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(30)", **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_communicate_or_kill_reaps_process_when_cancelled():
+    proc = await _spawn_sleeper(stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(communicate_or_kill(proc), timeout=0.2)
+
+    assert proc.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_get_url_by_os_kills_hostname_process_when_cancelled():
+    spawned = []
+
+    async def fake_exec(*args, **kwargs):
+        proc = await _spawn_sleeper(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    wsl_uname = type("Uname", (), {"release": "5.15.153.1-microsoft-standard-WSL2"})()
+    with (
+        patch("langflow.api.utils.mcp.config_utils.platform.system", return_value="Linux"),
+        patch("langflow.api.utils.mcp.config_utils.platform.uname", return_value=wsl_uname),
+        patch("langflow.api.utils.mcp.config_utils.create_subprocess_exec", side_effect=fake_exec),
+        pytest.raises(asyncio.TimeoutError),
+    ):
+        await asyncio.wait_for(
+            get_url_by_os("localhost", 7860, "http://localhost:7860/api/v1/mcp/project/p1/streamable"),
+            timeout=0.2,
+        )
+
+    assert len(spawned) == 1
+    assert spawned[0].returncode is not None
 
 
 class TestMCPServerValidationResult:
