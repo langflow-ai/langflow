@@ -133,27 +133,9 @@ await uploadFile(page, "test-document.pdf");
 
 ## Event Delivery Modes
 
-### `withEventDeliveryModes(title, config, testFn, options?)`
+### `withEventDeliveryModes(title, config, testFn)` (Deprecated Shim)
 
-Wraps a test function to run it 3 times: once for each event delivery mode (streaming, polling, direct). Each mode is configured by intercepting the `/api/v1/config` route.
-
-```typescript
-import { withEventDeliveryModes } from "../../utils/withEventDeliveryModes";
-
-withEventDeliveryModes(
-  "Document Q&A should process and respond",
-  { tag: ["@release", "@starter-projects"] },
-  async ({ page }) => {
-    // Test body — runs 3 times with different delivery modes
-    await page.getByTestId("input-chat-playground").fill("What is this about?");
-    await page.keyboard.press("Enter");
-    await expect(page.getByTestId("div-chat-message")).toBeVisible({ timeout: 60000 });
-  },
-  { timeout: 10000 },  // Optional delay between mode switches
-);
-```
-
-Why: Langflow supports 3 event delivery modes. A bug that only appears in polling mode would be missed if tests only run in streaming mode. This helper ensures all modes are covered without writing 3x the tests.
+Previously expanded a test into three runs for the v1 `event_delivery` modes (streaming, polling, direct). Now that the v2 workflows endpoint uses a single AG-UI SSE path, `withEventDeliveryModes` is a no-op wrapper in `src/frontend/tests/utils/withEventDeliveryModes.ts` that registers `test(title, config, ...)` once. Prefer calling `test(...)` directly for new specs.
 
 ## Advanced Patterns
 

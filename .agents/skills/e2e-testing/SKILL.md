@@ -57,7 +57,7 @@ npx playwright test --update-snapshots
 |---------|-------|-----|
 | `fullyParallel` | `true` | Tests run in parallel for speed |
 | `timeout` | 5 minutes | Flow builds can be slow; prevents false timeouts |
-| `retries` | 3 (local), 2 (CI) | Flaky network/rendering issues; retries catch them |
+| `retries` | `1` | Retries failed tests once (`playwright.config.ts`) |
 | `workers` | 2 | Balances speed and resource usage |
 | `actionTimeout` | 20s | Individual action timeout (click, fill, etc.) |
 | `trace` | `on-first-retry` | Captures trace on failures for debugging |
@@ -150,19 +150,16 @@ test("step 2: edit flow", async ({ page }) => { /* ... */ });
 test("step 3: delete flow", async ({ page }) => { /* ... */ });
 ```
 
-### With Event Delivery Modes (streaming/polling/direct)
+### Event Delivery Modes (Deprecated Shim)
+
+`withEventDeliveryModes` (`src/frontend/tests/utils/withEventDeliveryModes.ts`) is a deprecated single-run no-op shim (the v2 workflows endpoint replaced the v1 streaming/polling/direct modes with a single AG-UI SSE path). Existing specs keep calling it until migrated, while new tests should call `test(...)` directly:
 
 ```typescript
-import { withEventDeliveryModes } from "../../utils/withEventDeliveryModes";
+import { test } from "../../fixtures";
 
-withEventDeliveryModes(
-  "Document Q&A should work",
-  { tag: ["@release", "@starter-projects"] },
-  async ({ page }) => {
-    // This test runs 3 times: streaming, polling, direct
-    // Each mode is configured automatically via route interception
-  },
-);
+test("Document Q&A should work", { tag: ["@release", "@starter-projects"] }, async ({ page }) => {
+  // ...
+});
 ```
 
 ## Tags System
@@ -276,7 +273,7 @@ Located in `src/frontend/tests/utils/`:
 | `unselectNodes(page)` | Clicks empty canvas area to deselect all nodes | After node operations |
 | `renameFlow(page, { flowName })` | Renames the current flow | Flow management tests |
 | `uploadFile(page, filename)` | Uploads a file from test assets | File upload tests |
-| `withEventDeliveryModes(...)` | Runs test 3x: streaming, polling, direct | Starter project tests |
+| `withEventDeliveryModes(...)` | Deprecated single-run no-op shim; prefer `test(...)` for new specs | Legacy starter project tests |
 
 ### initialGPTsetup Options
 

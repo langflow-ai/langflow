@@ -40,10 +40,7 @@ The fixture intercepts all responses from `/api/` endpoints and fails the test i
 
 ### Flow Execution Errors
 
-For streaming responses (build, chat), the fixture parses the event stream and fails if:
-- JSON payload contains `"error": true`
-- Response body contains Python exception patterns (`Traceback`, `Error`, etc.)
-- The stream indicates a component build failure
+For non-streaming 200 responses from `/events?event_delivery=`, `/build/`, or `/run/`, the fixture reads the response body and fails if it indicates a flow/build error (for example JSON `"error": true` or Python exception tracebacks). Stream-like content types (`text/event-stream`, `application/grpc`, `application/octet-stream`, `application/x-ndjson`) are skipped by `fixtures.ts` without parsing the response body.
 
 ## Allowing Expected Errors
 
