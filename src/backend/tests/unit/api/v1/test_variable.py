@@ -6,6 +6,7 @@ from unittest import mock
 from uuid import UUID, uuid4
 
 import pytest
+import requests
 from fastapi import HTTPException, status
 from httpx import AsyncClient
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
@@ -620,11 +621,12 @@ async def test_create_variable__ollama_base_url_validation_failure(client: Async
         mock.patch("requests.get") as mock_get,
     ):
         mock_get.return_value.status_code = 404
+        mock_get.return_value.raise_for_status.side_effect = requests.HTTPError(response=mock_get.return_value)
         response = await client.post("api/v1/variables/", json=ollama_variable, headers=logged_in_headers)
         result = response.json()
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Invalid Ollama base URL" in result["detail"]
+        assert "Ollama server returned HTTP 404" in result["detail"]
         assert mock_get.called
 
 
