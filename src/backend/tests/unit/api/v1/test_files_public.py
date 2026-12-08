@@ -146,6 +146,20 @@ async def test_only_chat_attachment_types_are_accepted(client: AsyncClient, publ
     assert response.status_code == codes.UNSUPPORTED_MEDIA_TYPE, response.text
 
 
+async def test_a_file_name_too_long_to_store_is_refused_not_failed(client: AsyncClient, public_flow_id):
+    """The stored name adds a 53-byte prefix, and a file name holds at most 255 bytes on disk."""
+    _as_visitor(client)
+
+    longest = await _upload(client, public_flow_id, name="a" * 198 + ".txt")
+    too_long = await _upload(client, public_flow_id, name="a" * 199 + ".txt")
+    too_long_in_bytes = await _upload(client, public_flow_id, name="é" * 100 + ".txt")
+
+    assert longest.status_code == codes.CREATED, longest.text
+    assert too_long.status_code == codes.BAD_REQUEST, too_long.text
+    assert "too long" in too_long.json()["detail"]
+    assert too_long_in_bytes.status_code == codes.BAD_REQUEST, too_long_in_bytes.text
+
+
 @pytest.mark.security
 @pytest.mark.parametrize("name", ["../notes.txt", "nested/notes.txt", "..\\notes.txt"])
 async def test_a_file_name_with_a_path_is_refused(client: AsyncClient, public_flow_id, name):
