@@ -48,11 +48,6 @@ def _canonical_provider_name(provider: str) -> str:
     return provider_name_for_id(provider_id) or provider
 
 
-ACEDATACLOUD_MODELS_DETAILED: list[dict] = [
-    {"provider": "Ace Data Cloud", "name": "gpt-4.1-mini", "icon": "Bot", "model_type": "llm", "default": True},
-]
-
-
 _STATIC_MODELS_DETAILED: list[list[dict]] = [
     ANTHROPIC_MODELS_DETAILED,
     OPENAI_MODELS_DETAILED,
@@ -68,7 +63,6 @@ _STATIC_MODELS_DETAILED: list[list[dict]] = [
     # Foundry after established providers for 1.8.x backwards compat.
     AZURE_AI_FOUNDRY_MODELS_DETAILED,
     DECISION_MODELS_DETAILED,
-    ACEDATACLOUD_MODELS_DETAILED,
 ]
 
 
@@ -95,6 +89,10 @@ def get_models_detailed() -> list[list[dict]]:
     from lfx.base.models.provider_registry import get_registered_model_catalogs
 
     active_catalog = [*_STATIC_MODELS_DETAILED, *get_registered_model_catalogs()]
+    # Append the offline suggestion after existing providers that also offer this model ID.
+    active_catalog.append(
+        [{"name": "gpt-4.1-mini", "provider": "Ace Data Cloud", "icon": "Bot", "model_type": "llm", "default": True}]
+    )
     snapshot = get_active_snapshot()
     if snapshot is None:
         return active_catalog
