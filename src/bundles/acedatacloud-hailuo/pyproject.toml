@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling==1.31.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lfx-acedatacloud-hailuo"
+version = "0.2.0.dev0"
+description = "Hailuo video generation and same-task retrieval by Ace Data Cloud"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+license = "MIT"
+authors = [{name = "Ace Data Cloud", email = "dev@acedata.cloud"}]
+keywords = ["langflow", "lfx", "hailuo", "acedatacloud"]
+dependencies = ["lfx>=1.14.0.dev0,<2.0.0", "httpx>=0.24.0,<1.0.0"]
+
+[project.urls]
+Homepage = "https://platform.acedata.cloud"
+Documentation = "https://docs.langflow.org/bundles-ace-hailuo"
+Repository = "https://github.com/langflow-ai/langflow"
+
+[project.entry-points."langflow.extensions"]
+lfx-acedatacloud-hailuo = "lfx_acedatacloud_hailuo"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lfx_acedatacloud_hailuo"]
+include = ["src/lfx_acedatacloud_hailuo/**/*.py", "src/lfx_acedatacloud_hailuo/extension.json"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/lfx_acedatacloud_hailuo", "README.md", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
