@@ -39603,9 +39603,8 @@ This quickstart runs the same flow with each mode, so you can use the mode that 
 
 * [Install and start Langflow](/get-started-installation)
 
-    The Workflow API is enabled by default. Its endpoints are gated by the `developer_api_enabled` setting, which defaults to `true`.
-
-    To disable the Workflow API — so that callers receive a `403` error and cannot reach the `/api/v2/workflows` endpoints — do the following:
+    As of Langflow version 1.14.0, the Workflow API is enabled by default.
+    To **disable** the Workflow API, so that callers receive a `403` error and cannot reach the `/api/v2/workflows` endpoints, do the following:
     1. In the Langflow `.env` file, set the environment variable to `false`:
        ```
        LANGFLOW_DEVELOPER_API_ENABLED=false
@@ -40435,9 +40434,8 @@ Start with the [Workflow API quickstart](./workflow-api-quickstart) for a step-b
 
 * [Install and start Langflow](/get-started-installation)
 
-    The Workflow API is enabled by default. Its endpoints are gated by the `developer_api_enabled` setting, which defaults to `true`.
-
-    To disable the Workflow API — so that callers receive a `403` error and cannot reach the `/api/v2/workflows` endpoints — do the following:
+    As of Langflow version 1.14.0, the Workflow API is enabled by default.
+    To **disable** the Workflow API, so that callers receive a `403` error and cannot reach the `/api/v2/workflows` endpoints, do the following:
     1. In the Langflow `.env` file, set the environment variable to `false`:
        ```
        LANGFLOW_DEVELOPER_API_ENABLED=false
