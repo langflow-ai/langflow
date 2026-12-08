@@ -130,26 +130,37 @@ async def socialtap_request(
 
 
 class PageCache:
-    """The last page a list component fetched, keyed by the request.
+    """The outcome of the last page a list component fetched, keyed by the request.
 
     A list component has two outputs, the items and Page Info, that read the same
-    page. Each run starts a new cache, and other inputs (another handle, query or
-    cursor, as an agent calling the tool sends) fetch again.
+    page, so both see one answer: the page, or the same error. Each run starts a new
+    cache, and other inputs (another handle, query or cursor, as an agent calling the
+    tool sends) fetch again.
     """
 
     def __init__(self) -> None:
         self._key: tuple[str, tuple[tuple[str, str], ...]] | None = None
-        self._page: dict[str, Any] = {}
+        self._outcome: dict[str, Any] | SocialTapAPIError = {}
 
     async def fetch(self, path: str, *, api_key: Any, timeout: float, params: dict[str, str]) -> dict[str, Any]:
         key = (path, tuple(sorted(params.items())))
         if key != self._key:
-            page = await socialtap_request(path, api_key=api_key, timeout=timeout, params=params)
-            if not isinstance(page["data"], list):
-                msg = "SocialTap API returned a list answer without a list of items."
-                raise SocialTapAPIError(msg)
-            self._page, self._key = page, key
-        return self._page
+            try:
+                self._outcome = await _list_page(path, api_key=api_key, timeout=timeout, params=params)
+            except SocialTapAPIError as exc:
+                self._outcome = exc
+            self._key = key
+        if isinstance(self._outcome, SocialTapAPIError):
+            raise self._outcome
+        return self._outcome
+
+
+async def _list_page(path: str, *, api_key: Any, timeout: float, params: dict[str, str]) -> dict[str, Any]:
+    page = await socialtap_request(path, api_key=api_key, timeout=timeout, params=params)
+    if not isinstance(page["data"], list):
+        msg = "SocialTap API returned a list answer without a list of items."
+        raise SocialTapAPIError(msg)
+    return page
 
 
 def page_rows(page: dict[str, Any]) -> DataFrame:

@@ -98,6 +98,9 @@ class SocialTapSearchPostsComponent(Component):
         self._pages = PageCache()
 
     async def _fetch_page(self) -> dict[str, Any]:
+        # An agent's tool call runs the output on a fresh copy that skipped _pre_run_setup.
+        if getattr(self, "_pages", None) is None:
+            self._pre_run_setup()
         return await self._pages.fetch(
             platform_path(self.platform, SEARCH_PLATFORMS, "search_posts"),
             api_key=self.api_key,

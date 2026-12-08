@@ -6,6 +6,7 @@ paths, headers, query parameters and error handling of the client.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 from unittest.mock import patch
 
@@ -174,6 +175,32 @@ class TestLists:
 
         assert get.call_count == 3
         assert get.call_args_list[1].kwargs["params"]["cursor"] == "next-page"
+
+    async def test_page_info_shares_a_failed_request_with_the_rows(self) -> None:
+        component = _component(SocialTapPostsComponent, platform="tiktok", handle="nasa")
+        failed = _error(502, "upstream_error", "The platform did not answer.")
+        with patch("httpx.AsyncClient.get", side_effect=[failed, _ok(POSTS, PAGE)]) as get:
+            rows = await component.get_posts()
+            info = await component.get_page_info()
+
+        assert get.call_count == 1
+        assert rows["error"][0] == info.data["error"]
+
+    @pytest.mark.parametrize(
+        ("component_class", "values", "method"),
+        [
+            (SocialTapPostsComponent, {"platform": "tiktok", "handle": "nasa"}, "get_posts"),
+            (SocialTapCommentsComponent, {"platform": "youtube", "url": "https://youtu.be/1"}, "get_comments"),
+            (SocialTapSearchPostsComponent, {"platform": "reddit", "query": "langflow"}, "search_posts"),
+        ],
+    )
+    async def test_agent_tool_copy_fetches_without_run_setup(self, component_class, values, method) -> None:
+        # Agent tools call the output on a deep copy that never ran _pre_run_setup.
+        component = deepcopy(_component(component_class, **values))
+        with patch("httpx.AsyncClient.get", return_value=_ok(POSTS, PAGE)):
+            rows = await getattr(component, method)()
+
+        assert list(rows["text"]) == ["First post", None]
 
     async def test_answer_without_a_list_is_an_error(self) -> None:
         with patch("httpx.AsyncClient.get", return_value=_ok(PROFILE)):
