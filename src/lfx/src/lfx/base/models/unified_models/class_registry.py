@@ -15,6 +15,7 @@ import importlib
 # ---------------------------------------------------------------------------
 
 _MODEL_CLASS_IMPORTS: dict[str, tuple[str, str, str | None]] = {
+    "ChatAceDataCloud": ("lfx.base.models.acedatacloud", "ChatAceDataCloud", None),
     "ChatOpenAI": ("langchain_openai", "ChatOpenAI", None),
     "ChatAnthropic": (
         "lfx.base.models.anthropic_chat_model",

@@ -828,6 +828,24 @@ def validate_model_provider_key(
             )
             llm.invoke("test")
 
+        elif decision_provider == "Ace Data Cloud":
+            import httpx
+
+            from lfx.base.models.acedatacloud import API_BASE
+
+            key = secret_value_to_str(variables.get("ACEDATACLOUD_API_KEY"), strip=True)
+            if not key:
+                msg = "Enter the Ace Data Cloud API key."
+                raise ValueError(msg)
+            try:
+                response = httpx.get(
+                    f"{API_BASE}/models", headers={"Authorization": f"Bearer {key}"}, follow_redirects=False, timeout=8
+                )
+                response.raise_for_status()
+            except httpx.HTTPError as exc:
+                msg = "Could not verify the Ace Data Cloud API key. Check the key and model access."
+                raise ValueError(msg) from exc
+
         elif provider == "OpenRouter":
             from http import HTTPStatus
 

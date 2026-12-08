@@ -89,6 +89,10 @@ def get_models_detailed() -> list[list[dict]]:
     from lfx.base.models.provider_registry import get_registered_model_catalogs
 
     active_catalog = [*_STATIC_MODELS_DETAILED, *get_registered_model_catalogs()]
+    # Append the offline suggestion after existing providers that also offer this model ID.
+    active_catalog.append(
+        [{"name": "gpt-4.1-mini", "provider": "Ace Data Cloud", "icon": "Bot", "model_type": "llm", "default": True}]
+    )
     snapshot = get_active_snapshot()
     if snapshot is None:
         return active_catalog
