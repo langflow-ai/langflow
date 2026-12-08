@@ -1843,7 +1843,8 @@ def migration_preflight(
     """
     configure(log_level=log_level, output_file=sys.stderr if as_json else None)
     # Not stripped: a Secret made from this file with --from-file carries its whitespace, so the key is tested with it.
-    key = target_secret_key_file.read_text() if target_secret_key_file else None
+    # Decoded as a Linux target decodes its environment, so bytes that are not UTF-8 reach the check as surrogates.
+    key = target_secret_key_file.read_bytes().decode(errors="surrogateescape") if target_secret_key_file else None
     with interruption_reported("Checks it did not report did not finish.", as_json=as_json):
         ok = asyncio.run(
             _migration_preflight(target_revision or None, key, target_version=target_version or None, as_json=as_json)

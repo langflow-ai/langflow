@@ -311,8 +311,19 @@ async def check_target_key(session: AsyncSession, target_secret_key: str | None)
         "Give the new instance this instance's secret key before its first start; an instance that starts "
         "without one makes its own, which cannot open these values"
     )
-    if not target_secret_key:
+    if target_secret_key is None:
         return CheckResult(name, "warn", f"not checked: pass --target-secret-key-file. {key_note}")
+    rewrite = (
+        "so the step that wrote it probably failed. Write this instance's secret key to it and run the preflight again"
+    )
+    try:
+        target_secret_key.encode()
+    except UnicodeEncodeError:
+        return CheckResult(name, "fail", f"the key file is not UTF-8 text, {rewrite}")
+    key = target_secret_key.strip()
+    # strip() keeps a byte order mark.
+    if not key.lstrip("\ufeff") and target_secret_key != _source_key():
+        return CheckResult(name, "fail", f"the key file holds no key, {rewrite}")
 
     # Tested as the file holds it, trailing newline and all: a Secret created from the
     # file with --from-file carries it to the target, which reads the key as it is.
@@ -320,7 +331,6 @@ async def check_target_key(session: AsyncSession, target_secret_key: str | None)
     summary = result.summary.replace("the configured", "the target's")
     if result.status == "ok":
         return CheckResult(name, "ok", summary, result.problems)
-    key = target_secret_key.strip()
     if key != target_secret_key and (await check_credentials(session, _settings_with_key(key))).status == "ok":
         return CheckResult(
             name,
@@ -431,6 +441,12 @@ async def _rows_owned_by(session: AsyncSession, user_id) -> dict[str, int]:
                 if count:
                     owned[table.name] = owned.get(table.name, 0) + count
     return owned
+
+
+def _source_key() -> str:
+    from langflow.services.deps import get_settings_service
+
+    return get_settings_service().auth_settings.SECRET_KEY.get_secret_value()
 
 
 def _settings_with_key(secret_key: str):

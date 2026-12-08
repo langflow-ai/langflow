@@ -8,6 +8,7 @@ leave the database as it found it.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 import uuid
@@ -107,6 +108,12 @@ async def _add(*rows) -> None:
 
 def _current_key() -> str:
     return get_settings_service().auth_settings.SECRET_KEY.get_secret_value()
+
+
+def _use_source_key(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    # Set in the object's __dict__, because assigning the field makes the settings write the key to
+    # CONFIG_DIR/secret_key, and every test worker builds its settings from that file.
+    monkeypatch.setitem(get_settings_service().auth_settings.__dict__, "SECRET_KEY", SecretStr(key))
 
 
 def _current_key_as_fernet() -> str:
@@ -464,12 +471,16 @@ class TestTargetKey:
     async def test_no_target_key_is_a_warning(self, safe_superuser):  # noqa: ARG002
         assert _check(await run_preflight(), "target key").status == "warn"
 
-    @pytest.mark.parametrize("malformed", ["x" * 40, "@" * 44])
-    async def test_a_malformed_key_fails_cleanly_and_the_other_checks_still_run(
-        self, safe_superuser, monkeypatch, malformed
-    ):
-        from pydantic import SecretStr
+    @pytest.mark.parametrize("blank", ["", "\n", "\ufeff\r\n"], ids=["empty", "newline", "byte order mark"])
+    async def test_a_key_file_with_no_key_fails(self, safe_superuser, blank):  # noqa: ARG002
+        check = _check(await run_preflight(target_secret_key=blank), "target key")
 
+        assert check.status == "fail"
+        assert "holds no key" in check.summary
+
+    async def test_whitespace_that_is_this_instances_key_passes(self, safe_superuser, monkeypatch):
+        whitespace = "\n"
+        _use_source_key(monkeypatch, whitespace)
         await _add(
             Variable(
                 name=f"KEY_{uuid.uuid4().hex[:6]}",
@@ -478,9 +489,51 @@ class TestTargetKey:
                 user_id=safe_superuser.id,
             )
         )
-        # Set in the object's __dict__, because assigning the field makes the settings write the key to
-        # CONFIG_DIR/secret_key, and every test worker builds its settings from that file.
-        monkeypatch.setitem(get_settings_service().auth_settings.__dict__, "SECRET_KEY", SecretStr(malformed))
+
+        report = await run_preflight(target_secret_key=whitespace)
+
+        assert _check(report, "source: credentials").status == "ok"
+        check = _check(report, "target key")
+        assert check.status == "ok", check.summary
+
+    @pytest.mark.parametrize(
+        ("content", "reason"), [(b"", "holds no key"), (b"\x9e\xe9e", "not UTF-8 text")], ids=["empty", "not UTF-8"]
+    )
+    async def test_the_command_exits_non_zero_on_a_key_file_it_cannot_use(
+        self,
+        safe_superuser,  # noqa: ARG002
+        tmp_path,
+        content,
+        reason,
+    ):
+        key_file = tmp_path / "key"
+        key_file.write_bytes(content)
+
+        result = await anyio.run_process(
+            [sys.executable, "-m", "langflow", "migration-preflight", "--json", "--target-secret-key-file", key_file],
+            env={**os.environ, "LANGFLOW_CONFIG_DIR": str(tmp_path)},
+            check=False,
+        )
+
+        report = json.loads(result.stdout.splitlines()[-1])
+        failed = {check["name"]: check["summary"] for check in report["checks"] if check["status"] == "fail"}
+        assert list(failed) == ["target key"]
+        assert reason in failed["target key"]
+        assert result.returncode == 1
+
+    @pytest.mark.parametrize("malformed", ["x" * 40, "@" * 44])
+    async def test_a_malformed_key_fails_cleanly_and_the_other_checks_still_run(
+        self, safe_superuser, monkeypatch, malformed
+    ):
+        await _add(
+            Variable(
+                name=f"KEY_{uuid.uuid4().hex[:6]}",
+                value=encrypt_api_key("sk-real"),
+                type=CREDENTIAL_TYPE,
+                user_id=safe_superuser.id,
+            )
+        )
+        _use_source_key(monkeypatch, malformed)
 
         report = await run_preflight(target_secret_key=malformed)
 
