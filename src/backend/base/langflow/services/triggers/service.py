@@ -379,7 +379,12 @@ class TriggerService(Service):
         if row.kind in SLACK_TRIGGER_KINDS:
             await _arm_slack(session, row, connection_ids=connection_ids)
         if row.kind in source_kinds():
-            from langflow.services.triggers.source_arming import check_ready, normalize_source_config, resolve_arming
+            from langflow.services.triggers.source_arming import (
+                check_ready,
+                normalize_source_config,
+                require_stored_credential,
+                resolve_arming,
+            )
 
             config = normalize_source_config(row.kind, row.config or {})
             arming = await resolve_arming(session, kind=row.kind, owner_id=row.user_id, config=config)
@@ -387,6 +392,9 @@ class TriggerService(Service):
                 msg = "The source connection changed while enabling. Try again."
                 raise ValueError(msg)
             await check_ready(session, kind=row.kind, arming=arming, config=config)
+            # Before any provider admission: an account nobody verified must
+            # not take a receiver reservation its real owner then cannot get.
+            await require_stored_credential(session, kind=row.kind, arming=arming)
             changed = (
                 row.connection_id != arming.connection_id
                 or (row.config or {}).get("mechanism_id") != arming.mechanism_id

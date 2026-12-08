@@ -53,7 +53,7 @@ dependencies = [
     "lfx-servicenow>=0.1.1,<1.0.0",
     "lfx-telegram>=0.1.1,<1.0.0",
     "lfx-github>=0.1.2,<1.0.0",
-    "lfx-whatsapp>=0.1.1,<1.0.0",
+    "lfx-whatsapp>=0.1.2,<1.0.0",
     # langflow-extensions:bundle-deps-end
 ]
 
