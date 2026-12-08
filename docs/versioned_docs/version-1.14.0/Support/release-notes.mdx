@@ -1,0 +1,139 @@
+---
+title: Langflow release notes
+slug: /release-notes
+---
+
+import Icon from "@site/src/components/icon";
+import McpIcon from '@site/static/logos/mcp-icon.svg';
+
+This page summarizes significant changes to Langflow in each release.
+For all changes, see the [Changelog](https://github.com/langflow-ai/langflow/releases/latest).
+
+Due to strict SemVer requirements, Langflow Desktop can have different patch versions than the core Langflow OSS Python package, but the major and minor versions are aligned.
+
+## Prepare to upgrade
+
+For an existing 1.11.x Python installation, follow [Upgrade from Langflow 1.11.x](/get-started-installation#upgrade-from-langflow-111).
+An in-place package upgrade can retain incompatible optional providers from the old full installation.
+The procedure uses a new environment with the `bundles` extra and preserves the instance's database, encryption key, files, and knowledge storage.
+Keep backups taken before the first new-version startup so you can restore them if needed.
+
+:::warning
+Whenever possible, the Langflow team recommends installing new Langflow versions in a new virtual environment or VM before upgrading your primary installation.
+This allows you to [import flows](/concepts-flows-import#import-a-flow) from your existing installation and test them in the new version without disrupting your existing installation.
+In the event of breaking changes or bugs, your existing installation is preserved in a stable state.
+:::
+
+To avoid the impact of potential breaking changes and test new versions, the Langflow team recommends the following upgrade process:
+
+1. Recommended: [Export your projects](/api-projects#export-a-project) to create backups of your flows:
+
+    ```bash
+    curl -X GET \
+    "$LANGFLOW_SERVER_URL/api/v1/projects/download/$PROJECT_ID" \
+      -H "accept: application/json" \
+      -H "x-api-key: $LANGFLOW_API_KEY"
+    ```
+
+   To export flows from the visual editor, see [Import and export flows](/concepts-flows-import).
+
+2. Install the new version:
+
+   * **Langflow OSS Python package**: Install the new version in a new virtual environment. For instructions, see [Install and run the Langflow OSS Python package](/get-started-installation#install-and-run-the-langflow-oss-python-package).
+   * **Langflow Docker image**: Run the new image in a separate container, or upgrade your existing image. For more information, see [Upgrade the Langflow Docker image](/deployment-docker#upgrade-the-langflow-docker-image).
+   * **Langflow Desktop**: To upgrade in place, open Langflow Desktop, and then click **Upgrade Available** in the Langflow header. If you want to isolate the new version, you must install Langflow Desktop on a separate physical or virtual machine, and then [import your flows](/concepts-flows-import) to the new installation.
+
+3. [Import your flows](/concepts-flows-import) to test them in the new version, [upgrading components](/concepts-components#component-versions) as needed.
+
+    When upgrading components, you can use the **Create backup flow before updating** option if you didn't previously export your flows.
+
+4. If you installed the new version in isolation, upgrade your primary installation after testing the new version.
+
+    If you made changes to your flows in the isolated installation, you might want to export and import those flows back to your upgraded primary installation so you don't have to repeat the component upgrade process.
+
+## 1.14.x
+
+Highlights of this release include the following changes. For all changes, see the [Changelog](https://github.com/langflow-ai/langflow/releases/latest).
+
+### Breaking changes
+
+- Python 3.10 support is discontinued
+
+    Python 3.10 is end of life, and Langflow 1.14 no longer supports it.
+    Install Langflow with Python 3.11 through 3.14.
+    Python 3.15 support remains in preview.
+
+    For installation requirements, see [Install Langflow](/get-started-installation#install-and-run-the-langflow-oss-python-package).
+
+- Workflow API: global variables move to the request body
+
+    The `X-LANGFLOW-GLOBAL-VAR-*` request headers are no longer accepted. A request that sends them returns `400 LEGACY_GLOBAL_VAR_HEADER`.
+    Pass global variables in the request body `globals` object instead. The `globals` field is supported only in `sync` mode; sending it with `mode: stream` or `mode: background` returns `422 MODE_UNSUPPORTED_FIELDS`.
+
+- Workflow API: Human Input flows require background mode
+
+    Running a flow that contains a Human Input component in `sync` or `stream` mode now returns `400 HITL_REQUIRES_BACKGROUND` instead of running both branches unapproved. Run such flows with `mode: background` and resume them with the chosen decision.
+    For more information, see [Workflow API](./workflow-api).
+
+- Workflow API: read a 404's `code` at the top level
+
+    A `404` from the Workflow API, such as `FLOW_NOT_FOUND` or `JOB_NOT_FOUND`, returns `error`, `code`, and `message` at the top level of the body, as described in [Error response format](../API-Reference/workflows-api.mdx#error-response-format).
+    On an install that runs without the frontend (`langflow run --backend-only`), the body also repeats the same object under `detail`, so clients that read `body["detail"]["code"]` keep working. That copy is deprecated: read the top-level fields.
+    Other error statuses, such as `403`, `409`, and `500`, keep their error object under `detail`.
+    Job timestamps (`created_timestamp` on a status poll and `created_at` in the pending list) now always include a UTC offset, also on SQLite.
+
+- Parser: templates only support top-level fields
+
+    A **Parser** template that reads a nested value, such as `{customer[name]}`, or an attribute, such as `{text.upper}`, now fails with the error `Parser templates only support top-level field names`.
+    Flows saved in an earlier release keep their **Parser** version until you update the component, with two exceptions that change as soon as you upgrade: flows in the **Shareable Playground**, and all flows on a server that [blocks custom components](../Deployment/deployment-block-custom-components.mdx).
+    To fix a template, extract the nested value into its own field before the **Parser** component.
+    For more information, see [Parser](../Components/parser.mdx).
+
+### New features
+
+- Connections
+
+    Langflow 1.14 includes new persistent connections to Jira Cloud, GitHub, GitLab, Confluence Cloud, ServiceNow, Telegram, and WhatsApp Business accounts.
+    For more information, see [Connections](./connections).
+
+- Secret-key audit and rotation
+
+    The Langflow CLI command `langflow secrets audit` reads stored encrypted values, and `langflow secrets rotate` rewraps the secret values under a new root key.
+    For more information, see [langflow secrets audit](./configuration-cli#langflow-secrets-audit) and [langflow secrets rotate](./configuration-cli#langflow-secrets-rotate).
+
+- Evaluations
+
+    Langflow 1.14 can run a flow against a dataset of test cases and return a score for every answer.
+    The feature is on by default. To turn it off, set `LANGFLOW_FEATURE_EVALS=false`.
+    For more information, see [Evaluate flows](./evaluations).
+
+- Decision models
+
+    A decision model answers one fixed question about text and returns probabilities instead of generated text.
+    The **Smart Router** component can call the same decision models in **Decision Model** mode, and uses the probabilities to choose a route.
+    Enable a model under **Decision Models** in **Model Providers** before either component can select it.
+    For more information, see [Decision Model](./decision-model) and [Decision Model mode](./smart-router#decision-model-mode).
+
+## 1.13.x
+
+For 1.13.x release notes, see the [1.13.x documentation](@site/versioned_docs/version-1.13.0/Support/release-notes.mdx).
+
+## 1.12.x
+
+For 1.12.x release notes, see the [1.12.x documentation](@site/versioned_docs/version-1.12.0/Support/release-notes.mdx).
+
+## 1.11.x
+
+For 1.11.x release notes, see the [1.11.x documentation](https://docs.langflow.org/1.11.0/release-notes).
+
+## 1.10.x
+
+For 1.10.x release notes, see the [1.10.x documentation](https://docs.langflow.org/1.10.0/release-notes).
+
+## 1.9.x
+
+For 1.9.x release notes, see the [1.9.x documentation](https://docs.langflow.org/1.9.0/release-notes).
+
+## Earlier releases
+
+See the [Changelog](https://github.com/langflow-ai/langflow/releases).
