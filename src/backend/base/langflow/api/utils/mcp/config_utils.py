@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import platform
 from asyncio.subprocess import create_subprocess_exec
 from datetime import datetime, timezone
@@ -242,6 +243,23 @@ async def validate_mcp_server_for_project(
         )
 
 
+async def communicate_or_kill(proc: asyncio.subprocess.Process) -> tuple[bytes, bytes]:
+    """Wait for a subprocess, killing and reaping it if the wait is interrupted.
+
+    ``proc.communicate()`` raises ``asyncio.CancelledError`` when the request is
+    cancelled or times out. That is a ``BaseException``, so ``except OSError``
+    blocks do not see it and the child would keep running with open pipes.
+    """
+    try:
+        return await proc.communicate()
+    except BaseException:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await asyncio.shield(proc.wait())
+        raise
+
+
 async def get_url_by_os(host: str, port: int, url: str) -> str:
     """Get the URL by operating system."""
     os_type = platform.system()
@@ -255,7 +273,7 @@ async def get_url_by_os(host: str, port: int, url: str) -> str:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, _ = await proc.communicate()
+            stdout, _ = await communicate_or_kill(proc)
 
             if proc.returncode == 0 and stdout.strip():
                 wsl_ip = stdout.decode().strip().split()[0]  # Get first IP address
