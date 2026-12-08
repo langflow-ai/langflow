@@ -213,9 +213,9 @@ async def fetch_file_object(file_id: uuid.UUID, current_user: CurrentActiveUser,
     file = await authorized_or_owner_scoped(
         session,
         UserFile,
-        id_column=UserFile.id,
+        id_column=col(UserFile.id),
         resource_id=file_id,
-        owner_column=UserFile.user_id,
+        owner_column=col(UserFile.user_id),
         owner_id=current_user.id,
     )
 

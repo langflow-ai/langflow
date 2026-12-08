@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from uuid import UUID
 
-    from sqlalchemy.orm.attributes import InstrumentedAttribute
+    from sqlalchemy.orm import Mapped
     from sqlmodel.ext.asyncio.session import AsyncSession
 
 T = TypeVar("T")
@@ -35,9 +35,9 @@ async def authorized_or_owner_scoped(
     session: AsyncSession,
     model: type[T],
     *,
-    id_column: InstrumentedAttribute,
+    id_column: Mapped[UUID | None],
     resource_id: UUID,
-    owner_column: InstrumentedAttribute,
+    owner_column: Mapped[UUID | None],
     owner_id: UUID,
     for_update: bool = False,
 ) -> T | None:

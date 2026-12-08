@@ -182,9 +182,9 @@ async def get_deployment(
     return await authorized_or_owner_scoped(
         db,
         Deployment,
-        id_column=Deployment.id,
+        id_column=col(Deployment.id),
         resource_id=deployment_uuid,
-        owner_column=Deployment.user_id,
+        owner_column=col(Deployment.user_id),
         owner_id=user_id,
     )
 
