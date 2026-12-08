@@ -221,6 +221,7 @@ class TestLinkedIn:
             {"url": "https://example.com/in/ada"},
             {"url": "https://linkedin.com.evil.test/in/ada"},
             {"url": "ftp://www.linkedin.com/in/ada"},
+            {"url": "https://[www.linkedin.com/in/ada"},
             {"page_type": "group"},
         ],
     )

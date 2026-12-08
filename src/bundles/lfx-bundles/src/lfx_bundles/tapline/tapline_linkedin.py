@@ -29,10 +29,13 @@ PAGE_TYPES = list(TEXT_FIELDS)
 def linkedin_url(value: object) -> str:
     """Return the URL when it is an http(s) link on linkedin.com, or raise."""
     url = str(value or "").strip()
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
+    msg = f"Enter a LinkedIn URL, such as https://www.linkedin.com/company/langflow; got {url!r}."
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+    except ValueError as exc:
+        raise TaplineAPIError(msg) from exc
     if parsed.scheme not in {"http", "https"} or not (host == "linkedin.com" or host.endswith(".linkedin.com")):
-        msg = f"Enter a LinkedIn URL, such as https://www.linkedin.com/company/langflow; got {url!r}."
         raise TaplineAPIError(msg)
     return url
 
