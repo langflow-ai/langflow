@@ -356,6 +356,47 @@ async def test_second_connection_cannot_claim_same_verified_bot(trigger_owner, o
 
 
 @pytest.mark.usefixtures("discord_provider")
+async def test_token_less_connection_cannot_claim_a_bot_before_its_owner(trigger_owner, owned_flow, monkeypatch):
+    """A bot id the client typed in does not prove who holds the bot token."""
+    BotTransport([BOT, APP]).install(monkeypatch)
+    async with session_scope() as session:
+        other = User(username=f"discord-other-{uuid4().hex}", password="not-a-login", is_active=True)  # noqa: S106
+        session.add(other)
+        await session.flush()
+        flow = Flow(name="forged Discord", user_id=other.id, data={"nodes": [], "edges": []})
+        session.add(flow)
+        await session.flush()
+        other_id, flow_id = other.id, flow.id
+        forged = await DatabaseConnectionResolverService().create(
+            session,
+            user=other,
+            payload=ConnectionCreate(
+                provider_key="discord",
+                name="bot",
+                display_name="forged",
+                executing_identity={"identity": "bot", "account": {"id": BOT["id"], "display": "example_bot"}},
+                allow_non_interactive=True,
+            ),
+        )
+        assert not forged.has_credentials
+    claimed = await reconcile(flow_id, other_id)
+    async with session_scope() as session:
+        row = await session.get(Trigger, claimed.id)
+        with pytest.raises(SourceConfigurationError, match="no verified credential"):
+            await TriggerService().enable(session, row=row)
+    async with session_scope() as session:
+        assert not (await session.exec(select(TriggerSubscription))).all()
+
+    await connection(trigger_owner)
+    owned = await reconcile(owned_flow, trigger_owner)
+    async with session_scope() as session:
+        row = await session.get(Trigger, owned.id)
+        await TriggerService().enable(session, row=row)
+        receiver = (await session.exec(select(TriggerSubscription))).one()
+        assert (receiver.trigger_id, receiver.provider_subscription_id) == (row.id, f"bot:{BOT['id']}")
+
+
+@pytest.mark.usefixtures("discord_provider")
 async def test_missing_background_consent_is_rejected(trigger_owner, owned_flow, monkeypatch):
     BotTransport([BOT, APP]).install(monkeypatch)
     await connection(trigger_owner, allow=False)
