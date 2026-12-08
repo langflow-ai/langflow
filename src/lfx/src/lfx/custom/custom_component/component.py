@@ -560,7 +560,7 @@ class Component(CustomComponent):
         # shares cached output.value across concurrent requests (first result leaks to all).
         try:
             new_component._outputs_map = deepcopy(self._outputs_map, memo)
-        except Exception:
+        except Exception:  # noqa: BLE001
             # Why: an output.value can hold a non-deepcopyable object (e.g. a Langfuse
             # handler whose __new__ needs kw-only args); without this every tool call fails.
             logger.warning(
@@ -589,7 +589,7 @@ class Component(CustomComponent):
             try:
                 # Attempt to deepcopy the entire input object
                 new_inputs[k] = deepcopy(v, memo)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # If deepcopy fails (e.g. due to RLock), handle the value carefully.
                 # Pydantic's model_copy(deep=False) creates a shallow copy.
                 logger.warning(
@@ -601,7 +601,7 @@ class Component(CustomComponent):
                 input_copy = v.model_copy()
                 try:
                     input_copy.value = deepcopy(v.value, memo)
-                except Exception:
+                except Exception:  # noqa: BLE001
                     # Keep the original value (shallow copy) if it can't be deepcopied.
                     # WARNING: this shares a mutable reference between original and copy.
                     logger.warning(
