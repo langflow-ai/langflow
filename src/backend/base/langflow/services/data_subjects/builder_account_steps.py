@@ -82,7 +82,9 @@ async def erase_messages_elsewhere(session: AsyncSession, ctx: EraseContext) -> 
 
 async def erase_session_summaries_elsewhere(session: AsyncSession, ctx: EraseContext) -> int:
     """Rolling chat summaries of the person's own messages in flows owned by other people."""
-    return await delete_batch(session, SessionMemoryStateTable, SessionMemoryStateTable.user_id == ctx.subject_user_id)
+    return await delete_batch(
+        session, SessionMemoryStateTable, col(SessionMemoryStateTable.user_id) == ctx.subject_user_id
+    )
 
 
 async def erase_transactions_elsewhere(session: AsyncSession, ctx: EraseContext) -> int:

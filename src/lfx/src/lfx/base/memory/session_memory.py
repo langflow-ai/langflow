@@ -190,7 +190,7 @@ async def load_auto_history(
         sizes = [message_tokens(m, budget) for m in rows]
 
         notes = _notes_message(state, scope["session_id"])
-        used = estimate_tokens(notes.text) if notes else 0
+        used = estimate_tokens(_text(notes)) if notes else 0
         kept: list[Message] = []
         for message, size in zip(reversed(rows), reversed(sizes), strict=True):
             if kept and used + size > budget.high + budget.message_cap:
@@ -337,7 +337,8 @@ def format_messages_block(messages: Sequence[Message], budget: Budget | None = N
     for message in messages:
         role = "Assistant" if message.sender == MESSAGE_SENDER_AI else "User"
         # File names stay out of the prompt (privacy, size); only the count is kept.
-        files = f" [attached {len(message.files)} file(s)]" if getattr(message, "files", None) else ""
+        attached = getattr(message, "files", None) or []
+        files = f" [attached {len(attached)} file(s)]" if attached else ""
         lines.append(f"{role}: {_sanitize(cap_text(_text(message), cap))}{files}")
     return "<messages>\n" + "\n".join(lines) + "\n</messages>"
 

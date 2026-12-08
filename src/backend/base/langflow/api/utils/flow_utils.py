@@ -282,7 +282,7 @@ async def cascade_delete_flow(
         # it might cause unexpected behaviors because the session id could still be
         # used elsewhere to search for these messages.
         await session.exec(delete(MessageTable).where(MessageTable.flow_id == flow_id))
-        await session.exec(delete(SessionMemoryStateTable).where(SessionMemoryStateTable.flow_id == flow_id))
+        await session.exec(delete(SessionMemoryStateTable).where(col(SessionMemoryStateTable.flow_id) == flow_id))
         await session.exec(delete(TransactionTable).where(TransactionTable.flow_id == flow_id))
         await session.exec(delete(VertexBuildTable).where(VertexBuildTable.flow_id == flow_id))
         await detach_flow_from_evaluations(session, flow_id)

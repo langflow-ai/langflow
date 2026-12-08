@@ -764,7 +764,8 @@ async def delete_shared_messages_session(
         await session.exec(stmt)
         await session.exec(
             delete(SessionMemoryStateTable).where(
-                SessionMemoryStateTable.flow_id == virtual_flow_id, SessionMemoryStateTable.session_id == session_id
+                col(SessionMemoryStateTable.flow_id) == virtual_flow_id,
+                col(SessionMemoryStateTable.session_id) == session_id,
             )
         )
     except Exception as e:

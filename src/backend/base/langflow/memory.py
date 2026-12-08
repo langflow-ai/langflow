@@ -145,11 +145,11 @@ def _get_variable_query(
         if order_by not in ALLOWED_MESSAGE_ORDER_FIELDS:
             msg = f"Invalid order_by field: {order_by}"
             raise ValueError(msg)
-        col = getattr(MessageTable, order_by).desc() if order == "DESC" else getattr(MessageTable, order_by).asc()
-        stmt = stmt.order_by(col)
+        order_col = getattr(MessageTable, order_by).desc() if order == "DESC" else getattr(MessageTable, order_by).asc()
+        stmt = stmt.order_by(order_col)
         if order_by == "timestamp":
             # Only makes the order of exact-timestamp ties deterministic (it was undefined before).
-            id_col = MessageTable.id.desc() if order == "DESC" else MessageTable.id.asc()
+            id_col = col(MessageTable.id).desc() if order == "DESC" else col(MessageTable.id).asc()
             stmt = stmt.order_by(id_col)
     if limit:
         stmt = stmt.limit(limit)
@@ -443,7 +443,11 @@ async def adelete_messages(
         # Determine which field to filter by
         filter_column = MessageTable.context_id if context_id else MessageTable.session_id
         filter_value = context_id if context_id else session_id
-        scope = (col(filter_column) == filter_value, MessageTable.flow_id == flow_id, MessageTable.user_id == user_id)
+        scope = (
+            col(filter_column) == filter_value,
+            col(MessageTable.flow_id) == flow_id,
+            col(MessageTable.user_id) == user_id,
+        )
 
         async with reset_folded_session_memory(session, *scope):
             await session.exec(delete(MessageTable).where(*scope).execution_options(synchronize_session="fetch"))
@@ -799,8 +803,8 @@ async def asave_session_memory_state(
                 update(SessionMemoryStateTable)
                 .where(
                     *scope,
-                    SessionMemoryStateTable.id == expected_state_id,
-                    SessionMemoryStateTable.version == expected_version,
+                    col(SessionMemoryStateTable.id) == expected_state_id,
+                    col(SessionMemoryStateTable.version) == expected_version,
                 )
                 .values(
                     version=expected_version + 1,
@@ -867,7 +871,7 @@ async def aget_messages_between(
                 MessageTable.session_id == session_id,
                 MessageTable.error == False,  # noqa: E712
                 # category is nullable: NULL rows are normal messages.
-                or_(col(MessageTable.category).is_(None), MessageTable.category != "error"),
+                or_(col(MessageTable.category).is_(None), col(MessageTable.category) != "error"),
                 or_(
                     col(MessageTable.timestamp) < before_ts,
                     and_(col(MessageTable.timestamp) == before_ts, col(MessageTable.id) < before_id),
@@ -917,7 +921,7 @@ async def _message_groups(db: AsyncSession, *message_filters) -> list[tuple]:
             func.min(MessageTable.timestamp),
         )
         .where(*message_filters, col(MessageTable.user_id).isnot(None), col(MessageTable.flow_id).isnot(None))
-        .group_by(MessageTable.flow_id, MessageTable.user_id, MessageTable.session_id)
+        .group_by(col(MessageTable.flow_id), col(MessageTable.user_id), col(MessageTable.session_id))
     )
     return list(rows.all())
 
@@ -940,9 +944,9 @@ async def reset_folded_session_memory(db: AsyncSession, *message_filters):
         await db.exec(
             delete(SessionMemoryStateTable)
             .where(
-                SessionMemoryStateTable.flow_id == flow_id,
-                SessionMemoryStateTable.user_id == user_id,
-                SessionMemoryStateTable.session_id == session_id,
+                col(SessionMemoryStateTable.flow_id) == flow_id,
+                col(SessionMemoryStateTable.user_id) == user_id,
+                col(SessionMemoryStateTable.session_id) == session_id,
                 col(SessionMemoryStateTable.cursor_timestamp) >= oldest,
             )
             .execution_options(synchronize_session=False)
@@ -983,12 +987,12 @@ async def rename_session_memory(db: AsyncSession, messages: Sequence[MessageTabl
     yield
     await db.flush()
     for flow_id, user_id in scopes:
-        scope = (SessionMemoryStateTable.flow_id == flow_id, SessionMemoryStateTable.user_id == user_id)
+        scope = (col(SessionMemoryStateTable.flow_id) == flow_id, col(SessionMemoryStateTable.user_id) == user_id)
         # A stale row at the destination would break the unique scope.
         await db.exec(
-            delete(SessionMemoryStateTable).where(*scope, SessionMemoryStateTable.session_id == new_session_id)
+            delete(SessionMemoryStateTable).where(*scope, col(SessionMemoryStateTable.session_id) == new_session_id)
         )
-        old_rows = SessionMemoryStateTable.session_id == old_session_id
+        old_rows = col(SessionMemoryStateTable.session_id) == old_session_id
         if merging[flow_id, user_id]:
             await db.exec(delete(SessionMemoryStateTable).where(*scope, old_rows))
         else:

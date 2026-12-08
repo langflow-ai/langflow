@@ -509,9 +509,11 @@ async def handle_on_custom_event(
     event: dict[str, Any],
     agent_message: Message,
     send_message_callback: SendMessageFunctionType,
-    _send_token_callback: OnTokenFunctionType | None,
+    send_token_callback: OnTokenFunctionType | None,  # noqa: ARG001
     start_time: float,
-    **_kwargs: Any,
+    *,
+    had_streaming: bool = False,  # noqa: ARG001
+    message_id: str | None = None,  # noqa: ARG001
 ) -> tuple[Message, float]:
     """Show a compaction of the run's context in the chat message while the run streams."""
     data = event.get("data")

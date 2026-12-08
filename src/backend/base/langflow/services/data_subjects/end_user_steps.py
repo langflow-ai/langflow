@@ -91,7 +91,7 @@ async def erase_session_summaries(session: AsyncSession, ctx: EraseContext) -> i
     return await delete_batch(
         session,
         SessionMemoryStateTable,
-        SessionMemoryStateTable.user_id == _keys(ctx).message_owner_id,
+        col(SessionMemoryStateTable.user_id) == _keys(ctx).message_owner_id,
         _in_scope(SessionMemoryStateTable.flow_id, ctx),
     )
 
