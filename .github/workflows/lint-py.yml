@@ -2,39 +2,46 @@ name: Lint Python
 
 on:
   workflow_call:
-    inputs:
-      ref:
-        description: "(Optional) Ref to checkout"
-        required: false
-        type: string
   workflow_dispatch:
     inputs:
-      ref:
-        description: "(Optional) Ref to checkout"
+      branch:
+        description: "(Optional) Branch to checkout"
         required: false
         type: string
+env:
+  POETRY_VERSION: "1.8.2"
+
 
 jobs:
   lint:
-    name: Run ty
+    name: Run Mypy
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    strategy:
+      matrix:
+        python-version:
+          - "3.14"
+          - "3.13"
+          - "3.12"
+          - "3.11"
+          - "3.10"
     steps:
       - name: Check out the code at a specific ref
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref || github.ref }}
-          persist-credentials: false
+          ref: ${{ inputs.branch || github.ref }}
+          persist-credentials: true
       - name: "Setup Environment"
         uses: astral-sh/setup-uv@v10.0.0
         with:
           version: latest-known
           enable-cache: true
           cache-dependency-glob: "uv.lock"
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
           prune-cache: false
-      - name: Run ty
-        run: make lint
+      - name: Install the project
+        run: uv sync
+      - name: Run Mypy
+        run: |
+          uv run mypy --namespace-packages -p "langflow"
         env:
-          TY_OUTPUT_FORMAT: github
+          GITHUB_TOKEN: ${{ secrets.github_token }}
