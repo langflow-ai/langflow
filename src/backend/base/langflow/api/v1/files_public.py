@@ -36,12 +36,19 @@ router = APIRouter(tags=["Files"], prefix="/files/public", include_in_schema=Fal
 # The types the Chat Input accepts; nothing else can reach a run from the playground's attach button.
 PUBLIC_ATTACHMENT_EXTENSIONS = frozenset(TEXT_FILE_TYPES + IMG_FILE_TYPES)
 UNSUPPORTED_ATTACHMENT_DETAIL = "This file type can't be attached."
+# The stored name is "<19-character UTC time>_<32 hex>_<name>", and storage holds a name of at most 255 bytes.
+MAX_ATTACHMENT_NAME_BYTES = 255 - (19 + 1) - (32 + 1)
 
 
 def _check_attachment_name(file_name: str | None) -> None:
     if not file_name:
         raise HTTPException(status_code=HTTPStatus.UNSUPPORTED_MEDIA_TYPE, detail=UNSUPPORTED_ATTACHMENT_DETAIL)
     _get_validated_path_segment(file_name, label="file name")
+    if len(file_name.encode("utf-8")) > MAX_ATTACHMENT_NAME_BYTES:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail=f"File name is too long. Maximum {MAX_ATTACHMENT_NAME_BYTES} bytes allowed.",
+        )
     if PurePath(file_name).suffix.lower().removeprefix(".") not in PUBLIC_ATTACHMENT_EXTENSIONS:
         raise HTTPException(status_code=HTTPStatus.UNSUPPORTED_MEDIA_TYPE, detail=UNSUPPORTED_ATTACHMENT_DETAIL)
 
