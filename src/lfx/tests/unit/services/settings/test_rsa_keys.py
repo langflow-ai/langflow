@@ -1,4 +1,6 @@
+import errno
 import os
+import stat
 
 import jwt
 import pytest
@@ -10,6 +12,7 @@ from lfx.services.settings.utils import keys_not_persisted
 from pydantic import SecretStr
 
 skip_as_root = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write read-only files")
+skip_on_windows = pytest.mark.skipif(os.name == "nt", reason="Windows has no group or other permission bits")
 
 
 def _new_private_key() -> str:
@@ -38,6 +41,10 @@ def _key_files(config_dir) -> list:
 
 def _rerun_validators(settings: AuthSettings) -> None:
     settings.SUPERUSER = "x"
+
+
+def _mode(path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
 
 
 def test_replaced_private_key_file_keeps_tokens_verifying(tmp_path):
@@ -145,3 +152,61 @@ def test_keys_not_persisted_derives_public_key_and_leaves_files(tmp_path):
 
     assert load_pem_public_key(settings.PUBLIC_KEY.encode()) == _public_key_of(new_private_key)
     assert [path.read_bytes() for path in _key_files(tmp_path)] == contents
+
+
+@skip_on_windows
+def test_loose_private_key_file_is_restricted_without_a_rewrite(tmp_path):
+    AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+    key_file = tmp_path / "private_key.pem"
+    key_file.chmod(0o644)
+    contents, modified = key_file.read_bytes(), key_file.stat().st_mtime_ns
+
+    settings = AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+    _rerun_validators(settings)
+
+    assert _mode(key_file) == 0o600
+    assert (key_file.read_bytes(), key_file.stat().st_mtime_ns) == (contents, modified)
+    _assert_tokens_verify(settings)
+
+
+@skip_on_windows
+def test_owner_only_private_key_file_keeps_its_mode(tmp_path):
+    AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+    key_file = tmp_path / "private_key.pem"
+    key_file.chmod(0o400)
+
+    settings = AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+    _rerun_validators(settings)
+
+    assert _mode(key_file) == 0o400
+    _assert_tokens_verify(settings)
+
+
+def test_private_key_file_that_cannot_be_restricted_does_not_block_startup(tmp_path, monkeypatch):
+    AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+    (tmp_path / "private_key.pem").chmod(0o644)
+    calls = []
+
+    def read_only_mount(path):
+        calls.append(path)
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    monkeypatch.setattr("lfx.services.settings.utils.set_secure_permissions", read_only_mount)
+
+    settings = AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+    _rerun_validators(settings)
+
+    assert calls
+    _assert_tokens_verify(settings)
+
+
+@skip_on_windows
+def test_keys_not_persisted_leaves_private_key_permissions(tmp_path):
+    AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+    key_file = tmp_path / "private_key.pem"
+    key_file.chmod(0o644)
+
+    with keys_not_persisted():
+        AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+
+    assert _mode(key_file) == 0o644
