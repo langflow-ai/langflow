@@ -19,7 +19,7 @@ keywords = ["langflow", "lfx", "extension", "bundle", "providers"]
 # ``pip install "lfx-bundles[all]"``. The NVIDIA components use provider
 # credential and redirect helpers available from LFX 1.13.0.dev21.
 dependencies = [
-    "lfx>=1.14.0.dev0,<2.0.0",
+    "lfx>=1.15.0.dev0,<2.0.0",
 ]
 
 [project.optional-dependencies]

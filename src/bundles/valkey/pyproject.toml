@@ -29,7 +29,7 @@ keywords = ["langflow", "lfx", "extension", "bundle", "valkey"]
 #   requires Glide and is unsupported on Windows and Python 3.15. The Python 3.15
 #   source build omits the generated glide_shared.protobuf package.
 dependencies = [
-    "lfx>=1.14.0.dev0,<2.0.0",
+    "lfx>=1.15.0.dev0,<2.0.0",
     "langchain-aws[valkey]>=1.4.1,<2.0.0; sys_platform != 'win32' and python_version < '3.15'",
     "langchain-aws>=1.4.1,<2.0.0; sys_platform == 'win32' or python_version >= '3.15'",
     "langchain-community>=0.4.1,<1.0.0",

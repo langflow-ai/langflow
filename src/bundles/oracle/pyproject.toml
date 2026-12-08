@@ -24,7 +24,7 @@ keywords = ["langflow", "lfx", "extension", "bundle", "oracle", "oracledb", "vec
 #   Oracle document loaders the components wrap.  Pins match the former
 #   ``langflow-base[oracledb]`` extra this bundle replaces.
 dependencies = [
-    "lfx>=1.14.0.dev0,<2.0.0",
+    "lfx>=1.15.0.dev0,<2.0.0",
     "oracledb>=2.2.0,<4.0.0; python_version < '3.15'",
     "oracledb>=26.0.1,<27.0.0; python_version >= '3.15'",
     "langchain-oracledb>=1.5.0,<2.0.0",
