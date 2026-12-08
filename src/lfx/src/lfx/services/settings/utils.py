@@ -184,6 +184,10 @@ def write_public_key_to_file(path: Path, value: str) -> None:
 def write_rsa_key_files_if_changed(
     private_key_path: Path, public_key_path: Path, private_key_pem: str, public_key_pem: str
 ) -> None:
+    if not _keys_persisted.get():
+        # Nothing may be written, so there is nothing to compare. Reading the key
+        # files here would only fail a read-only tool on a file it does not need.
+        return
     if not private_key_path.exists() or read_secret_from_file(private_key_path).split() != private_key_pem.split():
         write_secret_to_file(private_key_path, private_key_pem)
     else:

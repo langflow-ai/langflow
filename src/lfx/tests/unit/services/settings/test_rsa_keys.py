@@ -154,6 +154,21 @@ def test_keys_not_persisted_derives_public_key_and_leaves_files(tmp_path):
     assert [path.read_bytes() for path in _key_files(tmp_path)] == contents
 
 
+@skip_as_root
+def test_keys_not_persisted_starts_with_a_private_key_setting_and_unreadable_key_files(tmp_path, monkeypatch):
+    private_key = _new_private_key()
+    monkeypatch.setenv("LANGFLOW_PRIVATE_KEY", private_key)
+    AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+    for path in _key_files(tmp_path):
+        path.chmod(0o000)
+
+    with keys_not_persisted():
+        settings = AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
+
+    assert settings.PRIVATE_KEY.get_secret_value() == private_key
+    _assert_tokens_verify(settings)
+
+
 @skip_on_windows
 def test_loose_private_key_file_is_restricted_without_a_rewrite(tmp_path):
     AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM="RS256")
