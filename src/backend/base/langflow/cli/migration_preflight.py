@@ -313,9 +313,17 @@ async def check_target_key(session: AsyncSession, target_secret_key: str | None)
     )
     if target_secret_key is None:
         return CheckResult(name, "warn", f"not checked: pass --target-secret-key-file. {key_note}")
+    rewrite = (
+        "so the step that wrote it probably failed. Write this instance's secret key to it and run the preflight again"
+    )
+    try:
+        target_secret_key.encode()
+    except UnicodeEncodeError:
+        return CheckResult(name, "fail", f"the key file is not UTF-8 text, {rewrite}")
     key = target_secret_key.strip()
-    if not key:
-        return CheckResult(name, "fail", f"the key file holds no key. {key_note}")
+    # strip() keeps a byte order mark.
+    if not key.lstrip("\ufeff") and target_secret_key != _source_key():
+        return CheckResult(name, "fail", f"the key file holds no key, {rewrite}")
 
     # Tested as the file holds it, trailing newline and all: a Secret created from the
     # file with --from-file carries it to the target, which reads the key as it is.
@@ -433,6 +441,12 @@ async def _rows_owned_by(session: AsyncSession, user_id) -> dict[str, int]:
                 if count:
                     owned[table.name] = owned.get(table.name, 0) + count
     return owned
+
+
+def _source_key() -> str:
+    from langflow.services.deps import get_settings_service
+
+    return get_settings_service().auth_settings.SECRET_KEY.get_secret_value()
 
 
 def _settings_with_key(secret_key: str):
