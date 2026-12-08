@@ -107,22 +107,29 @@ The server exposes the following tool groups to the connected MCP client.
 
 | Tool | Description |
 |------|-------------|
-| `create_flow` | Create a new empty flow |
-| `create_flow_from_spec` | Create a complete flow from a compact text spec (nodes, edges, config in one call) |
-| `list_flows` | List flows on the server, with ASCII graph diagrams |
+| `create_flow` | Create a new empty flow, optionally in a project (`project_id`) |
+| `create_flow_from_spec` | Create a complete flow from a compact text spec (nodes, edges, config in one call), optionally in a project |
+| `list_flows` | List flows on the server with their `project_id` and ASCII graph diagrams, optionally filtered to one project |
 | `get_flow_info` | Get detailed info about a flow: components, connections, graph |
 | `delete_flow` | Delete a flow |
-| `duplicate_flow` | Copy an existing flow |
+| `duplicate_flow` | Copy an existing flow, into the same project unless `project_id` says otherwise |
+| `move_flow` | Move a flow into a project; an id that is not one of your projects is refused and the flow stays put |
 | `rename_flow` | Update a flow's name or description |
 | `update_flow_from_spec` | Replace an existing flow's nodes, edges, and config from a spec |
 | `export_flow` | Export a flow as JSON with sensitive fields redacted |
+
+### Projects
+
+| Tool | Description |
+|------|-------------|
+| `list_projects` | List projects (the folders that hold flows) with their ids |
 
 ### Starter projects
 
 | Tool | Description |
 |------|-------------|
 | `list_starter_projects` | List Langflow's built-in example flows |
-| `use_starter_project` | Create a new flow from a starter project template |
+| `use_starter_project` | Create a new flow from a starter project template, optionally in a project |
 
 ### Components
 

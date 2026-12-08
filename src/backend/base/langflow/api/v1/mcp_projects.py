@@ -59,6 +59,7 @@ from langflow.api.v1.mcp_utils import (
     current_request_headers_ctx,
     current_request_variables_ctx,
     current_user_ctx,
+    ensure_project_reachable,
     filter_mcp_flows,
     get_active_project_owner,
     handle_call_tool,
@@ -66,7 +67,9 @@ from langflow.api.v1.mcp_utils import (
     handle_list_tools_result,
     handle_mcp_errors,
     handle_read_resource,
+    project_flow_owner,
     protect_mcp_operation_handlers,
+    raise_if_mcp_server_disabled,
     raise_if_sse_disabled,
     snapshot_mcp_metadata,
 )
@@ -212,11 +215,11 @@ async def verify_project_auth(
             raise HTTPException(status_code=401, detail="Invalid API key")
         user = api_key_result.user
 
-        # Verify user has access to the project
-        if project_user_id != user.id:
-            raise HTTPException(status_code=404, detail="Project not found")
-
+        # The credential context goes first: the reachability check below may consult the
+        # authorization plugin, which reads it for API-key scopes.
         set_current_auth_context(AuthCredentialContext.from_api_key_result(api_key_result))
+        await ensure_project_reachable(user, project_id, project_user_id)
+
         set_authenticated_telemetry_user(user)
         authenticated_caller_ctx.set(user.id)
         return user
@@ -311,8 +314,7 @@ async def verify_project_auth_conditional(
             db=session,
         )
 
-    if project_user_id != user.id:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await ensure_project_reachable(user, project_id, project_user_id)
 
     if project_auth_type == "apikey":
         credential = get_current_auth_context()
@@ -450,6 +452,11 @@ async def list_project_tools(
     return JSONResponse(content=metadata.model_dump(mode="json"))
 
 
+# The transport routes below list the server flag guard first. Route dependencies run before
+# project lookup and authentication, so with the MCP server off every transport path answers
+# 404 to any caller, whether or not the project exists. The project settings routes in this
+# router are plain REST endpoints for the UI and are not governed by the flag.
+
 ########################################################
 # legacy SSE transport routes
 ########################################################
@@ -458,7 +465,11 @@ async def list_project_tools(
 @router.head(
     "/{project_id}/sse",
     response_class=HTMLResponse,
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def im_alive(project_id: str):  # noqa: ARG001
@@ -468,7 +479,11 @@ async def im_alive(project_id: str):  # noqa: ARG001
 @router.get(
     "/{project_id}/sse",
     response_class=HTMLResponse,
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def handle_project_sse(
@@ -478,8 +493,11 @@ async def handle_project_sse(
 ):
     """Handle SSE connections for a specific project."""
     async with session_scope() as session:
+        # The same owner scope tools/list uses: the caller's own, or the project owner's
+        # when auth admitted a non-owner through a cross-user authorization plugin.
+        owner_id = await project_flow_owner(session, project_id, current_user.id)
         project = (
-            await session.exec(select(Folder).where(Folder.id == project_id, Folder.user_id == current_user.id))
+            await session.exec(select(Folder).where(Folder.id == project_id, Folder.user_id == owner_id))
         ).first()
 
     if not project:
@@ -563,12 +581,20 @@ async def _handle_project_sse_messages(
 
 @router.post(
     "/{project_id}",
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 @router.post(
     "/{project_id}/",
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def handle_project_messages(
@@ -585,7 +611,11 @@ async def handle_project_messages(
 ########################################################
 
 
-@router.head("/{project_id}/streamable", include_in_schema=False)
+@router.head(
+    "/{project_id}/streamable",
+    dependencies=[Depends(raise_if_mcp_server_disabled)],
+    include_in_schema=False,
+)
 async def streamable_health(project_id: UUID):  # noqa: ARG001
     return Response()
 
@@ -635,6 +665,7 @@ async def _dispatch_project_streamable_http(
 streamable_http_route_config = {
     "methods": ["GET", "POST", "DELETE"],
     "response_class": ResponseNoOp,
+    "dependencies": [Depends(raise_if_mcp_server_disabled)],
     "include_in_schema": False,
 }
 
