@@ -213,9 +213,9 @@ For more information, see [Deploy Langflow on Docker](/deployment-docker).
 
 1. Make sure you have the required dependencies and infrastructure:
 
-    - [Python](https://www.python.org/downloads/) version 3.11 to 3.14
+    - [Python](https://www.python.org/downloads/) version 3.11 through 3.14
 
-        Python 3.15 support is in preview: Langflow allows Python 3.15, but some dependencies don't publish Python 3.15 packages yet, so installation can fail until they do.
+        The Langflow and Langflow Base packages do not install on Python 3.15. The LFX and bundle packages allow Python 3.15, but that support is experimental.
 
     - [uv](https://docs.astral.sh/uv/getting-started/installation/)
     - Sufficient infrastructure:
@@ -19177,8 +19177,10 @@ If you have installed Langflow OSS version 1.6 or later, `lfx` is already includ
 
 ## Prerequisites
 
-- [Python](https://www.python.org/downloads/) 3.11–3.14 (3.15 in preview)
+- [Python](https://www.python.org/downloads/) 3.11 through 3.14
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.4 or later
+
+The LFX and bundle packages allow Python 3.15, but that support is experimental. The Langflow and Langflow Base packages do not install on Python 3.15.
 
 ## Install from PyPI
 
@@ -36882,7 +36884,7 @@ A bundle is a `pip`-installable package you can publish or load with `lfx extens
 
 ## Prerequisites
 
-* Python 3.11–3.14 (3.15 is in preview)
+* Python 3.11 through 3.14
 * `langflow` installed with `uv pip install langflow`. The `lfx` CLI provides every command in this guide. For more information, see [Install the Langflow OSS package](/get-started-installation#install-and-run-the-langflow-oss-python-package).
 
 ## Create an extension
@@ -48872,7 +48874,7 @@ Install Langflow from source by forking the repository and setting up your devel
 
 ### Prerequisites
 
-* [Python](https://www.python.org/downloads/) 3.11 to 3.14 (3.15 in preview)
+* [Python](https://www.python.org/downloads/) 3.11 through 3.14
 * [uv](https://docs.astral.sh/uv/getting-started/installation/) version 0.4 or later
 * [Node.js](https://nodejs.org/en/download/package-manager)
 * [Make](https://www.gnu.org/software/make/#documentation) (Linux and macOS only)
@@ -49870,7 +49872,7 @@ To resolve this error, clear Langflow Desktop's Python virtual environment:
 3. Delete the `venv` or `python_env` folder.
 4. Restart Langflow Desktop.
 
-If the issue persists, ensure you have installed Python 3.11–3.14 (3.15 is in preview), and it is accessible by your Langflow installation. If the Python version is correct, try reinstalling Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
+If the issue persists, ensure you have installed Python 3.11 through 3.14 and that your Langflow installation can access it. If the Python version is correct, try reinstalling Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
 
 ### Langflow startup failed
 
@@ -49940,7 +49942,7 @@ To resolve this error, do the following:
 4. Delete the `venv` or `python_env` folder in the Langflow Desktop data directory.
 5. Restart Langflow Desktop.
 
-If the issue persists, ensure Python 3.11–3.14 is installed and accessible (3.15 is in preview), or reinstall Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
+If the issue persists, ensure Python 3.11 through 3.14 is installed and accessible, or reinstall Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
 
 ### Python environment failed: Python check failed
 
@@ -50822,7 +50824,7 @@ PyTorch publishes no wheels for Intel Macs, so Langflow skips those extras there
 
 Langflow supports Python 3.11 through 3.14 on both Apple Silicon and Intel Macs.
 
-Python 3.15 support is in preview: Langflow allows Python 3.15, but some dependencies don't publish Python 3.15 packages yet, so installation can fail until they do.
+The Langflow and Langflow Base packages do not install on Python 3.15.
 
 On every Intel Mac, including Python 3.11 through 3.12, Langflow skips extras that depend on PyTorch.
 PyTorch 2.2.2 was the last release with Intel Mac wheels, and Langflow does not install that release.
@@ -51019,7 +51021,8 @@ Highlights of this release include the following changes. For all changes, see t
 
     Python 3.10 is end of life, and Langflow 1.14 no longer supports it.
     Install Langflow with Python 3.11 through 3.14.
-    Python 3.15 support remains in preview.
+    The Langflow and Langflow Base packages do not install on Python 3.15.
+    The LFX and bundle packages allow Python 3.15, but that support is experimental.
 
     For installation requirements, see [Install Langflow](/get-started-installation#install-and-run-the-langflow-oss-python-package).
 
