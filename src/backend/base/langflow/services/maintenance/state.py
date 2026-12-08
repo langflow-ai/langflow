@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import func, update
+from sqlalchemy import event, func, update
 from sqlmodel import col, select
 
 from langflow.services.database.models.jobs.model import Job, JobStatus
@@ -17,6 +17,22 @@ if TYPE_CHECKING:
     from sqlmodel.ext.asyncio.session import AsyncSession
 
 MAINTENANCE_REFUSAL = "This instance is in maintenance mode."
+
+# Counts the flag changes that this process committed, so that a cached read of the flag made before a
+# change here is not used after it. Changes made by another process are seen when the cached read expires.
+_changes_here = 0
+
+
+def changes_here() -> int:
+    """How many flag changes this process has committed."""
+    return _changes_here
+
+
+def _count_change(_session) -> None:
+    # A read that begins before the commit sees the old flag. Counting the change only after the commit
+    # makes sure that such a read is not used after the commit.
+    global _changes_here  # noqa: PLW0603
+    _changes_here += 1
 
 
 class MaintenanceStatus(BaseModel):
@@ -29,7 +45,7 @@ class MaintenanceStatus(BaseModel):
 
 
 async def maintenance_enabled(session: AsyncSession) -> bool:
-    """Read from the database on each admission so another pod's change is visible.
+    """Read the shared flag from the database.
 
     Stays on plain ``execute`` so a caller holding a dedicated engine — which yields a
     plain SQLAlchemy session, not the SQLModel subclass — can ask the same question.
@@ -75,3 +91,4 @@ async def set_maintenance(
         msg = "Maintenance controls are not initialized. Apply database migrations first."
         raise RuntimeError(msg)
     await session.flush()
+    event.listen(session.sync_session, "after_commit", _count_change, once=True)

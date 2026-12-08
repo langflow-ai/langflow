@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
+from langflow.api.utils import migration_pause
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.deps import get_db_service, get_queue_service, get_task_service
 from lfx.services.deps import session_scope
@@ -190,26 +191,28 @@ _ROUND_TRIPS = {
 }
 # Admission reads the originating key inside the existing job transaction.
 # Execution reloads key, owner, and flow together in one additional checkout.
-# Shared maintenance is checked at request entry, hook admission, and hook start.
-# Each check uses a fresh read-only session so pods see each other's changes.
 
 # Streaming also reloads the job's persisted credential provenance after the
 # conditional start; sync reuses the row it created IN_PROGRESS.
 _JOB_KEY_AUTHORIZATION_ROUND_TRIPS = {"sync": (4, 1), "stream": (5, 2)}
 
-# Shared maintenance is checked at request entry, hook admission, and hook start.
-# Each check uses a fresh read-only session so pods see each other's changes.
-_MAINTENANCE_ROUND_TRIPS = (3, 3)
+
+@pytest.fixture(autouse=True)
+def maintenance_read_kept(monkeypatch):
+    """Keep one read of the shared maintenance flag for the whole test.
+
+    Shared maintenance is checked at request entry, hook admission, and hook start. Each process
+    reads the flag at most once in MAINTENANCE_READ_TTL, so a measured run that starts within that
+    time of the last read adds no round trip. A run can take longer than the real read time, so the
+    tests make it long enough that the count does not depend on timing.
+    """
+    monkeypatch.setattr(migration_pause, "MAINTENANCE_READ_TTL", 3600.0)
 
 
-def _assert_round_trips(recorder: _Recorder, expected: tuple[int, int], *, maintenance_reads: int) -> None:
-    # Every admission reads the shared flag through its own read-only session.
-    # Keep this exact cost visible without relaxing the existing execution budget.
-    assert recorder.statements.count("SELECT maintenance_state") == maintenance_reads, recorder.statements
-    assert (len(recorder.statements), recorder.checkouts) == (
-        expected[0] + maintenance_reads,
-        expected[1] + maintenance_reads,
-    ), recorder.statements
+def _assert_round_trips(recorder: _Recorder, expected: tuple[int, int]) -> None:
+    # The flag was read before recording began, so admission adds no statement and no checkout.
+    assert recorder.statements.count("SELECT maintenance_state") == 0, recorder.statements
+    assert (len(recorder.statements), recorder.checkouts) == expected, recorder.statements
 
 
 @pytest.mark.parametrize("mode", ["sync", "stream"])
@@ -232,13 +235,8 @@ async def test_run_db_round_trips(client: AsyncClient, created_api_key, chat_flo
     flow_name = request.node.callspec.params["chat_flow"]
     base_statements, base_checkouts = _ROUND_TRIPS[flow_name][mode]
     key_statements, key_checkouts = _JOB_KEY_AUTHORIZATION_ROUND_TRIPS[mode]
-    # One HTTP admission, then submission and start of the memory-base output
-    # hook. The queued start must recheck a freeze set after submission.
-    _assert_round_trips(
-        recorder,
-        (base_statements + key_statements, base_checkouts + key_checkouts),
-        maintenance_reads=3,
-    )
+    # The warm-up run read the maintenance flag, so this run's three admissions do not read it again.
+    _assert_round_trips(recorder, (base_statements + key_statements, base_checkouts + key_checkouts))
 
 
 @pytest.mark.usefixtures("client")
@@ -286,6 +284,8 @@ async def test_run_task_wait_includes_delayed_child_sql():
         await get_task_service().fire_and_forget_task(child)
 
     async def record_hook() -> _Recorder:
+        # Read the maintenance flag before recording, as an earlier request would have.
+        await migration_pause.is_database_paused()
         before = _local_tasks()
         with _record_db_round_trips() as recorder:
             await get_task_service().fire_and_forget_task(hook)
@@ -308,10 +308,8 @@ async def test_run_task_wait_includes_delayed_child_sql():
             measurement.cancel()
         await asyncio.gather(measurement, return_exceptions=True)
 
-    assert [statement for statement in recorder.statements if statement != "SELECT maintenance_state"] == [
-        "SELECT",
-        "SELECT",
-    ]
-    # Both the parent hook and its child check admission when submitted and
-    # again when the queue starts them. Their own two statements remain counted.
-    _assert_round_trips(recorder, (2, 2), maintenance_reads=4)
+    # Both the parent hook and its child check admission when submitted and again when the queue
+    # starts them. Those checks use the read made before recording, so only the hooks' own two
+    # statements are counted.
+    assert recorder.statements == ["SELECT", "SELECT"]
+    _assert_round_trips(recorder, (2, 2))

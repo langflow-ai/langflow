@@ -21,6 +21,11 @@ if TYPE_CHECKING:
     LoggableType = dict | str | int | float | bool | list | None
 
 
+def is_non_fatal_error(data: object) -> bool:
+    """Recognize an explicit non-fatal error notice. Unexpected payloads are fatal."""
+    return isinstance(data, dict) and "error" in data and not data["error"]
+
+
 class EventCallback(Protocol):
     def __call__(self, *, manager: EventManager, event_type: str, data: LoggableType): ...
 
@@ -95,13 +100,12 @@ class EventManager:
         if self.queue:
             try:
                 try:
-                    asyncio.get_running_loop()
-                    in_event_loop = True
+                    running_loop = asyncio.get_running_loop()
                 except RuntimeError:
-                    in_event_loop = False
+                    running_loop = None
 
-                if in_event_loop:
-                    # Called from within the event loop — safe to call directly
+                if running_loop is not None and (self._loop is None or running_loop is self._loop):
+                    # Called from the queue owner's loop, or no owner was recorded.
                     self.queue.put_nowait(item)
                 elif self._loop is not None and self._loop.is_running():
                     # Called from a thread outside the event loop (e.g. sync tool in executor)
@@ -137,30 +141,30 @@ class EventManager:
         return self.events.get(name, self.noop)
 
 
-class _QueuedTokenCallback:
-    """Offer async producers backpressure while retaining the synchronous callback API."""
+class _TokenCallback:
+    """Distinguish built-in token callbacks from callbacks supplied by callers."""
 
-    def __init__(self, manager: EventManager) -> None:
+    def __init__(self, manager: EventManager, *, await_capacity: bool = False) -> None:
         self.manager = manager
+        self.await_capacity = await_capacity
 
     def __call__(self, data: LoggableType) -> None:
         self.manager.send_event(event_type="token", data=data)
 
 
 async def emit_token(callback: OnTokenFunctionType | PartialEventCallback, *, data: dict) -> None:
-    """Wait for background queue space or run the component's synchronous callback off-loop."""
-    if isinstance(callback, _QueuedTokenCallback):
+    """Emit built-in tokens on the loop and run custom callbacks in a worker thread."""
+    if not isinstance(callback, _TokenCallback):
+        await asyncio.to_thread(callback, data=data)
+    elif callback.await_capacity:
         await callback.manager.put_token(data)
     else:
-        await asyncio.to_thread(callback, data=data)
+        callback(data=data)
 
 
 def create_default_event_manager(queue=None, *, await_token_capacity: bool = False):
     manager = EventManager(queue)
-    if await_token_capacity:
-        manager.events["on_token"] = _QueuedTokenCallback(manager)
-    else:
-        manager.register_event("on_token", "token")
+    manager.events["on_token"] = _TokenCallback(manager, await_capacity=await_token_capacity)
     manager.register_event("on_vertices_sorted", "vertices_sorted")
     manager.register_event("on_error", "error")
     manager.register_event("on_end", "end")
@@ -176,7 +180,7 @@ def create_default_event_manager(queue=None, *, await_token_capacity: bool = Fal
 def create_stream_tokens_event_manager(queue=None):
     manager = EventManager(queue)
     manager.register_event("on_message", "add_message")
-    manager.register_event("on_token", "token")
+    manager.events["on_token"] = _TokenCallback(manager)
     manager.register_event("on_end", "end")
     manager.register_event("on_end_vertex", "end_vertex")
     manager.register_event("on_error", "error")

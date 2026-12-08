@@ -42,6 +42,7 @@ AUDIT_OWNER_OVERRIDE = "owner_override"
 AUDIT_SKIP = "skip"
 
 AUDIT_ACTOR_API_KEY = "api_key"  # pragma: allowlist secret
+AUDIT_ACTOR_SYSTEM = "system"
 AUDIT_ACTOR_UNKNOWN = "unknown"
 AUDIT_ACTOR_USER = "user"
 
