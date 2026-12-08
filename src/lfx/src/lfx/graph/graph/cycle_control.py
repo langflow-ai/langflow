@@ -50,16 +50,27 @@ def _if_elses_with_a_way_out(
 
     A route leaves when none of its edges lead back into the cycle, unconnected routes included. One whose
     routes all re-enter only swaps which route it stops at Max Iterations, so it can never leave.
+
+    Found from the outside in: with an outer loop's If-Else set aside, an inner If-Else is judged against
+    its own smaller cycle, so a route that feeds the outer loop is its way out.
     """
+    routes = {
+        vertex_id: _route_targets(vertex, regular_edges)
+        for vertex_id, vertex in vertex_by_id.items()
+        if vertex.vertex_type == IF_ELSE_TYPE
+    }
     controllers: set[str] = set()
-    for component in nx.strongly_connected_components(regular):
-        for vertex_id in component:
-            vertex = vertex_by_id[vertex_id]
-            if vertex.vertex_type == IF_ELSE_TYPE and any(
-                targets.isdisjoint(component) for targets in _route_targets(vertex, regular_edges)
-            ):
-                controllers.add(vertex_id)
-    return controllers
+    while True:
+        remaining = regular.subgraph(set(vertex_by_id) - controllers)
+        found = {
+            vertex_id
+            for component in nx.strongly_connected_components(remaining)
+            for vertex_id in component
+            if vertex_id in routes and any(targets.isdisjoint(component) for targets in routes[vertex_id])
+        }
+        if not found:
+            return controllers
+        controllers |= found
 
 
 def check_cycles_are_controlled(graph: Graph) -> None:

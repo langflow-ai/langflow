@@ -190,6 +190,45 @@ def test_an_if_else_route_that_also_leads_back_into_the_cycle_is_not_a_way_out()
     assert "(if_else)" in str(refused.value)
 
 
+def _nested_if_elses() -> tuple[TextInputComponent, Join, ConditionalRouterComponent, ConditionalRouterComponent]:
+    """An outer If-Else loop that enters an inner one; each If-Else's false route goes round again."""
+    outer_in = TextInputComponent(_id="outer_in", input_value="in")
+    inner_in = Join(_id="inner_in")
+    outer = ConditionalRouterComponent(_id="outer_if").set(
+        input_text=outer_in.text_response, match_text="never matches", operator="equals"
+    )
+    inner = ConditionalRouterComponent(_id="inner_if").set(
+        input_text=inner_in.join, match_text="never matches", operator="equals"
+    )
+    return outer_in, inner_in, outer, inner
+
+
+def test_an_if_else_loop_nested_in_another_is_not_refused():
+    outer_in, inner_in, outer, inner = _nested_if_elses()
+    inner_in.set(first=outer.false_response, second=inner.false_response)
+    # The inner loop's way out feeds the outer loop; the outer loop's way out is the sink.
+    outer_in.set(input_value=inner.true_response)
+    sink = TextOutputComponent(_id="sink")
+    sink.set(input_value=outer.true_response)
+
+    _flow(outer_in, inner_in, outer, inner, sink).prepare()
+
+
+def test_a_nested_if_else_with_no_route_out_of_its_own_loop_is_still_refused():
+    outer_in, inner_in, outer, inner = _nested_if_elses()
+    # Both inner routes go round the inner loop; only the Join leads back to the outer one.
+    inner_in.set(first=outer.false_response, second=inner.true_response, third=inner.false_response)
+    outer_in.set(input_value=inner_in.join)
+    sink = TextOutputComponent(_id="sink")
+    sink.set(input_value=outer.true_response)
+
+    with pytest.raises(ValueError, match="cycle") as refused:
+        _flow(outer_in, inner_in, outer, inner, sink).prepare()
+
+    assert "(inner_if)" in str(refused.value)
+    assert "outer_if" not in str(refused.value)
+
+
 async def test_an_if_else_whose_exit_route_is_left_unconnected_still_runs():
     text_input = TextInputComponent(_id="text_in", input_value="in")
     router = ConditionalRouterComponent(_id="if_else").set(
