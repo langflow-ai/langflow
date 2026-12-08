@@ -19,7 +19,7 @@ Every component can run in [**Tool Mode**](/agents-tools), so an **Agent** compo
 
 All components need a Sitelas API key.
 Create one at [sitelas.com](https://sitelas.com) → **Dashboard** → **Account** → **API keys**, then enter it in the **Sitelas API Key** field, or store it in a [global variable](/configuration-global-variables) named `SITELAS_API_KEY`.
-Creating a site or asking the assistant needs a key with **read & write** permission; the other components work with a read-only key.
+Creating a site, asking the assistant, and reading an assistant request need a key with **read & write** permission; listing sites, templates, and submissions works with a read-only key.
 
 The components call `https://sitelas.com/api/v1`.
 To use another Sitelas deployment, set the `SITELAS_BASE_URL` environment variable on the Langflow server.
@@ -83,7 +83,9 @@ It outputs a [`Data`](/data-types#json) object with the request's `id`, `status`
 A request can take a few minutes.
 The component checks on it every five seconds until it finishes or **Max Wait** passes.
 A request still running then is returned with the status `working` and its `id`; read it later with the **Sitelas Get Request** component instead of sending it again.
-Each request carries its own idempotency key, so a retry after a dropped connection does not start, or charge for, a second request.
+Each request carries a `request_id`. If starting the request gets no answer, the component retries the start once with the same `request_id`, so that retry does not start, or charge for, a second request.
+If the retry gets no answer either, the component returns the status `unknown` with the `request_id`, `site_id`, and a `note` instead of an error.
+Running the component again starts a new request unless you pass the `request_id` it returned in **Request ID**, with the same site, instruction, and image URLs.
 
 ### Sitelas Ask Assistant parameters
 
@@ -94,6 +96,7 @@ Each request carries its own idempotency key, so a retry after a dropped connect
 | Instruction (`instruction`) | String | Input parameter. What to do, in plain words, up to 4000 characters. |
 | Image URLs (`image_urls`) | String | Input parameter. Up to five public `https://` image URLs the assistant may use, separated by commas or new lines. |
 | Max Wait (seconds) (`max_wait`) | Integer | Input parameter. How long to wait for the result before returning the request as `working`. Default: `600`. |
+| Request ID (`request_id`) | String | Input parameter. Only to recover a request whose start got no answer: the `request_id` from the `unknown` result. Leave empty otherwise. |
 
 ## Sitelas Get Request
 

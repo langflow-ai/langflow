@@ -70,6 +70,16 @@ class SitelasAskAssistantComponent(Component):
             value=DEFAULT_WAIT_SECONDS,
             advanced=True,
         ),
+        MessageTextInput(
+            name="request_id",
+            display_name="Request ID",
+            info=(
+                "Only to recover a request whose start got no answer: pass the request_id that answer gave, with "
+                "the same site_id, instruction and image_urls. Leave empty otherwise."
+            ),
+            advanced=True,
+            tool_mode=True,
+        ),
     ]
 
     outputs = [
@@ -82,7 +92,8 @@ class SitelasAskAssistantComponent(Component):
                 "collections. It does the work and replies with what it did and a preview URL. It never publishes: "
                 "the change waits for the owner's approval (awaiting_approval, approve_url). Uses the owner's "
                 "Sitelas AI credits. Can take a few minutes; if it is still running it returns status 'working' "
-                "and an id for sitelas_get_request."
+                "and an id for sitelas_get_request. If it returns status 'unknown', follow its note (resend with the "
+                "same request_id); never start the same change twice."
             ),
         ),
     ]
@@ -104,6 +115,7 @@ class SitelasAskAssistantComponent(Component):
                 api_key=self.api_key,
                 image_urls=split_list(self.image_urls),
                 wait_seconds=wait,
+                request_id=str(self.request_id or ""),
             )
         except SitelasAPIError as exc:
             await logger.aerror(exc.message)

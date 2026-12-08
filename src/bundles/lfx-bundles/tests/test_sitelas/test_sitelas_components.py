@@ -109,7 +109,13 @@ async def test_tool_names_and_descriptions() -> None:
     }
     ask = next(tool for tool in tools if tool.name == "sitelas_ask_assistant")
     assert "never publishes" in ask.description
-    assert set(ask.args_schema.model_json_schema()["properties"]) == {"site_id", "instruction", "image_urls"}
+    assert set(ask.args_schema.model_json_schema()["properties"]) == {
+        "site_id",
+        "instruction",
+        "image_urls",
+        "request_id",
+    }
+    assert "status 'unknown'" in ask.description
 
 
 @pytest.mark.unit
@@ -279,6 +285,51 @@ class TestAskAssistant:
         first, second = (call.kwargs["json"]["request_id"] for call in mock_request.call_args_list)
         assert first == second
         assert result.data["status"] == "completed"
+
+    @pytest.mark.parametrize(
+        "failures",
+        [
+            [httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow")],
+            [_error(503, "unavailable", "Try again."), _error(503, "unavailable", "Try again.")],
+            [httpx.ConnectError("dropped"), _error(504, "gateway_timeout", "No answer.")],
+        ],
+    )
+    async def test_unanswered_start_and_retry_return_unknown_with_the_request_id(self, failures) -> None:
+        with patch("httpx.AsyncClient.request", side_effect=failures) as mock_request:
+            result = await self._ask().sitelas_ask_assistant()
+
+        assert mock_request.call_count == 2
+        first, second = (call.kwargs["json"]["request_id"] for call in mock_request.call_args_list)
+        assert first == second
+        assert "error" not in result.data
+        assert result.data["status"] == "unknown"
+        assert result.data["request_id"] == first
+        assert result.data["site_id"] == "s1"
+        assert f"request_id '{first}'" in result.data["note"]
+        assert "sitelas_ask_assistant" in result.data["note"]
+        assert result.text == result.data["note"]
+
+    async def test_a_refusal_on_the_retry_is_an_error(self) -> None:
+        responses = [httpx.ReadTimeout("slow"), _error(409, "request_id_reused", "That id was used.")]
+        with patch("httpx.AsyncClient.request", side_effect=responses) as mock_request:
+            result = await self._ask().sitelas_ask_assistant()
+
+        assert mock_request.call_count == 2
+        assert result.data["error"]["code"] == "request_id_reused"
+
+    async def test_a_given_request_id_is_sent_as_is(self) -> None:
+        with patch("httpx.AsyncClient.request", return_value=_response(202, json_body=DONE)) as mock_request:
+            result = await self._ask(request_id=" req:abc-1.2_3 ").sitelas_ask_assistant()
+
+        assert mock_request.call_args.kwargs["json"]["request_id"] == "req:abc-1.2_3"
+        assert result.data["status"] == "completed"
+
+    async def test_rejects_a_malformed_request_id(self) -> None:
+        with patch("httpx.AsyncClient.request") as mock_request:
+            result = await self._ask(request_id="has spaces").sitelas_ask_assistant()
+
+        mock_request.assert_not_called()
+        assert result.data["error"]["code"] == "invalid_input"
 
     async def test_does_not_retry_a_refusal(self) -> None:
         with patch("httpx.AsyncClient.request", return_value=_error(402, "no_credits", "Out of AI credits.")) as mock:

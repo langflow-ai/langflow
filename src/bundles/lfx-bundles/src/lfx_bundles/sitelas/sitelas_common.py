@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 import uuid
 from typing import Any
@@ -32,10 +33,12 @@ POLL_SECONDS = 5.0
 # Worth one retry of the start request: no answer, or the service briefly unavailable.
 _RETRY_STATUSES = frozenset({0, 502, 503, 504})
 _ERROR_DETAIL_LIMIT = 300
+_REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,100}")
 
 API_KEY_INFO = (
     "Your Sitelas API key (stl_pat_...). Create one at sitelas.com → Dashboard → Account → API keys. "
-    "Creating a site or asking the assistant needs a key with read & write permission."
+    "Creating a site, asking the assistant and reading an assistant request need a key with read & write "
+    "permission; listing sites, templates and submissions works with a read-only key."
 )
 SITE_ID_INFO = "The site id from Sitelas List Sites."
 
@@ -172,12 +175,16 @@ async def ask_assistant(
     api_key: Any,
     image_urls: list[str] | None = None,
     wait_seconds: float = DEFAULT_WAIT_SECONDS,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Start an assistant request and wait for it, up to about ``wait_seconds``.
 
-    The request is started with ``wait: false`` and its own ``request_id``, so a
-    retry after a dropped connection returns the same request instead of starting
-    (and charging for) a second one. It is then checked every ``POLL_SECONDS``
+    The request is started with ``wait: false`` and a ``request_id`` (the one
+    given, or a new one), so a retry after a dropped connection returns the same
+    request instead of starting (and charging for) a second one. The start is
+    retried once on no answer or a 502/503/504; if the retry gets no answer
+    either, the result has status ``unknown`` with the ``request_id`` and a
+    ``note`` on resending it with that id. It is then checked every ``POLL_SECONDS``
     until its status is no longer ``working`` or the deadline passes; a request
     still running is returned with status ``working`` and its ``id``. If a status
     check fails, the request is returned with a ``note`` saying it is still running.
@@ -187,7 +194,12 @@ async def ask_assistant(
     def left() -> float:
         return deadline - time.monotonic()
 
-    body: dict[str, Any] = {"instruction": instruction, "wait": False, "request_id": uuid.uuid4().hex}
+    request_id = str(request_id or "").strip()
+    if request_id and not _REQUEST_ID_PATTERN.fullmatch(request_id):
+        msg = "The request id may only use letters, digits and . _ : - (up to 100 characters)."
+        raise SitelasAPIError(msg, code="invalid_input")
+    request_id = request_id or uuid.uuid4().hex
+    body: dict[str, Any] = {"instruction": instruction, "wait": False, "request_id": request_id}
     if image_urls:
         body["image_urls"] = list(image_urls)[:5]
     path = f"/sites/{path_segment(site_id, 'site id')}/assistant"
@@ -200,7 +212,22 @@ async def ask_assistant(
             raise
         # Same request_id: if the first attempt reached Sitelas, this returns that
         # request rather than starting (and charging for) another.
-        task = await sitelas_request("POST", path, api_key=api_key, timeout=15.0, json=body)
+        try:
+            task = await sitelas_request("POST", path, api_key=api_key, timeout=15.0, json=body)
+        except SitelasAPIError as retry_exc:
+            if retry_exc.status not in _RETRY_STATUSES:
+                raise
+            return {
+                "status": "unknown",
+                "request_id": request_id,
+                "site_id": str(site_id).strip(),
+                "note": (
+                    "Sitelas did not answer, so this request may or may not have started. Do not send it as a "
+                    "new request. To find out without paying twice, call sitelas_ask_assistant again with the "
+                    f"same site_id, instruction and image_urls and request_id '{request_id}': it returns the "
+                    "existing request if it started, or starts it once if it did not."
+                ),
+            }
     if not isinstance(task, dict):
         msg = "Sitelas returned an assistant answer that is not an object."
         raise SitelasAPIError(msg, code="invalid_response")
