@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from langflow.api.utils.migration_pause import MAINTENANCE_READ_TTL
 from langflow.services.database.models.jobs.model import Job
 from langflow.services.maintenance.state import maintenance_status, set_maintenance
 from sqlalchemy import schema
@@ -137,6 +138,8 @@ async def test_two_independent_processes_observe_pause_and_unfreeze_without_rest
                 await set_maintenance(session, enabled=enabled)
                 await session.commit()
                 assert (await maintenance_status(session)).maintenance is enabled
+            # Each process uses its last read of the flag for at most this time.
+            await asyncio.sleep(MAINTENANCE_READ_TTL)
             for process in processes:
                 process.stdin.write(b"request\n")
                 await process.stdin.drain()
