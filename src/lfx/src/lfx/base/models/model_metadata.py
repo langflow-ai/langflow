@@ -56,7 +56,7 @@ def create_model_metadata(
     )
 
 
-LIVE_MODEL_PROVIDERS: list[str] = ["Ollama", "IBM WatsonX", "OpenRouter"]
+LIVE_MODEL_PROVIDERS: list[str] = ["Ollama", "IBM WatsonX", "OpenRouter", "Ace Data Cloud"]
 
 # Live only with a custom endpoint configured; empty live fetch keeps the static catalog.
 CONDITIONAL_LIVE_MODEL_PROVIDERS: list[str] = ["OpenAI", "Azure AI Foundry"]
@@ -389,6 +389,31 @@ MODEL_PROVIDER_METADATA: dict[str, Any] = {
             "model_class": "ChatWatsonx",
             "model_param": "model_id",
         },
+    },
+    "Ace Data Cloud": {
+        "icon": "Bot",
+        "max_tokens_field_name": "max_tokens",
+        "variables": [
+            {
+                "variable_name": "API Key",
+                "variable_key": "ACEDATACLOUD_API_KEY",
+                "description": "Ace Data Cloud application API key. Enable the model APIs you plan to use.",
+                "required": True,
+                "is_secret": True,
+                "is_list": False,
+                "options": [],
+                "langchain_param": "api_key",
+                "component_metadata": {
+                    "mapping_field": "api_key",
+                    "required": True,
+                    "advanced": False,
+                    "info": "Create a key in Ace Data Cloud Console → Applications.",
+                },
+            }
+        ],
+        "api_docs_url": "https://platform.acedata.cloud/console/applications",
+        "mapping": {"model_class": "ChatAceDataCloud", "model_param": "model"},
+        "provider_id": "acedatacloud",
     },
     "OpenRouter": {
         "provider_id": "openrouter",

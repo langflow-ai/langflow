@@ -63,6 +63,9 @@ _STATIC_MODELS_DETAILED: list[list[dict]] = [
     # Foundry after established providers for 1.8.x backwards compat.
     AZURE_AI_FOUNDRY_MODELS_DETAILED,
     DECISION_MODELS_DETAILED,
+    [
+        {"provider": "Ace Data Cloud", "name": "gpt-4.1-mini", "icon": "Bot", "model_type": "llm", "default": True},
+    ],
 ]
 
 

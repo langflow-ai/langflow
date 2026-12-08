@@ -6,7 +6,8 @@ import anthropic
 import httpx
 import pytest
 from langchain_openai import ChatOpenAI
-from lfx_acedatacloud import provider
+from lfx.base.models import acedatacloud as provider
+from lfx.base.models import model_utils, unified_models
 
 
 def row(name: str, protocol: str = "chat_completions") -> dict:
@@ -51,16 +52,12 @@ def test_factory_uses_each_published_protocol_and_preserves_settings() -> None:
         provider.ChatAceDataCloud(model="messages-model", api_key="test-only", use_responses_api=True)
 
 
-def test_custom_endpoint_does_not_inherit_ace_metadata() -> None:
-    model = provider.ChatAceDataCloud(
-        model="messages-model",
-        api_key="custom-only",
-        base_url="https://custom.example/v1",
-        profile={"max_input_tokens": 55},
-    )
-    assert isinstance(model, ChatOpenAI)
-    assert model.profile == {"max_input_tokens": 55}
-    assert str(model.openai_api_base).rstrip("/") == "https://custom.example/v1"
+def test_factory_enforces_ace_endpoint_and_explicit_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "other-provider")
+    with pytest.raises(ValueError, match="API key"):
+        provider.ChatAceDataCloud(model="chat-model")
+    with pytest.raises(ValueError, match="base URL"):
+        provider.ChatAceDataCloud(model="chat-model", api_key="test-only", base_url="https://custom.example")
 
 
 def test_native_messages_uses_bearer_and_existing_tool_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,57 +105,49 @@ def test_native_messages_uses_bearer_and_existing_tool_adapter(monkeypatch: pyte
     assert body["tools"][0]["name"] == "lookup"
 
 
-def test_static_seed_survives_outage_and_live_discovery_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pathlib import Path
+def test_default_provider_appears_and_constructs_native_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    from lfx.base.models.provider_registry import get_provider_descriptor
+    from lfx.services.settings.constants import VARIABLES_TO_GET_FROM_ENVIRONMENT
 
-    from lfx.base.models import provider_registry
-    from lfx.base.models.model_utils import replace_with_live_models
-    from lfx.extension.loader import load_extension
+    descriptor = get_provider_descriptor("acedatacloud")
+    assert descriptor is not None
+    assert descriptor.name == "Ace Data Cloud"
+    assert provider.PROVIDER in unified_models.get_model_providers()
+    assert "ACEDATACLOUD_API_KEY" in VARIABLES_TO_GET_FROM_ENVIRONMENT
+    assert any(
+        item["provider"] == provider.PROVIDER for group in unified_models.get_models_detailed() for item in group
+    )
+    monkeypatch.setattr(unified_models, "get_api_key_for_provider", lambda *_args, **_kwargs: "test-only")
+    model = unified_models.get_llm([{"name": "responses-model", "provider": provider.PROVIDER}], user_id=None)
+    assert isinstance(model, ChatOpenAI)
+    assert model.use_responses_api
+    assert str(model.openai_api_base).rstrip("/") == provider.API_BASE
 
-    clock = [0.0]
-    monkeypatch.setattr(provider, "monotonic", lambda: clock[0])
-    monkeypatch.setitem(provider._catalog_state, "expires", 0)
-    monkeypatch.setitem(provider._catalog_state, "rows", {})
-    monkeypatch.setattr(provider, "get_provider_variable_value", lambda *_: "test-key")
-    calls: list[str] = []
+
+def test_live_model_intersection_and_key_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from lfx.base.models.unified_models.credentials import validate_model_provider_key
+
+    monkeypatch.setattr(model_utils, "get_provider_variable_value", lambda *_: "test-only")
 
     def get(url: str, **kwargs: object) -> httpx.Response:
-        calls.append(url)
-        if url == provider.PUBLIC_CHAT_CATALOG:
-            if clock[0] < 31:
-                msg = "catalog unavailable"
-                raise httpx.ConnectError(msg)
-            rows = [row("future-model"), {**row("image-only"), "type": "image"}]
-        else:
-            assert url == f"{provider.API_BASE}/models"
-            assert kwargs["headers"] == {"Authorization": "Bearer test-key"}
-            rows = [{"id": "future-model"}, {"id": "account-only-model"}]
-        return httpx.Response(200, request=httpx.Request("GET", url), json={"data": rows})
+        assert url == f"{provider.API_BASE}/models"
+        assert kwargs["headers"] == {"Authorization": "Bearer test-only"}
+        return httpx.Response(
+            200, request=httpx.Request("GET", url), json={"data": [{"id": "chat-model"}, {"id": "image-only"}]}
+        )
 
     monkeypatch.setattr(provider.httpx, "get", get)
-    provider_registry.clear()
-    try:
-        root = Path(__file__).resolve().parents[1] / "src" / "lfx_acedatacloud"
-        loaded = load_extension(root)
-        assert not loaded.errors
-        groups = provider_registry.get_registered_model_catalogs()
-        seeds = next(group for group in groups if group and group[0]["provider"] == provider.PROVIDER)
-        assert {item["name"] for item in seeds} == set(provider._STARTER_MODELS)
-        assert all("tool_calling" not in item and "reasoning" not in item for item in seeds)
-        assert not calls  # LFX may cache this static catalog, including during an outage.
+    live = model_utils.get_live_models_for_provider("user-1", provider.PROVIDER, "llm")
+    assert [entry["name"] for entry in live] == ["chat-model"]
+    assert not model_utils.get_live_models_for_provider("user-1", provider.PROVIDER, "embeddings")
+    validate_model_provider_key(provider.PROVIDER, {"ACEDATACLOUD_API_KEY": "test-only"})
 
-        def options() -> list[dict]:
-            return [{"provider": provider.PROVIDER, "models": [], "num_models": 0}]
+    def denied(url: str, **_kwargs: object) -> httpx.Response:
+        return httpx.Response(401, request=httpx.Request("GET", url))
 
-        unavailable = replace_with_live_models(options(), "user-1", {provider.PROVIDER}, model_type="llm")
-        assert unavailable[0]["models"] == []
-        assert provider._catalog_state["rows"] == {}
-        clock[0] = 31
-        recovered = replace_with_live_models(options(), "user-1", {provider.PROVIDER}, model_type="llm")
-        assert [item["model_name"] for item in recovered[0]["models"]] == ["future-model"]
-        assert provider_registry.get_registered_model_catalogs() == groups
-    finally:
-        provider_registry.clear()
+    monkeypatch.setattr(provider.httpx, "get", denied)
+    with pytest.raises(ValueError, match="verify"):
+        validate_model_provider_key(provider.PROVIDER, {"ACEDATACLOUD_API_KEY": "invalid"})
 
 
 def test_live_catalog_keeps_last_valid_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:

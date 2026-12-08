@@ -11,7 +11,6 @@ import anthropic
 import httpx
 from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
-from lfx.base.models.model_metadata import create_model_metadata
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
@@ -20,24 +19,8 @@ API_BASE = "https://api.acedata.cloud/v1"
 PUBLIC_CHAT_CATALOG = "https://platform.acedata.cloud/api/v1/models/"
 PROVIDER = "Ace Data Cloud"
 ICON = "Bot"
-# Stable suggestions also shipped by the published 0.1.7 package. Account-specific
-# availability and protocols are determined only by the live catalogs.
-_STARTER_MODELS = (
-    "gpt-4.1-mini",
-    "gpt-5.4-mini",
-    "claude-sonnet-4-6",
-    "gemini-3.1-flash-lite",
-    "deepseek-v4-flash",
-)
 _catalog_state: dict[str, Any] = {"rows": {}, "expires": 0.0}
 _catalog_lock = Lock()
-
-
-def get_provider_variable_value(user_id: Any, name: str) -> Any:
-    # Catalog loading and model construction do not need the database services.
-    from lfx.base.models.model_utils import get_provider_variable_value as get_value
-
-    return get_value(user_id, name)
 
 
 def _is_chat_model(row: dict[str, Any]) -> bool:
@@ -113,7 +96,11 @@ class ChatAceDataCloud:
         # The same ID at another provider does not establish Ace capabilities or limits.
         kwargs.setdefault("profile", {})
         if str(base_url).rstrip("/") != API_BASE:
-            return ChatOpenAI(base_url=base_url, **kwargs)
+            msg = "Ace Data Cloud requires its published API base URL."
+            raise ValueError(msg)
+        if not kwargs.get("api_key") and not kwargs.get("openai_api_key"):
+            msg = "An Ace Data Cloud API key is required."
+            raise ValueError(msg)
         model = kwargs.get("model", kwargs.get("model_name"))
         protocols = _protocols(_public_catalog().get(model, {}))
         if not protocols:
@@ -143,6 +130,8 @@ class ChatAceDataCloud:
 
 
 def _metadata(row: dict[str, Any]) -> dict[str, Any]:
+    from lfx.base.models.model_metadata import create_model_metadata
+
     metadata = create_model_metadata(
         provider=PROVIDER,
         name=row["id"],
@@ -154,21 +143,12 @@ def _metadata(row: dict[str, Any]) -> dict[str, Any]:
     return metadata
 
 
-def load_catalog() -> list[dict[str, Any]]:
-    """Return offline starter suggestions; live discovery supplies the current catalog."""
-    models = []
-    for name in _STARTER_MODELS:
-        model = _metadata({"id": name})
-        model.pop("reasoning")  # The seed does not claim current model capabilities.
-        model["default"] = name == "gpt-4.1-mini"
-        models.append(model)
-    return models
-
-
 def fetch_live_models(user_id: Any, model_type: str = "llm") -> list[dict[str, Any]]:
     """Intersect the typed public catalog with IDs visible to the selected account."""
     if model_type != "llm":
         return []
+    from lfx.base.models.model_utils import get_provider_variable_value
+
     key = get_provider_variable_value(user_id, "ACEDATACLOUD_API_KEY")
     if not key:
         return []

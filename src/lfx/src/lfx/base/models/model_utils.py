@@ -1183,6 +1183,10 @@ def get_live_models_for_provider(
         return fetch_live_ollama_models(user_id, model_type)
     if provider == "IBM WatsonX":
         return fetch_live_watsonx_models(user_id, model_type)
+    if provider == "Ace Data Cloud":
+        from lfx.base.models.acedatacloud import fetch_live_models
+
+        return fetch_live_models(user_id, model_type)
     if provider == "OpenRouter":
         return fetch_live_openrouter_models(user_id, model_type)
     if provider == "OpenAI":
