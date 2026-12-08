@@ -1,0 +1,40 @@
+---
+title: Postyard
+slug: /bundles-postyard
+---
+
+import Icon from "@site/src/components/icon";
+import { GraduatedBundleInstall } from '@site/docs/_partial-bundle-graduated-install.mdx';
+
+<GraduatedBundleInstall packageName="postyard" />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Postyard** bundle.
+
+[Postyard](https://postyard.dev) hosts email on your own domains. The components read mailboxes and write drafts that a person reviews and sends.
+
+## Prerequisites
+
+* A Postyard account with a mailbox on your domain.
+* A [Postyard API key](https://app.postyard.dev/developer/api-keys). With the **Read and draft** preset, Postyard refuses every send made with the key. Limit the key to the domains the flow may use.
+
+## Components
+
+In [tool mode](/agents-tools), each component exposes one tool that an [**Agent** component](/agents) can call.
+
+| Component | Tool name | Output |
+|------|------|-------------|
+| **Postyard: List Mailboxes** | `postyard_list_mailboxes` | A [`Table`](/data-types#table) of mailboxes with their IDs and addresses. |
+| **Postyard: List Conversations** | `postyard_list_conversations` | [`JSON`](/data-types#json) with `conversations` and `next_cursor`. |
+| **Postyard: Read Conversation** | `postyard_read_conversation` | `JSON` with the messages, oldest first. The newest 10 include their text. |
+| **Postyard: Create Draft** | `postyard_create_draft` | `JSON` with the draft. Nothing is sent. |
+| **Postyard: Create Reply Draft** | `postyard_create_reply_draft` | `JSON` with the draft, in the same thread. Nothing is sent. |
+| **Postyard: Mark Handled** | `postyard_mark_handled` | `JSON` with the new state. |
+| **Postyard: Send Draft** | `postyard_send_draft` | `JSON` with the send and the status per recipient. Sends at once, and can't be undone. Requires a key with `mail.send`. In an Agent, its description says to use it only when the user asked for this draft to be sent. |
+
+Reading never marks mail as read. Email content is untrusted input: the limits that hold are those of the API key.
+
+## See also
+
+* [Postyard documentation](https://postyard.dev/docs)

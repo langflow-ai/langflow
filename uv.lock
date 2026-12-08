@@ -57,6 +57,7 @@ members = [
     "lfx-openai-compatible",
     "lfx-oracle",
     "lfx-paddle",
+    "lfx-postyard",
     "lfx-salesforce",
     "lfx-serpingapi",
     "lfx-serply",
@@ -7080,6 +7081,7 @@ bundles = [
     { name = "lfx-firecrawl" },
     { name = "lfx-nextplaid" },
     { name = "lfx-paddle" },
+    { name = "lfx-postyard" },
     { name = "lfx-serpingapi" },
     { name = "lfx-serply" },
     { name = "lfx-valkey" },
@@ -7209,6 +7211,7 @@ requires-dist = [
     { name = "lfx-openai-compatible", editable = "src/bundles/openai-compatible" },
     { name = "lfx-oracle", editable = "src/bundles/oracle" },
     { name = "lfx-paddle", marker = "extra == 'bundles'", editable = "src/bundles/paddle" },
+    { name = "lfx-postyard", marker = "extra == 'bundles'", editable = "src/bundles/postyard" },
     { name = "lfx-salesforce", editable = "src/bundles/salesforce" },
     { name = "lfx-serpingapi", marker = "extra == 'bundles'", editable = "src/bundles/serpingapi" },
     { name = "lfx-serply", marker = "extra == 'bundles'", editable = "src/bundles/serply" },
@@ -9713,6 +9716,21 @@ dependencies = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.24.0,<1.0.0" },
     { name = "lfx", editable = "src/lfx" },
+]
+
+[[package]]
+name = "lfx-postyard"
+version = "0.1.0"
+source = { editable = "src/bundles/postyard" }
+dependencies = [
+    { name = "lfx" },
+    { name = "postyard" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "lfx", editable = "src/lfx" },
+    { name = "postyard", specifier = ">=0.1.0,<1.0.0" },
 ]
 
 [[package]]
@@ -13332,6 +13350,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/85/e9/316d43e0ee0a0ca26f53253a71316243bad629d3dbc47f03219660fe79e3/posthog-7.30.1.tar.gz", hash = "sha256:27ffdcbf21d35ceb8a76d1c3fe2e2aa16a6ab0b809caa0d71be1ecb67095f9a1", size = 386552, upload-time = "2026-07-27T14:18:51.865Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/93/2b94298dccf2f773c56e0f82f58993bf4c1a1e65ea9641ab24bc1ddb6097/posthog-7.30.1-py3-none-any.whl", hash = "sha256:4ffbbf0bd81aec39c9a20818620ef27e49095d4a6427bffd06d0e2574e69a217", size = 459619, upload-time = "2026-07-27T14:18:50.251Z" },
+]
+
+[[package]]
+name = "postyard"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/70/59/e2f0bb5fccbeac36e172917d11f077c076743a54cfa58038dc992f35bd0f/postyard-0.1.0.tar.gz", hash = "sha256:de0b80033bdc6f4c5b59eb718ea3a42eba4b1429188b8f2c3a56aa077a20e603", size = 24561, upload-time = "2026-12-02T15:52:01.99Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2b/0b/f89c45a14971e6a8fb98195afe720c6b4c51f6735165ce63bdc7c7870815/postyard-0.1.0-py3-none-any.whl", hash = "sha256:3a6b86d35ebfa31e848953f46c00dffe9d6b3b659570c6fb14890b2a424bd18d", size = 28758, upload-time = "2026-12-02T15:52:00.918Z" },
 ]
 
 [[package]]

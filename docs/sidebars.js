@@ -622,6 +622,7 @@ module.exports = {
             "Components/bundles-pinecone",
             "Components/bundles-plivo",
             "Components/bundles-popnow",
+            "Components/bundles-postyard",
             "Components/bundles-qdrant",
             "Components/bundles-redis",
             "Components/bundles-salesforce",
