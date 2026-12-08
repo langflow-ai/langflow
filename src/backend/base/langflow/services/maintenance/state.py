@@ -14,6 +14,7 @@ from langflow.services.database.models.jobs.model import Job, JobStatus
 from langflow.services.database.models.maintenance import MAINTENANCE_ID, MaintenanceState
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemyAsyncSession
     from sqlmodel.ext.asyncio.session import AsyncSession
 
 MAINTENANCE_REFUSAL = "This instance is in maintenance mode."
@@ -44,7 +45,7 @@ class MaintenanceStatus(BaseModel):
     running_jobs: int = 0
 
 
-async def maintenance_enabled(session: AsyncSession) -> bool:
+async def maintenance_enabled(session: SQLAlchemyAsyncSession) -> bool:
     """Read the shared flag from the database.
 
     Stays on plain ``execute`` so a caller holding a dedicated engine — which yields a
