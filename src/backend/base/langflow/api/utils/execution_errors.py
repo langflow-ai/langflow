@@ -177,6 +177,21 @@ def error_for_client(error: Exception, *, expose_details: bool) -> Exception:
     return RuntimeError(SAFE_WORKFLOW_ERROR_MESSAGE)
 
 
+def error_for_message(error: Exception, *, expose_details: bool) -> Exception:
+    """Return the exception an ``ErrorMessage`` should describe.
+
+    ``error_for_client`` gives a typed failure an HTTP body, which a message would print as a dict.
+    """
+    details = error_details_for_client(error, expose_details=expose_details)
+    if details.code is None:
+        return error_for_client(error, expose_details=expose_details)
+    # Some messages already end with their hint, and clients print both.
+    hint = None if details.hint and details.hint in details.message else details.hint
+    typed = IntegrationError(details.message, hint=hint, provider=details.provider)
+    typed.code = details.code
+    return typed
+
+
 def integration_http_error(error: Exception, *, expose_details: bool) -> HTTPException | None:
     """The typed HTTPException for an integration failure, or ``None`` for anything else.
 

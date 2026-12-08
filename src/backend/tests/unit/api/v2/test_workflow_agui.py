@@ -223,7 +223,7 @@ class TestAGUIRequestContract:
         )
 
         assert response.status_code == 404
-        assert response.json()["detail"]["code"] == "FLOW_NOT_FOUND"
+        assert response.json()["code"] == "FLOW_NOT_FOUND"
 
     async def test_missing_flow_id_returns_422(
         self,
@@ -267,7 +267,7 @@ class TestAGUIRequestContract:
 
         # Auth passes via the session token; 404 only because the flow does not exist.
         assert response.status_code == 404
-        assert response.json()["detail"]["code"] == "FLOW_NOT_FOUND"
+        assert response.json()["code"] == "FLOW_NOT_FOUND"
 
     async def test_rejects_non_agui_body(
         self,
@@ -645,7 +645,7 @@ class TestV2WorkflowDelegatedErrorPolicy:
             assert sensitive_detail not in error_text
             assert error_text == "Workflow execution failed."
 
-    @pytest.mark.parametrize("caller_kind", ["owner", "delegate", "public"])
+    @pytest.mark.parametrize("caller_kind", ["owner", "delegate", "public", "equivalent"])
     async def test_sync_memory_auto_capture_requires_owner_execution_principal(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -661,7 +661,14 @@ class TestV2WorkflowDelegatedErrorPolicy:
             "owner": owner_id,
             "delegate": uuid4(),
             "public": PUBLIC_ANONYMOUS_ACTOR_ID,
+            "equivalent": uuid4(),
         }[caller_kind]
+        if caller_kind == "equivalent":
+            # A plane that registered an owner equivalent (a service account of the deployer that owns the flow).
+            async def _plane_accepts(_owner, caller, purpose):
+                return caller == caller_id and purpose == "memory_base_capture"
+
+            monkeypatch.setattr("langflow.api.utils.owner_equivalence._predicate", _plane_accepts)
         flow = SimpleNamespace(
             id=uuid4(),
             user_id=owner_id,
@@ -699,7 +706,7 @@ class TestV2WorkflowDelegatedErrorPolicy:
 
         assert response is expected_response
         assert graph_factory.call_args.kwargs["user_id"] == str(caller_id)
-        if caller_kind == "owner":
+        if caller_kind in {"owner", "equivalent"}:
             task_service.fire_and_forget_task.assert_awaited_once_with(
                 hook,
                 flow_id=flow.id,
@@ -1342,7 +1349,7 @@ class TestAGUIStreaming:
         )
 
         assert response.status_code == 404
-        assert response.json()["detail"]["code"] == "FLOW_NOT_FOUND"
+        assert response.json()["code"] == "FLOW_NOT_FOUND"
 
     async def test_stream_real_flow_runs_without_error(
         self,
@@ -1384,6 +1391,77 @@ class TestAGUIStreaming:
             # loop emits end_vertex per node) so the canvas can color nodes.
             assert "STEP_FINISHED" in body
             assert "STATE_DELTA" in body
+        finally:
+            async with session_scope() as session:
+                flow = await session.get(Flow, flow_id)
+                if flow:
+                    await session.delete(flow)
+
+    @pytest.mark.no_blockbuster
+    async def test_stream_policy_blocked_component_ends_with_a_readable_run_error(
+        self,
+        client: AsyncClient,
+        created_api_key,
+        json_memory_chatbot_no_llm,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """A component outside the approved integration set fails the run with text, not a dict.
+
+        The canvas shows ``RUN_ERROR.message`` as its build failure message. It
+        used to be the repr of the typed error body, ``{'error_code': ...}``.
+        """
+        from lfx.extension.bundle_registry import get_default_registry
+        from lfx.services.integration_policy import IntegrationPolicyService
+        from lfx.services.policy_bundle import PolicyBundleService, PolicyBundleSnapshot
+
+        bundle = PolicyBundleService()
+        bundle.publish(PolicyBundleSnapshot(revision=1, approved_integration_provider_ids={"gitlab"}))
+        service = IntegrationPolicyService(policy_bundle_service=bundle)
+        monkeypatch.setattr("lfx.services.deps.get_integration_policy_service", lambda: service)
+        # Declare the flow's Chat Input as a GitHub action, the way a bundle manifest would.
+        integration = SimpleNamespace(
+            provider_id="github",
+            capability_manifest=SimpleNamespace(
+                capabilities=(
+                    SimpleNamespace(
+                        id="github.repo.get",
+                        policy_keys=("integrations.github.repo.get",),
+                        component_ref="ChatInput",
+                    ),
+                )
+            ),
+        )
+        monkeypatch.setattr(get_default_registry(), "list_integrations", lambda: [integration])
+
+        raw = json.loads(json_memory_chatbot_no_llm)
+        flow_id = uuid4()
+        async with session_scope() as session:
+            flow = Flow(
+                id=flow_id,
+                name="AG-UI Policy Blocked Flow",
+                data=raw.get("data", raw),
+                user_id=created_api_key.user_id,
+            )
+            session.add(flow)
+            await session.flush()
+
+        try:
+            response = await client.post(
+                "api/v2/workflows",
+                json=_agui_body(flow_id, mode="stream"),
+                headers={"x-api-key": created_api_key.api_key},
+            )
+
+            assert response.status_code == 200
+            payloads = _sse_payloads([response.content])
+            assert _sse_payload_type(payloads[-1]) == "RUN_ERROR"
+            assert payloads[-1]["message"] == (
+                "The 'github' integration is not available: it is outside the approved integration set. "
+                "Ask an administrator to approve it.\n\n"
+                "Ask an administrator to approve the integration or unblock the action."
+            )
+            assert payloads[-1]["code"] == "policy-blocked"
+            assert "error_code" not in response.text
         finally:
             async with session_scope() as session:
                 flow = await session.get(Flow, flow_id)

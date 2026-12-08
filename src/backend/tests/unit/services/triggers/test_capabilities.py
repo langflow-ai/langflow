@@ -315,3 +315,30 @@ def test_a_removed_node_still_explains_a_blocked_resume_before_the_schedule() ->
     row = _row("paused", config={"cron": "not a cron", "timezone": "UTC"}, last_error=NODE_REMOVED_ERROR)
 
     assert trigger_capabilities(row, caller=FULL).blocked_actions[A.RESUME] is R.NODE_REMOVED
+
+
+def test_an_active_trigger_with_no_listener_says_so_and_keeps_its_actions() -> None:
+    """The trigger is armed, so nothing is refused; it just cannot be reached yet."""
+    healthy = trigger_capabilities(_slack("active"), caller=FULL)
+    unheard = trigger_capabilities(_slack("active"), caller=FULL, listener_unavailable=True)
+
+    assert healthy.reason is None
+    assert unheard.reason is R.LISTENER_UNAVAILABLE
+    assert unheard.allowed_actions == healthy.allowed_actions
+    assert unheard.blocked_actions == healthy.blocked_actions
+
+
+def test_no_listener_outranks_an_earlier_listening_problem() -> None:
+    row = _slack("active", last_error="listener could not connect")
+
+    assert trigger_reason(row) is R.DEGRADED
+    assert trigger_reason(row, listener_unavailable=True) is R.LISTENER_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [("pending", R.PENDING), ("paused", R.PAUSED), ("needs_reconnect", R.NEEDS_RECONNECT), ("dead", R.DEAD)],
+)
+def test_a_stopped_trigger_keeps_its_own_reason_whatever_the_listener_does(state, expected) -> None:
+    """A listener only reads ``active`` triggers, so its absence explains nothing else."""
+    assert trigger_reason(_slack(state), listener_unavailable=True) is expected
