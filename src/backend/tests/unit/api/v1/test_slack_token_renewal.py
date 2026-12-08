@@ -91,6 +91,32 @@ async def test_manual_renewal_preserves_connection(client, logged_in_headers, re
         assert _decrypt_credential_payload(secret.encrypted_payload)["access_token"] == replacement
 
 
+async def test_manual_renewal_records_the_replacement_account(client, logged_in_headers, respx_mock):
+    """A replacement token may belong to another workspace, so the account follows the token Slack verified."""
+    probe = respx_mock.post("https://slack.com/api/auth.test").respond(
+        200, json={"ok": True, "user_id": "U0ORIGINAL", "team_id": "T0ORIGINAL", "team": "Original"}
+    )
+    original = await create_connection(client, logged_in_headers, "xoxb-original-test-only")
+    assert original["executing_identity"]["account"] == {
+        "id": "U0ORIGINAL",
+        "display": "Original",
+        "tenant_id": "T0ORIGINAL",
+    }
+    probe.respond(200, json={"ok": True, "user_id": "U0REPLACED", "team_id": "T0REPLACED", "team": "Replaced"})
+
+    response = await client.post(
+        f"/api/v1/connections/{original['id']}/token",
+        headers=logged_in_headers,
+        json={"credentials": {"access_token": "xoxb-replacement-test-only"}, "allow_non_interactive": True},
+    )
+
+    assert response.status_code == 200, response.text
+    replaced = {"identity": "bot", "account": {"id": "U0REPLACED", "display": "Replaced", "tenant_id": "T0REPLACED"}}
+    assert response.json()["executing_identity"] == replaced
+    async with session_scope() as session:
+        assert (await session.get(Connection, UUID(original["id"]))).executing_identity == replaced
+
+
 async def test_rejected_renewal_keeps_existing_credential(client, logged_in_headers, respx_mock, monkeypatch):
     """Keep the existing credential and pending consent when Slack rejects a replacement."""
     probe = respx_mock.post("https://slack.com/api/auth.test").respond(200, json={"ok": True})

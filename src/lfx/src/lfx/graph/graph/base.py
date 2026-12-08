@@ -22,9 +22,11 @@ from lfx.exceptions.component import ComponentBuildError
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
+from lfx.graph.graph.cycle_control import check_cycles_are_controlled
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
 from lfx.graph.graph.state_model import create_state_model_from_graph
+from lfx.graph.graph.unbuilt_terminals import never_built_message, never_built_terminal_ids
 from lfx.graph.graph.utils import (
     find_all_cycle_edges,
     find_cycle_vertices,
@@ -244,6 +246,8 @@ class Graph:
         self._is_cyclic: bool | None = None
         self._cycles: list[tuple[str, str]] | None = None
         self._cycle_vertices: set[str] | None = None
+        # Every vertex a branch stop made inactive this run; a stop releases its hold on completion.
+        self.branch_skipped_vertices: set[str] = set()
         self._call_order: list[str] = []
         self._snapshots: list[dict[str, Any]] = []
         self._end_trace_tasks: set[asyncio.Task] = set()
@@ -894,6 +898,10 @@ class Graph:
         self._run_id = str(run_id)
 
     def request_pause(self, reason: str = "pause_requested", data: dict[str, Any] | None = None) -> None:
+        if self._is_subgraph:
+            # A Loop runs each row in an isolated graph without a resumable checkpoint.
+            msg = "A Loop iteration cannot pause for a human decision. Move the approval outside the Loop."
+            raise ValueError(msg)
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
@@ -1306,6 +1314,8 @@ class Graph:
                     ),
                 )
                 self.increment_run_count()
+                if never_built := never_built_terminal_ids(self):
+                    raise ValueError(never_built_message(self, never_built))
             except (GraphPausedException, asyncio.CancelledError):
                 # Why: a HITL pause/cancel must propagate UNWRAPPED so the job/runner layer suspends the
                 # run instead of finalizing it; wrapping it as ValueError terminalizes the job (LE-1440).
@@ -1608,6 +1618,7 @@ class Graph:
         """Record which source holds each stopped vertex so a completion releases only its own stops."""
         if state == VertexStates.INACTIVE:
             stopped = branch_vertices & self.inactivated_vertices
+            self.branch_skipped_vertices |= stopped
             if stopped:
                 held = self.branch_inactivation_sources.get(source_vertex_id, set())
                 self.branch_inactivation_sources[source_vertex_id] = held | stopped
@@ -1773,6 +1784,7 @@ class Graph:
             "has_session_id_vertices": self.has_session_id_vertices,
             "_sorted_vertices_layers": self._sorted_vertices_layers,
             "_instantiate_components_on_initialize": self._instantiate_components_on_initialize,
+            "branch_skipped_vertices": self.branch_skipped_vertices,
         }
 
     def _copy_graph(
@@ -1928,6 +1940,7 @@ class Graph:
         state.setdefault("execution_principal", ExecutionPrincipal.unknown())
         state.setdefault("_headless_filesystem_user_id", None)
         state.setdefault("branch_inactivation_sources", {})
+        state.setdefault("branch_skipped_vertices", set())
         # __getstate__ omits end_user_id, so graphs restored from cache/checkpoint
         # payloads need the default for _vertex_result_cache_key to read it safely.
         state.setdefault("end_user_id", None)
@@ -3297,6 +3310,10 @@ class Graph:
         start_component_id: str | None = None,
     ) -> list[str]:
         """Sorts the vertices in the graph."""
+        # Every run sorts before it builds; an uncontrolled cycle makes the whole flow invalid.
+        if self.is_cyclic:
+            check_cycles_are_controlled(self)
+        self.branch_skipped_vertices = set()
         self.mark_all_vertices("ACTIVE")
 
         first_layer, remaining_layers = get_sorted_vertices(

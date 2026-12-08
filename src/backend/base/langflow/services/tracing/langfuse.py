@@ -70,6 +70,7 @@ class _CallbackPropagationScope:
 
     observation: Any
     invocation_marker: object | None = None
+    invocation_runs: set[UUID] | None = None
     context_token: Any = None
     guard_token: Any = None
     completed: bool = False
@@ -330,6 +331,9 @@ def _langchain_handler_cls(base_cls: type) -> type:
                 "langflow_langfuse_invocation_marker", default=None
             )
             self._states_by_run: dict[UUID, _CallbackPropagationState] = {}
+            self._invocation_runs: contextvars.ContextVar[set[UUID] | None] = contextvars.ContextVar(
+                "langflow_langfuse_invocation_runs", default=None
+            )
 
         def __deepcopy__(self, memo: dict[int, Any]) -> Any:
             # Component snapshots must reuse the callback and its SDK client (#13965).
@@ -350,13 +354,29 @@ def _langchain_handler_cls(base_cls: type) -> type:
             token = context.attach(clean_context)
             invocation_marker = object()
             marker_token = self._invocation_marker.set(invocation_marker)
+            runs: set[UUID] = set()
+            runs_token = self._invocation_runs.set(runs)
             try:
                 with propagate_attributes(**self._trace_attributes):
                     yield
+            except asyncio.CancelledError:
+                for run_id in tuple(runs):
+                    # LangGraph may exit before dispatching an end callback for a child.
+                    with contextlib.suppress(Exception):
+                        observation = self._detach_observation(run_id)
+                        if observation is not None:
+                            observation.update(level="WARNING", status_message="Canceled").end()
+                raise
             finally:
                 self._cleanup_invocation_scopes(invocation_marker)
                 self._invocation_marker.reset(marker_token)
+                self._invocation_runs.reset(runs_token)
                 context.detach(token)
+
+        def _get_error_level_and_status_message(self, error: BaseException) -> tuple[str, str]:
+            if isinstance(error, asyncio.CancelledError):
+                return "WARNING", "Canceled"
+            return super()._get_error_level_and_status_message(error)
 
         @staticmethod
         def _execution_owner() -> Any:
@@ -408,7 +428,9 @@ def _langchain_handler_cls(base_cls: type) -> type:
         def _remove_scope(self, state: _CallbackPropagationState, run_id: UUID) -> None:
             if self._states_by_run.get(run_id) is state:
                 self._states_by_run.pop(run_id, None)
-            state.scopes.pop(run_id, None)
+            scope = state.scopes.pop(run_id, None)
+            if scope is not None and scope.invocation_runs is not None:
+                scope.invocation_runs.discard(run_id)
 
         def _reactivate_latest_scope(self, state: _CallbackPropagationState, invocation_marker: object | None) -> None:
             """Restore the latest live scope without resurrecting a completed sibling."""
@@ -483,8 +505,11 @@ def _langchain_handler_cls(base_cls: type) -> type:
             scope = _CallbackPropagationScope(
                 observation=observation,
                 invocation_marker=self._invocation_marker.get(),
+                invocation_runs=self._invocation_runs.get(),
                 pending_activation=not deactivated,
             )
+            if scope.invocation_runs is not None:
+                scope.invocation_runs.add(run_id)
             state.scopes[run_id] = scope
             self._states_by_run[run_id] = state
             if deactivated:
@@ -770,6 +795,12 @@ class LangFuseTracer(BaseTracer):
         )
         self._update_trace_metadata(metadata_ser)
         self._root_span.set_trace_io(input={"input": trace_input}, output={"output": trace_output})
+
+        if metadata and metadata.get("status") == "cancelled":
+            for span in self.spans.values():
+                span.update(level="WARNING", status_message="Canceled").end()
+            self.spans.clear()
+            self._root_span.update(level="WARNING", status_message="Canceled")
 
         # End the root span
         self._root_span.end()
