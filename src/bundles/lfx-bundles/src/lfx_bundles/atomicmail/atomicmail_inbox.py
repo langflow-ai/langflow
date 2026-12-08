@@ -88,11 +88,10 @@ class AtomicMailInboxComponent(Component):
         except AtomicMailAPIError as exc:
             await logger.aerror(str(exc))
             self.status = str(exc)
-            return [Data(text=str(exc), data={"error": str(exc)})]
+            return [Data(data={"error": str(exc), "text": str(exc)})]
 
         return [
             Data(
-                text=str(message.get("preview") or message.get("subject") or ""),
                 data={
                     "id": message.get("id"),
                     "from": format_people(message.get("from")),
@@ -100,6 +99,7 @@ class AtomicMailInboxComponent(Component):
                     "subject": message.get("subject") or "",
                     "received_at": message.get("receivedAt"),
                     "preview": message.get("preview") or "",
+                    "text": str(message.get("preview") or message.get("subject") or ""),
                 },
             )
             for message in messages

@@ -123,11 +123,15 @@ class AtomicMailSendEmailComponent(Component):
         except AtomicMailAPIError as exc:
             await logger.aerror(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"error": str(exc), "text": str(exc)})
 
         sent = Data(
-            text=f"Sent to {', '.join(recipients)}: {subject}",
-            data={"to": recipients, "subject": subject, **_sent_ids(result)},
+            data={
+                "to": recipients,
+                "subject": subject,
+                **_sent_ids(result),
+                "text": f"Sent to {', '.join(recipients)}: {subject}",
+            },
         )
         self.status = sent
         return sent

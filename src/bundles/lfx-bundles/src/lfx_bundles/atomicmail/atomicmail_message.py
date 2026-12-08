@@ -73,11 +73,10 @@ class AtomicMailMessageComponent(Component):
         except AtomicMailAPIError as exc:
             await logger.aerror(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"error": str(exc), "text": str(exc)})
 
         body = str(result.get("body") or result.get("text") or "")
         message = Data(
-            text=body,
             data={
                 "id": result.get("id") or message_id,
                 "thread_id": result.get("threadId"),
@@ -89,6 +88,7 @@ class AtomicMailMessageComponent(Component):
                 "attachments": result.get("attachments") or [],
                 "body_truncated": bool(result.get("bodyTruncated")),
                 "body": body,
+                "text": body,
             },
         )
         self.status = message
