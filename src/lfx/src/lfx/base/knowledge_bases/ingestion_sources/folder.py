@@ -60,6 +60,13 @@ DEFAULT_MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024
 # One answer for every path outside the allow-list, whatever it resolves to.
 # It names neither the submitted path nor the configured roots.
 _OUTSIDE_ALLOW_LIST_MESSAGE = "Folder is outside the configured allow-list."
+_UNC_PATH_MESSAGE = "UNC and device folder paths are not supported."
+
+
+def _is_unc_or_device_path(raw_path: str) -> bool:
+    # Windows accepts either slash as a separator, including mixed prefixes
+    # such as ``\\/server`` and ``/\\server``.
+    return raw_path.replace("\\", "/").startswith("//")
 
 
 class FolderSource(KBIngestionSource):
@@ -114,18 +121,26 @@ class FolderSource(KBIngestionSource):
             msg = "Folder path must not contain a null byte."
             raise ValueError(msg)
         # On Windows, resolving a UNC or device path can open an SMB connection
-        # before the containment check runs. Windows accepts either slash as a
-        # separator, including mixed prefixes such as ``\\/server``.
-        if path_str.replace("\\", "/").startswith("//"):
-            msg = "UNC and device folder paths are not supported."
-            raise ValueError(msg)
+        # before the containment check runs.
+        if _is_unc_or_device_path(path_str):
+            raise ValueError(_UNC_PATH_MESSAGE)
+
+        try:
+            expanded = Path(path_str).expanduser()
+        except RuntimeError as exc:
+            # An unknown ``~user`` gets the same answer as any other path
+            # outside the allow-list.
+            raise ValueError(_OUTSIDE_ALLOW_LIST_MESSAGE) from exc
+        # A home directory can sit on a share, so ``~`` can expand to a UNC
+        # path that the check on the submitted text never saw.
+        if _is_unc_or_device_path(str(expanded)):
+            raise ValueError(_UNC_PATH_MESSAGE)
 
         resolved_roots = [Path(r).expanduser().resolve() for r in allowed_roots]
         try:
-            path = Path(path_str).expanduser().resolve()
+            path = expanded.resolve()
         except (OSError, RuntimeError) as exc:
-            # An unknown ``~user`` or an unresolvable path gets the same answer
-            # as any other path outside the allow-list.
+            # An unresolvable path also gets the outside-the-allow-list answer.
             raise ValueError(_OUTSIDE_ALLOW_LIST_MESSAGE) from exc
         # Path.is_relative_to is the right primitive — it rejects symlink
         # escapes because ``resolve()`` already followed them.
