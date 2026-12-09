@@ -529,6 +529,10 @@ class ConfigResponse(BaseConfigResponse):
     # truthfully. It reveals nothing the palette does not: these are exactly
     # the components already withheld from ``/all`` for this caller.
     blocked_component_types: list[str] = []
+    # True when this server records per-component run data: tracing is not deactivated
+    # (LANGFLOW_DEACTIVATE_TRACING) and the native tracer is on (LANGFLOW_NATIVE_TRACING). The
+    # canvas run inspector reads it to say recording is off, rather than show an empty run.
+    native_tracing_enabled: bool = False
 
     @classmethod
     def from_settings(
@@ -551,9 +555,11 @@ class ConfigResponse(BaseConfigResponse):
             ConfigResponse: An instance populated with configuration and feature flag values.
         """
         from langflow.services.database.models.folder.constants import DEFAULT_FOLDER_NAME
+        from langflow.services.tracing.native import native_tracing_enabled
 
         return cls(
             feature_flags=FEATURE_FLAGS,
+            native_tracing_enabled=not settings.deactivate_tracing and native_tracing_enabled(),
             serialization_max_items_length=settings.max_items_length,
             serialization_max_text_length=settings.max_text_length,
             frontend_timeout=settings.frontend_timeout,

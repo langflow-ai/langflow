@@ -45,6 +45,34 @@ TYPE_MAP = {
     "agent": SpanType.AGENT,
 }
 
+# Component identity on component spans. The run inspector reads these to find one component's
+# record in a run. They stay clear of the ``gen_ai.*`` keys that token rollups read.
+COMPONENT_ID_ATTRIBUTE = "langflow.component.id"
+COMPONENT_EXECUTION_ATTRIBUTE = "langflow.component.execution"
+# The result keys, written when the component ends, so a reader can tell an output named ``error``
+# or ``logs`` from the error and logs merged into the same ``outputs`` blob.
+COMPONENT_OUTPUT_NAMES_ATTRIBUTE = "langflow.component.output_names"
+
+
+def native_tracing_enabled() -> bool:
+    """Whether the native tracer records runs, read from ``LANGFLOW_NATIVE_TRACING``.
+
+    Opt-out rather than opt-in so new deployments get tracing without extra config.
+    """
+    return os.getenv("LANGFLOW_NATIVE_TRACING", "true").lower() not in ("false", "0", "no")
+
+
+def component_execution_number(span_id: str, component_id: str) -> int:
+    """Return which build of ``component_id`` the span ``span_id`` records, counting from 1.
+
+    ``reserve_component_span`` names the first build after the vertex and later builds
+    ``<vertex_id>#2``, ``<vertex_id>#3``, and so on.
+    """
+    suffix = span_id.removeprefix(f"{component_id}#")
+    if suffix != span_id and suffix.isdigit():
+        return int(suffix)
+    return 1
+
 
 class NativeTracer(BaseTracer):
     """Tracer that stores execution traces in Langflow's database.
@@ -115,7 +143,7 @@ class NativeTracer(BaseTracer):
     @staticmethod
     def _is_enabled() -> bool:
         """Opt-out rather than opt-in so new deployments get tracing without extra config."""
-        return os.getenv("LANGFLOW_NATIVE_TRACING", "true").lower() not in ("false", "0", "no")
+        return native_tracing_enabled()
 
     @property
     def ready(self) -> bool:
@@ -159,6 +187,11 @@ class NativeTracer(BaseTracer):
         # Strip the original vertex ID, even when this build has a different span ID.
         component_id = vertex.id if vertex else trace_id
         name = trace_name.removesuffix(f" ({component_id})")
+        # Only vertex builds are components; event spans (such as a resolved HITL gate) have no vertex.
+        attributes: dict[str, Any] = {}
+        if vertex is not None:
+            attributes[COMPONENT_ID_ATTRIBUTE] = component_id
+            attributes[COMPONENT_EXECUTION_ATTRIBUTE] = component_execution_number(trace_id, component_id)
         self.spans[trace_id] = {
             "id": trace_id,
             "name": name,
@@ -166,6 +199,7 @@ class NativeTracer(BaseTracer):
             "inputs": serialize(inputs),
             "metadata": metadata or {},
             "start_time": start_time,
+            "attributes": attributes,
         }
 
         # Stored so get_langchain_callback() can attach LangChain child spans to this component.
@@ -213,8 +247,10 @@ class NativeTracer(BaseTracer):
         # Pop so tokens aren't double-counted if end_trace is called more than once for the same component.
         tokens = self._component_tokens.pop(trace_id, {})
 
+        attributes: dict[str, Any] = dict(span_info.get("attributes") or {})
+        if COMPONENT_ID_ATTRIBUTE in attributes:
+            attributes[COMPONENT_OUTPUT_NAMES_ATTRIBUTE] = [str(name) for name in outputs or {}]
         # Use OTel GenAI conventions so observability tools can parse token usage uniformly across providers
-        attributes: dict[str, Any] = {}
         if tokens.get("gen_ai.usage.input_tokens"):
             attributes["gen_ai.usage.input_tokens"] = tokens["gen_ai.usage.input_tokens"]
         if tokens.get("gen_ai.usage.output_tokens"):
@@ -305,7 +341,8 @@ class NativeTracer(BaseTracer):
                     end_time=end_time,
                     latency_ms=int((end_time - start_time).total_seconds() * 1000),
                     error=None,
-                    attributes={},
+                    # Identity only: no output names, because this component never reported a result.
+                    attributes=dict(span_info.get("attributes") or {}),
                     span_source="component",
                 )
             )
