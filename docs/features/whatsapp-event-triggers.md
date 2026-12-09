@@ -77,17 +77,21 @@ description says to reply from only one of them.
 A status trigger can also start its own flow again. Every message the
 business sends reports its own statuses, so a flow on the sent or delivered
 trigger that sends a WhatsApp message, such as a template or a note to an
-operator, runs again for that message, with no limit. A flow on the read
-trigger runs again each time a recipient reads what it sent. A flow on the
-failed trigger runs again when its resend fails too, as a text resend does
-while the 24-hour reply window is closed. Only the trigger ingress rate limit,
-`trigger_ingress_rate_limit_per_minute`, bounds the loop, and Meta bills
-template messages. These four triggers' descriptions therefore say not to
-send a WhatsApp message to a number that **Allowed Recipient Numbers**
-accepts. An empty list accepts every number. Send alerts through another
-channel, or list the customers' numbers and leave the operator's number out.
-A send does not report a deleted status, so the deleted trigger carries no
-such note. The runtime does not stop these loops yet.
+operator, runs again for that message, and again for every message it sends
+after that. A flow on the read trigger runs again each time a recipient reads
+what it sent. A flow on the failed trigger runs again when its resend fails
+too, as a text resend does while the 24-hour reply window is closed. Only the
+trigger ingress rate limit, `trigger_ingress_rate_limit_per_minute`, bounds
+the loop, and Meta bills template messages. The shared receiver charges that
+limit as one budget keyed by provider and receiver, so a loop that spends it
+refuses deliveries for every WhatsApp trigger of the owner until the looping
+trigger is paused. Meta retries the refused deliveries only within its retry
+window. These four triggers' descriptions therefore say not to send a
+WhatsApp message to a number that **Allowed Recipient Numbers** accepts. An
+empty list accepts every number. Send alerts through another channel, or list
+the customers' numbers and leave the operator's number out. A send does not
+report a deleted status, so the deleted trigger carries no such note. The
+runtime does not stop these loops yet.
 
 The combined trigger stays in the palette. It is the only way to handle
 messages and statuses in one flow. Its description no longer says that it
