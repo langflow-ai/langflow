@@ -1,0 +1,98 @@
+---
+title: Tensorust
+slug: /bundles-tensorust
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Tensorust** bundle.
+
+[Tensorust](https://tensorust.com) runs a model router, a grounding check for LLM answers, and a business screen built from US public records.
+Every component works without a key: the router and the grounding check answer as a rate-limited demo, and the business screen uses the free `preview` sandbox.
+
+**Pricing with a key:** the router bills 20% of the measured saving against your baseline model's list price, with no fee when there is no saving.
+The grounding check is billed per check.
+Business screen keys are billed per business screened.
+Your model provider keys never leave Langflow.
+
+## Tensorust Router
+
+This component picks, for each request, which of the connected language models answers.
+The router predicts each model's answer quality for the prompt and its cost, and picks the cheapest model that holds quality.
+Only the message text, the system message, and the candidate model ids are sent to Tensorust. Images and files are not sent. The chosen model then runs in Langflow with its own credentials and receives the input unchanged.
+
+Models the router doesn't know are left out of the choice.
+If fewer than two connected models are known, or the router can't be reached, the first connected model answers, so routing never blocks a flow.
+The routable models are listed at [router.tensorust.com/v1/models](https://router.tensorust.com/v1/models), and the method and benchmark at [router.tensorust.com/v1/benchmark](https://router.tensorust.com/v1/benchmark).
+
+With an API key, the component reports the token usage of each routed call, so the saving is measured on real tokens.
+
+It outputs the model's answer as a [`Message`](/data-types#message), the selected model's name, and the routing decision as a [`Data`](/data-types#json) object.
+
+### Tensorust Router parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Input (`input_value`) | Message | Input parameter. The message to route. |
+| System Message (`system_message`) | String | Input parameter. System message to pass to the model. |
+| Language Models (`models`) | LanguageModel | Input parameter. The models to route between. The first one answers when no routing decision is made. |
+| Tensorust Router API Key (`api_key`) | SecretString | Input parameter. Optional `trk_` key. Without one, the router answers as a rate-limited demo and nothing is billed. |
+| Baseline Model (`baseline`) | String | Input parameter. Router id of the model you would otherwise use, such as `openai/gpt-4o`. Default: the most expensive connected model the router knows. |
+| Cost Weight (`cost_weight`) | Float | Input parameter. How strongly to favor cheaper models. Empty or `0` uses the router default. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each router request, first the model list and then the decision, before falling back to the first model. Default: `10`. |
+
+## Tensorust Grounding Check
+
+This component checks an answer against the source it was given, such as retrieved context, documents, or tool output.
+It lists the numbers and names in the answer that the source doesn't contain, and scores the answer.
+The default check is lexical and makes no LLM call.
+
+It outputs a [`Data`](/data-types#json) object with `flagged`, `hallucination_probability`, `threshold`, and the `unsupported` numbers and names.
+By default, any unsupported number or name flags the answer.
+Turn off **Flag Any Unsupported Item** to flag only when the probability reaches the service threshold, which is reported as `service_flagged`.
+
+When the component is used as a [tool](/agents-tools), the agent can set the source, answer, and question.
+
+### Tensorust Grounding Check parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Source (`context`) | String | Input parameter. The text the answer must be grounded in. |
+| Answer (`response`) | String | Input parameter. The answer to check. |
+| Question (`question`) | String | Input parameter. Optional: the question the answer responds to. |
+| Tensorust Router API Key (`api_key`) | SecretString | Input parameter. Optional `trk_` key. Without one, the check runs as a rate-limited demo. |
+| Flag Any Unsupported Item (`strict`) | Boolean | Input parameter. Flag the answer when any number or name in it is missing from the source. Default: `true`. |
+| Model Check (`model_check`) | Boolean | Input parameter. With an API key, add a model-based verification to the lexical check. Default: `false`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for the check. Default: `10`. |
+
+## Tensorust Business Screen
+
+This component screens businesses against the US restricted lists that aren't in the trade.gov Consolidated Screening List: DoD 1260H with its named subsidiaries, Section 889, the FCC Covered List, the UFLPA Entity List, and BIOSECURE.
+It also checks OFAC SDN and Consolidated names, and the companies those parties own or control under the OFAC 50 Percent Rule and the BIS Affiliates Rule.
+
+It outputs a [`Table`](/data-types#table) with one row per business: `decision` (`hit`, `review`, or `clear`), plain-language `reasons`, the restricted and sanctions lists hit, the number of affiliate hits, and the full `result`.
+Names are sent in batches of 25.
+If a batch fails, its names get `decision` `error` with the reason, and the other batches' results are kept, so a failure never reads as `clear`.
+
+When the component is used as a [tool](/agents-tools), the agent can set the business names.
+
+### Tensorust Business Screen parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Business Names (`names`) | String | Input parameter. One business name per line, up to 200. |
+| As Of (`as_of`) | String | Input parameter. Optional date in `YYYY-MM-DD` format: screen against the lists as they stood that day. |
+| Tensorust API Key (`api_key`) | SecretString | Input parameter. Optional. Empty uses the free `preview` sandbox. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each batch of up to 25 names. Default: `30`. |
+
+## See also
+
+* [Use components as tools](/agents-tools)

@@ -635,6 +635,7 @@ module.exports = {
             "Components/bundles-socialscrape",
             "Components/bundles-supabase",
             "Components/bundles-telegram",
+            "Components/bundles-tensorust",
             "Components/bundles-upstash",
             "Components/bundles-valkey",
             "Components/bundles-vectara",
