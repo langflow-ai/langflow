@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { TriggerEventRead } from "@/controllers/API/queries/triggers";
 import { axe } from "@/utils/a11y-test";
 import TriggerEventsDrawer from "../eventsDrawer";
-import { makeEvent, makeTrigger } from "./fixtures";
+import { InRouter, makeEvent, makeTrigger } from "./fixtures";
 
 let mockEvents: TriggerEventRead[] = [];
 // What the server returns for each filter; it filters, the drawer does not.
@@ -577,6 +577,7 @@ describe("TriggerEventsDrawer", () => {
         initialEventId="captured"
         onOpenChange={jest.fn()}
       />,
+      { wrapper: InRouter },
     );
 
     const detail = screen.getByTestId("trigger-event-detail");
@@ -609,6 +610,7 @@ describe("TriggerEventsDrawer", () => {
         initialEventId="older"
         onOpenChange={jest.fn()}
       />,
+      { wrapper: InRouter },
     );
 
     expect(mockEventQuery).toHaveBeenCalledWith("trg-1", "older", true);
@@ -625,6 +627,7 @@ describe("TriggerEventsDrawer", () => {
         initialEventId="older"
         onOpenChange={jest.fn()}
       />,
+      { wrapper: InRouter },
     );
 
     expect(screen.queryByTestId("trigger-event-detail")).toBeNull();
@@ -639,6 +642,7 @@ describe("TriggerEventsDrawer", () => {
         initialEventId="purged"
         onOpenChange={jest.fn()}
       />,
+      { wrapper: InRouter },
     );
 
     expect(screen.getByTestId("trigger-event-failed")).toHaveAttribute(
