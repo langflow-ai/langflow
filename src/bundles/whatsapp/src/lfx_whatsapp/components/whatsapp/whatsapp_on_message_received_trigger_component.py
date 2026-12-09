@@ -1,5 +1,7 @@
 """Start a flow for each text message a customer sends to the business phone."""
 
+from typing import Any
+
 from lfx.io import Output
 from lfx.schema.message import Message
 
@@ -21,8 +23,9 @@ class WhatsAppOnMessageReceivedTriggerComponent(WhatsAppEventTriggerComponent):
         Output(display_name="Message", name="message", method="build_message"),
     ]
 
+    def owns(self, data: dict[str, Any]) -> bool:
+        return data.get("event") == "message"
+
     def build_message(self) -> Message:
         data = self.event_data()
-        if data.get("event") != "message":
-            data = {}
         return text_message(data.get("text", ""), data.get("session_key", ""))

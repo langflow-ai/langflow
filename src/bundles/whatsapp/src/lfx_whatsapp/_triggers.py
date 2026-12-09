@@ -20,8 +20,8 @@ from lfx.schema.message import Message
 
 from lfx_whatsapp._components import connection_input
 
-#: Delivery statuses Meta reports for messages the business sent.
-STATUSES = ("sent", "delivered", "read", "failed", "deleted")
+#: Node status for an event that is not the trigger's own type, as in a rehearsal with a pasted event.
+OTHER_EVENT_STATUS = "Not this trigger's event type: only the Event output holds data."
 
 
 def text_message(text: str, session_id: str) -> Message:
@@ -64,18 +64,24 @@ class WhatsAppEventTriggerComponent(BaseTriggerComponent):
     def trigger_config(self) -> dict:
         return {name: getattr(self, name, None) for name in self.config_fields}
 
+    def owns(self, data: dict[str, Any]) -> bool:  # noqa: ARG002
+        """Whether a normalized WhatsApp item is the event type this trigger receives."""
+        return False
+
     def build_event(self) -> Data:
+        """The firing event, whatever its type, with a node status that says whether it is this trigger's own."""
         result = super().build_event()
         data = self._whatsapp_data(result)
-        if data.get("event") == "message":
-            self.status = "Message received"
-        elif data.get("event") == "status" and data.get("status") in STATUSES:
-            self.status = f"Status {data['status']}"
+        if self.owns(data):
+            self.status = "Message received" if data["event"] == "message" else f"Status {data['status']}"
+        elif result.data:
+            self.status = OTHER_EVENT_STATUS
         return result
 
     def event_data(self) -> dict[str, Any]:
-        """The normalized WhatsApp item of the firing event, or an empty dict on a manual run."""
-        return self._whatsapp_data(self.build_event())
+        """The firing item when it is this trigger's own event type, otherwise an empty dict."""
+        data = self._whatsapp_data(self.build_event())
+        return data if self.owns(data) else {}
 
     @staticmethod
     def _whatsapp_data(event: Data) -> dict[str, Any]:
@@ -95,15 +101,11 @@ class WhatsAppStatusTriggerComponent(WhatsAppEventTriggerComponent):
         Output(display_name="Status", name="delivery_status", method="build_status"),
     ]
 
-    def status_data(self) -> dict[str, Any]:
-        """The firing status, or an empty dict when the event is not this trigger's status."""
-        data = self.event_data()
-        if data.get("event") != "status" or data.get("status") != self.event_status:
-            return {}
-        return data
+    def owns(self, data: dict[str, Any]) -> bool:
+        return data.get("event") == "status" and data.get("status") == self.event_status
 
     def build_status(self) -> Data:
-        data = self.status_data()
+        data = self.event_data()
         if not data:
             return Data(data={})
         return Data(

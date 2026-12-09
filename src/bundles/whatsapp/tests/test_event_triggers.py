@@ -17,6 +17,7 @@ from lfx_whatsapp import (
     WhatsAppOnMessageSentTriggerComponent,
     WhatsAppReplyComponent,
 )
+from lfx_whatsapp._triggers import OTHER_EVENT_STATUS
 
 MANIFEST = Path(__file__).parents[1] / "src/lfx_whatsapp/components/whatsapp/capabilities.v1.json"
 
@@ -150,15 +151,23 @@ def test_status_output_names_the_message_recipient_status_and_time(status, cls):
         (WhatsAppOnMessageReadTriggerComponent, _message()),
         (WhatsAppOnMessageReadTriggerComponent, {**_status("read"), "provider": "slack"}),
         (WhatsAppOnMessageFailedTriggerComponent, _status("delivered")),
+        (WhatsAppOnMessageReceivedTriggerComponent, _status("read")),
     ],
 )
 def test_outputs_read_only_the_triggers_own_event(cls, data):
-    """A rehearsal with another event type cannot pass that event off as this one."""
+    """A rehearsal with another event type cannot pass that event off as this one.
+
+    Event still hands the pasted event on, and the node status says it is not this trigger's type.
+    """
     trigger = fired(cls, data)
-    assert trigger.build_status().data == {}
-    if cls is WhatsAppOnMessageFailedTriggerComponent:
-        assert trigger.build_failure().data == {}
-        assert trigger.build_error_text().text == ""
+    assert trigger.build_event().data["payload"]["data"] == data
+    for output in cls.outputs[1:]:
+        value = getattr(trigger, output.method)()
+        if isinstance(value, Message):
+            assert (value.text, value.session_id) == ("", "")
+        else:
+            assert value.data == {}
+        assert trigger.status == OTHER_EVENT_STATUS
 
 
 @pytest.mark.parametrize("code", [131026, None])

@@ -23,7 +23,7 @@ class WhatsAppOnMessageFailedTriggerComponent(WhatsAppStatusTriggerComponent):
 
     def build_failure(self) -> Data:
         """The failed message and Langflow's safe guidance. Meta's own error text is never kept."""
-        data = self.status_data()
+        data = self.event_data()
         if not data:
             return Data(data={})
         result = {
@@ -36,5 +36,5 @@ class WhatsAppOnMessageFailedTriggerComponent(WhatsAppStatusTriggerComponent):
         return Data(data=result)
 
     def build_error_text(self) -> Message:
-        data = self.status_data()
+        data = self.event_data()
         return text_message(data.get("delivery_error", ""), data.get("session_key", ""))
