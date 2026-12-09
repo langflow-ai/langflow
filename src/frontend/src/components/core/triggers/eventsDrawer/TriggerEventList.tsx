@@ -9,6 +9,7 @@ import {
 } from "../helpers/trigger-presentation";
 import { eventLabelKeyOf, eventSummaryOf } from "./event-helpers";
 import TriggerEventReceiptBadge from "./TriggerEventReceiptBadge";
+import TriggerEventSampleBadge from "./TriggerEventSampleBadge";
 import TriggerEventStateBadge from "./TriggerEventStateBadge";
 
 export interface TriggerEventListProps {
@@ -16,6 +17,8 @@ export interface TriggerEventListProps {
   selectedId: string | null;
   onSelect: (event: TriggerEventRead) => void;
   maxAttempts: number;
+  /** The trigger's captured sample, tagged so it stands apart from synthetic tests. */
+  sampleEventId?: string | null;
 }
 
 /** Ledger rows, newest first. Each row is one button; the selected one is current. */
@@ -24,6 +27,7 @@ export function TriggerEventList({
   selectedId,
   onSelect,
   maxAttempts,
+  sampleEventId = null,
 }: TriggerEventListProps) {
   const { t, i18n } = useTranslation();
   return (
@@ -60,6 +64,7 @@ export function TriggerEventList({
                         {t(`triggers.events.tag.${origin}`)}
                       </Badge>
                     )}
+                    {event.id === sampleEventId && <TriggerEventSampleBadge />}
                   </span>
                   {time !== null && (
                     <time

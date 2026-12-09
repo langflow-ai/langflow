@@ -1,0 +1,101 @@
+import { act, render, screen } from "@testing-library/react";
+import type { TriggerCaptureRead } from "@/controllers/API/queries/triggers";
+import { useTriggerInspectorStore } from "@/stores/triggerInspectorStore";
+import TriggerNodeBadge from "../TriggerNodeBadge";
+import { makeTrigger } from "./fixtures";
+
+jest.mock("@/components/common/genericIconComponent", () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock("../hooks/use-trigger-action-runner", () => ({
+  useTriggerActionRunner: () => ({
+    run: jest.fn(),
+    busyId: null,
+    dialogs: null,
+  }),
+}));
+jest.mock("../eventsDrawer", () => ({
+  __esModule: true,
+  default: ({
+    trigger,
+    initialEventId,
+  }: {
+    trigger: { id: string } | null;
+    initialEventId: string | null;
+  }) =>
+    trigger ? (
+      <div data-testid="drawer">{`${trigger.id}:${initialEventId}`}</div>
+    ) : null,
+}));
+jest.mock("@/controllers/API/queries/triggers", () => ({
+  useTriggerPollingInterval: () => 5000,
+}));
+jest.mock("@/stores/alertStore", () => ({
+  __esModule: true,
+  default: (selector: (state: unknown) => unknown) =>
+    selector({ setSuccessData: jest.fn() }),
+}));
+
+const capture = (
+  overrides: Partial<TriggerCaptureRead>,
+): TriggerCaptureRead => ({
+  id: "cap-1",
+  trigger_id: "trg-1",
+  mode: "observe",
+  state: "listening",
+  started_at: new Date(Date.now() - 60_000).toISOString(),
+  expires_at: new Date(Date.now() + 540_000).toISOString(),
+  ended_at: null,
+  event_id: null,
+  end_reason: null,
+  started_by_user_id: "user-1",
+  ...overrides,
+});
+
+describe("TriggerNodeBadge", () => {
+  beforeEach(() => {
+    useTriggerInspectorStore.setState({
+      triggerId: null,
+      eventId: null,
+      startedCaptureIds: [],
+    });
+  });
+
+  it("reads Listening while a capture is open, and the state label otherwise", () => {
+    const { rerender } = render(
+      <TriggerNodeBadge trigger={makeTrigger({ capture: capture({}) })} />,
+    );
+    expect(screen.getByText("Listening")).toBeInTheDocument();
+
+    rerender(
+      <TriggerNodeBadge
+        trigger={makeTrigger({
+          capture: capture({ state: "canceled", end_reason: "canceled" }),
+        })}
+      />,
+    );
+    expect(screen.queryByText("Listening")).toBeNull();
+    expect(screen.getByText("Active")).toBeInTheDocument();
+  });
+
+  it("opens its drawer on the event the store names, and only for its own trigger", () => {
+    render(<TriggerNodeBadge trigger={makeTrigger()} />);
+    expect(screen.queryByTestId("drawer")).toBeNull();
+
+    act(() => useTriggerInspectorStore.getState().open("other", "evt-1"));
+    expect(screen.queryByTestId("drawer")).toBeNull();
+
+    act(() => useTriggerInspectorStore.getState().open("trg-1", "evt-9"));
+    expect(screen.getByTestId("drawer")).toHaveTextContent("trg-1:evt-9");
+  });
+
+  it("forgets an open drawer when the node leaves the canvas", () => {
+    const { unmount } = render(<TriggerNodeBadge trigger={makeTrigger()} />);
+    act(() => useTriggerInspectorStore.getState().open("trg-1", "evt-9"));
+
+    unmount();
+
+    expect(useTriggerInspectorStore.getState().triggerId).toBeNull();
+  });
+});

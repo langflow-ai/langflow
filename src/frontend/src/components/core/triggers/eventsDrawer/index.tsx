@@ -12,6 +12,7 @@ import {
   type TriggerEventRead,
   type TriggerRead,
   useReplayTriggerEventMutation,
+  useTriggerEventQuery,
   useTriggerEventsQuery,
   useTriggerQuery,
 } from "@/controllers/API/queries/triggers";
@@ -32,6 +33,8 @@ import TriggerRunDialog from "./trigger-run-dialog";
 export interface TriggerEventsDrawerProps {
   trigger: TriggerRead | null;
   onOpenChange: (open: boolean) => void;
+  /** The event to open on, such as a captured sample; the newest otherwise. */
+  initialEventId?: string | null;
 }
 
 /**
@@ -41,6 +44,7 @@ export interface TriggerEventsDrawerProps {
 export function TriggerEventsDrawer({
   trigger: opened,
   onOpenChange,
+  initialEventId = null,
 }: TriggerEventsDrawerProps) {
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -68,10 +72,10 @@ export function TriggerEventsDrawer({
   const triggerId = trigger?.id;
   useEffect(() => {
     setFilter("all");
-    setSelectedId(null);
+    setSelectedId(initialEventId);
     setRunFor(null);
     setReplayTarget(null);
-  }, [triggerId]);
+  }, [triggerId, initialEventId]);
 
   // The newest events, always loaded: lineage and the open run read them.
   const allQuery = useTriggerEventsQuery(triggerId);
@@ -84,19 +88,46 @@ export function TriggerEventsDrawer({
   });
   const eventsQuery = serverFilter ? filteredQuery : allQuery;
   const visible = eventsQuery.data ?? [];
+  // The event the drawer was opened on, such as a captured sample, while it
+  // is still selected. When it is older than the loaded page it is fetched on
+  // its own, and the drawer waits for it rather than flash the newest event.
+  const requestedId =
+    serverFilter === undefined &&
+    selectedId !== null &&
+    selectedId === initialEventId
+      ? selectedId
+      : null;
+  const requestedLoaded = requestedId
+    ? allQuery.data?.find((event) => event.id === requestedId)
+    : undefined;
+  const requestedQuery = useTriggerEventQuery(
+    triggerId,
+    requestedId,
+    requestedId !== null && !requestedLoaded && !allQuery.isLoading,
+  );
+  const requested = requestedLoaded ?? requestedQuery.data;
+  const awaitingRequested =
+    requestedId !== null &&
+    !requested &&
+    (allQuery.isLoading || requestedQuery.isLoading);
   const events = useMemo(
     () =>
       Array.from(
         new Map(
-          [...(allQuery.data ?? []), ...(filteredQuery.data ?? [])].map(
-            (event) => [event.id, event],
-          ),
+          [
+            ...(allQuery.data ?? []),
+            ...(filteredQuery.data ?? []),
+            ...(requestedQuery.data ? [requestedQuery.data] : []),
+          ].map((event) => [event.id, event]),
         ).values(),
       ),
-    [allQuery.data, filteredQuery.data],
+    [allQuery.data, filteredQuery.data, requestedQuery.data],
   );
   const selected =
-    visible.find((event) => event.id === selectedId) ?? visible[0] ?? null;
+    visible.find((event) => event.id === selectedId) ??
+    requested ??
+    (awaitingRequested ? null : visible[0]) ??
+    null;
   // The open run follows the polled ledger, so the dialog sees the run end.
   const liveRunFor = runFor
     ? (events.find((event) => event.id === runFor.id) ?? runFor)
@@ -203,6 +234,7 @@ export function TriggerEventsDrawer({
                     selectedId={selected?.id ?? null}
                     onSelect={(event) => setSelectedId(event.id)}
                     maxAttempts={trigger.max_attempts}
+                    sampleEventId={trigger.sample_event_id ?? null}
                   />
                 )}
                 {eventsQuery.isError && visible.length > 0 && (
@@ -227,6 +259,11 @@ export function TriggerEventsDrawer({
                 )}
               </div>
               <div className="min-h-0 overflow-y-auto p-6">
+                {awaitingRequested && (
+                  <p className="text-sm text-muted-foreground" role="status">
+                    {t("triggers.events.loading")}
+                  </p>
+                )}
                 {selected && (
                   <TriggerEventDetail
                     trigger={trigger}
