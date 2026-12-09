@@ -1,6 +1,6 @@
 import { Check, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useCallback, useState } from "react";
-import type { FlowAction } from "@/controllers/API/queries/agentic";
+import type { FieldEditAction } from "@/controllers/API/queries/agentic";
 import useFlowStore from "@/stores/flowStore";
 import {
   GHOST_PRIMARY_BUTTON,
@@ -8,7 +8,7 @@ import {
 } from "../helpers/button-styles";
 
 interface FlowEditCarouselProps {
-  actions: FlowAction[];
+  actions: FieldEditAction[];
   onUpdateAction: (id: string, status: "applied" | "dismissed") => void;
 }
 
@@ -25,7 +25,7 @@ const CLAMP_STYLE = {
   overflow: "hidden",
 };
 
-function formatValue(value: unknown): string {
+export function formatValue(value: unknown): string {
   if (value === null || value === undefined) return "(empty)";
   if (typeof value === "string")
     return value.length > 60 ? value.slice(0, 57) + "..." : value;
@@ -37,7 +37,7 @@ function FlowEditCard({
   onAccept,
   onDismiss,
 }: {
-  action: FlowAction;
+  action: FieldEditAction;
   onAccept: () => void;
   onDismiss: () => void;
 }) {

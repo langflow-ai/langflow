@@ -57,7 +57,10 @@ async def _references(ctx, definition, config):
                 await ctx.read_project(reference.project_id, expected_type=field.references)
 
 
-async def write_with_hooks(session, project, definition, *, current_user, previous_config=None, creating=False):
+async def write_with_hooks(
+    session, project, definition, *, current_user, previous_config=None, creating=False, check_only=False
+):
+    """Run every check of the save, then write the flows. ``check_only`` stops after the checks."""
     from langflow.services.database.models.folder.config_writer import ProjectConfigWrite, _restore_point
 
     try:
@@ -136,6 +139,8 @@ async def write_with_hooks(session, project, definition, *, current_user, previo
             if type(change.fields_skipped) is not int or change.fields_skipped < 0:
                 msg = "Skipped fields must be a non-negative count."
                 raise ProjectConfigError(msg)
+        if check_only:
+            return result
         await ctx.verify_unchanged()
         for change in changes:
             row = targets[change.flow_id]

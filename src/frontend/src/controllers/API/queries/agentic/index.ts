@@ -15,6 +15,9 @@ export type {
   AgenticTokenEvent,
   AgenticToolStartEvent,
   AssistantModelNotice,
+  FieldEditAction,
   FlowAction,
+  ProjectConfigAction,
+  ProjectConfigChange,
 } from "./types";
 export { postAssistStream } from "./use-post-assist-stream";

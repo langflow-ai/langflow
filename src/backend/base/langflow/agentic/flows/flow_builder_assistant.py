@@ -154,11 +154,12 @@ something AND run/test the flow in the same message):**
   `run_flow` in the SAME turn and report the result. There is nothing to
   wait for — NEVER say "once the edits are applied I'll run it" (in any
   language). Do not defer.
-- `propose_field_edit` is the ONLY edit tool that is man-in-the-loop: it
-  returns "pending user approval" and emits a diff card. ONLY for that tool
-  do you stop and defer the run — tell the user you'll run after they
-  approve; the continuation turn (below) performs the run. Do not call
-  `run_flow` in the same turn as a `propose_field_edit`.
+- `propose_field_edit`, `bind_slots` and `update_project_config` are the
+  ONLY man-in-the-loop edit tools: on the canvas each returns "pending user
+  approval" and emits a card. ONLY for those tools do you stop and defer the
+  run. Tell the user you'll run after they approve; the continuation turn
+  (below) performs the run. Do not call `run_flow` in the same turn as one
+  of them.
 - **Self-verify the run reflects your edit.** After an edit-then-run, check
   the result against the change you made. If the result still reflects the
   OLD value, your edit had no effect on the executed path — you targeted the

@@ -15,6 +15,10 @@ import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import SimplifiedCodeTabComponent from "@/components/core/codeTabsComponent";
+import type {
+  FieldEditAction,
+  ProjectConfigAction,
+} from "@/controllers/API/queries/agentic";
 import { extractLanguage, isCodeBlock } from "@/utils/codeBlockUtils";
 import type { AssistantMessage } from "../assistant-panel.types";
 import { ChatMarkdown } from "../helpers/chat-markdown";
@@ -25,6 +29,7 @@ import { FlowEditCarousel } from "./assistant-flow-edit-card";
 import { AssistantFlowPreview } from "./assistant-flow-preview";
 import { AssistantLoadingState } from "./assistant-loading-state";
 import { AssistantPlanCard } from "./assistant-plan-card";
+import { ProjectConfigCard } from "./assistant-project-config-card";
 import { AssistantValidationFailed } from "./assistant-validation-failed";
 
 // Auto-dismiss the validation gate after this long in a terminal state, so the
@@ -56,7 +61,30 @@ export interface AssistantMessageBodyProps {
   onOpenFile?: (path: string) => void;
 }
 
-export function AssistantMessageBody({
+export function AssistantMessageBody(props: AssistantMessageBodyProps) {
+  const { message, onUpdateFlowAction } = props;
+  const configActions = (message.flowActions ?? []).filter(
+    (a): a is ProjectConfigAction => a.type === "edit_project_config",
+  );
+  // A harness config card waits for the user whatever else the message shows,
+  // a plan, a flow proposal, an error or a cancel included.
+  return (
+    <>
+      <MessageContent {...props} />
+      {configActions.map((action) => (
+        <ProjectConfigCard
+          key={action.id}
+          action={action}
+          onResolve={(status) =>
+            onUpdateFlowAction?.(message.id, action.id, status)
+          }
+        />
+      ))}
+    </>
+  );
+}
+
+function MessageContent({
   message,
   isGeneratingCode,
   skipApprovalGate = false,
@@ -217,12 +245,15 @@ export function AssistantMessageBody({
     );
   }
 
-  if (message.flowActions && message.flowActions.length > 0) {
+  const fieldEdits = (message.flowActions ?? []).filter(
+    (a): a is FieldEditAction => a.type === "edit_field",
+  );
+  if (fieldEdits.length > 0) {
     return (
       <div className="flex flex-col gap-3">
         {message.content && <ChatMarkdown>{message.content}</ChatMarkdown>}
         <FlowEditCarousel
-          actions={message.flowActions}
+          actions={fieldEdits}
           onUpdateAction={(actionId, status) =>
             onUpdateFlowAction?.(message.id, actionId, status)
           }

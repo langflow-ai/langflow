@@ -3,26 +3,31 @@
 Every call resolves the project from the open flow for the calling user, by ``resolve_open_project``. The tools read
 and save it through the project route functions in-process, one session per call, so every guard, restore point and
 refusal is the route's. A refusal, the route's or the tools' own, comes back as a ``ValueError`` with its detail.
+An edit is a ``ConfigProposal``: the user applies it on the canvas, and a headless run saves it with ``save_proposal``.
 """
 
 from __future__ import annotations
 
 import json
+import unicodedata
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from fastapi import BackgroundTasks, HTTPException
 from lfx.log.logger import logger
 from lfx.mcp.flow_builder_tools.mutate_tools import require_allowed_model_values
-from lfx.projects.bindings import flow_revision
+from lfx.projects.bindings import FlowBinding, flow_revision
 from lfx.projects.config_edits import SAVE_SUMMARY, bind_items, merge_config, parse_bindings
 from lfx.projects.flow_slots import binding_entries, harness_contract
 from lfx.projects.registry import get_project_type
 from lfx.services.model_provider_policy import ModelProviderPolicyError
+from sqlmodel import select
+from typing_extensions import NotRequired, TypedDict
 
 from langflow.api.v1.projects import _owned_project, read_project_flow_outputs, update_project
 from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.folder.config_writer import check_project_config
 from langflow.services.database.models.folder.model import Folder, FolderUpdate
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import session_scope
@@ -38,6 +43,7 @@ UNSAVED = (
     "saved in this turn. The user can save the flow and ask again."
 )
 UNMATCHED = "The flow must be saved in this project and end in the slot's output, which list_slots shows"
+PROJECT_CHANGED = "The project changed since the Assistant proposed this. Ask it again."
 
 
 class OpenFlowRewrite(TypedDict):
@@ -45,6 +51,31 @@ class OpenFlowRewrite(TypedDict):
 
     data: dict
     version_token: str
+
+
+class ConfigChange(TypedDict):
+    """One top-level ``project_config`` key that a proposal changes.
+
+    ``before`` is the saved value the change was computed from, None when the key was not set. ``after`` is the new
+    value, absent when the change removes the key. The texts show each value whole, with names next to flow and
+    project ids, and are None for a value that is not set.
+    """
+
+    key: str
+    label: str
+    before: Any
+    after: NotRequired[Any]
+    removed: bool
+    before_text: str | None
+    after_text: str | None
+
+
+class ConfigProposal(TypedDict):
+    """A config edit for the open flow's project. The user applies it on the canvas; a headless run saves it."""
+
+    project_id: str
+    project_name: str
+    changes: list[ConfigChange]
 
 
 async def resolve_open_project(session: AsyncSession, caller: User | None, flow: Flow) -> Folder | None:
@@ -135,41 +166,165 @@ def _refusals():
         raise ValueError(detail) from exc
 
 
-async def _open_project(session: AsyncSession, user_id: str, flow_id: str) -> tuple[User, Folder, Flow]:
-    """The caller, the open flow's project and the open flow, by ``resolve_open_project``'s rule."""
+async def _open_project(
+    session: AsyncSession, user_id: str, flow_id: str, working_revision: str | None = None
+) -> tuple[User, Folder, Flow]:
+    """The caller, the open flow's project and the open flow, by ``resolve_open_project``'s rule.
+
+    ``working_revision`` is the ``flow_revision`` of the Assistant's working flow. When it differs from the saved
+    open flow, this turn changed the open flow, and the edit is refused before anything is written: its save would
+    bind the saved version, or rewrite the open flow and drop the change.
+    """
     caller = await session.get(User, UUID(user_id))
     flow = await session.get(Flow, UUID(flow_id))
     project = await resolve_open_project(session, caller, flow) if flow is not None else None
     if caller is None or flow is None or project is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
+    if working_revision is not None and working_revision != flow_revision(flow.data or {}):
+        raise HTTPException(status_code=409, detail=UNSAVED)
     return caller, project, flow
 
 
-async def _write_config(
+def _text(field: dict | None, value: Any, labels: dict[str, str], names: dict[str, str]) -> str | None:
+    """``value`` as the card shows it, whole: a string as is, a name next to each flow or project id, else JSON.
+
+    ``field`` is the value's template, None for ``flow_bindings``. Invisible characters show as escapes.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value
+    elif field is None:
+        text = "\n".join(
+            _binding_text(labels.get(field_name, field_name), binding, names)
+            for field_name in value
+            for binding in binding_entries(value, field_name)
+        )
+    elif field.get("renders") == "project_flows":
+        text = "\n".join(f'"{names.get(flow_id, flow_id)}"' for flow_id in value)
+    elif field.get("references"):
+        text = "\n".join(
+            f'"{names.get(ref["project_id"], ref["project_id"])}" at revision {ref["revision"]}' for ref in value
+        )
+    else:
+        text = json.dumps(value, indent=2)
+    return _visible(text)
+
+
+def _visible(text: str) -> str:
+    r"""``text`` with each control and format character other than a newline or tab as its escape, such as ``\u200b``.
+
+    Unicode tags, zero-width characters and bidi overrides draw nothing on the card, but the harness model reads them.
+    """
+    return "".join(
+        char.encode("unicode_escape").decode()
+        if char not in "\n\t" and unicodedata.category(char) in {"Cc", "Cf"}
+        else char
+        for char in text
+    )
+
+
+def _binding_text(label: str, binding: dict, names: dict[str, str]) -> str:
+    flow_id = binding["flow_id"]
+    options = {key: value for key, value in binding.items() if key not in FlowBinding.model_fields}
+    text = (
+        f'{label}: "{names.get(flow_id, flow_id)}", output {binding["output_name"]} of node {binding["node_id"]}, '
+        f"revision {binding['revision']}"
+    )
+    return f"{text}, options {json.dumps(options)}" if options else text
+
+
+def _unpinned(key: str, value: Any) -> Any:
+    """``value`` as a proposal compares it with the saved one.
+
+    Every save pins each binding and its dependencies to versions again, and a rebind does not carry the old ones,
+    so ``flow_bindings`` compares without ``version_id``.
+    """
+    if key != "flow_bindings" or not value:
+        return value
+
+    def without_version(entry: dict) -> dict:
+        return {name: item for name, item in entry.items() if name != "version_id"}
+
+    return {
+        field_name: [
+            {
+                **without_version(binding),
+                "dependencies": [without_version(dependency) for dependency in binding.get("dependencies", [])],
+            }
+            for binding in binding_entries(value, field_name)
+        ]
+        for field_name in value
+    }
+
+
+async def _propose(
     user_id: str,
     flow_id: str,
     working_revision: str | None,
-    edit: Callable[[AsyncSession, User, Folder], Awaitable[dict]],
-) -> tuple[dict[str, Any], OpenFlowRewrite | None]:
-    """Save ``edit``'s config for the open flow's project with the PATCH route, in one session.
+    edit: Callable[[AsyncSession, User, Folder], Awaitable[dict[str, Any]]],
+) -> ConfigProposal:
+    """Propose ``edit``'s values for the open flow's project once the project save's checks pass. Writes nothing.
 
-    ``working_revision`` is the ``flow_revision`` of the Assistant's working flow. When it differs from the saved
-    open flow, this turn changed the open flow, and the save is refused before anything is written: it would bind
-    the saved version, or rewrite the open flow and drop the change. Returns the save summary, and the open flow as
-    saved when the save rewrote it.
+    ``edit`` returns the new value of each key it sets, and None for each key it removes. A key that would keep
+    its saved value is left out.
+    """
+    with _refusals():
+        async with session_scope() as session:
+            caller, project, _ = await _open_project(session, user_id, flow_id, working_revision)
+            try:
+                values = await edit(session, caller, project)
+            except (ValueError, ModelProviderPolicyError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
+            saved = project.project_config or {}
+            updates = {
+                key: value for key, value in values.items() if _unpinned(key, value) != _unpinned(key, saved.get(key))
+            }
+            if updates:
+                await check_project_config(session, project, merge_config(saved, updates), current_user=caller)
+            fields = get_project_type(project.project_type).to_template()
+            labels = {key: field["display_name"] for key, field in fields.items()} | {"flow_bindings": "Flow bindings"}
+            flows = await session.exec(select(Flow.id, Flow.name).where(Flow.folder_id == project.id))
+            projects = await session.exec(select(Folder.id, Folder.name).where(Folder.user_id == caller.id))
+            names = {str(row_id): name for row_id, name in [*flows.all(), *projects.all()]}
+            changes = []
+            for key, value in updates.items():
+                change = ConfigChange(
+                    key=key,
+                    label=labels[key],
+                    before=saved.get(key),
+                    removed=value is None,
+                    before_text=_text(fields.get(key), saved.get(key), labels, names),
+                    after_text=_text(fields.get(key), value, labels, names),
+                )
+                if value is not None:
+                    change["after"] = value
+                changes.append(change)
+            return ConfigProposal(project_id=str(project.id), project_name=project.name, changes=changes)
+
+
+async def save_proposal(
+    user_id: str, flow_id: str, working_revision: str | None, proposal: ConfigProposal
+) -> tuple[dict[str, Any], OpenFlowRewrite | None]:
+    """Save ``proposal`` on the open flow's project with the PATCH route, in one session, as the card's Apply does.
+
+    The save is refused when a changed key's saved value is no longer the ``before`` the proposal was computed
+    from. Otherwise only the proposal's keys change on the saved config. Returns the save summary, and the open flow
+    as saved when the save rewrote it.
     """
     tasks = BackgroundTasks()
     with _refusals():
         async with session_scope() as session:
-            caller, project, flow = await _open_project(session, user_id, flow_id)
-            if working_revision is not None and working_revision != flow_revision(flow.data or {}):
-                raise HTTPException(status_code=409, detail=UNSAVED)
-            try:
-                config = await edit(session, caller, project)
-            except (ValueError, ModelProviderPolicyError) as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from None
+            caller, project, flow = await _open_project(session, user_id, flow_id, working_revision)
+            # FOR UPDATE locks the row on Postgres until this save commits. SQLite ignores it and serializes saves
+            # at the route's write.
+            await session.refresh(project, with_for_update=True)
+            saved = project.project_config or {}
+            if any(saved.get(change["key"]) != change["before"] for change in proposal["changes"]):
+                raise HTTPException(status_code=409, detail=PROJECT_CHANGED)
+            config = merge_config(saved, {change["key"]: change.get("after") for change in proposal["changes"]})
             token = flow.version_token
-            saved = await update_project(
+            result = await update_project(
                 session=session,
                 project_id=project.id,  # ty: ignore[invalid-argument-type]  # a saved Folder always has an id
                 project=FolderUpdate(project_config=config),
@@ -183,7 +338,7 @@ async def _write_config(
                 else None
             )
     await tasks()
-    return {key: getattr(saved, key) for key in SAVE_SUMMARY}, rewritten
+    return {key: getattr(result, key) for key in SAVE_SUMMARY}, rewritten
 
 
 async def list_slots(user_id: str, flow_id: str) -> dict[str, Any]:
@@ -206,13 +361,11 @@ async def list_slots(user_id: str, flow_id: str) -> dict[str, Any]:
     return {"project": summary, "slots": slots}
 
 
-async def bind_slots(
-    user_id: str, flow_id: str, bindings: object, working_revision: str | None
-) -> tuple[dict[str, Any], OpenFlowRewrite | None]:
-    """Bind each item's output at its flow's current saved revision, the MCP ``bind_slots`` way, and save once."""
+async def bind_slots(user_id: str, flow_id: str, bindings: object, working_revision: str | None) -> ConfigProposal:
+    """Propose binding each item's output at its flow's current saved revision, the MCP ``bind_slots`` way."""
     items = parse_bindings(bindings)
 
-    async def bind(session: AsyncSession, caller: User, project: Folder) -> dict:
+    async def bind(session: AsyncSession, caller: User, project: Folder) -> dict[str, Any]:
         candidates = {
             field_name: await read_project_flow_outputs(
                 session=session,
@@ -222,21 +375,22 @@ async def bind_slots(
             )
             for field_name in {item["field_name"] for item in items}
         }
-        return bind_items(project.project_config or {}, items, candidates, unmatched_hint=UNMATCHED)
+        config = bind_items(project.project_config or {}, items, candidates, unmatched_hint=UNMATCHED)
+        return {"flow_bindings": config["flow_bindings"]}
 
-    return await _write_config(user_id, flow_id, working_revision, bind)
+    return await _propose(user_id, flow_id, working_revision, bind)
 
 
 async def update_project_config(
     user_id: str, flow_id: str, changes: dict, working_revision: str | None
-) -> tuple[dict[str, Any], OpenFlowRewrite | None]:
-    """Change top-level settings of the project, the MCP ``update_project_config`` way, and save.
+) -> ConfigProposal:
+    """Propose changing top-level settings of the project, the MCP ``update_project_config`` way.
 
     Only the project type's fields change here, so never ``flow_bindings``. A model value must pass the same
     provider CONFIGURE check as ``configure_component``.
     """
 
-    async def merge(_session: AsyncSession, _caller: User, project: Folder) -> dict:
+    async def merge(_session: AsyncSession, _caller: User, project: Folder) -> dict[str, Any]:
         definition = get_project_type(project.project_type)
         fields = definition.to_template()
         unknown = sorted(set(changes) - set(fields))
@@ -248,6 +402,6 @@ async def update_project_config(
             msg = f"Not settings of this {definition.display_name} project: {', '.join(unknown)}.{hint}"
             raise ValueError(msg)
         require_allowed_model_values({key: fields[key] for key in changes}, changes, user_id=user_id)
-        return merge_config(project.project_config or {}, changes)
+        return changes
 
-    return await _write_config(user_id, flow_id, working_revision, merge)
+    return await _propose(user_id, flow_id, working_revision, merge)

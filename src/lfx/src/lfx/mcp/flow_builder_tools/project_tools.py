@@ -1,7 +1,9 @@
 """Project tools for the flow-builder assistant: the open flow's harness slots, bindings and config.
 
 Each tool acts on the open flow's project only, resolved on the server for the calling user. The rules are
-the MCP ``bind_slots`` and ``update_project_config`` rules (``lfx.projects.config_edits``).
+the MCP ``bind_slots`` and ``update_project_config`` rules (``lfx.projects.config_edits``). Every edit is a proposal
+that has passed the checks of the project save. On the canvas it becomes an ``edit_project_config`` card, and the
+user applies it. A headless run saves it right away.
 
 Decoupled from ``langflow`` via late imports (``lfx`` ships without the backend), the same pattern as
 ``RunFlow`` / ``UseTemplate``.
@@ -10,6 +12,7 @@ Decoupled from ``langflow`` via late imports (``lfx`` ships without the backend)
 from __future__ import annotations
 
 import json
+import uuid
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from lfx.custom import Component
@@ -18,7 +21,15 @@ from lfx.projects.bindings import flow_revision
 from lfx.schema import Data
 from lfx.services.model_provider_policy import ModelProviderPolicyError
 
-from ._state import _current_flow_id_var, _emit, emit_tool_start, get_working_flow, replace_working_graph
+from ._state import (
+    _current_flow_id_var,
+    _emit,
+    _readable_preview,
+    emit_tool_start,
+    get_working_flow,
+    replace_working_graph,
+    should_apply_edits_live,
+)
 from .mutate_tools import _current_policy_user_id
 
 if TYPE_CHECKING:
@@ -109,6 +120,50 @@ def _finish_save(saved: tuple[dict[str, Any], dict | None]) -> Data:
     return Data(data={**summary, "text": text})
 
 
+async def _edit(propose: Callable[[ModuleType, str, str, str | None], Awaitable[dict[str, Any]]]) -> Data:
+    """Run ``propose(open_project, user_id, open_flow_id, working_revision)``, then show or save its proposal.
+
+    On the canvas the user applies the proposal from a card. A headless run has no card, so it saves the proposal
+    with ``save_proposal`` right away.
+    """
+
+    async def act(project: ModuleType, user_id: str, flow_id: str) -> tuple[dict[str, Any], Any]:
+        revision = _working_revision()
+        proposal = await propose(project, user_id, flow_id, revision)
+        if proposal["changes"] and should_apply_edits_live():
+            return proposal, await project.save_proposal(user_id, flow_id, revision, proposal)
+        return proposal, None
+
+    return await _call(act, _finish_edit)
+
+
+def _finish_edit(result: tuple[dict[str, Any], tuple[dict[str, Any], dict | None] | None]) -> Data:
+    """The tool's result for a proposal: the save a headless run made, or the card the user applies.
+
+    The ``edit_project_config`` event shows the card. A proposal with no change has no card; its ``project_saved``
+    event counts as the turn's action, since the project already is as asked.
+    """
+    proposal, saved = result
+    if saved is not None:
+        return _finish_save(saved)
+    name = proposal["project_name"]
+    if not proposal["changes"]:
+        _emit("project_saved")
+        return Data(data={"text": f'Project "{name}" already has these settings. Nothing changed.'})
+    _emit("edit_project_config", id=str(uuid.uuid4())[:8], **proposal)
+    lines = [
+        f"Remove {change['label']}"
+        if change["removed"]
+        else f'Set {change["label"]} to "{_readable_preview(change["after_text"])}"'
+        for change in proposal["changes"]
+    ]
+    text = (
+        f'Proposed for project "{name}" (pending user approval): {"; ".join(lines)}. Nothing is saved until the '
+        "user applies it on the card."
+    )
+    return Data(data={"proposed": lines, "text": text})
+
+
 class ListSlots(Component):
     display_name = "List Slots"
     description = (
@@ -140,12 +195,13 @@ class ListSlots(Component):
 class BindSlots(Component):
     display_name = "Bind Slots"
     description = (
-        "Bind flows to the open flow's project slots at each flow's current revision, and save the config "
-        "once. Binding the current revision counts as reviewing it. It binds each flow as last saved, so "
-        "canvas edits not yet saved are not part of it, and no project save runs in a turn that changed the "
+        "Bind flows to the open flow's project slots at each flow's current revision, in one change to the "
+        "config. Binding the current revision counts as reviewing it. It binds each flow as last saved, so "
+        "canvas edits not yet saved are not part of it, and no project change runs in a turn that changed the "
         "open flow. Every save checks every binding, so rebind every bound flow you changed in one call. "
-        "Without options, a binding moves to the current revision and keeps its settings. A refusal names "
-        "what to fix."
+        "Without options, a binding moves to the current revision and keeps its settings. The project save's "
+        "checks run before the change is offered: on the canvas the user then applies it from a card, and a "
+        "headless run saves it. A refusal names what to fix."
     )
     icon = "Link"
     name = "BindSlots"
@@ -178,21 +234,21 @@ class BindSlots(Component):
         items = [
             {**item, "flow_id": item.get("flow_id") or open_flow} if isinstance(item, dict) else item for item in items
         ]
-        return await _call(
-            lambda project, user_id, flow_id: project.bind_slots(user_id, flow_id, items, _working_revision()),
-            _finish_save,
+        return await _edit(
+            lambda project, user_id, flow_id, revision: project.bind_slots(user_id, flow_id, items, revision)
         )
 
 
 class UpdateProjectConfig(Component):
     display_name = "Update Project Config"
     description = (
-        "Change settings of the open flow's project and save them, keeping every setting you leave out. Each "
-        "key is a field of the project type, such as system_prompt, model or n_messages on an Agent Harness, "
-        "and replaces the saved value; a null removes it. The save writes the settings into the project's "
-        "flows, with a restore point for each flow it rewrites. Bind flows with bind_slots; this tool refuses "
-        "flow_bindings. No project save runs in a turn that changed the open flow, so change the project "
-        "before the canvas. A refusal names what to fix."
+        "Change settings of the open flow's project, keeping every setting you leave out. Each key is a field "
+        "of the project type, such as system_prompt, model or n_messages on an Agent Harness, and replaces the "
+        "saved value; a null removes it. Saving writes the settings into the project's flows, with a restore "
+        "point for each flow it rewrites. Bind flows with bind_slots; this tool refuses flow_bindings. No "
+        "project change runs in a turn that changed the open flow, so change the project before the canvas. "
+        "The project save's checks run before the change is offered: on the canvas the user then applies it "
+        "from a card, and a headless run saves it. A refusal names what to fix."
     )
     icon = "Settings2"
     name = "UpdateProjectConfig"
@@ -212,13 +268,12 @@ class UpdateProjectConfig(Component):
     ]
 
     async def update_project_config(self) -> Data:
-        emit_tool_start("update_project_config", label="Saving the harness settings")
+        emit_tool_start("update_project_config", label="Changing the harness settings")
         changes = _json(self.changes)
         if not isinstance(changes, dict):
             return _error('Pass changes as a JSON object, for example {"system_prompt": "Answer briefly."}.')
-        return await _call(
-            lambda project, user_id, flow_id: project.update_project_config(
-                user_id, flow_id, changes, _working_revision()
-            ),
-            _finish_save,
+        return await _edit(
+            lambda project, user_id, flow_id, revision: project.update_project_config(
+                user_id, flow_id, changes, revision
+            )
         )
