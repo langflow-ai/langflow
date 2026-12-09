@@ -134,6 +134,21 @@ describe("keeping a mapping", () => {
     expect(reconnected.data?.fieldMapping).toEqual(edge.data?.fieldMapping);
   });
 
+  it("keeps a mapped edge into a field without a handle when the flow loads", () => {
+    // `retries` declares no input types and `recipient` declares an empty
+    // list; the handle each would show while mapped keeps that difference.
+    for (const field of ["retries", "recipient"] as const) {
+      const edge = mappedEdge(field);
+
+      const { edges: kept } = cleanEdges(nodes(), [edge]);
+
+      expect(kept).toHaveLength(1);
+      expect(kept[0].id).toBe(edge.id);
+      expect(kept[0].targetHandle).toBe(edge.targetHandle);
+      expect(kept[0].data?.fieldMapping).toEqual(edge.data?.fieldMapping);
+    }
+  });
+
   it("does not add a mapping to an edge that had none", () => {
     const edge = mappedEdge("payload", null);
     const result = cleanEdges(nodes(), [edge]) as unknown;
