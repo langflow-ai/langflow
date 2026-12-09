@@ -98,6 +98,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Generator, Iterable
     from typing import Any
 
+    from opentelemetry.trace import Span
+
     from lfx.custom.custom_component.component import Component
     from lfx.events.event_manager import EventManager
     from lfx.graph.checkpoint.schema import GraphCheckpoint
@@ -251,6 +253,8 @@ class Graph:
         self._call_order: list[str] = []
         self._snapshots: list[dict[str, Any]] = []
         self._end_trace_tasks: set[asyncio.Task] = set()
+        # The open flow.execute span, while one is open. See flow_execution_span.
+        self._flow_span: Span | None = None
         self._is_subgraph = False
         self.checkpointing_enabled = False
         self.pause_requested = False
@@ -1089,6 +1093,11 @@ class Graph:
             )
         else:
             span = tracer.start_span(FLOW_EXECUTION_SPAN_NAME)
+        # Held on the graph so each component.execute span can name this one as its parent even
+        # when it is not current, which is the async-generator path above. Restored rather than
+        # cleared, because a caller and async_start can each open one around the same run.
+        previous_flow_span = self._flow_span
+        self._flow_span = span
         status = "ok"
         try:
             with contextlib.ExitStack() as stack:
@@ -1127,6 +1136,7 @@ class Graph:
             span.set_attribute("error.type", error_type)
             raise
         finally:
+            self._flow_span = previous_flow_span
             if self.flow_id:
                 span.set_attribute("flow_id", str(self.flow_id))
             if self._run_id:
@@ -1952,6 +1962,8 @@ class Graph:
         self.__dict__.update(state)
         self.__dict__.setdefault("_snapshots", [])
         self.__dict__.setdefault("_call_order", [])
+        # Never part of the saved state: a span belongs to the run that opened it.
+        self.__dict__.setdefault("_flow_span", None)
         self.vertex_map = {vertex.id: vertex for vertex in self.vertices}
         # Tracing service will be lazily initialized via property when needed
         self.set_run_id(self._run_id)

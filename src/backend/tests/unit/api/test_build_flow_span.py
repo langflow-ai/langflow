@@ -98,10 +98,18 @@ async def test_the_build_route_labels_the_run_as_v1_build(
     assert spans[0].attributes["protocol"] == "v1.build"
 
 
-async def test_no_component_spans_reach_the_operators_apm(
+def _component_spans(exporter):
+    return [span for span in exporter.get_finished_spans() if span.name == "component.execute"]
+
+
+async def test_component_spans_reach_the_operators_apm_with_identifiers_only(
     client, json_memory_chatbot_no_llm, logged_in_headers, span_exporter
 ):
-    """One unit of work per run. A per-component span here would also carry component payloads."""
+    """One flow span per run, and one span per component under it that names the component only.
+
+    The build driver walks the vertices itself, so this is the path most likely to lose the
+    parent: the canvas, v2 background and voice all go through it.
+    """
     span_exporter.clear()
 
     await _run_a_v1_build(client, json_memory_chatbot_no_llm, logged_in_headers)
@@ -111,7 +119,16 @@ async def test_no_component_spans_reach_the_operators_apm(
         for span in span_exporter.get_finished_spans()
         if span.instrumentation_scope.name == APPLICATION_TRACER_NAME
     ]
-    assert [span.name for span in application_spans] == ["flow.execute"]
+    assert sorted({span.name for span in application_spans}) == ["component.execute", "flow.execute"]
+    (flow_span,) = _flow_spans(span_exporter)
+    component_spans = _component_spans(span_exporter)
+    node_ids = {node["id"] for node in json.loads(json_memory_chatbot_no_llm)["data"]["nodes"]}
+    assert {span.attributes["component.id"] for span in component_spans} <= node_ids
+    for span in component_spans:
+        assert span.parent is not None
+        assert span.parent.span_id == flow_span.context.span_id
+        assert set(span.attributes) == {"component.type", "component.id", "status"}
+        assert span.attributes["status"] == "ok"
 
 
 # The build driver catches a component failure, turns it into an error output and stops walking,
@@ -168,6 +185,16 @@ async def test_a_failed_build_is_not_reported_as_a_successful_run(
     assert span.attributes["error.type"] == "ComponentBuildError"
     # The wrapped message embeds component output, so only the type may reach the APM.
     assert SENTINEL not in json.dumps(dict(span.attributes))
+
+    # The failing component's own span sees the exception before the driver wraps it, so it
+    # names the component's real error type. Still the type only, never the message.
+    (failed,) = [
+        s for s in _component_spans(span_exporter) if s.attributes["component.id"] == "TypeConverterComponent-koSIz"
+    ]
+    assert failed.attributes["status"] == "error"
+    assert failed.attributes["error.type"] == "RuntimeError"
+    assert list(failed.events) == []
+    assert SENTINEL not in json.dumps(dict(failed.attributes))
 
 
 async def test_a_declared_client_reaches_the_span(client, json_memory_chatbot_no_llm, logged_in_headers, span_exporter):

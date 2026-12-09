@@ -1,0 +1,269 @@
+"""One application span per component execution, so latency can be split by component.
+
+``flow.execute`` says a run was slow but not where. Under load the question is which stage grows:
+chat input, the model call, a tool call, chat output. The native tracer answers it, but it writes
+its spans to Langflow's own database, which is the resource a load test is usually measuring, so
+the instrument perturbs what it measures. A ``component.execute`` span per component answers it
+from the OTLP export instead, with nothing written to the database.
+
+The span carries identifiers only (the component's type and id), for the same reason the flow
+span does: component inputs and outputs are flow content and must never reach the operator's APM.
+
+The end-to-end cases run in a subprocess because the tracer provider is process-global. They export
+through ``ApplicationOnlySpanProcessor``, the real filter, so a span the filter would drop fails here.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("opentelemetry.sdk.trace.export.in_memory_span_exporter")
+
+from lfx.observability import COMPONENT_SPANS_ENV, component_spans_enabled
+
+PROBE = """
+import asyncio, json, sys
+
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from lfx.observability import APPLICATION_TRACER_NAME, ApplicationOnlySpanProcessor
+
+exporter = InMemorySpanExporter()
+provider = TracerProvider()
+provider.add_span_processor(ApplicationOnlySpanProcessor(exporter))
+trace.set_tracer_provider(provider)
+
+from lfx.components.input_output import ChatInput, ChatOutput
+from lfx.custom import Component
+from lfx.graph import Graph
+from lfx.io import MessageInput, Output
+from lfx.schema.message import Message
+
+MODE = sys.argv[1]
+
+
+class Middle(Component):
+    display_name = "Middle"
+    name = "Middle"
+    inputs = [MessageInput(name="input_value", display_name="Input")]
+    outputs = [Output(name="message", display_name="Message", method="respond")]
+
+    def respond(self) -> Message:
+        # Stands in for anything a component does that opens its own span: an MCP tool call,
+        # a database query, a nested flow. What matters is what it parents to.
+        with trace.get_tracer(APPLICATION_TRACER_NAME).start_as_current_span("probe.inner"):
+            pass
+        if MODE == "failing":
+            raise TypeError("payload that must not be exported")
+        return Message(text=f"echo {self.input_value.text}")
+
+
+def build():
+    chat_input = ChatInput(_id="chat-input")
+    chat_input.set(input_value="secret prompt text")
+    middle = Middle(_id="middle")
+    middle.set(input_value=chat_input.message_response)
+    chat_output = ChatOutput(_id="chat-output")
+    chat_output.set(input_value=middle.respond)
+    return Graph(chat_input, chat_output, flow_id="11111111-1111-1111-1111-111111111111")
+
+
+async def main():
+    graph = build()
+    raised = None
+    try:
+        if MODE in ("caller_opens", "failing", "turned_off"):
+            with graph.flow_execution_span():
+                async for _ in graph.async_start(open_flow_span=False):
+                    pass
+        elif MODE == "async_start_opens":
+            # The flow span is opened inside the generator and cannot be made current, so a
+            # component span that only looked at the current context would miss it.
+            async for _ in graph.async_start():
+                pass
+        elif MODE == "subgraph":
+            graph._is_subgraph = True
+            async for _ in graph.async_start():
+                pass
+    except Exception as exc:  # noqa: BLE001 - the probe reports it rather than failing
+        raised = type(exc).__name__
+
+    provider.force_flush()
+    spans = [
+        {
+            "name": s.name,
+            "span_id": s.context.span_id,
+            "trace_id": s.context.trace_id,
+            "parent": s.parent.span_id if s.parent else None,
+            "attributes": dict(s.attributes or {}),
+            "status_code": s.status.status_code.name,
+            "status_description": s.status.description,
+            "events": [e.name for e in s.events],
+        }
+        for s in exporter.get_finished_spans()
+    ]
+    print("PROBE_RESULT " + json.dumps({"spans": spans, "raised": raised}))
+
+
+asyncio.run(main())
+"""
+
+
+def run_probe(mode: str, *, component_spans: str | None = None) -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
+    env.pop(COMPONENT_SPANS_ENV, None)
+    if component_spans is not None:
+        env[COMPONENT_SPANS_ENV] = component_spans
+    with tempfile.TemporaryDirectory() as tmp:
+        probe_path = Path(tmp) / "probe.py"
+        probe_path.write_text(PROBE, encoding="utf-8")
+        completed = subprocess.run(  # noqa: S603
+            [sys.executable, str(probe_path), mode],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    assert completed.returncode == 0, completed.stderr
+    lines = [ln for ln in completed.stdout.splitlines() if ln.startswith("PROBE_RESULT ")]
+    assert lines, f"probe printed no result.\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+    return json.loads(lines[0].removeprefix("PROBE_RESULT "))
+
+
+def _named(result: dict, name: str) -> list[dict]:
+    return [s for s in result["spans"] if s["name"] == name]
+
+
+def _by_component_id(result: dict) -> dict[str, dict]:
+    return {s["attributes"]["component.id"]: s for s in _named(result, "component.execute")}
+
+
+def test_each_component_gets_one_span_under_the_flow_span():
+    result = run_probe("caller_opens")
+
+    assert result["raised"] is None
+    flow_spans = _named(result, "flow.execute")
+    assert len(flow_spans) == 1, result["spans"]
+    components = _by_component_id(result)
+    assert set(components) == {"chat-input", "middle", "chat-output"}, result["spans"]
+    for span in components.values():
+        assert span["parent"] == flow_spans[0]["span_id"]
+        assert span["trace_id"] == flow_spans[0]["trace_id"]
+        assert span["attributes"]["status"] == "ok"
+        assert span["status_code"] == "UNSET"
+    assert components["chat-input"]["attributes"]["component.type"] == "ChatInput"
+    assert components["chat-output"]["attributes"]["component.type"] == "ChatOutput"
+    assert components["middle"]["attributes"]["component.type"] == "Middle"
+
+
+def test_component_spans_carry_identifiers_only():
+    """The boundary the flow span keeps. Inputs and outputs are flow content."""
+    result = run_probe("caller_opens")
+
+    spans = _named(result, "component.execute")
+    assert len(spans) == 3, result["spans"]
+    for span in spans:
+        assert set(span["attributes"]) == {"component.type", "component.id", "status"}, span
+        assert "secret prompt text" not in json.dumps(span)
+
+
+def test_work_inside_a_component_nests_under_its_span():
+    """A tool call or a query made by a component is attributed to that component in a trace."""
+    result = run_probe("caller_opens")
+
+    (inner,) = _named(result, "probe.inner")
+    assert inner["parent"] == _by_component_id(result)["middle"]["span_id"]
+
+
+def test_component_spans_find_a_flow_span_that_is_not_current():
+    """``async_start`` opens the flow span inside a generator, where it cannot be made current.
+
+    The component spans still have to land under it, or a run driven that way shows its
+    components as siblings of the flow span, or as separate traces.
+    """
+    result = run_probe("async_start_opens")
+
+    flow_spans = _named(result, "flow.execute")
+    assert len(flow_spans) == 1, result["spans"]
+    components = _by_component_id(result)
+    assert set(components) == {"chat-input", "middle", "chat-output"}, result["spans"]
+    for span in components.values():
+        assert span["parent"] == flow_spans[0]["span_id"]
+
+
+def test_a_failing_component_reports_its_error_type_only():
+    result = run_probe("failing")
+
+    assert result["raised"] is not None
+    middle = _by_component_id(result)["middle"]
+    assert middle["attributes"]["status"] == "error"
+    assert middle["attributes"]["error.type"] == "TypeError"
+    assert middle["status_code"] == "ERROR"
+    assert middle["status_description"] == "TypeError"
+    # The SDK's own exception recording writes the message onto an event; it must stay off.
+    assert middle["events"] == []
+    assert "payload that must not be exported" not in json.dumps(result["spans"])
+
+
+@pytest.mark.parametrize("off", ["false", "0", "no", "off", " FALSE "])
+def test_component_spans_can_be_turned_off(off):
+    """Paired with the flow span, which must still export.
+
+    Without it, an empty list reads the same whether the toggle worked or nothing exported.
+    """
+    result = run_probe("turned_off", component_spans=off)
+
+    assert _named(result, "component.execute") == []
+    assert len(_named(result, "flow.execute")) == 1
+
+
+def test_subgraph_components_emit_no_spans():
+    """Same rule as the flow span: a loop over N items must not multiply the span count by N.
+
+    The Loop component's own span covers the whole loop.
+    """
+    result = run_probe("subgraph")
+
+    assert _named(result, "component.execute") == []
+
+
+@pytest.mark.parametrize("value", ["true", "1", "yes", "on", "", "maybe", "flase"])
+def test_only_a_recognised_false_value_turns_them_off(value, monkeypatch):
+    """A typo must not silently stop telemetry the operator believes is running."""
+    monkeypatch.setenv(COMPONENT_SPANS_ENV, value)
+
+    assert component_spans_enabled() is True
+
+
+def test_component_spans_are_on_by_default(monkeypatch):
+    monkeypatch.delenv(COMPONENT_SPANS_ENV, raising=False)
+
+    assert component_spans_enabled() is True
+
+
+def test_a_graph_restored_from_state_has_no_open_flow_span():
+    """Cache and checkpoint payloads predate the attribute, and a span must never be restored."""
+    from lfx.components.input_output import ChatInput, ChatOutput
+    from lfx.graph import Graph
+
+    chat_input = ChatInput(_id="chat-input")
+    chat_output = ChatOutput(_id="chat-output")
+    chat_output.set(input_value=chat_input.message_response)
+    graph = Graph(chat_input, chat_output)
+
+    assert "_flow_span" not in graph.__getstate__()
+
+    restored = Graph.__new__(Graph)
+    restored.__setstate__(graph.__getstate__())
+
+    assert restored._flow_span is None
