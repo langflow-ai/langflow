@@ -357,22 +357,32 @@ def is_real_delivery(event: TriggerEvent) -> bool:
 async def claim_dispatched_event(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> bool:
     """Make ``event`` the sample of the trigger's open window, if it is the first real one.
 
-    Called by the dispatcher in the transaction that records ``event`` as
-    dispatched, so the sample and the run it started commit together. Returns
-    whether this event filled the window.
+    Must run in the transaction that records ``event`` as dispatched, so the
+    sample and the run it started commit together. Returns whether this event
+    filled the window.
     """
     if not is_real_delivery(event):
         return False
     current = await open_capture(session, trigger.id)
     if current is None:
         return False
+    return await fill_window(session, current, trigger=trigger, event=event)
+
+
+async def fill_window(session: AsyncSession, window: TriggerCapture, *, trigger: Trigger, event: TriggerEvent) -> bool:
+    """Make ``event`` the sample of ``window``, read from :func:`open_capture`. Returns whether it did.
+
+    The dispatcher reads the window first and calls this only when one is
+    open, so an event on a trigger nobody listens to costs one read. ``window``
+    may have ended since it was read; the guarded write then changes nothing.
+    """
     # An observe window watches a trigger that is on. A trigger that left
     # ``active`` mid-window ends it through the maintenance pass instead.
-    if current.mode != TriggerCaptureMode.OBSERVE.value or trigger.state != TriggerState.ACTIVE.value:
+    if window.mode != TriggerCaptureMode.OBSERVE.value or trigger.state != TriggerState.ACTIVE.value:
         return False
     now = _now()
-    started_at = _as_aware(current.started_at)
-    expires_at = _as_aware(current.expires_at)
+    started_at = _as_aware(window.started_at)
+    expires_at = _as_aware(window.expires_at)
     created_at = _as_aware(event.created_at)
     if started_at is None or created_at is None or created_at < started_at:
         return False
@@ -380,7 +390,7 @@ async def claim_dispatched_event(session: AsyncSession, *, trigger: Trigger, eve
     if expires_at is None or now >= expires_at:
         return False
     return await _finish(
-        session, current, state=TriggerCaptureState.CAPTURED, end_reason=None, ended_at=now, event_id=event.id
+        session, window, state=TriggerCaptureState.CAPTURED, end_reason=None, ended_at=now, event_id=event.id
     )
 
 

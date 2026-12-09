@@ -505,16 +505,27 @@ async def _fill_open_capture(session: AsyncSession, *, trigger: Trigger, event: 
 
     Every dispatched event passes here, including one recovered after a crash,
     so the sample and the run it started commit in one transaction. The capture
-    is a convenience for the builder: a failure here is logged and must never
-    undo the dispatch accounting around it.
+    is a convenience for the builder: a failed claim is logged and must never
+    undo the dispatch accounting around it, so the claim's write runs in a
+    savepoint.
+
+    The lookup before it is one indexed read. Like the fence and the dispatch
+    accounting after the submit, it runs without a savepoint, and with no window
+    open it is the only statement this adds. That is the common case, so it
+    skips the savepoint's two extra round trips. If the read fails on
+    PostgreSQL, the transaction fails as it would for any of those statements,
+    and the lease sweep attaches the submitted job later.
     """
-    from langflow.services.triggers.capture import claim_dispatched_event, is_real_delivery
+    from langflow.services.triggers.capture import fill_window, is_real_delivery, open_capture
 
     if not is_real_delivery(event):
         return
     try:
+        window = await open_capture(session, trigger.id)
+        if window is None:
+            return
         async with session.begin_nested():
-            await claim_dispatched_event(session, trigger=trigger, event=event)
+            await fill_window(session, window, trigger=trigger, event=event)
     except Exception as exc:  # noqa: BLE001 - the run is already submitted and must stay accounted for
         await logger.awarning(
             "Trigger %s could not record event %s as a sample: %s", trigger.id, event.id, type(exc).__name__

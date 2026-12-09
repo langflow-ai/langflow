@@ -443,15 +443,17 @@ async def test_deleting_a_trigger_deletes_its_captures(make_trigger, fake_backgr
 
 
 async def test_a_failing_claim_never_undoes_the_dispatch(make_trigger, fake_background_service, monkeypatch) -> None:
+    """The claim's savepoint rolls back its own write and keeps the dispatch accounting."""
     trigger_id = await make_trigger(**WEBHOOK)
     started, _ = await _start(trigger_id)
     event_id = await _append(trigger_id, "delivery")
 
-    async def explode(*_args, **_kwargs):
+    async def explode(session, window, **_kwargs):
+        await session.exec(update(TriggerCapture).where(TriggerCapture.id == window.id).values(state="captured"))
         msg = "capture store unavailable"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(capture, "claim_dispatched_event", explode)
+    monkeypatch.setattr(capture, "fill_window", explode)
 
     assert await dispatcher.run_once(owner="capture") == 1
 
@@ -460,3 +462,50 @@ async def test_a_failing_claim_never_undoes_the_dispatch(make_trigger, fake_back
         event = await session.get(TriggerEvent, event_id)
         assert event.state == TriggerEventState.DISPATCHED.value
     assert (await _capture(started.id)).state == TriggerCaptureState.LISTENING.value
+
+
+async def test_with_no_window_open_the_hook_adds_one_read(make_trigger, fake_background_service, monkeypatch) -> None:
+    """The common case costs one indexed read and no savepoint, even while another trigger listens."""
+    from langflow.services.deps import get_db_service
+    from sqlalchemy import event as sa_event
+
+    trigger_id = await make_trigger(**WEBHOOK, concurrency_limit=5)
+    listening = await make_trigger(**{**WEBHOOK, "node_id": "WebhookTrigger-other"})
+    window, _ = await _start(listening)
+    engine = get_db_service().engine.sync_engine
+    real_hook = dispatcher._fill_open_capture
+
+    async def no_hook(_session, *, trigger, event) -> None:  # noqa: ARG001
+        return
+
+    async def dispatch_one(dedupe_key: str, hook) -> list[str]:
+        await _append(trigger_id, dedupe_key)
+        statements: list[str] = []
+
+        def record(_connection, _cursor, statement, _parameters, _context, _many):
+            statements.append(statement.lstrip().upper())
+
+        monkeypatch.setattr(dispatcher, "_fill_open_capture", hook)
+        sa_event.listen(engine, "before_cursor_execute", record)
+        try:
+            assert await dispatcher.run_once(owner="capture") == 1
+        finally:
+            sa_event.remove(engine, "before_cursor_execute", record)
+        return statements
+
+    await dispatch_one("warm-up", no_hook)
+    without_hook = await dispatch_one("without-hook", no_hook)
+    with_hook = await dispatch_one("with-hook", real_hook)
+
+    added = [statement for statement in with_hook if "TRIGGER_CAPTURE" in statement]
+    extra = len(with_hook) - len(without_hook)
+    assert extra == 1
+    assert len(added) == 1
+    assert added[0].startswith("SELECT")
+
+    def savepoints(statements: list[str]) -> int:
+        return sum(statement.startswith("SAVEPOINT") for statement in statements)
+
+    assert savepoints(with_hook) == savepoints(without_hook)
+    assert len(fake_background_service.submits) == 3
+    assert (await _capture(window.id)).state == TriggerCaptureState.LISTENING.value

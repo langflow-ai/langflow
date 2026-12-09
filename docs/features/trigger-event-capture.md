@@ -15,7 +15,12 @@ An event fills a window only when all of these are true:
 - Its ledger row was created at or after the window opened. A row queued earlier and dispatched later is not captured.
 - The window has not expired, and the trigger is still `active`.
 
-The claim runs in the same transaction that records the event as dispatched, including a job recovered after a crash. A failure in the claim is logged as a warning and never undoes the dispatch accounting.
+The claim runs in the same transaction that records the event as dispatched, including a job recovered after a crash. It has two steps:
+
+1. One indexed read on `uq_trigger_capture_open` finds the trigger's open window. With no window open, the common case, this read is the only statement the capture adds to a dispatch.
+2. Only when a window is open, the guarded update that fills it runs inside a savepoint. A failed claim is logged as a warning, and the savepoint keeps it from undoing the dispatch accounting.
+
+The read runs outside the savepoint, like the dispatcher's other statements after a submit. If it fails on PostgreSQL, the transaction fails as it would for any of those statements, and the lease sweep attaches the submitted job later.
 
 ### One window, one sample
 
