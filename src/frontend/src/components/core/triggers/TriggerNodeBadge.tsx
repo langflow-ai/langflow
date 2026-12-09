@@ -34,8 +34,10 @@ import TriggerTransportLabel from "./TriggerTransportLabel";
 /**
  * A1/B1: the trigger's state in the node header. Opens a popover with the
  * reason, the one fix, and the actions the server allows; unavailable ones
- * stay visible with their reason. While a capture is open the badge reads
- * "Listening" in the state's own style.
+ * stay visible with their reason. While a capture is open on a trigger that
+ * is on, the badge reads "Listening" in the state's own style. Once the
+ * trigger leaves `active` the badge reads its state, which says why the
+ * window can no longer capture, even before the server ends the window.
  *
  * The node's events drawer lives here. The node body opens it on a sample
  * through the inspector store.

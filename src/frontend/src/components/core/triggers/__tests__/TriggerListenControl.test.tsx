@@ -269,6 +269,65 @@ describe("TriggerListenControl", () => {
     expect(status()).toHaveTextContent(
       "No event arrived in 10 minutes. Check that Slack is sending events to this trigger, then listen again.",
     );
+    // The server still offers stop_listening, so a browser clock that runs
+    // ahead never leaves the builder without a way to cancel.
+    expect(
+      screen.getByRole("button", { name: "Stop listening" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Listen for test event" }),
+    ).toBeNull();
+  });
+
+  it("offers Listen once the server says the window ended, even if the browser's clock lags", () => {
+    render(
+      <TriggerListenControl
+        trigger={idle({
+          capture: makeCapture({
+            state: "timed_out",
+            end_reason: "timed_out",
+            ended_at: "2026-12-09T09:59:30Z",
+            // Still in the future on this browser's clock.
+            expires_at: "2026-12-09T10:00:30Z",
+            started_at: "2026-12-09T09:50:30Z",
+          }),
+        })}
+      />,
+    );
+
+    expect(screen.queryByRole("timer")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Listen for test event" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stops claiming to listen once the trigger leaves active, before the server ends the window", () => {
+    render(
+      <TriggerListenControl
+        trigger={makeTrigger({
+          state: "paused",
+          reason: "paused",
+          allowed_actions: ["resume", "stop_listening", "delete"],
+          blocked_actions: { test: "paused" },
+          capture: makeCapture(),
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("trigger-listen")).toHaveAttribute(
+      "data-state",
+      "failed",
+    );
+    expect(status()).toHaveTextContent(
+      "Stopped listening.Paused. Resume to start listening again.",
+    );
+    expect(status()).not.toHaveTextContent("Listening for an event…");
+    expect(status()).not.toHaveTextContent("The trigger is on");
+    expect(screen.queryByRole("timer")).toBeNull();
+    // Canceling stays possible while the server holds the window open.
+    expect(
+      screen.getByRole("button", { name: "Stop listening" }),
+    ).toBeInTheDocument();
   });
 
   it("announces the capture in the same live region and opens the sample on request", async () => {
@@ -342,6 +401,8 @@ describe("TriggerListenControl", () => {
       <TriggerListenControl
         trigger={{
           ...ended({ state: "failed", end_reason: "error" }),
+          state: "error",
+          reason: "error",
           last_error: "Slack revoked the app token.",
         }}
       />,
@@ -350,6 +411,71 @@ describe("TriggerListenControl", () => {
     expect(status()).toHaveTextContent(
       "Stopped listening.Stopped by an error. It clears once the cause is fixed.Slack revoked the app token.",
     );
+  });
+
+  it("keeps a later error out of an earlier failure's outcome", () => {
+    render(
+      <TriggerListenControl
+        trigger={{
+          ...ended({ state: "failed", end_reason: "needs_reconnect" }),
+          state: "error",
+          reason: "error",
+          last_error: "Slack revoked the app token.",
+        }}
+      />,
+    );
+
+    expect(status()).toHaveTextContent(
+      "Stopped listening.The connection was revoked or expired. Reconnect, then resume.",
+    );
+    expect(status()).not.toHaveTextContent("Slack revoked the app token.");
+  });
+
+  it("drops an outcome from long ago but still offers its sample", () => {
+    render(
+      <TriggerListenControl
+        trigger={ended(
+          {
+            state: "failed",
+            end_reason: "needs_reconnect",
+            ended_at: "2026-12-02T10:00:00Z",
+          },
+          "evt-1",
+        )}
+      />,
+    );
+
+    expect(screen.getByTestId("trigger-listen")).toHaveAttribute(
+      "data-state",
+      "idle",
+    );
+    expect(status()).toBeEmptyDOMElement();
+    expect(
+      screen.getByRole("button", { name: "View sample" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Listen for test event" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the outcome of a window it watched, however long ago it ended", () => {
+    const { rerender } = render(<TriggerListenControl trigger={listening()} />);
+
+    rerender(
+      <TriggerListenControl
+        trigger={ended({
+          state: "canceled",
+          end_reason: "canceled",
+          ended_at: "2026-12-02T10:00:00Z",
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("trigger-listen")).toHaveAttribute(
+      "data-state",
+      "canceled",
+    );
+    expect(status()).toHaveTextContent("Stopped listening.");
   });
 
   it("still offers an earlier sample after a later window ends empty", () => {

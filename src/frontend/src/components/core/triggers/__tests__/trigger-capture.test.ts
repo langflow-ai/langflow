@@ -1,8 +1,11 @@
 import {
+  CAPTURE_OUTCOME_SHOWN_MS,
   captureEndReasonOf,
   captureMinutesOf,
   captureStateOf,
   formatCountdown,
+  isCaptureStranded,
+  isRecentCaptureOutcome,
   openCaptureOf,
 } from "../helpers/trigger-capture";
 
@@ -35,12 +38,97 @@ describe("openCaptureOf", () => {
   it("returns the capture only while it listens", () => {
     const capture = { ...listening, id: "cap-1" };
 
-    expect(openCaptureOf({ capture } as never, NOW)).toBe(capture);
+    expect(openCaptureOf({ capture, state: "active" } as never, NOW)).toBe(
+      capture,
+    );
     expect(
-      openCaptureOf({ capture } as never, Date.parse("2026-12-09T11:00:00Z")),
+      openCaptureOf(
+        { capture, state: "active" } as never,
+        Date.parse("2026-12-09T11:00:00Z"),
+      ),
     ).toBeNull();
-    expect(openCaptureOf({ capture: null }, NOW)).toBeNull();
-    expect(openCaptureOf({}, NOW)).toBeNull();
+    expect(openCaptureOf({ capture: null, state: "active" }, NOW)).toBeNull();
+    expect(openCaptureOf({ state: "active" }, NOW)).toBeNull();
+  });
+
+  it("returns null once the trigger leaves active, before the server ends the window", () => {
+    const capture = { ...listening, id: "cap-1" };
+
+    for (const state of ["paused", "error", "needs_reconnect"] as const) {
+      expect(openCaptureOf({ capture, state } as never, NOW)).toBeNull();
+    }
+  });
+});
+
+describe("isCaptureStranded", () => {
+  const capture = { ...listening, id: "cap-1" };
+
+  it("flags an open window on a trigger that is no longer on", () => {
+    expect(isCaptureStranded({ capture, state: "paused" } as never, NOW)).toBe(
+      true,
+    );
+  });
+
+  it("leaves an open window on an active trigger, and any ended window, alone", () => {
+    expect(isCaptureStranded({ capture, state: "active" } as never, NOW)).toBe(
+      false,
+    );
+    expect(
+      isCaptureStranded(
+        {
+          capture: { ...capture, state: "canceled" },
+          state: "paused",
+        } as never,
+        NOW,
+      ),
+    ).toBe(false);
+    expect(
+      isCaptureStranded(
+        { capture, state: "paused" } as never,
+        Date.parse("2026-12-09T10:05:00Z"),
+      ),
+    ).toBe(false);
+    expect(isCaptureStranded({ capture: null, state: "paused" }, NOW)).toBe(
+      false,
+    );
+  });
+});
+
+describe("isRecentCaptureOutcome", () => {
+  it("keeps an outcome for an hour after the window ended", () => {
+    const ended = { ...listening, ended_at: "2026-12-09T09:30:00Z" };
+
+    expect(isRecentCaptureOutcome(ended, NOW)).toBe(true);
+    expect(
+      isRecentCaptureOutcome(
+        ended,
+        Date.parse("2026-12-09T09:30:00Z") + CAPTURE_OUTCOME_SHOWN_MS,
+      ),
+    ).toBe(false);
+  });
+
+  it("drops an outcome from days ago", () => {
+    expect(
+      isRecentCaptureOutcome(
+        { ...listening, ended_at: "2026-12-02T10:00:00Z" },
+        NOW,
+      ),
+    ).toBe(false);
+  });
+
+  it("dates a window the browser reads as timed out from its expiry", () => {
+    expect(isRecentCaptureOutcome({ ...listening, ended_at: null }, NOW)).toBe(
+      true,
+    );
+    expect(
+      isRecentCaptureOutcome(
+        {
+          ended_at: null,
+          expires_at: "2026-12-09T08:00:00Z",
+        },
+        NOW,
+      ),
+    ).toBe(false);
   });
 });
 

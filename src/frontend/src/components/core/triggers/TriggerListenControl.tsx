@@ -18,6 +18,8 @@ import {
   captureMinutesOf,
   captureStateOf,
   formatCountdown,
+  isCaptureStranded,
+  isRecentCaptureOutcome,
 } from "./helpers/trigger-capture";
 import {
   lastErrorText,
@@ -92,8 +94,29 @@ function TriggerListenControlBody({
 
   const capture = trigger.capture ?? null;
   const now = useNow(capture?.state === "listening");
-  const state = capture ? captureStateOf(capture, now) : null;
+  // A window still open on a trigger that left `active` reads as the failure
+  // the maintenance pass will record, with the trigger's reason.
+  const stranded = isCaptureStranded(trigger, now);
+  const state = capture
+    ? stranded
+      ? "failed"
+      : captureStateOf(capture, now)
+    : null;
+  const endReason = (stranded ? trigger.reason : capture?.end_reason) ?? null;
   const listening = state === "listening";
+  // The window this mount saw listening. Its outcome stays however long ago it
+  // ended; any other ended window shows only while its outcome is recent.
+  const captureId = capture?.id ?? null;
+  const [watchedId, setWatchedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (listening && captureId) setWatchedId(captureId);
+  }, [listening, captureId]);
+  const shownState =
+    listening ||
+    (capture &&
+      (watchedId === capture.id || isRecentCaptureOutcome(capture, now)))
+      ? state
+      : null;
   const listen = availabilityOf(trigger, "listen");
   const stop = availabilityOf(trigger, "stop_listening");
   const provider = t(sourceKeyOf(trigger));
@@ -127,54 +150,56 @@ function TriggerListenControlBody({
       ? { listen: "trigger-node-listen", stop: "trigger-node-stop-listening" }
       : { listen: "trigger-listen-start", stop: "trigger-listen-stop" };
 
-  const action =
-    listening && stop ? (
-      <BlockableButton
-        size="sm"
-        variant="outline"
-        blockedReason={
-          stop.blockedReason ? t(blockedReasonKey(stop.blockedReason)) : null
-        }
-        loading={cancel.isPending}
-        onClick={() => void onStop()}
-        data-testid={testIds.stop}
-      >
-        <ForwardedIconComponent
-          name="CircleStop"
-          aria-hidden="true"
-          className="h-4 w-4"
-        />
-        {t("triggers.actions.stop_listening")}
-      </BlockableButton>
-    ) : !listening && listen ? (
-      <BlockableButton
-        size="sm"
-        variant="outline"
-        tooltip={t("triggers.actions.listenTooltip", { provider })}
-        blockedReason={
-          listen.blockedReason
-            ? t(blockedReasonKey(listen.blockedReason))
-            : null
-        }
-        loading={start.isPending}
-        onClick={() => void onListen()}
-        data-testid={testIds.listen}
-      >
-        <ForwardedIconComponent
-          name={LISTEN_ICON}
-          aria-hidden="true"
-          className="h-4 w-4"
-        />
-        {t("triggers.actions.listen")}
-      </BlockableButton>
-    ) : null;
+  // The server's answer picks the button. The browser's clock only drives the
+  // countdown and the status text, so a clock that runs ahead of the server
+  // never hides Stop listening while the window is still open.
+  const action = stop ? (
+    <BlockableButton
+      size="sm"
+      variant="outline"
+      blockedReason={
+        stop.blockedReason ? t(blockedReasonKey(stop.blockedReason)) : null
+      }
+      loading={cancel.isPending}
+      onClick={() => void onStop()}
+      data-testid={testIds.stop}
+    >
+      <ForwardedIconComponent
+        name="CircleStop"
+        aria-hidden="true"
+        className="h-4 w-4"
+      />
+      {t("triggers.actions.stop_listening")}
+    </BlockableButton>
+  ) : listen ? (
+    <BlockableButton
+      size="sm"
+      variant="outline"
+      tooltip={t("triggers.actions.listenTooltip", { provider })}
+      blockedReason={
+        listen.blockedReason ? t(blockedReasonKey(listen.blockedReason)) : null
+      }
+      loading={start.isPending}
+      onClick={() => void onListen()}
+      data-testid={testIds.listen}
+    >
+      <ForwardedIconComponent
+        name={LISTEN_ICON}
+        aria-hidden="true"
+        className="h-4 w-4"
+      />
+      {t("triggers.actions.listen")}
+    </BlockableButton>
+  ) : null;
 
   if (layout === "button") return action;
 
   // A stored error can repeat the reason's words; say each sentence once.
   const lines =
-    capture && state
-      ? Array.from(new Set(statusLines(trigger, capture, state, t)))
+    capture && shownState
+      ? Array.from(
+          new Set(statusLines(trigger, capture, shownState, endReason, t)),
+        )
       : [];
   const expires = capture ? parseServerTime(capture.expires_at) : null;
   const sampleEventId = trigger.sample_event_id;
@@ -186,7 +211,7 @@ function TriggerListenControlBody({
         listening && "rounded-md border border-border bg-muted/40 p-2",
       )}
       data-testid="trigger-listen"
-      data-state={state ?? "idle"}
+      data-state={shownState ?? "idle"}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-start gap-1.5">
@@ -253,11 +278,16 @@ function TriggerListenControlBody({
 
 type Translate = ReturnType<typeof useTranslation>["t"];
 
-/** What the window is doing, or how it ended, one sentence per line. */
+/**
+ * What the window is doing, or how it ended, one sentence per line.
+ * `endReason` is the capture's `end_reason`, or the trigger's reason for a
+ * window that a trigger left `active` under.
+ */
 function statusLines(
   trigger: TriggerRead,
   capture: TriggerCaptureRead,
   state: TriggerCaptureState,
+  endReason: string | null,
   t: Translate,
 ): string[] {
   const provider = t(sourceKeyOf(trigger));
@@ -286,8 +316,13 @@ function statusLines(
         }),
       ];
     case "failed": {
-      const reason = captureEndReasonOf(capture);
-      const lastError = lastErrorText(trigger, t);
+      const reason = captureEndReasonOf({ end_reason: endReason });
+      // The stored error is the trigger's latest. It explains this window
+      // only while the trigger still has the reason the window ended with.
+      const lastError =
+        endReason !== null && endReason === trigger.reason
+          ? lastErrorText(trigger, t)
+          : null;
       return [
         t("triggers.listen.stopped"),
         t(reason ? reasonKey({ reason }) : "triggers.listen.failed"),

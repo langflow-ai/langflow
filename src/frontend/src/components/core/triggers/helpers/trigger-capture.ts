@@ -25,14 +25,51 @@ export const captureStateOf = (
   return expires !== null && now >= expires ? "timed_out" : "listening";
 };
 
-/** The trigger's capture while it is still listening at `now`, otherwise null. */
+/**
+ * Whether the trigger's capture is still open at `now` on a trigger that left
+ * `active`. Such a window can no longer capture an event, and the maintenance
+ * pass ends it as `failed` with the trigger's state reason, so the reader sees
+ * that outcome now instead of "Listening".
+ */
+export const isCaptureStranded = (
+  trigger: Pick<TriggerRead, "capture" | "state">,
+  now: number,
+): boolean =>
+  trigger.state !== "active" &&
+  !!trigger.capture &&
+  captureStateOf(trigger.capture, now) === "listening";
+
+/**
+ * The trigger's capture while it is still listening at `now` and the trigger
+ * is on, otherwise null.
+ */
 export const openCaptureOf = (
-  trigger: Pick<TriggerRead, "capture">,
+  trigger: Pick<TriggerRead, "capture" | "state">,
   now: number = Date.now(),
 ): TriggerCaptureRead | null =>
-  trigger.capture && captureStateOf(trigger.capture, now) === "listening"
+  trigger.capture &&
+  trigger.state === "active" &&
+  captureStateOf(trigger.capture, now) === "listening"
     ? trigger.capture
     : null;
+
+/** How long the node body keeps a window's outcome after the window ended. */
+export const CAPTURE_OUTCOME_SHOWN_MS = 60 * 60_000;
+
+/**
+ * Whether the window ended within `CAPTURE_OUTCOME_SHOWN_MS` of `now`. An
+ * outcome older than that no longer describes what the builder is doing. A
+ * window still open on the server, read as timed out on the browser's clock,
+ * ended at its expiry.
+ */
+export const isRecentCaptureOutcome = (
+  capture: Pick<TriggerCaptureRead, "ended_at" | "expires_at">,
+  now: number,
+): boolean => {
+  const ended =
+    parseServerTime(capture.ended_at) ?? parseServerTime(capture.expires_at);
+  return ended !== null && now - ended < CAPTURE_OUTCOME_SHOWN_MS;
+};
 
 /** Time left as `m:ss`, never below zero. */
 export const formatCountdown = (milliseconds: number): string => {

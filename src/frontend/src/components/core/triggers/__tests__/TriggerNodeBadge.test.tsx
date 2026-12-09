@@ -79,6 +79,24 @@ describe("TriggerNodeBadge", () => {
     expect(screen.getByText("Active")).toBeInTheDocument();
   });
 
+  it("reads the trigger's state, not Listening, once it leaves active with a window still open", () => {
+    render(
+      <TriggerNodeBadge
+        trigger={makeTrigger({
+          state: "paused",
+          reason: "paused",
+          allowed_actions: ["resume", "stop_listening", "delete"],
+          capture: capture({}),
+        })}
+      />,
+    );
+    const badge = screen.getByTestId("trigger-node-badge");
+
+    expect(badge).toHaveTextContent("Paused");
+    expect(badge).not.toHaveTextContent("Listening");
+    expect(badge).toHaveAccessibleName("Trigger state: Paused. Show details.");
+  });
+
   it("opens its drawer on the event the store names, and only for its own trigger", () => {
     render(<TriggerNodeBadge trigger={makeTrigger()} />);
     expect(screen.queryByTestId("drawer")).toBeNull();
