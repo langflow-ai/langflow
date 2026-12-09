@@ -408,6 +408,24 @@ async def test_member_takes_over_a_receiver_whose_holder_failed_setup(database, 
         }
 
 
+async def test_holder_install_is_refused_when_its_token_no_longer_matches_the_reservation(
+    database, monkeypatch, distinct_tokens
+):
+    """Meta checks the token against the committed digest while it installs, so a mismatch never reaches Meta."""
+    transport = GraphTransport([]).install(monkeypatch)
+    async with AsyncSession(database, expire_on_commit=False) as session:
+        holder = await saved_trigger(session, state="pending")
+        await lifecycle.prepare(session, holder)
+        assert (await live_receiver(session)).client_state_digest == state_digest(distinct_tokens(holder))
+        holder.signing_secret_encrypted = f"synthetic-envelope-{uuid4().hex}"  # pragma: allowlist secret
+        session.add(holder)
+        await session.flush()
+        with pytest.raises(SourceConfigurationError, match="reservation changed"):
+            await lifecycle.provision(session, holder)
+        assert (await live_receiver(session)).state == "pending"
+    assert not transport.requests
+
+
 @pytest.mark.usefixtures("callbacks")
 async def test_changed_ingress_origin_is_refused_until_the_receiver_is_retired(database, monkeypatch):
     transport = GraphTransport([]).install(monkeypatch)
@@ -482,6 +500,28 @@ async def test_last_member_leaving_retires_the_receiver_for_cleanup(database, mo
         assert await live_receiver(session) is None
         task = (await session.exec(select(TriggerCleanup))).one()
         assert task.provider_subscription_id == "waba:111:222"
+        assert task.provider_state["callback_url"] == row.provider_state["callback_url"]
+        # The holder's connection still works, so cleanup keeps using it.
+        assert task.connection_id == holder.connection_id
+
+
+@pytest.mark.usefixtures("callbacks")
+async def test_cleanup_uses_the_leaving_members_connection_once_the_holders_is_revoked(database, monkeypatch):
+    async with AsyncSession(database, expire_on_commit=False) as session:
+        holder = await saved_trigger(session)
+        row = await installed_receiver(session, monkeypatch, holder)
+        member = await saved_trigger(session, owner=holder.user_id)
+        assert member.connection_id != holder.connection_id
+        (await session.get(Connection, holder.connection_id)).status = "revoked"
+        holder.state = "error"
+        member.state = "paused"
+        session.add_all([holder, member])
+        await session.flush()
+        assert await receiver.release(session, None, member) is False
+        assert await live_receiver(session) is None
+        task = (await session.exec(select(TriggerCleanup))).one()
+        assert task.trigger_id == holder.id
+        assert task.connection_id == member.connection_id
         assert task.provider_state["callback_url"] == row.provider_state["callback_url"]
 
 
