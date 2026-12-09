@@ -3,6 +3,9 @@ from base64 import b64decode
 
 import httpx
 import pytest
+
+pytest.importorskip("lfx_bundles")
+
 from lfx_bundles.gnani.timbre import GnaniTimbreComponent
 
 from tests.base import ComponentTestBaseWithoutClient
