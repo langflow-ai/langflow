@@ -93,6 +93,16 @@ The combined trigger stays in the palette. It is the only way to handle
 messages and statuses in one flow. Its description no longer says that it
 owns the callback override.
 
+## Deleted statuses
+
+Meta's Cloud API status webhook reference lists no deleted status. When a
+customer deletes a message, the Cloud API sends a `messages` item of type
+`unsupported` with error code 131051 instead. `_item` in
+`services/triggers/providers/whatsapp/events.py` skips every message type
+except `text`, so no trigger receives that item. The deleted trigger may
+therefore never run against the Cloud API. The parser still accepts a deleted
+status if Meta reports one. No live deleted payload was tested.
+
 ## Capabilities and policy
 
 The capability catalog adds `whatsapp.trigger.message.<event>.webhook` for each
@@ -101,8 +111,8 @@ uses the combined trigger's policy key,
 `integrations.whatsapp.trigger.event.webhook`, so an administrator block on
 WhatsApp triggers covers the new triggers too. The contract mirror in
 `design/provider-integrations/contracts/whatsapp.v1.json` repeats the catalog
-and records the shared receiver and the overlap of combined and received
-triggers as transport limitations.
+and records the shared receiver, the overlap of combined and received
+triggers, and the missing deleted status as transport limitations.
 
 ## Installed bundle versions
 
@@ -130,7 +140,8 @@ lists the triggers and their outputs under **Choose a trigger**. That
 section also warns about the two cases in
 [Several flows for one delivery](#several-flows-for-one-delivery): a combined
 trigger and a received trigger that both reply, and status triggers that start
-their own flow again. The guide's **Share the receiver** section explains
+their own flow again, and it notes that Meta's Cloud API does not currently
+report deleted statuses. The guide's **Share the receiver** section explains
 joining, handoff, and cleanup for flow builders.
 
 ## Tests

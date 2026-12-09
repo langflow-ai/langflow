@@ -27,7 +27,7 @@ Install `lfx-whatsapp` 0.2.0 or later with a matching Langflow 1.15 release in t
 | WhatsApp: On Message Delivered | Start a flow when Meta reports that a business message was delivered |
 | WhatsApp: On Message Read | Start a flow when Meta reports that a business message was read |
 | WhatsApp: On Message Failed | Start a flow when Meta reports that a business message could not be delivered |
-| WhatsApp: On Message Deleted | Start a flow when Meta reports that a message in a conversation was deleted |
+| WhatsApp: On Message Deleted | Start a flow when Meta reports a deleted status. Meta's Cloud API does not currently send one, as described in [Choose a trigger](#choose-a-trigger). |
 
 This version supports one configured phone per deployment. All of one Langflow user's WhatsApp triggers share one receiver for the app and WABA, as described in [Share the receiver](#share-the-receiver). It does not support Embedded Signup, OAuth refresh, the on-premises API, media downloads, or business-scoped user IDs.
 
@@ -83,6 +83,8 @@ On an event-specific trigger, outputs other than **Event** hold data only for th
 
 The event-specific triggers have no event switches, because each trigger's type selects its events. A status describes a message the business sent, so the status triggers label their allowlist **Allowed Recipient Numbers**. **WhatsApp: On Message Received** and **WhatsApp: On Message or Status** label it **Allowed Sender Numbers**.
 
+Meta's Cloud API does not currently report deleted statuses. When a customer deletes a message, Meta sends an unsupported message type instead, and no WhatsApp trigger receives it. A flow on **WhatsApp: On Message Deleted** may therefore never run. The trigger still handles a deleted status if Meta reports one.
+
 :::warning
 One delivery starts a separate flow for every trigger that matches it. If **WhatsApp: On Message or Status** receives text messages and **WhatsApp: On Message Received** is also active, both flows run for the same incoming message, and both can reply. Reply from only one flow.
 :::
@@ -121,7 +123,7 @@ Meta allows one callback override for each app and WABA, so all of your WhatsApp
 
 ## Event identity and recovery
 
-Incoming message IDs identify message events. A delivery status uses the message ID together with its status and timestamp, so retries of the same notification do not start another run even when Meta changes the batch. Each trigger deduplicates its own events. Statuses include sent, delivered, read, failed, and deleted.
+Incoming message IDs identify message events. A delivery status uses the message ID together with its status and timestamp, so retries of the same notification do not start another run even when Meta changes the batch. Each trigger deduplicates its own events. Langflow accepts sent, delivered, read, failed, and deleted statuses.
 
 Normalized events contain the WABA, business phone, sender or status recipient, message ID, timestamp, and text or status. They omit raw contacts, profile data, media URLs, provider error text, and unknown fields. Conversation sessions use the WABA, business phone, and sender together. Incoming text and status updates for that sender share a session.
 
