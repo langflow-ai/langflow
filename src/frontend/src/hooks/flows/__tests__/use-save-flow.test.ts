@@ -710,6 +710,58 @@ describe("useSaveFlow", () => {
     );
   });
 
+  it("sends the token of its own graph save after a rename answered later", async () => {
+    // A rename sent before this client's own graph save but answered after it put
+    // the token from before that save back into the baseline. The next graph save
+    // then went out with a stale If-Match and was refused as a conflict with the
+    // person's own work.
+    let server = { ...flowsManagerState.currentFlow, version_token: "token-1" };
+    flowsManagerState.currentFlow = server;
+    flowsManagerState.flows = [server];
+    flowsManagerState.setFlows = (flows: any[]) => {
+      flowsManagerState.flows = flows;
+      flowsManagerState.currentFlow = flows.find(
+        (flow) => flow.id === "flow-1",
+      );
+    };
+    let answerRename = () => {};
+    mockMutate.mockImplementation((payload, options) => {
+      const { versionToken, ...fields } = payload;
+      if (!("data" in payload)) {
+        answerRename = () => {
+          server = { ...server, ...fields };
+          options.onSuccess(server);
+        };
+        return;
+      }
+      if (versionToken !== server.version_token) {
+        options.onError({
+          response: { status: 409, data: { detail: "stale" } },
+        });
+        return;
+      }
+      server = { ...server, ...fields, version_token: `${versionToken}+1` };
+      options.onSuccess(server);
+    });
+    const { result } = renderHook(() => useSaveFlow());
+
+    flowStoreState.currentFlow = {
+      ...flowStoreState.currentFlow,
+      name: "Renamed",
+    };
+    const renaming = result.current(flowStoreState.currentFlow, {
+      metadataOnly: true,
+    });
+    await result.current();
+    const tokenOfOwnSave = server.version_token;
+    answerRename();
+    await renaming;
+
+    flowStoreState.nodes = [{ id: "next-edit" }];
+    await expect(result.current()).resolves.toBeUndefined();
+    expect(mockMutate.mock.calls[2][0].versionToken).toBe(tokenOfOwnSave);
+  });
+
   it("still adopts the saved flow when the canvas did not change", async () => {
     const { result } = renderHook(() => useSaveFlow());
 
