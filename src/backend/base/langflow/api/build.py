@@ -11,6 +11,7 @@ from fastapi import BackgroundTasks, HTTPException, Response
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.base import Graph
+from lfx.graph.graph.unbuilt_terminals import never_built_message, never_built_terminal_ids
 from lfx.graph.utils import log_vertex_build
 from lfx.log.logger import logger
 from lfx.processing.process import process_tweaks_on_graph, validate_targeted_inputs
@@ -30,7 +31,7 @@ from langflow.api.utils import (
     get_top_level_vertices,
     parse_exception,
 )
-from langflow.api.utils.execution_errors import error_details_for_client, error_for_client
+from langflow.api.utils.execution_errors import error_details_for_client, error_for_client, error_for_message
 from langflow.api.utils.execution_principal import (
     FAMILY_INTERACTIVE_CHAT,
     execution_principal_for,
@@ -598,6 +599,7 @@ async def _generate_flow_events(
     run_id: str | None = None,
     track_job_status: bool = True,
     propagate_pause: bool = False,
+    fail_on_component_error: bool = False,
     tweaks: dict | None = None,
     expose_error_details: bool = False,
     redact_build_params: bool = False,
@@ -860,12 +862,12 @@ async def _generate_flow_events(
             logger.exception("Error sorting vertices")
             return graph.sort_vertices()
 
-    # _build_vertex converts a component failure into an error output instead of raising, so the
-    # flow span cannot observe it. Remember the type here and hand it to the span after the walk.
-    build_error_type: str | None = None
+    # Keep the first failure after producing the vertex response so workflow clients can get
+    # both the failed vertex and a terminal error.
+    build_error: tuple[str, Exception] | None = None
 
     async def _build_vertex(vertex_id: str, graph: Graph, event_manager: EventManager) -> VertexBuildResponse:
-        nonlocal build_error_type
+        nonlocal build_error
         flow_id_str = str(flow_id)
         next_runnable_vertices = []
         top_level_vertices = []
@@ -900,15 +902,14 @@ async def _generate_flow_events(
             except Exception as exc:  # noqa: BLE001
                 # First failure wins. Sibling vertices in a layer are gathered concurrently, so
                 # last-writer-wins would make the reported type depend on scheduling order.
-                if build_error_type is None:
-                    build_error_type = type(exc).__name__
+                if build_error is None:
+                    build_error = (vertex_id, exc)
                 if isinstance(exc, ComponentBuildError):
-                    params = exc.message
                     tb = exc.formatted_traceback
                 else:
                     tb = traceback.format_exc()
                     await logger.aexception("Error building Component")
-                    params = format_exception_message(exc)
+                params = format_exception_message(exc)
                 error_message = params
                 client_error = error_details_for_client(
                     exc,
@@ -979,9 +980,6 @@ async def _generate_flow_events(
             # vertices from next_vertices_ids
             if graph.stop_vertex and graph.stop_vertex in next_runnable_vertices:
                 next_runnable_vertices = [graph.stop_vertex]
-
-            if not graph.run_manager.vertices_being_run and not next_runnable_vertices:
-                background_tasks.add_task(graph.end_all_traces_in_context())
 
             build_response = VertexBuildResponse(
                 inactivated_vertices=list(set(inactivated_vertices)),
@@ -1156,11 +1154,21 @@ async def _generate_flow_events(
             tasks.append(task)
         try:
             await asyncio.gather(*tasks)
+            if fail_on_component_error and build_error is not None:
+                vertex_id, error = build_error
+                raise error
+            # A failed component already explains the components after it; anything else unbuilt was never reached.
+            if build_error is None and (never_built := never_built_terminal_ids(graph)):
+                vertex_id = never_built[0]
+                never_built_error = ValueError(never_built_message(graph, never_built))
+                # No component failed, so nothing has closed the run's traces yet.
+                background_tasks.add_task(graph.end_all_traces_in_context(error=never_built_error))
+                raise never_built_error
         except asyncio.CancelledError:
             # Callers drain background_tasks on their own schedule, and a
             # cancelled v2 stream relies on a response queue that may never
             # run. Use create_task() so trace cleanup does not depend on it.
-            cleanup_task = asyncio.create_task(graph.end_all_traces_in_context()())
+            cleanup_task = asyncio.create_task(graph.end_all_traces_in_context(outputs={"status": "cancelled"})())
             cleanup_tasks.add(cleanup_task)
             cleanup_task.add_done_callback(cleanup_tasks.discard)
             raise
@@ -1175,7 +1183,7 @@ async def _generate_flow_events(
             client_error = error_for_client(e, expose_details=expose_error_details)
             error_message = ErrorMessage(
                 flow_id=flow_id,
-                exception=client_error,
+                exception=error_for_message(e, expose_details=expose_error_details),
                 session_id=graph.session_id,
                 trace_name=trace_name,
                 include_traceback=expose_error_details,
@@ -1202,8 +1210,8 @@ async def _generate_flow_events(
                 await _build_job_svc.execute_with_status(_build_run_id, _run_vertex_build, keep_alive=True)
             else:
                 await _run_vertex_build()
-            if build_error_type is not None:
-                flow_span.record_error(build_error_type)
+            if build_error is not None:
+                flow_span.record_error(type(build_error[1]).__name__)
     except GraphPausedException as exc:
         # Non-terminal: persist the card to history, emit the pause event, end without on_end.
         from langflow.api.v2.hitl import persist_human_input_card

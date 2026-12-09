@@ -80,6 +80,51 @@ async def test_pasted_token_uses_provider_scopes(client, logged_in_headers, resp
     assert TOKEN not in str(probe.calls.last.request.url)
 
 
+async def test_pasted_token_keeps_verified_bot_and_workspace(client, logged_in_headers, respx_mock):
+    """The Account column needs the bot and workspace that Slack verified, as OAuth sign-in records them."""
+    respx_mock.post(AUTH_TEST_URL).respond(
+        200,
+        json={
+            "ok": True,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "langflow_bot",
+            "team_id": "T0123ABCD",
+            "user_id": "U0456EFGH",
+            "bot_id": "B0789IJKL",
+        },
+        headers={"x-oauth-scopes": "chat:write"},
+    )
+    response = await client.post("api/v1/connections", json=body(), headers=logged_in_headers)
+    assert response.status_code == 201, response.text
+    verified = {"identity": "bot", "account": {"id": "U0456EFGH", "display": "Acme", "tenant_id": "T0123ABCD"}}
+    assert response.json()["executing_identity"] == verified
+    rows = await client.get("api/v1/connections?provider=slack", headers=logged_in_headers)
+    assert [row["executing_identity"] for row in rows.json()] == [verified]
+
+
+@pytest.mark.parametrize(
+    ("reported", "account"),
+    [
+        ({}, None),
+        ({"team": "Acme", "team_id": "T0123ABCD"}, None),
+        ({"user_id": 7, "team_id": "T0123ABCD"}, None),
+        ({"user_id": "U0456EFGH"}, {"id": "U0456EFGH", "display": None, "tenant_id": None}),
+        (
+            {"user_id": "U0456EFGH", "team_id": "T0123ABCD", "team": ""},
+            {"id": "U0456EFGH", "display": None, "tenant_id": "T0123ABCD"},
+        ),
+    ],
+)
+async def test_pasted_token_never_keeps_an_unverified_account(client, logged_in_headers, respx_mock, reported, account):
+    respx_mock.post(AUTH_TEST_URL).respond(200, json={"ok": True, **reported})
+    claimed = body()
+    claimed["executing_identity"]["account"] = {"id": "U0CLAIMED", "display": "Claimed", "tenant_id": "T0CLAIMED"}
+    response = await client.post("api/v1/connections", json=claimed, headers=logged_in_headers)
+    assert response.status_code == 201, response.text
+    assert response.json()["executing_identity"] == {"identity": "bot", "account": account}
+
+
 @pytest.mark.parametrize("endpoint", ["health", "test"])
 async def test_health_check_rejects_legacy_token(client, logged_in_headers, active_user, respx_mock, endpoint):
     connection_id = await legacy_connection(active_user.id)

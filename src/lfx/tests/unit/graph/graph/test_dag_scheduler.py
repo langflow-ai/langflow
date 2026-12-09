@@ -197,10 +197,11 @@ async def test_in_process_reserved_option_reaches_standard_graph(monkeypatch):
     set_default_coordinator(None)
     graph = connected()
     seen = []
+    original_process = graph.process
 
     async def process(**kwargs):
         seen.append(kwargs)
-        return graph
+        return await original_process(**kwargs)
 
     monkeypatch.setattr(graph, "process", process)
     await graph.arun(inputs=[{}], dag_max_concurrency=2)
@@ -627,10 +628,13 @@ async def test_arun_warns_only_when_explicit_bound_is_dropped(graph_subclass, co
     warning = Mock()
     monkeypatch.setattr("lfx.execution.aget_default_coordinator", get_coordinator)
     monkeypatch.setattr("lfx.graph.graph.base.logger.warning", warning)
-    result = await graph.arun(inputs=[{"secret": "never-log-this"}], dag_max_concurrency=limit)
+    result = await graph.arun(
+        inputs=[{"secret": "never-log-this"}],  # pragma: allowlist secret
+        dag_max_concurrency=limit,
+    )
     assert result == (["standard-result"] if supported else ["fallback-result"])
     assert len(seen) == 1
-    assert seen[0]["inputs"] == [{"secret": "never-log-this"}]
+    assert seen[0]["inputs"] == [{"secret": "never-log-this"}]  # pragma: allowlist secret
     assert seen[0]["_use_arun_legacy"] is True
     if supported and limit is not None:
         assert seen[0]["_dag_max_concurrency"] == limit

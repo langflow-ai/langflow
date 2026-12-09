@@ -2,7 +2,7 @@
 name = "langflow-base"
 version = "1.14.0"
 description = "A Python package with a built-in web application"
-requires-python = ">=3.11,<3.16"
+requires-python = ">=3.11,<3.15"
 license = "MIT"
 keywords = ["nlp", "langchain", "openai", "gpt", "gui"]
 readme = "README.md"
@@ -30,12 +30,12 @@ dependencies = [
     # langflow-base imports it directly. 13.0 is the first release with the
     # websockets.asyncio client API.
     "websockets>=13.0,<16.0",
-    "gunicorn>=25.3.0,<27.0.0",
+    "gunicorn>=27.0.0,<28.0.0",
     "langchain~=1.3.0",
     "langchain-community~=0.4.1",
     "langchain-mongodb>=0.11.0",
     # langchain-mongodb always installs pymongo; publish the patched floor on this unconditional path.
-    "pymongo>=4.20.1,<5.0.0",  # CVE-2026-129926, CVE-2026-129927
+    "pymongo>=4.20.2,<5.0.0",  # CVE-2026-129926, CVE-2026-129927, CVE-2026-135898, CVE-2026-135146
     # Publish transitive DNS and JOSE floors for fresh base wheel installs.
     "dnspython>=2.9.2,<3.0.0; python_version >= '3.11'",
     "joserfc>=1.7.6,<2.0.0",
@@ -44,7 +44,6 @@ dependencies = [
     "langchain-qdrant>=1.0.0,<2.0.0",
     "langchain-weaviate>=0.0.6",
     "langchain-core>=1.3.3,<2.0.0",
-    "langchainhub~=0.1.15",
     "loguru>=0.7.1,<1.0.0; python_version < '3.14'",
     "loguru>=0.8.0,<1.0.0; python_version >= '3.14'",
     "structlog>=25.4.0,<26.0.0",
@@ -76,6 +75,8 @@ dependencies = [
     "duckdb>=1.0.0,<2.0.0; python_version < '3.15'",
     "duckdb>=2.0.0,<3.0.0; python_version >= '3.15'",
     "python-docx>=1.1.0,<2.0.0",
+    # lxml 6.2.1 has no Windows wheels for Python 3.14 or 3.15.
+    "lxml!=6.2.1; sys_platform == 'win32' and python_version >= '3.14'",
     "jq>=1.7.0,<2.0.0; sys_platform != 'win32'",
     "nest-asyncio>=1.6.0,<2.0.0",
     "emoji>=2.12.0,<3.0.0",
@@ -100,7 +101,7 @@ dependencies = [
     "aiofiles>=24.1.0,<25.0.0",
     "aiohttp>=3.14.4,<4.0.0",
     "certifi>=2026.10.19",
-    "pip>=26.2.1,<27.0.0",
+    "pip>=26.2.2,<27.0.0",
     "setuptools>=84.1.0,<85.0.0",
     "nanoid>=2.0.0,<3.0.0",
     "filelock>=4.1.0,<4.2.0; python_version < '3.11'",
@@ -121,7 +122,8 @@ dependencies = [
     "aiosqlite>=0.20.0,<1.0.0",
     "greenlet>=3.1.1,<4.0.0",
     "jsonquerylang>=1.1.1,<2.0.0",
-    "sqlalchemy[aiosqlite]>=2.0.38,<3.0.0",
+    # 2.0.59 fixes aiosqlite keeping the SQLite write lock after a cancelled statement (sqlalchemy#13831).
+    "sqlalchemy[aiosqlite]>=2.0.59,<3.0.0",
     'elevenlabs==1.58.1; python_version == "3.12"',
     'elevenlabs>=1.52.0,<2.0.0; python_version != "3.12"',
     "scipy>=1.15.2,<2.0.0",
@@ -141,7 +143,7 @@ dependencies = [
     # Service-complete runtime dependencies. Provider component SDKs remain
     # owned by lfx-* extension distributions.
     "redis>=7.4.0,<8.0.0",
-    "langfuse~=3.8",
+    "langfuse>=4.7,<5",
     "langwatch~=0.10.0; python_version < '3.14'",
     "langsmith>=0.3.42,<1.0.0",
     "arize-phoenix-otel>=0.6.1",
@@ -249,7 +251,7 @@ cassandra = ["lfx[cassandra]==1.14.0"]  # Compatibility spelling for the lfx-dat
 clickhouse = ["clickhouse-connect==0.7.19"]
 
 
-mongodb = ["pymongo>=4.20.1,<5.0.0"]
+mongodb = ["pymongo>=4.20.2,<5.0.0"]
 supabase = ["supabase>=2.6.0,<3.0.0"]
 redis = ["redis>=7.4.0,<8.0.0"]
 elasticsearch = ["elasticsearch~=8.19", "langchain-elasticsearch~=1.0.0"]
@@ -290,12 +292,11 @@ sentence-transformers = ["sentence-transformers>=2.3.1"]
 ctransformers = ["ctransformers>=0.2.10"]
 
 # Individual monitoring providers
-# pydantic>=2.14.2 is required because langfuse v3 imports pydantic.v1.BaseModel,
-# which only supports Python 3.14 from pydantic 2.14 onward. Without this guard
+# pydantic>=2.13 is required by the Langfuse SDK on Python 3.14 onward. Without this guard
 # the langfuse SDK raises pydantic.v1.errors.ConfigError on import in Python
 # 3.14 environments (e.g. the official Docker image), causing tracing to
 # silently no-op. See https://github.com/langflow-ai/langflow/issues/13317.
-langfuse = ["langfuse~=3.8", "pydantic>=2.14.2"]
+langfuse = ["langfuse>=4.7,<5", "pydantic>=2.13.0"]
 langwatch = ["langwatch~=0.10.0; python_version < '3.14'"]
 langsmith = ["langsmith>=0.3.42,<1.0.0"]
 arize = ["arize-phoenix-otel>=0.6.1"]

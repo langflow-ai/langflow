@@ -9,8 +9,10 @@ from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Path, Query
 from fastapi_pagination import Params
+from lfx.base.mcp.constants import GLOBAL_VARIABLE_PLACEHOLDER_PATTERN
 from lfx.log.logger import logger
 from lfx.services.deps import injectable_session_scope, injectable_session_scope_readonly
+from lfx.utils import exceptions as _exceptions
 from lfx.utils import flow_code as _flow_code
 from lfx.utils.validate_cloud import raise_error_if_astra_cloud_disable_component
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -23,11 +25,16 @@ from langflow.utils import flow_secrets as _flow_secrets
 from langflow.utils.constants import LANGFLOW_GLOBAL_VAR_HEADER_PREFIX
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from langflow.services.store.schema import StoreComponentCreate
 
 
 API_WORDS = _flow_secrets.API_WORDS
 normalize_code_for_import = _flow_code.normalize_code_for_import
+format_exception_message = _exceptions.format_exception_message
+format_syntax_error_message = _exceptions.format_syntax_error_message
+get_causing_exception = _exceptions.get_causing_exception
 has_api_terms = _flow_secrets.has_api_terms
 remove_api_keys = _flow_secrets.remove_api_keys
 strip_flow_secrets = _flow_secrets.strip_flow_secrets
@@ -302,45 +309,6 @@ def format_elapsed_time(elapsed_time: float) -> str:
     return f"{minutes} {minutes_unit}, {seconds} {seconds_unit}"
 
 
-def format_syntax_error_message(exc: SyntaxError) -> str:
-    """Format a SyntaxError message for returning to the frontend."""
-    if exc.text is None:
-        return f"Syntax error in code. Error on line {exc.lineno}"
-    return f"Syntax error in code. Error on line {exc.lineno}: {exc.text.strip()}"
-
-
-def get_causing_exception(exc: BaseException) -> BaseException:
-    """Get the causing exception from an exception.
-
-    Walks the ``__cause__`` chain to the root, but stops at a bundle-shim
-    ``ModuleNotFoundError`` whose curated "components moved to ..." message is
-    raised ``from`` the raw ``No module named '<x>'`` it wraps, so the curated
-    message wins instead of unwrapping past it to the bare cause underneath.
-    """
-    # A raw import error reads "No module named '<x>'"; anything else is a
-    # curated message (e.g. a bundle shim) that should win over its cause.
-    if isinstance(exc, ModuleNotFoundError) and not str(exc).startswith("No module named"):
-        return exc
-    if getattr(exc, "__cause__", None):
-        return get_causing_exception(exc.__cause__)
-    return exc
-
-
-def format_exception_message(exc: Exception) -> str:
-    """Format an exception message for returning to the frontend."""
-    # We need to check if the __cause__ is a SyntaxError
-    # If it is, we need to return the message of the SyntaxError
-    from lfx.utils.exceptions import module_not_found_hint
-
-    causing_exception = get_causing_exception(exc)
-    if isinstance(causing_exception, SyntaxError):
-        return format_syntax_error_message(causing_exception)
-    hint = module_not_found_hint(causing_exception)
-    if hint is not None:
-        return hint
-    return str(exc)
-
-
 def get_top_level_vertices(graph, vertices_ids):
     """Retrieves the top-level vertices from the given graph based on the provided vertex IDs.
 
@@ -415,6 +383,8 @@ def custom_params(page: PageQuery = None, size: SizeQuery = None):
 # lowercase header names so that nested server configs can reference them
 # directly, e.g. ``{"x-api-key": "x-api-key"}`` in the MCP server headers config.
 _AUTH_HEADERS_TO_PROPAGATE = frozenset({"x-api-key", "authorization"})
+# The request-variable names MCP gives the caller's own credentials.
+AUTH_HEADER_VARIABLE_NAMES = _AUTH_HEADERS_TO_PROPAGATE
 
 
 def extract_global_variables_from_headers(headers, *, include_auth_headers: bool = False) -> dict[str, str]:
@@ -464,6 +434,33 @@ def extract_global_variables_from_headers(headers, *, include_auth_headers: bool
         logger.exception("Failed to extract global variables from headers: %s", exc)
 
     return variables
+
+
+def _referenced_auth_header_variables(value: object) -> set[str]:
+    """Auth-header variable names a flow reads, as a whole value or a ``{{name}}`` placeholder."""
+    if isinstance(value, str):
+        names = {match.group(1) for match in GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.finditer(value)}
+        names.add(value)
+        return names & _AUTH_HEADERS_TO_PROPAGATE
+    if isinstance(value, dict):
+        # In a key/value row (``[{"key": "x-api-key", "value": ...}]``) the key is the header's
+        # name, not a variable it reads; only the value can reference one.
+        skip = "key" if "key" in value and "value" in value else None
+        return set().union(*(_referenced_auth_header_variables(child) for name, child in value.items() if name != skip))
+    if isinstance(value, list):
+        return set().union(*(_referenced_auth_header_variables(child) for child in value))
+    return set()
+
+
+def without_unreferenced_auth_header_variables(flow_data: object, variables: dict[str, str]) -> dict[str, str]:
+    """Ignore auth headers in the override check unless the saved graph references them."""
+    unreferenced = _AUTH_HEADERS_TO_PROPAGATE - _referenced_auth_header_variables(flow_data)
+    return {name: value for name, value in variables.items() if name not in unreferenced}
+
+
+def without_auth_header_variables(variables: Mapping[str, str]) -> dict[str, str]:
+    """Keep captured transport credentials out of the execution variables."""
+    return {name: value for name, value in variables.items() if name not in _AUTH_HEADERS_TO_PROPAGATE}
 
 
 def raise_error_if_astra_cloud_env():

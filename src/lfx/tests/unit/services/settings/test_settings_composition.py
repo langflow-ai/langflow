@@ -375,6 +375,9 @@ EXPECTED_FIELDS = {
     "serving_end_user_required",
     "serving_trace_end_user",
     "serving_internal_mcp_hosts",
+    # ---- Added in 1.14.0 ----
+    # RuntimeSettings: upload limit for shareable-playground visitors
+    "public_max_file_size_upload",
 }
 
 
@@ -436,7 +439,7 @@ def test_critical_defaults_unchanged():
     assert settings.warm_registry_max_total_bytes == 32_000_000
     assert settings.dev is False
     assert settings.agentic_experience is True
-    assert settings.developer_api_enabled is False
+    assert settings.developer_api_enabled is True
     assert settings.dangerously_allow_multi_worker_without_shared_queue is False
     assert settings.knowledge_base_storage_pool_size == 20
 

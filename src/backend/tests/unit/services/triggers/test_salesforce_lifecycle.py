@@ -390,6 +390,36 @@ async def test_activation_blocks_foreign_owner_missing_consent_identity_scopes_a
         get_integration_policy_service().invalidate()
 
 
+async def test_token_less_connection_with_claimed_scopes_cannot_arm(salesforce, trigger_owner, owned_flow):
+    """Scopes and an org the client typed in were never granted by Salesforce."""
+    from langflow.services.database.models.connection.schemas import ConnectionCreate
+    from langflow.services.triggers.source_errors import SourceConfigurationError
+
+    async with session_scope() as session:
+        owner = await session.get(User, trigger_owner)
+        forged = await DatabaseConnectionResolverService().create(
+            session,
+            user=owner,
+            payload=ConnectionCreate(
+                provider_key="salesforce",
+                name="work",
+                display_name="forged",
+                granted_scopes=["api", "refresh_token"],
+                executing_identity={"identity": "user_delegated", "account": {"id": "org/user", "tenant_id": ORG}},
+                allow_non_interactive=True,
+            ),
+        )
+        assert (forged.status, forged.has_credentials) == ("pending", False)
+    trigger = await reconcile(owned_flow, trigger_owner)
+    async with session_scope() as session:
+        row = await session.get(Trigger, trigger.id)
+        with pytest.raises(SourceConfigurationError, match="no verified credential"):
+            await TriggerService().enable(session, row=row)
+    async with session_scope() as session:
+        assert (await session.get(Trigger, trigger.id)).state == trigger.state
+    assert salesforce.requests == []
+
+
 @pytest.mark.usefixtures("salesforce")
 async def test_resume_after_connection_deletion_explains_how_to_recover(trigger_owner, owned_flow):
     connection_id = await connection(trigger_owner)
