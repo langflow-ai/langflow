@@ -1,0 +1,17 @@
+{
+  "label": "chromium__canvas-run-data-run-menu__1",
+  "description": "KNOWN a11y debt (tracked, not accepted as correct). The open Radix DropdownMenu of the Run data run selector portals its content to <body>, which sits outside any landmark, so IBM reports aria_content_in_landmark. Same app-wide Radix limitation as chromium__settings-triggers-row-menu and chromium__assets-files-actions-menu. The menu's real accessibility (named trigger, keyboard open, arrow keys, Enter to pick a run, focus restore) is covered by the keyboard test in tests/a11y/run-data.a11y.spec.ts. The __1 suffix is the scan's position in that test, after canvas-run-data-tab. Delete this file to resurface the violation in tests/a11y/run-data.a11y.spec.ts ('scans the Run data tab and picks a run from the keyboard').",
+  "results": [
+    {
+      "ruleId": "aria_content_in_landmark",
+      "reasonId": "Fail_1",
+      "level": "violation",
+      "message": "Content is not within a landmark element",
+      "path": {
+        "dom": "/html[1]/body[1]/div[2]/div[1]",
+        "aria": "/document[1]/menu[1]"
+      },
+      "value": ["VIOLATION", "FAIL"]
+    }
+  ]
+}
