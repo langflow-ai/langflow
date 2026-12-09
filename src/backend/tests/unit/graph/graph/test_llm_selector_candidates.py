@@ -2,8 +2,9 @@
 
 The selector names each candidate by the node that built it, matching the models the list input
 received to their source vertices by object identity. These tests run the real graph engine, so
-they prove the list input hands over the very objects the model nodes built, and that a model node
-an If-Else excluded is reported as unavailable and never offered to the decision model.
+they prove the list input hands over the very objects the model nodes built, that a model node an
+If-Else excluded is reported as unavailable and never offered to the decision model, and that each
+output of a node with several models is its own candidate.
 
 Only the decision provider's HTTP transport is replaced; the decision runtime and adapter are real.
 """
@@ -156,3 +157,63 @@ async def test_edge_order_does_not_change_the_selected_node(monkeypatch, judge):
         ["FakeModel-gpt", "FakeModel-claude"],
         ["FakeModel-claude", "FakeModel-gpt"],
     ]
+
+
+class FakeDualModelComponent(Component):
+    """A model node with two model outputs, both connected to Language Models."""
+
+    display_name = "Fake Dual Model"
+    name = "FakeDualModel"
+
+    outputs = [
+        Output(display_name="Fast Model", name="fast_model", method="build_fast", group_outputs=True),
+        Output(display_name="Careful Model", name="careful_model", method="build_careful", group_outputs=True),
+    ]
+
+    def build_fast(self) -> LanguageModel:
+        self.fast = _Model(model_name="gpt-4o-mini", responses=["answer from gpt-4o-mini"])
+        return self.fast
+
+    def build_careful(self) -> LanguageModel:
+        self.careful = _Model(model_name="claude-sonnet-4", responses=["answer from claude-sonnet-4"])
+        return self.careful
+
+
+async def test_each_output_of_one_node_is_its_own_candidate(monkeypatch):
+    monkeypatch.setattr(LLMSelectorComponent, "get_langchain_callbacks", lambda _self: [])
+    payloads = []
+
+    def post(_url, *, json, **_kwargs):
+        payloads.append(json)
+        ids = list(json["questions"]["decision"]["criteria"])
+        probabilities = {node_id: 0.8 if node_id.endswith(":careful_model") else 0.1 for node_id in ids}
+        body = {"model": "jev-1.13.0", "answers": {"decision": {"type": "choice", "probabilities": probabilities}}}
+        return httpx.Response(200, json=body, request=httpx.Request("POST", "https://decisions.test"))
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setattr(providers, "provider_safe_httpx_post", post)
+
+    dual = FakeDualModelComponent(_id="FakeDualModel-1")
+    llama = FakeModelComponent(_id="FakeModel-llama").set(model_label="llama3")
+    selector = LLMSelectorComponent(_id="selector")
+    selector.set(
+        judge_mode="Decision Model",
+        input_value="Summarize the attached contract.",
+        decision_model=[{"provider": "TypeSafe", "name": "jev-latest"}],
+        use_openrouter_specs=False,
+    )
+    graph = Graph()
+    for component in (dual, llama, selector):
+        graph.add_component(component, component._id)
+    graph.add_component_edge("FakeDualModel-1", ("fast_model", "models"), "selector")
+    graph.add_component_edge("FakeDualModel-1", ("careful_model", "models"), "selector")
+    graph.add_component_edge("FakeModel-llama", ("model_output", "models"), "selector")
+    graph.prepare()
+    _ = [result async for result in graph.async_start()]
+
+    # The engine hands over both models of the dual node, and each keeps its own ID.
+    assert [list(payload["questions"]["decision"]["criteria"]) for payload in payloads] == [
+        ["FakeDualModel-1:fast_model", "FakeDualModel-1:careful_model", "FakeModel-llama"]
+    ]
+    assert selector._decision_evidence["activated_branch"] == "FakeDualModel-1:careful_model"
+    assert (len(dual.fast.calls), len(dual.careful.calls), len(llama.built_model.calls)) == (0, 1, 0)

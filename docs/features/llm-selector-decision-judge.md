@@ -25,9 +25,11 @@ The component's provider policy gate drops `decision_model` in Language Model mo
 
 ## Candidate identity
 
-Each model connected to **Language Models** is a candidate. A candidate's ID is the ID of the node that built it, for example `LanguageModelComponent-a1B2c`. The ID stays the same across runs, edge reordering, and export. It changes only when that node is replaced.
+Each model connected to **Language Models** is a candidate. A candidate's ID is the ID of the node that built it, for example `LanguageModelComponent-a1B2c`. When one node connects two or more outputs to **Language Models**, each output is its own candidate, with the ID `<node ID>:<output name>`, for example `DualModel-x1Y2z:fast_model`. The ID stays the same across runs, edge reordering, and export. It changes only when that node or its connections are replaced.
 
-The selector reads the edges into **Language Models** and matches each model it received to the source node's built output by object identity. The list input skips nodes that didn't run, so a position in the list can't name a node. The graph test proves that the list input hands over the same objects that the model nodes built.
+The selector reads the edges into **Language Models** and matches each model it received to the source node output that built it, by object identity. The list input skips a node that was excluded and never built, so a position in the list can't name a node. The graph tests prove that the list input hands over the same objects that the model nodes built, including both outputs of a node with two models.
+
+A **Fallback Model** edge is matched by its node and output, so it picks the right model of a node with several.
 
 Without a graph, such as in direct Python use, candidate IDs are `model_1`, `model_2`, and so on, in list order. The fallback is then matched by object identity.
 
@@ -40,9 +42,9 @@ A candidate's policy identity is its provider and model names. The selector read
 The selector checks candidates in this order, before any decision call. The decision model never sees an ineligible candidate.
 
 1. **Not a language model.** A value with no `invoke` or `ainvoke` method stops the run with `DecisionConfigurationError`. The message names the node.
-2. **Unavailable.** A node that feeds **Language Models** but didn't run is recorded with the status `unavailable` and the reason `excluded`, when a router excluded it, or `not_built`. It is left out of the request.
+2. **Unavailable.** A node that feeds **Language Models** but didn't run is recorded with the status `unavailable` and the reason `excluded`, when a router excluded it, or `not_built`. It is left out of the request. An excluded node can still hold a model from an earlier run, such as an earlier loop pass, and the list input passes that model on. The selector drops that model and records the node once, as `unavailable` with the reason `excluded`.
 3. **Blocked by model policy.** One `USE` policy snapshot covers every candidate's provider, and each model name is checked with `require_model(..., model_type="llm")`. A block stops the run, even when a fallback is set, before any billed call. The candidate's status is `blocked`.
-4. **Duplicates.** The same node connected twice is one candidate.
+4. **Duplicates.** The same node output connected twice is one candidate.
 
 Then:
 
@@ -196,11 +198,11 @@ The inspection view already recognizes this evidence, because it has `kind`, `op
 ## Tests
 
 - `src/backend/tests/unit/components/llm_operations/test_llm_selector_decision.py` runs the real decision runtime and TypeSafe and OpenRouter adapters, with only the HTTP transport replaced. It covers acceptance, identity, labels, uncertainty, invalid answers, evaluator failures, refusals, hard failures, eligibility, fallback checks, generation failures, the policy check at generation, the info outputs, Language Model mode, and the build config.
-- `src/backend/tests/unit/graph/graph/test_llm_selector_candidates.py` runs the real graph engine with an If-Else that excludes one model node. It checks the candidate IDs, the unavailable entry, edge order, and that only the chosen model and its tracing callbacks run.
+- `src/backend/tests/unit/graph/graph/test_llm_selector_candidates.py` runs the real graph engine with an If-Else that excludes one model node, and with a node that connects two model outputs. It checks the candidate IDs, the unavailable entry, edge order, and that only the chosen model and its tracing callbacks run.
 - `src/lfx/tests/unit/components/test_langchain_callback_forwarding.py` keeps covering Language Model mode, unchanged.
 
 ## Unverified
 
-- Node IDs as option IDs have not been checked against the live OpenAI and Perplexity decision APIs. They use letters, digits, and hyphens, which the TypeSafe adapter accepts in tests.
+- Node IDs as option IDs have not been checked against the live OpenAI and Perplexity decision APIs. They use letters, digits, and hyphens, plus a colon and an output name for a node with several model outputs. The TypeSafe adapter accepts them in tests.
 - No live decision calls were made. Judgment latency and token overhead are recorded in the evidence, but no live numbers exist yet.
 - Enterprise builds were not run. Both calls go through the OSS policy hooks, so an Enterprise policy plugin applies without changes.

@@ -86,6 +86,8 @@ class _Candidate:
     status: str = "eligible"
     status_reason: str | None = None
     label: str = ""
+    # The node ID and output that feed Language Models; None without a graph.
+    source: tuple[str, str | None] | None = None
 
     def evidence(self) -> dict[str, Any]:
         return {
@@ -1095,26 +1097,41 @@ Return ONLY the index number:"""
     def _candidates(self) -> list[_Candidate]:
         """Every model connected to Language Models, by node ID, with what makes each eligible or not.
 
-        A model is matched to the node that built it by object identity, because the list input skips
-        excluded nodes, so a position can't name a node. Without a graph, models take ``model_1``,
-        ``model_2`` and so on.
+        A model is matched to the node output that built it by object identity, because the list input
+        skips nodes that never ran, so a position can't name a node. A node that feeds Language Models
+        from one output is named by its node ID; one that feeds it from several outputs gets
+        ``<node ID>:<output>`` for each. Without a graph, models take ``model_1``, ``model_2`` and so on.
         """
         models = self.models if isinstance(self.models, list) else [self.models] if self.models else []
-        sources: dict[int, Any] = {}
-        unavailable = []
         excluded = getattr(getattr(self._vertex, "graph", None), "conditionally_excluded_vertices", None) or set()
-        for edge, source in self._incoming_sources("models"):
-            # An excluded node can still hold a result from an earlier run; the list input skipped it.
-            if source.id in excluded or not getattr(source, "built", False):
-                unavailable.append(source)
+        edges = [
+            (source, getattr(edge.source_handle, "name", None)) for edge, source in self._incoming_sources("models")
+        ]
+        handles: dict[str, set[str | None]] = {}
+        for source, handle in edges:
+            handles.setdefault(source.id, set()).add(handle)
+        sources: dict[int, tuple[str, Any, str | None]] = {}
+        stale: set[int] = set()
+        unavailable: dict[str, tuple[Any, str | None]] = {}
+        for source, handle in edges:
+            candidate_id = source.id if len(handles[source.id]) == 1 else f"{source.id}:{handle}"
+            built = getattr(source, "built", False)
+            if source.id in excluded or not built:
+                unavailable.setdefault(candidate_id, (source, handle))
+                if built:
+                    # The list input skips only an excluded node that never built. One that built earlier, such
+                    # as on an earlier loop pass, still passes on that result, which must never be offered.
+                    stale.update(id(value) for value in self._built_values(source, handle))
                 continue
-            for value in self._built_values(source, getattr(edge.source_handle, "name", None)):
-                sources.setdefault(id(value), source)
+            for value in self._built_values(source, handle):
+                sources.setdefault(id(value), (candidate_id, source, handle))
         candidates: list[_Candidate] = []
         seen: set[str] = set()
         for position, model in enumerate(models, start=1):
-            source = sources.get(id(model))
-            candidate_id = source.id if source is not None else f"model_{position}"
+            match = sources.get(id(model))
+            if match is None and id(model) in stale:
+                continue
+            candidate_id, source, handle = match or (f"model_{position}", None, None)
             if candidate_id in seen:
                 continue
             seen.add(candidate_id)
@@ -1134,17 +1151,18 @@ Return ONLY the index number:"""
                     policy_names=names,
                     status="eligible" if is_model else "invalid",
                     status_reason=None if is_model else "not_a_language_model",
+                    source=(source.id, handle) if source is not None else None,
                 )
             )
-        for source in unavailable:
-            if source.id in seen:
+        for candidate_id, (source, handle) in unavailable.items():
+            if candidate_id in seen:
                 continue
-            seen.add(source.id)
+            seen.add(candidate_id)
             provider, names = _policy_identity(getattr(source, "custom_component", None), None)
             source_name = getattr(source, "display_name", None)
             candidates.append(
                 _Candidate(
-                    id=source.id,
+                    id=candidate_id,
                     model=None,
                     base_label=(names[0] if names else None) or source_name or source.id,
                     source_name=source_name,
@@ -1153,6 +1171,7 @@ Return ONLY the index number:"""
                     policy_names=names,
                     status="unavailable",
                     status_reason="excluded" if source.id in excluded else "not_built",
+                    source=(source.id, handle),
                 )
             )
         _unique_labels(candidates)
@@ -1190,7 +1209,10 @@ Return ONLY the index number:"""
             return None
         edges = self._incoming_sources("fallback_model")
         if edges:
-            candidate = next((c for c in candidates if c.id == edges[0][1].id), None)
+            # The same node and output that feed Language Models, so a node with several models picks the right one.
+            edge, source = edges[0]
+            key = (source.id, getattr(edge.source_handle, "name", None))
+            candidate = next((c for c in candidates if c.source == key), None)
         else:
             value = self.fallback_model
             if value is None or value == "":

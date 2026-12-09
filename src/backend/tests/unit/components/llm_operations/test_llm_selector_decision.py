@@ -189,8 +189,10 @@ def _wire(selector, nodes, *, fallback_node=None, excluded=(), others=()):
         get_vertex=get_vertex, conditionally_excluded_vertices=set(excluded), context={}, user_id=USER_ID
     )
     selector._vertex = SimpleNamespace(incoming_edges=edges, graph=graph)
-    # The list input skips excluded nodes, even one holding a result from an earlier run.
-    selector.models = [node.results["model_output"] for node in nodes if node.built and node.id not in excluded]
+    # The engine's list input (Vertex._build_list_of_vertices_and_update_params) skips an excluded node only
+    # when it never built. A built node passes its result on, even when it is excluded now and holds a result
+    # from an earlier run, such as an earlier loop pass. A node that never built sends no model here.
+    selector.models = [node.results["model_output"] for node in nodes if node.built]
     return selector
 
 
@@ -319,6 +321,39 @@ class TestCandidateIdentity:
         selector.models = [first, first, second]
         await selector.route_to_model()
         assert judge.option_ids() == ["Model-1", "Model-2"]
+
+    async def test_each_output_of_a_node_with_several_models_is_its_own_candidate(self, monkeypatch):
+        judge = _Judge(monkeypatch, (0.1, 0.2, 0.7))
+        fast, smart, other = _model("fast"), _model("smart"), _model("other")
+        dual = SimpleNamespace(
+            id="DualModel-1",
+            built=True,
+            display_name="Dual",
+            custom_component=None,
+            results={"fast": fast, "smart": smart},
+        )
+        single = _node("Model-2", other)
+        selector = _wire(_selector([]), [single])
+        edges = [
+            SimpleNamespace(source_id="DualModel-1", target_param="models", source_handle=SimpleNamespace(name=name))
+            for name in ("fast", "smart")
+        ]
+        fallback_edge = SimpleNamespace(
+            source_id="DualModel-1", target_param="fallback_model", source_handle=SimpleNamespace(name="smart")
+        )
+        selector._vertex.incoming_edges = [*edges, *selector._vertex.incoming_edges, fallback_edge]
+        vertices = {"DualModel-1": dual, "Model-2": single}
+        selector._vertex.graph.get_vertex = vertices.__getitem__
+        selector.models = [fast, smart, other]
+        selector.set(selection_failure_action="Use fallback model", minimum_probability=0.8)
+
+        await selector.route_to_model()
+
+        assert judge.option_ids() == ["DualModel-1:fast", "DualModel-1:smart", "Model-2"]
+        evidence = _evidence(selector)
+        # The fallback edge comes from the smart output, so the smart model answers, not the fast one.
+        assert (evidence["fallback_candidate"], evidence["activated_branch"]) == ("DualModel-1:smart",) * 2
+        assert _ran(fast, smart, other) == [0, 1, 0]
 
 
 class TestUncertainty:
@@ -573,6 +608,9 @@ class TestEligibility:
         selector = _wire(_selector([]), nodes, excluded={"Model-3"} if excluded else ())
         await selector.route_to_model()
         assert judge.option_ids() == ["Model-1", "Model-2"]
+        assert _ran(first, second, stale) == [1, 0, 0]
+        # The stale model from an earlier run gets no made-up ID: its node is recorded once, as unavailable.
+        assert [c["id"] for c in _evidence(selector)["candidates"]] == ["Model-1", "Model-2", "Model-3"]
         assert _evidence(selector)["candidates"][2] == {
             "id": "Model-3",
             "label": "Ollama",
@@ -653,12 +691,13 @@ class TestFallbackValidation:
             await selector.route_to_model()
         assert judge.calls == 0
 
-    async def test_an_unavailable_fallback(self, monkeypatch):
+    @pytest.mark.parametrize("built", [False, True], ids=["never_built", "excluded_with_an_earlier_result"])
+    async def test_an_unavailable_fallback(self, monkeypatch, built):
         judge = _Judge(monkeypatch, (0.9, 0.1))
         nodes = [
             _node("Model-1", _model("a")),
             _node("Model-2", _model("b")),
-            _node("Model-3", None, built=False, display_name="Backup"),
+            _node("Model-3", _model("c") if built else None, built=built, display_name="Backup"),
         ]
         selector = _wire(_selector([]), nodes, fallback_node="Model-3", excluded={"Model-3"})
         selector.set(selection_failure_action="Use fallback model")
