@@ -62,7 +62,6 @@ OPENAI_MODELS_DETAILED = [
         icon="OpenAI",
         tool_calling=True,
         reasoning=True,
-        deprecated=True,
     ),
     create_model_metadata(
         provider="OpenAI",
@@ -70,7 +69,6 @@ OPENAI_MODELS_DETAILED = [
         icon="OpenAI",
         tool_calling=True,
         reasoning=True,
-        deprecated=True,
     ),
     create_model_metadata(
         provider="OpenAI",
@@ -78,7 +76,6 @@ OPENAI_MODELS_DETAILED = [
         icon="OpenAI",
         tool_calling=True,
         reasoning=True,
-        deprecated=True,
     ),
     create_model_metadata(
         provider="OpenAI",

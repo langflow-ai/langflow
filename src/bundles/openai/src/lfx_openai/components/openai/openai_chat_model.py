@@ -2,11 +2,7 @@ from typing import Any
 
 from langchain_openai import ChatOpenAI
 from lfx.base.models.model import LCModelComponent
-from lfx.base.models.openai_constants import (
-    OPENAI_CHAT_MODEL_NAMES,
-    OPENAI_MODELS_DETAILED,
-    OPENAI_REASONING_MODEL_NAMES,
-)
+from lfx.base.models.openai_constants import OPENAI_CHAT_MODEL_NAMES, OPENAI_REASONING_MODEL_NAMES
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, openai_compatible_client_kwargs
 from lfx.field_typing import LanguageModel
 from lfx.field_typing.range_spec import RangeSpec
@@ -16,20 +12,22 @@ from lfx.utils.secrets import secret_value_to_str
 
 DEFAULT_OPENAI_API_BASE = "https://api.openai.com/v1"
 
-# Listed here rather than read from lfx metadata: this bundle also installs on lfx 1.14.0,
-# which does not flag these models as deprecated.
-RETIRING_MODELS = frozenset(
-    {
+# Kept in the bundle because lfx model metadata has no shutdown dates. Flagging these models
+# deprecated in lfx would instead make the Agent model picker replace saved selections.
+MODEL_SHUTDOWN_DATES = dict.fromkeys(
+    (
         "gpt-5",
         "gpt-5-mini",
         "gpt-5-nano",
         "gpt-5-2025-08-07",
         "gpt-5-mini-2025-08-07",
         "gpt-5-nano-2025-08-07",
-    }
+    ),
+    "2026-12-11",
 )
-HIDDEN_MODELS = RETIRING_MODELS | {model["name"] for model in OPENAI_MODELS_DETAILED if model.get("deprecated")}
-MODEL_OPTIONS = [name for name in OPENAI_CHAT_MODEL_NAMES + OPENAI_REASONING_MODEL_NAMES if name not in HIDDEN_MODELS]
+MODEL_OPTIONS = [
+    name for name in OPENAI_CHAT_MODEL_NAMES + OPENAI_REASONING_MODEL_NAMES if name not in MODEL_SHUTDOWN_DATES
+]
 
 
 class OpenAIModelComponent(LCModelComponent):
@@ -115,8 +113,6 @@ class OpenAIModelComponent(LCModelComponent):
     ]
 
     def build_model(self) -> LanguageModel:  # type: ignore[type-var]
-        if warning := self._get_model_migration_warning(self.model_name):
-            logger.warning(warning)
         logger.debug(f"Executing request with model: {self.model_name}")
         logger.debug(f"API key type: {type(self.api_key)}, value: {'***' if self.api_key else None}")
         api_key_value = secret_value_to_str(self.api_key) if self.api_key else None
@@ -206,19 +202,14 @@ class OpenAIModelComponent(LCModelComponent):
         return None
 
     def _get_model_migration_warning(self, model_name: str) -> str:
-        if model_name not in RETIRING_MODELS:
+        shutdown_date = MODEL_SHUTDOWN_DATES.get(model_name)
+        if not shutdown_date:
             return ""
         return (
-            f"Migration required: OpenAI lists {model_name} for API shutdown on 2026-12-11. "
+            f"Migration required: OpenAI lists {model_name} for API shutdown on {shutdown_date}. "
             "Select and test a supported replacement. The saved model has not been changed. "
             "See https://developers.openai.com/api/docs/deprecations#upcoming-deprecations."
         )
-
-    async def update_frontend_node(self, new_frontend_node: dict, current_frontend_node: dict) -> dict:
-        new_frontend_node = await super().update_frontend_node(new_frontend_node, current_frontend_node)
-        template = new_frontend_node["template"]
-        self.update_build_config(template, template["model_name"]["value"], "model_name")
-        return new_frontend_node
 
     def update_build_config(self, build_config: dict, field_value: Any, field_name: str | None = None) -> dict:
         if field_name == "model_name" and "model_name" in build_config:

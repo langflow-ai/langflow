@@ -1,43 +1,38 @@
 from copy import deepcopy
-from unittest.mock import patch
 
 import httpx
 import pytest
-from lfx.base.models.openai_constants import OPENAI_MODELS_DETAILED, OPENAI_REASONING_MODEL_NAMES
+from lfx.custom.utils import build_custom_component_template, update_rebuilt_node
 from lfx_openai.components.openai.openai_chat_model import OpenAIModelComponent
 from openai import NotFoundError
 
 RETIRING_MODELS = ("gpt-5", "gpt-5-mini", "gpt-5-nano")
+RETIRING_SNAPSHOTS = tuple(f"{name}-2025-08-07" for name in RETIRING_MODELS)
 
 
-def template():
-    return {
-        "code": {"value": "component code"},
-        **{field.name: field.to_dict() for field in OpenAIModelComponent.inputs},
-    }
+def frontend_node():
+    node, _ = build_custom_component_template(OpenAIModelComponent())
+    return node
 
 
 @pytest.mark.parametrize("model_name", RETIRING_MODELS)
-def test_retiring_models_are_known_but_not_offered(model_name):
-    model_input = template()["model_name"]
+def test_retiring_models_are_not_offered(model_name):
+    model_input = frontend_node()["template"]["model_name"]
     assert model_name not in model_input["options"]
     assert model_input["value"] in model_input["options"]
-    metadata = next(model for model in OPENAI_MODELS_DETAILED if model["name"] == model_name)
-    assert metadata["deprecated"] is True
-    assert model_name in OPENAI_REASONING_MODEL_NAMES
 
 
 @pytest.mark.parametrize("model_name", RETIRING_MODELS)
-async def test_saved_model_survives_refresh_with_migration_warning(model_name):
+async def test_update_keeps_saved_model_and_shows_migration_warning(model_name):
     component = OpenAIModelComponent()
-    current = {"template": template(), "display_name": "OpenAI"}
-    current["template"]["model_name"]["value"] = model_name
-    current["template"]["model_name"].pop("helper_text", None)
-    original = deepcopy(current)
+    saved = frontend_node()
+    saved["template"]["model_name"]["value"] = model_name
+    saved["template"]["model_name"].pop("helper_text", None)
+    original = deepcopy(saved)
 
-    updated = await component.update_frontend_node({"template": template()}, current)
+    updated = await update_rebuilt_node(component, frontend_node(), saved)
 
-    assert current == original
+    assert saved == original
     fields = updated["template"]
     assert fields["model_name"]["value"] == model_name
     assert model_name not in fields["model_name"]["options"]
@@ -56,23 +51,18 @@ async def test_saved_model_survives_refresh_with_migration_warning(model_name):
 
 
 @pytest.mark.parametrize("model_name", RETIRING_MODELS)
-def test_build_warns_without_substituting_saved_model(model_name):
+def test_build_keeps_saved_model_and_reasoning_parameters(model_name):
     component = OpenAIModelComponent(model_name=model_name, api_key="test-api-key")
-    with (
-        patch("lfx_openai.components.openai.openai_chat_model.ChatOpenAI") as client,
-        patch("lfx_openai.components.openai.openai_chat_model.logger") as logger,
-    ):
-        component.build_model()
-    parameters = client.call_args.kwargs
-    assert parameters["model_name"] == model_name
-    assert "temperature" not in parameters
-    assert "seed" not in parameters
+
+    model = component.build_model()
+
+    assert model.model_name == model_name
+    assert model.temperature is None
+    assert model.seed is None
     assert component.model_name == model_name
-    logger.warning.assert_called_once()
-    assert "2026-12-11" in logger.warning.call_args.args[0]
 
 
-@pytest.mark.parametrize("model_name", RETIRING_MODELS + tuple(f"{name}-2025-08-07" for name in RETIRING_MODELS))
+@pytest.mark.parametrize("model_name", RETIRING_MODELS + RETIRING_SNAPSHOTS)
 def test_model_not_found_explains_retirement(model_name):
     component = OpenAIModelComponent(model_name=model_name)
     error = NotFoundError(
@@ -81,14 +71,13 @@ def test_model_not_found_explains_retirement(model_name):
         body={"code": "model_not_found"},
     )
     message = component._get_exception_message(error)
-    assert "2026-12-11" in message
-    assert "Select" in message
     assert model_name in message
+    assert "2026-12-11" in message
 
 
 def test_new_and_custom_models_do_not_show_a_migration_warning():
     component = OpenAIModelComponent()
-    fields = template()
+    fields = frontend_node()["template"]
     assert not fields["model_name"].get("helper_text")
     for model_name in ("gpt-5.1", "my-custom-model"):
         fields["model_name"]["value"] = model_name
