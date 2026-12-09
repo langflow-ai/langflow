@@ -122,6 +122,17 @@ The Events list names a deleted status **Status deleted**, next to the
 existing labels for the other statuses. The label is translated in all nine
 catalogs.
 
+## User guide
+
+The published guide,
+[WhatsApp Business components](../docs/Components/bundles-whatsapp.mdx),
+lists the triggers and their outputs under **Choose a trigger**. That
+section also warns about the two cases in
+[Several flows for one delivery](#several-flows-for-one-delivery): a combined
+trigger and a received trigger that both reply, and status triggers that start
+their own flow again. The guide's **Share the receiver** section explains
+joining, handoff, and cleanup for flow builders.
+
 ## Tests
 
 - `src/bundles/whatsapp/tests/test_event_triggers.py` covers each trigger's
