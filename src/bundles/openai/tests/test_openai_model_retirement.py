@@ -6,8 +6,17 @@ from lfx.custom.utils import build_custom_component_template, update_rebuilt_nod
 from lfx_openai.components.openai.openai_chat_model import OpenAIModelComponent
 from openai import NotFoundError
 
-RETIRING_MODELS = ("gpt-5", "gpt-5-mini", "gpt-5-nano")
-RETIRING_SNAPSHOTS = tuple(f"{name}-2025-08-07" for name in RETIRING_MODELS)
+SHUTDOWN_DATES = {
+    "gpt-5": "2026-12-11",
+    "gpt-5-mini": "2026-12-11",
+    "gpt-5-nano": "2026-12-11",
+    "gpt-5-chat-latest": "2026-07-23",
+}
+SNAPSHOT_SHUTDOWN_DATES = {
+    "gpt-5-2025-08-07": "2026-12-11",
+    "gpt-5-mini-2025-08-07": "2026-12-11",
+    "gpt-5-nano-2025-08-07": "2026-12-11",
+}
 
 
 def frontend_node():
@@ -15,15 +24,15 @@ def frontend_node():
     return node
 
 
-@pytest.mark.parametrize("model_name", RETIRING_MODELS)
+@pytest.mark.parametrize("model_name", SHUTDOWN_DATES)
 def test_retiring_models_are_not_offered(model_name):
     model_input = frontend_node()["template"]["model_name"]
     assert model_name not in model_input["options"]
     assert model_input["value"] in model_input["options"]
 
 
-@pytest.mark.parametrize("model_name", RETIRING_MODELS)
-async def test_update_keeps_saved_model_and_shows_migration_warning(model_name):
+@pytest.mark.parametrize(("model_name", "shutdown_date"), SHUTDOWN_DATES.items())
+async def test_update_keeps_saved_model_and_shows_migration_warning(model_name, shutdown_date):
     component = OpenAIModelComponent()
     saved = frontend_node()
     saved["template"]["model_name"]["value"] = model_name
@@ -40,7 +49,7 @@ async def test_update_keeps_saved_model_and_shows_migration_warning(model_name):
     assert fields["seed"]["show"] is False
     warning = fields["model_name"]["helper_text"]
     assert model_name in warning
-    assert "2026-12-11" in warning
+    assert shutdown_date in warning
     assert "https://developers.openai.com/api/docs/deprecations" in warning
 
     fields["model_name"]["value"] = "gpt-4.1"
@@ -50,7 +59,7 @@ async def test_update_keeps_saved_model_and_shows_migration_warning(model_name):
     assert updated["temperature"]["show"] is True
 
 
-@pytest.mark.parametrize("model_name", RETIRING_MODELS)
+@pytest.mark.parametrize("model_name", SHUTDOWN_DATES)
 def test_build_keeps_saved_model_and_reasoning_parameters(model_name):
     component = OpenAIModelComponent(model_name=model_name, api_key="test-api-key")
 
@@ -62,8 +71,8 @@ def test_build_keeps_saved_model_and_reasoning_parameters(model_name):
     assert component.model_name == model_name
 
 
-@pytest.mark.parametrize("model_name", RETIRING_MODELS + RETIRING_SNAPSHOTS)
-def test_model_not_found_explains_retirement(model_name):
+@pytest.mark.parametrize(("model_name", "shutdown_date"), (SHUTDOWN_DATES | SNAPSHOT_SHUTDOWN_DATES).items())
+def test_model_not_found_explains_retirement(model_name, shutdown_date):
     component = OpenAIModelComponent(model_name=model_name)
     error = NotFoundError(
         "Model not found",
@@ -72,7 +81,7 @@ def test_model_not_found_explains_retirement(model_name):
     )
     message = component._get_exception_message(error)
     assert model_name in message
-    assert "2026-12-11" in message
+    assert shutdown_date in message
 
 
 def test_new_and_custom_models_do_not_show_a_migration_warning():

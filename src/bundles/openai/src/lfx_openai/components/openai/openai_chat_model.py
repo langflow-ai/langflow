@@ -14,17 +14,15 @@ DEFAULT_OPENAI_API_BASE = "https://api.openai.com/v1"
 
 # Kept in the bundle because lfx model metadata has no shutdown dates. Flagging these models
 # deprecated in lfx would instead make the Agent model picker replace saved selections.
-MODEL_SHUTDOWN_DATES = dict.fromkeys(
-    (
-        "gpt-5",
-        "gpt-5-mini",
-        "gpt-5-nano",
-        "gpt-5-2025-08-07",
-        "gpt-5-mini-2025-08-07",
-        "gpt-5-nano-2025-08-07",
-    ),
-    "2026-12-11",
-)
+MODEL_SHUTDOWN_DATES = {
+    "gpt-5": "2026-12-11",
+    "gpt-5-mini": "2026-12-11",
+    "gpt-5-nano": "2026-12-11",
+    "gpt-5-2025-08-07": "2026-12-11",
+    "gpt-5-mini-2025-08-07": "2026-12-11",
+    "gpt-5-nano-2025-08-07": "2026-12-11",
+    "gpt-5-chat-latest": "2026-07-23",
+}
 MODEL_OPTIONS = [
     name for name in OPENAI_CHAT_MODEL_NAMES + OPENAI_REASONING_MODEL_NAMES if name not in MODEL_SHUTDOWN_DATES
 ]
@@ -206,9 +204,9 @@ class OpenAIModelComponent(LCModelComponent):
         if not shutdown_date:
             return ""
         return (
-            f"Migration required: OpenAI lists {model_name} for API shutdown on {shutdown_date}. "
+            f"Migration required: {model_name} has an OpenAI API shutdown date of {shutdown_date}. "
             "Select and test a supported replacement. The saved model has not been changed. "
-            "See https://developers.openai.com/api/docs/deprecations#upcoming-deprecations."
+            "See https://developers.openai.com/api/docs/deprecations."
         )
 
     def update_build_config(self, build_config: dict, field_value: Any, field_name: str | None = None) -> dict:
