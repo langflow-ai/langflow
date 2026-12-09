@@ -37,6 +37,7 @@ type MockFlowStoreState = {
   }>;
   nodes: Array<{ id: string; selected: boolean }>;
   rightClickedNodeId: null;
+  currentFlow?: { id: string; locked: boolean };
 };
 
 let mockTemplates: Record<string, { template: { code: { value: string } } }>;
@@ -407,6 +408,48 @@ describe("GenericNode dismissed update recovery", () => {
     const updateShortcut = (useHotkeys as jest.Mock).mock.calls.at(-1)[1];
     act(() => updateShortcut());
     expect(mockValidateComponentCode).not.toHaveBeenCalled();
+  });
+
+  it("offers no toolbar or update shortcut on a locked flow", () => {
+    // A locked flow lets the builder select a component to inspect its run
+    // data, but nothing on the node may change it.
+    mockFlowStoreState.componentsToUpdate[0].userEdited = false;
+    mockFlowStoreState.currentFlow = { id: "flow-1", locked: true };
+
+    render(
+      <GenericNode
+        selected={true}
+        data={{
+          id: "node-1",
+          type: "Prompt",
+          node: {
+            display_name: "Prompt",
+            description: "Prompt node",
+            documentation: "",
+            template: {
+              code: {
+                type: "code",
+                required: true,
+                list: false,
+                show: true,
+                readonly: false,
+                value: "old_code",
+              },
+            },
+            outputs: [],
+          },
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId("restore-node-button")).not.toBeInTheDocument();
+
+    const updateShortcut = (useHotkeys as jest.Mock).mock.calls.at(-1)[1];
+    act(() => updateShortcut());
+    expect(mockValidateComponentCode).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Confirm restore" }),
+    ).not.toBeInTheDocument();
   });
 
   it("selects the first visible output when no output is selected", async () => {

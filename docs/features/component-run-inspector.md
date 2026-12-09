@@ -268,10 +268,33 @@ When the canvas is locked, read-only for the current user, or being changed by
 an agent, the panel shows only **Run data** and hides **Parameters**. Before
 this step the panel did not render on those canvases at all.
 
-The canvas still turns off node selection on those canvases, so the panel
-appears there only for a component that was selected before the canvas became
-read-only. Enabling selection would also show the node toolbar on a flow its
-owner locked, so it is left for a separate change.
+A locked or read-only canvas lets the builder click a component to select it,
+so a viewer of a shared flow can open its run data. Selection is the only thing
+that changes there. `getCanvasSelection` in
+`src/frontend/src/pages/FlowPage/components/PageComponent/utils/` sets it up:
+
+- React Flow's `elementsSelectable` is on, but dragging, connecting, focusing,
+  deleting, and the selection menu stay off, as before.
+- Shift-drag box selection is off (`selectionKeyCode` is `null`), and edges
+  cannot be selected (`defaultEdgeOptions` sets `selectable: false`).
+- The canvas gets the `canvas-inspect-only` class. Its rules in
+  `src/frontend/src/style/classes.css` keep the inside of each node from taking
+  pointer events, so a click selects the node and its fields cannot be edited.
+  Notes take no pointer events at all. Before this step, React Flow set
+  `pointer-events: none` on every node box of such a canvas, because nodes
+  were neither selectable nor draggable.
+- The node toolbar and the update shortcut stay off on a locked flow, as they
+  already were for a user with read-only access.
+
+Selection stays off while an agent or the assistant is changing the flow, and
+while a saved version is shown. The run shortcut (`P`), the output shortcut
+(`O`), and copy act on a selected component on these canvases, as they do
+elsewhere. None of them changes the flow, and the run shortcut still needs
+execute permission.
+
+The panel opens on such a canvas when the builder's stored panel preference is
+on, or from a `?run=` link. The panel's toggle lives in the node toolbar, which
+these canvases do not show.
 
 ### Run selection
 
@@ -409,6 +432,13 @@ such as "Durchlauf" in German and "Pasada" in Spanish.
   the build selector, JSON text, the expand dialog, and older runs.
 - `src/frontend/src/pages/FlowPage/components/InspectionPanel/__tests__/InspectionPanel.test.tsx`:
   the tabs and the read-only mode.
+- `src/frontend/src/pages/FlowPage/components/PageComponent/__tests__/read-only-canvas-selection.test.tsx`
+  and `PageComponent/utils/__tests__/get-canvas-selection.test.ts`: selecting a
+  component on a read-only canvas with React Flow, and the selection settings
+  for each canvas state. The `canvas-inspect-only` CSS rules need a browser and
+  are not covered by Jest.
+- `src/frontend/src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx`:
+  no node toolbar or update shortcut on a locked flow.
 - `src/frontend/src/pages/FlowPage/components/InspectionPanel/__tests__/PinnedRunChip.test.tsx`
   and `InspectionPanelHeader.test.tsx`.
 - `src/frontend/src/pages/FlowPage/components/InspectionPanel/components/RunData/__tests__/run-data-utils.test.ts`:
