@@ -197,7 +197,7 @@ The inspection view already recognizes this evidence, because it has `kind`, `op
 
 ## Tests
 
-- `src/backend/tests/unit/components/llm_operations/test_llm_selector_decision.py` runs the real decision runtime and TypeSafe and OpenRouter adapters, with only the HTTP transport replaced. It covers acceptance, identity, labels, uncertainty, invalid answers, evaluator failures, refusals, hard failures, eligibility, fallback checks, generation failures, the policy check at generation, the info outputs, Language Model mode, and the build config.
+- `src/backend/tests/unit/components/llm_operations/test_llm_selector_decision.py` runs the real decision runtime and TypeSafe and OpenRouter adapters, with only the HTTP transport replaced. It covers acceptance, OpenRouter spec descriptions, identity, labels, uncertainty, invalid answers, evaluator failures, refusals, hard failures, eligibility, legacy provider nodes, fallback checks, generation failures, the policy check at generation, the info outputs, Language Model mode, and the build config. It also runs the shared `ComponentTestBaseWithoutClient` checks in Language Model mode.
 - `src/backend/tests/unit/graph/graph/test_llm_selector_candidates.py` runs the real graph engine with an If-Else that excludes one model node, and with a node that connects two model outputs. It checks the candidate IDs, the unavailable entry, edge order, and that only the chosen model and its tracing callbacks run.
 - `src/lfx/tests/unit/components/test_langchain_callback_forwarding.py` keeps covering Language Model mode, unchanged.
 
