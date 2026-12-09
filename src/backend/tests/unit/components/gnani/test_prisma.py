@@ -1,5 +1,8 @@
 import httpx
 import pytest
+
+pytest.importorskip("lfx_bundles")
+
 from lfx_bundles.gnani.prisma import GnaniPrismaComponent
 
 from tests.base import ComponentTestBaseWithoutClient
