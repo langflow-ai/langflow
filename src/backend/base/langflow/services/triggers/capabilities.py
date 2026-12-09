@@ -213,8 +213,11 @@ def _listen_block(
         if listener_unavailable:
             return TriggerReason.LISTENER_UNAVAILABLE
         return resume_block or write
-    if reason is TriggerReason.LISTENER_UNAVAILABLE:
-        return reason
+    # Read from the finding, not the reason: ``listening_for_sample`` outranks
+    # ``listener_unavailable`` on a trigger an ended window still holds on, and
+    # the start route refuses that trigger without a listener all the same.
+    if listener_unavailable:
+        return TriggerReason.LISTENER_UNAVAILABLE
     return write
 
 

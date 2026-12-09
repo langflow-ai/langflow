@@ -464,6 +464,14 @@ def test_a_trigger_on_only_for_a_sample_after_its_window_ended_offers_listening_
     assert A.RESUME in caps.allowed_actions
 
 
+def test_listening_again_on_a_trigger_held_for_a_sample_needs_a_running_listener() -> None:
+    """The reason reads ``listening_for_sample``, but the start route still refuses with no listener."""
+    caps = trigger_capabilities(_slack("active"), caller=FULL, sample_armed=True, listener_unavailable=True)
+
+    assert caps.reason is R.LISTENING_FOR_SAMPLE
+    assert caps.blocked_actions[A.LISTEN] is R.LISTENER_UNAVAILABLE
+
+
 def test_listening_for_a_sample_outranks_every_other_reason_on_an_active_row() -> None:
     row = _slack("active", last_error="earlier failure")
 
