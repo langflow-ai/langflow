@@ -7,6 +7,7 @@ import contextlib
 import copy
 import os
 from contextlib import aclosing
+from functools import partial
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +25,7 @@ from lfx.mcp.flow_builder_tools import (
     set_propose_existing_edits,
 )
 from lfx.mcp.tool_cache import reset_tool_cache
+from lfx.projects.flow_slots import harness_contract
 from lfx.services.model_provider_policy import ModelProviderPolicyPurpose, aresolve_model_provider_policy
 
 from langflow.agentic.helpers.code_extraction import extract_component_code, extract_flow_json
@@ -78,6 +80,7 @@ from langflow.agentic.services.flow_executor import (
 from langflow.agentic.services.flow_run import run_working_flow
 from langflow.agentic.services.flow_structural_validation import (
     FLOW_STRUCTURE_RETRY_TEMPLATE,
+    slot_flow_failures,
     structural_failures,
 )
 from langflow.agentic.services.flow_types import (
@@ -91,6 +94,7 @@ from langflow.agentic.services.flow_types import (
     NO_ACTION_RETRY_TEMPLATE,
     OFF_TOPIC_REFUSAL_MESSAGE,
     PLAN_APPROVAL_INPUT,
+    SLOT_FLOW_RETRY_TEMPLATE,
     VALIDATION_RETRY_TEMPLATE,
     VALIDATION_UI_DELAY_SECONDS,
     FlowExecutionError,
@@ -99,8 +103,10 @@ from langflow.agentic.services.flow_verification import (
     FlowVerificationResult,
     FlowVerificationStatus,
     flow_has_loop_edge,
+    loop_structural_caveat,
+    slot_contract_caveat,
     verify_built_flow,
-    verify_loop_structure,
+    verify_structure,
 )
 from langflow.agentic.services.helpers.intent_classification import _looks_like_run_request, classify_intent
 from langflow.agentic.services.helpers.intent_context import build_intent_context
@@ -134,6 +140,9 @@ async def _verify_flow_before_delivery(
 ) -> tuple[FlowVerificationResult | None, tuple[int, int] | None]:
     """Run the just-built flow for real; loop-fix fixable failures.
 
+    A harness slot flow is checked against its slot's contract instead, since it takes its
+    model and inputs from the harness and cannot run outside it.
+
     Returns ``(result, shape_before)``, where the result is ``None`` when
     verification was skipped (kill switch off, no FLOW_ID, empty canvas) or
     itself failed — in which case the caller delivers the flow unverified
@@ -145,8 +154,7 @@ async def _verify_flow_before_delivery(
         return None, None
     flow_id = global_variables.get("FLOW_ID")
     working = get_working_flow()
-    has_nodes = bool((working or {}).get("data", {}).get("nodes"))
-    if not flow_id or not has_nodes:
+    if not flow_id or not working or not working.get("data", {}).get("nodes"):
         return None, None
     # Returned alongside the result so the caller can tell whether a fix turn
     # rebuilt the canvas, without re-reading (and racing) the working flow.
@@ -181,13 +189,30 @@ async def _verify_flow_before_delivery(
         return await _rebuild_via_agent(FLOW_STRUCTURE_RETRY_TEMPLATE.format(error=error))
 
     try:
+        contract = harness_contract(working["data"])
+        if contract is not None:
+            slot = contract.slot
+
+            async def _fix_slot(error: str) -> dict | None:
+                return await _rebuild_via_agent(
+                    SLOT_FLOW_RETRY_TEMPLATE.format(slot=slot.label, output=slot.terminal_output_type, error=error)
+                )
+
+            # The slot is read once, here: a fix turn that drops the stamp must still meet this contract.
+            verified = await verify_structure(
+                flow=copy.deepcopy(working),
+                validate_fn=partial(slot_flow_failures, slot),
+                fix_fn=_fix_slot,
+                caveat_fn=partial(slot_contract_caveat, slot.label),
+            )
         # A cyclic loop flow can't be run to completion safely (it may hang),
         # so gate it on STRUCTURAL soundness instead of a real run.
-        if flow_has_loop_edge(working):
-            verified = await verify_loop_structure(
+        elif flow_has_loop_edge(working):
+            verified = await verify_structure(
                 flow=copy.deepcopy(working),
                 validate_fn=structural_failures,
                 fix_fn=_fix_structure,
+                caveat_fn=loop_structural_caveat,
             )
         else:
             verified = await verify_built_flow(

@@ -1,6 +1,7 @@
 """The executable project binding shapes, shared by saves, discovery, and archives."""
 
 import json
+from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -10,7 +11,7 @@ from lfx.projects.builtin_slots import BINDING_SLOTS, HARNESS_BINDING_SLOTS
 from lfx.projects.compaction import CompactionBinding
 from lfx.projects.context import ContextBinding
 from lfx.projects.permissions import PermissionBinding
-from lfx.projects.registry import all_project_types
+from lfx.projects.registry import all_project_types, get_slot
 from lfx.projects.schema import Cardinality, ProjectTypeDefinition, SlotDefinition
 
 BINDING_LABELS = {name: slot.binding_label for name, slot in HARNESS_BINDING_SLOTS.items()}
@@ -176,6 +177,25 @@ def binding_outputs(field_name: str, data: dict, *, project_type: ProjectTypeDef
 
 def validate_project_binding(field_name: str, data: dict, binding: FlowBinding) -> None:
     binding_slot(field_name).validate_binding(data, binding)
+
+
+@dataclass(frozen=True)
+class HarnessContract:
+    """What a slot flow's ``harness_contract`` stamp says: the slot it fills and the project field that binds it."""
+
+    slot: SlotDefinition
+    field_name: str
+
+
+def harness_contract(data: dict) -> HarnessContract | None:
+    """The flow's stamp, or None when it has none, names no registered slot, or names no field."""
+    stamp = data.get("harness_contract")
+    if not isinstance(stamp, dict) or not isinstance(stamp.get("field_name"), str) or not stamp["field_name"]:
+        return None
+    try:
+        return HarnessContract(get_slot(stamp.get("slot")), stamp["field_name"])
+    except (TypeError, ValueError):  # Saved flow data can name anything, even an unhashable value.
+        return None
 
 
 def _runtime_values(node_data: dict) -> dict:

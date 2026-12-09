@@ -6,7 +6,8 @@ input is connected or set, the loop has a data source feeding its
 ``Inputs``, the loop body forms a closed cycle back to the loop port, and
 no node is left orphaned. The checks are pure and edge-shape based (no
 component registry, no server, no network) so they run identically in the
-server, the API path, and from ``lfx``.
+server, the API path, and from ``lfx``. A harness slot flow, which needs
+its harness to run, gets the same checks plus its slot's contract.
 
 Returns human-readable issue strings naming the offending component and
 field so the agent can repair the exact wiring in a single fix turn.
@@ -14,7 +15,10 @@ field so the agent can repair the exact wiring in a single fix turn.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from lfx.projects.schema import SlotDefinition
 
 _EMPTY_VALUES: tuple[Any, ...] = (None, "", [], {})
 
@@ -189,3 +193,9 @@ def structural_failures(flow: dict) -> list[str]:
     failures.extend(_loop_failures(nodes, edges))
     failures.extend(_orphan_failures(nodes, edges))
     return failures
+
+
+def slot_flow_failures(slot: SlotDefinition, flow: dict) -> list[str]:
+    """``structural_failures``, plus why the graph misses ``slot``'s contract."""
+    _, reason = slot.check_outputs(flow.get("data", {}))
+    return [*structural_failures(flow), *([reason] if reason else [])]

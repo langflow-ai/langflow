@@ -677,21 +677,8 @@ async def validate_project_flow_outputs(
 ):
     """Inspect an unsaved graph's contract, without running or persisting its code."""
     _, slot = await _binding_project(session, current_user, project_id, field_name)
-    hint = slot.validation_hint or "Configure required inputs and connect a compatible terminal output."
-    try:
-        outputs = slot.binding_outputs(request.data)
-    except (ValueError, TypeError, KeyError, AttributeError):
-        # Saved code and arbitrary payload content must never leak through parser exceptions.
-        return {
-            "outputs": [],
-            "valid": False,
-            "reason": hint,
-        }
-    return {
-        "outputs": outputs,
-        "valid": bool(outputs),
-        "reason": None if outputs else hint,
-    }
+    outputs, reason = slot.check_outputs(request.data)
+    return {"outputs": outputs, "valid": reason is None, "reason": reason}
 
 
 @router.get("/{project_id}/flow-outputs")
@@ -726,7 +713,7 @@ async def read_project_flow_outputs(
 
     for flow in flows:
         try:
-            outputs = slot.binding_outputs(flow.data or {})
+            outputs, _ = slot.check_outputs(flow.data or {})
             if not outputs:
                 continue
             revision = flow_revision(flow.data or {})

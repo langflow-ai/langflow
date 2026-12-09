@@ -9,13 +9,20 @@ leak secrets in the caveat.
 
 from __future__ import annotations
 
+import copy
+from functools import partial
+
 import pytest
 from langflow.agentic.services.flow_probe_input import PROBE_INPUT_TEXT
+from langflow.agentic.services.flow_structural_validation import slot_flow_failures
 from langflow.agentic.services.flow_verification import (
     FlowVerificationStatus,
+    loop_structural_caveat,
+    slot_contract_caveat,
     verify_built_flow,
-    verify_loop_structure,
+    verify_structure,
 )
+from lfx.projects.registry import all_slots, get_slot
 
 
 def _flow_with_chat_input(value=""):
@@ -184,7 +191,7 @@ class TestVerifyBuiltFlow:
         assert len(runs) == 1
 
 
-class TestVerifyLoopStructure:
+class TestVerifyStructure:
     @pytest.mark.asyncio
     async def test_should_pass_immediately_when_structure_is_sound(self):
         fixes = []
@@ -192,7 +199,9 @@ class TestVerifyLoopStructure:
         async def fix_fn(_err):
             fixes.append(_err)
 
-        result = await verify_loop_structure(flow={"a": 1}, validate_fn=lambda _f: [], fix_fn=fix_fn)
+        result = await verify_structure(
+            flow={"a": 1}, validate_fn=lambda _f: [], fix_fn=fix_fn, caveat_fn=loop_structural_caveat
+        )
 
         assert result.status is FlowVerificationStatus.PASSED
         assert result.caveat is None
@@ -209,7 +218,9 @@ class TestVerifyLoopStructure:
             state["fixed"] = True
             return {"repaired": True}
 
-        result = await verify_loop_structure(flow={"broken": True}, validate_fn=validate_fn, fix_fn=fix_fn)
+        result = await verify_structure(
+            flow={"broken": True}, validate_fn=validate_fn, fix_fn=fix_fn, caveat_fn=loop_structural_caveat
+        )
 
         assert result.status is FlowVerificationStatus.PASSED
         assert result.flow == {"repaired": True}
@@ -219,10 +230,11 @@ class TestVerifyLoopStructure:
         async def fix_fn(_err):
             return {"still": "broken"}
 
-        result = await verify_loop_structure(
+        result = await verify_structure(
             flow={"broken": True},
             validate_fn=lambda _f: ["Loop has no data source"],
             fix_fn=fix_fn,
+            caveat_fn=loop_structural_caveat,
             max_attempts=3,
         )
 
@@ -237,12 +249,60 @@ class TestVerifyLoopStructure:
         async def fix_fn(_err):
             calls["n"] += 1
 
-        result = await verify_loop_structure(
+        result = await verify_structure(
             flow={"broken": True},
             validate_fn=lambda _f: ["Loop has no data source"],
             fix_fn=fix_fn,
+            caveat_fn=loop_structural_caveat,
             max_attempts=3,
         )
 
         assert result.status is FlowVerificationStatus.NEEDS_CAVEAT
         assert calls["n"] == 1  # gave up after the first fix returned nothing
+
+
+class TestVerifyStructureForSlotFlows:
+    """A harness slot flow is checked against the slot read before any fix turn, on real baselines."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("slot", [slot for slot in all_slots() if slot.default_flow_ref], ids=lambda s: s.name)
+    async def test_should_pass_a_slot_baseline_without_a_fix_turn(self, slot):
+        fixes = []
+
+        async def fix_fn(error):
+            fixes.append(error)
+
+        result = await verify_structure(
+            flow=slot.build_baseline(),
+            validate_fn=partial(slot_flow_failures, slot),
+            fix_fn=fix_fn,
+            caveat_fn=partial(slot_contract_caveat, slot.binding_label),
+        )
+
+        assert result.status is FlowVerificationStatus.PASSED
+        assert fixes == []
+
+    @pytest.mark.asyncio
+    async def test_should_ask_for_the_terminal_output_and_pass_once_it_is_back(self):
+        slot = get_slot("Compactor")
+        baseline = slot.build_baseline()
+        broken = copy.deepcopy(baseline)
+        nodes = broken["data"]["nodes"]
+        broken["data"]["nodes"] = [node for node in nodes if node["data"]["type"] == "CompactionInput"]
+        broken["data"]["edges"] = []
+        fixes = []
+
+        async def fix_fn(error):
+            fixes.append(error)
+            return copy.deepcopy(baseline)
+
+        result = await verify_structure(
+            flow=broken,
+            validate_fn=partial(slot_flow_failures, slot),
+            fix_fn=fix_fn,
+            caveat_fn=partial(slot_contract_caveat, slot.binding_label),
+        )
+
+        assert fixes == [slot.validation_hint]
+        assert result.status is FlowVerificationStatus.PASSED
+        assert result.flow == baseline

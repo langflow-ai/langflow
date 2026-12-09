@@ -12,10 +12,17 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from langflow.agentic.services.assistant_service import execute_flow_with_validation_streaming
+from langflow.agentic.services.assistant_service import (
+    _verify_flow_before_delivery,
+    execute_flow_with_validation_streaming,
+)
 from langflow.agentic.services.flow_types import IntentResult
+from langflow.agentic.services.flow_verification import FlowVerificationStatus
+from lfx.mcp.flow_builder_tools import get_working_flow, init_working_flow, reset_working_flow
+from lfx.projects.registry import get_slot
 
 MODULE = "langflow.agentic.services.assistant_service"
+FLOW_ID = "11111111-1111-1111-1111-111111111111"
 
 
 def _intent(intent):
@@ -280,3 +287,42 @@ class TestFlowVerificationDeliversHonestCaveat:
 
         run.assert_not_called()  # kill switch → no verification run
         assert "verification_caveat" not in "\n".join(events)
+
+
+class TestSlotFlowsAreCheckedAgainstTheirContract:
+    """A slot flow takes its model and inputs from its harness, so the gate checks it instead of running it."""
+
+    @pytest.mark.asyncio
+    async def test_a_fix_turn_that_drops_the_stamp_is_still_held_to_the_slot_contract(self):
+        slot = get_slot("Compactor")
+        flow = slot.build_baseline()
+        flow["data"]["nodes"] = [node for node in flow["data"]["nodes"] if node["data"]["type"] == "CompactionInput"]
+        flow["data"]["edges"] = []
+        retry_inputs = []
+
+        async def fix_turn_that_drops_the_stamp(*, input_value, **_kwargs):
+            retry_inputs.append(input_value)
+            get_working_flow()["data"].pop("harness_contract", None)
+
+        init_working_flow(flow, FLOW_ID)
+        try:
+            with patch(f"{MODULE}.execute_flow_file", fix_turn_that_drops_the_stamp):
+                result, _ = await _verify_flow_before_delivery(
+                    flow_filename="flow_builder_assistant",
+                    global_variables={"FLOW_ID": FLOW_ID},
+                    user_id=None,
+                    session_id=None,
+                    provider=None,
+                    model_name=None,
+                    api_key_var=None,
+                )
+        finally:
+            reset_working_flow()
+
+        assert "Compaction slot" in retry_inputs[0]
+        assert "CompactionResult output" in retry_inputs[0]
+        assert retry_inputs[0].count(slot.validation_hint) == 1
+        assert result is not None
+        assert "harness_contract" not in result.flow["data"]
+        assert result.status is FlowVerificationStatus.NEEDS_CAVEAT
+        assert "Compaction slot" in result.caveat

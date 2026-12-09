@@ -19,8 +19,9 @@ import pytest
 from langflow.agentic.services.flow_structural_validation import FLOW_STRUCTURE_RETRY_TEMPLATE
 from langflow.agentic.services.flow_verification import (
     FlowVerificationStatus,
+    loop_structural_caveat,
     verify_built_flow,
-    verify_loop_structure,
+    verify_structure,
 )
 
 
@@ -46,10 +47,11 @@ class TestLoopStructureStopsWhenTheAgentDeclines:
             calls.append(error)
             return copy.deepcopy(_flow())  # same structure back
 
-        result = await verify_loop_structure(
+        result = await verify_structure(
             flow=_flow(),
             validate_fn=lambda _f: ["loop has no data source"],
             fix_fn=fix_fn,
+            caveat_fn=loop_structural_caveat,
             max_attempts=3,
         )
 
@@ -63,10 +65,11 @@ class TestLoopStructureStopsWhenTheAgentDeclines:
         async def fix_fn(_error: str):
             return copy.deepcopy(original)
 
-        result = await verify_loop_structure(
+        result = await verify_structure(
             flow=original,
             validate_fn=lambda _f: ["orphan node"],
             fix_fn=fix_fn,
+            caveat_fn=loop_structural_caveat,
             max_attempts=3,
         )
 
@@ -84,10 +87,11 @@ class TestLoopStructureStopsWhenTheAgentDeclines:
             calls.append(1)
             return flows.pop(0)
 
-        result = await verify_loop_structure(
+        result = await verify_structure(
             flow=_flow(1),
             validate_fn=lambda f: [] if len(f["data"]["nodes"]) == 5 else ["still incomplete"],
             fix_fn=fix_fn,
+            caveat_fn=loop_structural_caveat,
             max_attempts=3,
         )
 

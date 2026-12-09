@@ -20,6 +20,7 @@ from lfx.mcp.flow_builder_tools import (
     UseTemplate,
     drain_flow_events,
     get_working_flow,
+    init_working_flow,
     reset_working_flow,
     set_tool_start_listener,
 )
@@ -113,6 +114,21 @@ class TestUseTemplate:
         assert working is not None
         assert working["name"] == name
         assert working["data"]["nodes"]
+
+    def test_replaces_the_graph_and_keeps_the_slot_flow_stamp(self):
+        # The canvas swaps only nodes and edges on set_flow, so the working flow keeps flow-level keys too.
+        contract = {"slot": "Compactor", "field_name": "compaction"}
+        init_working_flow({"name": "X", "data": {"nodes": [], "edges": [], "harness_contract": contract}}, "fid")
+        comp = UseTemplate()
+        comp.set(template_name=_any_real_template_name())
+
+        comp.use_template()
+
+        proposed = next(e["flow"] for e in drain_flow_events() if e["action"] == "set_flow")
+        data = get_working_flow()["data"]
+        assert data["harness_contract"] == contract
+        assert data["nodes"] == proposed["data"]["nodes"]
+        assert data["edges"] == proposed["data"]["edges"]
 
     def test_emits_tool_start_before_its_flow_update(self):
         name = _any_real_template_name()
