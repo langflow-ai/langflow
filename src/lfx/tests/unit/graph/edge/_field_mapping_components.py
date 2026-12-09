@@ -38,7 +38,10 @@ class EventSource(Component):
     display_name = "Event Source"
     name = "EventSource"
 
-    inputs = [MultilineInput(name="event", display_name="Event")]
+    inputs = [
+        MultilineInput(name="event", display_name="Event"),
+        SecretStrInput(name="token", display_name="Token", load_from_db=False),
+    ]
     outputs = [
         Output(display_name="Event", name="event_data", method="build_event"),
         Output(display_name="Rows", name="rows", method="build_rows"),

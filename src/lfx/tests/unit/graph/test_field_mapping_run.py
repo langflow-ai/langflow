@@ -165,6 +165,25 @@ async def test_incompatible_value_stops_the_run_with_expected_and_actual():
     )
 
 
+async def test_incompatible_value_message_masks_the_sources_secrets():
+    """The quoted value comes from the raw output, so the source's tracked secrets are masked first."""
+    secret = "sk-" + "s3cr3t" * 10  # pragma: allowlist secret
+    graph = Graph()
+    event = json.dumps({"payload": {"key": secret, "note": f"key {secret}"}})
+    graph.add_component(EventSource(_id="source", event=event, token=secret), "source")
+    graph.add_component(Recorder(_id="recorder"), "recorder")
+    connect(graph, "source", "event_data", "recorder", "count", mapping("payload", "key"))
+    connect(graph, "source", "event_data", "recorder", "ratio", mapping("payload", "note"))
+    graph.prepare()
+
+    with pytest.raises(FieldMappingError) as excinfo:
+        await run(graph)
+
+    message = str(excinfo.value)
+    assert "s3cr3t" not in message
+    assert message.endswith(("got text `**********`.", "got text `key **********`."))
+
+
 async def test_missing_field_can_fall_back_to_the_saved_value():
     graph = mapped_graph(
         {"payload": {}},

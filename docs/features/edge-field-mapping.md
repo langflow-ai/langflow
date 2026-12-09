@@ -201,6 +201,11 @@ A value of the wrong kind names what was expected and what arrived:
 Could not map `payload.items[0].id` from Event Source into Count on Recorder: expected a whole number, got text `first`.
 ```
 
+The quoted value comes from the source's raw output, which isn't masked the way
+its displayed results are. Before quoting it, the engine masks every secret the
+source component tracks, such as its password inputs, and then shortens the
+text. A secret in the value appears as `**********`.
+
 ## Saving, caching, and resuming
 
 - `Edge.__eq__` and the edge hash include the mapping, so two edges between the

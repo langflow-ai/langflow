@@ -383,8 +383,8 @@ class IncompatibleValueError(ValueError):
 
     def __init__(self, expected: str, value: Any) -> None:
         self.expected = expected
-        self.actual = describe_value(value)
-        super().__init__(f"expected {expected}, got {self.actual}")
+        self.value = value
+        super().__init__(f"expected {expected}, got {describe_value(value)}")
 
 
 def _to_plain(value: Any) -> Any:
@@ -654,8 +654,26 @@ def apply_field_mapping(value: Any, edge: Edge, *, source: Vertex, target: Verte
         kind = choose_target_kind(lookup.value, kinds)
         return convert_mapped_value(lookup.value, kind, input_type=input_type)
     except IncompatibleValueError as exc:
-        msg = f"Could not map {subject}: {exc}."
+        # The value comes from the source's raw output, not its masked results, so
+        # mask the secrets it tracks before quoting any of it.
+        msg = f"Could not map {subject}: expected {exc.expected}, got {_describe_masked(exc.value, source)}."
         raise FieldMappingError(msg) from None
+
+
+def _describe_masked(value: Any, source: Vertex) -> str:
+    """Describe a value for an error message with the source component's tracked secrets masked.
+
+    The whole value is masked before ``describe_value`` shortens it, so a long
+    secret can't slip through as a shortened prefix.
+    """
+    sanitize = getattr(getattr(source, "custom_component", None), "_sanitize_secret_values", None)
+    if not callable(sanitize):
+        return describe_value(value)
+    try:
+        return describe_value(sanitize(value))
+    except Exception:  # noqa: BLE001
+        logger.debug("Could not mask secrets in a field mapping message", exc_info=True)
+        return _describe_kind(value)
 
 
 def _log_on_component(vertex: Vertex, message: str) -> None:
