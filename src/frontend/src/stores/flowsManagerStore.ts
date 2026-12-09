@@ -63,13 +63,17 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
   },
   currentFlowId: "",
   setCurrentFlow: (flow: FlowType | undefined) => {
+    const changingFlows = (flow?.id ?? "") !== get().currentFlowId;
     set({
       currentFlow: flow,
       currentFlowId: flow?.id ?? "",
     });
     useFlowStore.getState().resetFlow(flow);
-    // Close assistant when changing flows
-    useAssistantManagerStore.getState().setAssistantSidebarOpen(false);
+    // Setting the open flow again (an adopted save, a rename, a restored
+    // version) keeps the Assistant open; only another flow closes it.
+    if (changingFlows) {
+      useAssistantManagerStore.getState().setAssistantSidebarOpen(false);
+    }
   },
   getFlowById: (id: string) => {
     return get().flows?.find((flow) => flow.id === id);

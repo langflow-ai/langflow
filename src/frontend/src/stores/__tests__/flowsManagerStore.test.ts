@@ -33,6 +33,7 @@ jest.mock("../flowStore", () => ({
 }));
 
 import type { FlowType } from "@/types/flow";
+import useAssistantManagerStore from "../assistantManagerStore";
 import useFlowsManagerStore from "../flowsManagerStore";
 
 describe("useFlowsManagerStore", () => {
@@ -216,6 +217,38 @@ describe("useFlowsManagerStore", () => {
       expect(result.current.currentFlow).toBeUndefined();
       expect(result.current.currentFlowId).toBe("");
       expect(mockResetFlow).toHaveBeenCalledWith(undefined);
+    });
+
+    it("keeps the Assistant open when a newer version of the open flow is adopted", () => {
+      const { result } = renderHook(() => useFlowsManagerStore());
+      act(() => {
+        result.current.setCurrentFlow(mockFlow1);
+      });
+      useAssistantManagerStore.getState().setAssistantSidebarOpen(true);
+
+      act(() => {
+        result.current.setCurrentFlow({ ...mockFlow1, version_token: "newer" });
+      });
+
+      expect(useAssistantManagerStore.getState().assistantSidebarOpen).toBe(
+        true,
+      );
+    });
+
+    it("closes the Assistant when another flow opens", () => {
+      const { result } = renderHook(() => useFlowsManagerStore());
+      act(() => {
+        result.current.setCurrentFlow(mockFlow1);
+      });
+      useAssistantManagerStore.getState().setAssistantSidebarOpen(true);
+
+      act(() => {
+        result.current.setCurrentFlow(mockFlow2);
+      });
+
+      expect(useAssistantManagerStore.getState().assistantSidebarOpen).toBe(
+        false,
+      );
     });
 
     it("should set flows and update current flow", () => {
