@@ -96,7 +96,7 @@ The engine also refuses a mapping on:
 Other edges into or out of a component in a loop can carry a mapping. The graph
 marks every edge that touches a loop as a cycle edge, but the engine still reads
 those values through `ComponentVertex._get_result`, which applies the mapping.
-For example, `payload.items` can feed a Loop's **Inputs**, and `[-1, "text"]`
+For example, `payload.items` can feed a Loop's **Inputs**, and `[-1].text`
 can read the last result from its **Done** output.
 
 Each refusal names both components, the field, and the reason. For example:
