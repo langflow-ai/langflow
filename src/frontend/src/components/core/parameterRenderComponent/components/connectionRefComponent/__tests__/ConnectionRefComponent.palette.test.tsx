@@ -234,7 +234,7 @@ describe("canvas connection creation with the real component palette", () => {
 
     expect(screen.getByRole("region", { name: "Flow canvas" })).toBeVisible();
     expect(screen.getByRole("combobox")).toHaveTextContent(
-      "Select a telegram connection",
+      "Select a Telegram connection",
     );
     expect(onChange).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus());

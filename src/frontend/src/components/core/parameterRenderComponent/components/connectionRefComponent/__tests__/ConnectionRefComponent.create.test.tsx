@@ -269,6 +269,19 @@ describe("canvas connection creation", () => {
     expect(await screen.findByText("No Google connections yet.")).toBeVisible();
   });
 
+  it("names the provider by its display name in the closed picker", async () => {
+    renderPicker();
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox")).toHaveAccessibleName(
+        "Select a Google connection",
+      ),
+    );
+    expect(screen.getByRole("combobox")).toHaveTextContent(
+      "Select a Google connection",
+    );
+  });
+
   describe("inline Add connection", () => {
     it("opens the dialog from under an empty field without the dropdown", async () => {
       const user = userEvent.setup();
