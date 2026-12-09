@@ -74,6 +74,21 @@ it. A combined trigger with messages turned on and a received trigger both run
 for the same inbound message, so both flows can reply. The received trigger's
 description says to reply from only one of them.
 
+A status trigger can also start its own flow again. Every message the
+business sends reports its own statuses, so a flow on the sent or delivered
+trigger that sends a WhatsApp message, such as a template or a note to an
+operator, runs again for that message, with no limit. A flow on the read
+trigger runs again each time a recipient reads what it sent. A flow on the
+failed trigger runs again when its resend fails too, as a text resend does
+while the 24-hour reply window is closed. Only the trigger ingress rate limit,
+`trigger_ingress_rate_limit_per_minute`, bounds the loop, and Meta bills
+template messages. These four triggers' descriptions therefore say not to
+send a WhatsApp message to a number that **Allowed Recipient Numbers**
+accepts. An empty list accepts every number. Send alerts through another
+channel, or list the customers' numbers and leave the operator's number out.
+A send does not report a deleted status, so the deleted trigger carries no
+such note. The runtime does not stop these loops yet.
+
 The combined trigger stays in the palette. It is the only way to handle
 messages and statuses in one flow. Its description no longer says that it
 owns the callback override.
@@ -111,8 +126,9 @@ catalogs.
 
 - `src/bundles/whatsapp/tests/test_event_triggers.py` covers each trigger's
   kind, settings, labels, and outputs, manual runs, outputs and node status
-  for another event type, a reply to a received message, the capability
-  catalog, and the unchanged combined trigger.
+  for another event type, the send-loop note in the status triggers'
+  descriptions, a reply to a received message, the capability catalog, and
+  the unchanged combined trigger.
 - `tests/unit/services/triggers/providers/whatsapp/test_kinds.py` covers the
   declared kinds, discovery against a bundle without the event triggers, and
   `normalize_config` for every kind.
