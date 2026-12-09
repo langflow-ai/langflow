@@ -181,6 +181,37 @@ The inspection view already recognizes this evidence, because it has `kind`, `op
 - Show the judgment and generation stages separately, using `error.stage`, `judgment.error`, and `generation.error`.
 - Label `selection_source`: decision model, fallback, or only candidate.
 
+### Fixtures for the inspection view
+
+`src/backend/tests/unit/components/llm_operations/llm_selector_evidence_fixtures.json` holds the evidence the selector logs as "Decision evidence", one entry for each outcome the inspection view shows. Port these into the frontend's parser tests next to the Smart Router fixtures.
+
+| Fixture | Settings | What happens |
+|---|---|---|
+| `accepted` | Stop with error, OpenRouter specs on | The most likely model answers. Each option has a spec description. |
+| `below_minimum_probability_stopped` | Stop with error | The top model is below the threshold. The run stops at `judgment` with the category `uncertain`. |
+| `below_minimum_probability_used_fallback` | Use fallback model | The same answer. The fallback answers, as in the example in [Evidence contract](#evidence-contract). |
+| `tied_top_probability_stopped` | Stop with error | Two models tie. The run stops at `judgment`. |
+| `refusal_used_fallback` | Use fallback model, OpenAI decision model | The decision model declines with a reason. The fallback answers. |
+| `invalid_response_stopped` | Stop with error | The answer names a chosen model that isn't the most likely. The adapter rejects it as `invalid_response`. |
+| `timeout_used_fallback` | Use fallback model | The decision call times out. The fallback answers, and `error` and `judgment.error` hold the timeout. |
+| `permission_denied` | Use fallback model | The provider rejects the key with HTTP 401. The run stops even with a fallback set. |
+| `candidate_blocked_by_policy` | Stop with error | Model policy blocks one candidate. The run stops at `eligibility` before any decision call. |
+| `fallback_not_connected` | Use fallback model | No fallback is connected. The run stops at `eligibility`. |
+| `unavailable_candidate` | Stop with error | An If-Else excluded one model node. It is recorded as `unavailable` and never offered. |
+| `only_eligible_candidate` | Stop with error | Only one model ran. It answers without a decision call, so `judgment` is `null`. |
+| `generation_error_after_accepted` | Stop with error | The chosen model fails to answer. The run stops at `generation`. |
+| `generation_error_after_fallback` | Use fallback model | The decision call times out and the fallback then fails. `judgment.error` keeps the timeout, and `error` and `generation.error` hold the generation failure. |
+
+All fixtures use a threshold of 0.6 and the same two candidates, `LanguageModelComponent-a1B2c` (OpenAI `gpt-4o-mini`) and `LanguageModelComponent-d3E4f` (Anthropic `claude-sonnet-4`), plus `LanguageModelComponent-x9Y8z` (Ollama `llama3`) where a third node is excluded. The fallback is always `LanguageModelComponent-a1B2c`.
+
+`test_llm_selector_evidence_fixtures.py` builds every fixture with the real selector, decision runtime, and provider adapters, with only the HTTP transport replaced. Each error message is the one the adapter or the selector really produces. Durations differ on every run, so the test checks that each is a whole number of milliseconds and then pins it: 412 ms for a decision call, 60000 ms for one that timed out, and 1830 ms for generation. To rewrite the file after an intended change, run:
+
+```bash
+UPDATE_DECISION_FIXTURES=1 uv run pytest src/backend/tests/unit/components/llm_operations/test_llm_selector_evidence_fixtures.py
+```
+
+The same test checks that the inspection view recognizes every fixture: each has `kind`, an `options` list, and `error_action`, and its `reason` is a known reason or `only_eligible_candidate`.
+
 ## Outputs
 
 - **Output** answers with the selected model.
@@ -195,14 +226,41 @@ The inspection view already recognizes this evidence, because it has `kind`, `op
 - `get_selected_model_info` and `get_routing_decision` are now `async` methods in both modes, because Decision Model mode awaits the selection. The graph awaits them either way, and their Language Model results are unchanged. Code that calls them directly must await them.
 - The component index and the backend locale catalog pick up the new fields. The new help text is static, so no dynamic text needs translation keys.
 
+## Measurement
+
+### Judgment overhead
+
+Every Decision Model run records `judgment.duration_ms` and the decision call's token usage in the evidence. Generation is recorded separately in `generation`, so the overhead of judging is the `judgment` entry alone.
+
+`src/backend/tests/unit/components/llm_operations/test_llm_selector_overhead.py` measures it over 20 prompts, from a one-line greeting to a worked proof. Each prompt runs through **Selected Model Info**, which selects a model without generating, so only the decision call costs anything. The report gives the p50 and p95 decision latency, by the nearest-rank method, the decision tokens, and how often each reason occurred. An unsure or failed answer counts toward the report instead of stopping it.
+
+- The offline tests run the measurement with the HTTP transport replaced, so the measurement code runs in CI.
+- The live test sends the 20 prompts to TypeSafe `jev-latest`. It is marked `api_key_required` and runs only when `TYPESAFE_API_KEY` is set. TypeSafe bills each request. To run it and print the report:
+
+```bash
+uv run pytest src/backend/tests/unit/components/llm_operations/test_llm_selector_overhead.py -m api_key_required -s
+```
+
+### Result quality
+
+Quality is measured with native Evals (`LANGFLOW_FEATURE_EVALS=true`), with an `llm_judge` scorer on one dataset:
+
+1. Evaluation A: a flow that always uses the strongest candidate.
+2. Evaluation B: the LLM Selector in Language Model mode.
+3. Evaluation C: the LLM Selector in Decision Model mode, as an Evals comparison that overrides `decision_model` across TypeSafe `jev-latest`, Perplexity `pplx-decider-latest`, and OpenAI `gpt-6-luna`.
+
+Compare accuracy, cost, and latency across the three. Both procedures need live keys and are billed, so neither has been run yet.
+
 ## Tests
 
 - `src/backend/tests/unit/components/llm_operations/test_llm_selector_decision.py` runs the real decision runtime and TypeSafe and OpenRouter adapters, with only the HTTP transport replaced. It covers acceptance, OpenRouter spec descriptions, identity, labels, uncertainty, invalid answers, evaluator failures, refusals, hard failures, eligibility, legacy provider nodes, fallback checks, generation failures, the policy check at generation, the info outputs, Language Model mode, and the build config. It also runs the shared `ComponentTestBaseWithoutClient` checks in Language Model mode.
 - `src/backend/tests/unit/graph/graph/test_llm_selector_candidates.py` runs the real graph engine with an If-Else that excludes one model node, and with a node that connects two model outputs. It checks the candidate IDs, the unavailable entry, edge order, and that only the chosen model and its tracing callbacks run.
 - `src/lfx/tests/unit/components/test_langchain_callback_forwarding.py` keeps covering Language Model mode, unchanged.
+- `src/backend/tests/unit/components/llm_operations/test_llm_selector_evidence_fixtures.py` regenerates the inspection view fixtures and checks their outcomes. See [Fixtures for the inspection view](#fixtures-for-the-inspection-view).
+- `src/backend/tests/unit/components/llm_operations/test_llm_selector_overhead.py` checks the overhead measurement offline, and holds the live measurement. See [Judgment overhead](#judgment-overhead).
 
 ## Unverified
 
 - Node IDs as option IDs have not been checked against the live OpenAI and Perplexity decision APIs. They use letters, digits, and hyphens, plus a colon and an output name for a node with several model outputs. The TypeSafe adapter accepts them in tests.
-- No live decision calls were made. Judgment latency and token overhead are recorded in the evidence, but no live numbers exist yet.
+- No live decision calls were made. Judgment latency and token overhead are recorded in the evidence, and the live overhead test is ready, but no live numbers exist yet. The quality comparison in [Result quality](#result-quality) hasn't been run.
 - Enterprise builds were not run. Both calls go through the OSS policy hooks, so an Enterprise policy plugin applies without changes.
