@@ -36,10 +36,13 @@ from lfx_whatsapp._messages import SERVER_CONFIGURATION_HINT
 from sqlmodel import select
 
 from .support import DEBUG, PHONES, operator
-from .test_events import CONFIG, SECRET, STATUS, payload
+from .test_events import CONFIG, MESSAGE, SECRET, STATUS, payload
 
 __all__ = ["operator"]
 pytestmark = pytest.mark.no_blockbuster
+
+#: The combined trigger saved by earlier releases.
+LEGACY = "WhatsAppOnEventTriggerComponent"
 
 
 @pytest.fixture
@@ -120,7 +123,7 @@ async def connection(owner_id, *, allow=True):
         )
 
 
-async def reconcile(flow_id, owner_id, *, include_delivery=True, allowed_senders=None, **overrides):
+async def reconcile(flow_id, owner_id, *, component=LEGACY, include_delivery=True, allowed_senders=None, **overrides):
     fields = {**CONFIG, **overrides}
     if allowed_senders is not None:
         fields["allowed_senders"] = allowed_senders
@@ -131,7 +134,7 @@ async def reconcile(flow_id, owner_id, *, include_delivery=True, allowed_senders
             {
                 "id": "whatsapp-source",
                 "data": {
-                    "type": "ext:whatsapp:WhatsAppOnEventTriggerComponent@official",
+                    "type": f"ext:whatsapp:{component}@official",
                     "node": {"template": {name: {"value": value} for name, value in fields.items()}},
                 },
             }
@@ -571,6 +574,66 @@ async def test_saved_triggers_in_three_flows_share_one_receiver_until_the_last_l
     assert installed["callback"] is None
 
 
+async def test_event_specific_triggers_share_the_receiver_with_a_saved_combined_trigger(
+    installed, trigger_owner, owned_flow, client, fake_background_service
+):
+    """One signed batch reaches every trigger whose kind wants an item, and each one runs its own flow."""
+    await connection(trigger_owner)
+    flows = [owned_flow, await new_flow(trigger_owner), await new_flow(trigger_owner)]
+    components = [LEGACY, "WhatsAppOnMessageReceivedTriggerComponent", "WhatsAppOnMessageFailedTriggerComponent"]
+    combined, received, failed = [
+        await enabled((await reconcile(flow_id, trigger_owner, component=component)).id)
+        for flow_id, component in zip(flows, components, strict=True)
+    ]
+    assert (combined.kind, received.kind, failed.kind) == (
+        "whatsapp.event",
+        "whatsapp.message.received",
+        "whatsapp.message.failed",
+    )
+    # The event-specific triggers store only their shared settings. The combined
+    # trigger keeps its message and status switches.
+    assert "receive_messages" not in received.config
+    assert "receive_statuses" not in failed.config
+    assert combined.config["receive_statuses"] is True
+    assert {received.config["mechanism_id"], failed.config["mechanism_id"]} == {"whatsapp.webhook"}
+    # Meta was asked to install one override, for the trigger that claimed the receiver.
+    assert [request.method for request in installed["requests"]].count("POST") == 1
+    assert installed["callback"].endswith(combined.public_id)
+
+    failure = {**STATUS, "id": "wamid.failed", "status": "failed", "errors": [{"code": 131026}]}
+    batch = payload(statuses=[STATUS, failure])
+    for _ in range(2):
+        assert (await signed_post(client, combined.public_id, batch)).status_code == 200
+    delivered = ("delivered:1792700001", "pending")
+    failed_item = ("failed:1792700001", "pending")
+    message = ("message", "pending")
+    assert await events_of(combined.id) == [delivered, failed_item, message]
+    assert await events_of(received.id) == [message]
+    assert await events_of(failed.id) == [failed_item]
+    async with session_scope() as session:
+        (event,) = (await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == failed.id))).all()
+        assert event.payload["data"]["delivery_error_code"] == 131026
+        assert "recipient uses WhatsApp" in event.payload["data"]["delivery_error"]
+
+    # Each trigger starts its own flow.
+    assert await dispatcher.run_once(owner="whatsapp-kinds") == 3
+    assert sorted(str(submit["flow_id"]) for submit in fake_background_service.submits) == sorted(
+        str(flow_id) for flow_id in flows
+    )
+
+    # Pausing the message trigger leaves the others receiving.
+    async with session_scope() as session:
+        await TriggerService().disable(session, row=await session.get(Trigger, received.id))
+    later = {**MESSAGE, "id": "wamid.later"}
+    late_failure = {**failure, "id": "wamid.failed-later", "timestamp": "1792700009"}
+    assert (
+        await signed_post(client, combined.public_id, payload(messages=[later], statuses=[late_failure]))
+    ).status_code == 200
+    assert [version for version, _state in await events_of(received.id)] == ["message"]
+    assert len(await events_of(combined.id)) == 5
+    assert [version for version, _state in await events_of(failed.id)] == ["failed:1792700001", "failed:1792700009"]
+
+
 async def test_a_saved_trigger_that_was_never_enabled_neither_receives_nor_inherits_the_receiver(
     installed, trigger_owner, owned_flow, client
 ):
@@ -723,8 +786,12 @@ async def test_resume_cleanup_keeps_binding_consent_and_lease_guards(installed, 
         assert await session.get(TriggerCleanup, task_id) is not None
 
 
+@pytest.mark.parametrize("component", [LEGACY, "WhatsAppOnMessageFailedTriggerComponent"])
 @pytest.mark.parametrize("failure", ["foreign-owner", "policy"])
-async def test_owner_and_policy_denials_precede_callback_writes(installed, trigger_owner, owned_flow, failure):
+async def test_owner_and_policy_denials_precede_callback_writes(
+    installed, trigger_owner, owned_flow, failure, component
+):
+    """Every WhatsApp trigger is blocked by the combined trigger's policy key."""
     owner_id = trigger_owner
     if failure == "foreign-owner":
         async with session_scope() as session:
@@ -733,7 +800,7 @@ async def test_owner_and_policy_denials_precede_callback_writes(installed, trigg
             await session.flush()
             owner_id = other.id
     await connection(owner_id)
-    trigger = await reconcile(owned_flow, trigger_owner)
+    trigger = await reconcile(owned_flow, trigger_owner, component=component)
     bundle = get_policy_bundle_service()
     original = bundle.snapshot
     if failure == "policy":
