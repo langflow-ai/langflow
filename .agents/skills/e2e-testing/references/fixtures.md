@@ -40,7 +40,11 @@ The fixture intercepts all responses from `/api/` endpoints and fails the test i
 
 ### Flow Execution Errors
 
-For non-streaming 200 responses from `/events?event_delivery=`, `/build/`, or `/run/`, the fixture reads the response body and fails if it indicates a flow/build error (for example JSON `"error": true` or Python exception tracebacks). Stream-like content types (`text/event-stream`, `application/grpc`, `application/octet-stream`, `application/x-ndjson`) are skipped by `fixtures.ts` without parsing the response body.
+For non-streaming 200 responses from `/events?event_delivery=`, `/build/`, or `/run/`, the fixture reads the response body and fails if it detects:
+- JSON objects on individual lines containing `data.error === true`, `error === true`, or `data.build_data.params` starting with `"Error"` (note: `fixtures.ts` parses line by line, so multi-line JSON objects are not detected via JSON parsing).
+- Fallback error patterns in the raw text: `NameError: .+`, `TypeError: .+`, `ValueError: .+`, `AttributeError: .+`, `ImportError: .+`, `KeyError: .+`, or `An error occured .+` (other exception types such as `RuntimeError` are not flagged).
+
+Stream-like content types (`text/event-stream`, `application/grpc`, `application/octet-stream`, `application/x-ndjson`) are skipped by `fixtures.ts` without parsing the response body.
 
 ## Allowing Expected Errors
 

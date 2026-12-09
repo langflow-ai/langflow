@@ -152,7 +152,7 @@ test("step 3: delete flow", async ({ page }) => { /* ... */ });
 
 ### Event Delivery Modes (Deprecated Shim)
 
-`withEventDeliveryModes` (`src/frontend/tests/utils/withEventDeliveryModes.ts`) is a deprecated single-run no-op shim (the v2 workflows endpoint replaced the v1 streaming/polling/direct modes with a single AG-UI SSE path). Existing specs keep calling it until migrated, while new tests should call `test(...)` directly:
+`withEventDeliveryModes` (`src/frontend/tests/utils/withEventDeliveryModes.ts`) is a deprecated single-run no-op shim (the v2 workflows endpoint replaced the legacy v1 delivery modes with `mode` set to `sync` by default, or `stream`/`background`, and `stream_protocol` defaulting to `langflow` with `agui` opt-in). Existing specs keep calling it until migrated, while new tests should call `test(...)` directly:
 
 ```typescript
 import { test } from "../../fixtures";

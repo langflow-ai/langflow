@@ -135,7 +135,7 @@ await uploadFile(page, "test-document.pdf");
 
 ### `withEventDeliveryModes(title, config, testFn)` (Deprecated Shim)
 
-Previously expanded a test into three runs for the v1 `event_delivery` modes (streaming, polling, direct). Now that the v2 workflows endpoint uses a single AG-UI SSE path, `withEventDeliveryModes` is a no-op wrapper in `src/frontend/tests/utils/withEventDeliveryModes.ts` that registers `test(title, config, ...)` once. Prefer calling `test(...)` directly for new specs.
+Previously expanded a test into three runs for the v1 `event_delivery` modes (streaming, polling, direct). Now that the v2 workflows endpoint uses `mode` (`sync` default, `stream`, or `background`) and `stream_protocol` (`langflow` default, with `agui` opt-in), `withEventDeliveryModes` is a no-op wrapper in `src/frontend/tests/utils/withEventDeliveryModes.ts` that registers `test(title, config, ...)` once. Prefer calling `test(...)` directly for new specs.
 
 ## Advanced Patterns
 
