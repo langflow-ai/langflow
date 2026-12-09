@@ -8,7 +8,7 @@ import pytest
 from cryptography.fernet import Fernet, InvalidToken
 from langflow.services.auth.keyring import secret_key_id
 from langflow.services.secrets.crypto import decrypt_with_key, encrypt_with_key, receipt_fingerprint
-from langflow.services.secrets.rotation import RotationError, audit, rotate
+from langflow.services.secrets.rotation import LOCATIONS, RotationError, _scan, audit, rotate
 from sqlalchemy import text
 
 
@@ -74,6 +74,46 @@ def test_audit_without_fallbacks_keeps_previous_counts(database, keys):
     assert report.active_key_id == secret_key_id(keys[0])
     assert report.by_key == {secret_key_id(keys[0]): 13}
     assert report.under_fallback == 0
+
+
+def mixed_mcp_row(engine, fallback, *, unreadable_first):
+    """Store one MCP value under ``fallback`` and one under a key nobody holds, in the given order."""
+    token = encrypt_with_key("private-mcp", fallback)
+    other = encrypt_with_key("private-other", Fernet.generate_key().decode())
+    env = {"OTHER": other, "TOKEN": token} if unreadable_first else {"TOKEN": token, "OTHER": other}
+    config = json.dumps({"env": env, "headers": {"Authorization": "legacy-plaintext"}})
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE mcp_server SET config = :value"), {"value": config})
+    return config
+
+
+@pytest.mark.parametrize("unreadable_first", [False, True], ids=["fallback-value-first", "unreadable-value-first"])
+def test_audit_counts_each_value_beside_an_unreadable_one(database, keys, unreadable_first):
+    engine, _ = database
+    active, fallback = keys
+    mixed_mcp_row(engine, fallback, unreadable_first=unreadable_first)
+    with engine.connect() as conn:
+        report = audit(conn, active, fallbacks=(fallback,))
+    assert report.under_fallback == 1
+    assert report.by_key == {secret_key_id(active): 12, secret_key_id(fallback): 1}
+    assert report.encrypted == 13
+    assert [(item.table, item.row_id, item.reason) for item in report.failures] == [
+        ("mcp_server", "mcp", "unreadable_secret")
+    ]
+    assert [(item.table, item.row_id) for item in report.plaintext] == [("mcp_server", "mcp")]
+
+
+@pytest.mark.parametrize("unreadable_first", [False, True], ids=["fallback-value-first", "unreadable-value-first"])
+def test_rewrap_scan_never_writes_a_row_with_an_unreadable_value(database, keys, unreadable_first):
+    engine, _ = database
+    old, new = keys
+    config = mixed_mcp_row(engine, old, unreadable_first=unreadable_first)
+    with engine.connect() as conn:
+        report = _scan(conn, (old,), LOCATIONS, new_key=new)
+        assert [(item.table, item.row_id) for item in report.failures] == [("mcp_server", "mcp")]
+        assert conn.execute(text("SELECT config FROM mcp_server")).scalar_one() == config
+        rewrapped = conn.execute(text("SELECT value FROM variable WHERE id = '0'")).scalar_one()
+        assert decrypt_with_key(rewrapped, new) == "private-0"
 
 
 def test_rotation_rewraps_all_rows_and_records_only_database_completion(database, keys):

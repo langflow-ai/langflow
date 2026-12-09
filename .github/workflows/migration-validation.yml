@@ -189,6 +189,7 @@ jobs:
           uv run pytest \
             src/backend/tests/unit/background_execution \
             src/backend/tests/unit/services/background_execution \
+            src/backend/tests/unit/services/secrets \
             -m real_services -x -v --timeout=180
 
   validate-migration:

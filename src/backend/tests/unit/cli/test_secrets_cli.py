@@ -335,3 +335,77 @@ def test_reencrypt_sanitizes_unexpected_errors(database, keys, monkeypatch):
     }
     for key in keys:
         assert key not in result.output
+
+
+@pytest.fixture
+def engine_calls(monkeypatch):
+    """Record every database engine a command creates; a refusal must come before the first."""
+    calls = []
+    real = create_engine
+
+    def spy(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("langflow.cli.secrets.create_engine", spy)
+    return calls
+
+
+@pytest.mark.parametrize("fallbacks_value", [None, " , "], ids=["unset", "blank-entries"])
+@pytest.mark.parametrize(
+    "command",
+    [("audit", "--require-active"), ("reencrypt",)],
+    ids=["audit-require-active", "reencrypt"],
+)
+def test_gate_commands_refuse_without_fallback_keys(
+    database, keys, monkeypatch, engine_calls, command, fallbacks_value
+):
+    """Without fallback keys every old-key value looks unreadable, so the gate would pass falsely."""
+    old, new, _ = keys
+    database(old)
+    monkeypatch.setenv("TEST_AUDIT_KEY", new)
+    if fallbacks_value is None:
+        monkeypatch.delenv("TEST_AUDIT_FALLBACKS", raising=False)
+    else:
+        monkeypatch.setenv("TEST_AUDIT_FALLBACKS", fallbacks_value)
+    before = stored_values()
+
+    result = CliRunner().invoke(
+        secrets_app,
+        [
+            *command,
+            "--expect-active-key-id",
+            secret_key_id(new),
+            "--key-env",
+            "TEST_AUDIT_KEY",
+            "--database-url-env",
+            "TEST_AUDIT_DATABASE",
+            "--fallback-keys-env",
+            "TEST_AUDIT_FALLBACKS",
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.output)["error"]
+    assert "TEST_AUDIT_FALLBACKS" in error
+    assert "no fallback key" in error
+    assert engine_calls == []
+    assert stored_values() == before
+    assert old not in result.output
+    assert new not in result.output
+
+
+def test_reencrypt_checks_key_id_before_fallback_keys(database, keys, monkeypatch, engine_calls):
+    database(keys[0])
+    result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[0]), fallbacks=())
+    assert result.exit_code == 1, result.output
+    assert secret_key_id(keys[1]) in json.loads(result.output)["error"]
+    assert engine_calls == []
+
+
+def test_plain_audit_still_runs_without_fallback_keys(database, keys, monkeypatch, engine_calls):
+    database(keys[0])
+    result = run(monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[0]))
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["encrypted"] == 1
+    assert len(engine_calls) == 1

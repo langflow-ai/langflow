@@ -24,7 +24,8 @@ from langflow.services.secrets.rotation import (
     _decode,
     _encode,
     _locations,
-    _open,
+    _open_path,
+    _paths,
     _set,
     audit,
 )
@@ -51,8 +52,9 @@ class _PassResult(NamedTuple):
 def _replacement(location: SecretLocation, as_text: str, keys: Sequence[str], *, json_column: bool) -> tuple[Any, int]:
     """Return the value to write for one row and how many of its values move, or ``(None, 0)`` to leave it.
 
-    Values already under the active key, legacy plaintext, and rows holding any
-    value no key opens are left as stored. The final audit reports the last.
+    Each value is handled on its own. Values already under the active key, legacy
+    plaintext, and values no key opens keep their stored text; the final audit
+    lists rows holding the last. A row whose stored text cannot be parsed is left whole.
     """
     try:
         # Read the text as the audit's reflected column would return it.
@@ -60,10 +62,18 @@ def _replacement(location: SecretLocation, as_text: str, keys: Sequence[str], *,
         value = _decode(location, stored)
         if value is None:
             return None, 0
-        # Index 0 is the active key; None marks legacy plaintext.
-        stale = [opened for opened in _open(location, value, keys) if opened.key_index not in (None, 0)]
+        paths = _paths(location, value)
     except _UNREADABLE:
         return None, 0
+    stale = []
+    for path in paths:
+        try:
+            opened = _open_path(location, value, path, keys)
+        except _UNREADABLE:
+            continue
+        # Index 0 is the active key; None marks legacy plaintext.
+        if opened is not None and opened.key_index not in (None, 0):
+            stale.append(opened)
     if not stale:
         return None, 0
     encrypt = encrypt_sso_secret_with_key if location.codec == "sso" else encrypt_with_key

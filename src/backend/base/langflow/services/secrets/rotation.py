@@ -34,7 +34,7 @@ from langflow.services.secrets.crypto import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Iterable, Sequence
 
     from sqlalchemy.engine import Connection, Engine
 
@@ -207,29 +207,33 @@ class _Opened(NamedTuple):
     key_index: int | None  # None: supported legacy plaintext, stored as is
 
 
-def _open(location: SecretLocation, value: Any, keys: Sequence[str]) -> Iterator[_Opened]:
-    """Open each secret in a decoded value, in path order. Raises an ``_UNREADABLE`` error at the first bad one."""
-    for path in _paths(location, value):
-        encrypted = _get(value, path)
-        if encrypted is None or encrypted == "":
-            continue
-        if not isinstance(encrypted, str):
-            msg = "Invalid secret value type"
-            raise TypeError(msg)
-        if location.codec == "fernet" and not looks_like_fernet_token(encrypted):
-            if location.allow_plaintext and not encrypted.startswith("gAAAA"):
-                yield _Opened(path, encrypted, None)
-                continue
-            msg = "Expected ciphertext"
-            raise TypeError(msg)
-        if location.codec == "sso":
-            plaintext, opened_by = decrypt_sso_secret_with_keys(encrypted, keys)
-        elif location.codec == "fernet":
-            plaintext, opened_by = decrypt_with_keys(encrypted, keys)
-        else:
-            msg = "Unsupported codec"
-            raise ValueError(msg)
-        yield _Opened(path, plaintext, opened_by)
+def _open_path(
+    location: SecretLocation, value: Any, path: tuple[str | int, ...], keys: Sequence[str]
+) -> _Opened | None:
+    """Open the one secret at ``path``. ``None`` means the path holds nothing.
+
+    Raises an ``_UNREADABLE`` error when it is malformed or no key opens it, so callers can go on to the row's
+    other paths.
+    """
+    encrypted = _get(value, path)
+    if encrypted is None or encrypted == "":
+        return None
+    if not isinstance(encrypted, str):
+        msg = "Invalid secret value type"
+        raise TypeError(msg)
+    if location.codec == "fernet" and not looks_like_fernet_token(encrypted):
+        if location.allow_plaintext and not encrypted.startswith("gAAAA"):
+            return _Opened(path, encrypted, None)
+        msg = "Expected ciphertext"
+        raise TypeError(msg)
+    if location.codec == "sso":
+        plaintext, opened_by = decrypt_sso_secret_with_keys(encrypted, keys)
+    elif location.codec == "fernet":
+        plaintext, opened_by = decrypt_with_keys(encrypted, keys)
+    else:
+        msg = "Unsupported codec"
+        raise ValueError(msg)
+    return _Opened(path, plaintext, opened_by)
 
 
 def _scan(
@@ -258,8 +262,17 @@ def _scan(
                 value = _decode(location, stored)
                 if value is None:
                     continue
-                changed = False
-                for opened in _open(location, value, keys):
+                paths = _paths(location, value)
+            except _UNREADABLE:
+                report.failures.append(Finding(**safe, reason="unreadable_secret"))
+                continue
+            # Count every value on its own, so one unreadable value never hides another under a fallback key.
+            unreadable = changed = False
+            for path in paths:
+                try:
+                    opened = _open_path(location, value, path, keys)
+                    if opened is None:
+                        continue
                     if opened.key_index is None:
                         # Preserve supported legacy plaintext; report it separately.
                         report.plaintext.append(Finding(**safe, reason="legacy_plaintext"))
@@ -268,16 +281,19 @@ def _scan(
                     report.encrypted += 1
                     report.by_key[key_id] = report.by_key.get(key_id, 0) + 1
                     if new_key is not None:
-                        value = _set(value, opened.path, encrypt(opened.plaintext, new_key))
+                        value = _set(value, path, encrypt(opened.plaintext, new_key))
                         changed = True
-                if changed:
-                    conn.execute(
-                        update(table)
-                        .where(table.c[location.primary_key] == row_id)
-                        .values({location.column: _encode(location, stored, value)})
-                    )
-            except _UNREADABLE:
+                except _UNREADABLE:
+                    unreadable = True
+            if unreadable:
+                # One finding per row; a row holding an unreadable value is never rewritten.
                 report.failures.append(Finding(**safe, reason="unreadable_secret"))
+            elif changed:
+                conn.execute(
+                    update(table)
+                    .where(table.c[location.primary_key] == row_id)
+                    .values({location.column: _encode(location, stored, value)})
+                )
     return report
 
 

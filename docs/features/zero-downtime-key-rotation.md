@@ -181,6 +181,7 @@ langflow secrets reencrypt \
 ```
 
 - `--expect-active-key-id` is required. The command refuses to run unless the key in `--key-env` has that ID. This guards against running it from an environment still on the stage configuration, which would move every value back under the old key.
+- The command refuses to run when the variable that `--fallback-keys-env` names is unset or lists no key, because every value under the old key would then look unreadable, and the run would exit 0 with those values still under the old key.
 - Key material comes only from named environment variables, as in the existing `secrets` commands.
 
 Running it before every process has the switch configuration is harmless. After the stage step, every process can read values under the new key. It just leaves the job unfinished, and the audit before retirement catches that.
@@ -206,7 +207,7 @@ Extend `langflow secrets audit`:
 
 - New option `--fallback-keys-env`, default `LANGFLOW_SECRET_KEY_FALLBACKS`. When the variable is unset or empty, the audit behaves exactly as today.
 - The report adds `active_key_id`; `by_key`, a map from key ID to the number of values that key opens; and `under_fallback`, the total opened by fallback keys.
-- New flag `--require-active` changes the exit rule: exit 1 when `under_fallback` is greater than zero, and 0 otherwise, whether or not some values are unreadable. Unreadable values are still listed. This is the gate before a fallback key is removed.
+- New flag `--require-active` changes the exit rule: exit 1 when `under_fallback` is greater than zero, and 0 otherwise, whether or not some values are unreadable. Unreadable values are still listed. This is the gate before a fallback key is removed. It refuses to run when the variable that `--fallback-keys-env` names is unset or lists no key, because values under the old key would then count as unreadable and the gate would pass.
 - `--require-active` requires `--expect-active-key-id`, with the same refusal as `reencrypt`.
 - Without `--require-active`, any unreadable value still makes it exit 1, as today.
 

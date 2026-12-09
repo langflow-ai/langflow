@@ -138,19 +138,25 @@ def test_reencrypt_reports_and_keeps_unreadable_values(engine, keys):
     assert "private-" not in repr(report)
 
 
-def test_reencrypt_leaves_a_row_with_an_unreadable_value_whole(engine, keys):
-    """A row is decoded as the audit decodes it: one unreadable value leaves the whole row as stored."""
+@pytest.mark.parametrize("unreadable_first", [False, True], ids=["fallback-value-first", "unreadable-value-first"])
+def test_reencrypt_moves_each_value_beside_an_unreadable_one(engine, keys, unreadable_first):
+    """Each value is handled on its own: an unreadable value never stops its row's fallback values from moving."""
     old, new, stranger = keys
-    config = json.dumps(
-        {"env": {"TOKEN": encrypt_with_key("private-mcp", old), "OTHER": encrypt_with_key("private-other", stranger)}}
-    )
-    write(engine, "UPDATE mcp_server SET config = :value", value=config)
+    token, other = encrypt_with_key("private-mcp", old), encrypt_with_key("private-other", stranger)
+    env = {"OTHER": other, "TOKEN": token} if unreadable_first else {"TOKEN": token, "OTHER": other}
+    write(engine, "UPDATE mcp_server SET config = :value", value=json.dumps({"env": env}))
 
     report = reencrypt(engine=engine, active_key=new, fallback_keys=(old,))
 
-    assert scalar(engine, "SELECT config FROM mcp_server") == config
-    assert [(item.table, item.row_id) for item in report.audit.failures] == [("mcp_server", "mcp")]
-    assert report.audit.under_fallback == 1
+    stored = json.loads(scalar(engine, "SELECT config FROM mcp_server"))
+    assert list(stored["env"]) == list(env)
+    assert decrypt_with_key(stored["env"]["TOKEN"], new) == "private-mcp"
+    assert stored["env"]["OTHER"] == other
+    assert (report.reencrypted, report.misses) == (13, 0)
+    assert [(item.table, item.row_id, item.reason) for item in report.audit.failures] == [
+        ("mcp_server", "mcp", "unreadable_secret")
+    ]
+    assert report.audit.under_fallback == 0
 
 
 def test_reencrypt_miss_does_not_overwrite_concurrent_write(engine, keys, monkeypatch):

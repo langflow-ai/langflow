@@ -36,9 +36,16 @@ def _check_expected_key_id(key: str, expected: str | None) -> None:
         raise RotationError(msg)
 
 
-def _fallback_keys(key: str, fallback_keys_env: str) -> tuple[str, ...]:
-    """Read the optional fallback list and refuse an unusable entry, named by position only."""
+def _fallback_keys(key: str, fallback_keys_env: str, *, required: bool = False) -> tuple[str, ...]:
+    """Read the fallback list and refuse an unusable entry, named by position only.
+
+    Gate commands pass ``required``: with no fallback key, every value under the old key would
+    look unreadable rather than under a fallback, and the gate would pass when it should not.
+    """
     fallbacks = parse_secret_fallbacks(os.environ.get(fallback_keys_env) or "")
+    if required and not fallbacks:
+        msg = f"There is no fallback key to check stored values against: {fallback_keys_env} is unset or lists no key."
+        raise RotationError(msg)
     try:
         check_secret_fallbacks(key, fallbacks)
     except KeyringError as exc:
@@ -106,7 +113,7 @@ def audit_command(
     try:
         key = _env(key_env)
         _check_expected_key_id(key, expect_active_key_id)
-        fallbacks = _fallback_keys(key, fallback_keys_env)
+        fallbacks = _fallback_keys(key, fallback_keys_env, required=require_active)
         engine = create_engine(_env(database_url_env), hide_parameters=True)
         participants = load_participants()
         with engine.connect() as conn:
@@ -145,7 +152,7 @@ def reencrypt_command(
     try:
         key = _env(key_env)
         _check_expected_key_id(key, expect_active_key_id)
-        fallbacks = _fallback_keys(key, fallback_keys_env)
+        fallbacks = _fallback_keys(key, fallback_keys_env, required=True)
         participants = load_participants()
         engine = create_engine(_env(database_url_env), hide_parameters=True)
         report = reencrypt(
@@ -156,6 +163,7 @@ def reencrypt_command(
             batch_size=batch_size,
         )
         typer.echo(json.dumps({"reencrypt": asdict(report)}))
+        # Every value is checked on its own, so a value under a fallback key counts even beside an unreadable one.
         # Unreadable values are listed but do not fail the run: removing a fallback cannot make them less readable.
         if report.audit.under_fallback > 0:
             raise typer.Exit(1)
