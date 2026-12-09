@@ -254,6 +254,6 @@ A pull request that touches any file under `docs/` flags the docs team. That not
 To preview the published site:
 ```bash
 cd docs
-yarn install
-yarn start        # Dev server on port 3000 (prompts for 3001 if 3000 is in use)
+npm install
+npm run start        # Dev server on port 3000 (prompts for 3001 if 3000 is in use)
 ```
