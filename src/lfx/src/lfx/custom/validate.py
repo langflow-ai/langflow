@@ -10,7 +10,7 @@ from types import FunctionType, ModuleType
 from typing import Optional, Union
 
 from langchain_core._api.deprecation import LangChainDeprecationWarning
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from lfx.custom.annotation_validation import (
     UnsafeReturnAnnotationError,
@@ -267,6 +267,26 @@ def _future_annotations_import() -> ast.ImportFrom:
     )
 
 
+def _rebuild_source_defined_models(exec_globals: dict) -> None:
+    """Resolve the deferred annotations of pydantic models defined by component source.
+
+    Exec'd classes report this module as ``__module__``, so pydantic resolves their string
+    annotations (create_class enables PEP 563) here instead of in ``exec_globals`` and the
+    models stay "not fully defined". This covers module-level models and models nested in classes.
+    """
+    module_name = exec_globals["__name__"]
+    pending = list(exec_globals.values())
+    seen: set[int] = set()
+    while pending:
+        value = pending.pop()
+        if not issubclass(type(value), type) or id(value) in seen or value.__module__ != module_name:
+            continue
+        seen.add(id(value))
+        pending.extend(type.__getattribute__(value, "__dict__").values())
+        if issubclass(value, BaseModel):
+            value.model_rebuild(raise_errors=False, _types_namespace=exec_globals)
+
+
 def create_class(code, class_name):
     """Dynamically create a class from a string of code and a specified class name.
 
@@ -359,6 +379,7 @@ def create_class(code, class_name):
         if trusted_vector_store_alias is not None:
             component_class = apply_vector_store_connection(component_class)
             exec_globals[class_name] = component_class
+        _rebuild_source_defined_models(exec_globals)
         try:
             component_mro = type.__getattribute__(component_class, "__mro__")
         except (AttributeError, TypeError):
