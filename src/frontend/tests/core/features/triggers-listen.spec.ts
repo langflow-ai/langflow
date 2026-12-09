@@ -20,10 +20,12 @@ test.describe("Listen for a test event", () => {
         timeout: 10_000,
       });
       await node.getByTestId("trigger-listen-start").click();
-      expect(server.writes).toContain(`POST /triggers/${TRIGGER_ID}/capture`);
 
       // The next poll shows the open window: a status, a countdown, and Stop.
+      // A click does not wait for its request, so check the write after the
+      // state it produces.
       await expect(listen).toHaveAttribute("data-state", "listening");
+      expect(server.writes).toContain(`POST /triggers/${TRIGGER_ID}/capture`);
       await expect(node.getByTestId("trigger-listen-status")).toContainText(
         "Listening for an event…",
       );
@@ -80,8 +82,8 @@ test.describe("Listen for a test event", () => {
         timeout: 10_000,
       });
       await node.getByTestId("trigger-listen-stop").click();
-      expect(server.writes).toContain(`DELETE /triggers/${TRIGGER_ID}/capture`);
       await expect(listen).toHaveAttribute("data-state", "canceled");
+      expect(server.writes).toContain(`DELETE /triggers/${TRIGGER_ID}/capture`);
       await expect(status).toContainText("Stopped listening.");
 
       await node.getByTestId("trigger-listen-start").click();

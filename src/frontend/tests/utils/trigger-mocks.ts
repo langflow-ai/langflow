@@ -275,7 +275,11 @@ export type TriggerMockServer = {
     triggerId: string,
     payload: Record<string, unknown>,
   ) => MockTriggerEvent;
-  /** Moves the open capture's expiry into the past, as if the window ran out. */
+  /**
+   * Moves the open capture's window into the past, as if it ran out. The
+   * window keeps its length, as on the server, so the UI still reports how
+   * long it listened.
+   */
   expireCapture: (triggerId: string) => void;
 };
 
@@ -311,7 +315,13 @@ export async function installTriggerMocks(
     },
     expireCapture: (triggerId) => {
       const open = openCaptureOf(triggerId);
-      if (open) open.expires_at = new Date(Date.now() - 1000).toISOString();
+      if (!open) return;
+      const length =
+        Date.parse(open.expires_at) -
+        Date.parse(open.started_at ?? open.expires_at);
+      const expires = Date.now() - 1000;
+      open.expires_at = new Date(expires).toISOString();
+      open.started_at = new Date(expires - length).toISOString();
     },
   };
   const secrets = new Set<string>();
