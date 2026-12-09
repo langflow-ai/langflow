@@ -29,6 +29,7 @@ router = APIRouter(tags=["APIKey"], prefix="/api_key")
 _API_KEY_STORE_BUSY = "The API key store is busy. Retry the request."
 _API_KEY_CREATE_FAILED = "Failed to create API key."
 _API_KEY_DELETE_FAILED = "Failed to delete API key."
+_API_KEY_CREATE_MUTATION_FAILED = "Failed to finalize API key creation."
 _API_KEY_MUTATION_FAILED = "Failed to finalize API key mutation."
 
 
@@ -159,7 +160,7 @@ async def create_api_key_route(
         await db.commit()
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=_API_KEY_MUTATION_FAILED) from e
+        raise HTTPException(status_code=500, detail=_API_KEY_CREATE_MUTATION_FAILED) from e
 
     await safe_identity_mutation_committed(authorization_service, mutation)
     await audit_decision(
