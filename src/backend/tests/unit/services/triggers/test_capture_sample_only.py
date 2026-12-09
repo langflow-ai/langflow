@@ -233,10 +233,17 @@ async def test_an_event_after_the_window_ended_is_kept_while_the_trigger_is_stil
     assert fake_background_service.submits == []
 
 
+@pytest.mark.parametrize("state", [TriggerState.PAUSED.value, TriggerState.PENDING.value])
 @pytest.mark.usefixtures("canvas")
-async def test_an_event_claimed_from_a_disarmed_window_is_still_kept(make_trigger, fake_background_service) -> None:
-    """A row the dispatcher held across the disarm is matched to its window by when it arrived."""
-    trigger_id = await make_trigger(**WEBHOOK, state=TriggerState.PENDING.value)
+async def test_an_event_claimed_from_a_disarmed_window_is_still_kept(
+    make_trigger, fake_background_service, state
+) -> None:
+    """A row the dispatcher held across the disarm is matched to its window by when it arrived.
+
+    Back in ``paused``, only the gate at the top of the dispatch keeps it: the
+    trigger's own state would retire it as ``trigger_paused``.
+    """
+    trigger_id = await make_trigger(**WEBHOOK, state=state)
     await _start(trigger_id)
     queued = await _append(trigger_id, "queued")
     # Claimed before the disarm, so the sweep leaves it to the dispatcher.
@@ -253,6 +260,7 @@ async def test_an_event_claimed_from_a_disarmed_window_is_still_kept(make_trigge
     await _cancel(trigger_id)
     assert await capture.disarm_ended_captures() == 1
 
+    assert (await _trigger(trigger_id)).state == state
     async with session_scope() as session:
         event = await session.get(TriggerEvent, queued)
         await dispatcher.dispatch_event(session, event)

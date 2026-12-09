@@ -989,11 +989,11 @@ async def test_claimed_cleanup_blocks_replacement_until_delete_finishes(github_r
     assert set(github_runtime.hooks) == {45}
 
 
-async def test_listening_for_a_sample_arms_the_webhook_and_disarming_deletes_it(
-    github_runtime, trigger_owner, owned_flow, client, fake_background_service
-):
-    """A saved trigger listens through a real GitHub hook, keeps the delivery, and gives the hook back."""
-    from langflow.services.database.models.trigger.model import TriggerCapture
+async def _listen_through_a_real_hook(github_runtime, trigger_owner, owned_flow, client):
+    """Arm a saved trigger for a sample, then deliver one signed issue event to its hook.
+
+    Returns the trigger id and the capture id.
+    """
     from langflow.services.triggers import capture
 
     await create_connection(trigger_owner)
@@ -1031,10 +1031,21 @@ async def test_listening_for_a_sample_arms_the_webhook_and_disarming_deletes_it(
         headers={"X-Hub-Signature-256": signature, "X-GitHub-Event": "issues", "X-GitHub-Delivery": str(uuid4())},
     )
     assert response.status_code == 202, response.text
+    return trigger.id, capture_id
+
+
+async def test_listening_for_a_sample_arms_the_webhook_and_disarming_deletes_it(
+    github_runtime, trigger_owner, owned_flow, client, fake_background_service
+):
+    """A saved trigger listens through a real GitHub hook, keeps the delivery, and gives the hook back."""
+    from langflow.services.database.models.trigger.model import TriggerCapture
+    from langflow.services.triggers import capture
+
+    trigger_id, capture_id = await _listen_through_a_real_hook(github_runtime, trigger_owner, owned_flow, client)
     assert await dispatcher.run_once(owner="github-sample-test") == 0
     assert fake_background_service.submits == []
     async with session_scope() as session:
-        event = (await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == trigger.id))).one()
+        event = (await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == trigger_id))).one()
         assert event.state == "skipped"
         assert event.error == "sample_only"
         window = await session.get(TriggerCapture, capture_id)
@@ -1043,6 +1054,39 @@ async def test_listening_for_a_sample_arms_the_webhook_and_disarming_deletes_it(
 
     assert await capture.disarm_ended_captures() == 1
     async with session_scope() as session:
-        assert (await session.get(Trigger, trigger.id)).state == "pending"
+        assert (await session.get(Trigger, trigger_id)).state == "pending"
     assert await run_cleanup_pass() == 1
     assert github_runtime.hooks == {}
+
+
+async def test_a_delivery_claimed_before_the_disarm_is_kept_not_deferred(
+    github_runtime, trigger_owner, owned_flow, client, fake_background_service
+):
+    """Back in ``pending``, a source event would wait for the trigger to be turned on, then run.
+
+    The dispatcher matches it to the window it arrived in instead, and keeps it.
+    """
+    from langflow.services.triggers import capture
+
+    trigger_id, _capture_id = await _listen_through_a_real_hook(github_runtime, trigger_owner, owned_flow, client)
+    async with session_scope() as session:
+        event = (await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == trigger_id))).one()
+        event.state = "claimed"
+        event.lease_owner = "github-sample-test"
+        event.lease_expires_at = datetime.now(timezone.utc) + timedelta(minutes=1)
+        session.add(event)
+        event_id = event.id
+    async with session_scope() as session:
+        assert await capture.cancel_capture(session, trigger_id=trigger_id) is not None
+        assert await capture.disarm_trigger(session, trigger_id=trigger_id) is True
+    async with session_scope() as session:
+        assert (await session.get(Trigger, trigger_id)).state == "pending"
+
+    async with session_scope() as session:
+        await dispatcher.dispatch_event(session, await session.get(TriggerEvent, event_id))
+
+    async with session_scope() as session:
+        event = await session.get(TriggerEvent, event_id)
+        assert event.state == "skipped"
+        assert event.error == "sample_only"
+    assert fake_background_service.submits == []

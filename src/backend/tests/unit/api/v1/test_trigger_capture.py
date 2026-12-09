@@ -306,28 +306,98 @@ async def test_turning_on_a_trigger_listening_for_a_sample_keeps_the_window(
     assert (await client.get(url, headers=logged_in_headers)).json()["state"] == "active"
 
 
+async def _left_as_it_was(trigger_id: UUID, state: str) -> None:
+    """A refused start changes nothing: the trigger keeps its state and no window opens."""
+    async with session_scope() as session:
+        assert (await session.get(Trigger, trigger_id)).state == state
+        assert (
+            await session.exec(select(TriggerCapture).where(TriggerCapture.trigger_id == trigger_id))
+        ).first() is None
+    assert "trigger:listen_start" not in await _audits(trigger_id)
+
+
 async def test_a_policy_denial_refuses_listening_as_it_refuses_enable(
     client: AsyncClient, logged_in_headers: dict[str, str], active_user, monkeypatch
 ) -> None:
-    from langflow.services.triggers import policy
+    """403 with the enable route's code, and a durable denial even with the optional audit off."""
+    from langflow.services.deps import get_settings_service
+    from lfx.services.policy_bundle import PolicyBundleService, PolicyBundleSnapshot
 
-    async def deny(context, *args, **kwargs):  # noqa: ARG001
-        if context.purpose is policy.TriggerPolicyPurpose.ENABLE:
-            raise policy.TriggerPolicyError
-
-    monkeypatch.setattr(policy, "require_trigger_allowed", deny)
+    bundle = PolicyBundleService()
+    bundle.publish(PolicyBundleSnapshot(revision=2, approved_trigger_kinds=frozenset()))
+    monkeypatch.setattr("lfx.services.deps.get_policy_bundle_service", lambda: bundle)
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTHZ_AUDIT_ENABLED", False)
     trigger_id = await _trigger(await _flow(active_user.id), active_user.id, state="paused")
 
     refused = await client.post(f"api/v1/triggers/{trigger_id}/capture", headers=logged_in_headers)
 
     assert refused.status_code == 403, refused.text
-    assert refused.json()["detail"]["code"]
+    assert refused.json()["detail"]["code"] == "policy_blocked"
+    await _left_as_it_was(trigger_id, "paused")
     async with session_scope() as session:
-        assert (await session.get(Trigger, trigger_id)).state == "paused"
-        assert (
-            await session.exec(select(TriggerCapture).where(TriggerCapture.trigger_id == trigger_id))
-        ).first() is None
-    assert "trigger:listen_start" not in await _audits(trigger_id)
+        denials = (
+            await session.exec(
+                select(AuthzAuditLog).where(
+                    AuthzAuditLog.resource_id == trigger_id, AuthzAuditLog.action == "trigger:policy_denied"
+                )
+            )
+        ).all()
+    assert len(denials) == 1
+    assert denials[0].result == "deny"
+    assert denials[0].details["purpose"] == "enable"
+    assert denials[0].user_id == active_user.id
+
+
+async def test_a_provider_ceiling_refuses_listening_and_names_the_integration(
+    client: AsyncClient, logged_in_headers: dict[str, str], active_user, monkeypatch
+) -> None:
+    from lfx.services.policy_bundle import PolicyBundleService, PolicyBundleSnapshot
+
+    bundle = PolicyBundleService()
+    bundle.publish(
+        PolicyBundleSnapshot(
+            revision=2,
+            approved_trigger_kinds=frozenset({"google.calendar"}),
+            approved_integration_provider_ids=frozenset({"slack"}),
+        )
+    )
+    monkeypatch.setattr("lfx.services.deps.get_policy_bundle_service", lambda: bundle)
+    trigger_id = await _trigger(
+        await _flow(active_user.id), active_user.id, state="paused", kind="google.calendar", provider="google"
+    )
+
+    refused = await client.post(f"api/v1/triggers/{trigger_id}/capture", headers=logged_in_headers)
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == {
+        "code": "governance_blocked",
+        "message": "The 'google' integration is not available: it is outside the approved "
+        "integration set. Ask an administrator to approve it.",
+    }
+    await _left_as_it_was(trigger_id, "paused")
+
+
+async def test_an_integration_policy_block_while_arming_answers_as_enable_does(
+    client: AsyncClient, logged_in_headers: dict[str, str], active_user, monkeypatch
+) -> None:
+    """A blocked connection action surfaces with its own error code, the shape ``/enable`` answers with."""
+    from langflow.services.triggers.service import TriggerService
+    from lfx.integrations.errors import IntegrationPolicyBlockedError
+
+    async def blocked(self, session, *, row):  # noqa: ARG001
+        raise IntegrationPolicyBlockedError(provider="slack")
+
+    monkeypatch.setattr(TriggerService, "enable", blocked)
+    trigger_id = await _trigger(await _flow(active_user.id), active_user.id, state="paused")
+
+    refused = await client.post(f"api/v1/triggers/{trigger_id}/capture", headers=logged_in_headers)
+
+    assert refused.status_code == 403, refused.text
+    detail = refused.json()["detail"]
+    assert detail["error_code"] == IntegrationPolicyBlockedError.code
+    assert detail["provider"] == "slack"
+    assert detail["hint"]
+    await _left_as_it_was(trigger_id, "paused")
 
 
 async def test_a_subscription_that_fails_after_arming_returns_the_trigger(
