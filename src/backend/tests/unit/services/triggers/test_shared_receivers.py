@@ -506,6 +506,94 @@ async def test_a_get_cannot_carry_routes(client, shared, member) -> None:
     assert _reasons(shared.audit) == ["verifier_error"]
 
 
+@pytest.mark.parametrize("method", ["POST", "GET"])
+async def test_the_kill_switch_closes_the_shared_branch_before_the_provider_sees_it(
+    client, shared, member, monkeypatch, method
+) -> None:
+    trigger_id = await member()
+    monkeypatch.setattr(get_settings_service().settings, "trigger_ingress_enabled", False)
+
+    if method == "POST":
+        response = await _deliver(client, shared.url, {"id": "item-13", "topic": "orders"})
+    else:
+        response = await client.get(shared.url, params={"proof": SECRET, "challenge": "12345"})
+
+    assert response.status_code == 404
+    assert response.json() == NOT_FOUND
+    assert shared.state.hook_bodies == []
+    shared.audit.assert_not_awaited()
+    assert await _events(trigger_id) == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"response_status": 500}, id="status-500"),
+        pytest.param({"response_status": "200"}, id="status-not-int"),
+        pytest.param({"response_status": 204, "response_body": "x"}, id="204-with-body"),
+        pytest.param({"response_body": "x" * 5000}, id="body-over-4096-bytes"),
+        pytest.param({"response_media_type": "text/html"}, id="unsupported-media-type"),
+        pytest.param({"response_media_type": ["text/plain"]}, id="unhashable-media-type"),
+        pytest.param({"routes": None, "handshake": "ok", "handshake_media_type": "text/html"}, id="handshake-html"),
+        pytest.param(
+            {"routes": None, "handshake": "ok", "handshake_media_type": ["text/plain"]},
+            id="handshake-unhashable-media-type",
+        ),
+        pytest.param({"routes": None, "handshake": "x" * 5000}, id="handshake-over-4096-bytes"),
+    ],
+)
+async def test_an_acknowledgment_outside_the_bounds_is_an_audited_404(client, shared, member, overrides) -> None:
+    trigger_id = await member()
+    routes = AsyncMock(return_value=[])
+    fields = {
+        "receiver": shared.receiver,
+        "routes": routes,
+        "response_status": 200,
+        "response_media_type": "text/plain",
+        "response_body": "",
+    }
+    fields.update(overrides)
+    shared.state.delivery = SharedDelivery(**fields)
+
+    response = await _deliver(client, shared.url, {"id": "item-14", "topic": "orders"})
+
+    assert response.status_code == 404
+    assert response.json() == NOT_FOUND
+    routes.assert_not_awaited()
+    assert await _events(trigger_id) == []
+    assert _reasons(shared.audit) == ["verifier_error"]
+
+
+async def test_members_are_locked_in_trigger_id_order(client, shared, member, monkeypatch) -> None:
+    """Two deliveries to one receiver lock members in the same order, so they cannot deadlock."""
+    trigger_ids = [await member() for _ in range(3)]
+    real = source_delivery.append_and_advance
+    locked: list = []
+
+    async def spy(session, *, trigger_id, **kwargs):
+        locked.append(trigger_id)
+        return await real(session, trigger_id=trigger_id, **kwargs)
+
+    async def routes(session, body):  # noqa: ARG001
+        return [
+            SharedRoute(
+                trigger_id=trigger_id,
+                items=(_item(body),),
+                expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+            )
+            for trigger_id in sorted(trigger_ids, reverse=True)
+        ]
+
+    monkeypatch.setattr(source_delivery, "append_and_advance", spy)
+    shared.state.routes = routes
+
+    response = await _deliver(client, shared.url, {"id": "item-15", "topic": "orders"})
+
+    assert response.status_code == 200, response.text
+    assert locked == sorted(trigger_ids)
+    assert shared.audit.await_args_list[-1].kwargs["fanout"].matched == tuple(sorted(trigger_ids))
+
+
 # --------------------------------------------------------------------------- #
 # Leaving a shared receiver
 # --------------------------------------------------------------------------- #

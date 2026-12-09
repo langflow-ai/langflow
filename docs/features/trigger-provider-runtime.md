@@ -175,6 +175,9 @@ collapse the repeat for each member.
 Members do not get their own savepoints. On SQLite, a savepoint opened before
 the transaction's first write starts the transaction itself, and releasing it
 commits. An early member would then be durable even when a later member failed.
+The route appends members in trigger ID order, whatever order the provider
+lists them in, so two deliveries to one receiver lock members in the same order
+and cannot deadlock on each other.
 
 The audit row uses `trigger_ingress:{provider}` as its object. Its details hold
 the receiver, the public ID, the matched, created, and skipped counts, and up

@@ -165,13 +165,16 @@ async def fan_out(session: AsyncSession, *, provider: str, routes: Sequence[Shar
     before the transaction's first write starts the transaction itself, and
     releasing it commits. The first member would then be durable even when a
     later member's write failed and the provider was told to retry.
+
+    Members are locked in trigger id order, whatever order the provider listed
+    them in, so two deliveries to one receiver cannot deadlock on each other.
     """
     from langflow.services.triggers.source_delivery import append_and_advance
 
     matched: list[UUID] = []
     skipped: list[UUID] = []
     created = 0
-    for route in routes:
+    for route in sorted(routes, key=lambda route: route.trigger_id):
         if not route.items:
             continue
         if not await _is_member(session, provider=provider, trigger_id=route.trigger_id):

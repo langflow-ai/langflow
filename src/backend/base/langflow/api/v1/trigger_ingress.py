@@ -461,6 +461,7 @@ def _valid_shared_delivery(delivery: object, *, method: str) -> bool:
         return (
             delivery.routes is None
             and _bounded_provider_text(delivery.handshake)
+            and isinstance(delivery.handshake_media_type, str)
             and delivery.handshake_media_type in {"application/json", "text/plain"}
         )
     return (
@@ -468,6 +469,7 @@ def _valid_shared_delivery(delivery: object, *, method: str) -> bool:
         and callable(delivery.routes)
         and isinstance(delivery.response_status, int)
         and delivery.response_status in {200, 202, 204}
+        and isinstance(delivery.response_media_type, str)
         and delivery.response_media_type in {"application/json", "text/plain"}
         and _bounded_provider_text(delivery.response_body)
         and not (delivery.response_status == status.HTTP_204_NO_CONTENT and delivery.response_body is not None)
