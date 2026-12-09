@@ -1439,13 +1439,17 @@ class FileSystemToolComponent(Component):
             # The discovered name must be allowed too: a symlink named
             # `.components` (or `.lfsig`) resolving to an allowed target
             # must not surface through glob when read_file and grep reject
-            # the discovered name. Keeping the resolved-path check below
-            # keeps aliases whose lexical name and target are both allowed.
+            # the discovered name. The lexical prune predicate mirrors the
+            # walk's own dir-entry rule (reserved segments and denied path
+            # fragments), so an alias is dropped exactly when the walk
+            # would have pruned a directory with that name; credential
+            # rules stay on the resolved path below, and aliases whose
+            # lexical name and target are both allowed still match.
             try:
                 discovered_rel = str(match.relative_to(root_resolved))
             except ValueError:
                 discovered_rel = None
-            if discovered_rel is not None and _check_deny_list(discovered_rel):
+            if discovered_rel is not None and _subtree_denied(discovered_rel):
                 continue
             if resolved_match is None:
                 continue
