@@ -6,12 +6,15 @@ import {
   listConnections,
   listIntegrations,
 } from "@/controllers/API/queries/connections/api";
+import { connectionsKeys } from "@/controllers/API/queries/connections/keys";
 import type {
   ConnectionRead,
   IntegrationProviderRead,
+  RestrictedIntegrationProviderRead,
 } from "@/controllers/API/queries/connections/types";
 import useAlertStore from "@/stores/alertStore";
 import useAuthStore from "@/stores/authStore";
+import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import ConnectionRefComponent from "../index";
 
 jest.mock("@/controllers/API/queries/connections/api", () => ({
@@ -42,6 +45,7 @@ jest.mock(
                 .join(", ")}
             </p>
             <p>{props.deploymentContext}</p>
+            <p data-testid="dialog-flow-scope">{props.providerScope?.flowId}</p>
             {props.canCreateInstance && <p>Instance sharing available</p>}
             <button type="button" onClick={() => props.onOpenChange(false)}>
               Cancel
@@ -65,6 +69,9 @@ jest.mock(
 const mockListConnections = jest.mocked(listConnections);
 const mockListIntegrations = jest.mocked(listIntegrations);
 const GOOGLE_SEND = "https://www.googleapis.com/auth/gmail.send";
+const FLOW_ID = "flow-1";
+const RESTRICTED_TEXT =
+  "Your organization has turned off Google Workspace. Contact your administrator.";
 
 const google: IntegrationProviderRead = {
   provider_id: "google",
@@ -96,47 +103,70 @@ function connection(overrides: Partial<ConnectionRead> = {}): ConnectionRead {
   };
 }
 
+const restrictedGoogle: RestrictedIntegrationProviderRead = {
+  provider_id: "google",
+  display_name: "Google Workspace",
+  icon: "Google",
+  reason: "organization_policy",
+};
+
 let mockCreatedConnection = connection();
+
+function Picker({
+  id = "canvas-connection",
+  onChange,
+  ...props
+}: Record<string, unknown> & { id?: string; onChange: jest.Mock }) {
+  const [value, setValue] = useState((props.value as string | undefined) ?? "");
+  return (
+    <ConnectionRefComponent
+      id={id}
+      editNode={false}
+      disabled={false}
+      provider="google"
+      requiredScopes={[GOOGLE_SEND]}
+      {...props}
+      value={value}
+      handleOnNewValue={(update) => {
+        onChange(update);
+        setValue(update.value);
+      }}
+    />
+  );
+}
+
+function newClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
 
 function renderPicker(props: Record<string, unknown> = {}) {
   const handleOnNewValue = jest.fn();
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  function Picker() {
-    const [value, setValue] = useState(
-      (props.value as string | undefined) ?? "",
-    );
-    return (
-      <ConnectionRefComponent
-        id="canvas-connection"
-        editNode={false}
-        disabled={false}
-        provider="google"
-        requiredScopes={[GOOGLE_SEND]}
-        {...props}
-        value={value}
-        handleOnNewValue={(update) => {
-          handleOnNewValue(update);
-          setValue(update.value);
-        }}
-      />
-    );
-  }
+  const client = newClient();
   const result = render(
     <QueryClientProvider client={client}>
-      <Picker />
+      <Picker {...props} onChange={handleOnNewValue} />
     </QueryClientProvider>,
   );
   return { ...result, client, handleOnNewValue };
 }
 
+/** The Add connection button inside the picker's dropdown. */
+const popoverAdd = () => screen.getByTestId("add-connection-canvas-connection");
+const inlineAdd = () =>
+  screen.queryByTestId("add-connection-inline-canvas-connection");
+
 async function openCreation(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("combobox"));
-  const add = await screen.findByRole("button", { name: "Add connection" });
-  await waitFor(() => expect(add).toBeEnabled());
-  await user.click(add);
+  await waitFor(() => expect(popoverAdd()).toBeEnabled());
+  await user.click(popoverAdd());
   return screen.findByRole("dialog", { name: "Add connection" });
+}
+
+/** Open the dropdown and wait until the catalog says the provider is usable. */
+async function waitForCatalog(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("combobox"));
+  await waitFor(() => expect(popoverAdd()).toBeEnabled());
+  await user.keyboard("{Escape}");
 }
 
 describe("canvas connection creation", () => {
@@ -150,10 +180,12 @@ describe("canvas connection creation", () => {
       userData: { id: "user-1", is_superuser: false } as never,
     });
     useAlertStore.setState({ errorData: { title: "", list: [] } });
+    useFlowsManagerStore.setState({ currentFlowId: FLOW_ID });
     mockCreatedConnection = connection();
     mockListConnections.mockResolvedValue([]);
     mockListIntegrations.mockResolvedValue({
       providers: [google],
+      restricted_providers: [],
       deployment_context: "hosted",
     });
   });
@@ -166,12 +198,177 @@ describe("canvas connection creation", () => {
 
     expect(within(dialog).getByText("google")).toBeVisible();
     expect(within(dialog).getByText("hosted")).toBeVisible();
+    expect(within(dialog).getByTestId("dialog-flow-scope")).toHaveTextContent(
+      FLOW_ID,
+    );
     expect(
       within(dialog).queryByText("Instance sharing available"),
     ).not.toBeInTheDocument();
-    expect(mockListIntegrations).toHaveBeenCalledWith({
-      provider: "google",
-      includeBlocked: undefined,
+  });
+
+  it("reads availability for the open flow before the picker is opened", async () => {
+    const { client } = renderPicker();
+
+    await waitFor(() =>
+      expect(mockListIntegrations).toHaveBeenCalledWith({
+        flowId: FLOW_ID,
+        projectId: undefined,
+      }),
+    );
+    expect(screen.getByRole("combobox")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    // The sidebar reads the same key, so the canvas and the palette share
+    // one answer and one request.
+    await waitFor(() =>
+      expect(
+        client.getQueryData(
+          connectionsKeys.integrations(undefined, false, { flowId: FLOW_ID }),
+        ),
+      ).toBeDefined(),
+    );
+  });
+
+  it("reads the catalog once for every connection field on the flow", async () => {
+    const client = newClient();
+    render(
+      <QueryClientProvider client={client}>
+        <Picker id="first" onChange={jest.fn()} />
+        <Picker id="second" onChange={jest.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByTestId("add-connection-inline-first"),
+    ).toBeVisible();
+    expect(screen.getByTestId("add-connection-inline-second")).toBeVisible();
+    expect(mockListIntegrations).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the provider by its display name when it has no connections", async () => {
+    const user = userEvent.setup();
+    renderPicker();
+
+    await user.click(screen.getByRole("combobox"));
+
+    expect(await screen.findByText("No Google connections yet.")).toBeVisible();
+  });
+
+  describe("inline Add connection", () => {
+    it("opens the dialog from under an empty field without the dropdown", async () => {
+      const user = userEvent.setup();
+      renderPicker();
+
+      const add = await screen.findByTestId(
+        "add-connection-inline-canvas-connection",
+      );
+      expect(add).toHaveAccessibleName("Add connection");
+      await user.click(add);
+
+      expect(
+        await screen.findByRole("dialog", { name: "Add connection" }),
+      ).toBeVisible();
+      // The modal hides the canvas from the accessibility tree.
+      expect(screen.getByTestId("canvas-connection")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(inlineAdd()).toHaveFocus());
+    });
+
+    it("selects the new connection and returns focus to the picker", async () => {
+      const user = userEvent.setup();
+      const { handleOnNewValue } = renderPicker();
+      await user.click(
+        await screen.findByTestId("add-connection-inline-canvas-connection"),
+      );
+
+      await user.click(
+        await screen.findByRole("button", { name: "Finish authorization" }),
+      );
+
+      expect(handleOnNewValue).toHaveBeenCalledWith({ value: "google/new" });
+      expect(inlineAdd()).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus());
+    });
+
+    it("is offered when the only connection cannot run the action", async () => {
+      mockListConnections.mockResolvedValue([
+        connection({ id: "old", name: "old", status: "expired" }),
+      ]);
+      renderPicker({ value: "google/old" });
+
+      expect(
+        await screen.findByTestId("add-connection-inline-canvas-connection"),
+      ).toBeEnabled();
+    });
+
+    it("stays out of the way once a usable connection exists", async () => {
+      const user = userEvent.setup();
+      mockListConnections.mockResolvedValue([
+        connection({ id: "work", name: "work" }),
+      ]);
+      renderPicker();
+
+      await waitForCatalog(user);
+
+      expect(inlineAdd()).not.toBeInTheDocument();
+    });
+
+    it("waits for the connection list before offering creation", async () => {
+      const user = userEvent.setup();
+      mockListConnections.mockReturnValue(new Promise(() => {}));
+      renderPicker();
+
+      await waitForCatalog(user);
+
+      expect(inlineAdd()).not.toBeInTheDocument();
+    });
+
+    it("is not offered while provider availability is loading", () => {
+      mockListIntegrations.mockReturnValue(new Promise(() => {}));
+      renderPicker();
+
+      expect(inlineAdd()).not.toBeInTheDocument();
+    });
+  });
+
+  describe("a provider the organization turned off", () => {
+    beforeEach(() => {
+      mockListIntegrations.mockResolvedValue({
+        providers: [],
+        restricted_providers: [restrictedGoogle],
+        deployment_context: "hosted",
+      });
+    });
+
+    it("explains the restriction under the field and describes the picker with it", async () => {
+      renderPicker();
+
+      const note = await screen.findByTestId(
+        "connection-restricted-canvas-connection",
+      );
+      expect(note).toHaveTextContent(RESTRICTED_TEXT);
+      expect(screen.getByRole("combobox")).toHaveAccessibleDescription(
+        RESTRICTED_TEXT,
+      );
+      expect(inlineAdd()).not.toBeInTheDocument();
+    });
+
+    it("keeps Add connection disabled in the dropdown and says why", async () => {
+      const user = userEvent.setup();
+      renderPicker();
+      await screen.findByTestId("connection-restricted-canvas-connection");
+
+      await user.click(screen.getByRole("combobox"));
+
+      expect(popoverAdd()).toBeDisabled();
+      expect(screen.getAllByText(RESTRICTED_TEXT)).toHaveLength(2);
+      expect(
+        screen.getByText("No Google Workspace connections yet."),
+      ).toBeVisible();
     });
   });
 
@@ -210,19 +407,25 @@ describe("canvas connection creation", () => {
 
   it("does not offer blocked providers even when a stale component remains", async () => {
     const user = userEvent.setup();
+    // A server that predates the restricted list cannot say why.
     mockListIntegrations.mockResolvedValue({ providers: [] });
     renderPicker();
 
     await user.click(screen.getByRole("combobox"));
 
     expect(
-      await screen.findByRole("button", { name: "Add connection" }),
-    ).toBeDisabled();
-    expect(
       await screen.findByText(
         "This integration is unavailable. An administrator controls which providers and actions can be used.",
       ),
     ).toBeVisible();
+    expect(popoverAdd()).toBeDisabled();
+    expect(inlineAdd()).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("connection-restricted-canvas-connection"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox")).not.toHaveAttribute(
+      "aria-describedby",
+    );
   });
 
   it("does not open creation while provider availability is loading", async () => {
@@ -232,9 +435,7 @@ describe("canvas connection creation", () => {
 
     await user.click(screen.getByRole("combobox"));
 
-    expect(
-      screen.getByRole("button", { name: "Add connection" }),
-    ).toBeDisabled();
+    expect(popoverAdd()).toBeDisabled();
   });
 
   it("explains a failed provider lookup and refresh retries it", async () => {
@@ -250,17 +451,12 @@ describe("canvas connection creation", () => {
         { timeout: 4000 },
       ),
     ).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Add connection" }),
-    ).toBeDisabled();
+    expect(popoverAdd()).toBeDisabled();
+    expect(inlineAdd()).not.toBeInTheDocument();
     mockListIntegrations.mockResolvedValue({ providers: [google] });
     await user.click(screen.getByRole("button", { name: "Refresh" }));
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Add connection" }),
-      ).toBeEnabled(),
-    );
+    await waitFor(() => expect(popoverAdd()).toBeEnabled());
   });
 
   it.each([
@@ -297,9 +493,8 @@ describe("canvas connection creation", () => {
     renderPicker();
     screen.getByRole("combobox").focus();
     await user.keyboard("{Enter}");
-    const add = await screen.findByRole("button", { name: "Add connection" });
-    await waitFor(() => expect(add).toBeEnabled());
-    add.focus();
+    await waitFor(() => expect(popoverAdd()).toBeEnabled());
+    popoverAdd().focus();
     await user.keyboard("{Enter}");
     expect(
       await screen.findByRole("dialog", { name: "Add connection" }),
@@ -315,5 +510,6 @@ describe("canvas connection creation", () => {
 
     expect(screen.getByRole("combobox")).toBeDisabled();
     expect(mockListIntegrations).not.toHaveBeenCalled();
+    expect(inlineAdd()).not.toBeInTheDocument();
   });
 });
