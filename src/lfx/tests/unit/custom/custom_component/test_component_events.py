@@ -287,9 +287,7 @@ async def test_public_run_stores_only_the_redacted_error(monkeypatch):
     sent = _record_sent_messages(monkeypatch)
     component = ComponentForTesting()
     component.set_event_manager(create_default_event_manager(asyncio.Queue()))
-    component._vertex = _vertex_on_graph(
-        expose_error_details=False, flow_id="visitor-virtual-flow", source_flow_id="public-flow"
-    )
+    component._vertex = _vertex_on_graph(expose_error_details=False, flow_id=str(uuid4()), source_flow_id=str(uuid4()))
 
     stored = await _send_component_error(component)
 

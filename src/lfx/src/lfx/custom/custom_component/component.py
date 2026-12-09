@@ -2733,7 +2733,9 @@ class Component(CustomComponent):
         # The API sets the caller's error policy on the graph: True for the flow's
         # owner, False for anyone else (a public visitor, a signed-in non-owner, a
         # delegated caller). A runtime that never sets it, such as lfx serve, keeps
-        # the full error for every failure except the typed ones below.
+        # the full error for every failure except the typed ones below. A typed error
+        # is redacted in the stream and in the component status under every policy
+        # except the owner's; only the stored message keeps the full diagnostic.
         expose_error_details = getattr(getattr(self, "graph", None), "expose_error_details", None)
         client_error = None
         untyped_error = False
