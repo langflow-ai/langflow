@@ -1,6 +1,7 @@
 """Guardrails with a Decision Model, run through the real decision adapters with only the HTTP transport replaced."""
 
 import os
+import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -821,6 +822,29 @@ def test_ai_checks_fail_when_a_provider_refuses(transport, provider):
         f"Guardrail evaluation could not complete: {provider} declined to answer the PII check"
     )
     assert statuses(verdict) == {"PII": "refused", "Jailbreak": "not_requested", "Prompt Injection": "not_requested"}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"input_text": "   "}, "Input text is empty. Please provide valid text for guardrail validation."),
+        (
+            {"enabled_guardrails": [], "enable_custom_guardrail": True, "custom_guardrail_explanation": "  "},
+            "No guardrails enabled. Please select at least one guardrail to validate.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("evaluator", ["Decision Model", "Language Model"])
+def test_ai_checks_reject_empty_text_and_no_guardrails_as_the_language_model_path_does(
+    transport, overrides, message, evaluator
+):
+    """A blank Custom Guardrail description doesn't count as a guardrail, so nothing is left to check."""
+    kwargs = {**settings(checking_method="AI checks", **overrides), "model_evaluator": evaluator}
+    component = GuardrailsV2Component(**kwargs, model=FakeListChatModel(responses=["NO\nClear."]))
+    with pytest.raises(ValueError, match=re.escape(message)):
+        component._pre_run_setup()
+    assert component.status == f"ERROR: {message}"
+    assert transport.calls == []
 
 
 def test_ai_checks_fail_when_the_text_is_over_the_model_evaluation_limit(transport):
