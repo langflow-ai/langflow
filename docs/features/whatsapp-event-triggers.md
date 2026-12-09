@@ -118,6 +118,9 @@ catalogs.
   failed trigger in three flows through the real reconciler. It checks one
   signed batch, each trigger's own ledger rows, retry dedupe, one flow run per
   trigger, and delivery to the others after the received trigger is paused.
+  It then deletes the combined trigger's flow, which hands the receiver to
+  the failed trigger, and the failed trigger's flow, which queues one
+  cleanup.
   The policy test there blocks a failed trigger with the combined trigger's
   policy key.
 - `src/frontend/tests/core/features/sidebar-whatsapp-triggers.spec.ts` checks
