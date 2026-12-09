@@ -59,6 +59,7 @@ ON_MISSING_DEFAULT = "default"
 STRUCTURED_OUTPUT_TYPES = frozenset({"Data", "JSON", "DataFrame", "Table"})
 _JSON_INPUT_TYPES = frozenset({"Data", "JSON"})
 _TABLE_INPUT_TYPES = frozenset({"DataFrame", "Table"})
+_MESSAGE_INPUT_TYPES = frozenset({"Message"})
 #: Field types that never take a mapped value, even when they declare a JSON or Table handle.
 _UNMAPPABLE_FIELD_TYPES = frozenset(
     {"auth", "code", "connect", "connection_ref", "file", "mcp", "model", "mustache", "prompt", "tools"}
@@ -90,6 +91,16 @@ class FieldMappingTargetKind(str, Enum):
     BOOLEAN = "boolean"
     JSON = "json"
     TABLE = "table"
+    #: Only for a handle that also accepts JSON or a Table; see ``choose_target_kind``.
+    MESSAGE = "message"
+
+
+_SCALAR_KINDS = {
+    "str": FieldMappingTargetKind.TEXT,
+    "int": FieldMappingTargetKind.INTEGER,
+    "float": FieldMappingTargetKind.NUMBER,
+    "bool": FieldMappingTargetKind.BOOLEAN,
+}
 
 
 class FieldMapping(BaseModel):
@@ -201,9 +212,9 @@ def is_structured_output(output_types: Sequence[str] | None) -> bool:
 
 def _classify_target(
     field: Mapping[str, Any] | None, *, node_tool_mode: bool
-) -> tuple[FieldMappingTargetKind | None, str | None]:
+) -> tuple[tuple[FieldMappingTargetKind, ...], str | None]:
     if not isinstance(field, Mapping):
-        return None, "it is not an input of that component"
+        return (), "it is not an input of that component"
     reason = None
     field_type = field.get("type")
     input_types = set(field.get("input_types") or ())
@@ -220,30 +231,32 @@ def _classify_target(
     elif isinstance(field.get("options"), list):
         reason = "it is a dropdown"
     if reason:
-        return None, reason
+        return (), reason
 
-    scalar_kinds = {
-        "str": FieldMappingTargetKind.TEXT,
-        "int": FieldMappingTargetKind.INTEGER,
-        "float": FieldMappingTargetKind.NUMBER,
-        "bool": FieldMappingTargetKind.BOOLEAN,
-    }
-    if field_type in scalar_kinds:
-        return scalar_kinds[field_type], None
-    if field_type not in _UNMAPPABLE_FIELD_TYPES:
-        if input_types & _JSON_INPUT_TYPES:
-            return FieldMappingTargetKind.JSON, None
-        if input_types & _TABLE_INPUT_TYPES:
-            return FieldMappingTargetKind.TABLE, None
-    return None, f"a {field_type or 'untyped'} field cannot receive a mapped value"
+    if field_type in _SCALAR_KINDS:
+        # The scalar type wins: a text field that also accepts JSON receives text.
+        return (_SCALAR_KINDS[field_type],), None
+    if field_type not in _UNMAPPABLE_FIELD_TYPES and input_types & (_JSON_INPUT_TYPES | _TABLE_INPUT_TYPES):
+        accepted = (
+            (FieldMappingTargetKind.JSON, _JSON_INPUT_TYPES),
+            (FieldMappingTargetKind.TABLE, _TABLE_INPUT_TYPES),
+            (FieldMappingTargetKind.MESSAGE, _MESSAGE_INPUT_TYPES),
+        )
+        return tuple(kind for kind, types in accepted if input_types & types), None
+    return (), f"a {field_type or 'untyped'} field cannot receive a mapped value"
 
 
-def mapping_target_kind(
+def mapping_target_kinds(
     field: Mapping[str, Any] | None, *, node_tool_mode: bool = False
-) -> FieldMappingTargetKind | None:
-    """How a mapped value is converted for this template field, or None when the field is not mappable."""
-    kind, _ = _classify_target(field, node_tool_mode=node_tool_mode)
-    return kind
+) -> tuple[FieldMappingTargetKind, ...]:
+    """The kinds of value this template field accepts, or an empty tuple when it is not mappable.
+
+    A text, number, or true or false field accepts one kind. A field with a handle
+    accepts every kind among JSON, Table, and Message that its ``input_types``
+    name, and ``choose_target_kind`` picks one for each value.
+    """
+    kinds, _ = _classify_target(field, node_tool_mode=node_tool_mode)
+    return kinds
 
 
 def mapping_target_problem(field: Mapping[str, Any] | None, *, node_tool_mode: bool = False) -> str | None:
@@ -394,6 +407,44 @@ def _as_boolean(value: Any) -> bool:
     raise IncompatibleValueError(_EXPECTS_BOOLEAN, value)
 
 
+def _is_rows(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(row, dict) for row in value)
+
+
+def _is_scalar(value: Any) -> bool:
+    return value is None or isinstance(value, str | int | float | bool)
+
+
+def choose_target_kind(value: Any, kinds: Sequence[FieldMappingTargetKind]) -> FieldMappingTargetKind:
+    """Pick the kind ``value`` becomes, among the kinds its input accepts.
+
+    A field with one kind always gets that kind. Otherwise the value's shape
+    decides: a list of objects (an empty list included) becomes a Table, an object
+    becomes JSON, and text, a number, true or false, or null becomes a Message,
+    each only when the input accepts that kind. Any other value becomes JSON as
+    ``{"result": value}`` when the input accepts JSON, or else Message text.
+
+    Raises:
+        ValueError: ``kinds`` is empty, so the field is not mappable.
+    """
+    if not kinds:
+        msg = "the field accepts no mapped value"
+        raise ValueError(msg)
+    if len(kinds) == 1:
+        return kinds[0]
+    plain = _to_plain(value)
+    if FieldMappingTargetKind.TABLE in kinds and _is_rows(plain):
+        return FieldMappingTargetKind.TABLE
+    if FieldMappingTargetKind.JSON in kinds and isinstance(plain, dict):
+        return FieldMappingTargetKind.JSON
+    if FieldMappingTargetKind.MESSAGE in kinds and _is_scalar(plain):
+        return FieldMappingTargetKind.MESSAGE
+    for fallback in (FieldMappingTargetKind.JSON, FieldMappingTargetKind.MESSAGE):
+        if fallback in kinds:
+            return fallback
+    return kinds[0]
+
+
 def convert_mapped_value(value: Any, kind: FieldMappingTargetKind, *, input_type: str | None = None) -> Any:
     """Convert the value read from a path for an input of the given kind.
 
@@ -401,9 +452,9 @@ def convert_mapped_value(value: Any, kind: FieldMappingTargetKind, *, input_type
         IncompatibleValueError: The value cannot become that kind.
     """
     plain = _to_plain(value)
-    if kind is FieldMappingTargetKind.TEXT:
+    if kind is FieldMappingTargetKind.TEXT or kind is FieldMappingTargetKind.MESSAGE:
         text = _as_text(plain)
-        if input_type == "MessageInput":
+        if kind is FieldMappingTargetKind.MESSAGE or input_type == "MessageInput":
             from lfx.schema.message import Message
 
             return Message.model_validate({"text": text})
@@ -416,7 +467,7 @@ def convert_mapped_value(value: Any, kind: FieldMappingTargetKind, *, input_type
         return _as_boolean(plain)
     if kind is FieldMappingTargetKind.JSON:
         return Data(data=plain if isinstance(plain, dict) else {"result": plain})
-    if isinstance(plain, list) and all(isinstance(row, dict) for row in plain):
+    if _is_rows(plain):
         return DataFrame(data=plain)
     raise IncompatibleValueError(_EXPECTS_TABLE, plain)
 
@@ -549,12 +600,13 @@ def apply_field_mapping(value: Any, edge: Edge, *, source: Vertex, target: Verte
         raise FieldMappingError(msg)
 
     field = template.get(field_name) if field_name else None
-    kind, problem = _classify_target(field, node_tool_mode=bool(target.data.get("node", {}).get("tool_mode")))
-    if kind is None or not isinstance(field, Mapping):
+    kinds, problem = _classify_target(field, node_tool_mode=bool(target.data.get("node", {}).get("tool_mode")))
+    if not kinds or not isinstance(field, Mapping):
         msg = f"Could not map {subject}: {problem}."
         raise FieldMappingError(msg)
     input_type = field.get("_input_type")
     try:
+        kind = choose_target_kind(lookup.value, kinds)
         return convert_mapped_value(lookup.value, kind, input_type=input_type)
     except IncompatibleValueError as exc:
         msg = f"Could not map {subject}: {exc}."

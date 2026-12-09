@@ -9,7 +9,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from lfx.components.input_output import TextOutputComponent
+from lfx.components.input_output import ChatOutput, TextOutputComponent
+from lfx.components.processing.parser import ParserComponent
 from lfx.components.triggers.inbound_webhook_trigger import InboundWebhookTriggerComponent
 from lfx.graph import Graph
 from lfx.graph.edge.field_mapping import FieldMappingError
@@ -19,7 +20,7 @@ from lfx.schema.message import Message
 from lfx.services.cache.utils import CacheMiss
 
 sys.path.insert(0, str(Path(__file__).parent / "edge"))
-from _field_mapping_components import mapped_graph, mapping, run
+from _field_mapping_components import EventSource, connect, mapped_graph, mapping, run
 
 EVENT = {
     "payload": {
@@ -67,6 +68,28 @@ async def test_a_table_output_is_read_by_row():
 
     assert received["text"] == "two"
     assert received["count"] == 2
+
+
+async def test_a_handle_that_takes_several_kinds_gets_the_kind_that_fits_the_value():
+    """Parser takes JSON or a Table, and Chat Output also takes a Message; the value's shape picks one."""
+    event = {"payload": {"text": "hello", "items": [{"n": "a"}, {"n": "b"}], "profile": {"n": "c"}}}
+    graph = Graph()
+    graph.add_component(EventSource(_id="source", event=json.dumps(event)), "source")
+    graph.add_component(ParserComponent(_id="rows", pattern="{n}"), "rows")
+    graph.add_component(ParserComponent(_id="profile", pattern="{n}"), "profile")
+    graph.add_component(ChatOutput(_id="chat"), "chat")
+    connect(graph, "source", "event_data", "rows", "input_data", mapping("payload", "items"))
+    connect(graph, "source", "event_data", "profile", "input_data", mapping("payload", "profile"))
+    connect(graph, "source", "event_data", "chat", "input_value", mapping("payload", "text"))
+    graph.prepare()
+
+    async for _ in graph.async_start():
+        pass
+
+    assert isinstance(graph.get_vertex("rows").params["input_data"], DataFrame)
+    assert graph.get_vertex("rows").results["parsed_text"].text == "a\nb"
+    assert graph.get_vertex("profile").results["parsed_text"].text == "c"
+    assert graph.get_vertex("chat").results["message"].text == "hello"
 
 
 async def test_whole_output_edges_still_pass_the_whole_value():

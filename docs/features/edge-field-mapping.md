@@ -51,18 +51,23 @@ the field from that run's live upstream value.
 The source output must be structured: its types include `JSON`, `Data`,
 `Table`, or `DataFrame`. A `Message` output has no fields to map.
 
-The target field decides how the value is converted:
+The target field decides which kinds of value it accepts:
 
-| Target field | Kind |
+| Target field | Kinds |
 | --- | --- |
 | `type` is `str`, including `MessageTextInput`, `MultilineInput`, and `MessageInput` | Text |
 | `type` is `int` | Whole number |
 | `type` is `float` | Number |
 | `type` is `bool` | True or false |
-| `input_types` includes `Data` or `JSON` | JSON |
-| `input_types` includes `DataFrame` or `Table` | Table |
+| Any other field whose `input_types` include `Data`, `JSON`, `DataFrame`, or `Table` | Each of JSON (`Data` or `JSON`), Table (`DataFrame` or `Table`), and Message (`Message`) that `input_types` names |
 
 The scalar type wins, so a `str` field that also accepts `Data` receives text.
+A field whose only structured type is `Message` can't receive a mapped value.
+
+Many handles accept more than one kind. Parser takes JSON or a Table. Loop,
+Chat Output, Type Convert, Save File, and Split Text also take a Message. For
+these fields, the shape of each run's value picks the kind, as described in
+[Converting the value](#converting-the-value).
 
 A connection can't carry a mapping into:
 
@@ -126,6 +131,20 @@ text.
 | JSON | Object | `Data` with that object. |
 | | Any other value | `Data` with `{"result": value}`. |
 | Table | List of objects, including an empty list | A `DataFrame`. |
+| Message | Any value | A `Message` whose text follows the Text rules. |
+
+A field that accepts several kinds picks one for each value, in this order:
+
+1. A list of objects, including an empty list, becomes a Table when the field
+   accepts a Table.
+2. An object becomes JSON when the field accepts JSON.
+3. Text, a number, `true`, `false`, or `null` becomes a Message when the field
+   accepts a Message.
+4. Any other value becomes JSON, as `{"result": value}`, when the field accepts
+   JSON. Otherwise it becomes Message text.
+
+So `payload.items`, a list of objects, reaches Parser or Loop as a table with
+one row per item, and `payload.text` reaches Chat Output as a message.
 
 Anything else stops the run, even with `"onMissing": "default"`, because the
 field is present but holds the wrong kind of value. Booleans are never numbers.

@@ -18,12 +18,13 @@ from lfx.graph.edge.field_mapping import (
     FieldMappingError,
     FieldMappingTargetKind,
     IncompatibleValueError,
+    choose_target_kind,
     convert_mapped_value,
     explain_missing_field,
     format_field_path,
     is_structured_output,
     lookup_field,
-    mapping_target_kind,
+    mapping_target_kinds,
     mapping_target_problem,
     normalize_structured_value,
     parse_field_mapping,
@@ -38,6 +39,7 @@ NUMBER = FieldMappingTargetKind.NUMBER
 BOOLEAN = FieldMappingTargetKind.BOOLEAN
 JSON_KIND = FieldMappingTargetKind.JSON
 TABLE = FieldMappingTargetKind.TABLE
+MESSAGE = FieldMappingTargetKind.MESSAGE
 
 
 class TestModel:
@@ -237,50 +239,77 @@ class TestExplainMissing:
 
 
 # --- Eligibility ------------------------------------------------------------------------------
-# (template field, node in tool mode, expected kind or None)
+# (template field, node in tool mode, the kinds it accepts; empty when it is not mappable)
 ELIGIBILITY_CASES = [
-    pytest.param({"type": "str", "_input_type": "StrInput"}, False, TEXT, id="StrInput"),
-    pytest.param({"type": "str", "_input_type": "MessageTextInput", "input_types": ["Message"]}, False, TEXT, id="msg"),
-    pytest.param({"type": "str", "_input_type": "MultilineInput", "input_types": ["Message"]}, False, TEXT, id="ml"),
-    pytest.param({"type": "str", "_input_type": "MessageInput", "input_types": ["Message"]}, False, TEXT, id="mi"),
-    pytest.param({"type": "str", "input_types": ["Message"]}, False, TEXT, id="prompt-variable"),
-    pytest.param({"type": "int", "_input_type": "IntInput"}, False, INTEGER, id="IntInput"),
-    pytest.param({"type": "float", "_input_type": "FloatInput"}, False, NUMBER, id="FloatInput"),
-    pytest.param({"type": "bool", "_input_type": "BoolInput"}, False, BOOLEAN, id="BoolInput"),
-    pytest.param({"type": "other", "input_types": ["Data", "JSON"]}, False, JSON_KIND, id="JSONInput"),
-    pytest.param({"type": "other", "input_types": ["JSON"]}, False, JSON_KIND, id="JSON-only"),
-    pytest.param({"type": "other", "input_types": ["Data", "DataFrame", "Message"]}, False, JSON_KIND, id="chat-out"),
-    pytest.param({"type": "other", "input_types": ["DataFrame", "Table"]}, False, TABLE, id="DataFrameInput"),
-    pytest.param({"type": "table", "input_types": ["DataFrame", "Table"]}, False, TABLE, id="TableInput"),
-    pytest.param({"type": "str", "tool_mode": True}, False, TEXT, id="tool-mode-field-on-normal-node"),
-    pytest.param({"type": "str", "load_from_db": True}, False, TEXT, id="global-variable-field"),
+    pytest.param({"type": "str", "_input_type": "StrInput"}, False, (TEXT,), id="StrInput"),
+    pytest.param(
+        {"type": "str", "_input_type": "MessageTextInput", "input_types": ["Message"]}, False, (TEXT,), id="msg"
+    ),
+    pytest.param({"type": "str", "_input_type": "MultilineInput", "input_types": ["Message"]}, False, (TEXT,), id="ml"),
+    pytest.param({"type": "str", "_input_type": "MessageInput", "input_types": ["Message"]}, False, (TEXT,), id="mi"),
+    pytest.param({"type": "str", "input_types": ["Message"]}, False, (TEXT,), id="prompt-variable"),
+    # The scalar type wins over the handle's types.
+    pytest.param({"type": "str", "input_types": ["Message", "Data"]}, False, (TEXT,), id="str-accepts-data"),
+    pytest.param({"type": "int", "_input_type": "IntInput"}, False, (INTEGER,), id="IntInput"),
+    pytest.param({"type": "float", "_input_type": "FloatInput"}, False, (NUMBER,), id="FloatInput"),
+    pytest.param({"type": "bool", "_input_type": "BoolInput"}, False, (BOOLEAN,), id="BoolInput"),
+    pytest.param({"type": "other", "input_types": ["Data", "JSON"]}, False, (JSON_KIND,), id="JSONInput"),
+    pytest.param({"type": "other", "input_types": ["JSON"]}, False, (JSON_KIND,), id="JSON-only"),
+    pytest.param({"type": "other", "input_types": ["DataFrame", "Table"]}, False, (TABLE,), id="DataFrameInput"),
+    pytest.param({"type": "table", "input_types": ["DataFrame", "Table"]}, False, (TABLE,), id="TableInput"),
+    # Handles that take several kinds: Parser, Loop, Chat Output, Type Convert, Save File, Split Text.
+    pytest.param(
+        {"type": "other", "input_types": ["DataFrame", "Table", "Data", "JSON"]},
+        False,
+        (JSON_KIND, TABLE),
+        id="parser",
+    ),
+    pytest.param(
+        {"type": "other", "input_types": ["DataFrame", "Table", "Data", "Message"]},
+        False,
+        (JSON_KIND, TABLE, MESSAGE),
+        id="loop",
+    ),
+    pytest.param(
+        {"type": "other", "input_types": ["Data", "JSON", "DataFrame", "Table", "Message"]},
+        False,
+        (JSON_KIND, TABLE, MESSAGE),
+        id="chat-output",
+    ),
+    pytest.param({"type": "other", "input_types": ["Data", "Message"]}, False, (JSON_KIND, MESSAGE), id="json-msg"),
+    pytest.param({"type": "str", "tool_mode": True}, False, (TEXT,), id="tool-mode-field-on-normal-node"),
+    pytest.param({"type": "str", "load_from_db": True}, False, (TEXT,), id="global-variable-field"),
     # Never mappable
-    pytest.param({"type": "str", "password": True}, False, None, id="secret"),
-    pytest.param({"type": "str", "list": True}, False, None, id="list"),
-    pytest.param({"type": "int", "list": True}, False, None, id="int-list"),
-    pytest.param({"type": "str", "advanced": True}, False, None, id="advanced"),
-    pytest.param({"type": "str", "tool_mode": True}, True, None, id="tool-mode"),
-    pytest.param({"type": "str", "options": ["a", "b"]}, False, None, id="dropdown"),
-    pytest.param({"type": "str", "options": []}, False, None, id="empty-dropdown"),
-    pytest.param({"type": "other", "input_types": ["Tool"]}, False, None, id="tools-handle"),
-    pytest.param({"type": "tools"}, False, None, id="tools"),
-    pytest.param({"type": "file", "input_types": ["Data"]}, False, None, id="file"),
-    pytest.param({"type": "code"}, False, None, id="code"),
-    pytest.param({"type": "model", "input_types": ["LanguageModel"]}, False, None, id="model"),
-    pytest.param({"type": "connection_ref"}, False, None, id="connection-ref"),
-    pytest.param({"type": "auth"}, False, None, id="auth"),
-    pytest.param({"type": "dict"}, False, None, id="dict"),
-    pytest.param({"type": "other", "input_types": ["Message"]}, False, None, id="message-handle"),
-    pytest.param({"type": "other", "input_types": ["LanguageModel"]}, False, None, id="model-handle"),
-    pytest.param(None, False, None, id="no-such-field"),
+    pytest.param({"type": "str", "password": True}, False, (), id="secret"),
+    pytest.param({"type": "str", "list": True}, False, (), id="list"),
+    pytest.param({"type": "int", "list": True}, False, (), id="int-list"),
+    pytest.param({"type": "str", "advanced": True}, False, (), id="advanced"),
+    pytest.param({"type": "str", "tool_mode": True}, True, (), id="tool-mode"),
+    pytest.param({"type": "str", "options": ["a", "b"]}, False, (), id="dropdown"),
+    pytest.param({"type": "str", "options": []}, False, (), id="empty-dropdown"),
+    pytest.param({"type": "other", "input_types": ["Tool"]}, False, (), id="tools-handle"),
+    pytest.param({"type": "tools"}, False, (), id="tools"),
+    pytest.param({"type": "file", "input_types": ["Data"]}, False, (), id="file"),
+    pytest.param({"type": "code"}, False, (), id="code"),
+    pytest.param({"type": "model", "input_types": ["LanguageModel"]}, False, (), id="model"),
+    pytest.param({"type": "connection_ref"}, False, (), id="connection-ref"),
+    pytest.param({"type": "auth"}, False, (), id="auth"),
+    pytest.param({"type": "prompt", "input_types": ["Data"]}, False, (), id="prompt"),
+    pytest.param({"type": "mustache", "input_types": ["Data"]}, False, (), id="mustache"),
+    pytest.param({"type": "mcp", "input_types": ["Data"]}, False, (), id="mcp"),
+    pytest.param({"type": "connect", "input_types": ["Data"]}, False, (), id="connect"),
+    pytest.param({"type": "dict"}, False, (), id="dict"),
+    pytest.param({"type": "other", "input_types": ["Message"]}, False, (), id="message-handle"),
+    pytest.param({"type": "other", "input_types": ["LanguageModel"]}, False, (), id="model-handle"),
+    pytest.param(None, False, (), id="no-such-field"),
 ]
 
 
-@pytest.mark.parametrize(("field", "node_tool_mode", "kind"), ELIGIBILITY_CASES)
-def test_target_eligibility(field, node_tool_mode, kind):
-    assert mapping_target_kind(field, node_tool_mode=node_tool_mode) is kind
+@pytest.mark.parametrize(("field", "node_tool_mode", "kinds"), ELIGIBILITY_CASES)
+def test_target_eligibility(field, node_tool_mode, kinds):
+    assert mapping_target_kinds(field, node_tool_mode=node_tool_mode) == kinds
     problem = mapping_target_problem(field, node_tool_mode=node_tool_mode)
-    assert (problem is None) == (kind is not None)
+    assert (problem is None) == bool(kinds)
 
 
 @pytest.mark.parametrize(
@@ -390,12 +419,65 @@ def test_incompatible_values(value, kind, message):
     assert message in str(excinfo.value)
 
 
+# --- Choosing a kind by the value's shape ----------------------------------------------------
+# (kinds the input accepts, value read from the path, kind the value becomes)
+SHAPE_CASES = [
+    # A list of objects becomes a Table when the input takes one.
+    pytest.param((JSON_KIND, TABLE), [{"n": "a"}, {"n": "b"}], TABLE, id="parser-rows"),
+    pytest.param((JSON_KIND, TABLE, MESSAGE), [{"n": "a"}], TABLE, id="loop-rows"),
+    pytest.param((JSON_KIND, TABLE, MESSAGE), [], TABLE, id="empty-list-is-an-empty-table"),
+    pytest.param((JSON_KIND, MESSAGE), [{"n": "a"}], JSON_KIND, id="rows-without-a-table-are-wrapped"),
+    # An object becomes JSON.
+    pytest.param((JSON_KIND, TABLE, MESSAGE), {"a": 1}, JSON_KIND, id="object"),
+    # Text, a number, true or false, and null become a Message when the input takes one.
+    pytest.param((JSON_KIND, TABLE, MESSAGE), "hello", MESSAGE, id="text-to-message"),
+    pytest.param((JSON_KIND, TABLE, MESSAGE), 3, MESSAGE, id="number-to-message"),
+    pytest.param((JSON_KIND, TABLE, MESSAGE), True, MESSAGE, id="bool-to-message"),
+    pytest.param((JSON_KIND, TABLE, MESSAGE), None, MESSAGE, id="null-to-message"),
+    # Anything else falls back to JSON as {"result": value}, or else to Message text.
+    pytest.param((JSON_KIND, TABLE), "hello", JSON_KIND, id="text-without-a-message-is-wrapped"),
+    pytest.param((JSON_KIND, TABLE, MESSAGE), [1, 2], JSON_KIND, id="scalar-list-is-wrapped"),
+    pytest.param((TABLE, MESSAGE), {"a": 1}, MESSAGE, id="object-without-json-is-text"),
+    # A field with one kind always gets it.
+    pytest.param((TABLE,), "hello", TABLE, id="table-only"),
+    pytest.param((JSON_KIND,), [{"n": "a"}], JSON_KIND, id="json-only"),
+    pytest.param((TEXT,), {"a": 1}, TEXT, id="text-field"),
+]
+
+
+@pytest.mark.parametrize(("kinds", "value", "kind"), SHAPE_CASES)
+def test_choose_target_kind_by_shape(kinds, value, kind):
+    assert choose_target_kind(value, kinds) is kind
+
+
+def test_choose_target_kind_reads_models_by_their_shape():
+    kinds = (JSON_KIND, TABLE, MESSAGE)
+
+    assert choose_target_kind(DataFrame([{"n": "a"}]), kinds) is TABLE
+    assert choose_target_kind(Data(data={"n": "a"}), kinds) is JSON_KIND
+
+
+def test_choose_target_kind_needs_a_kind():
+    with pytest.raises(ValueError, match="accepts no mapped value"):
+        choose_target_kind("x", ())
+
+
 class TestStructuredConversion:
     def test_message_input_gets_a_message(self):
         converted = convert_mapped_value(12, TEXT, input_type="MessageInput")
 
         assert isinstance(converted, Message)
         assert converted.text == "12"
+
+    @pytest.mark.parametrize(
+        ("value", "text"),
+        [("hello", "hello"), (3, "3"), (False, "false"), (None, ""), ({"a": 1}, '{"a":1}')],
+    )
+    def test_message_kind_gets_a_message_with_the_text(self, value, text):
+        converted = convert_mapped_value(value, MESSAGE)
+
+        assert isinstance(converted, Message)
+        assert converted.text == text
 
     def test_object_into_json_input_becomes_data(self):
         converted = convert_mapped_value({"id": 1}, JSON_KIND)
