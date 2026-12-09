@@ -353,6 +353,77 @@ async def test_a_trigger_an_administrator_paused_while_listening_stays_paused_by
     assert row.admin_paused_at is not None
 
 
+@pytest.mark.parametrize("ended", [False, True])
+@pytest.mark.parametrize("state", [TriggerState.PAUSED.value, TriggerState.PENDING.value])
+@pytest.mark.usefixtures("canvas")
+async def test_an_operator_pause_ends_the_window_so_their_resume_cannot_arm_it(
+    make_trigger, trigger_owner, state, ended
+) -> None:
+    """An incident pause and resume must not turn on a trigger its owner never turned on."""
+    from langflow.services.authorization.audit import AUDIT_EVENT_MUTATION
+    from langflow.services.database.models.auth import AuthzAuditLog
+    from langflow.services.database.models.trigger.schemas import TriggerBulkRequest
+    from langflow.services.triggers import operator
+    from langflow.services.triggers.constants import AUDIT_ADMIN_PAUSE
+
+    trigger_id = await make_trigger(**WEBHOOK, state=state)
+    started, _ = await _start(trigger_id)
+    if ended:
+        # Ended, but the maintenance pass has not disarmed it yet.
+        await _cancel(trigger_id)
+    request = TriggerBulkRequest(trigger_ids=[trigger_id])
+
+    async with session_scope() as session:
+        paused = await operator.bulk_pause(session, get_trigger_service(), request=request, actor_id=trigger_owner)
+    assert paused.changed == [trigger_id]
+
+    row = await _trigger(trigger_id)
+    assert row.state == state
+    assert row.admin_paused_at is None
+    window = await _capture(started.id)
+    assert window.disarmed_at is not None
+    if not ended:
+        assert window.state == TriggerCaptureState.FAILED.value
+        assert window.end_reason == TriggerReason.PAUSED_BY_ADMIN.value
+    async with session_scope() as session:
+        audit = (
+            await session.exec(
+                select(AuthzAuditLog).where(
+                    AuthzAuditLog.resource_id == trigger_id, AuthzAuditLog.action == AUDIT_ADMIN_PAUSE
+                )
+            )
+        ).one()
+    assert audit.details["event"] == AUDIT_EVENT_MUTATION
+    assert audit.details["outcome"] == "sample_listening_ended"
+
+    async with session_scope() as session:
+        resumed = await operator.bulk_resume(session, get_trigger_service(), request=request, actor_id=trigger_owner)
+    assert resumed.unchanged == [trigger_id]
+    assert (await _trigger(trigger_id)).state == state
+
+
+@pytest.mark.usefixtures("canvas")
+async def test_an_operator_pause_still_pauses_a_trigger_its_owner_turned_on_while_listening(
+    make_trigger, trigger_owner
+) -> None:
+    """Turning the trigger on hands it to the owner, so the operator's pause is an ordinary one."""
+    from langflow.services.database.models.trigger.schemas import TriggerBulkRequest
+    from langflow.services.triggers import operator
+
+    trigger_id = await make_trigger(**WEBHOOK, state=TriggerState.PAUSED.value)
+    await _start(trigger_id)
+    async with session_scope() as session:
+        await get_trigger_service().enable(session, row=await session.get(Trigger, trigger_id))
+    request = TriggerBulkRequest(trigger_ids=[trigger_id])
+
+    async with session_scope() as session:
+        await operator.bulk_pause(session, get_trigger_service(), request=request, actor_id=trigger_owner)
+
+    row = await _trigger(trigger_id)
+    assert row.state == TriggerState.PAUSED.value
+    assert row.admin_paused_at is not None
+
+
 @pytest.mark.parametrize(
     ("stopped", "reason"),
     [

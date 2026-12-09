@@ -35,6 +35,12 @@ A trigger its owner left ``pending`` or ``paused`` can listen too, in
   trigger its owner or an operator paused is left as it is. Any event still
   queued from the window is skipped, and the dispatcher skips one that was
   already claimed.
+* **Never left armed for someone else to resume.** A trigger in an armed
+  state (``active``, ``error``, ``needs_reconnect``) is one its owner turned
+  on; a canvas save heals ``error`` back to ``active``, and an operator's bulk
+  resume re-arms what their bulk pause took out. Disarm restores every armed
+  state, and an operator's bulk pause ends the window and disarms it
+  (:func:`release_sample_hold`) instead of pausing it as an administrator.
 * **The owner can take over.** Turning the trigger on for real while it listens
   (:func:`promote_to_observe`, called from ``enable``) turns the window into an
   ``observe`` window, and later events run as usual.
@@ -759,6 +765,35 @@ async def disarm_trigger(session: AsyncSession, *, trigger_id: UUID) -> bool:
     for window in await _ended_holding_windows(session, trigger_id):
         restored = await disarm_capture(session, capture_id=window.id) or restored
     return restored
+
+
+async def release_sample_hold(session: AsyncSession, *, row: Trigger) -> bool:
+    """Take out a trigger that is armed only for a sample, the way an operator's pause asks. Returns whether it did.
+
+    An operator's bulk pause takes out what owners turned on, and their bulk
+    resume re-arms exactly what that pause marked. A trigger a builder armed
+    only to listen for a sample was never turned on by its owner, so instead
+    of an administrator's pause, its window ends (``failed``, with the reason
+    ``paused_by_admin``) and the trigger goes back to the state the owner left
+    it in, unmarked. A later bulk resume then leaves it alone.
+
+    The caller holds ``row``'s write lock, so this writes in the trigger, then
+    window order. Returns ``False``, changing nothing, for a trigger its owner
+    turned on.
+    """
+    current = await open_capture(session, row.id)
+    holding_open = current is not None and _holds_trigger(current)
+    if not _disarm_restores(row) or not (holding_open or await _ended_holding_windows(session, row.id)):
+        return False
+    if current is not None and holding_open:
+        await _finish(
+            session,
+            current,
+            state=TriggerCaptureState.FAILED,
+            end_reason=TriggerReason.PAUSED_BY_ADMIN.value,
+            ended_at=_now(),
+        )
+    return await disarm_trigger(session, trigger_id=row.id)
 
 
 async def abandon_capture(session: AsyncSession, *, capture_id: UUID) -> None:
