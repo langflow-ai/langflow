@@ -15059,6 +15059,14 @@
         "lineCount": 3
       }
     ],
+    "src/bundles/lfx-bundles/src/lfx_bundles/deapi/deapi_transcription.py": [
+      {
+        "rule": "pydantic-discarded-extra-argument",
+        "startColumn": 22,
+        "endColumn": 44,
+        "lineCount": 1
+      }
+    ],
     "src/bundles/lfx-bundles/src/lfx_bundles/deepseek/__init__.py": [
       {
         "rule": "missing-union-attribute",
