@@ -87,6 +87,7 @@ openrouter = ["langchain-openai>=1.1.6"]
 orcarouter = ["langchain-openai>=1.1.6"]
 perplexity = ["langchain-perplexity>=1.0.0,<2.0.0"]
 pgvector = ["pgvector>=0.4.2", "langchain-community>=0.4.1,<1.0.0"]
+phaserouter = ["langchain-openai>=1.1.6"]
 pinecone = ["langchain-pinecone~=0.2.13; python_version < '3.14'"]
 plivo = []
 popnow = ["langchain-openai>=1.1.6"]
@@ -163,6 +164,7 @@ all = [
     "lfx-bundles[orcarouter]",
     "lfx-bundles[perplexity]",
     "lfx-bundles[pgvector]",
+    "lfx-bundles[phaserouter]",
     "lfx-bundles[pinecone]",
     "lfx-bundles[plivo]",
     "lfx-bundles[popnow]",
@@ -238,6 +240,7 @@ all-no-torch = [
     "lfx-bundles[orcarouter]",
     "lfx-bundles[perplexity]",
     "lfx-bundles[pgvector]",
+    "lfx-bundles[phaserouter]",
     "lfx-bundles[pinecone]",
     "lfx-bundles[plivo]",
     "lfx-bundles[popnow]",
