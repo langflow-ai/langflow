@@ -111,6 +111,9 @@ class ComponentRunRecord(BaseModel):
     run: RunInfo | None
     state: RecordState
     resolved_by: ResolvedBy | None = None
+    # How many builds the component has in the run. ``executions`` holds all of them, or only the
+    # one the caller asked for.
+    execution_count: int = 0
     executions: list[ComponentExecution] = Field(default_factory=list)
 
 
@@ -403,11 +406,15 @@ async def get_component_run_record(
     max_text_length: int | None,
     max_items_length: int | None,
     withheld_error_message: str | None,
+    execution: int | None = None,
 ) -> ComponentRunRecord:
     """Return ``component_id``'s executions in run ``run_id`` of ``flow``.
 
     ``withheld_error_message`` replaces the text of every recorded error when set. Callers set it
     for a reader who does not own the flow, the way build streams hide error details from them.
+
+    ``execution`` loads only that build, counting from 1, so a client can page through a looped
+    component one build at a time. ``execution_count`` always reports how many builds there are.
 
     Raises:
         RunNotInFlowError: The run belongs to another flow. A run ID never reads through a
@@ -440,7 +447,9 @@ async def get_component_run_record(
             run_id=run_id, flow_id=flow.id, component_id=component_id, run=run, state="not_executed"
         )
 
-    spans = (await session.exec(select(SpanTable).where(col(SpanTable.id).in_(list(matched))))).all()
+    # Payloads are the heavy part of a span, so only the selected builds are loaded.
+    selected = [span_id for span_id, (number, _) in matched.items() if execution is None or number == execution]
+    spans = (await session.exec(select(SpanTable).where(col(SpanTable.id).in_(selected)))).all() if selected else []
     ordered = sorted(spans, key=lambda span: (matched[span.id][0], _utc(span.start_time) or _UTC_MIN))
     resolved_by: ResolvedBy = (
         "attribute" if all(how == "attribute" for _, how in matched.values()) else "derived_span_id"
@@ -452,6 +461,7 @@ async def get_component_run_record(
         run=run,
         state="recorded",
         resolved_by=resolved_by,
+        execution_count=len(matched),
         executions=[
             _execution(
                 span,

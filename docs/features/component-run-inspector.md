@@ -170,15 +170,20 @@ read the next page; it is `null` on the last page. Each run has `run_id`,
 with a span in the run. `trigger_event_id` is set when a trigger event started
 the run.
 
-`GET /api/v1/monitor/runs/{run_id}/components/{component_id}?flow_id=…`
-returns one component's record in one run:
+`GET /api/v1/monitor/runs/{run_id}/components/{component_id}?flow_id=…&execution=…`
+returns one component's record in one run. `execution` is optional. Without
+it, the response holds every build of the component. With it, the response
+holds only that build, counting from 1, and only that build's payloads are
+loaded. A component in a loop over many rows can have thousands of builds, so a
+client that shows one build at a time should pass `execution`.
 
 | Field | Meaning |
 | --- | --- |
 | `state` | `recorded`, `not_executed` (the run exists but the component has no span in it), or `run_not_found` (no trace yet). |
 | `resolved_by` | `attribute` or `derived_span_id`, for a recorded component. |
 | `run` | The run's status and times, or `null` for `run_not_found`. |
-| `executions` | One entry per build, ordered by execution number. |
+| `execution_count` | How many builds the component has in the run, whether or not `execution` was passed. `0` unless `state` is `recorded`. |
+| `executions` | One entry per build, ordered by execution number, or only the build `execution` names. Empty when no build has that number. |
 
 Each execution has `execution`, `status`, `started_at`, `ended_at`,
 `latency_ms`, `error`, `inputs`, `outputs`, `outputs_recorded`, and `logs`.

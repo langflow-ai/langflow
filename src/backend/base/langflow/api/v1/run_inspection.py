@@ -97,12 +97,18 @@ async def get_component_run_record_route(
     flow_id: Annotated[UUID, Query()],
     session: DbSession,
     current_user: Annotated[User, Depends(get_current_active_user)],
+    execution: Annotated[
+        int | None, Query(ge=1, description="Return only this build of the component, counting from 1.")
+    ] = None,
 ) -> ComponentRunRecord:
     """Return what one component received and returned in one run, with redaction annotations.
 
     ``state`` is ``run_not_found`` until the run's trace is written, which happens when the run
     ends. A run of a different flow answers 404. Only the flow's owner gets a component's error
     text; other readers get the generic message that build streams send them.
+
+    A component in a loop has one execution per build. Pass ``execution`` to load one build;
+    ``execution_count`` reports how many there are.
     """
     flow = await _readable_flow_or_404(session, flow_id=flow_id, user=current_user)
     settings = get_settings_service().settings
@@ -115,6 +121,7 @@ async def get_component_run_record_route(
             max_text_length=settings.max_text_length,
             max_items_length=settings.max_items_length,
             withheld_error_message=None if flow.user_id == current_user.id else SAFE_WORKFLOW_ERROR_MESSAGE,
+            execution=execution,
         )
     except RunNotInFlowError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND) from exc

@@ -282,9 +282,42 @@ async def test_each_build_of_a_looped_component_is_its_own_execution(
         _record_url(run_id, "Echo-1"), params={"flow_id": str(flow_id)}, headers=logged_in_headers
     )
 
+    assert response.json()["execution_count"] == 3
     executions = response.json()["executions"]
     assert [e["execution"] for e in executions] == [1, 2, 3]
     assert [e["outputs"]["value"]["echo"] for e in executions] == ["Echo one", "Echo two", "Echo three"]
+
+
+async def test_one_build_of_a_looped_component_can_be_read_on_its_own(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    flow_id = await _flow(active_user.id)
+    run_id = await _record_run(
+        flow_id,
+        [
+            {"vertex": "Echo-1", "inputs": {"row": row}, "outputs": {"echo": f"Echo {row}"}}
+            for row in ("one", "two", "three")
+        ],
+    )
+    params = {"flow_id": str(flow_id)}
+
+    second = await client.get(
+        _record_url(run_id, "Echo-1"), params={**params, "execution": 2}, headers=logged_in_headers
+    )
+    past_the_end = await client.get(
+        _record_url(run_id, "Echo-1"), params={**params, "execution": 4}, headers=logged_in_headers
+    )
+    zero = await client.get(_record_url(run_id, "Echo-1"), params={**params, "execution": 0}, headers=logged_in_headers)
+
+    assert second.status_code == status.HTTP_200_OK, second.text
+    assert second.json()["execution_count"] == 3
+    [execution] = second.json()["executions"]
+    assert execution["execution"] == 2
+    assert execution["outputs"]["value"] == {"echo": "Echo two"}
+    assert past_the_end.json()["state"] == "recorded"
+    assert past_the_end.json()["execution_count"] == 3
+    assert past_the_end.json()["executions"] == []
+    assert zero.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 async def test_legacy_spans_resolve_through_their_derived_span_ids(client: AsyncClient, logged_in_headers, active_user):
@@ -320,6 +353,7 @@ async def test_a_component_without_a_span_did_not_run(client: AsyncClient, logge
     body = response.json()
     assert body["state"] == "not_executed"
     assert body["run"]["status"] == "ok"
+    assert body["execution_count"] == 0
     assert body["executions"] == []
 
 
