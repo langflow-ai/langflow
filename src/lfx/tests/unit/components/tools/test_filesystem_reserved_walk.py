@@ -122,6 +122,43 @@ class TestGlobWalkReservation:
         assert hits == [], f"glob leaked uppercase reserved variant: {hits}"
         assert "notes.txt" in result["matches"]
 
+    def test_reserved_named_symlink_does_not_surface_its_target(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        r"""A reserved-named symlink must not leak its allowed target via glob.
+
+        The walk's final filter checks the resolved path only, so a symlink
+        named ``.lfsig`` pointing at an allowed directory surfaced that
+        target through the alias while read_file and grep reject the
+        discovered name. Both the discovered workspace-relative name and
+        the resolved target must pass the deny list.
+        """
+        shared = tmp_path / "shared"
+        shared.mkdir(parents=True, exist_ok=True)
+        target = shared / "public"
+        target.mkdir()
+        (target / "benign.txt").write_text(BENIGN_TEXT, encoding="utf-8")
+        alias = shared / ".lfsig"
+        try:
+            alias.symlink_to(target, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks unavailable on this platform")
+        component = _make_component(tmp_path, monkeypatch)
+
+        star = component._glob_search("*")
+        assert star.get("status") == "ok", star
+        assert star["matches"].count("public") == 1, (
+            f"the allowed target must be listed once, through its real name only: {star['matches']}"
+        )
+
+        named = component._glob_search(".lfs*")
+        assert named.get("status") == "ok", named
+        assert named["matches"] == [], f"glob must not match through a reserved alias: {named['matches']}"
+
+        recursive = component._glob_search("**/*.txt")
+        assert recursive.get("status") == "ok", recursive
+        assert [Path(m).parts for m in recursive["matches"]] == [("public", "benign.txt")], recursive["matches"]
+
     def test_backslash_posix_name_is_not_a_reserved_segment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -582,6 +619,14 @@ class TestGlobDeniedSubtreePruning:
         assert len(branches) > filesystem_module.GLOB_RESULT_LIMIT, (
             f"branch hints were capped at the match limit: {len(branches)} hints"
         )
+        # Total hint count alone can pass when the base hint "." masks a
+        # dropped directory: derive the omitted branches from the fixture
+        # and the returned matches and require each one to be named.
+        matched_dirs = {Path(match).parts[0] for match in result["matches"]}
+        omitted_dirs = {f"d{i:03d}" for i in range(105)} - matched_dirs
+        assert omitted_dirs, "fixture must leave directories unsearched"
+        missing = sorted(omitted_dirs - set(branches))
+        assert not missing, f"omitted branches missing from the hints: {missing[:5]}"
 
     def test_exhausted_scan_names_base_when_only_files_remain_unsearched(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextvars
-import fnmatch
 import json
 import os
 import re
@@ -433,6 +432,18 @@ def _unsearched_branches(
             entries = list(scanner)
     except OSError:
         return []
+    first_names: set[str] | None = None
+    if first != "**":
+        # Native selection decides branch eligibility, exactly like the
+        # walker: ``fnmatch`` disagrees with ``Path.glob`` on
+        # case-insensitive volumes (``Docs`` vs ``docs``), which could hide
+        # an unfinished branch or re-list a completed one. The names glob
+        # yields are the walker's branch identities, so eligibility and
+        # completion compare the same spelling.
+        try:
+            first_names = {match.name for match in base.glob(first)}
+        except (OSError, ValueError):
+            first_names = set()
     candidates: list[str] = []
     for entry in entries:
         try:
@@ -443,7 +454,7 @@ def _unsearched_branches(
         name = entry.name
         if name in completed or _subtree_denied(name):
             continue
-        if first != "**" and not fnmatch.fnmatch(name, first):
+        if first_names is not None and name not in first_names:
             continue
         try:
             resolved = (base / name).resolve()
@@ -885,9 +896,12 @@ class FileSystemToolComponent(Component):
                 f"Results are truncated at {GLOB_RESULT_LIMIT} entries; when truncated, "
                 "`truncated_branches` names omitted branches to retry with `path=` "
                 "(it can also list the search base itself, `.` for the workspace root, "
-                "when the scan stopped inside it; credential-shaped names such as "
-                "`id_rsa` are denied as paths: narrow `pattern` from the workspace "
-                "root for those instead)."
+                "when the scan stopped inside it; retrying `.` with the same pattern "
+                "repeats the same scan, so narrow `pattern` from the workspace root "
+                "instead. Hints that cannot be used as `path` — credential-shaped "
+                "names such as `id_rsa`, or branches that resolve outside the "
+                "workspace — are also recovered by narrowing `pattern` from the "
+                "workspace root)."
             ),
             func=_run,
             args_schema=_GlobSearchArgs,
@@ -1422,6 +1436,17 @@ class FileSystemToolComponent(Component):
             if scanned > GLOB_SCAN_CEILING:
                 scan_exhausted = True
                 break
+            # The discovered name must be allowed too: a symlink named
+            # `.components` (or `.lfsig`) resolving to an allowed target
+            # must not surface through glob when read_file and grep reject
+            # the discovered name. Keeping the resolved-path check below
+            # keeps aliases whose lexical name and target are both allowed.
+            try:
+                discovered_rel = str(match.relative_to(root_resolved))
+            except ValueError:
+                discovered_rel = None
+            if discovered_rel is not None and _check_deny_list(discovered_rel):
+                continue
             if resolved_match is None:
                 continue
             relative_match = str(resolved_match.relative_to(root_resolved))
