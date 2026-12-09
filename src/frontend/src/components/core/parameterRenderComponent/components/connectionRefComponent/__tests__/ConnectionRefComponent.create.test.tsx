@@ -14,6 +14,7 @@ import type {
 } from "@/controllers/API/queries/connections/types";
 import useAlertStore from "@/stores/alertStore";
 import useAuthStore from "@/stores/authStore";
+import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import ConnectionRefComponent from "../index";
 
@@ -181,6 +182,7 @@ describe("canvas connection creation", () => {
     });
     useAlertStore.setState({ errorData: { title: "", list: [] } });
     useFlowsManagerStore.setState({ currentFlowId: FLOW_ID });
+    useFlowStore.setState({ currentFlow: undefined });
     mockCreatedConnection = connection();
     mockListConnections.mockResolvedValue([]);
     mockListIntegrations.mockResolvedValue({
@@ -325,6 +327,54 @@ describe("canvas connection creation", () => {
       await waitForCatalog(user);
 
       expect(inlineAdd()).not.toBeInTheDocument();
+    });
+
+    it("is offered on the builder's own flow when the field needs the owner's connection", async () => {
+      useFlowStore.setState({ currentFlow: { user_id: "user-1" } as never });
+      renderPicker({ ownershipMode: "user" });
+
+      expect(
+        await screen.findByTestId("add-connection-inline-canvas-connection"),
+      ).toBeEnabled();
+    });
+
+    it("is not offered on another builder's flow when the field needs the owner's connection", async () => {
+      const user = userEvent.setup();
+      useFlowStore.setState({ currentFlow: { user_id: "owner-2" } as never });
+      renderPicker({ ownershipMode: "user" });
+
+      await user.click(screen.getByRole("combobox"));
+      expect(
+        await screen.findByText("No Google connections yet."),
+      ).toBeVisible();
+      await waitFor(() => expect(popoverAdd()).toBeEnabled());
+
+      // A connection this builder creates is theirs, never the owner's.
+      expect(inlineAdd()).not.toBeInTheDocument();
+    });
+
+    it("is not offered for an instance connection to a builder who cannot share one", async () => {
+      const user = userEvent.setup();
+      renderPicker({ ownershipMode: "instance" });
+
+      await user.click(screen.getByRole("combobox"));
+      expect(
+        await screen.findByText("No Google connections yet."),
+      ).toBeVisible();
+      await waitFor(() => expect(popoverAdd()).toBeEnabled());
+
+      expect(inlineAdd()).not.toBeInTheDocument();
+    });
+
+    it("is offered for an instance connection to a superuser", async () => {
+      useAuthStore.setState({
+        userData: { id: "user-1", is_superuser: true } as never,
+      });
+      renderPicker({ ownershipMode: "instance" });
+
+      expect(
+        await screen.findByTestId("add-connection-inline-canvas-connection"),
+      ).toBeEnabled();
     });
 
     it("is not offered while provider availability is loading", () => {
