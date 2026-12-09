@@ -57,7 +57,7 @@ class InProcessExecutor:
         # otherwise leave the worker's ``await task`` in cancellation limbo, so we
         # do not rely on cancellation propagating through the worker. Awaiting the
         # job tasks here lets each one's shielded terminal reconcile finish BEFORE
-        # teardown 鈥?without it a reconcile write races a closing DB engine and a
+        # teardown — without it a reconcile write races a closing DB engine and a
         # "Task was destroyed but it is pending" warning is logged.
         # return_exceptions swallows the CancelledError each task raises so one
         # cancel cannot mask the others.
@@ -95,7 +95,7 @@ class InProcessExecutor:
         # A bare ``await task`` relies on the task's own wakeup of its awaiter. On
         # Python 3.10, when stop() cancels this worker while the job task is also
         # finishing, that wakeup is lost: the job task completes but the worker is
-        # never rescheduled, so the event loop idles forever in select(None) 鈥?a
+        # never rescheduled, so the event loop idles forever in select(None) — a
         # hard deadlock in stop(). A done-callback + Event is immune (it is the
         # same mechanism stop()'s own asyncio.gather uses, which never hangs).
         done = asyncio.Event()

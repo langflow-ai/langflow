@@ -3,9 +3,42 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 
 import pytest
+from langflow.api.utils import migration_pause
+from sqlalchemy.ext.asyncio import AsyncSession
 from langflow.services.background_execution.executor import InProcessExecutor
+
+
+@pytest.fixture(autouse=True)
+def maintenance_not_paused(monkeypatch):
+    """Answer the shared maintenance flag "not paused" for every test in this module.
+
+    A worker asks write_admission() before it starts a job, and that asks
+    migration_pause._database_pause_status() for the shared flag. The no-argument read goes
+    through process-wide state that another test in the same process may have left in a
+    shape this module cannot control; an unreadable flag reads as "paused", the worker
+    sleeps a second before asking again, and a couple of refusals outlast the two seconds
+    test_runs_submitted_job waits for. That makes the timing depend on test order rather
+    than on the executor.
+
+    What runs here is the executor's scheduling. The pause itself is covered against a real
+    database and a real loop by tests/unit/api/utils/test_maintenance_flag_read.py and
+    tests/unit/services/test_noop_session_maintenance.py, so the flag is answered directly
+    and no database is touched. The stub keeps the (session_maker, *, warn) signature of the
+    function it replaces, so a future signature change fails here instead of being absorbed.
+    """
+
+    async def not_paused(
+        session_maker: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None,
+        *,
+        warn: bool = True,
+    ) -> bool:
+        return False
+
+    monkeypatch.setattr(migration_pause, "_database_pause_status", not_paused)
 
 
 @pytest.fixture
@@ -25,6 +58,35 @@ async def test_runs_submitted_job(executor):
     await executor.submit("job-1", work)
     await asyncio.wait_for(done.wait(), timeout=2)
     assert done.is_set()
+
+
+async def test_worker_waits_out_a_migration_pause(monkeypatch):
+    # The worker asks for admission before it starts a job. An unreadable flag refuses
+    # admission, so the job must survive the refusal and still run once a later read comes
+    # back as "not paused" — that retry is the path a real migration pause takes.
+    answers = iter([None, False])
+
+    async def pause_then_resume(
+        session_maker: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None,
+        *,
+        warn: bool = True,
+    ) -> bool | None:
+        return next(answers, False)
+
+    monkeypatch.setattr(migration_pause, "_database_pause_status", pause_then_resume)
+    ex = InProcessExecutor(max_concurrency=1)
+    await ex.start()
+    ran = asyncio.Event()
+
+    async def work():
+        ran.set()
+
+    try:
+        await ex.submit("paused-job", work)
+        await asyncio.wait_for(ran.wait(), timeout=5)
+        assert ran.is_set()
+    finally:
+        await ex.stop()
 
 
 async def test_respects_max_concurrency(executor):
