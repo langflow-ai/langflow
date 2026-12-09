@@ -13,9 +13,12 @@ reacts to a lock error.
 from __future__ import annotations
 
 import sqlite3
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
+from langflow.api.v1 import api_key as api_key_route
 from langflow.services.database.lock_retry import (
     is_database_lock_error,
     is_retryable_write_error,
@@ -126,3 +129,58 @@ def test_a_lazy_load_outside_the_greenlet_is_not_retried() -> None:
     error = MissingGreenlet(message)
 
     assert is_retryable_write_error(error) is False
+
+
+def _create_request() -> api_key_route.ApiKeyCreate:
+    return api_key_route.ApiKeyCreate(api_key="sk-test")
+
+
+def _route_db() -> AsyncMock:
+    db = AsyncMock()
+    db.rollback = AsyncMock()
+    return db
+
+
+def _user() -> MagicMock:
+    user = MagicMock()
+    user.id = uuid4()
+    return user
+
+
+@pytest.mark.anyio
+async def test_create_route_hides_an_exhausted_lock_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller gets a fixed 503, never SQLAlchemy's statement or parameters."""
+    db = _route_db()
+
+    async def _boom(*_args: object, **_kwargs: object) -> None:
+        raise _lock_error()
+
+    monkeypatch.setattr(api_key_route, "create_api_key", _boom)
+
+    with pytest.raises(HTTPException) as caught:
+        await api_key_route.create_api_key_route(_create_request(), _user(), db)
+
+    assert caught.value.status_code == 503
+    assert caught.value.detail == api_key_route._API_KEY_STORE_BUSY
+    assert "INSERT" not in str(caught.value.detail)
+    # One rollback between the two attempts, one more when the route gives up.
+    assert db.rollback.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_delete_route_hides_an_exhausted_lock_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lock errors from the delete path must not reach the caller verbatim either."""
+    db = _route_db()
+
+    async def _boom(*_args: object, **_kwargs: object) -> None:
+        raise _lock_error()
+
+    monkeypatch.setattr(api_key_route, "delete_api_key", _boom)
+
+    with pytest.raises(HTTPException) as caught:
+        await api_key_route.delete_api_key_route(uuid4(), db, _user())
+
+    assert caught.value.status_code == 503
+    assert caught.value.detail == api_key_route._API_KEY_STORE_BUSY
+    assert "INSERT" not in str(caught.value.detail)
+    assert db.rollback.await_count == 1

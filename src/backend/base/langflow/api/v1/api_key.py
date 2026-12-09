@@ -9,7 +9,7 @@ from langflow.services.auth import utils as auth_utils
 from langflow.services.auth.cookies import auth_cookie_name
 from langflow.services.authorization.lifecycle import safe_identity_mutation_committed, stage_identity_mutation
 from langflow.services.authorization.utils import audit_decision
-from langflow.services.database.lock_retry import run_with_lock_retry, sanitize_database_error
+from langflow.services.database.lock_retry import is_database_lock_error, run_with_lock_retry, sanitize_database_error
 from langflow.services.database.models.api_key.crud import (
     create_api_key,
     delete_api_key,
@@ -22,6 +22,14 @@ from langflow.services.database.models.api_key.policy import ensure_api_key_mana
 from langflow.services.deps import get_authorization_service, get_settings_service
 
 router = APIRouter(tags=["APIKey"], prefix="/api_key")
+
+# Exhausted lock retries are reported with a fixed message: the raw SQLAlchemy
+# text carries the failing statement and its bound parameters, so it must not
+# reach the caller. The store route reports the same condition as 503.
+_API_KEY_STORE_BUSY = "The API key store is busy. Retry the request."
+_API_KEY_CREATE_FAILED = "Failed to create API key."
+_API_KEY_DELETE_FAILED = "Failed to delete API key."
+_API_KEY_MUTATION_FAILED = "Failed to finalize API key mutation."
 
 
 @router.get("/", include_in_schema=False)
@@ -133,7 +141,9 @@ async def create_api_key_route(
         raise HTTPException(status_code=403, detail=str(e)) from e
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=400, detail=sanitize_database_error(e, "Failed to create API key.")) from e
+        if is_database_lock_error(e):
+            raise HTTPException(status_code=503, detail=_API_KEY_STORE_BUSY) from e
+        raise HTTPException(status_code=400, detail=sanitize_database_error(e, _API_KEY_CREATE_FAILED)) from e
 
     mutation = AuthorizationMutation(
         kind=AuthorizationMutationKind.API_KEY_CREATED,
@@ -149,7 +159,7 @@ async def create_api_key_route(
         await db.commit()
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail="Failed to finalize API key creation.") from e
+        raise HTTPException(status_code=500, detail=_API_KEY_MUTATION_FAILED) from e
 
     await safe_identity_mutation_committed(authorization_service, mutation)
     await audit_decision(
@@ -174,6 +184,11 @@ async def delete_api_key_route(
         raise HTTPException(status_code=403, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        await db.rollback()
+        if is_database_lock_error(e):
+            raise HTTPException(status_code=503, detail=_API_KEY_STORE_BUSY) from e
+        raise HTTPException(status_code=400, detail=sanitize_database_error(e, _API_KEY_DELETE_FAILED)) from e
 
     mutation = AuthorizationMutation(
         kind=AuthorizationMutationKind.API_KEY_DELETED,
@@ -183,9 +198,13 @@ async def delete_api_key_route(
         policy_relevant_fields=("revoked",),
     )
     authorization_service = get_authorization_service()
-    await db.flush()
-    await stage_identity_mutation(authorization_service, db, mutation)
-    await db.commit()
+    try:
+        await db.flush()
+        await stage_identity_mutation(authorization_service, db, mutation)
+        await db.commit()
+    except Exception as e:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail=_API_KEY_MUTATION_FAILED) from e
     await safe_identity_mutation_committed(authorization_service, mutation)
     await audit_decision(
         user_id=current_user.id,
