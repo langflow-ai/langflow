@@ -110,6 +110,7 @@ from langflow.agentic.services.flow_verification import (
 )
 from langflow.agentic.services.helpers.intent_classification import _looks_like_run_request, classify_intent
 from langflow.agentic.services.helpers.intent_context import build_intent_context
+from langflow.agentic.services.open_project import open_project_context
 from langflow.agentic.services.provider_service import get_provider_model_candidates, is_probably_small_model
 from langflow.agentic.services.request_framing import decide_progress_step
 from langflow.agentic.services.restore_point import create_restore_point
@@ -305,6 +306,8 @@ async def _get_current_flow_summary(flow_id: str | None, *, user_id: str | None 
     summary is injected into the prompt, so loading another user's flow here
     is an information-disclosure (IDOR) vector. A flow is only used when it is
     unowned or owned by the caller.
+
+    When the caller may read the flow's project, the summary starts with ``project_context`` lines.
     """
     if not flow_id:
         return None
@@ -320,9 +323,9 @@ async def _get_current_flow_summary(flow_id: str | None, *, user_id: str | None 
         return None
 
     try:
-        from lfx.services.deps import session_scope
-
         from langflow.services.database.models.flow import Flow
+        from langflow.services.database.models.user.model import User
+        from langflow.services.deps import session_scope
 
         async with session_scope() as session:
             flow = await session.get(Flow, flow_uuid)
@@ -344,7 +347,9 @@ async def _get_current_flow_summary(flow_id: str | None, *, user_id: str | None 
             # LLM turn (cost explosion) — safety net over flow_to_spec_summary's terseness.
             if summary and len(summary) > MAX_CANVAS_SUMMARY_CHARS:
                 summary = summary[:MAX_CANVAS_SUMMARY_CHARS] + "\n... [truncated]"
-            return summary
+            caller = await session.get(User, UUID(user_id)) if user_id else None
+            context = await open_project_context(session, caller, flow)
+            return f"{context}\n\n{summary}" if context else summary
     except Exception as exc:  # noqa: BLE001
         # Why: best-effort context loader on the critical chat path — any
         # operational failure must degrade gracefully (no canvas context)
