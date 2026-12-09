@@ -234,3 +234,35 @@ def test_hs256_ignores_public_key_fallbacks_with_warning(tmp_path, monkeypatch):
     assert "BEGIN" not in repr(capture.entries)
     token = sign_jwt(service, {"sub": "u", "exp": _expiry()})
     assert verify_jwt(service, token)["sub"] == "u"
+
+
+@pytest.mark.parametrize("case", ["path", "truncated", "mismatched-end", "comment"])
+def test_validate_rejects_text_outside_complete_pem_blocks(tmp_path, case):
+    good = _rsa_service(tmp_path, "good").auth_settings.PUBLIC_KEY.strip()
+    body = good.splitlines()[1]
+    values = {
+        "path": "/etc/keys/old_public.pem",
+        "truncated": good.rsplit("\n", 1)[0],
+        "mismatched-end": good.replace("END PUBLIC KEY", "END RSA PUBLIC KEY"),
+        "comment": f"# retired key\n{good}",
+    }
+    service = _rsa_service(tmp_path, "active", public_fallbacks=values[case])
+    with pytest.raises(KeyringError, match="LANGFLOW_PUBLIC_KEY_FALLBACKS") as error:
+        validate(service)
+    assert body not in str(error.value)
+    assert "/etc/keys" not in str(error.value)
+
+
+def test_check_and_log_names_rsa_key_ids_in_one_info_line(tmp_path, monkeypatch):
+    capture = _capture_logs(monkeypatch)
+    old = _rsa_service(tmp_path, "old").auth_settings.PUBLIC_KEY
+    service = _rsa_service(tmp_path, "active", public_fallbacks=old)
+    check_and_log(service)
+    infos = [entry for entry in capture.entries if entry["log_level"] == "info"]
+    assert len(infos) == 1
+    output = repr(capture.entries)
+    assert rsa_key_id(service.auth_settings.PUBLIC_KEY) in output
+    assert rsa_key_id(old) in output
+    assert "BEGIN" not in output
+    assert service.auth_settings.PRIVATE_KEY.get_secret_value().splitlines()[1] not in output
+    assert old.splitlines()[1] not in output

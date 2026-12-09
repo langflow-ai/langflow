@@ -204,6 +204,13 @@ def _validate_public_key_fallbacks(settings_service: SettingsService) -> None:
                 algorithm,
             )
         return
+    if _PEM_BLOCK.sub("", raw).strip():
+        msg = (
+            "LANGFLOW_PUBLIC_KEY_FALLBACKS contains text outside complete PEM public key blocks "
+            "(for example a file path, a truncated key, or mismatched BEGIN and END lines). "
+            "Set it to concatenated PEM public keys only."
+        )
+        raise KeyringError(msg)
     active_id = rsa_key_id(auth_settings.PUBLIC_KEY) if auth_settings.PUBLIC_KEY else None
     for position, pem in enumerate(public_key_fallbacks(settings_service), start=1):
         try:
@@ -224,7 +231,20 @@ def check_and_log(settings_service: SettingsService) -> None:
     validate(settings_service)
     active, *fallbacks = secret_keys(settings_service)
     fallback_ids = ", ".join(secret_key_id(key) for key in fallbacks) or "none"
-    logger.info("Secret keyring: active key ID %s; fallback key IDs: %s", secret_key_id(active), fallback_ids)
+    auth_settings = settings_service.auth_settings
+    algorithm = getattr(auth_settings, "ALGORITHM", None)
+    if algorithm is not None and algorithm.is_asymmetric():
+        public_fallback_ids = ", ".join(rsa_key_id(pem) for pem in public_key_fallbacks(settings_service)) or "none"
+        logger.info(
+            "Secret keyring: active key ID %s; fallback key IDs: %s; "
+            "RSA signing active key ID %s; RSA public fallback key IDs: %s",
+            secret_key_id(active),
+            fallback_ids,
+            rsa_key_id(auth_settings.PUBLIC_KEY) if auth_settings.PUBLIC_KEY else "none",
+            public_fallback_ids,
+        )
+    else:
+        logger.info("Secret keyring: active key ID %s; fallback key IDs: %s", secret_key_id(active), fallback_ids)
     for key in (active, *fallbacks):
         if key != key.strip():
             logger.warning(
