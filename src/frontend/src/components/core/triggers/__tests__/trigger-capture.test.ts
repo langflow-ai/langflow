@@ -1,3 +1,4 @@
+import type { TriggerCaptureRead } from "@/controllers/API/queries/triggers";
 import {
   CAPTURE_OUTCOME_SHOWN_MS,
   captureEndReasonOf,
@@ -91,6 +92,45 @@ describe("isCaptureStranded", () => {
     expect(isCaptureStranded({ capture: null, state: "paused" }, NOW)).toBe(
       false,
     );
+  });
+});
+
+describe("isCaptureStranded for a sample-only window", () => {
+  const capture: TriggerCaptureRead = {
+    ...listening,
+    id: "cap-1",
+    trigger_id: "trg-1",
+    mode: "sample_only",
+    ended_at: null,
+    event_id: null,
+    end_reason: null,
+    started_by_user_id: null,
+  };
+
+  it("waits while the push source it armed is still subscribing", () => {
+    expect(isCaptureStranded({ capture, state: "pending" }, NOW)).toBe(false);
+    expect(
+      isCaptureStranded({ capture, state: "pending", last_error: null }, NOW),
+    ).toBe(false);
+  });
+
+  it("is stranded once the subscription failed or the owner paused it", () => {
+    expect(
+      isCaptureStranded(
+        { capture, state: "pending", last_error: "Source activation failed." },
+        NOW,
+      ),
+    ).toBe(true);
+    expect(isCaptureStranded({ capture, state: "paused" }, NOW)).toBe(true);
+  });
+
+  it("does not excuse an observe window on a pending trigger", () => {
+    expect(
+      isCaptureStranded(
+        { capture: { ...capture, mode: "observe" }, state: "pending" },
+        NOW,
+      ),
+    ).toBe(true);
   });
 });
 

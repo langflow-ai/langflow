@@ -29,6 +29,7 @@ import {
 import {
   availabilityOf,
   blockedReasonKey,
+  listensForSample,
   parseServerTime,
   reasonKey,
   sourceKeyOf,
@@ -175,7 +176,11 @@ function TriggerListenControlBody({
     <BlockableButton
       size="sm"
       variant="outline"
-      tooltip={t("triggers.actions.listenTooltip", { provider })}
+      tooltip={
+        listensForSample(trigger)
+          ? t("triggers.actions.listenSampleTooltip", { provider })
+          : t("triggers.actions.listenTooltip", { provider })
+      }
       blockedReason={
         listen.blockedReason ? t(blockedReasonKey(listen.blockedReason)) : null
       }

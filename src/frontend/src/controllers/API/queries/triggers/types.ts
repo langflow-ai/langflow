@@ -51,6 +51,8 @@ export const TRIGGER_STATE_REASONS = [
   "consent_required",
   "expired",
   "dead",
+  // On only because a builder listens for a sample on a trigger that was off.
+  "listening_for_sample",
 ] as const;
 
 /** Caller reasons: only ever values in `blocked_actions`. */
@@ -67,7 +69,9 @@ export type TriggerReason = TriggerStateReason | TriggerCallerReason;
 
 /**
  * How a capture treats the events that arrive while it listens. `observe`
- * leaves delivery alone: the captured event also runs the flow.
+ * leaves delivery alone: the captured event also runs the flow. `sample_only`
+ * turns on a trigger that was off for the window only: every event is kept as
+ * a sample and none runs the flow.
  */
 export type TriggerCaptureMode = "observe" | "sample_only";
 
