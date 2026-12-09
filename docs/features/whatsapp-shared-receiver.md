@@ -154,12 +154,13 @@ Two checks that named `whatsapp.event` now apply to every WhatsApp kind:
   results recorded from the previous verifier.
 - `test_lifecycle.py` in the same folder covers join, handoff, last-member
   cleanup, takeover, the setup-running refusal, origin changes, a receiver
-  without a stored digest, and another owner.
+  without a stored digest, a rotated signing secret, and another owner.
 - `test_runtime.py` in the same folder enables saved triggers in three flows
   through the real routes. It checks shared delivery, dedupe, a paused member,
   handoff when the holder's flow is deleted, and cleanup when the last flow is
   deleted.
-- `tests/integration/triggers/test_whatsapp_callback_lock.py` proves on
-  PostgreSQL that verification reads the receiver while provisioning holds its
-  lock. It runs only when `LANGFLOW_TEST_DATABASE_URI` names a PostgreSQL
-  database.
+- `tests/integration/triggers/test_whatsapp_callback_lock.py` proves two
+  things on PostgreSQL. Verification reads the receiver while provisioning
+  holds its lock. A holder and a member that leave at once retire the receiver
+  exactly once and never hand it to each other. The tests run only when
+  `LANGFLOW_TEST_DATABASE_URI` names a `postgresql+psycopg://` database.
