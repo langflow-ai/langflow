@@ -484,8 +484,15 @@ async def cancel_capture(session: AsyncSession, *, trigger_id: UUID) -> TriggerC
     Idempotent. A window already past its expiry is recorded as timed out, not
     canceled, because that is what happened to it. A sample-only window still
     holds its trigger on after this; the caller disarms it with
-    :func:`disarm_capture` in the same transaction.
+    :func:`disarm_trigger` in the same transaction.
+
+    Takes the trigger's write lock before it writes the window. Every writer
+    of a window locks in that order (a start, the disarm, and ``enable``
+    handing the window to the owner), so a cancel that races an enable on
+    PostgreSQL waits for it instead of deadlocking with it.
     """
+    if await lock_trigger(session, trigger_id) is None:
+        return None
     current = await open_capture(session, trigger_id)
     if current is None:
         return None

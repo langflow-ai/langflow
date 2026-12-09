@@ -424,6 +424,30 @@ async def test_an_operator_pause_still_pauses_a_trigger_its_owner_turned_on_whil
     assert row.admin_paused_at is not None
 
 
+@pytest.mark.usefixtures("canvas")
+async def test_canceling_takes_the_trigger_lock_before_it_writes_the_window(make_trigger, monkeypatch) -> None:
+    """The order every other window writer follows, so a cancel racing an enable cannot deadlock on PostgreSQL."""
+    trigger_id = await make_trigger(**WEBHOOK, state=TriggerState.PAUSED.value)
+    await _start(trigger_id)
+    order: list[str] = []
+    real_lock, real_finish = capture.lock_trigger, capture._finish
+
+    async def lock(session, locked_id):
+        order.append("trigger")
+        return await real_lock(session, locked_id)
+
+    async def finish(session, window, **kwargs):
+        order.append("window")
+        return await real_finish(session, window, **kwargs)
+
+    monkeypatch.setattr(capture, "lock_trigger", lock)
+    monkeypatch.setattr(capture, "_finish", finish)
+
+    await _cancel(trigger_id)
+
+    assert order[:2] == ["trigger", "window"]
+
+
 @pytest.mark.parametrize(
     ("stopped", "reason"),
     [
