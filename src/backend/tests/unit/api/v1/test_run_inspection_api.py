@@ -364,6 +364,30 @@ async def test_an_output_named_error_stays_separate_from_the_merged_error(
     assert failed_execution["logs"]["value"] == [{"message": "started", "type": "text"}]
 
 
+async def test_an_output_named_logs_stays_separate_from_the_component_logs(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    flow_id = await _flow(active_user.id)
+    run_id = await _record_run(
+        flow_id,
+        [
+            {
+                "vertex": "Audit-1",
+                "outputs": {"logs": "an output value"},
+                "logs": [{"message": "audited", "type": "text"}],
+            }
+        ],
+    )
+
+    response = await client.get(
+        _record_url(run_id, "Audit-1"), params={"flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+
+    [execution] = response.json()["executions"]
+    assert execution["outputs"]["value"] == {"logs": "an output value"}
+    assert execution["logs"]["value"] == [{"message": "audited", "type": "text"}]
+
+
 # ---------------------------------------------------------------------------
 # Authorization
 # ---------------------------------------------------------------------------

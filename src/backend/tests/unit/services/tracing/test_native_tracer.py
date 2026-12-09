@@ -14,6 +14,7 @@ from langflow.services.database.models.traces.model import SpanStatus, SpanType
 from langflow.services.tracing.native import (
     COMPONENT_EXECUTION_ATTRIBUTE,
     COMPONENT_ID_ATTRIBUTE,
+    COMPONENT_LOGS_KEY,
     COMPONENT_OUTPUT_NAMES_ATTRIBUTE,
     NativeTracer,
     component_execution_number,
@@ -313,6 +314,33 @@ class TestComponentIdentityAttributes:
         span = tracer.completed_spans[0]
         assert span["error"] is None
         assert span["attributes"][COMPONENT_OUTPUT_NAMES_ATTRIBUTE] == ["error"]
+
+    def test_an_output_named_logs_keeps_its_value_when_the_component_also_logs(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Audit-1", "Audit (Audit-1)", "chain", {}, vertex=_vertex("Audit-1"))
+        tracer.end_trace("Audit-1", "Audit", outputs={"logs": "an output value"}, logs=[{"message": "audited"}])
+
+        span = tracer.completed_spans[0]
+        assert span["outputs"] == {"logs": "an output value", COMPONENT_LOGS_KEY: [{"message": "audited"}]}
+        assert span["attributes"][COMPONENT_OUTPUT_NAMES_ATTRIBUTE] == ["logs"]
+
+    def test_an_output_named_error_keeps_its_value_when_the_component_fails(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Check-1", "Check (Check-1)", "chain", {}, vertex=_vertex("Check-1"))
+        tracer.end_trace("Check-1", "Check", outputs={"error": "an output value"}, error=ValueError("boom"))
+
+        span = tracer.completed_spans[0]
+        assert span["outputs"] == {"error": "an output value"}
+        assert span["error"] == "boom"
+
+    def test_event_spans_keep_merging_error_and_logs_under_their_usual_keys(self):
+        tracer = _make_tracer()
+        tracer.add_trace("hitl-1", "Human In The Loop", "chain", {}, {}, None)
+        tracer.end_trace(
+            "hitl-1", "Human In The Loop", outputs={"logs": "value"}, error=ValueError("boom"), logs=[{"message": "m"}]
+        )
+
+        assert tracer.completed_spans[0]["outputs"] == {"logs": [{"message": "m"}], "error": "boom"}
 
     def test_a_build_without_outputs_records_an_empty_name_list(self):
         tracer = _make_tracer()

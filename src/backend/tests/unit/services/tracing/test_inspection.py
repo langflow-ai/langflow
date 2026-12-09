@@ -17,6 +17,7 @@ from langflow.services.tracing.inspection import (
 from langflow.services.tracing.native import (
     COMPONENT_EXECUTION_ATTRIBUTE,
     COMPONENT_ID_ATTRIBUTE,
+    COMPONENT_LOGS_KEY,
     COMPONENT_OUTPUT_NAMES_ATTRIBUTE,
 )
 from langflow.services.tracing.span_sorting import resolve_span_uuid
@@ -155,6 +156,19 @@ class TestSplitOutputs:
         span = _span(outputs={"error": "a value"}, attributes={COMPONENT_OUTPUT_NAMES_ATTRIBUTE: ["error"]})
 
         assert _split_outputs(span) == ({"error": "a value"}, [])
+
+    def test_an_output_named_logs_stays_an_output(self):
+        span = _span(outputs={"logs": "v"}, attributes={COMPONENT_OUTPUT_NAMES_ATTRIBUTE: ["logs"]})
+
+        assert _split_outputs(span) == ({"logs": "v"}, [])
+
+    def test_logs_beside_an_output_named_logs_are_read_from_their_own_key(self):
+        span = _span(
+            outputs={"logs": "v", COMPONENT_LOGS_KEY: [{"message": "x"}]},
+            attributes={COMPONENT_OUTPUT_NAMES_ATTRIBUTE: ["logs"]},
+        )
+
+        assert _split_outputs(span) == ({"logs": "v"}, [{"message": "x"}])
 
     def test_a_build_with_no_outputs_is_recorded_as_empty(self):
         span = _span(outputs=None, attributes={COMPONENT_OUTPUT_NAMES_ATTRIBUTE: []})

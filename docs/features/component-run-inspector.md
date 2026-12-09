@@ -123,8 +123,12 @@ none of them.
 
 `end_trace` merges the component's outputs, its error, and its logs into one
 stored object. `output_names` is how the reader separates them, so an output
-named `error` or `logs` stays an output. A build that never ended, which the
-tracer writes at teardown, keeps its identity but has no `output_names`.
+named `error` or `logs` stays an output. On a component span, the tracer never
+writes over such an output. The error is left out of the object, because the
+span's `error` column already holds it. The logs go under
+`langflow.component.logs` instead of `logs`. Spans without component identity
+merge as before. A build that never ended, which the tracer writes at teardown,
+keeps its identity but has no `output_names`.
 
 Spans written before these attributes existed still resolve. The tracer derives
 each component span's ID from the run ID and `vertex_id` for the first build,

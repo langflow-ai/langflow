@@ -52,6 +52,9 @@ COMPONENT_EXECUTION_ATTRIBUTE = "langflow.component.execution"
 # The result keys, written when the component ends, so a reader can tell an output named ``error``
 # or ``logs`` from the error and logs merged into the same ``outputs`` blob.
 COMPONENT_OUTPUT_NAMES_ATTRIBUTE = "langflow.component.output_names"
+# Where a component span's logs go in the ``outputs`` blob when the component has an output named
+# ``logs``, so neither one overwrites the other.
+COMPONENT_LOGS_KEY = "langflow.component.logs"
 
 
 def native_tracing_enabled() -> bool:
@@ -235,21 +238,27 @@ class NativeTracer(BaseTracer):
         start_time = span_info["start_time"]
         latency_ms = int((end_time - start_time).total_seconds() * 1000)
 
+        attributes: dict[str, Any] = dict(span_info.get("attributes") or {})
+        is_component = COMPONENT_ID_ATTRIBUTE in attributes
+        output_names = [str(name) for name in outputs or {}]
+
         # Merge outputs, error, and logs into one dict so the DB stores a single JSON blob per span.
+        # On a component span, an output named ``error`` or ``logs`` keeps its key: the error is
+        # also in the span's ``error`` column, and the logs move to ``COMPONENT_LOGS_KEY``.
         output_data: dict[str, Any] = {}
         if outputs:
             output_data.update(outputs)
-        if error:
+        if error and not (is_component and "error" in output_names):
             output_data["error"] = str(error)
         if logs:
-            output_data["logs"] = [log if isinstance(log, dict) else log.model_dump() for log in logs]
+            logs_key = COMPONENT_LOGS_KEY if is_component and "logs" in output_names else "logs"
+            output_data[logs_key] = [log if isinstance(log, dict) else log.model_dump() for log in logs]
 
         # Pop so tokens aren't double-counted if end_trace is called more than once for the same component.
         tokens = self._component_tokens.pop(trace_id, {})
 
-        attributes: dict[str, Any] = dict(span_info.get("attributes") or {})
-        if COMPONENT_ID_ATTRIBUTE in attributes:
-            attributes[COMPONENT_OUTPUT_NAMES_ATTRIBUTE] = [str(name) for name in outputs or {}]
+        if is_component:
+            attributes[COMPONENT_OUTPUT_NAMES_ATTRIBUTE] = output_names
         # Use OTel GenAI conventions so observability tools can parse token usage uniformly across providers
         if tokens.get("gen_ai.usage.input_tokens"):
             attributes["gen_ai.usage.input_tokens"] = tokens["gen_ai.usage.input_tokens"]

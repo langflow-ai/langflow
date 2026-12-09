@@ -27,6 +27,7 @@ from langflow.services.database.models.trigger.model import Trigger, TriggerEven
 from langflow.services.tracing.native import (
     COMPONENT_EXECUTION_ATTRIBUTE,
     COMPONENT_ID_ATTRIBUTE,
+    COMPONENT_LOGS_KEY,
     COMPONENT_OUTPUT_NAMES_ATTRIBUTE,
 )
 from langflow.services.tracing.span_sorting import resolve_span_uuid
@@ -348,8 +349,9 @@ def _split_outputs(span: SpanTable) -> tuple[dict[str, Any] | None, Any]:
     if isinstance(output_names, list):
         names = [name for name in output_names if isinstance(name, str)]
         outputs = {name: merged[name] for name in names if name in merged}
-        # An output named ``logs`` wins: the tracer cannot store both under one key.
-        logs = [] if "logs" in names else merged.get("logs", [])
+        # The tracer stores a component's logs under ``COMPONENT_LOGS_KEY`` when an output is
+        # named ``logs``, and never writes the error over an output named ``error``.
+        logs = merged.get(COMPONENT_LOGS_KEY if "logs" in names else "logs", [])
         return outputs, logs
     # Recorded before output names existed. ``error`` is the merged error only when the span
     # failed; otherwise it can only be an output of that name.
