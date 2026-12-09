@@ -530,6 +530,32 @@ async def test_receiver_without_a_stored_digest_keeps_verifying_after_a_handoff(
             await receiver.shared_ingress(session, handshake(receiver_id, distinct_tokens(member)), receiver_id)
 
 
+async def test_rotating_the_holders_signing_secret_keeps_meta_verification(database, monkeypatch, distinct_tokens):
+    """Meta keeps the token it was given at install, so the row's digest, not the secret, decides."""
+
+    async def address(_session, trigger):
+        return f"https://receiver.example/api/v1/triggers/ingress/whatsapp/{trigger.public_id}"
+
+    async def source_lease(*_args, **_kwargs):
+        return lease()
+
+    monkeypatch.setattr(lifecycle, "source_ingress_url", address)
+    monkeypatch.setattr(lifecycle, "source_lease", source_lease)
+    async with AsyncSession(database, expire_on_commit=False) as session:
+        holder = await saved_trigger(session)
+        await installed_receiver(session, monkeypatch, holder)
+        installed = distinct_tokens(holder)
+        holder.signing_secret_encrypted = f"synthetic-envelope-{uuid4().hex}"  # pragma: allowlist secret
+        session.add(holder)
+        await session.flush()
+        delivery = await receiver.shared_ingress(session, handshake(holder.public_id, installed), holder.public_id)
+        assert delivery.handshake == "4321"
+        with pytest.raises(IngressRejected):
+            await receiver.shared_ingress(
+                session, handshake(holder.public_id, distinct_tokens(holder)), holder.public_id
+            )
+
+
 @pytest.mark.usefixtures("callbacks")
 async def test_one_delivery_is_routed_to_every_member_by_its_own_kind_and_settings(database, monkeypatch):
     async with AsyncSession(database, expire_on_commit=False) as session:
