@@ -145,6 +145,7 @@ async def present(
         else {}
     )
     resume_blocks = await _canvas_resume_blocks(session, rows)
+    unheard = await _without_a_listener(session, rows)
     cleanup_errors: dict[UUID, str] = {}
     if rows:
         failures = (
@@ -178,6 +179,7 @@ async def present(
             caller=replace(caller, owns_connection=owns),
             recovery_reason=recovery_reason,
             resume_block=resume_blocks.get(flow.id),
+            listener_unavailable=row.id in unheard,
         )
         responses.append(
             TriggerRead.model_validate(row).model_copy(
@@ -265,6 +267,21 @@ async def present_events(
         )
         for row in rows
     ]
+
+
+async def _without_a_listener(session: AsyncSession, rows: list[tuple[Trigger, Flow, str | None]]) -> set[UUID]:
+    """Active triggers only a listener process can feed, when none is running.
+
+    Such a trigger is armed and would otherwise read as healthy while it never
+    receives an event. The database is asked at most once per call, and only
+    when the page holds a trigger the answer could change.
+    """
+    from langflow.services.triggers.listeners.availability import listener_running, needs_listener
+
+    waiting = {row.id for row, _flow, _owner in rows if row.state == TriggerState.ACTIVE.value and needs_listener(row)}
+    if not waiting or await listener_running(session):
+        return set()
+    return waiting
 
 
 async def _canvas_resume_blocks(

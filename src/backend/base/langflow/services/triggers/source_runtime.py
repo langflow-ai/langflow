@@ -35,6 +35,15 @@ def source_failure_detail(exc: BaseException) -> str:
     return type(exc).__name__
 
 
+async def _connection_unusable(session: AsyncSession, connection_id: UUID | None) -> bool:
+    """True when the saved connection is recorded as revoked or expired."""
+    from langflow.services.database.models.connection.model import Connection
+    from langflow.services.triggers.ownership import UNUSABLE_CONNECTION_STATUSES
+
+    connection = await session.get(Connection, connection_id) if connection_id is not None else None
+    return connection is not None and connection.status in UNUSABLE_CONNECTION_STATUSES
+
+
 async def _clear_source_reconciliation_error(
     session: AsyncSession, *, trigger_id: UUID, observed_error: str | None
 ) -> None:
@@ -254,6 +263,19 @@ async def initialize_source(trigger_id: UUID) -> None:
                     else:
                         auth_message = "The connection changed while enabling. Resume the trigger again."
                         row.last_error = auth_message
+                elif (
+                    isinstance(exc, AuthExpiredError)
+                    and row.provider == "whatsapp"
+                    and await _connection_unusable(session, row.connection_id)
+                ):
+                    # The WhatsApp client already recorded the rejected token on the
+                    # connection, so the row asks for the same reconnect the caller gets.
+                    from langflow.services.triggers.connection_recovery import record_connection_failure
+
+                    row.state = "needs_reconnect"
+                    row.last_error = auth_message
+                    row.updated_at = datetime.now(timezone.utc)
+                    record_connection_failure(row, failed_at=row.updated_at)
                 elif isinstance(exc, SourceConfigurationError) and exc.terminal:
                     row.last_error = str(exc)
                 else:

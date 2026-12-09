@@ -393,8 +393,12 @@ async def get_servers(
     }
 
     async def check_server(server_name: str) -> dict:
-        """Discover tools with the variable scope of the saved server."""
-        server_variables = request_variables if server_name in managed_names else None
+        """Discover tools with the variable scope of the saved server.
+
+        A deployment policy limits a bound account to its approved variables, so every
+        server of that account resolves from them, as it does when a flow runs.
+        """
+        server_variables = request_variables if strict_variables or server_name in managed_names else None
         server_info: dict[str, str | int | None] = {"name": server_name, "mode": None, "toolsCount": None}
         async with discovery_clients() as (mcp_stdio_client, mcp_streamable_http_client):
             try:
