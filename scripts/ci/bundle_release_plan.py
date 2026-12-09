@@ -259,6 +259,10 @@ def _lfx_series_admission(specifier: str, lfx_version: str) -> bool | None:
                 return False
             known = False
             continue
+        if op == "<" and bound[3:] == (0, 0):
+            # PEP 440: <V excludes V's own pre-releases unless V is one, so installers read <1.15.0 as
+            # <1.15.0.dev0 and no 1.15 nightly or RC satisfies it.
+            bound = (*bound[:3], -4, 0)
         if (
             (op in {">=", ">"} and bound >= series_end)
             or (op == "<" and bound <= series_start)
