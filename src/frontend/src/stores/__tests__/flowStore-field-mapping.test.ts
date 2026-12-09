@@ -125,6 +125,12 @@ describe("paste", () => {
       fieldName: "to_number",
       id: pasted?.target,
     });
-    expect(pasted?.data?.fieldMapping).toEqual(edge.data?.fieldMapping);
+    // Paste rewrites the copied edge's data in place, so compare against a
+    // fixed value rather than the edge passed in.
+    expect(pasted?.data?.fieldMapping).toEqual({
+      version: 1,
+      path: ["payload", "data", "from"],
+      onMissing: "error",
+    });
   });
 });
