@@ -167,7 +167,8 @@ async def test_owner_run_passes_request_variables_to_child(save_child, child_run
     assert await _run(component) == ["west"]
     assert child_runs.graphs[0].context["request_variables"] == {"REGION": "west"}
     if cache is not None:
-        cache.get.assert_called_once()
+        # The child must come from the owner's own cache entry, not another user's.
+        cache.get.assert_called_once_with(f"run_flow:{active_user.id}:{child.id}")
         cache.set.assert_not_called()
 
 
