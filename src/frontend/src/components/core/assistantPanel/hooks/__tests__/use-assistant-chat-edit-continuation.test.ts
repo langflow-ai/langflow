@@ -305,6 +305,82 @@ describe("useAssistantChat — edit-approval continuation", () => {
     expect(mockPostAssistStream).toHaveBeenCalledTimes(2);
   });
 
+  it("should_continue_after_a_harness_config_card_is_applied", async () => {
+    mockPostAssistStream.mockImplementationOnce(
+      async (_req: unknown, callbacks: Record<string, Function>) => {
+        callbacks.onFlowUpdate({
+          event: "flow_update",
+          action: "edit_project_config",
+          id: "cfg-1",
+          project_id: "project-1",
+          project_name: "Support harness",
+          changes: [
+            {
+              key: "n_messages",
+              label: "History messages",
+              before: null,
+              after: 7,
+              removed: false,
+              before_text: null,
+              after_text: "7",
+            },
+          ],
+        });
+        callbacks.onComplete({
+          event: "complete",
+          data: { result: "Proposed the change.", continuation_expected: true },
+        });
+      },
+    );
+    const { result } = renderHook(() => useAssistantChat());
+    await act(async () => {
+      await result.current.handleSend(
+        "keep 7 history messages and run the flow",
+        TEST_MODEL,
+      );
+    });
+    await flushTimers();
+
+    await act(async () => {
+      await result.current.handleUpdateFlowAction(
+        assistantMsgId(result),
+        "cfg-1",
+        "applied",
+      );
+    });
+    await flushTimers();
+
+    expect(mockSaveFlow).toHaveBeenCalledTimes(1);
+    expect(mockPostAssistStream).toHaveBeenCalledTimes(2);
+    expect(mockPostAssistStream.mock.calls[1][0].input_value).toBe(
+      "The proposed canvas edits were applied. Continue with the remaining steps of my previous request (for example, running the flow). If editing was the entire request, just confirm briefly.",
+    );
+    expect(
+      result.current.messages.filter((m) => m.role === "user"),
+    ).toHaveLength(1);
+  });
+
+  it("should_continue_once_when_both_cards_were_applied_before_either_resolved", async () => {
+    const { result } = await proposeEditsTurn(2);
+    const msgId = assistantMsgId(result);
+    // Each card resolves through the handler it was rendered with, from before either resolved.
+    const resolveFromFirstRender = result.current.handleUpdateFlowAction;
+
+    await act(async () => {
+      await resolveFromFirstRender(msgId, "act-1", "applied");
+    });
+    await flushTimers();
+    expect(mockPostAssistStream).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await resolveFromFirstRender(msgId, "act-2", "applied");
+    });
+    await flushTimers();
+
+    expect(mockSaveFlow).toHaveBeenCalledTimes(1);
+    expect(mockPostAssistStream).toHaveBeenCalledTimes(2);
+  });
+
   it("should_not_fire_a_second_continuation_if_an_action_is_re_updated", async () => {
     const { result } = await proposeEditsTurn(1);
     const msgId = assistantMsgId(result);

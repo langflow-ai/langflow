@@ -87,6 +87,7 @@ export interface AgenticFlowUpdateEvent {
     | "configure"
     | "set_flow"
     | "edit_field"
+    | "edit_project_config"
     | "select_output"
     | "set_connection_mode"
     | "enable_tool_mode"
@@ -132,7 +133,7 @@ export interface AgenticFileWrittenEvent {
   content?: string;
 }
 
-export interface FlowAction {
+export interface FieldEditAction {
   id: string;
   type: "edit_field";
   description: string;
@@ -144,6 +145,32 @@ export interface FlowAction {
   patch: { op: string; path: string; value: unknown }[];
   status: "pending" | "applied" | "dismissed";
 }
+
+/** One top-level `project_config` key that a harness config edit changes. */
+export interface ProjectConfigChange {
+  key: string;
+  label: string;
+  /** The saved value the change was computed from; null when the key was not set. */
+  before: unknown;
+  /** The new value; absent when the change removes the key. */
+  after?: unknown;
+  removed: boolean;
+  /** Each value whole, with names next to flow and project ids; null when not set. */
+  before_text: string | null;
+  after_text: string | null;
+}
+
+/** A harness config edit the user applies to the open flow's project with the project save. */
+export interface ProjectConfigAction {
+  id: string;
+  type: "edit_project_config";
+  project_id: string;
+  project_name: string;
+  changes: ProjectConfigChange[];
+  status: "pending" | "applied" | "dismissed";
+}
+
+export type FlowAction = FieldEditAction | ProjectConfigAction;
 
 /** A silent, recovered model failure surfaced to the user. */
 export interface AssistantModelNotice {

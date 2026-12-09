@@ -5,8 +5,17 @@
 > Updated on: 2026-05-19
 > Updated on: 2026-05-27
 > Updated on: 2026-09-17
+> Updated on: 2026-12-09
 > Status: Draft
 > Owner: Engineering Team
+
+> **2026-12-09 revision**: **Harness projects.** The Assistant checks a
+> harness slot flow against its slot contract instead of running it, knows the
+> open flow's project and slot, and can list slots, bind slot flows and change
+> the harness settings. A binding or a settings change first passes the
+> project save's checks. On the canvas, it becomes a card that shows each
+> changed setting whole, and the user applies it. Headless runs save it right
+> away. See ADR-035.
 
 > **2026-09-17 revision** — **100-step default budget and a slash-command
 > menu.** (1) A gpt-5.6 build turn that generated two custom components and a
@@ -935,6 +944,26 @@ The frontend implements automatic model selection to ensure a valid model is alw
 - **Given** the mention list is open and taller than the popover
 - **When** I move the highlight past the visible area with the arrow keys
 - **Then** the highlighted option should scroll into view (`scrollIntoView({ block: "nearest" })`)
+
+### Scenario: Change harness settings from the canvas
+- **Given** the open flow belongs to an Agent Harness project
+- **When** I ask the assistant to keep 7 history messages
+- **Then** the panel should show a card with a **History messages** row that shows the saved value and `7`, with **Apply** and **Dismiss**
+- **And** nothing should be saved until I click **Apply**
+- **And** **Apply** should save only the settings on the card, so a second card from the same turn keeps the first card's change
+- **And** if a setting on the card changed after the proposal, **Apply** should save nothing and ask me to ask again
+- **And** **Dismiss** should remove the card
+
+### Scenario: The assistant hears a refusal before it proposes a change
+- **Given** the open flow belongs to an Agent Harness project
+- **When** the assistant calls `update_project_config` with `{"tool_policy": "never"}`
+- **Then** the tool should return the project save's refusal, `Invalid harness runtime settings. Check context, compaction, and model-call limits.`
+- **And** the panel should show no card
+
+### Scenario: Headless runs save harness settings right away
+- **Given** `run_assistant` (MCP) or `POST /api/v1/agentic/assist/run` works on a flow in a harness project
+- **When** the assistant calls `bind_slots` or `update_project_config`
+- **Then** the change should be saved at once, with a restore point for each flow the save rewrites
 
 ---
 
@@ -1933,6 +1962,42 @@ Open a list when the draft starts with `/` and the caret is still inside that fi
 - `src/frontend/.../assistantPanel/helpers/slash-commands.ts` — catalog, `detectSlashCommandQuery`, `filterSlashCommands`
 - `src/frontend/.../assistantPanel/hooks/use-slash-commands.ts` — highlight, insert and Escape handling
 - `src/frontend/.../assistantPanel/components/assistant-slash-command-popover.tsx` — listbox rendering and keyboard hint
+
+---
+
+### ADR-035: Harness Projects in the Assistant
+
+**Status**: Accepted
+
+#### Context
+A harness project, such as an Agent Harness, keeps its Agent settings and slot bindings in `project_config`. A project save writes them into the project's flows. The assistant used to verify a slot flow by running it, which fails because a slot flow has no model of its own. The assistant did not know which project or slot the open flow belongs to. It could change a harness Agent only by editing the canvas, which drifts from the project.
+
+#### Decision
+1. **Slot contract gate.** The delivery gate checks a flow stamped with `data.harness_contract` against its slot's contract (`SlotDefinition.check_outputs`) and the structural rules, and does not run it. A failure starts a fix turn that names the slot and its hint.
+2. **Project context.** The canvas reference has a project block: the project name and type, whether the open flow is the project's Agent flow and, for a slot flow, the slot, the field, the terminal output and whether the project binds this revision. `open_project.py` resolves the project for the caller with the rule of the project read route.
+3. **Project tools.** `list_slots`, `bind_slots` and `update_project_config` act only on the open flow's project and never take a project id. They call the project route functions in-process, one session per call, so every guard, restore point and refusal comes from the route. `update_project_config` accepts only fields of the project type, never `flow_bindings`, and runs the provider policy check on a model. A turn that changed the open flow cannot propose or save a project change.
+4. **Approval on the canvas.** `bind_slots` and `update_project_config` never save on their own. Each builds a proposal, then runs the project save's checks on the new config, so the model hears a refusal before a card exists. `check_project_config` runs `write_with_hooks` up to its first write in a savepoint that it always rolls back, so no flow, file, restore point or audit effect row is written. With `AUTHZ_AUDIT_ENABLED`, the permission checks can still write decision rows through the separate audit writer. A database lock during the check is the route's 409, `The project changed during save. Reload and try again.`
+   - **Payload.** The `edit_project_config` flow update carries the project id and name and one change per top-level `project_config` key: `key`, `label`, `before`, `after`, `removed`, `before_text` and `after_text`. `before` is the saved value that the change was computed from. `after` is absent when the change removes the key. The texts are whole, with names next to flow ids, pack references and bindings. A control or format character other than a newline or tab shows as its escape, such as `\u200b`, in the texts only. A key that keeps its saved value has no change. Bindings compare without `version_id`, which every save pins again, so binding a flow the project binds at its current revision has no change.
+   - **Apply.** **Apply** reads the project and saves nothing when a changed key's saved value no longer equals its `before`. Otherwise it saves the saved config with only the card's changes, through `usePatchFolders`, the call the harness page uses, and runs `checkFlowVersion`. Applies run one at a time, so each card reads the project after the previous card's save settled. Two cards from one turn that change different keys both apply, even when the second is applied while the first saves. The read and the PATCH are separate requests, so a save from outside the panel that lands between them is overwritten, as on the harness page.
+   - **Continuation.** **Apply** resolves the card through `handleUpdateFlowAction`. When the turn deferred a run, the hook saves the canvas and sends the silent continuation turn once every card is resolved, as it does for a field edit. It reads the cards' status from a ref, so cards applied together still resume the run. The prompt names `propose_field_edit`, `bind_slots` and `update_project_config` as the tools that wait for approval.
+   - **Headless.** `run_assistant` and `/assist/run` have no card. They pass the proposal to `save_proposal`, which refuses a stale `before` in the same session as the save, saves only the changed keys and emits the internal `project_saved` event. A proposal with no change also emits `project_saved`, because the project already has the requested settings.
+
+#### Consequences
+
+**Benefits:**
+- An instruction injected through flow content cannot use the project tools to rebind a slot or change the Instructions, model, tools or runtime controls without the user's approval on the canvas. `configure_component` on a harness Agent node still applies live in run and build turns, as it did before.
+- The card shows each value that **Apply** saves, whole.
+- The card and the harness page save through the same route, with the same guards and restore points.
+
+**Trade-offs:**
+- When **Apply** rewrites the open flow, the canvas loads the saved version, which closes the panel the same way **Revert** does. After live canvas edits, by the Assistant or by the user, the version check shows the conflict banner instead.
+- A proposal runs the save's checks, and **Apply** runs them again. The check pins the source snapshots of the type's save hook and then rolls them back.
+
+**Key Files:**
+- `src/backend/base/langflow/agentic/services/open_project.py`: project resolution, the project block, the proposals of the project tools, and `save_proposal`
+- `src/backend/base/langflow/services/database/models/folder/config_writer.py`: `check_project_config`, the project save's checks without its writes
+- `src/lfx/src/lfx/mcp/flow_builder_tools/project_tools.py`: `ListSlots`, `BindSlots`, `UpdateProjectConfig`
+- `src/frontend/.../assistantPanel/components/assistant-project-config-card.tsx`: the card and **Apply**
 
 ---
 

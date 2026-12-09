@@ -11,6 +11,7 @@ from lfx.log.logger import logger
 from lfx.projects import DEFAULT_PROJECT_TYPE, get_project_type
 from sqlmodel import col, select
 
+from langflow.services.database.lock_retry import is_database_lock_error
 from langflow.services.database.models.flow_version.crud import create_flow_version_entry
 from langflow.services.database.models.flow_version.model import FlowVersion
 
@@ -77,6 +78,7 @@ async def write_project_config_to_flows(
     current_user: User,
     previous_config: dict | None = None,
     creating: bool = False,
+    check_only: bool = False,
 ) -> ProjectConfigWrite:
     """Prepare and compose every registered type through the same host transaction."""
     try:
@@ -88,5 +90,41 @@ async def write_project_config_to_flows(
     from langflow.services.database.models.folder.save_hooks import write_with_hooks
 
     return await write_with_hooks(
-        session, project, definition, current_user=current_user, previous_config=previous_config, creating=creating
+        session,
+        project,
+        definition,
+        current_user=current_user,
+        previous_config=previous_config,
+        creating=creating,
+        check_only=check_only,
     )
+
+
+async def check_project_config(session: AsyncSession, project: Folder, config: dict, *, current_user: User) -> None:
+    """Run the project save's checks on ``config``, and keep nothing.
+
+    Raises the ``HTTPException`` the save would raise, and the route's 409 for a lock. The checks run as the PATCH
+    route runs them, in a savepoint that is always rolled back: checking writes the config, takes the project's write
+    lock and lets the type's save hook pin source snapshots. The writes that come after the checks, to flows, files,
+    restore points and the audit effect row, never run. Permission checks can still write their decision rows.
+    """
+    previous = project.project_config
+    savepoint = await session.begin_nested()
+    try:
+        project.project_config = config_from_request(config, previous)
+        session.add(project)
+        await session.flush()
+        await write_project_config_to_flows(
+            session, project, current_user=current_user, previous_config=previous, check_only=True
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # The database error's text holds the SQL statement and the config.
+        if is_database_lock_error(exc):
+            raise HTTPException(409, "The project changed during save. Reload and try again.") from exc
+        await logger.aexception("Project config check failed for project %s", project.id)
+        raise HTTPException(500, "Could not check the project settings.") from exc
+    finally:
+        await savepoint.rollback()
+        await session.refresh(project)

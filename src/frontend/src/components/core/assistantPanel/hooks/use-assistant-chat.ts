@@ -6,6 +6,7 @@ import ShortUniqueId from "short-unique-id";
 import {
   type AgenticFlowUpdateEvent,
   type AgenticStepType,
+  type ProjectConfigAction,
   postAssistStream,
 } from "@/controllers/API/queries/agentic";
 import { usePostValidateComponentCode } from "@/controllers/API/queries/nodes/use-post-validate-component-code";
@@ -80,6 +81,9 @@ export function useAssistantChat(
 ): UseAssistantChatReturn {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
+  // A card resolves through the handler it was rendered with; the ref shows the cards resolved since.
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const [isProcessing, setIsProcessing] = useState(false);
   const [currentStep, setCurrentStep] = useState<AgenticStepType | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -356,6 +360,24 @@ export function useAssistantChat(
                 }));
                 return;
               }
+              if (event.action === "edit_project_config") {
+                const { id, project_id, project_name, changes } =
+                  event as unknown as ProjectConfigAction;
+                updateMessage(assistantMessageId, (msg) => ({
+                  flowActions: [
+                    ...(msg.flowActions ?? []),
+                    {
+                      id,
+                      type: "edit_project_config",
+                      project_id,
+                      project_name,
+                      changes,
+                      status: "pending",
+                    },
+                  ],
+                }));
+                return;
+              }
               if (event.action === "propose_plan") {
                 // Planning gate: canvas untouched; a fresh plan supersedes the stash.
                 dismissedPlanMarkdownRef.current = null;
@@ -611,7 +633,7 @@ export function useAssistantChat(
       }));
 
       // All resolved with >=1 applied: save (backend reads DB) then resume.
-      const msg = messages.find((m) => m.id === messageId);
+      const msg = messagesRef.current.find((m) => m.id === messageId);
       const actions = (msg?.flowActions ?? []).map((a) =>
         a.id === actionId ? { ...a, status } : a,
       );
@@ -644,7 +666,7 @@ export function useAssistantChat(
         internal: true,
       });
     },
-    [messages, updateMessage, saveFlow, handleSend],
+    [updateMessage, saveFlow, handleSend],
   );
 
   const handleApplyFlowProposal = useCallback(

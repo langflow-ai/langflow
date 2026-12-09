@@ -1476,6 +1476,50 @@ describe("useAssistantChat", () => {
       expect(mockSetNodes).not.toHaveBeenCalled();
     });
 
+    it("should_route_edit_project_config_to_flowActions_as_a_pending_card", async () => {
+      const changes = [
+        {
+          key: "n_messages",
+          label: "History messages",
+          before: null,
+          after: 7,
+          removed: false,
+          before_text: null,
+          after_text: "7",
+        },
+      ];
+      mockPostAssistStream.mockImplementation(
+        async (_request: unknown, callbacks: Record<string, Function>) => {
+          callbacks.onFlowUpdate({
+            event: "flow_update",
+            action: "edit_project_config",
+            id: "cfg-1",
+            project_id: "project-1",
+            project_name: "Support harness",
+            changes,
+          });
+        },
+      );
+
+      const { result } = renderHook(() => useAssistantChat());
+
+      await act(async () => {
+        await result.current.handleSend("keep 7 messages", TEST_MODEL);
+      });
+
+      expect(result.current.messages[1].flowActions).toEqual([
+        {
+          id: "cfg-1",
+          type: "edit_project_config",
+          project_id: "project-1",
+          project_name: "Support harness",
+          changes,
+          status: "pending",
+        },
+      ]);
+      expect(mockSetNodes).not.toHaveBeenCalled();
+    });
+
     it("should_apply_pendingFlowProposal_to_canvas_when_handleApplyFlowProposal_called", async () => {
       mockPostAssistStream.mockImplementation(
         async (_request: unknown, callbacks: Record<string, Function>) => {
