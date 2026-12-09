@@ -204,7 +204,7 @@ export default function ConnectionRefComponent({
     selectedHandle ||
     placeholder ||
     (provider
-      ? t("connections.picker.selectProvider", { provider })
+      ? t("connections.picker.selectProvider", { provider: providerName })
       : t("connections.picker.select"));
 
   return (
