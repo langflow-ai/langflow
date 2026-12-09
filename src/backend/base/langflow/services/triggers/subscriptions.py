@@ -43,6 +43,7 @@ from langflow.services.deps import get_settings_service, session_scope
 from langflow.services.triggers import leases
 from langflow.services.triggers.constants import (
     AUDIT_SUBSCRIPTION_CREATE,
+    AUDIT_SUBSCRIPTION_HANDOFF,
     AUDIT_SUBSCRIPTION_RENEW,
     AUDIT_SUBSCRIPTION_REVOKE,
     SUBSCRIPTION_LEASE_NAME,
@@ -957,6 +958,21 @@ async def audit_subscription_creation(session: AsyncSession, *, trigger_id: UUID
         await logger.awarning("Subscription creation audit failed for trigger %s (%s)", trigger_id, type(exc).__name__)
 
 
+async def audit_subscription_handoff(session: AsyncSession, *, trigger_id: UUID, previous_trigger_id: UUID) -> None:
+    """Record that a receiver shared by several triggers moved to another member.
+
+    The subscription stays live through a handoff, so neither the leaving
+    trigger's revoke audit nor a new creation audit describes it.
+    """
+    await _audit_subscription(
+        AUDIT_SUBSCRIPTION_HANDOFF,
+        trigger_id=trigger_id,
+        count=1,
+        session=session,
+        details={"previous_trigger_id": str(previous_trigger_id)},
+    )
+
+
 async def _audit_subscription(
     action: str,
     *,
@@ -965,9 +981,11 @@ async def _audit_subscription(
     result: str = "allow",
     session: AsyncSession | None = None,
     required: bool = False,
+    details: dict[str, str] | None = None,
 ) -> None:
     from langflow.services.authorization.audit import audit_decision, stage_audit_decision
 
+    recorded = {"subscriptions": count, **(details or {})}
     if session is not None and stage_audit_decision(
         session=session,
         required=required,
@@ -975,7 +993,7 @@ async def _audit_subscription(
         action=action,
         obj=f"trigger:{trigger_id}",
         result=result,
-        details={"subscriptions": count},
+        details=recorded,
     ):
         return
     await audit_decision(
@@ -983,5 +1001,5 @@ async def _audit_subscription(
         action=action,
         obj=f"trigger:{trigger_id}",
         result=result,
-        details={"subscriptions": count},
+        details=recorded,
     )

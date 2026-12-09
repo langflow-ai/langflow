@@ -5,8 +5,9 @@ from lfx_whatsapp._client import ORIGIN, SCOPES
 from langflow.services.triggers.providers.registry import TriggerKind, TriggerProvider
 from langflow.services.triggers.providers.whatsapp.config import normalize_config
 from langflow.services.triggers.providers.whatsapp.credentials import validate_manual_credential
-from langflow.services.triggers.providers.whatsapp.events import verify, verify_get
-from langflow.services.triggers.providers.whatsapp.lifecycle import ingress_secrets, prepare, provision, revoke
+from langflow.services.triggers.providers.whatsapp.events import verify
+from langflow.services.triggers.providers.whatsapp.lifecycle import prepare, provision, revoke
+from langflow.services.triggers.providers.whatsapp.receiver import release, shared_ingress
 
 PROVIDER = TriggerProvider(
     provider_id="whatsapp",
@@ -26,9 +27,11 @@ PROVIDER = TriggerProvider(
     prepare=prepare,
     provision=provision,
     revoke=revoke,
-    ingress_secrets=ingress_secrets,
     verify=verify,
-    verify_get=verify_get,
+    # Meta accepts one callback per app and WABA, so every WhatsApp trigger
+    # shares one receiver. Each delivery is verified once and fanned out.
+    shared_ingress=shared_ingress,
+    release=release,
     api_origins=(ORIGIN,),
     validate_manual_credential=validate_manual_credential,
 )
