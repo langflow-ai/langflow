@@ -452,17 +452,19 @@ class TestCandidateIdentity:
 
 class TestUncertainty:
     @pytest.mark.parametrize(
-        ("probabilities", "reason"),
-        [((0.55, 0.45), "below_minimum_probability"), ((0.5, 0.5), "tied_top_probability")],
+        ("probabilities", "reason", "lower_threshold_helps"),
+        [((0.55, 0.45), "below_minimum_probability", True), ((0.5, 0.5), "tied_top_probability", False)],
     )
-    async def test_stop_raises_and_no_model_answers(self, monkeypatch, probabilities, reason):
+    async def test_stop_raises_and_no_model_answers(self, monkeypatch, probabilities, reason, lower_threshold_helps):
         _Judge(monkeypatch, probabilities)
         first, second = _model("a"), _model("b")
         selector = _selector([first, second], minimum_probability=0.6)
         with pytest.raises(ModelSelectionUncertainError) as raised:
             await selector.route_to_model()
         assert raised.value.reason == reason
-        assert "Lower Minimum Probability" in str(raised.value)
+        # A tie fails at every threshold, so only the below-threshold message suggests lowering it.
+        assert ("Lower Minimum Probability" in str(raised.value)) is lower_threshold_helps
+        assert "Selection Failure Action to Use fallback model" in str(raised.value)
         assert _ran(first, second) == [0, 0]
         evidence = _evidence(selector)
         assert evidence["reason"] == reason

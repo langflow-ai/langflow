@@ -773,7 +773,7 @@
     ],
     "error": {
       "category": "uncertain",
-      "message": "The decision model rated two or more models equally likely (0.50), so no model was chosen. Lower Minimum Probability, or set Selection Failure Action to Use fallback model.",
+      "message": "The decision model rated two or more models equally likely (0.50), so no model was chosen. A tie never selects a model. Set Selection Failure Action to Use fallback model, or connect models that differ more.",
       "stage": "judgment"
     },
     "error_action": "Stop with error",

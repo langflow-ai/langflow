@@ -1053,16 +1053,18 @@ Return ONLY the index number:"""
 
     @staticmethod
     def _uncertain_message(acceptance: Acceptance, by_id: dict[str, _Candidate]) -> str:
-        fix = "Lower Minimum Probability, or set Selection Failure Action to Use fallback model."
         if acceptance.top_outcome is None:
+            # A tie never passes, whatever the threshold, so lowering it is no fix.
             return (
                 "The decision model rated two or more models equally likely "
-                f"({acceptance.top_probability:.2f}), so no model was chosen. {fix}"
+                f"({acceptance.top_probability:.2f}), so no model was chosen. A tie never selects a model. Set "
+                "Selection Failure Action to Use fallback model, or connect models that differ more."
             )
         return (
             f"The decision model wasn't sure enough to choose a model: the most likely, "
             f"{by_id[acceptance.top_outcome].label}, has probability {acceptance.top_probability:.2f}, below the "
-            f"Minimum Probability of {acceptance.applied_threshold}. {fix}"
+            f"Minimum Probability of {acceptance.applied_threshold}. Lower Minimum Probability, or set Selection "
+            "Failure Action to Use fallback model."
         )
 
     def _incoming_sources(self, param: str) -> list[tuple[Any, Any]]:

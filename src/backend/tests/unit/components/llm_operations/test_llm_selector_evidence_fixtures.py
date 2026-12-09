@@ -244,6 +244,9 @@ class TestLLMSelectorEvidenceFixtures:
         assert fixtures["permission_denied"]["error"]["message"].startswith("TypeSafe didn't accept the API key")
         assert "couldn't use" in fixtures["invalid_response_stopped"]["error"]["message"]
         assert fixtures["refusal_used_fallback"]["result"]["refusal"] == "I can't evaluate this request."
+        # A tie fails at every threshold, so its message must not suggest lowering Minimum Probability.
+        assert "Lower Minimum Probability" in fixtures["below_minimum_probability_stopped"]["error"]["message"]
+        assert "Lower Minimum Probability" not in fixtures["tied_top_probability_stopped"]["error"]["message"]
 
     def test_a_failed_fallback_keeps_both_stage_errors(self):
         fixtures = _saved()
