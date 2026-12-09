@@ -22,6 +22,7 @@ import i18n from "../i18n";
 import useAlertStore from "../stores/alertStore";
 import useFlowStore from "../stores/flowStore";
 import { useMessagesStore } from "../stores/messagesStore";
+import { useRunInspectionStore } from "../stores/runInspectionStore";
 import type { VertexBuildTypeAPI } from "../types/api";
 import { isErrorLogType } from "../types/utils/typeCheckingUtils";
 import type { VertexLayerElementType } from "../types/zustand/flow";
@@ -722,6 +723,12 @@ export async function onEvent(
     case "vertices_sorted": {
       const verticesToRun = data.to_run;
       const verticesIds = data.ids;
+      // The ID the server records this run's components under. Servers older
+      // than the run inspector leave it out.
+      const runId: string | undefined =
+        typeof data.run_id === "string" && data.run_id
+          ? data.run_id
+          : undefined;
 
       onStartVertices(verticesIds);
 
@@ -731,8 +738,13 @@ export async function onEvent(
       useFlowStore.getState().updateVerticesBuild({
         verticesLayers,
         verticesIds,
+        runId,
         verticesToRun,
       });
+      const { currentFlow, playgroundPage } = useFlowStore.getState();
+      if (runId && currentFlow?.id && !playgroundPage) {
+        useRunInspectionStore.getState().noteLiveRun(currentFlow.id, runId);
+      }
       if (onValidateNodes) {
         try {
           onValidateNodes(data.to_run);

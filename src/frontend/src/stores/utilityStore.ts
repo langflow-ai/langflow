@@ -92,6 +92,11 @@ export const useUtilityStore = create<UtilityStoreType>((set, get) => ({
   agenticExperienceEnabled: true,
   setAgenticExperienceEnabled: (agenticExperienceEnabled: boolean) =>
     set({ agenticExperienceEnabled }),
+  // Default true so the run inspector doesn't flash "recording is off" before
+  // the /config reply lands; the reply sets the server's real value.
+  nativeTracingEnabled: true,
+  setNativeTracingEnabled: (nativeTracingEnabled: boolean) =>
+    set({ nativeTracingEnabled }),
   assistantMaxMessageLength: DEFAULT_ASSISTANT_MAX_MESSAGE_LENGTH,
   setAssistantMaxMessageLength: (assistantMaxMessageLength: number) =>
     set({ assistantMaxMessageLength }),

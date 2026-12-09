@@ -13,7 +13,7 @@ The feature lands in steps:
 3. A **Run data** tab in the canvas inspection panel, with run selection.
 4. Links from the trigger events drawer and end-to-end tests.
 
-Steps 1 and 2 are described below.
+Steps 1 through 3 are described below.
 
 ## Structured value tree
 
@@ -250,3 +250,166 @@ outputs, and logs are the same for every reader.
   whose `vertices_sorted` run ID reads back through the API.
 - `src/backend/tests/unit/api/v1/test_endpoints.py`: the
   `native_tracing_enabled` config flag.
+
+## Run data tab
+
+The canvas inspection panel has two tabs: **Parameters**, which holds the
+existing field settings, and **Run data**, which shows what the selected
+component received and returned in one run. The panel header title and
+subtitle follow the active tab. The active tab is kept when the builder selects
+another component.
+
+The code lives in
+`src/frontend/src/pages/FlowPage/components/InspectionPanel/components/RunData/`.
+
+### Canvases that cannot be edited
+
+When the canvas is locked, read-only for the current user, or being changed by
+an agent, the panel shows only **Run data** and hides **Parameters**. Before
+this step the panel did not render on those canvases at all.
+
+The canvas still turns off node selection on those canvases, so the panel
+appears there only for a component that was selected before the canvas became
+read-only. Enabling selection would also show the node toolbar on a flow its
+owner locked, so it is left for a separate change.
+
+### Run selection
+
+The inspector shows either **Latest run** or one pinned run.
+
+- **Latest run** follows the run the canvas started most recently. Before the
+  canvas starts a run, it shows the newest recorded run of the flow.
+- A pinned run stays selected until the builder picks **Latest run** or clears
+  the pin. Starting a new canvas run does not move it.
+- Selecting another component keeps the run. Picking another run keeps the
+  component.
+- Switching to another flow clears the selection.
+
+A pinned run lives in the `?run=<run ID>` query parameter, so a reload or a
+shared link shows the same run. A value that is not a UUID is dropped from the
+URL. Opening a link with `?run=` selects the **Run data** tab and shows the
+inspection panel for that page session, without changing the stored panel
+preference.
+
+While a run is pinned, a chip at the top of the canvas reads "Inspecting run
+from 10:42 AM" with a **Clear** button, so the pin stays visible after the
+panel closes. When the run is not in the loaded run list, the chip shows the
+first eight characters of the run ID instead.
+
+State lives in `src/frontend/src/stores/runInspectionStore.ts`. URL sync and
+the end-of-build signal live in
+`src/frontend/src/pages/FlowPage/hooks/use-run-inspection-sync.ts`.
+
+### Live run ID
+
+The canvas learns the run ID from the build stream:
+
+- AG-UI runs, which is how the canvas runs a flow, report it in
+  `RUN_STARTED`. Background runs, such as flows that can pause for human
+  input, are recorded under their job ID.
+- The older build stream reports it as `run_id` on `vertices_sorted`.
+
+Runs from the shareable playground are recorded for the visitor, so the canvas
+inspector ignores them.
+
+### Run selector
+
+The selector lists **Latest run** and the flow's recent runs, newest first.
+Each run shows its start time, a status icon, its duration, and a lightning
+icon when a trigger started it. Times show the clock time for runs from today
+and the date as well for older runs, in the interface language. **Show older
+runs** loads the next page with the run list cursor. The list refreshes each
+time the selector opens.
+
+### Builds
+
+A component that ran more than once in the run, such as one inside a loop,
+shows "Execution 2 of 5" with previous and next buttons. The inspector loads one
+build at a time with the `execution` query parameter. If the shown build number
+does not exist in the selected run, the inspector moves to the last build.
+
+### Sections
+
+Each build shows these sections, rendered with `StructuredValueTree` so masked
+and shortened values carry the same tags as everywhere else:
+
+- **Error**, only when the build failed, with a **Redacted** or **Truncated**
+  tag when the API annotated the text.
+- **Inputs**, followed by a collapsed "Not recorded in this run" list of node
+  fields that have no recorded value. `code` and `_type` are left out.
+- **Outputs**, one tree per output, labeled with the output's display name,
+  followed by a collapsed "Not produced in this run" list of declared outputs
+  that the build did not return.
+- **Logs**, collapsed, only when there are any.
+
+A top-level input or output field whose text holds a JSON object or array is
+shown as a tree. A note says so, and **Show raw text** switches back to the
+recorded text. A field with an annotation keeps its recorded text, because
+shortened text is not valid JSON.
+
+The expand button opens the same sections in a wide dialog with two levels
+expanded.
+
+### States
+
+| Situation | What the tab shows |
+| --- | --- |
+| Value recorded and non-empty | The tree. |
+| Value recorded and empty | The tree with an **Empty** tag, or the literal for `null`, `false`, and `0`. |
+| Node field missing from the record | Listed under "Not recorded in this run". |
+| Declared output missing from the record | Listed under "Not produced in this run". |
+| `outputs_recorded` is `false` | "The run ended before this component reported a result." |
+| `state` is `not_executed` | "Did not run in this run", with likely causes: a branch skipped it, its frozen result was reused, or it was outside a partial run. |
+| Not executed and the flow was saved after the run started | The same, plus "This component may be newer than the run." |
+| The canvas run is still building | "Run in progress". The record is not requested yet. |
+| `run_not_found` within 10 seconds of the canvas build ending | "Run in progress", while the inspector polls with a back-off from 0.5 to 2 seconds. |
+| `run_not_found` after that | "Run data is not available yet", with **Try again**. |
+| The record request answers 404 | "This run does not belong to this flow, or you cannot view it." |
+| `native_tracing_enabled` is `false` | "Run recording is turned off on this server." No requests are sent. |
+| The flow has no recorded runs | "No runs yet. Run the flow to see what this component received and returned." |
+
+The "may be newer" check compares the flow's `updated_at` with the run's start
+time, because the API does not report when a component was added.
+
+`native_tracing_enabled` comes from `/api/v1/config` and is stored in the
+utility store. It counts as on until the config loads, so the tab does not
+flash the "turned off" message on page load.
+
+### Requests
+
+The hooks live in `src/frontend/src/controllers/API/queries/run-inspection/`:
+
+- `useGetFlowRunsQuery` pages through `GET /api/v1/monitor/runs` with
+  `before` and `before_run_id`.
+- `useGetComponentRunRecordQuery` reads
+  `GET /api/v1/monitor/runs/{run_id}/components/{component_id}` for one build.
+
+`useInfiniteRequest` in the request processor now takes the page parameter type
+as a generic, so the run list cursor stays typed.
+
+### Strings
+
+Labels live under `inspectionPanel.tabs.*` and `inspectionPanel.runData.*` in
+all nine locale catalogs. A loop build is "Execution" in English. Languages that
+use one word for both a run and an execution use a separate word for a build,
+such as "Durchlauf" in German and "Pasada" in Spanish.
+
+### Tests
+
+- `src/frontend/src/pages/FlowPage/components/InspectionPanel/__tests__/RunDataTab.test.tsx`:
+  one case per row of the states table, plus switching components and runs,
+  the build selector, JSON text, the expand dialog, and older runs.
+- `src/frontend/src/pages/FlowPage/components/InspectionPanel/__tests__/InspectionPanel.test.tsx`:
+  the tabs and the read-only mode.
+- `src/frontend/src/pages/FlowPage/components/InspectionPanel/__tests__/PinnedRunChip.test.tsx`
+  and `InspectionPanelHeader.test.tsx`.
+- `src/frontend/src/pages/FlowPage/components/InspectionPanel/components/RunData/__tests__/run-data-utils.test.ts`:
+  the poll interval, field lists, annotation paths, and JSON parsing.
+- `src/frontend/src/stores/__tests__/runInspectionStore.test.ts` and
+  `src/frontend/src/pages/FlowPage/hooks/__tests__/use-run-inspection-sync.test.tsx`:
+  latest and pinned selection, resets, the live run, and `?run=` links.
+- `src/frontend/src/controllers/API/queries/run-inspection/__tests__/run-inspection-queries.test.tsx`:
+  request parameters and run list paging.
+- `src/frontend/src/utils/__tests__/buildUtils-run-id.test.ts` and
+  `src/frontend/src/controllers/API/agui/__tests__/consume-background-events.test.ts`:
+  the live run ID from both build streams.

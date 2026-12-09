@@ -51,6 +51,7 @@ import { useFlowEvents } from "@/hooks/flows/use-flow-events";
 import useUploadFlow from "@/hooks/flows/use-upload-flow";
 import { useAddComponent } from "@/hooks/use-add-component";
 import InspectionPanel from "@/pages/FlowPage/components/InspectionPanel";
+import PinnedRunChip from "@/pages/FlowPage/components/InspectionPanel/components/RunData/PinnedRunChip";
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
 import { nodeColorsName } from "@/utils/styleUtils";
@@ -1028,8 +1029,14 @@ export default function Page({
                   isReadOnly={isPermissionReadOnly}
                 />
                 {!isPreviewActive && <FlowToolbar />}
-                {inspectionPanelVisible && !effectiveLocked && (
-                  <InspectionPanel selectedNode={selectedNode} />
+                {!isPreviewActive && <PinnedRunChip />}
+                {/* A canvas that cannot be edited still shows run data; the
+                    panel hides its Parameters tab there. */}
+                {inspectionPanelVisible && (
+                  <InspectionPanel
+                    selectedNode={selectedNode}
+                    readOnly={effectiveLocked}
+                  />
                 )}
               </>
             )}
