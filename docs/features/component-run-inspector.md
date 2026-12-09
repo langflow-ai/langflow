@@ -161,10 +161,15 @@ Both routes live in `src/backend/base/langflow/api/v1/run_inspection.py`. The
 query and masking logic lives in
 `src/backend/base/langflow/services/tracing/inspection.py`.
 
-`GET /api/v1/monitor/runs?flow_id=…&limit=…&before=…` lists a flow's recorded
-runs, newest first, without payloads. `limit` defaults to 20 and is at most
-100. The response is `{ runs, next_before }`. Pass `next_before` as `before` to
-read the next page; it is `null` on the last page. Each run has `run_id`,
+`GET /api/v1/monitor/runs?flow_id=…&limit=…&before=…&before_run_id=…` lists
+a flow's recorded runs, newest first, without payloads. `limit` defaults to 20
+and is at most 100. Runs are ordered by start time, then by run ID. The
+response is `{ runs, next_before, next_before_run_id }`. Pass `next_before` as
+`before` and `next_before_run_id` as `before_run_id` to read the next page;
+both are `null` on the last page. The run ID keeps runs that started at the
+same moment from being skipped at a page boundary. `before` alone leaves out
+every run that started at exactly that time, and `before_run_id` without
+`before` answers 422. Each run has `run_id`,
 `status`, `started_at`, `ended_at`, `latency_ms`, `session_id`,
 `component_ids`, and `trigger_event_id`. `component_ids` lists the components
 with a span in the run. `trigger_event_id` is set when a trigger event started

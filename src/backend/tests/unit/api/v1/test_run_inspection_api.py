@@ -606,6 +606,44 @@ async def test_runs_list_newest_first_pages_with_before_and_names_their_componen
 
     assert [run["run_id"] for run in second.json()["runs"]] == [str(oldest)]
     assert second.json()["next_before"] is None
+    assert second.json()["next_before_run_id"] is None
+
+
+async def test_runs_that_share_a_start_time_are_not_skipped_across_pages(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    flow_id = await _flow(active_user.id)
+    started = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    same_start = [await _legacy_run(flow_id, {}, start_time=started) for _ in range(3)]
+    expected = [str(run_id) for run_id in sorted(same_start, reverse=True)]
+
+    first = await client.get(RUNS, params={"flow_id": str(flow_id), "limit": 2}, headers=logged_in_headers)
+    page = first.json()
+    second = await client.get(
+        RUNS,
+        params={
+            "flow_id": str(flow_id),
+            "limit": 2,
+            "before": page["next_before"],
+            "before_run_id": page["next_before_run_id"],
+        },
+        headers=logged_in_headers,
+    )
+
+    assert [run["run_id"] for run in page["runs"]] == expected[:2]
+    assert page["next_before_run_id"] == expected[1]
+    assert [run["run_id"] for run in second.json()["runs"]] == expected[2:]
+    assert second.json()["next_before"] is None
+
+
+async def test_a_run_id_cursor_needs_a_start_time(client: AsyncClient, logged_in_headers, active_user):
+    flow_id = await _flow(active_user.id)
+
+    response = await client.get(
+        RUNS, params={"flow_id": str(flow_id), "before_run_id": str(uuid4())}, headers=logged_in_headers
+    )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 async def test_runs_list_names_the_trigger_event_that_started_a_run(
@@ -635,4 +673,4 @@ async def test_runs_list_of_a_flow_without_runs_is_empty(client: AsyncClient, lo
     response = await client.get(RUNS, params={"flow_id": str(flow_id)}, headers=logged_in_headers)
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"runs": [], "next_before": None}
+    assert response.json() == {"runs": [], "next_before": None, "next_before_run_id": None}

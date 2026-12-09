@@ -19,7 +19,7 @@ from uuid import UUID
 
 from lfx.schema.validators import ensure_utc
 from pydantic import BaseModel, Field
-from sqlmodel import col, select
+from sqlmodel import and_, col, or_, select
 
 from langflow.services.database.models.traces.model import SpanStatus, SpanTable, TraceTable
 from langflow.services.database.models.transactions.model import _is_sensitive_key
@@ -134,8 +134,9 @@ class RunSummary(BaseModel):
 
 class RunListResponse(BaseModel):
     runs: list[RunSummary]
-    # Pass as ``before`` to fetch the next page. None on the last page.
+    # Pass as ``before`` and ``before_run_id`` to fetch the next page. Both are None on the last page.
     next_before: datetime | None = None
+    next_before_run_id: UUID | None = None
 
 
 class RunNotInFlowError(LookupError):
@@ -252,11 +253,26 @@ async def list_flow_runs(
     flow: Flow,
     limit: int,
     before: datetime | None = None,
+    before_run_id: UUID | None = None,
 ) -> RunListResponse:
-    """Return the flow's runs newest first, ``limit`` at a time, starting before ``before``."""
+    """Return the flow's runs newest first, ``limit`` at a time, starting before ``before``.
+
+    Runs are ordered by start time, then by run ID. With ``before_run_id``, the page continues
+    after that run, so runs that share the boundary start time are not skipped. With ``before``
+    alone, every run that started at exactly ``before`` is left out.
+    """
     stmt = select(TraceTable).where(col(TraceTable.flow_id) == flow.id)
     if before is not None:
-        stmt = stmt.where(col(TraceTable.start_time) < ensure_utc(before))
+        before_utc = ensure_utc(before)
+        if before_run_id is None:
+            stmt = stmt.where(col(TraceTable.start_time) < before_utc)
+        else:
+            stmt = stmt.where(
+                or_(
+                    col(TraceTable.start_time) < before_utc,
+                    and_(col(TraceTable.start_time) == before_utc, col(TraceTable.id) < before_run_id),
+                )
+            )
     stmt = stmt.order_by(col(TraceTable.start_time).desc(), col(TraceTable.id).desc()).limit(limit + 1)
     traces = list((await session.exec(stmt)).all())
     has_more = len(traces) > limit
@@ -306,7 +322,9 @@ async def list_flow_runs(
         )
         for trace in traces
     ]
-    return RunListResponse(runs=runs, next_before=runs[-1].started_at if has_more else None)
+    if not has_more:
+        return RunListResponse(runs=runs)
+    return RunListResponse(runs=runs, next_before=runs[-1].started_at, next_before_run_id=runs[-1].run_id)
 
 
 def _match_component_spans(

@@ -84,10 +84,20 @@ async def list_flow_runs_route(
     current_user: Annotated[User, Depends(get_current_active_user)],
     limit: Annotated[int, Query(ge=1, le=_RUNS_MAX_LIMIT)] = _RUNS_DEFAULT_LIMIT,
     before: Annotated[datetime | None, Query(description="Return runs that started before this time.")] = None,
+    before_run_id: Annotated[
+        UUID | None,
+        Query(description="With before, also return runs that started at that time and sort after this run."),
+    ] = None,
 ) -> RunListResponse:
-    """List recorded runs of a flow, newest first, without their payloads."""
+    """List recorded runs of a flow, newest first, without their payloads.
+
+    Pass the response's ``next_before`` and ``next_before_run_id`` as ``before`` and
+    ``before_run_id`` to read the next page.
+    """
+    if before_run_id is not None and before is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="before_run_id requires before")
     flow = await _readable_flow_or_404(session, flow_id=flow_id, user=current_user)
-    return await list_flow_runs(session, flow=flow, limit=limit, before=before)
+    return await list_flow_runs(session, flow=flow, limit=limit, before=before, before_run_id=before_run_id)
 
 
 @router.get("/{run_id}/components/{component_id}", dependencies=[Depends(get_current_active_user)])
