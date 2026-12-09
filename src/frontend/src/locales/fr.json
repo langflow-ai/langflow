@@ -3701,6 +3701,7 @@
   "triggers.events.whatsapp.delivered": "Statut distribué",
   "triggers.events.whatsapp.read": "Statut lu",
   "triggers.events.whatsapp.failed": "Échec de la distribution",
+  "triggers.events.whatsapp.deleted": "Statut supprimé",
   "triggers.events.whatsapp.status": "Statut du message",
   "triggers.events.state.skipped": "Ignoré",
   "triggers.events.filters.skipped": "Ignorés",

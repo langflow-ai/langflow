@@ -3701,6 +3701,7 @@
   "triggers.events.whatsapp.delivered": "Estado entregado",
   "triggers.events.whatsapp.read": "Estado leído",
   "triggers.events.whatsapp.failed": "Error de entrega",
+  "triggers.events.whatsapp.deleted": "Estado eliminado",
   "triggers.events.whatsapp.status": "Estado del mensaje",
   "triggers.events.state.skipped": "Omitido",
   "triggers.events.filters.skipped": "Omitidos",

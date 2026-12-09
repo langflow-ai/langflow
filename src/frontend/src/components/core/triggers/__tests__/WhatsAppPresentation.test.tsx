@@ -50,6 +50,7 @@ it.each([
   ["status", "delivered", "Status delivered"],
   ["status", "read", "Status read"],
   ["status", "failed", "Delivery failed"],
+  ["status", "deleted", "Status deleted"],
   ["status", "__proto__", "Message status"],
   ["status", "toString", "Message status"],
 ])("names a WhatsApp %s %s event", (event, status, label) => {

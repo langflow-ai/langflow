@@ -11,6 +11,7 @@ const WHATSAPP_STATUS_KEYS = new Map([
   ["delivered", "triggers.events.whatsapp.delivered"],
   ["read", "triggers.events.whatsapp.read"],
   ["failed", "triggers.events.whatsapp.failed"],
+  ["deleted", "triggers.events.whatsapp.deleted"],
 ]);
 
 const whatsappDataOf = (event: Pick<TriggerEventRead, "payload">) => {

@@ -3701,6 +3701,7 @@
   "triggers.events.whatsapp.delivered": "配信済み",
   "triggers.events.whatsapp.read": "既読",
   "triggers.events.whatsapp.failed": "配信に失敗",
+  "triggers.events.whatsapp.deleted": "削除済み",
   "triggers.events.whatsapp.status": "メッセージの状態",
   "triggers.events.state.skipped": "スキップ",
   "triggers.events.filters.skipped": "スキップ",

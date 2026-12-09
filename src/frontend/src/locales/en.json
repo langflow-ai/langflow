@@ -3700,6 +3700,7 @@
   "triggers.events.whatsapp.delivered": "Status delivered",
   "triggers.events.whatsapp.read": "Status read",
   "triggers.events.whatsapp.failed": "Delivery failed",
+  "triggers.events.whatsapp.deleted": "Status deleted",
   "triggers.events.whatsapp.status": "Message status",
   "triggers.events.state.skipped": "Skipped",
   "triggers.events.filters.skipped": "Skipped",

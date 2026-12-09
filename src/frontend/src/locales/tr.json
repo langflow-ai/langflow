@@ -3700,6 +3700,7 @@
   "triggers.events.whatsapp.delivered": "Durum teslim edildi",
   "triggers.events.whatsapp.read": "Durum okundu",
   "triggers.events.whatsapp.failed": "Teslim başarısız",
+  "triggers.events.whatsapp.deleted": "Durum silindi",
   "triggers.events.whatsapp.status": "Mesaj durumu",
   "triggers.events.state.skipped": "Atlandı",
   "triggers.events.filters.skipped": "Atlandı",
