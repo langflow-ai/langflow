@@ -61,6 +61,7 @@ homeassistant = ["requests>=2.32.0"]
 huggingface = ["langchain-huggingface~=1.2.0; sys_platform != 'darwin' or platform_machine != 'x86_64'", "huggingface-hub>=1.0.0,<2.0.0", "langchain-community>=0.4.1,<1.0.0"]
 icosacomputing = ["requests>=2.32.0"]
 jigsawstack = ["jigsawstack==0.2.7"]
+jobspipe = []
 keenable = []
 langwatch = []
 litellm = ["langchain-openai>=1.1.6", "openai>=1.68.2,<3.0.0"]
@@ -142,6 +143,7 @@ all = [
     "lfx-bundles[huggingface]",
     "lfx-bundles[icosacomputing]",
     "lfx-bundles[jigsawstack]",
+    "lfx-bundles[jobspipe]",
     "lfx-bundles[keenable]",
     "lfx-bundles[langwatch]",
     "lfx-bundles[litellm]",
@@ -217,6 +219,7 @@ all-no-torch = [
     "lfx-bundles[huggingface]",
     "lfx-bundles[icosacomputing]",
     "lfx-bundles[jigsawstack]",
+    "lfx-bundles[jobspipe]",
     "lfx-bundles[keenable]",
     "lfx-bundles[langwatch]",
     "lfx-bundles[litellm]",
