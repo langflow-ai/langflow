@@ -130,8 +130,8 @@ This example uses a threshold of 0.6. The top model, at 0.55, falls short, so th
   "activated_branch": "LanguageModelComponent-a1B2c",
   "result": {"kind": "choice", "provider": "TypeSafe", "model": "jev-1.13.0", "model_source": "response", "status": "success", "probabilities": {"LanguageModelComponent-a1B2c": 0.45, "LanguageModelComponent-d3E4f": 0.55}, "usage": {"input_tokens": 220, "output_tokens": 1, "total_tokens": 221}},
   "error": null,
-  "judgment": {"duration_ms": 412, "usage": {"input_tokens": 220, "output_tokens": 1, "total_tokens": 221}},
-  "generation": {"status": "success", "candidate_id": "LanguageModelComponent-a1B2c", "duration_ms": 1830, "usage": {"input_tokens": 180, "output_tokens": 332, "total_tokens": 512}}
+  "judgment": {"duration_ms": 412, "usage": {"input_tokens": 220, "output_tokens": 1, "total_tokens": 221}, "error": null},
+  "generation": {"status": "success", "candidate_id": "LanguageModelComponent-a1B2c", "duration_ms": 1830, "usage": {"input_tokens": 180, "output_tokens": 332, "total_tokens": 512}, "error": null}
 }
 ```
 
@@ -156,9 +156,9 @@ Every key is always present. A key that doesn't apply holds `null`, an empty lis
 | `selection_source` | `decision`, `fallback`, or `only_candidate`. `null` when the run stopped during selection. |
 | `activated_branch` | The candidate ID that answers, or would have answered. |
 | `result` | The decision result as the provider adapter returned it, without empty fields. `null` when no answer came back. |
-| `error` | `null`, or `{"stage", "category", "message"}`. |
-| `judgment` | `{"duration_ms", "usage"}` for the decision call. `null` when no call was made. |
-| `generation` | `{"status", "candidate_id", "duration_ms", "usage"}`. `status` is `success` or `error`. `null` when no generation ran, such as when only the info outputs are connected. |
+| `error` | `null`, or `{"stage", "category", "message"}`. The error that stopped the run, or, when the fallback answered after a failed decision call, that call's error. |
+| `judgment` | `{"duration_ms", "usage", "error"}` for the decision call. `error` is `null`, or the same shape as the top-level `error` when the call failed. `null` when no call was made. |
+| `generation` | `{"status", "candidate_id", "duration_ms", "usage", "error"}`. `status` is `success` or `error`, and `error` holds the generation failure. `null` when no generation ran, such as when only the info outputs are connected. |
 
 Candidate statuses:
 
@@ -169,7 +169,7 @@ Candidate statuses:
 | `blocked` | `model_provider_policy` | Model policy blocks this provider or model. |
 | `invalid` | `not_a_language_model` | The node sent something that isn't a language model. The run stops. |
 
-Reasons: `accepted`, `below_minimum_probability`, `tied_top_probability`, `refusal`, `evaluation_error`, `configuration_error`, `permission_denied`, and the new `only_eligible_candidate`. A generation failure keeps the selection's reason and sets `error.stage` to `generation`.
+Reasons: `accepted`, `below_minimum_probability`, `tied_top_probability`, `refusal`, `evaluation_error`, `configuration_error`, `permission_denied`, and the new `only_eligible_candidate`. A generation failure keeps the selection's reason and sets `error.stage` to `generation`. Each stage also keeps its own error, so when the decision call fails and the fallback then fails to answer, `judgment.error` still holds the decision call's category, such as `timeout`, while `error` and `generation.error` hold the generation failure.
 
 Error stages: `eligibility` (settings and candidate checks), `judgment` (the decision call and the policy), and `generation` (the policy check again and the model call). Error categories are the adapter's categories (`timeout`, `transport`, `http_error`, `input_too_large`, `invalid_response`, `refusal`), plus `uncertain`, `configuration_error`, `permission_denied`, `generation_error`, and `unexpected_error` for any other exception during selection.
 
@@ -178,14 +178,14 @@ Error stages: `eligibility` (settings and candidate checks), `judgment` (the dec
 The inspection view already recognizes this evidence, because it has `kind`, `options`, and `error_action`. To show everything the selector records, the view needs to:
 
 - Accept the reason `only_eligible_candidate`. Today an unknown reason is shown as no reason.
-- Show the judgment and generation stages separately, using `error.stage`.
+- Show the judgment and generation stages separately, using `error.stage`, `judgment.error`, and `generation.error`.
 - Label `selection_source`: decision model, fallback, or only candidate.
 
 ## Outputs
 
 - **Output** answers with the selected model.
 - **Selected Model Info** keeps its spec keys and adds `candidate_id`, `provider`, `selection_source`, `reason`, and `decision`, the evidence. When **Output** isn't connected, it runs the selection itself. It never generates.
-- **Routing Decision** keeps its text format and adds the judge mode, the candidate ID, the selection source and reason, the decision model, the selected model's probability, and the generation outcome.
+- **Routing Decision** keeps its text format and adds the judge mode, the candidate ID, the selection source and reason, the decision model, the selected model's probability, and the generation outcome. The decision model line reads `Not called` when no call was made, and `Failed (<category>)` when the call failed and the fallback answered.
 
 ## Compatibility
 

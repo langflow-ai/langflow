@@ -239,9 +239,11 @@ class TestSelection:
         assert evidence["error"] is None
         assert evidence["judgment"]["usage"] == JUDGE_USAGE
         assert isinstance(evidence["judgment"]["duration_ms"], int)
+        assert evidence["judgment"]["error"] is None
         assert evidence["generation"]["status"] == "success"
         assert evidence["generation"]["candidate_id"] == "model_2"
         assert evidence["generation"]["usage"] == GENERATION_USAGE
+        assert evidence["generation"]["error"] is None
         # Judgment and generation are separate calls, so the node's badge shows both.
         assert selector._token_usage.total_tokens == 121 + 12
         assert isinstance(info, Data)
@@ -466,6 +468,7 @@ class TestEvaluatorFailures:
         assert evidence["reason"] == "evaluation_error"
         assert evidence["error"]["stage"] == "judgment"
         assert evidence["error"]["category"] == category
+        assert evidence["judgment"]["error"] == evidence["error"]
 
     @pytest.mark.parametrize("name", list(_EVALUATOR_FAILURES))
     async def test_fallback_answers(self, monkeypatch, name):
@@ -478,8 +481,28 @@ class TestEvaluatorFailures:
         evidence = _evidence(selector)
         assert (evidence["reason"], evidence["selection_source"]) == ("evaluation_error", "fallback")
         assert evidence["error"]["category"] == category
+        assert evidence["judgment"]["error"] == evidence["error"]
+        assert evidence["generation"]["error"] is None
         # No answer came back, so no judge tokens were counted.
         assert selector._token_usage.total_tokens == 12
+        # The decision model was called and failed; Routing Decision says so rather than "Not called".
+        assert f"- Decision Model: Failed ({category})" in (await selector.get_routing_decision()).text
+
+    async def test_a_failing_fallback_keeps_the_judgment_error(self, monkeypatch):
+        _Judge(monkeypatch, httpx.ReadTimeout("timed out", request=_request()))
+        first, broken = _model("a"), _model("b", fail=True)
+        selector = _selector([first, broken], action="Use fallback model", fallback=broken)
+        with pytest.raises(ModelSelectionGenerationError, match="It was used because the decision model failed"):
+            await selector.route_to_model()
+        evidence = _evidence(selector)
+        # The run stopped at generation, and the judgment still says why the fallback ran.
+        assert evidence["reason"] == "evaluation_error"
+        assert (evidence["error"]["stage"], evidence["error"]["category"]) == ("generation", "generation_error")
+        assert evidence["generation"]["error"] == evidence["error"]
+        assert evidence["judgment"]["error"]["stage"] == "judgment"
+        assert evidence["judgment"]["error"]["category"] == "timeout"
+        assert evidence["result"] is None
+        assert "- Decision Model: Failed (timeout)" in (await selector.get_routing_decision()).text
 
     @pytest.mark.parametrize("action", ["Stop with error", "Use fallback model"])
     async def test_refusal(self, monkeypatch, action):
@@ -663,6 +686,7 @@ class TestEligibility:
         assert (evidence["reason"], evidence["selection_source"]) == ("only_eligible_candidate", "only_candidate")
         assert evidence["judgment"] is None
         assert selector._token_usage.total_tokens == 12
+        assert "- Decision Model: Not called" in (await selector.get_routing_decision()).text
 
 
 class TestFallbackValidation:
@@ -754,6 +778,7 @@ class TestGeneration:
         assert evidence["error"]["stage"] == "generation"
         assert evidence["error"]["category"] == "permission_denied"
         assert evidence["generation"]["status"] == "error"
+        assert evidence["generation"]["error"] == evidence["error"]
         assert evidence["candidates"][1]["status"] == "blocked"
 
 

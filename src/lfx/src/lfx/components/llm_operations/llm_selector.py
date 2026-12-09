@@ -887,7 +887,10 @@ Return ONLY the index number:"""
             artifact["type"] = "object"
         return artifact
 
-    def _record_failure(self, evidence: dict[str, Any], stage: str, exc: Exception, *, set_reason: bool = True) -> None:
+    def _record_failure(
+        self, evidence: dict[str, Any], stage: str, exc: Exception, *, set_reason: bool = True
+    ) -> dict[str, Any]:
+        """Record ``exc`` as the run's error and return that entry, so the stage can keep its own copy."""
         if isinstance(exc, PermissionError):
             reason = category = "permission_denied"
         elif isinstance(exc, DecisionConfigurationError):
@@ -901,7 +904,9 @@ Return ONLY the index number:"""
             reason, category = None, "unexpected_error"
         if set_reason and reason is not None:
             evidence["reason"] = reason
-        evidence["error"] = {"stage": stage, "category": category, "message": self._sanitize_secret_values(str(exc))}
+        error = {"stage": stage, "category": category, "message": self._sanitize_secret_values(str(exc))}
+        evidence["error"] = error
+        return error
 
     async def _select(self) -> _Selection:
         """Choose the generating model once per build; a stopped selection stops every output."""
@@ -989,7 +994,7 @@ Return ONLY the index number:"""
         evidence["options"] = options
         request = decision_request(kind="choice", question=question, context=text, options=options)
         stop = action == _STOP
-        judgment: dict[str, Any] = {"duration_ms": None, "usage": None}
+        judgment: dict[str, Any] = {"duration_ms": None, "usage": None, "error": None}
         evidence["judgment"] = judgment
         started = time.perf_counter()
         self.status = "Decision model rating the connected models..."
@@ -1003,10 +1008,12 @@ Return ONLY the index number:"""
                 request_variables=request_variables_of(self),
                 timeout=timeout,
             )
-        except DecisionEvaluationError as exc:
-            if stop:
+        except Exception as exc:
+            # The judgment keeps its own copy: when the fallback then fails to answer, that error replaces the
+            # run's error, and this one must still say why the fallback ran.
+            judgment["error"] = self._record_failure(evidence, "judgment", exc)
+            if stop or not isinstance(exc, DecisionEvaluationError):
                 raise
-            self._record_failure(evidence, "judgment", exc)
             return self._use_fallback(evidence, cast("_Candidate", fallback), "evaluation_error")
         finally:
             judgment["duration_ms"] = round((time.perf_counter() - started) * 1000)
@@ -1262,6 +1269,7 @@ Return ONLY the index number:"""
             "candidate_id": candidate.id,
             "duration_ms": None,
             "usage": None,
+            "error": None,
         }
         evidence["generation"] = generation
         try:
@@ -1272,7 +1280,7 @@ Return ONLY the index number:"""
             evidence["candidates"] = [
                 candidate.evidence() if entry["id"] == candidate.id else entry for entry in evidence["candidates"]
             ]
-            self._record_failure(evidence, "generation", exc, set_reason=False)
+            generation["error"] = self._record_failure(evidence, "generation", exc, set_reason=False)
             raise
         self.status = f"Generating response with: {candidate.label}"
         config = {
@@ -1300,7 +1308,12 @@ Return ONLY the index number:"""
         except Exception as exc:
             generation.update(status="error", duration_ms=round((time.perf_counter() - started) * 1000))
             message = self._generation_failure(selection, exc)
-            evidence["error"] = {"stage": "generation", "category": "generation_error", "message": message}
+            # The run's error is now this one; the judgment keeps its own, if it failed before the fallback ran.
+            evidence["error"] = generation["error"] = {
+                "stage": "generation",
+                "category": "generation_error",
+                "message": message,
+            }
             # Judge tokens were spent even though the answer failed.
             self._token_usage = self._judge_usage
             raise ModelSelectionGenerationError(
@@ -1350,7 +1363,14 @@ Return ONLY the index number:"""
         evidence = cast("dict[str, Any]", self._decision_evidence)
         candidate = selection.candidate
         result = evidence.get("result") or {}
-        judge = f"{result['provider']} {result['model']}" if result else "Not called"
+        judgment_error = (evidence.get("judgment") or {}).get("error")
+        if result:
+            judge = f"{result['provider']} {result['model']}"
+        elif judgment_error:
+            # Called, but no answer came back, so the fallback answers.
+            judge = f"Failed ({judgment_error['category']})"
+        else:
+            judge = "Not called"
         probabilities = result.get("probabilities") or {}
         probability = probabilities.get(candidate.id)
         generation = evidence.get("generation") or {}
