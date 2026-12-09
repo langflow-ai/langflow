@@ -15,17 +15,22 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from lfx.base.models.decisions import providers
 from lfx.base.models.decisions.schema import DecisionConfigurationError, DecisionEvaluationError
+from lfx.base.models.model import LCModelComponent
 from lfx.base.models.provider_registry import resolve_provider_id
 from lfx.components.llm_operations.llm_selector import (
     LLMSelectorComponent,
     ModelSelectionGenerationError,
     ModelSelectionUncertainError,
+    _policy_identity,
 )
 from lfx.components.models_and_agents.language_model import LanguageModelComponent
+from lfx.inputs.inputs import StrInput
 from lfx.schema.data import Data
 from lfx.schema.message import Message
 from lfx.services.model_provider_policy import BaseModelProviderPolicyService, ModelProviderPolicyError
 from pydantic import Field
+
+from tests.base import ComponentTestBaseWithoutClient
 
 TYPESAFE = [{"provider": "TypeSafe", "name": "jev-latest"}]
 OPENROUTER = [{"provider": "OpenRouter", "name": "openrouter/decider"}]
@@ -134,6 +139,7 @@ def _selector(
     fallback=None,
     minimum_probability=0.5,
     decision_model=None,
+    use_openrouter_specs=False,
     **fields,
 ) -> LLMSelectorComponent:
     selector = LLMSelectorComponent(_user_id=USER_ID)
@@ -143,7 +149,7 @@ def _selector(
         decision_model=decision_model or TYPESAFE,
         minimum_probability=minimum_probability,
         selection_failure_action=action,
-        use_openrouter_specs=False,
+        use_openrouter_specs=use_openrouter_specs,
         **fields,
     )
     selector.models = models
@@ -203,12 +209,52 @@ def _language_model_node(node_id, provider, name):
     return _node(node_id, _model(name), component=component)
 
 
+class _LegacyCohereModel(LCModelComponent):
+    """A legacy provider node: its provider comes from the component itself, not a unified model selection."""
+
+    display_name = "Cohere Language Models"
+    model_provider_id = "Cohere"
+    inputs = [*LCModelComponent.get_base_inputs(), StrInput(name="model_name", value="command-r")]
+
+    def build_model(self):
+        return _model(self.model_name)
+
+
+def _legacy_model_node(node_id, name):
+    """A built legacy Cohere node whose model is the fake ``name``."""
+    component = _LegacyCohereModel(_id=node_id)
+    component.set(model_name=name)
+    return _node(node_id, _model(name), component=component, display_name="Cohere")
+
+
 def _evidence(selector) -> dict:
     return selector._decision_evidence
 
 
 def _ran(*models) -> list[int]:
     return [len(model.calls) for model in models]
+
+
+class TestLLMSelectorComponent(ComponentTestBaseWithoutClient):
+    """The shared component checks, in Language Model mode with offline fake models."""
+
+    @pytest.fixture
+    def component_class(self):
+        return LLMSelectorComponent
+
+    @pytest.fixture
+    def default_kwargs(self):
+        return {
+            "models": [_model("gpt-4o-mini"), _model("claude-sonnet-4")],
+            "input_value": "Summarize the attached contract in two sentences.",
+            "judge_llm": FakeListChatModel(responses=["1"]),
+            "use_openrouter_specs": False,
+        }
+
+    @pytest.fixture
+    def file_names_mapping(self):
+        """Return an empty list since this component doesn't have version-specific files."""
+        return []
 
 
 class TestSelection:
@@ -263,6 +309,52 @@ class TestSelection:
         assert judge.payloads[0]["questions"]["decision"]["instructions"] == (
             "Which model should answer this input? Prefer the lowest cost."
         )
+
+    async def test_openrouter_specs_describe_each_option_sent_to_the_decision_model(self, monkeypatch):
+        """Use OpenRouter Specs is on by default: the cached specs become each option's description."""
+        catalog = {
+            "openai/gpt-4o-mini": {
+                "id": "openai/gpt-4o-mini",
+                "name": "OpenAI: GPT-4o-mini",
+                "top_provider": {"context_length": 128000},
+                "pricing": {"prompt": "0.00000015", "completion": "0.0000006"},
+                "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+            },
+            "acme/wide": {"id": "acme/wide", "name": "Acme: Wide", "architecture": {"input_modalities": ["x" * 600]}},
+        }
+        fetches = []
+
+        async def fetch(selector):
+            fetches.append(selector)
+            selector._models_api_cache = catalog
+            selector._model_name_to_api_id = {"gpt-4o-mini": "openai/gpt-4o-mini", "wide": "acme/wide"}
+
+        monkeypatch.setattr(LLMSelectorComponent, "_fetch_openrouter_models_data", fetch)
+        judge = _Judge(monkeypatch, (0.8, 0.1, 0.1))
+        selector = _selector([_model("gpt-4o-mini"), _model("unlisted"), _model("wide")], use_openrouter_specs=True)
+
+        await selector.route_to_model()
+        [info] = await selector.get_selected_model_info()
+
+        assert len(fetches) == 1
+        summary = (
+            "Context 128000 tokens; $0.15 per 1M prompt tokens; $0.6 per 1M completion tokens; "
+            "Input: text, image; Output: text"
+        )
+        descriptions = [option["description"] for option in _evidence(selector)["options"]]
+        assert descriptions[:2] == [summary, ""]
+        # A long summary is capped at 500 characters.
+        assert len(descriptions[2]) == 500
+        assert descriptions[2].startswith("Input: xxx")
+        assert descriptions[2].endswith("...")
+        # The TypeSafe adapter sends "label: description", or the label alone when there is no description.
+        assert judge.payloads[0]["questions"]["decision"]["criteria"] == {
+            "model_1": f"gpt-4o-mini: {summary}",
+            "model_2": "unlisted",
+            "model_3": f"wide: {descriptions[2]}",
+        }
+        assert info.data["id"] == "openai/gpt-4o-mini"
+        assert "- Specifications Source: OpenRouter API" in (await selector.get_routing_decision()).text
 
     async def test_evidence_is_a_superset_of_the_smart_router_evidence_and_rides_on_the_artifact(self, monkeypatch):
         _Judge(monkeypatch, (0.9, 0.1))
@@ -660,6 +752,21 @@ class TestEligibility:
         assert [(c["id"], c["provider"], c["status"]) for c in evidence["candidates"]] == [
             ("LanguageModelComponent-a1B2c", "openai", "blocked"),
             ("LanguageModelComponent-d3E4f", "anthropic", "eligible"),
+        ]
+
+    async def test_a_legacy_provider_node_is_checked_by_its_own_provider_and_model(self, monkeypatch, policy):
+        legacy = _legacy_model_node("CohereModel-a1B2c", "command-r")
+        assert _policy_identity(legacy.custom_component, None) == ("cohere", ("command-r",))
+        policy.block("Cohere", "llm", "command-r")
+        judge = _Judge(monkeypatch, (0.1, 0.9))
+        nodes = [legacy, _language_model_node("LanguageModelComponent-d3E4f", "Anthropic", "claude-sonnet-4")]
+        selector = _wire(_selector([]), nodes)
+        with pytest.raises(ModelProviderPolicyError):
+            await selector.route_to_model()
+        assert judge.calls == 0
+        assert [(c["id"], c["provider"], c["model"], c["status"]) for c in _evidence(selector)["candidates"]] == [
+            ("CohereModel-a1B2c", "cohere", "command-r", "blocked"),
+            ("LanguageModelComponent-d3E4f", "anthropic", "claude-sonnet-4", "eligible"),
         ]
 
     async def test_no_model_ran(self, monkeypatch):
