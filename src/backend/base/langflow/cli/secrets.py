@@ -9,8 +9,9 @@ from typing import Annotated
 import typer
 from sqlalchemy import create_engine
 
+from langflow.services.auth.keyring import KeyringError, check_secret_fallbacks, parse_secret_fallbacks, secret_key_id
 from langflow.services.secrets.crypto import receipt_fingerprint
-from langflow.services.secrets.rotation import RotationError, audit, load_participants, rotate
+from langflow.services.secrets.rotation import AuditReport, RotationError, audit, load_participants, rotate
 
 secrets_app = typer.Typer(
     no_args_is_help=True,
@@ -27,33 +28,82 @@ def _env(name: str) -> str:
     return value
 
 
+# Reported by `audit` only when fallback keys or --require-active are in play, so other output is unchanged.
+_KEY_REPORT_FIELDS = ("active_key_id", "by_key", "under_fallback")
+
+
+def _report_payload(report: AuditReport, *, key_report: bool = False) -> dict:
+    payload = asdict(report)
+    if not key_report:
+        for name in _KEY_REPORT_FIELDS:
+            del payload[name]
+    return payload
+
+
 def _failure(exc: RotationError) -> None:
-    payload = {"error": str(exc)}
+    payload: dict = {"error": str(exc)}
     if exc.report is not None:
-        payload["report"] = asdict(exc.report)
+        payload["report"] = _report_payload(exc.report)
     typer.echo(json.dumps(payload))
     raise typer.Exit(1)
 
 
+@secrets_app.command("key-id")
+def key_id_command(
+    key_env: Annotated[
+        str, typer.Option(help="Name of the environment variable containing the key.")
+    ] = "LANGFLOW_SECRET_KEY",
+) -> None:
+    """Print the non-secret ID of a key, as the startup log names it."""
+    try:
+        typer.echo(json.dumps({"key_id": secret_key_id(_env(key_env))}))
+    except RotationError as exc:
+        _failure(exc)
+
+
 @secrets_app.command("audit")
 def audit_command(
+    *,
     key_env: Annotated[
         str, typer.Option(help="Name of the environment variable containing the current key.")
     ] = "LANGFLOW_SECRET_KEY",
     database_url_env: Annotated[
         str, typer.Option(help="Name of the environment variable containing a synchronous database URL.")
     ] = "LANGFLOW_MIGRATION_TARGET_URL",
+    fallback_keys_env: Annotated[
+        str, typer.Option(help="Name of the environment variable containing comma-separated fallback keys.")
+    ] = "LANGFLOW_SECRET_KEY_FALLBACKS",
+    require_active: Annotated[
+        bool, typer.Option(help="Exit 1 only while any value is still opened by a fallback key.")
+    ] = False,
+    expect_active_key_id: Annotated[
+        str | None, typer.Option(help="Refuse to run unless the key in --key-env has this ID.")
+    ] = None,
 ) -> None:
     """Report counts and table/row IDs; never return secret values."""
+    if require_active and not expect_active_key_id:
+        msg = "--require-active needs --expect-active-key-id."
+        raise typer.BadParameter(msg)
     engine = None
     try:
         key = _env(key_env)
+        if expect_active_key_id is not None and secret_key_id(key) != expect_active_key_id:
+            msg = (
+                f"The key in the --key-env variable has ID {secret_key_id(key)}, "
+                f"not the expected {expect_active_key_id}."
+            )
+            raise RotationError(msg)
+        fallbacks = parse_secret_fallbacks(os.environ.get(fallback_keys_env) or "")
+        try:
+            check_secret_fallbacks(key, fallbacks)
+        except KeyringError as exc:
+            raise RotationError(str(exc)) from None
         engine = create_engine(_env(database_url_env), hide_parameters=True)
         participants = load_participants()
         with engine.connect() as conn:
-            report = audit(conn, key, participants=participants)
-        typer.echo(json.dumps(asdict(report)))
-        if report.failures:
+            report = audit(conn, key, fallbacks=fallbacks, participants=participants)
+        typer.echo(json.dumps(_report_payload(report, key_report=bool(fallbacks) or require_active)))
+        if (report.under_fallback > 0) if require_active else bool(report.failures):
             raise typer.Exit(1)
     except RotationError as exc:
         _failure(exc)
@@ -130,7 +180,7 @@ def rotate_command(
             json.dumps(
                 {
                     "receipt": receipt if instance_uid else None,
-                    "database_rotation": asdict(report),
+                    "database_rotation": _report_payload(report),
                     "key_activation": "required",
                     "sessions": "HS256 sessions must log in again after activation",
                 }

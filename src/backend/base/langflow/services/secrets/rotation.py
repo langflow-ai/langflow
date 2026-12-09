@@ -21,10 +21,11 @@ from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import MetaData, Table, inspect, select, update
 
+from langflow.services.auth.keyring import secret_key_id
 from langflow.services.auth.mcp_encryption import MCP_SECRET_CONFIG_MAPS, _argv_secret_positions
 from langflow.services.secrets.crypto import (
-    decrypt_sso_secret_with_key,
-    decrypt_with_key,
+    decrypt_sso_secret_with_keys,
+    decrypt_with_keys,
     encrypt_sso_secret_with_key,
     encrypt_with_key,
     ensure_valid_key,
@@ -33,7 +34,7 @@ from langflow.services.secrets.crypto import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from sqlalchemy.engine import Connection, Engine
 
@@ -86,6 +87,9 @@ class AuditReport:
     failures: list[Finding] = field(default_factory=list)
     plaintext: list[Finding] = field(default_factory=list)
     rotation_id: str | None = None
+    active_key_id: str | None = None
+    by_key: dict[str, int] = field(default_factory=dict)
+    under_fallback: int = 0
 
 
 class RotationError(RuntimeError):
@@ -171,9 +175,10 @@ def _set(value: Any, path: tuple[str | int, ...], replacement: str) -> Any:
 
 
 def _scan(
-    conn: Connection, key: str, locations: Iterable[SecretLocation], *, new_key: str | None = None
+    conn: Connection, keys: Sequence[str], locations: Iterable[SecretLocation], *, new_key: str | None = None
 ) -> AuditReport:
     report = AuditReport()
+    key_ids = [secret_key_id(key) for key in keys]
     metadata = MetaData()
     available = set(inspect(conn).get_table_names())
     for location in locations:
@@ -212,15 +217,16 @@ def _scan(
                         msg = "Expected ciphertext"
                         raise TypeError(msg)
                     if location.codec == "sso":
-                        plaintext = decrypt_sso_secret_with_key(encrypted, key)
+                        plaintext, opened_by = decrypt_sso_secret_with_keys(encrypted, keys)
                         encrypt = encrypt_sso_secret_with_key
                     elif location.codec == "fernet":
-                        plaintext = decrypt_with_key(encrypted, key)
+                        plaintext, opened_by = decrypt_with_keys(encrypted, keys)
                         encrypt = encrypt_with_key
                     else:
                         msg = "Unsupported codec"
                         raise ValueError(msg)
                     report.encrypted += 1
+                    report.by_key[key_ids[opened_by]] = report.by_key.get(key_ids[opened_by], 0) + 1
                     if new_key is not None:
                         value = _set(value, path, encrypt(plaintext, new_key))
                         changed = True
@@ -238,9 +244,21 @@ def _scan(
     return report
 
 
-def audit(conn: Connection, key: str, *, participants: Iterable[RotationParticipant] = ()) -> AuditReport:
-    """Read every stored secret directly; never print or mutate values."""
-    return _scan(conn, key, _locations(conn, participants))
+def audit(
+    conn: Connection,
+    key: str,
+    *,
+    fallbacks: Sequence[str] = (),
+    participants: Iterable[RotationParticipant] = (),
+) -> AuditReport:
+    """Read every stored secret directly; never print or mutate values.
+
+    Values open under ``key`` or any of ``fallbacks``. The report counts them by key ID.
+    """
+    report = _scan(conn, (key, *fallbacks), _locations(conn, participants))
+    report.active_key_id = secret_key_id(key)
+    report.under_fallback = sum(count for key_id, count in report.by_key.items() if key_id != report.active_key_id)
+    return report
 
 
 def rewrap(
@@ -249,17 +267,17 @@ def rewrap(
     """Reuse the complete inventory inside a caller-owned locked transaction."""
     participants = tuple(participants)
     locations = _locations(conn, participants)
-    report = _scan(conn, old_key, locations)
+    report = _scan(conn, (old_key,), locations)
     if report.failures:
         msg = "Secret audit failed; no database changes were committed."
         raise RotationError(msg, report)
-    migrated = _scan(conn, old_key, locations, new_key=new_key)
+    migrated = _scan(conn, (old_key,), locations, new_key=new_key)
     if migrated.failures:
         msg = "Secret rewrapping failed; no database changes were committed."
         raise RotationError(msg, migrated)
     for participant in participants:
         participant.prepare(conn)
-    verified = _scan(conn, new_key, locations)
+    verified = _scan(conn, (new_key,), locations)
     if verified.failures or verified.encrypted != report.encrypted:
         msg = "Complete post-rotation verification failed; no database changes were committed."
         raise RotationError(msg, verified)
@@ -343,7 +361,7 @@ def rotate(
                 raise RotationError(msg)
             # Audit before external invalidation. External transient state cannot
             # share a database transaction, so any failure leaves no receipt.
-            before = _scan(conn, old_key, locations)
+            before = _scan(conn, (old_key,), locations)
             if before.failures:
                 msg = "Secret audit failed; no database changes were committed."
                 raise RotationError(msg, before)

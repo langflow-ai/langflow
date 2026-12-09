@@ -31,6 +31,8 @@ from langflow.services.auth.utils import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from lfx.services.settings.service import SettingsService
 
 _KEY_ID_CONTEXT = b"langflow/keyring/key-id/v1"
@@ -175,11 +177,12 @@ def verify_jwt(settings_service: SettingsService, token: str, **decode_options: 
     raise jwt.InvalidSignatureError(msg)
 
 
-def validate(settings_service: SettingsService) -> None:
-    """Raise KeyringError when a fallback is unusable or equals the active key."""
-    _validate_public_key_fallbacks(settings_service)
-    active = settings_service.auth_settings.SECRET_KEY.get_secret_value()
-    for position, key in enumerate(_fallbacks(settings_service), start=1):
+def check_secret_fallbacks(active: str, fallbacks: Sequence[str]) -> None:
+    """Raise KeyringError when a fallback is unusable or equals the active key.
+
+    Fallbacks are named by 1-based position, never by value.
+    """
+    for position, key in enumerate(fallbacks, start=1):
         if key == active:
             msg = f"LANGFLOW_SECRET_KEY_FALLBACKS entry (fallback {position}) is the same as LANGFLOW_SECRET_KEY."
             raise KeyringError(msg)
@@ -191,6 +194,12 @@ def validate(settings_service: SettingsService) -> None:
                 "it must be a URL-safe base64-encoded 32-byte key."
             )
             raise KeyringError(msg) from exc
+
+
+def validate(settings_service: SettingsService) -> None:
+    """Raise KeyringError when a fallback is unusable or equals the active key."""
+    _validate_public_key_fallbacks(settings_service)
+    check_secret_fallbacks(settings_service.auth_settings.SECRET_KEY.get_secret_value(), _fallbacks(settings_service))
 
 
 def _validate_public_key_fallbacks(settings_service: SettingsService) -> None:

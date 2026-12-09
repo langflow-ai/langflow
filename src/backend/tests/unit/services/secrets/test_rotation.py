@@ -6,6 +6,7 @@ import json
 
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
+from langflow.services.auth.keyring import secret_key_id
 from langflow.services.secrets.crypto import (
     decrypt_with_key,
     encrypt_sso_secret_with_key,
@@ -107,6 +108,34 @@ def test_audit_is_complete_read_only_and_never_returns_values(database, keys):
         assert "legacy-plaintext" not in repr(report)
         assert "private-" not in repr(report)
         assert before == conn.execute(text("SELECT value FROM variable")).fetchall()
+
+
+def test_audit_counts_values_by_key(database, keys):
+    engine, _ = database
+    old, new = keys
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE variable SET value = :value WHERE id = '0'"),
+            {"value": encrypt_with_key("private-0", new)},
+        )
+    with engine.connect() as conn:
+        report = audit(conn, new, fallbacks=(old,))
+    assert report.active_key_id == secret_key_id(new)
+    assert report.by_key[secret_key_id(new)] == 1
+    assert report.by_key[secret_key_id(old)] == report.encrypted - 1
+    assert report.under_fallback == report.encrypted - 1
+    assert report.failures == []
+
+
+def test_audit_without_fallbacks_keeps_previous_counts(database, keys):
+    engine, _ = database
+    with engine.connect() as conn:
+        report = audit(conn, keys[0])
+    assert report.encrypted == 13
+    assert report.failures == []
+    assert report.active_key_id == secret_key_id(keys[0])
+    assert report.by_key == {secret_key_id(keys[0]): 13}
+    assert report.under_fallback == 0
 
 
 def test_rotation_rewraps_all_rows_and_records_only_database_completion(database, keys):
