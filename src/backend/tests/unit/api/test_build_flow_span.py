@@ -19,11 +19,21 @@ from __future__ import annotations
 import json
 
 import pytest
-from lfx.observability import APPLICATION_TRACER_NAME
+from lfx.observability import APPLICATION_TRACER_NAME, COMPONENT_SPANS_ENV
 
 from tests.unit.build_utils import build_flow, consume_and_assert_stream, create_flow, get_build_events
 
 pytestmark = pytest.mark.usefixtures("client")
+
+
+@pytest.fixture(autouse=True)
+def _component_spans_on(monkeypatch):
+    """These tests count component spans, so a developer's own setting must not turn them off.
+
+    The setting is read on every component execution, so clearing it per test is enough. The
+    toggle has its own tests in lfx.
+    """
+    monkeypatch.delenv(COMPONENT_SPANS_ENV, raising=False)
 
 
 @pytest.fixture(scope="module")

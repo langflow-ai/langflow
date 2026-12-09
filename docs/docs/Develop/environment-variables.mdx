@@ -505,7 +505,7 @@ Set `OTEL_EXPORTER_OTLP_ENDPOINT` to enable export. If it is unset, Langflow ins
 | Variable | Format | Default | Description |
 |----------|--------|---------|-------------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | String | Not set | OTLP collector or APM endpoint. Required to enable export. |
-| `LANGFLOW_OTEL_DB_SPANS` | Boolean | `True` | Whether to export SQLAlchemy database spans. Set to `false` to send flow and request spans only. |
+| `LANGFLOW_OTEL_DB_SPANS` | Boolean | `True` | Whether to export SQLAlchemy database spans. Set to `false` to leave database spans out. To send flow and request spans only, also set `LANGFLOW_OTEL_COMPONENT_SPANS=false`. |
 | `LANGFLOW_OTEL_COMPONENT_SPANS` | Boolean | `True` | Whether to export one `component.execute` span per component per run. Set to `false` to send the flow span without a per-component breakdown. |
 | `LANGFLOW_OTEL_LOG_LEVEL` | String | `INFO` | Minimum severity exported over OTLP. `DEBUG` exports more records (flow inputs and outputs are logged at `DEBUG`) but withholds their bodies unless `LANGFLOW_OTEL_LOG_BODIES=all` is also set. |
 | `LANGFLOW_OTEL_LOG_BODIES` | String | `allowlist` | Set to `all` to export log message bodies, including completions and chat history. |

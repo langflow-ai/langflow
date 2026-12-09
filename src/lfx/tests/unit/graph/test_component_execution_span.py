@@ -34,11 +34,27 @@ import asyncio, json, sys
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import Decision, ParentBased, Sampler, SamplingResult
 
 from lfx.observability import APPLICATION_TRACER_NAME, ApplicationOnlySpanProcessor
 
+MODE = sys.argv[1]
+
+
+class DropFlowRoots(Sampler):
+    # Stands in for a trace id ratio sampler that happened to drop this run's trace. Any other
+    # root is kept, so a component span that started a trace of its own would be exported.
+    def should_sample(self, parent_context, trace_id, name, kind=None, attributes=None, links=None, trace_state=None):
+        if name == "flow.execute":
+            return SamplingResult(Decision.DROP)
+        return SamplingResult(Decision.RECORD_AND_SAMPLE, attributes)
+
+    def get_description(self):
+        return "DropFlowRoots"
+
+
 exporter = InMemorySpanExporter()
-provider = TracerProvider()
+provider = TracerProvider(sampler=ParentBased(root=DropFlowRoots())) if MODE == "flow_sampled_out" else TracerProvider()
 provider.add_span_processor(ApplicationOnlySpanProcessor(exporter))
 trace.set_tracer_provider(provider)
 
@@ -47,8 +63,6 @@ from lfx.custom import Component
 from lfx.graph import Graph
 from lfx.io import MessageInput, Output
 from lfx.schema.message import Message
-
-MODE = sys.argv[1]
 
 
 class Middle(Component):
@@ -85,7 +99,7 @@ async def main():
             with graph.flow_execution_span():
                 async for _ in graph.async_start(open_flow_span=False):
                     pass
-        elif MODE == "async_start_opens":
+        elif MODE in ("async_start_opens", "flow_sampled_out"):
             # The flow span is opened inside the generator and cannot be made current, so a
             # component span that only looked at the current context would miss it.
             async for _ in graph.async_start():
@@ -199,6 +213,19 @@ def test_component_spans_find_a_flow_span_that_is_not_current():
     assert set(components) == {"chat-input", "middle", "chat-output"}, result["spans"]
     for span in components.values():
         assert span["parent"] == flow_spans[0]["span_id"]
+
+
+def test_a_sampled_out_flow_keeps_its_components_out_too():
+    """A dropped flow span still parents its components, so they follow its sampling decision.
+
+    The flow span is not current on the ``async_start`` path. If a component span skipped a
+    flow span because it was not recording, it would start a trace of its own and be sampled
+    on its own, so the APM would show component spans with no flow above them.
+    """
+    result = run_probe("flow_sampled_out")
+
+    assert result["raised"] is None
+    assert result["spans"] == []
 
 
 def test_a_failing_component_reports_its_error_type_only():

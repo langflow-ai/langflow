@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from langflow.services.telemetry.opentelemetry import APPLICATION_INSTRUMENTATION_SCOPES
-from lfx.observability import APPLICATION_TRACER_NAME
+from lfx.observability import APPLICATION_TRACER_NAME, COMPONENT_SPANS_ENV
 
 PROVIDER_SETUP = """
 import asyncio, json
@@ -298,6 +298,9 @@ asyncio.run(main())
 def run_probe(source: str) -> dict:
     # Start from a clean slate so the developer's own OTEL_* vars cannot skew the result.
     env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
+    # Component spans are on by default, and these tests count them. A developer who turned
+    # them off must not see these fail. The toggle has its own tests in lfx.
+    env.pop(COMPONENT_SPANS_ENV, None)
     with tempfile.TemporaryDirectory() as tmp:
         # A file rather than -c: Component.__init__ reads its own class source with inspect.
         probe_path = Path(tmp) / "probe.py"

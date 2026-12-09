@@ -95,7 +95,7 @@ Two settings widen this, and both warn when set:
 
 Database spans are the bulk of the export. Measured against a running instance under steady load, they were roughly 80% of exported spans, at about 50 spans per flow run against a single `flow.execute`. Backends that bill per span ingested will bill mostly for them.
 
-To send flow and request spans only:
+To leave database spans out of the export:
 
 ```text
 LANGFLOW_OTEL_DB_SPANS=false
@@ -112,6 +112,13 @@ LANGFLOW_OTEL_COMPONENT_SPANS=false
 ```
 
 Without component spans, a slow run doesn't say which component it was slow in.
+
+To send flow and request spans only, turn off both:
+
+```text
+LANGFLOW_OTEL_DB_SPANS=false
+LANGFLOW_OTEL_COMPONENT_SPANS=false
+```
 
 ## Verify your configuration
 

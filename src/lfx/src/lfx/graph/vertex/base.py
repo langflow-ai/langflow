@@ -836,6 +836,9 @@ class Vertex:
         current. On the async-generator path the flow span cannot be current, and a component
         span left to the ambient context would land beside it or in another trace. Made current
         itself, so a tool call, a query or a nested flow inside the component nests under it.
+        A flow span the sampler dropped still parents its components. It records nothing, but
+        its context carries the sampling decision, so the components are dropped with it instead
+        of starting traces of their own.
 
         Subgraphs (Loop iterations) are skipped, as the flow span skips them, so a loop over N
         items does not multiply the span count by N; the Loop component's own span covers it.
@@ -846,7 +849,9 @@ class Vertex:
             return
         flow_span = getattr(graph, "_flow_span", None)
         context = (
-            otel_trace.set_span_in_context(flow_span) if flow_span is not None and flow_span.is_recording() else None
+            otel_trace.set_span_in_context(flow_span)
+            if flow_span is not None and flow_span.get_span_context().is_valid
+            else None
         )
         # Read with getattr so a partly built vertex still builds. The span never turns a
         # component's own result or error into an AttributeError of its own.
