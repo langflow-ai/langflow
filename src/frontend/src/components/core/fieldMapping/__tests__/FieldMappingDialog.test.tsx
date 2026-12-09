@@ -264,6 +264,64 @@ describe("FieldMappingDialog", () => {
     expect(useFieldMappingStore.getState().request).toBeNull();
   });
 
+  describe("an edge whose end was moved to an input that needs a field", () => {
+    const movedEdge = mappedEdge("payload", null, "moved");
+
+    function openReplace() {
+      const connection = connectionTo("to_number");
+      act(() =>
+        useFieldMappingStore.getState().openFieldMapping({
+          mode: "create",
+          connection,
+          replaceEdgeId: movedEdge.id,
+        }),
+      );
+      return connection;
+    }
+
+    it("swaps the old edge for the mapped one after one snapshot", async () => {
+      const user = userEvent.setup();
+      const other = mappedEdge("retries", null, "other");
+      setCanvas({ edges: [movedEdge, other] });
+      render(<FieldMappingDialog />);
+      const connection = openReplace();
+
+      await user.type(pathInput(), "payload.data.from");
+      await user.click(saveButton());
+
+      expect(takeSnapshot).toHaveBeenCalledTimes(1);
+      expect(takeSnapshot.mock.invocationCallOrder[0]).toBeLessThan(
+        setEdges.mock.invocationCallOrder[0],
+      );
+      expect(setEdges).toHaveBeenCalledWith(expect.any(Function), {
+        autoSave: false,
+      });
+      expect(edgesAfterUpdate([movedEdge, other])).toEqual([other]);
+      expect(setEdges.mock.invocationCallOrder[0]).toBeLessThan(
+        onConnect.mock.invocationCallOrder[0],
+      );
+      expect(onConnect).toHaveBeenCalledWith(connection, {
+        version: 1,
+        path: ["payload", "data", "from"],
+        onMissing: "error",
+      });
+    });
+
+    it("keeps the old edge when canceled", async () => {
+      const user = userEvent.setup();
+      setCanvas({ edges: [movedEdge] });
+      render(<FieldMappingDialog />);
+      openReplace();
+
+      await user.click(screen.getByTestId("field-mapping-cancel"));
+
+      expect(setEdges).not.toHaveBeenCalled();
+      expect(onConnect).not.toHaveBeenCalled();
+      expect(takeSnapshot).not.toHaveBeenCalled();
+      expect(useFieldMappingStore.getState().request).toBeNull();
+    });
+  });
+
   describe("editing an edge", () => {
     it("changes the path of a mapped edge", async () => {
       const user = userEvent.setup();

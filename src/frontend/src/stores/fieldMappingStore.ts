@@ -5,11 +5,13 @@ import { create } from "zustand";
  * Which field mapping the picker is open for.
  *
  * - `create`: a connection that can pass only one field of its output. No
- *   edge exists yet; canceling the picker adds nothing.
+ *   edge exists yet; canceling the picker adds nothing. When an edge's end was
+ *   dragged here, `replaceEdgeId` names that edge. It stays as it was until
+ *   the picker saves, which removes it and adds the mapped edge in one step.
  * - `edit`: an existing edge, mapped or able to be.
  */
 export type FieldMappingRequest =
-  | { mode: "create"; connection: Connection }
+  | { mode: "create"; connection: Connection; replaceEdgeId?: string }
   | { mode: "edit"; edgeId: string };
 
 type FieldMappingStoreType = {

@@ -148,6 +148,14 @@ function FieldMappingDialogContent({
     const mapping = createFieldMapping(parsed.path, onMissing);
     takeSnapshot();
     if (request.mode === "create") {
+      const { replaceEdgeId } = request;
+      if (replaceEdgeId) {
+        // A moved edge was kept while the picker was open. Swap it for the
+        // mapped edge after the one snapshot, so undo brings it back.
+        setEdges((edges) => edges.filter((edge) => edge.id !== replaceEdgeId), {
+          autoSave: false,
+        });
+      }
       onConnect(request.connection, mapping);
       track("New Component Connection Added");
       track("Field Mapping Added");

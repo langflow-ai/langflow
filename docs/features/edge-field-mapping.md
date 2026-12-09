@@ -229,7 +229,8 @@ Drag from a structured output to an input handle:
 Moving the target end of a mapped edge to another input keeps its mapping when
 that input can take a mapped value. Moving its source end to another output
 drops the mapping, because the path belongs to the old output. If the new
-connection then needs a field, the picker opens and the old edge is removed.
+connection then needs a field, the picker opens. The old edge stays as it was
+until you save, so **Cancel** keeps it, and undo after saving brings it back.
 
 ### The field picker
 

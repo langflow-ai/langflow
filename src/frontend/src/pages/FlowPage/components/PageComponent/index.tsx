@@ -1,11 +1,9 @@
 import {
   type Connection,
-  type Edge,
   type NodeChange,
   type OnNodeDrag,
   type OnSelectionChangeParams,
   ReactFlow,
-  reconnectEdge,
   type SelectionDragHandler,
 } from "@xyflow/react";
 import _, { cloneDeep } from "lodash";
@@ -28,7 +26,6 @@ import {
   MIN_ZOOM,
 } from "@/components/core/canvasControlsComponent/fit-view-options";
 import FieldMappingDialog from "@/components/core/fieldMapping/FieldMappingDialog";
-import { fieldMappingAfterReconnect } from "@/components/core/fieldMapping/resolve-field-mapping";
 import { FlowBuilderWelcomeMount } from "@/components/core/flowBuilderWelcome/flow-builder-welcome-mount";
 import {
   ConflictBanner,
@@ -59,7 +56,6 @@ import { nodeColorsName } from "@/utils/styleUtils";
 import { isSupportedNodeTypes } from "@/utils/utils";
 import ExportModal from "../../../../modals/exportModal";
 import useAlertStore from "../../../../stores/alertStore";
-import { useFieldMappingStore } from "../../../../stores/fieldMappingStore";
 import useFlowStore from "../../../../stores/flowStore";
 import useFlowsManagerStore from "../../../../stores/flowsManagerStore";
 import { useShortcutsStore } from "../../../../stores/shortcuts";
@@ -77,8 +73,6 @@ import {
   generateFlow,
   generateNodeFromFlow,
   getNodeId,
-  isValidConnection,
-  scapeJSONParse,
   updateIds,
   validateSelection,
 } from "../../../../utils/reactflowUtils";
@@ -95,6 +89,7 @@ import {
   getSnapPosition,
   type HelperLinesState,
 } from "./helpers/helper-lines";
+import { useEdgeReconnect } from "./hooks/use-edge-reconnect";
 import { useFitViewWhenMeasured } from "./hooks/use-fit-view-when-measured";
 import { useKeyboardMovePersistence } from "./hooks/use-keyboard-move-persistence";
 import { useCanvasDragSelectFix } from "./hooks/useCanvasDragSelectFix";
@@ -204,7 +199,6 @@ export default function Page({
   const onNodesChange = useFlowStore((state) => state.onNodesChange);
   const onEdgesChange = useFlowStore((state) => state.onEdgesChange);
   const setNodes = useFlowStore((state) => state.setNodes);
-  const setEdges = useFlowStore((state) => state.setEdges);
   const deleteNode = useFlowStore((state) => state.deleteNode);
   const deleteEdge = useFlowStore((state) => state.deleteEdge);
   const undo = useFlowsManagerStore((state) => state.undo);
@@ -218,9 +212,6 @@ export default function Page({
     (state) => state.setLastCopiedSelection,
   );
   const onConnect = useFlowStore((state) => state.onConnect);
-  const openFieldMapping = useFieldMappingStore(
-    (state) => state.openFieldMapping,
-  );
   const setRightClickedNodeId = useFlowStore(
     (state) => state.setRightClickedNodeId,
   );
@@ -228,7 +219,6 @@ export default function Page({
   const updateCurrentFlow = useFlowStore((state) => state.updateCurrentFlow);
   const [selectionMenuVisible, setSelectionMenuVisible] = useState(false);
   const [openExportModal, setOpenExportModal] = useState(false);
-  const edgeUpdateSuccessful = useRef(true);
 
   const isLocked = useFlowStore(
     useShallow((state) => state.currentFlow?.locked),
@@ -832,42 +822,7 @@ export default function Page({
     [effectiveLocked, takeSnapshot, addComponent],
   );
 
-  const onEdgeUpdateStart = useCallback(() => {
-    edgeUpdateSuccessful.current = false;
-  }, []);
-
-  const onEdgeUpdate = useCallback(
-    (oldEdge: EdgeType, newConnection: Connection) => {
-      if (isValidConnection(newConnection, nodes, edges)) {
-        const mapping = fieldMappingAfterReconnect(
-          oldEdge,
-          newConnection,
-          useFlowStore.getState().nodes,
-        );
-        if (mapping.needsPicker) {
-          // The new input can take only one field. The old edge is removed
-          // when the drag ends, and the picker adds the new one.
-          openFieldMapping({ mode: "create", connection: newConnection });
-          return;
-        }
-        edgeUpdateSuccessful.current = true;
-        oldEdge.data = {
-          targetHandle: scapeJSONParse(newConnection.targetHandle!),
-          sourceHandle: scapeJSONParse(newConnection.sourceHandle!),
-          ...(mapping.fieldMapping && { fieldMapping: mapping.fieldMapping }),
-        };
-        setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
-      }
-    },
-    [setEdges, openFieldMapping],
-  );
-
-  const onEdgeUpdateEnd = useCallback((_, edge: Edge): void => {
-    if (!edgeUpdateSuccessful.current) {
-      setEdges((eds) => eds.filter((edg) => edg.id !== edge.id));
-    }
-    edgeUpdateSuccessful.current = true;
-  }, []);
+  const { onReconnectStart, onReconnect, onReconnectEnd } = useEdgeReconnect();
 
   const [selectionEnded, setSelectionEnded] = useState(true);
 
@@ -1083,15 +1038,15 @@ export default function Page({
               onInit={setReactFlowInstance}
               nodeTypes={nodeTypes}
               onReconnect={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdate
+                effectiveLocked || isPreviewActive ? undefined : onReconnect
               }
               onReconnectStart={
                 effectiveLocked || isPreviewActive
                   ? undefined
-                  : onEdgeUpdateStart
+                  : onReconnectStart
               }
               onReconnectEnd={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdateEnd
+                effectiveLocked || isPreviewActive ? undefined : onReconnectEnd
               }
               onNodeDrag={
                 isPreviewActive || effectiveLocked ? undefined : onNodeDrag
