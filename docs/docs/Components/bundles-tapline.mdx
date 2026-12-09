@@ -1,0 +1,96 @@
+---
+title: Tapline
+slug: /bundles-tapline
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Tapline** bundle.
+
+[Tapline](https://tapline.sh) is an API that returns structured data from public web pages.
+The components in this bundle get Google Maps places and reviews, and public LinkedIn profiles, company pages, jobs, and posts.
+
+All components need a Tapline API key.
+[Sign up](https://tapline.sh/sign-up) to get one, then enter it in the **Tapline API Key** field, or store it in a [global variable](/configuration-global-variables) named `TAPLINE_API_KEY`.
+
+Langflow only sends requests to `api.tapline.sh`.
+Each call spends credits. The [endpoint reference](https://tapline.sh/docs) lists the cost of each call.
+
+## Tapline Google Maps Search
+
+This component searches Google Maps the way you search in the Google Maps search box, such as `coffee in Austin TX`.
+
+It has two outputs:
+
+* **Places**: a [`Table`](/data-types#table) with one row per place. The `text` is the name and address, and the other columns include `feature_id`, `address`, `phone`, `website`, `rating`, `review_count`, `hours`, and `url`.
+* **Page Info**: a [`Data`](/data-types#json) object with the `cursor` for the next page and `has_more`.
+
+To read the next page, enter the `cursor` in the **Cursor** field and run the component again.
+Each page uses credits.
+
+### Tapline Google Maps Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Tapline API Key (`api_key`) | SecretString | Input parameter. Your Tapline API key. |
+| Query (`query`) | String | Input parameter. What to search for, such as `coffee in Austin TX`. |
+| Places per Page (`limit`) | Integer | Input parameter. How many places to return, from 1 to 100. Default: `20`. |
+| Cursor (`cursor`) | String | Input parameter. The cursor from a previous run, to read the next page. Leave empty for the first page. |
+| Language (`language`) | String | Input parameter. Google language code for the text, such as `en`. Default: `en`. |
+| Region (`region`) | String | Input parameter. Two-letter region code that sets ranking, currency, and units. Default: `us`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Tapline to answer. Default: `60`. |
+
+## Tapline Google Maps Reviews
+
+This component lists one page of a place's reviews.
+Use the `feature_id` from a **Tapline Google Maps Search** row.
+
+It has two outputs:
+
+* **Reviews**: a [`Table`](/data-types#table) with one row per review. The `text` is the review text, and the other columns include `rating`, `created_at`, `author`, and `owner_response`.
+* **Page Info**: a [`Data`](/data-types#json) object with the `cursor` for the next page and `has_more`.
+
+### Tapline Google Maps Reviews parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Tapline API Key (`api_key`) | SecretString | Input parameter. Your Tapline API key. |
+| Place Feature ID (`feature_id`) | String | Input parameter. The place's `feature_id`, such as `0x8644ca6bc309e81b:0x1f1a903bbb66839`. |
+| Sort (`sort`) | Dropdown | Input parameter. One of `most_relevant`, `newest`, `highest_rating`, or `lowest_rating`. Default: `most_relevant`. |
+| Reviews per Page (`limit`) | Integer | Input parameter. How many reviews to return, from 1 to 60. Default: `20`. |
+| Cursor (`cursor`) | String | Input parameter. The cursor from a previous run, to read the next page. Leave empty for the first page. |
+| Language (`language`) | String | Input parameter. Google language code for the text, such as `en`. Default: `en`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Tapline to answer. Default: `60`. |
+
+## Tapline LinkedIn
+
+This component gets one public LinkedIn page from its URL.
+It outputs a [`Data`](/data-types#json) object with all the fields of the page.
+The `text` is the page's main text:
+
+* `profile`: the About section, or the headline when About is empty.
+* `company`: the description, or the slogan.
+* `job`: the job description.
+* `post`: the post text, or the headline.
+
+### Tapline LinkedIn parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Tapline API Key (`api_key`) | SecretString | Input parameter. Your Tapline API key. |
+| Page Type (`page_type`) | Dropdown | Input parameter. One of `profile`, `company`, `job`, or `post`. Default: `profile`. |
+| LinkedIn URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the page on `linkedin.com`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Tapline to answer. Default: `60`. |
+
+## See also
+
+* [**SocialScrape** bundle](./bundles-socialscrape)
+* [**Olostep** bundle](./bundles-olostep)

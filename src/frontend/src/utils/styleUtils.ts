@@ -538,6 +538,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "SocialScrape", name: "socialscrape", icon: "Share2" },
   { display_name: "Spider", name: "spider", icon: "Spider" },
   { display_name: "Supabase", name: "supabase", icon: "Supabase" },
+  { display_name: "Tapline", name: "tapline", icon: "Tapline" },
   { display_name: "Tavily", name: "tavily", icon: "TavilyIcon" },
   { display_name: "Telegram", name: "telegram", icon: "Telegram" },
   { display_name: "ToolGuard", name: "toolguard", icon: "ShieldCheck" },
