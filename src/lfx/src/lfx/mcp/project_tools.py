@@ -10,16 +10,11 @@ import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import ConfigDict, with_config
-from typing_extensions import NotRequired, TypedDict
-
 from lfx.mcp.server import _get_client, _request_scope_var, _tracked, mcp
-from lfx.projects.flow_slots import OUTPUT_KEYS, bind_flow_output
+from lfx.projects.config_edits import SAVE_SUMMARY, SlotBinding, bind_items, merge_config, parse_bindings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-SAVE_SUMMARY = ("flows_updated", "fields_skipped", "flows_locked", "restore_version_ids")
 
 
 def _summary(project: dict) -> dict[str, Any]:
@@ -105,12 +100,7 @@ async def update_project_config(project_id: str, changes: dict[str, Any]) -> dic
         changes: Config keys to set, for example {"agent_flow_id": "...", "system_prompt": "..."}.
             Bind flows with bind_slots rather than writing ``flow_bindings`` here.
     """
-
-    def merge(config: dict) -> dict:
-        merged = {**config, **changes}
-        return {key: value for key, value in merged.items() if not (key in changes and value is None)}
-
-    return await _write_project_config(project_id, merge)
+    return await _write_project_config(project_id, lambda config: merge_config(config, changes))
 
 
 @mcp.tool()
@@ -173,64 +163,18 @@ async def _binding_candidates(project_id: str, field_name: str) -> list[dict[str
     return await _get_client().get(f"/projects/{project_id}/flow-outputs", params={"field_name": field_name})
 
 
-@with_config(ConfigDict(extra="forbid"))  # A setting outside options is refused, not dropped.
-class SlotBinding(TypedDict):
-    field_name: str
-    flow_id: str
-    output_name: NotRequired[str | None]
-    node_id: NotRequired[str | None]
-    options: NotRequired[dict[str, Any] | None]
-
-
-def _bound_output(candidates: list[dict[str, Any]], item: SlotBinding) -> dict[str, Any]:
-    """The one candidate output that matches ``item``, or an error that lists the choices."""
-    field_name, flow_id = item["field_name"], item["flow_id"]
-    output_name, node_id = item.get("output_name"), item.get("node_id")
-    matches = [
-        row
-        for row in candidates
-        if row["flow_id"] == flow_id
-        and (output_name is None or row["output_name"] == output_name)
-        and (node_id is None or row["node_id"] == node_id)
-    ]
-    if len(matches) != 1:
-        choices = [
-            {key: row[key] for key in ("flow_id", "flow_name", "node_id", "output_name")}
-            for row in matches or candidates
-        ]
-        reason = "Pass output_name or node_id to choose one" if matches else "Run check_slot_flow to see why"
-        msg = f"{len(matches)} outputs of flow {flow_id} can fill {field_name}. {reason}. Candidates: {choices}"
-        raise ValueError(msg)
-    return matches[0]
-
-
-async def _bind(project_id: str, items: list[SlotBinding]) -> dict[str, Any]:
+async def _bind(project_id: str, bindings: object) -> dict[str, Any]:
     """Bind each item's output and save once, since every save checks every binding."""
-    candidates: dict[str, list[dict[str, Any]]] = {}
-    chosen = []
-    for item in items:
-        # batch passes items as plain dicts, without the tool's schema check.
-        problems = [f"missing {key}" for key in ("field_name", "flow_id") if key not in item]
-        problems += [f"unknown {key}" for key in sorted(set(item) - set(SlotBinding.__annotations__))]
-        if problems:
-            msg = (
-                "A binding takes field_name and flow_id, and optionally output_name, node_id and options "
-                f"({', '.join(problems)})."
-            )
-            raise ValueError(msg)
-        field_name = item["field_name"]
-        if field_name not in candidates:
-            candidates[field_name] = await _binding_candidates(project_id, field_name)
-        chosen.append((field_name, _bound_output(candidates[field_name], item), item.get("options")))
-
-    def bind(config: dict) -> dict:
-        flow_bindings = config.get("flow_bindings") or {}
-        for field_name, output, options in chosen:
-            live = {tuple(row[key] for key in OUTPUT_KEYS) for row in candidates[field_name]}
-            flow_bindings = bind_flow_output(flow_bindings, field_name, output, options, live_outputs=live)
-        return {**config, "flow_bindings": flow_bindings}
-
-    return await _write_project_config(project_id, bind)
+    # batch passes items as plain dicts, without the tool's schema check.
+    items = parse_bindings(bindings)
+    candidates = {
+        field_name: await _binding_candidates(project_id, field_name)
+        for field_name in {item["field_name"] for item in items}
+    }
+    return await _write_project_config(
+        project_id,
+        lambda config: bind_items(config, items, candidates, unmatched_hint="Run check_slot_flow to see why"),
+    )
 
 
 @mcp.tool()

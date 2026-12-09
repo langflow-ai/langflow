@@ -223,9 +223,11 @@ class TestSlots:
         ):
             await bind(project, "hooks", hook)
         unknown = {"field_name": "hooks", "flow_id": hook, "on_event": "before_tool_call"}
-        with pytest.raises(ValueError, match=r"takes field_name and flow_id.*\(unknown on_event\)"):
+        with pytest.raises(
+            ValueError, match=r"takes field_name and flow_id.*\(bindings\.0\.on_event: Extra inputs are not permitted\)"
+        ):
             await project_tools.bind_slots(project, [unknown])
-        with pytest.raises(ValueError, match=r"\(missing field_name\)"):
+        with pytest.raises(ValueError, match=r"\(bindings\.0\.field_name: Field required\)"):
             await project_tools.bind_slots(project, [{"flow_id": hook}])
         # Over MCP the item schema refuses the key before the tool runs.
         misplaced = {"field_name": "tool_policy", "flow_id": hook, "timeout_seconds": 42}

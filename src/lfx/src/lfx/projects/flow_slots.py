@@ -67,11 +67,11 @@ class ProjectFlowBindings(BaseModel):
         )
 
 
-def binding_problems(exc: ValidationError) -> str:
-    """Each validation error's location under ``flow_bindings`` and its message, never the input value."""
+def binding_problems(exc: ValidationError, root: str = "flow_bindings") -> str:
+    """Each validation error's location under ``root`` and its message, never the input value."""
     causes = []
     for error in exc.errors(include_input=False):
-        location = ".".join(["flow_bindings", *map(str, error["loc"])])
+        location = ".".join([root, *map(str, error["loc"])])
         causes.append(f"{location}: {error['msg'].removeprefix('Value error, ')}")
     return "; ".join(causes)
 
