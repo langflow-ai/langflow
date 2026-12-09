@@ -167,7 +167,7 @@ class Edge:
             # Only a ComponentVertex reads results per edge, which is where the mapping is applied.
             self._raise_unmappable(source, target, f"{source.display_name} is a legacy component")
         output = self._mapped_source_output(source)
-        output_label = (output or {}).get("display_name") or self.source_handle.name
+        output_label = (output or {}).get("display_name") or self.source_handle.name or "source"
         # An edge into or out of a component in a loop is a CycleEdge, but its value is
         # still read through _get_result, so only the two edges a loop hands over itself
         # are refused.
