@@ -1,4 +1,4 @@
-"""Offline secrets commands; key material is accepted only through named env vars."""
+"""Secrets commands; key material is accepted only through named env vars."""
 
 import json
 import os
@@ -11,12 +11,13 @@ from sqlalchemy import create_engine
 
 from langflow.services.auth.keyring import KeyringError, check_secret_fallbacks, parse_secret_fallbacks, secret_key_id
 from langflow.services.secrets.crypto import receipt_fingerprint
+from langflow.services.secrets.online import reencrypt
 from langflow.services.secrets.rotation import AuditReport, RotationError, audit, load_participants, rotate
 
 secrets_app = typer.Typer(
     no_args_is_help=True,
     pretty_exceptions_show_locals=False,
-    help="Audit and rotate root-encrypted secrets while Langflow is stopped.",
+    help="Audit, rotate, and re-encrypt root-encrypted secrets. Only rotate requires Langflow to be stopped.",
 )
 
 
@@ -26,6 +27,23 @@ def _env(name: str) -> str:
         msg = "A required environment variable is unset or empty."
         raise RotationError(msg)
     return value
+
+
+def _check_expected_key_id(key: str, expected: str | None) -> None:
+    """Refuse to touch the database unless the active key has the ID the operator expects."""
+    if expected is not None and secret_key_id(key) != expected:
+        msg = f"The key in the --key-env variable has ID {secret_key_id(key)}, not the expected {expected}."
+        raise RotationError(msg)
+
+
+def _fallback_keys(key: str, fallback_keys_env: str) -> tuple[str, ...]:
+    """Read the optional fallback list and refuse an unusable entry, named by position only."""
+    fallbacks = parse_secret_fallbacks(os.environ.get(fallback_keys_env) or "")
+    try:
+        check_secret_fallbacks(key, fallbacks)
+    except KeyringError as exc:
+        raise RotationError(str(exc)) from None
+    return fallbacks
 
 
 # Reported by `audit` only when fallback keys or --require-active are in play, so other output is unchanged.
@@ -87,17 +105,8 @@ def audit_command(
     engine = None
     try:
         key = _env(key_env)
-        if expect_active_key_id is not None and secret_key_id(key) != expect_active_key_id:
-            msg = (
-                f"The key in the --key-env variable has ID {secret_key_id(key)}, "
-                f"not the expected {expect_active_key_id}."
-            )
-            raise RotationError(msg)
-        fallbacks = parse_secret_fallbacks(os.environ.get(fallback_keys_env) or "")
-        try:
-            check_secret_fallbacks(key, fallbacks)
-        except KeyringError as exc:
-            raise RotationError(str(exc)) from None
+        _check_expected_key_id(key, expect_active_key_id)
+        fallbacks = _fallback_keys(key, fallback_keys_env)
         engine = create_engine(_env(database_url_env), hide_parameters=True)
         participants = load_participants()
         with engine.connect() as conn:
@@ -111,6 +120,51 @@ def audit_command(
         raise
     except Exception:  # noqa: BLE001 - sanitize driver and plugin errors that can contain secrets
         _failure(RotationError("Secret audit failed. Check the database configuration and schema."))
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+
+@secrets_app.command("reencrypt")
+def reencrypt_command(
+    *,
+    expect_active_key_id: Annotated[str, typer.Option(help="Refuse to run unless the key in --key-env has this ID.")],
+    key_env: Annotated[
+        str, typer.Option(help="Name of the environment variable containing the active key.")
+    ] = "LANGFLOW_SECRET_KEY",
+    fallback_keys_env: Annotated[
+        str, typer.Option(help="Name of the environment variable containing comma-separated fallback keys.")
+    ] = "LANGFLOW_SECRET_KEY_FALLBACKS",
+    database_url_env: Annotated[
+        str, typer.Option(help="Name of the environment variable containing a synchronous database URL.")
+    ] = "LANGFLOW_MIGRATION_TARGET_URL",
+    batch_size: Annotated[int, typer.Option(min=1, help="Rows read and written per short transaction.")] = 200,
+) -> None:
+    """Move values under fallback keys to the active key while Langflow serves; exit 0 once none remain."""
+    engine = None
+    try:
+        key = _env(key_env)
+        _check_expected_key_id(key, expect_active_key_id)
+        fallbacks = _fallback_keys(key, fallback_keys_env)
+        participants = load_participants()
+        engine = create_engine(_env(database_url_env), hide_parameters=True)
+        report = reencrypt(
+            engine=engine,
+            active_key=key,
+            fallback_keys=fallbacks,
+            participants=participants,
+            batch_size=batch_size,
+        )
+        typer.echo(json.dumps({"reencrypt": asdict(report)}))
+        # Unreadable values are listed but do not fail the run: removing a fallback cannot make them less readable.
+        if report.audit.under_fallback > 0:
+            raise typer.Exit(1)
+    except RotationError as exc:
+        _failure(exc)
+    except typer.Exit:
+        raise
+    except Exception:  # noqa: BLE001 - sanitize driver and plugin errors that can contain secrets
+        _failure(RotationError("Secret re-encryption failed. Check the database configuration and schema."))
     finally:
         if engine is not None:
             engine.dispose()

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib.metadata import entry_points
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
@@ -34,7 +34,7 @@ from langflow.services.secrets.crypto import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
     from sqlalchemy.engine import Connection, Engine
 
@@ -106,6 +106,13 @@ class RotationParticipant(Protocol):
     pending logins); a failure never commits the database or its receipt.
     ``prepare`` updates database metadata such as SSO revision counters only.
     Neither method may log secrets or call the runtime auth service.
+
+    An optional ``supports_online_reencrypt: bool`` class attribute opts in to
+    ``langflow secrets reencrypt``, which runs while Langflow serves. That command
+    refuses every participant without it set to true. It reads and writes only
+    the participant's ``locations`` and never calls ``preflight`` or ``prepare``,
+    so a participant sets it only when compare-and-swap writes to those locations
+    are safe while its own code keeps writing.
     """
 
     def locations(self, conn: Connection) -> Iterable[SecretLocation]: ...
@@ -174,6 +181,57 @@ def _set(value: Any, path: tuple[str | int, ...], replacement: str) -> Any:
     return value
 
 
+# Errors that mark a stored value unreadable rather than failing the whole scan.
+_UNREADABLE = (InvalidToken, InvalidTag, ValueError, TypeError, KeyError, IndexError, AttributeError)
+
+
+def _structured(location: SecretLocation) -> bool:
+    return location.selector in {"folder", "mcp", "job"} or bool(location.json_path)
+
+
+def _decode(location: SecretLocation, stored: Any) -> Any:
+    """Parse a nonempty stored value as the inventory reads it. ``None`` means nothing to read."""
+    return json.loads(stored) if _structured(location) and isinstance(stored, str) else copy.deepcopy(stored)
+
+
+def _encode(location: SecretLocation, stored: Any, value: Any) -> Any:
+    """Prepare a changed value for the column ``stored`` was read from."""
+    # Reflection preserves real JSON/JSONB bindings. Text-backed
+    # fixtures and historic SQLite schemas require explicit JSON.
+    return json.dumps(value) if _structured(location) and isinstance(stored, str) else value
+
+
+class _Opened(NamedTuple):
+    path: tuple[str | int, ...]
+    plaintext: str
+    key_index: int | None  # None: supported legacy plaintext, stored as is
+
+
+def _open(location: SecretLocation, value: Any, keys: Sequence[str]) -> Iterator[_Opened]:
+    """Open each secret in a decoded value, in path order. Raises an ``_UNREADABLE`` error at the first bad one."""
+    for path in _paths(location, value):
+        encrypted = _get(value, path)
+        if encrypted is None or encrypted == "":
+            continue
+        if not isinstance(encrypted, str):
+            msg = "Invalid secret value type"
+            raise TypeError(msg)
+        if location.codec == "fernet" and not looks_like_fernet_token(encrypted):
+            if location.allow_plaintext and not encrypted.startswith("gAAAA"):
+                yield _Opened(path, encrypted, None)
+                continue
+            msg = "Expected ciphertext"
+            raise TypeError(msg)
+        if location.codec == "sso":
+            plaintext, opened_by = decrypt_sso_secret_with_keys(encrypted, keys)
+        elif location.codec == "fernet":
+            plaintext, opened_by = decrypt_with_keys(encrypted, keys)
+        else:
+            msg = "Unsupported codec"
+            raise ValueError(msg)
+        yield _Opened(path, plaintext, opened_by)
+
+
 def _scan(
     conn: Connection, keys: Sequence[str], locations: Iterable[SecretLocation], *, new_key: str | None = None
 ) -> AuditReport:
@@ -191,55 +249,34 @@ def _scan(
         statement = select(table.c[location.primary_key], table.c[location.column])
         if location.selector == "credential":
             statement = statement.where(table.c.type == "Credential")
+        encrypt = encrypt_sso_secret_with_key if location.codec == "sso" else encrypt_with_key
         for row_id, stored in conn.execute(statement):
             if stored is None or stored == "":
                 continue
             safe = {"table": location.table, "row_id": str(row_id), "column": location.column}
-            structured = location.selector in {"folder", "mcp", "job"} or bool(location.json_path)
             try:
-                value = json.loads(stored) if structured and isinstance(stored, str) else copy.deepcopy(stored)
-                if structured and value is None:
+                value = _decode(location, stored)
+                if value is None:
                     continue
-                paths = _paths(location, value)
                 changed = False
-                for path in paths:
-                    encrypted = _get(value, path)
-                    if encrypted is None or encrypted == "":
+                for opened in _open(location, value, keys):
+                    if opened.key_index is None:
+                        # Preserve supported legacy plaintext; report it separately.
+                        report.plaintext.append(Finding(**safe, reason="legacy_plaintext"))
                         continue
-                    if not isinstance(encrypted, str):
-                        msg = "Invalid secret value type"
-                        raise TypeError(msg)
-                    if location.codec == "fernet" and not looks_like_fernet_token(encrypted):
-                        if location.allow_plaintext and not encrypted.startswith("gAAAA"):
-                            # Preserve supported legacy plaintext; report it separately.
-                            report.plaintext.append(Finding(**safe, reason="legacy_plaintext"))
-                            continue
-                        msg = "Expected ciphertext"
-                        raise TypeError(msg)
-                    if location.codec == "sso":
-                        plaintext, opened_by = decrypt_sso_secret_with_keys(encrypted, keys)
-                        encrypt = encrypt_sso_secret_with_key
-                    elif location.codec == "fernet":
-                        plaintext, opened_by = decrypt_with_keys(encrypted, keys)
-                        encrypt = encrypt_with_key
-                    else:
-                        msg = "Unsupported codec"
-                        raise ValueError(msg)
+                    key_id = key_ids[opened.key_index]
                     report.encrypted += 1
-                    report.by_key[key_ids[opened_by]] = report.by_key.get(key_ids[opened_by], 0) + 1
+                    report.by_key[key_id] = report.by_key.get(key_id, 0) + 1
                     if new_key is not None:
-                        value = _set(value, path, encrypt(plaintext, new_key))
+                        value = _set(value, opened.path, encrypt(opened.plaintext, new_key))
                         changed = True
                 if changed:
-                    # Reflection preserves real JSON/JSONB bindings. Text-backed
-                    # fixtures and historic SQLite schemas require explicit JSON.
-                    replacement = json.dumps(value) if structured and isinstance(stored, str) else value
                     conn.execute(
                         update(table)
                         .where(table.c[location.primary_key] == row_id)
-                        .values({location.column: replacement})
+                        .values({location.column: _encode(location, stored, value)})
                     )
-            except (InvalidToken, InvalidTag, ValueError, TypeError, KeyError, IndexError, AttributeError):
+            except _UNREADABLE:
                 report.failures.append(Finding(**safe, reason="unreadable_secret"))
     return report
 

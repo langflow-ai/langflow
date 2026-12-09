@@ -1,12 +1,13 @@
-"""The ``secrets audit`` key report and ``secrets key-id``, run against a real SQLite file."""
+"""The ``secrets audit`` key report, ``secrets key-id``, and ``secrets reencrypt``, run against a real SQLite file."""
 
 import json
+import os
 
 import pytest
 from cryptography.fernet import Fernet
 from langflow.cli.secrets import secrets_app
 from langflow.services.auth.keyring import secret_key_id
-from langflow.services.secrets.crypto import encrypt_with_key
+from langflow.services.secrets.crypto import decrypt_with_key, encrypt_with_key
 from sqlalchemy import create_engine, text
 from typer.testing import CliRunner
 
@@ -44,7 +45,7 @@ def database(tmp_path, monkeypatch):
     engine.dispose()
 
 
-def run(monkeypatch, keys, *args, active=0, fallbacks=()):
+def run(monkeypatch, keys, *args, active=0, fallbacks=(), command="audit"):
     monkeypatch.setenv("TEST_AUDIT_KEY", keys[active])
     if fallbacks:
         monkeypatch.setenv("TEST_AUDIT_FALLBACKS", ",".join(keys[index] for index in fallbacks))
@@ -53,7 +54,7 @@ def run(monkeypatch, keys, *args, active=0, fallbacks=()):
     return CliRunner().invoke(
         secrets_app,
         [
-            "audit",
+            command,
             "--key-env",
             "TEST_AUDIT_KEY",
             "--database-url-env",
@@ -207,3 +208,130 @@ def test_key_id_refuses_unset_key(monkeypatch):
     result = CliRunner().invoke(secrets_app, ["key-id", "--key-env", "TEST_AUDIT_KEY"])
     assert result.exit_code == 1, result.output
     assert "error" in json.loads(result.output)
+
+
+def stored_values():
+    engine = create_engine(os.environ["TEST_AUDIT_DATABASE"])
+    try:
+        with engine.connect() as conn:
+            return conn.execute(text("SELECT id, value FROM variable ORDER BY id")).fetchall()
+    finally:
+        engine.dispose()
+
+
+def reencrypt(monkeypatch, keys, *args, active=1, fallbacks=(0,)):
+    return run(monkeypatch, keys, *args, active=active, fallbacks=fallbacks, command="reencrypt")
+
+
+def test_reencrypt_refuses_mismatched_key_id(database, keys, monkeypatch):
+    """A process environment still on the stage configuration would move values back under the old key."""
+    old, new, _ = keys
+    database(old, new)
+    before = stored_values()
+
+    result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(new), active=0, fallbacks=(1,))
+
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.output)["error"]
+    assert secret_key_id(old) in error
+    assert secret_key_id(new) in error
+    assert old not in result.output
+    assert new not in result.output
+    assert stored_values() == before
+
+
+@pytest.mark.parametrize(
+    ("stored", "stalled", "exit_code", "under_fallback", "unreadable"),
+    [
+        ((0, 0, 1), False, 0, 0, []),
+        ((0, 2), False, 0, 0, ["1"]),
+        ((0, 1), True, 1, 1, []),
+    ],
+    ids=["all-moved", "only-unreadable-left", "fallback-value-left"],
+)
+def test_reencrypt_exit_codes(database, keys, monkeypatch, stored, stalled, exit_code, under_fallback, unreadable):
+    database(*(keys[index] for index in stored))
+    if stalled:
+        monkeypatch.setattr("langflow.services.secrets.online._run_pass", lambda *_args, **_kwargs: (0, 0))
+
+    result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[1]))
+
+    assert result.exit_code == exit_code, result.output
+    report = json.loads(result.output)["reencrypt"]
+    assert set(report) == {"passes", "reencrypted", "misses", "audit"}
+    assert report["audit"]["active_key_id"] == secret_key_id(keys[1])
+    assert report["audit"]["under_fallback"] == under_fallback
+    assert [item["row_id"] for item in report["audit"]["failures"]] == unreadable
+    for key in keys:
+        assert key not in result.output
+    assert "private-" not in result.output
+
+
+def test_reencrypt_moves_values_and_reports_counts(database, keys, monkeypatch):
+    old, new, _ = keys
+    database(old, new, old)
+
+    result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(new), "--batch-size", "1")
+
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)["reencrypt"]
+    assert (report["passes"], report["reencrypted"], report["misses"]) == (2, 2, 0)
+    assert report["audit"]["by_key"] == {secret_key_id(new): 3}
+    assert [decrypt_with_key(value, new) for _, value in stored_values()] == ["private-0", "private-1", "private-2"]
+
+
+def test_reencrypt_requires_expected_key_id(database, keys, monkeypatch):
+    database(keys[0])
+    result = reencrypt(monkeypatch, keys)
+    assert result.exit_code == 2, result.output
+    assert "--expect-active-key-id" in result.output
+
+
+def test_reencrypt_rejects_batch_size_below_1(database, keys, monkeypatch):
+    database(keys[0])
+    before = stored_values()
+    result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[1]), "--batch-size", "0")
+    assert result.exit_code == 2, result.output
+    assert "--batch-size" in result.output
+    assert stored_values() == before
+
+
+def test_reencrypt_refuses_participant_without_online_support(database, keys, monkeypatch):
+    class Participant:
+        def locations(self, _conn):
+            return ()
+
+        def preflight(self):
+            pass
+
+        def prepare(self, _conn):
+            pass
+
+    database(keys[0])
+    before = stored_values()
+    monkeypatch.setattr("langflow.cli.secrets.load_participants", lambda: (Participant(),))
+
+    result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[1]))
+
+    assert result.exit_code == 1, result.output
+    assert "online re-encryption" in json.loads(result.output)["error"]
+    assert stored_values() == before
+
+
+def test_reencrypt_sanitizes_unexpected_errors(database, keys, monkeypatch):
+    database(keys[0])
+
+    def fail(*_args, **_kwargs):
+        msg = f"driver detail {keys[1]}"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr("langflow.services.secrets.online._run_pass", fail)
+
+    result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[1]))
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.output) == {
+        "error": "Secret re-encryption failed. Check the database configuration and schema."
+    }
+    for key in keys:
+        assert key not in result.output
