@@ -400,6 +400,9 @@ export default function ConnectionRefComponent({
             size="xs"
             className="w-full"
             onClick={() => openDialog(inlineAddRef.current)}
+            // Every empty connection field shows the same name; the field's
+            // label says which provider this one is for.
+            aria-describedby={ariaLabelledBy}
             data-testid={`add-connection-inline-${id}`}
           >
             <ForwardedIconComponent name="Plus" className="h-3 w-3" />

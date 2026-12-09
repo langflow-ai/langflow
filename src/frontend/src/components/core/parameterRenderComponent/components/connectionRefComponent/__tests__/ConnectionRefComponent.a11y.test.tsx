@@ -63,8 +63,14 @@ describe("ConnectionRefComponent accessibility", () => {
     });
     const { container } = renderField();
 
-    await screen.findByTestId("add-connection-inline-connection-field");
+    const add = await screen.findByTestId(
+      "add-connection-inline-connection-field",
+    );
 
+    // Every empty field's button has the same name; the field label says
+    // which provider it is for.
+    expect(add).toHaveAccessibleName("Add connection");
+    expect(add).toHaveAccessibleDescription("Google connection");
     expect(await axe(container)).toHaveNoViolations();
   });
 
