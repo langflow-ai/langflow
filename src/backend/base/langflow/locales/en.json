@@ -2026,7 +2026,7 @@
   "components.guardrailvalidatorv2.inputs.model.info.5c2d5c34": "Select or connect the model used to check your text. Required for either AI checking method.",
   "components.guardrailvalidatorv2.inputs.model.placeholder.56590d8e": "Setup Provider",
   "components.guardrailvalidatorv2.inputs.model_evaluator.display_name.ba27daf7": "Model Type",
-  "components.guardrailvalidatorv2.inputs.model_evaluator.info.6ca244e8": "Language Model checks all semantic categories in one call. Decision Model asks one yes/no question per category and uses the probability of Yes as that category's risk.",
+  "components.guardrailvalidatorv2.inputs.model_evaluator.info.5034f7e2": "Language Model uses a language model's verdicts. Decision Model asks one yes/no question per category and uses the probability of Yes as that category's risk.",
   "components.guardrailvalidatorv2.inputs.redaction_mode.display_name.22f5b134": "Redaction Style",
   "components.guardrailvalidatorv2.inputs.redaction_mode.info.1b161627": "Replace sensitive values with a label, a token, or a partially hidden value.",
   "components.guardrailvalidatorv2.inputs.sanitize_threshold.display_name.010942df": "Review Threshold",

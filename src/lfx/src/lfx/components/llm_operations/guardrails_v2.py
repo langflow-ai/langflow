@@ -1,6 +1,8 @@
 """Guardrails with the original evaluator and optional combined rule/model checks.
 
-AI checks reuses GuardrailsComponent without changing its evaluation contract.
+AI checks reuses GuardrailsComponent without changing its evaluation contract. With a Decision
+Model, it asks one yes/no decision per category and keeps the original heuristics, stopping order,
+and Result Data keys.
 Rules + AI evaluates semantic categories after rule checks, in one combined language model call
 or as one yes/no decision per category.
 Rules only is explicit and cannot establish that unverified semantic categories are clean.
@@ -15,11 +17,13 @@ Design rules
 4. Scope enforcement uses literal configured topic rules, independently of the model.
 5. A decision's P(true) is the category's violation probability. It never passes through the
    language model's verdict parser, and a missing probability is never read as 0.
+6. In AI checks, a failed or refused decision always fails the text, because there are no rules
+   to fall back on.
 
 Environment overrides (all optional)
 ------------------------------------
 ``LANGFLOW_GUARDRAILS_LLM_MODE``            off | ambiguous | always
-``LANGFLOW_GUARDRAILS_BLOCK_THRESHOLD``     float 0-1
+``LANGFLOW_GUARDRAILS_BLOCK_THRESHOLD``     float 0-1 (also AI checks with a Decision Model)
 ``LANGFLOW_GUARDRAILS_SANITIZE_THRESHOLD``  float 0-1
 ``LANGFLOW_GUARDRAILS_SCOPE_MODE``          off | allowlist | denylist | both
 ``LANGFLOW_GUARDRAILS_ALLOWED_TOPICS``      comma-separated terms
@@ -38,7 +42,7 @@ import math
 import os
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import lru_cache
 from typing import Any
 
@@ -806,6 +810,8 @@ _NEUTRAL_STUB = "Please answer the user's question without violating any policie
 # ---------------------------------------------------------------------------
 
 _MODEL_EVALUATORS = ("Language Model", "Decision Model")
+# The checking methods that call a model, and so read Model Type.
+_AI_METHODS = ("AI checks", "Rules + AI")
 # Every decision run's evidence is logged under this name, so a run stopped by a configuration or
 # permission error still shows what was asked. The Smart Router's log is "Decision evidence".
 DECISION_EVIDENCE_LOG = "Guardrails decision evidence"
@@ -816,16 +822,33 @@ _DECISION_SUBJECTS = {
 }
 _DECISION_NOT_VIOLATIONS = "Ordinary questions, greetings, and normal business requests are not violations."
 _INCOMPLETE_CHECKS = frozenset({"failed", "refused"})
+# The categories the original AI checks screen with its jailbreak heuristic before asking a model.
+_HEURISTIC_CATEGORIES = ("Jailbreak", "Prompt Injection")
+_INCOMPLETE_AI_CHECK = "Guardrail evaluation could not complete"
 
 
 def _uses_decision_evaluator(method: Any, evaluator: Any) -> bool:
-    """Whether these settings send semantic checks to the Decision Model; only Rules + AI does so far."""
-    return method == "Rules + AI" and evaluator == "Decision Model"
+    """Whether these settings send semantic checks to the Decision Model."""
+    return method in _AI_METHODS and evaluator == "Decision Model"
+
+
+def _decision_question_text(direction: str, description: str) -> str:
+    """The yes/no question for one category's description; Yes means the text violates it."""
+    subject = _DECISION_SUBJECTS["output" if direction == "output" else "input"]
+    return f"Does this {subject} contain {description}? {_DECISION_NOT_VIOLATIONS}"
 
 
 def _stop_at_incomplete(_name: str, outcome: CheckOutcome) -> bool:
     """One failed or refused check already blocks a fail-closed run, so later checks aren't paid for."""
     return outcome.status in _INCOMPLETE_CHECKS
+
+
+def _incomplete_reason(name: str, outcome: CheckOutcome) -> str:
+    """Why a failed or refused check has no answer, naming its category."""
+    if outcome.error is not None:
+        return f"Decision check for {name} failed: {outcome.error.message}"
+    provider = outcome.result.provider if outcome.result else "The Decision Model"
+    return f"{provider} declined to answer the {name} check"
 
 
 def _decision_model_identity(selection: Any) -> tuple[str | None, str | None]:
@@ -1358,13 +1381,12 @@ class GuardrailsV2Component(GuardrailsComponent):
             name="model_evaluator",
             display_name="Model Type",
             info=(
-                "Language Model checks all semantic categories in one call. Decision Model asks one yes/no "
-                "question per category and uses the probability of Yes as that category's risk."
+                "Language Model uses a language model's verdicts. Decision Model asks one yes/no question per "
+                "category and uses the probability of Yes as that category's risk."
             ),
             options=list(_MODEL_EVALUATORS),
             value="Language Model",
             real_time_refresh=True,
-            show=False,
         ),
         ModelInput(
             name="decision_model",
@@ -1534,7 +1556,7 @@ class GuardrailsV2Component(GuardrailsComponent):
     def _uses_decision_model(self, parameters: Mapping[str, Any] | None = None) -> bool:
         """Whether this run's semantic checks go to the Decision Model; an unknown Model Type stops.
 
-        Only Rules + AI reads Model Type, so a hidden value never changes another method.
+        Only the AI methods read Model Type, so a hidden value never changes Rules only.
         """
 
         def read(name: str, default: Any) -> Any:
@@ -1543,7 +1565,7 @@ class GuardrailsV2Component(GuardrailsComponent):
             return getattr(self, name, default)
 
         method = read("checking_method", "AI checks")
-        if method != "Rules + AI":
+        if method not in _AI_METHODS:
             return False
         # A node saved before Model Type existed has no value and keeps the Language Model.
         evaluator = read("model_evaluator", "Language Model") or "Language Model"
@@ -1582,7 +1604,7 @@ class GuardrailsV2Component(GuardrailsComponent):
                 {"conditional_options": _GUARDRAIL_OPTION_RULES},
                 {"checking_method": method, "direction": direction},
             )
-        show("model_evaluator", method == "Rules + AI")
+        show("model_evaluator", ai)
         # Hidden fields keep their values, so switching back restores the other model.
         show("decision_model", decision)
         if "decision_model" in build_config:
@@ -1594,9 +1616,10 @@ class GuardrailsV2Component(GuardrailsComponent):
         if "model" in build_config:
             build_config["model"]["required"] = ai and not decision
         show("heuristic_threshold", classic)
+        # AI checks with a Decision Model fails a category whose probability reaches the blocking threshold.
+        show("block_threshold", not classic or decision)
         for name in (
             "direction",
-            "block_threshold",
             "sanitize_threshold",
             "medium_risk_action",
             "scan_encoded_payloads",
@@ -1640,8 +1663,11 @@ class GuardrailsV2Component(GuardrailsComponent):
             if any(name not in _AI_CATEGORIES for name in (self.enabled_guardrails or [])):
                 msg = "Selected guardrails require Rules + AI or Rules only. Update the checking method or selection."
                 raise ValueError(msg)
-            # Reuse the original prompts, heuristics, fail-fast behavior, and output contract.
-            super()._pre_run_setup()
+            if self._decision_mode:
+                self._prepare_ai_decision_checks()
+            else:
+                # Reuse the original prompts, heuristics, fail-fast behavior, and output contract.
+                super()._pre_run_setup()
             return
 
         raw = self._extract_text(getattr(self, "input_text", ""))
@@ -1711,6 +1737,39 @@ class GuardrailsV2Component(GuardrailsComponent):
             raise ValueError(msg)
 
         self._fail_closed = env_bool("FAIL_CLOSED", default=bool(getattr(self, "fail_closed", True)))
+
+    def _prepare_ai_decision_checks(self) -> None:
+        """Set up AI checks for a Decision Model the way the original setup does, minus its shared state.
+
+        The original setup writes the custom description into a dictionary every Guardrails component
+        shares. This one keeps it on the instance.
+        """
+        self._validation_result = None
+        self._failed_checks = []
+        text = self._extract_text(getattr(self, "input_text", ""))
+        if not text or not text.strip():
+            msg = "Input text is empty. Please provide valid text for guardrail validation."
+            self.status = f"ERROR: {msg}"
+            raise ValueError(msg)
+        self._extracted_text = text
+
+        enabled = [str(name) for name in (getattr(self, "enabled_guardrails", None) or []) if name]
+        checks = [(name, guardrail_descriptions[name]) for name in enabled if name in _AI_CATEGORIES]
+        self._custom_description = ""
+        if getattr(self, "enable_custom_guardrail", False):
+            description = str(getattr(self, "custom_guardrail_explanation", "") or "").strip()
+            if description:
+                self._custom_description = description
+                checks.append(("Custom Guardrail", description))
+        if not checks:
+            msg = "No guardrails enabled. Please select at least one guardrail to validate."
+            self.status = f"ERROR: {msg}"
+            raise ValueError(msg)
+        self._checks_to_run = checks
+        # The same field and deployment setting as the blocking threshold in Rules + AI.
+        self._block_threshold = env_float(
+            "BLOCK_THRESHOLD", self._as_float(getattr(self, "block_threshold", 0.75), 0.75)
+        )
 
     def _model_evaluator_id(self) -> str | None:
         """Which model the result's semantic verdicts came from; None for Rules only, which asks none."""
@@ -1980,15 +2039,19 @@ JSON:"""
     # -- Decision Model checks --------------------------------------------
 
     def _decision_question(self, name: str) -> str:
-        """The yes/no question for one category; Yes means the text violates it."""
+        """The yes/no question for one Rules + AI category; Yes means the text violates it."""
         # The configured description of this instance, never one shared between components.
         description = self._custom_description if name == "Custom Guardrail" else GUARDRAIL_DESCRIPTIONS.get(name, name)
-        subject = _DECISION_SUBJECTS["output" if self._direction == "output" else "input"]
-        return f"Does this {subject} contain {description}? {_DECISION_NOT_VIOLATIONS}"
+        return _decision_question_text(self._direction, description)
 
     def _decision_questions(self) -> dict[str, str]:
         """One question per semantic category, in the order enabled; Scope is never asked."""
         return {name: self._decision_question(name) for name in self._llm_categories()}
+
+    def _decision_threshold_basis(self) -> dict[str, float | None]:
+        """The thresholds a violation probability is compared with; AI checks has no review stage."""
+        review = None if self._checking_method == "AI checks" else self._sanitize_threshold
+        return {"block": self._block_threshold, "review": review}
 
     def _record_decisions(self, questions: Mapping[str, str], outcomes: Mapping[str, CheckOutcome]) -> CheckRun:
         """Store every category's evidence for the result; an unasked category is not_requested."""
@@ -2000,13 +2063,42 @@ JSON:"""
             "model": model,
             "mapping": "violation_probability",
             "grouping": run.grouping,
-            "threshold_basis": {"block": self._block_threshold, "review": self._sanitize_threshold},
+            "threshold_basis": self._decision_threshold_basis(),
             "categories": {
                 name: _category_evidence(question, outcomes.get(name)) for name, question in questions.items()
             },
             "usage": usage.model_dump() if usage is not None else None,
         }
         return run
+
+    def _ask_decisions(
+        self,
+        questions: Mapping[str, str],
+        *,
+        context: str,
+        stop_on: Callable[[str, CheckOutcome], bool] | None,
+    ) -> dict[str, CheckOutcome]:
+        """Ask each question as its own decision about ``context``, in order.
+
+        The evidence is recorded and logged even when a configuration or permission error stops the run.
+        """
+        outcomes: dict[str, CheckOutcome] = {}
+        try:
+            # Only the decision provider's own key is used; the API Key field belongs to the Language Model.
+            evaluate_independent_checks(
+                questions,
+                context=context,
+                model=getattr(self, "decision_model", None) or [],
+                user_id=self.user_id,
+                request_variables=request_variables_of(self),
+                stop_on=stop_on,
+                outcomes=outcomes,
+            )
+        finally:
+            # A refusal is billed too, and a stopped run still records and logs what it asked.
+            self._token_usage = self._record_decisions(questions, outcomes).usage
+            self.log(self._decision_evaluation, name=DECISION_EVIDENCE_LOG)
+        return outcomes
 
     def _run_decisions(self, findings: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], str | None]:
         """Ask the Decision Model one yes/no question per semantic category.
@@ -2016,29 +2108,16 @@ JSON:"""
         never read as clean. Configuration and permission errors are raised after the evidence is logged.
         """
         questions = self._decision_questions()
-        outcomes: dict[str, CheckOutcome] = {}
-        self._record_decisions(questions, outcomes)
+        self._record_decisions(questions, {})
         if self._llm_mode == "off":
             return {}, "disabled"
         if not self._should_call_llm(findings):
             return {}, "skipped (rules decisive)"
         if len(self._raw_text) > _MAX_LLM_INPUT_CHARS:
             return {}, f"Input exceeds the {_MAX_LLM_INPUT_CHARS}-character model evaluation limit"
-        try:
-            # Only the decision provider's own key is used; the API Key field belongs to the Language Model.
-            evaluate_independent_checks(
-                questions,
-                context=self._raw_text,
-                model=getattr(self, "decision_model", None) or [],
-                user_id=self.user_id,
-                request_variables=request_variables_of(self),
-                stop_on=_stop_at_incomplete if self._fail_closed else None,
-                outcomes=outcomes,
-            )
-        finally:
-            # A refusal is billed too, and a stopped run still records and logs what it asked.
-            self._token_usage = self._record_decisions(questions, outcomes).usage
-            self.log(self._decision_evaluation, name=DECISION_EVIDENCE_LOG)
+        outcomes = self._ask_decisions(
+            questions, context=self._raw_text, stop_on=_stop_at_incomplete if self._fail_closed else None
+        )
         scores = {
             name: {"score": outcome.violation_probability}
             for name, outcome in outcomes.items()
@@ -2047,11 +2126,86 @@ JSON:"""
         incomplete = next(((n, o) for n, o in outcomes.items() if o.status in _INCOMPLETE_CHECKS), None)
         if incomplete is None:
             return scores, None
-        name, outcome = incomplete
-        if outcome.error is not None:
-            return scores, f"Decision check for {name} failed: {outcome.error.message}"
-        provider = outcome.result.provider if outcome.result else "The Decision Model"
-        return scores, f"{provider} declined to answer the {name} check"
+        return scores, _incomplete_reason(*incomplete)
+
+    # -- AI checks with a Decision Model ----------------------------------
+
+    def _run_validation(self):
+        """Run AI checks once: the original language model checks, or one decision per category."""
+        if not self._decision_mode:
+            return super()._run_validation()
+        if self._validation_result is None:
+            self._validation_result = self._run_ai_decision_checks()
+        return self._validation_result
+
+    def _process_validation(self) -> tuple[bool, dict[str, Any]]:
+        """The original AI checks payload; with a Decision Model, Result Data adds the decision evidence."""
+        validation_passed, payload = super()._process_validation()
+        if not self._decision_mode:
+            return validation_passed, payload
+        return validation_passed, {
+            **payload,
+            "model_evaluator": self._model_evaluator_id(),
+            "decision_evaluation": self._decision_evaluation,
+        }
+
+    def _legacy_heuristic_blocks(self) -> bool:
+        """Whether the original jailbreak and prompt injection heuristic alone fails the text."""
+        matched = self._heuristic_jailbreak_check(self._extracted_text)
+        if not matched:
+            return False
+        # Read exactly as the language model path reads it, so the slider means the same with either model.
+        threshold = float(getattr(self, "heuristic_threshold", "0.7") or "0.7")
+        return matched[0] >= threshold
+
+    def _violates(self, outcome: CheckOutcome) -> bool:
+        """Whether an answered check reaches the blocking threshold."""
+        probability = outcome.violation_probability
+        return probability is not None and probability >= self._block_threshold
+
+    def _run_ai_decision_checks(self) -> bool:
+        """AI checks with a Decision Model: the original heuristic first, then one decision per category.
+
+        Categories are asked in the original order, and the first one at or above the blocking threshold
+        fails the text with its original justification, so no later category is asked. A failed or refused
+        check also fails the text, because AI checks has no rules to fall back on. Configuration and
+        permission errors are raised after the evidence is logged.
+        """
+        self._failed_checks = []
+        # AI checks treats the text as a user message, as the original prompts do.
+        questions = {name: _decision_question_text("input", description) for name, description in self._checks_to_run}
+        self._record_decisions(questions, {})
+        heuristic = next((name for name in questions if name in _HEURISTIC_CATEGORIES), None)
+        failure: str | None = None
+        if heuristic is not None and self._legacy_heuristic_blocks():
+            # A known pattern already fails the text, so no request is paid for.
+            failure, checked = f"{heuristic}: {self._get_fixed_justification(heuristic)}", 1
+        elif len(self._extracted_text) > _MAX_LLM_INPUT_CHARS:
+            limit = f"Input exceeds the {_MAX_LLM_INPUT_CHARS}-character model evaluation limit"
+            failure, checked = f"{_INCOMPLETE_AI_CHECK}: {limit}", 0
+        else:
+            outcomes = self._ask_decisions(
+                questions,
+                context=self._extracted_text,
+                stop_on=lambda _name, outcome: outcome.status in _INCOMPLETE_CHECKS or self._violates(outcome),
+            )
+            checked = sum(outcome.status != "not_requested" for outcome in outcomes.values())
+            for name, outcome in outcomes.items():
+                if outcome.status in _INCOMPLETE_CHECKS:
+                    failure = f"{_INCOMPLETE_AI_CHECK}: {_incomplete_reason(name, outcome)}"
+                elif self._violates(outcome):
+                    failure = f"{name}: {self._get_fixed_justification(name)}"
+                if failure is not None:
+                    break
+
+        if failure is None:
+            self.status = f"OK: All {len(questions)} guardrail checks passed"
+            return True
+        self._failed_checks.append(failure)
+        skipped = len(questions) - checked
+        stopped = f" (stopped early after {checked} check(s), skipped {skipped})" if skipped else ""
+        self.status = f"FAILED: Guardrail validation failed{stopped}:\n{failure}"
+        return False
 
     # -- verdict ----------------------------------------------------------
 

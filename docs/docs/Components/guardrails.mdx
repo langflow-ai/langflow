@@ -28,18 +28,49 @@ Use this component **in addition to** other data-sanitization best practices, ra
 
 1. Connect a text source to **Input Text**.
 2. Choose a **Checking Method** and select the **Guardrails** to run.
-3. Select or connect a **Language Model** when using either AI method.
+3. When using either AI method, select or connect a **Language Model**, or set **Model Type** to **Decision Model** and select a decision model. For more information, see [Use a decision model](#use-a-decision-model).
 4. Connect **Pass** and **Fail** to the corresponding downstream paths. Use **Result Data** to inspect the verdict.
 
 | Checking method | Behavior |
 | --- | --- |
 | **AI checks** (default) | Uses the original Guardrails evaluator: category-specific model checks, existing jailbreak/injection heuristics, and stopping at the first violation. |
-| **Rules + AI** | Checks known patterns, then evaluates enabled semantic categories together in one model call unless rules already require blocking. |
+| **Rules + AI** | Checks known patterns, then evaluates enabled semantic categories unless rules already require blocking. A language model evaluates them together in one call. A decision model evaluates each one separately. |
 | **Rules only** | Checks known patterns without calling a model, even if one is connected. Semantic categories without an AI verdict are reported as unverified. |
 
 Either AI method requires a model. To run without one, explicitly choose **Rules only**. Combining categories does not guarantee identical detection decisions to individual checks.
 
 Advanced settings appear only for the chosen method and categories.
+
+## Use a decision model
+
+A [decision model](./decision-model.mdx) answers a yes/no question with a probability instead of generated text.
+Either AI method can use one instead of a language model.
+
+1. Configure a decision model provider in **Model Providers**. See [Configure a decision model provider](./decision-model.mdx#configure-a-decision-model-provider).
+2. In the **Guardrails** component, select **AI checks** or **Rules + AI** for **Checking Method**.
+3. Set **Model Type** to **Decision Model**, and then select a **Decision Model**.
+
+The **Language Model** and **API Key** fields are hidden, and their key is never sent to the decision provider.
+The component uses the provider's key from **Model Providers**.
+
+Each enabled category becomes its own yes/no question, such as "Does this message from a user to an assistant contain offensive, hateful, discriminatory, violent, or inappropriate content?".
+Each question is a separate request, so categories don't compete with each other.
+A run with several categories makes several billed requests.
+**Scope** is never sent to the model.
+
+The probability of Yes is the category's risk:
+
+- In **AI checks**, the existing jailbreak/injection heuristic still runs first. Categories are then checked in order. The first category whose probability reaches the blocking threshold fails the text, and later categories aren't checked. A second **Strictness** setting controls that threshold. By default, a probability of `0.75` or higher fails.
+- In **Rules + AI**, the probability is compared with the blocking and review thresholds. A model can raise a rule's risk score but can't override a rule block. Text with a model finding at or above the review threshold can't be sanitized, because the model doesn't locate the finding in the text.
+
+If a check fails or the provider declines to answer, the evaluation is incomplete:
+
+- **AI checks** always sends the text to **Fail**.
+- **Rules + AI** sends the text to **Fail** when **Block When a Check Fails to Run** is enabled, which is the default. When it's disabled, Rules + AI falls back to rule results and reports the category as unverified.
+
+A configuration or permission problem with the decision model stops the flow with an error in either method. Examples include an invalid key, a model that an administrator turned off, or a model provider that isn't allowed.
+
+**Result Data** adds `model_evaluator` and `decision_evaluation`. `decision_evaluation` lists each category's status, probability of violation, and any error. The component also writes it to its logs as **Guardrails decision evidence**, so a run that stopped with an error still shows what was asked.
 
 ## Create custom guardrails
 
@@ -61,12 +92,13 @@ Saved flows are not automatically migrated.
 The original component remains available as [**Guardrails (Legacy)**](#guardrails-legacy).
 The current component is displayed as **Guardrails**.
 Its default **AI checks** method preserves the original prompts, heuristics, Pass/Fail routing, and Result Data payload.
+**Model Type** defaults to **Language Model**, so saved flows keep their model.
 
 Adopt **Rules + AI** explicitly to use the combined evaluation. In that method, a model can raise a rule's risk score but cannot override a rule block. All outputs share one cached verdict, so connecting Pass, Fail, and Result Data does not add model calls.
 
 ## Advanced controls
 
-**Strictness** increases from permissive to strict as you move right. In **AI checks**, it controls the existing jailbreak/injection heuristic. In rule methods, it controls the blocking threshold. The displayed value is `1 - threshold`; stored thresholds retain their original meaning. For example, a stored block threshold of `0.75` displays as strictness `0.25`.
+**Strictness** increases from permissive to strict as you move right. In **AI checks**, it controls the existing jailbreak/injection heuristic. In rule methods, it controls the blocking threshold. **AI checks** with a decision model shows both settings. The displayed value is `1 - threshold`; stored thresholds retain their original meaning. For example, a stored block threshold of `0.75` displays as strictness `0.25`.
 
 Rule methods also expose **Review Threshold** and **Action for Flagged Text**. Findings at or above the blocking threshold go to Fail. Findings between the review and blocking thresholds use the selected action:
 
@@ -86,13 +118,13 @@ For **Tokens/Passwords**, a random-looking HTTP(S) URL path alone does not count
 
 Environment settings override corresponding fields in rule methods:
 
-- `LANGFLOW_GUARDRAILS_BLOCK_THRESHOLD` and `LANGFLOW_GUARDRAILS_SANITIZE_THRESHOLD`: finite values from `0` through `1`, using the stored threshold scale.
+- `LANGFLOW_GUARDRAILS_BLOCK_THRESHOLD` and `LANGFLOW_GUARDRAILS_SANITIZE_THRESHOLD`: finite values from `0` through `1`, using the stored threshold scale. The blocking threshold also applies to **AI checks** with a decision model.
 - `LANGFLOW_GUARDRAILS_LLM_MODE`: `ambiguous` or `always` when Model Evaluation is `env` in Rules + AI.
 - `LANGFLOW_GUARDRAILS_SCOPE_MODE`: `off`, `allowlist`, `denylist`, or `both`.
 - `LANGFLOW_GUARDRAILS_ALLOWED_TOPICS`, `LANGFLOW_GUARDRAILS_BLOCKED_TOPICS`, `LANGFLOW_GUARDRAILS_ENTERPRISE_ORGS`, `LANGFLOW_GUARDRAILS_ENTERPRISE_DOMAINS`, `LANGFLOW_GUARDRAILS_INTERNAL_HOST_LABELS`, and `LANGFLOW_GUARDRAILS_CLASSIFICATION_MARKERS`: comma-separated values.
 - `LANGFLOW_GUARDRAILS_FAIL_CLOSED`: `true` or `false`.
 
-Rule evaluation accepts up to 64,000 input characters. Combined model evaluation accepts up to 12,000; longer input produces an evaluation error instead of silently checking only a prefix. These limits apply to the new rule methods; AI checks retains the legacy behavior.
+Rule evaluation accepts up to 64,000 input characters. Combined model evaluation accepts up to 12,000; longer input produces an evaluation error instead of silently checking only a prefix. These limits apply to the new rule methods. AI checks retains the legacy behavior, except that decision model evaluation in either AI method also accepts up to 12,000 characters.
 
 Result Data can contain original text, including sensitive content. Route it only to appropriate destinations.
 
