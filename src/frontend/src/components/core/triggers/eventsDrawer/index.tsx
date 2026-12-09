@@ -18,6 +18,7 @@ import {
 import useAlertStore from "@/stores/alertStore";
 import { cn } from "@/utils/utils";
 import { sourceKeyOf } from "../helpers/trigger-presentation";
+import { useInspectRunOnCanvas } from "../hooks/use-inspect-run-on-canvas";
 import TriggerStateBadge from "../TriggerStateBadge";
 import TriggerTransportLabel from "../TriggerTransportLabel";
 import {
@@ -36,7 +37,7 @@ export interface TriggerEventsDrawerProps {
 
 /**
  * B4/B5: the trigger's ledger with filters, the selected event's normalized
- * payload and run link, and replay that shows the new linked event.
+ * payload and run links, and replay that shows the new linked event.
  */
 export function TriggerEventsDrawer({
   trigger: opened,
@@ -52,6 +53,7 @@ export function TriggerEventsDrawer({
     null,
   );
   const replay = useReplayTriggerEventMutation();
+  const inspectRunOnCanvas = useInspectRunOnCanvas();
 
   // The opener hands over a snapshot; the drawer keeps it live.
   const live = useTriggerQuery(opened?.id);
@@ -101,6 +103,13 @@ export function TriggerEventsDrawer({
   const liveRunFor = runFor
     ? (events.find((event) => event.id === runFor.id) ?? runFor)
     : null;
+
+  // A trigger run is recorded under the event's job ID, so it is the run ID.
+  const inspectRun = (event: TriggerEventRead) => {
+    if (!trigger || !event.job_id) return;
+    onOpenChange(false);
+    inspectRunOnCanvas(trigger.flow_id, event.job_id);
+  };
 
   const confirmReplay = async () => {
     if (!trigger || !replayTarget) return;
@@ -240,6 +249,7 @@ export function TriggerEventsDrawer({
                     }}
                     onReplay={setReplayTarget}
                     onOpenRun={setRunFor}
+                    onInspectRun={inspectRun}
                     replaying={replay.isPending}
                   />
                 )}

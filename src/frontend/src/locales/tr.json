@@ -3440,6 +3440,8 @@
   "triggers.events.session": "Oturum",
   "triggers.events.dedupeKey": "Tekilleştirme anahtarı",
   "triggers.events.openRun": "Flow'u aç",
+  "triggers.events.inspectRun": "Tuvalde incele",
+  "triggers.events.inspectRunHint": "Bu çalıştırmada her Component'in aldığı ve döndürdüğü değerleri görün.",
   "triggers.events.runInProgress": "Bu çalıştırma hâlâ sürüyor.",
   "triggers.events.runInProgressHint": "Çalıştırma bittiğinde Trace'i burada görünür.",
   "triggers.events.runNotStarted": "Bu olay için henüz bir çalıştırma başlamadı.",

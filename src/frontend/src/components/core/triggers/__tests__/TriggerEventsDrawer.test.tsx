@@ -1,5 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { TriggerEventRead } from "@/controllers/API/queries/triggers";
 import { axe } from "@/utils/a11y-test";
 import TriggerEventsDrawer from "../eventsDrawer";
@@ -57,6 +59,24 @@ jest.mock("@/stores/alertStore", () => ({
     selector({ setErrorData: jest.fn(), setSuccessData: jest.fn() }),
 }));
 
+/** The drawer opened from Settings, outside any flow. */
+const InSettings = ({ children }: { children: ReactNode }) => (
+  <MemoryRouter initialEntries={["/settings/triggers"]}>
+    {children}
+  </MemoryRouter>
+);
+
+/** The drawer opened from the trigger's node on its flow's canvas. */
+const OnFlowCanvas = ({ children }: { children: ReactNode }) => (
+  <MemoryRouter initialEntries={["/flow/flow-1/folder/project-1"]}>
+    <Routes>
+      <Route path="/flow/:id/folder/:folderId" element={children} />
+    </Routes>
+  </MemoryRouter>
+);
+
+const RUN_ID = "11111111-1111-4111-8111-111111111111";
+
 const failed = makeEvent({
   id: "failed",
   state: "failed",
@@ -73,9 +93,13 @@ describe("TriggerEventsDrawer", () => {
     mockFiltered = { failed: [failed], tests: [test], replays: [] };
   });
 
-  const open = () =>
+  const open = (wrapper = InSettings, onOpenChange = jest.fn()) =>
     render(
-      <TriggerEventsDrawer trigger={makeTrigger()} onOpenChange={jest.fn()} />,
+      <TriggerEventsDrawer
+        trigger={makeTrigger()}
+        onOpenChange={onOpenChange}
+      />,
+      { wrapper },
     );
 
   it.each(["job_failed", "job_cancelled", "job_timed_out"])(
@@ -372,6 +396,7 @@ describe("TriggerEventsDrawer", () => {
         })}
         onOpenChange={jest.fn()}
       />,
+      { wrapper: InSettings },
     );
     const replay = screen.getByTestId("trigger-event-replay");
 
@@ -403,6 +428,50 @@ describe("TriggerEventsDrawer", () => {
     await userEvent.click(openRun);
     expect(screen.queryByTestId("trigger-run-dialog")).toBeNull();
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("opens the event's run pinned on its flow's canvas from Settings", async () => {
+    mockEvents = [makeEvent({ id: "done", job_id: RUN_ID })];
+    const onOpenChange = jest.fn();
+    open(InSettings, onOpenChange);
+    const inspect = screen.getByRole("button", {
+      name: /^inspect on canvas$/i,
+    });
+    expect(await axe(document.body)).toHaveNoViolations();
+
+    await userEvent.click(inspect);
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith(`/flow/flow-1?run=${RUN_ID}`);
+    expect(screen.queryByTestId("trigger-run-dialog")).toBeNull();
+  });
+
+  it("pins the event's run on the open canvas without leaving the flow", async () => {
+    mockEvents = [makeEvent({ id: "done", job_id: RUN_ID })];
+    const onOpenChange = jest.fn();
+    open(OnFlowCanvas, onOpenChange);
+
+    await userEvent.click(screen.getByTestId("trigger-event-inspect-run"));
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    // Only the query changes, so the canvas route and its folder stay.
+    expect(mockNavigate).toHaveBeenCalledWith({ search: `?run=${RUN_ID}` });
+  });
+
+  it("keeps Inspect on canvas reachable and says why when the event never started a run", async () => {
+    mockEvents = [makeEvent({ id: "queued", state: "pending", job_id: null })];
+    const onOpenChange = jest.fn();
+    open(InSettings, onOpenChange);
+    const inspect = screen.getByTestId("trigger-event-inspect-run");
+
+    expect(inspect).toHaveAttribute("aria-disabled", "true");
+    expect(inspect).toHaveAccessibleDescription(
+      "No run has started for this event yet.",
+    );
+    await userEvent.click(inspect);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it("shows lineage from a replay back to its original", async () => {

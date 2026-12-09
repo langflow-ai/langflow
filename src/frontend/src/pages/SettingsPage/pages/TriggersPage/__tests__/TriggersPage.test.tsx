@@ -72,6 +72,11 @@ jest.mock("@/controllers/API/queries/connections", () => ({
 jest.mock("@/customization/hooks/use-custom-navigate", () => ({
   useCustomNavigate: () => mockNavigate,
 }));
+// The events drawer's canvas link reads the route. These tests render the page
+// without a router and never follow that link; the drawer's own tests do.
+jest.mock("@/components/core/triggers/hooks/use-inspect-run-on-canvas", () => ({
+  useInspectRunOnCanvas: () => jest.fn(),
+}));
 jest.mock("@/stores/authStore", () => ({
   __esModule: true,
   default: (selector: (state: unknown) => unknown) =>

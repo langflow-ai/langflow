@@ -3440,6 +3440,8 @@
   "triggers.events.session": "Session",
   "triggers.events.dedupeKey": "Dedupe key",
   "triggers.events.openRun": "Open flow",
+  "triggers.events.inspectRun": "Inspect on canvas",
+  "triggers.events.inspectRunHint": "See what each component received and returned in this run.",
   "triggers.events.runInProgress": "This run is still in progress.",
   "triggers.events.runInProgressHint": "Its trace appears here when the run finishes.",
   "triggers.events.runNotStarted": "No run has started for this event yet.",

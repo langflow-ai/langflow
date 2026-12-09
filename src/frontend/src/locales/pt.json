@@ -3441,6 +3441,8 @@
   "triggers.events.session": "Sessão",
   "triggers.events.dedupeKey": "Chave de deduplicação",
   "triggers.events.openRun": "Abrir fluxo",
+  "triggers.events.inspectRun": "Inspecionar na tela",
+  "triggers.events.inspectRunHint": "Veja o que cada componente recebeu e retornou nesta execução.",
   "triggers.events.runInProgress": "Esta execução ainda está em andamento.",
   "triggers.events.runInProgressHint": "O rastreamento aparecerá aqui quando a execução terminar.",
   "triggers.events.runNotStarted": "Nenhuma execução foi iniciada para este evento ainda.",
