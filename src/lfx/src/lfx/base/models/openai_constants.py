@@ -160,11 +160,6 @@ OPENAI_REASONING_MODEL_NAMES = [
     if metadata.get("reasoning", False) and not metadata.get("not_supported", False)
 ]
 
-# Keep recognition lists above intact for saved flows and reasoning parameter handling.
-DEPRECATED_MODELS = [metadata["name"] for metadata in OPENAI_MODELS_DETAILED if metadata.get("deprecated", False)]
-OPENAI_CHAT_MODEL_OPTIONS = [name for name in OPENAI_CHAT_MODEL_NAMES if name not in DEPRECATED_MODELS]
-OPENAI_REASONING_MODEL_OPTIONS = [name for name in OPENAI_REASONING_MODEL_NAMES if name not in DEPRECATED_MODELS]
-
 OPENAI_SEARCH_MODEL_NAMES = [
     metadata["name"]
     for metadata in OPENAI_MODELS_DETAILED

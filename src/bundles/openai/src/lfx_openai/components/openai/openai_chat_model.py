@@ -4,9 +4,8 @@ from langchain_openai import ChatOpenAI
 from lfx.base.models.model import LCModelComponent
 from lfx.base.models.openai_constants import (
     OPENAI_CHAT_MODEL_NAMES,
-    OPENAI_CHAT_MODEL_OPTIONS,
+    OPENAI_MODELS_DETAILED,
     OPENAI_REASONING_MODEL_NAMES,
-    OPENAI_REASONING_MODEL_OPTIONS,
 )
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, openai_compatible_client_kwargs
 from lfx.field_typing import LanguageModel
@@ -16,6 +15,21 @@ from lfx.log.logger import logger
 from lfx.utils.secrets import secret_value_to_str
 
 DEFAULT_OPENAI_API_BASE = "https://api.openai.com/v1"
+
+# Listed here rather than read from lfx metadata: this bundle also installs on lfx 1.14.0,
+# which does not flag these models as deprecated.
+RETIRING_MODELS = frozenset(
+    {
+        "gpt-5",
+        "gpt-5-mini",
+        "gpt-5-nano",
+        "gpt-5-2025-08-07",
+        "gpt-5-mini-2025-08-07",
+        "gpt-5-nano-2025-08-07",
+    }
+)
+HIDDEN_MODELS = RETIRING_MODELS | {model["name"] for model in OPENAI_MODELS_DETAILED if model.get("deprecated")}
+MODEL_OPTIONS = [name for name in OPENAI_CHAT_MODEL_NAMES + OPENAI_REASONING_MODEL_NAMES if name not in HIDDEN_MODELS]
 
 
 class OpenAIModelComponent(LCModelComponent):
@@ -49,8 +63,8 @@ class OpenAIModelComponent(LCModelComponent):
             name="model_name",
             display_name="Model Name",
             advanced=False,
-            options=OPENAI_CHAT_MODEL_OPTIONS + OPENAI_REASONING_MODEL_OPTIONS,
-            value=OPENAI_CHAT_MODEL_OPTIONS[0],
+            options=MODEL_OPTIONS,
+            value=MODEL_OPTIONS[0],
             combobox=True,
             real_time_refresh=True,
         ),
@@ -192,14 +206,7 @@ class OpenAIModelComponent(LCModelComponent):
         return None
 
     def _get_model_migration_warning(self, model_name: str) -> str:
-        if model_name not in {
-            "gpt-5",
-            "gpt-5-mini",
-            "gpt-5-nano",
-            "gpt-5-2025-08-07",
-            "gpt-5-mini-2025-08-07",
-            "gpt-5-nano-2025-08-07",
-        }:
+        if model_name not in RETIRING_MODELS:
             return ""
         return (
             f"Migration required: OpenAI lists {model_name} for API shutdown on 2026-12-11. "
