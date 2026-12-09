@@ -9,10 +9,10 @@ import {
 } from "@/components/ui/disclosure";
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import type { RestrictedIntegrationProviderRead } from "@/controllers/API/queries/connections/types";
+import { RESTRICTED_INTEGRATIONS_GROUP } from "../helpers/constants";
 import type { BundleItemProps } from "../types";
 
-/** The group's key in the sidebar's open-categories list. */
-export const RESTRICTED_INTEGRATIONS_GROUP = "restricted_integrations";
+export { RESTRICTED_INTEGRATIONS_GROUP };
 
 interface RestrictedIntegrationsGroupProps
   extends Pick<

@@ -34,7 +34,6 @@ import { CategoryGroup } from "./components/categoryGroup";
 import NoResultsMessage from "./components/emptySearchComponent";
 import FlowVersionSidebarContent from "./components/FlowVersionSidebarContent";
 import McpSidebarGroup from "./components/McpSidebarGroup";
-import { RESTRICTED_INTEGRATIONS_GROUP } from "./components/RestrictedIntegrationsGroup";
 import MemoizedSidebarGroup from "./components/sidebarBundles";
 import SidebarMenuButtons from "./components/sidebarFooterButtons";
 import { SidebarHeaderComponent } from "./components/sidebarHeader";
@@ -42,6 +41,11 @@ import SidebarSegmentedNav from "./components/sidebarSegmentedNav";
 import { useSearchContext } from "./context/SearchContext";
 import { applyFeatureFlagFilters } from "./helpers/apply-feature-flag-filters";
 import { computeSectionVisibility } from "./helpers/compute-section-visibility";
+import {
+  getCategoriesToOpen,
+  getRestrictedIntegrationsView,
+  isFilteringByPort,
+} from "./helpers/get-restricted-integrations-view";
 import { getSidebarContentFlags } from "./helpers/get-sidebar-content-flags";
 import sensitiveSort from "./helpers/sensitive-sort";
 import { useDebouncedSearch } from "./hooks/useDebouncedSearch";
@@ -256,10 +260,11 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
   // them, and matching them to a search, tells the builder why one is missing.
   const restrictedProviders = useSidebarRestrictedProviders({
     search: debouncedSearch,
-    isFilteringByPort:
-      filterType !== undefined ||
-      getFilterComponent !== "" ||
-      getFilterEdge.length > 0,
+    isFilteringByPort: isFilteringByPort({
+      filterType,
+      filterComponent: getFilterComponent,
+      filterEdge: getFilterEdge,
+    }),
   });
   const hasRestrictedProviders = restrictedProviders.length > 0;
 
@@ -306,13 +311,12 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
       getFilterEdge.length > 0 ||
       getFilterComponent !== ""
     ) {
-      const newOpenCategories = Object.keys(finalFilteredData).filter(
-        (cat) => Object.keys(finalFilteredData[cat]).length > 0,
+      setOpenCategories(
+        getCategoriesToOpen(finalFilteredData, {
+          search: debouncedSearch,
+          hasRestrictedProviders,
+        }),
       );
-      if (debouncedSearch !== "" && hasRestrictedProviders) {
-        newOpenCategories.push(RESTRICTED_INTEGRATIONS_GROUP);
-      }
-      setOpenCategories(newOpenCategories);
     }
   }, [
     finalFilteredData,
@@ -374,6 +378,15 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     filterType !== undefined ||
     getFilterComponent !== "";
 
+  const { hasSidebarResults, hasBundleContent } = getRestrictedIntegrationsView(
+    {
+      hasRestrictedProviders,
+      hasResults,
+      hasBundleItems,
+      hasSearchInput,
+    },
+  );
+
   const {
     showComponents,
     showBundles,
@@ -387,12 +400,8 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     hasCoreComponents,
     hasMcpComponents,
     // The turned-off integrations are listed at the end of Bundles.
-    hasBundleItems: hasBundleItems || hasRestrictedProviders,
+    hasBundleItems: hasBundleContent,
   });
-  // A search that matches only a turned-off integration still has something
-  // to say: which integration, and that an administrator turned it off.
-  const hasSidebarResults =
-    hasResults || (hasSearchInput && hasRestrictedProviders);
   const showVersions =
     ENABLE_NEW_SIDEBAR && activeSection === "versions" && sidebarOpen;
 

@@ -183,6 +183,13 @@ spaces. A search that matches only turned-off providers shows the group instead
 of the "No components found" message, and opens it. A port or component filter
 hides the group, because turned-off providers have no handles to match.
 
+These decisions live in the pure helpers in
+`flowSidebarComponent/helpers/get-restricted-integrations-view.ts`. Unit tests
+cover the helpers, and
+`flowSidebarComponent/__tests__/restricted-integrations-wiring.test.tsx`
+renders the sidebar to check that it passes the group to Bundles, opens it on
+search, and hides it under a port filter.
+
 ### Accessibility
 
 The row tooltip hangs off the outer row, which isn't focusable. So the
