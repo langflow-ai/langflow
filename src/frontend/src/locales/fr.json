@@ -3049,6 +3049,7 @@
   "connections.picker.emptyProvider": "Aucune connexion {{provider}} pour le moment.",
   "connections.picker.empty": "Aucune connexion pour le moment.",
   "connections.picker.providerUnavailable": "Cette intégration est indisponible. Un administrateur contrôle les fournisseurs et les actions autorisés.",
+  "connections.picker.providerRestricted": "Votre organisation a désactivé {{provider}}. Contactez votre administrateur.",
   "connections.picker.providersLoadFailed": "Impossible de charger la disponibilité des intégrations. Actualisez pour réessayer.",
   "connections.picker.createdUnavailable": "La connexion a été créée, mais ce composant ne peut pas l’utiliser.",
   "connections.picker.requires": "Nécessite {{scopes}}",

@@ -15,9 +15,10 @@ that needs one. A test in
 `src/backend/tests/unit/services/test_integration_policy_discovery.py` locks this
 in.
 
-A component that needs a connection can be placed on the canvas. Its connection
-field offers **Add connection**, which opens the connection dialog over the
-canvas. Settings > Connections still works.
+A component that needs a connection can be placed on the canvas. When the
+builder has no connection its field can use, **Add connection** appears under
+the field and opens the connection dialog over the canvas. The field's dropdown
+offers the same button. Settings > Connections still works.
 
 ## Restricted providers on `GET /api/v1/integrations`
 
@@ -197,12 +198,66 @@ focusable row and each turned-off entry carry `aria-describedby`, which points
 to a visually hidden copy of the reason. A row that can't be added also carries
 `aria-disabled="true"`. A row with no reason carries neither.
 
+### Connection field on the canvas
+
+The `connection_ref` field on a node reads `useIntegrationAvailability` with
+the same flow scope as the sidebar, so every field on the canvas and the
+sidebar share one cache entry and one request. The field reads it when it
+mounts, not when its dropdown opens, so it knows its state before the builder
+opens it. A disabled field doesn't read it.
+
+The field shows one of these under the picker:
+
+- **Add connection**, when the provider is in `available` and the builder has no
+  connection this field can use. That covers no connection at all, and only
+  connections the field can't use, such as an expired one or one missing a
+  scope. The button opens the same dialog as the dropdown's **Add connection**,
+  over the canvas and scoped to the flow. It appears only after the
+  connection list has loaded, so a builder who already has a usable
+  connection never sees it flash.
+- The restricted reason, when the provider is in `restricted`:
+
+  > Your organization has turned off Jira Cloud. Contact your administrator.
+
+  The picker's `aria-describedby` points at this text, so a screen reader
+  announces it with the field. **Add connection** stays disabled in the
+  dropdown, and the dropdown shows the same reason.
+- Nothing, when the provider is unknown, the catalog is still loading, or the
+  read failed. The dropdown keeps its existing loading, failure, and generic
+  "unavailable" text for these cases. An older server that omits
+  `restricted_providers` gets the generic text.
+
+The dropdown's empty state uses the provider's display name, such as "No
+Google connections yet.", and falls back to the provider ID while the catalog
+loads.
+
+When the dialog closes, focus returns to the control that opened it. After a
+new usable connection is selected, the inline button is gone, so focus returns
+to the picker.
+
+The `custom-connectionRefComponent.tsx` seam needs no new props: the field
+reads the flow ID from the store, as before.
+
 ### Strings
 
-The copy lives under `sidebar.integration.*` in all nine catalogs:
+The sidebar copy lives under `sidebar.integration.*` in all nine catalogs:
 
 - `needsConnection`
 - `restricted`
 - `restrictedGroup`
 
-The connection field on the canvas uses the same hook in a follow-up change.
+The connection field adds `connections.picker.providerRestricted`, with the same
+wording as `sidebar.integration.restricted`. It reuses `connections.add.title`
+for the inline button.
+
+### Tests
+
+- `connectionRefComponent/__tests__/ConnectionRefComponent.create.test.tsx`
+  covers the scoped read, the shared request, the inline button, focus return,
+  and the restricted reason.
+- `ConnectionRefComponent.palette.test.tsx` opens the real dialog from the
+  inline button with the real palette and stores.
+- `ConnectionRefComponent.a11y.test.tsx` runs axe on both new states.
+- `tests/core/features/sidebar-integration-availability.spec.ts` (Playwright)
+  checks the sidebar hint, a turned-off provider, and the inline button
+  opening the dialog over the canvas.

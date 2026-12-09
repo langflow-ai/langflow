@@ -3048,6 +3048,7 @@
   "connections.picker.emptyProvider": "Henüz {{provider}} bağlantısı yok.",
   "connections.picker.empty": "Henüz bağlantı yok.",
   "connections.picker.providerUnavailable": "Bu entegrasyon kullanılamıyor. Hangi Provider'ların ve eylemlerin kullanılabileceğini bir yönetici belirler.",
+  "connections.picker.providerRestricted": "Kuruluşunuz {{provider}} entegrasyonunu kapattı. Yöneticinize başvurun.",
   "connections.picker.providersLoadFailed": "Entegrasyon kullanılabilirliği yüklenemedi. Yeniden denemek için sayfayı yenileyin.",
   "connections.picker.createdUnavailable": "Bağlantı oluşturuldu ancak bu Component tarafından kullanılamıyor.",
   "connections.picker.requires": "Gerekli: {{scopes}}",

@@ -3048,6 +3048,7 @@
   "connections.picker.emptyProvider": "No {{provider}} connections yet.",
   "connections.picker.empty": "No connections yet.",
   "connections.picker.providerUnavailable": "This integration is unavailable. An administrator controls which providers and actions can be used.",
+  "connections.picker.providerRestricted": "Your organization has turned off {{provider}}. Contact your administrator.",
   "connections.picker.providersLoadFailed": "Could not load integration availability. Refresh to try again.",
   "connections.picker.createdUnavailable": "The connection was created, but it cannot be used by this component.",
   "connections.picker.requires": "Requires {{scopes}}",
