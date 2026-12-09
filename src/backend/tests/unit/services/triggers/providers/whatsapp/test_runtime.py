@@ -452,14 +452,6 @@ async def new_flow(owner_id):
         return flow.id
 
 
-async def new_owner():
-    async with session_scope() as session:
-        user = User(username=f"whatsapp-other-{uuid4().hex}", password="not-a-login", is_active=True)  # noqa: S106
-        session.add(user)
-        await session.flush()
-        return user.id
-
-
 async def enabled(trigger_id):
     async with session_scope() as session:
         row = await session.get(Trigger, trigger_id)
@@ -482,12 +474,14 @@ async def events_of(trigger_id):
         return sorted((event.payload["version"], event.state) for event in rows)
 
 
-async def test_refused_receiver_persists_an_error_instead_of_pending(installed, trigger_owner, owned_flow):
+async def test_refused_receiver_persists_an_error_instead_of_pending(
+    installed, trigger_owner, owned_flow, active_user, logged_in_headers, client
+):
     """The receiver is shared by one owner's triggers only. Another owner's trigger is refused."""
     trigger = await reconcile(owned_flow, trigger_owner)
     await connection(trigger_owner)
     await enabled(trigger.id)
-    stranger = await new_owner()
+    stranger = active_user.id
     await connection(stranger)
     other = await reconcile(await new_flow(stranger), stranger)
     async with session_scope() as session:
@@ -499,15 +493,25 @@ async def test_refused_receiver_persists_an_error_instead_of_pending(installed, 
         assert other.state == "error"
         assert "already has a receiver" in other.last_error
         assert installed["callback"].endswith(trigger.public_id)
+    # The refused trigger reports its own address, never the other owner's receiver.
+    response = await client.get(f"api/v1/triggers/{other.id}/ingress", headers=logged_in_headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["public_id"] == other.public_id
+    assert body["ingress_url"] == f"https://langflow.example/api/v1/triggers/ingress/whatsapp/{other.public_id}"
+    assert body["ingress_url"] != installed["callback"]
 
 
 async def test_saved_triggers_in_three_flows_share_one_receiver_until_the_last_leaves(
-    installed, trigger_owner, owned_flow, client
+    installed, trigger_owner, owned_flow, client, monkeypatch
 ):
     """Saved combined triggers keep their behavior, and a second one can now be enabled."""
     from langflow.api.utils.flow_utils import cascade_delete_flow
+    from langflow.services.authorization.audit import drain_pending_audit_writes
+    from langflow.services.database.models.auth import AuthzAuditLog
     from langflow.services.database.models.trigger.model import TriggerSubscription
 
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTHZ_AUDIT_ENABLED", True)
     await connection(trigger_owner)
     flows = [owned_flow, await new_flow(trigger_owner), await new_flow(trigger_owner)]
     holder, statuses, filtered = [
@@ -543,10 +547,16 @@ async def test_saved_triggers_in_three_flows_share_one_receiver_until_the_last_l
     async with session_scope() as session:
         assert await cascade_delete_flow(session, holder.flow_id)
     assert installed["requests"] == []
+    await drain_pending_audit_writes()
     async with session_scope() as session:
         row = (await session.exec(select(TriggerSubscription).where(TriggerSubscription.state != "expired"))).one()
         assert row.trigger_id == filtered.id
         assert not (await session.exec(select(TriggerCleanup))).all()
+        (handoff,) = (
+            await session.exec(select(AuthzAuditLog).where(AuthzAuditLog.action == "trigger_subscription:handoff"))
+        ).all()
+        assert handoff.resource_id == filtered.id
+        assert handoff.details["previous_trigger_id"] == str(holder.id)
     assert (await signed_post(client, holder.public_id, payload(messages=[], statuses=[later]))).status_code == 200
     assert len(await events_of(filtered.id)) == 3
 
@@ -589,6 +599,35 @@ async def test_a_saved_trigger_that_was_never_enabled_neither_receives_nor_inher
     assert await run_cleanup_pass() == 1
     assert installed["callback"] is None
     assert await events_of(draft.id) == []
+
+
+async def test_resume_finishes_cleanup_left_by_a_member_that_inherited_the_receiver(
+    installed, trigger_owner, owned_flow
+):
+    """The last holder's cleanup names the first holder's address, and any of the owner's triggers can finish it."""
+    await connection(trigger_owner)
+    first = await enabled((await reconcile(owned_flow, trigger_owner)).id)
+    heir = await enabled((await reconcile(await new_flow(trigger_owner), trigger_owner)).id)
+    resumed = await reconcile(await new_flow(trigger_owner), trigger_owner)
+    address = installed["callback"]
+    assert address.endswith(first.public_id)
+    for identifier in (first.id, heir.id):
+        async with session_scope() as session:
+            await TriggerService().disable(session, row=await session.get(Trigger, identifier))
+    async with session_scope() as session:
+        task = (await session.exec(select(TriggerCleanup))).one()
+        assert task.trigger_id == heir.id
+        assert task.provider_state["callback_url"] == address
+        task.available_at = datetime.now(timezone.utc) + timedelta(hours=1)
+        session.add(task)
+        task_id = task.id
+    assert installed["callback"] == address
+
+    await finish_pending_cleanup(resumed.id)
+
+    assert installed["callback"] is None
+    async with session_scope() as session:
+        assert await session.get(TriggerCleanup, task_id) is None
 
 
 @pytest.mark.usefixtures("installed")

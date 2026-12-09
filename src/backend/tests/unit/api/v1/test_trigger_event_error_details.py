@@ -30,13 +30,16 @@ pytestmark = pytest.mark.no_blockbuster
         ),
     ],
 )
-async def test_failed_event_returns_only_known_safe_guidance(client, logged_in_headers, flow, job_error, expected):
+@pytest.mark.parametrize("kind", ["whatsapp.event", "whatsapp.message.failed"])
+async def test_failed_event_returns_only_known_safe_guidance(
+    client, logged_in_headers, flow, job_error, expected, kind
+):
     async with session_scope() as session:
         trigger = Trigger(
             flow_id=flow.id,
             user_id=flow.user_id,
             name="WhatsApp",
-            kind="whatsapp.event",
+            kind=kind,
             provider="whatsapp",
             state="active",
         )
