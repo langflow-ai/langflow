@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlmodel import col, delete
+from lfx.log.logger import logger
+from sqlmodel import col, delete, select, update
 
 from langflow.services.database.models.trigger.model import (
     Trigger,
@@ -13,6 +14,7 @@ from langflow.services.database.models.trigger.model import (
     TriggerSourceVersion,
     TriggerSubscription,
 )
+from langflow.services.database.models.trigger.schemas import TriggerState, TriggerSubscriptionState
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -27,13 +29,44 @@ async def delete_triggers(session: AsyncSession, *, trigger_ids: Sequence[UUID])
     SQLite does not enable foreign-key cascades by default. Remove payloads and
     subscriptions explicitly before their triggers so deletion works on both
     SQLite and PostgreSQL. Connection-level listener leases are independent.
+
+    A provider can share one receiver among several triggers and hand it from a
+    leaving trigger to another member. Every trigger in the batch is therefore
+    taken out of service before any of them leaves, so none can be handed a
+    receiver it is about to lose. Any live subscription still held by the batch
+    afterwards is retired the way a pause retires it, never deleted outright,
+    so its remote callback is reset or queued for cleanup.
     """
     if not trigger_ids:
         return
-    from langflow.services.triggers.subscriptions import revoke_for_trigger
+    from langflow.services.triggers.subscriptions import retire_subscription, revoke_for_trigger
 
+    await session.exec(
+        update(Trigger)
+        .where(
+            col(Trigger.id).in_(trigger_ids),
+            col(Trigger.state).in_([TriggerState.ACTIVE.value, TriggerState.PENDING.value]),
+        )
+        .values(state=TriggerState.PAUSED.value)
+    )
+    await session.flush()
     for trigger_id in trigger_ids:
         await revoke_for_trigger(session, trigger_id=trigger_id)
+    stranded = (
+        await session.exec(
+            select(TriggerSubscription).where(
+                col(TriggerSubscription.trigger_id).in_(trigger_ids),
+                TriggerSubscription.state != TriggerSubscriptionState.EXPIRED.value,
+            )
+        )
+    ).all()
+    for subscription in stranded:
+        await logger.awarning(
+            "Subscription %s stayed with deleted trigger %s; retiring it", subscription.id, subscription.trigger_id
+        )
+        await retire_subscription(session, subscription, trigger=None)
+    if stranded:
+        await session.flush()
     await session.exec(
         delete(TriggerRenewalObservation).where(col(TriggerRenewalObservation.trigger_id).in_(trigger_ids))
     )

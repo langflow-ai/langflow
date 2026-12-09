@@ -228,13 +228,24 @@ async def release_subscription(session: AsyncSession, row: TriggerSubscription |
     a receiver another trigger holds. The provider can then lock that receiver,
     so concurrent leaves are serialized, and replace a holder that is no longer
     live. Providers without the hook are unaffected: the answer is ``False``.
+
+    ``True`` promises that another member now holds ``row``, so the provider
+    must have moved ``row.trigger_id`` off the leaving trigger. A row still
+    held by it would be deleted with it, or left with a trigger that no longer
+    uses it, so that answer counts as ``False`` and the row is retired.
     """
     from langflow.services.triggers.providers.registry import get_provider
 
     extension = get_provider((row.provider if row is not None else trigger.provider) or "")
     if extension is None or extension.release is None:
         return False
-    return await extension.release(session, row, trigger) is True
+    kept = await extension.release(session, row, trigger) is True
+    if kept and row is not None and row.trigger_id == trigger.id:
+        await logger.awarning(
+            "Provider %s kept subscription %s on leaving trigger %s; retiring it", row.provider, row.id, trigger.id
+        )
+        return False
+    return kept
 
 
 async def retire_subscription(session: AsyncSession, row: TriggerSubscription, *, trigger: Trigger | None) -> bool:

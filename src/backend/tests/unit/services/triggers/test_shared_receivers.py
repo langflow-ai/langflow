@@ -9,7 +9,9 @@ pin what the core promises before any real provider adopts the hooks:
 * a member that changed while a delivery was in flight is skipped without
   failing the others;
 * a leaving trigger cannot take a shared receiver away from the others, on any
-  path that retires subscriptions.
+  path that retires subscriptions;
+* deleting several members at once never hands the receiver to a trigger that
+  is about to be deleted, and never deletes a live receiver without cleanup.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ import pytest
 from langflow.services.database.models.connection.model import Connection
 from langflow.services.database.models.trigger.model import Trigger, TriggerCleanup, TriggerEvent, TriggerSubscription
 from langflow.services.deps import get_settings_service, session_scope
-from langflow.services.triggers import source_delivery, source_runtime, subscriptions
+from langflow.services.triggers import cleanup, source_delivery, source_runtime, subscriptions
 from langflow.services.triggers.ingress import intake
 from langflow.services.triggers.ingress import shared as shared_ingress
 from langflow.services.triggers.ingress.shared import SharedDelivery, SharedRoute
@@ -68,15 +70,19 @@ def shared(monkeypatch, client):  # noqa: ARG001 - the app must exist before the
     """Install a provider whose one receiver serves every ``pilot.item`` trigger.
 
     Members are chosen the way a real provider would: every active or pending
-    trigger on the provider, routed by its ``topic``. ``state`` lets a test
-    replace the routing or the release answer.
+    trigger on the provider, routed by its ``topic``. ``release`` follows the
+    documented contract: it hands the receiver to another live member, and
+    retires it when none is left. ``state`` lets a test replace the routing or
+    the release behavior.
     """
     receiver = f"account:{uuid4().hex[:12]}"
     public_id = uuid4().hex
     state = SimpleNamespace(
         hook_bodies=[],
         released=[],
-        release_result=True,
+        # "handoff" follows the contract. "keep" answers True without moving
+        # the row, as a buggy provider would.
+        release_mode="handoff",
         provisioned=[],
         pause_during_provision=False,
         routes=None,
@@ -90,6 +96,18 @@ def shared(monkeypatch, client):  # noqa: ARG001 - the app must exist before the
             .order_by(col(Trigger.id))
         )
         return list((await session.exec(statement)).all())
+
+    async def live_receiver(session) -> TriggerSubscription | None:
+        statement = (
+            select(TriggerSubscription)
+            .where(
+                TriggerSubscription.provider == "pilot",
+                TriggerSubscription.provider_subscription_id == receiver,
+                TriggerSubscription.state != "expired",
+            )
+            .with_for_update()
+        )
+        return (await session.exec(statement)).first()
 
     async def shared_ingress_hook(session, request, address):  # noqa: ARG001 - verification needs no database
         state.hook_bodies.append(request.body)
@@ -123,9 +141,29 @@ def shared(monkeypatch, client):  # noqa: ARG001 - the app must exist before the
             receiver=receiver, routes=routes, response_status=200, response_media_type="text/plain", response_body=""
         )
 
-    async def release(session, row, trigger):  # noqa: ARG001
+    async def release(session, row, trigger):
         state.released.append((row.id if row is not None else None, trigger.id))
-        return state.release_result
+        if state.release_mode == "keep":
+            return True
+        receiver_row = row if row is not None else await live_receiver(session)
+        if receiver_row is None:
+            return False
+        holder = await session.get(Trigger, receiver_row.trigger_id)
+        holder_live = holder is not None and holder.id != trigger.id and holder.state in {"active", "pending"}
+        if row is None and holder_live:
+            # Another live member holds the receiver; nothing changes.
+            return False
+        heir = next((candidate for candidate in await members(session) if candidate.id != trigger.id), None)
+        if heir is None:
+            if row is None:
+                # The holder is gone and so is every other member.
+                await subscriptions.retire_subscription(session, receiver_row, trigger=None)
+            return False
+        receiver_row.trigger_id = heir.id
+        receiver_row.connection_id = heir.connection_id
+        session.add(receiver_row)
+        await session.flush()
+        return True
 
     async def provision(session, trigger):
         state.provisioned.append(trigger.id)
@@ -621,7 +659,7 @@ async def _cleanups() -> list[TriggerCleanup]:
 
 async def test_pausing_the_holder_hands_the_receiver_on_instead_of_retiring_it(shared, member) -> None:
     holder = await member()
-    await member()
+    heir = await member()
     row = await _receiver_row(shared, holder=holder)
 
     async with session_scope() as session:
@@ -629,16 +667,34 @@ async def test_pausing_the_holder_hands_the_receiver_on_instead_of_retiring_it(s
         await TriggerService().disable(session, row=trigger)
 
     async with session_scope() as session:
-        assert (await session.get(TriggerSubscription, row.id)).state == "active"
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept.state == "active"
+        assert kept.trigger_id == heir
         assert (await session.get(Trigger, holder)).state == "paused"
     assert shared.state.released == [(row.id, holder)]
     assert await _cleanups() == []
 
 
+async def test_a_release_that_keeps_the_row_on_the_leaving_trigger_retires_it(shared, member) -> None:
+    """True promises another member took the row over; a row left in place is retired."""
+    holder = await member()
+    await member()
+    row = await _receiver_row(shared, holder=holder)
+    shared.state.release_mode = "keep"
+
+    async with session_scope() as session:
+        assert await subscriptions.revoke_for_trigger(session, trigger_id=holder) == 1
+
+    async with session_scope() as session:
+        retired = await session.get(TriggerSubscription, row.id)
+        assert retired.state == "expired"
+        assert retired.trigger_id == holder
+    assert [cleanup.id for cleanup in await _cleanups()] == [row.id]
+
+
 async def test_the_last_member_leaving_retires_the_receiver_with_one_cleanup(shared, member) -> None:
     holder = await member()
     row = await _receiver_row(shared, holder=holder)
-    shared.state.release_result = False
 
     async with session_scope() as session:
         assert await subscriptions.revoke_for_trigger(session, trigger_id=holder) == 1
@@ -679,30 +735,37 @@ async def test_a_provider_without_release_keeps_the_existing_retirement(shared, 
     assert [cleanup.id for cleanup in await _cleanups()] == [row.id]
 
 
-async def test_losing_the_holders_connection_hands_the_receiver_on(shared, member, trigger_owner) -> None:
+async def _connection(owner_id, *, status: str):
     async with session_scope() as session:
         connection = Connection(
             provider_key="pilot",
             name=f"pilot_{uuid4().hex[:6]}",
             display_name="Pilot",
             ownership_mode="user",
-            owner_id=trigger_owner,
-            status="revoked",
+            owner_id=owner_id,
+            status=status,
             allow_non_interactive=True,
         )
         session.add(connection)
         await session.flush()
-        connection_id = connection.id
+        return connection.id
+
+
+async def test_losing_the_holders_connection_hands_the_receiver_on(shared, member, trigger_owner) -> None:
+    connection_id = await _connection(trigger_owner, status="revoked")
     holder = await member(connection_id=connection_id)
-    await member()
+    heir = await member()
     row = await _receiver_row(shared, holder=holder, connection_id=connection_id)
 
     async with session_scope() as session:
         assert await subscriptions.revoke_unusable_connections(session) == 0
 
     async with session_scope() as session:
-        assert (await session.get(TriggerSubscription, row.id)).state == "active"
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept.state == "active"
+        assert kept.trigger_id == heir
         assert (await session.get(Trigger, holder)).state == "needs_reconnect"
+        assert (await session.get(Trigger, heir)).state == "active"
     assert shared.state.released == [(row.id, holder)]
     assert await _cleanups() == []
 
@@ -712,6 +775,7 @@ async def test_a_pause_during_provisioning_goes_through_release(shared, member, 
     if not shares:
         monkeypatch.setattr(registry, "all_providers", lambda: (replace(shared.provider, release=None),))
     trigger_id = await member()
+    heir = await member()
     shared.state.pause_during_provision = True
 
     await source_runtime.ensure_subscription(trigger_id)
@@ -719,13 +783,89 @@ async def test_a_pause_during_provisioning_goes_through_release(shared, member, 
     assert shared.state.provisioned == [trigger_id]
     async with session_scope() as session:
         row = (
-            await session.exec(select(TriggerSubscription).where(TriggerSubscription.trigger_id == trigger_id))
+            await session.exec(
+                select(TriggerSubscription).where(TriggerSubscription.provider_subscription_id == shared.receiver)
+            )
         ).one()
     if shares:
         assert shared.state.released == [(row.id, trigger_id)]
         assert row.state == "active"
+        assert row.trigger_id == heir
         assert await _cleanups() == []
     else:
         assert shared.state.released == []
         assert row.state == "expired"
         assert [cleanup.id for cleanup in await _cleanups()] == [row.id]
+
+
+# --------------------------------------------------------------------------- #
+# Deleting several members at once
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("holder_first", [True, False], ids=["holder-first", "member-first"])
+async def test_deleting_every_member_at_once_retires_the_receiver_with_one_cleanup(
+    shared, member, holder_first
+) -> None:
+    """No member about to be deleted can take the receiver over and strand it."""
+    holder = await member()
+    other = await member()
+    row = await _receiver_row(shared, holder=holder)
+    batch = [holder, other] if holder_first else [other, holder]
+
+    async with session_scope() as session:
+        await cleanup.delete_triggers(session, trigger_ids=batch)
+
+    async with session_scope() as session:
+        assert await session.get(TriggerSubscription, row.id) is None
+        assert await session.get(Trigger, holder) is None
+        assert await session.get(Trigger, other) is None
+    assert [intent.id for intent in await _cleanups()] == [row.id]
+
+
+async def test_deleting_some_members_hands_the_receiver_to_one_that_stays(shared, member) -> None:
+    holder = await member()
+    leaving = await member()
+    staying = await member()
+    row = await _receiver_row(shared, holder=holder)
+
+    async with session_scope() as session:
+        await cleanup.delete_triggers(session, trigger_ids=[holder, leaving])
+
+    async with session_scope() as session:
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept is not None
+        assert kept.state == "active"
+        assert kept.trigger_id == staying
+    assert await _cleanups() == []
+
+
+async def test_deleting_the_holder_keeps_a_row_the_provider_handed_on(shared, member) -> None:
+    holder = await member()
+    heir = await member()
+    row = await _receiver_row(shared, holder=holder)
+
+    async with session_scope() as session:
+        await TriggerService().delete(session, row=await session.get(Trigger, holder))
+
+    async with session_scope() as session:
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept is not None
+        assert kept.state == "active"
+        assert kept.trigger_id == heir
+    assert await _cleanups() == []
+
+
+async def test_deleting_a_holder_whose_provider_kept_the_row_still_queues_cleanup(shared, member) -> None:
+    """A provider that answers True without moving the row cannot strand the receiver."""
+    holder = await member()
+    await member()
+    row = await _receiver_row(shared, holder=holder)
+    shared.state.release_mode = "keep"
+
+    async with session_scope() as session:
+        await cleanup.delete_triggers(session, trigger_ids=[holder])
+
+    async with session_scope() as session:
+        assert await session.get(TriggerSubscription, row.id) is None
+    assert [intent.id for intent in await _cleanups()] == [row.id]

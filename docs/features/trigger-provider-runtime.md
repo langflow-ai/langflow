@@ -190,10 +190,14 @@ subscription is retired. Every retirement path calls it: pause, node removal,
 reconnect, flow and user deletion, connection revocation, the sweep of
 connections that became unusable, and the compensation that runs when a pause
 races provisioning. Return `True` when another member took the subscription
-over. The row then stays live, no cleanup intent is queued, and the
-subscription revoke audit does not count it. Return `False` to retire the row as
-before: queue remote cleanup and mark it `expired`. Keep this hook limited to
-database work.
+over. Before returning `True`, set the row's `trigger_id` to the new holder,
+and its `connection_id` too when the provider uses one. The row then stays
+live, no cleanup intent is queued, and the subscription revoke audit does not
+count it. If the row still names the leaving trigger, the core logs a warning
+and treats the answer as `False`, because a deletion would otherwise remove the
+live row with no cleanup and strand the remote callback. Return `False` to
+retire the row as before: queue remote cleanup and mark it `expired`. Keep this
+hook limited to database work.
 
 When the leaving trigger holds no live row of its own, `release` runs once with
 `subscription=None`. Use that call to lock the shared receiver row, so
@@ -202,9 +206,14 @@ live. To retire the receiver from inside `release`, call
 `retire_subscription(session, row, trigger=None)`. Passing `None` skips the
 release step.
 
-Deleting several members at once calls `release` for each one in turn. A
-holder can hand the receiver to a member that leaves next, and the last member
-to leave retires it.
+Deleting triggers, whether one trigger, a flow's triggers, or a user's
+triggers, first moves every active or pending trigger in the batch to `paused`.
+A `release` hook that hands the receiver only to active or pending members
+therefore never picks a trigger that is about to be deleted. When the whole
+membership leaves, the last `release` retires the receiver. If a live row still
+names a trigger in the batch after every `release` has run, the core retires it
+before the delete, as a pause would. Its remote callback is then reset or
+queued for cleanup instead of being stranded.
 
 ## Connection authentication
 
