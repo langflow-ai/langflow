@@ -2,7 +2,12 @@ from typing import Any
 
 from langchain_openai import ChatOpenAI
 from lfx.base.models.model import LCModelComponent
-from lfx.base.models.openai_constants import OPENAI_CHAT_MODEL_NAMES, OPENAI_REASONING_MODEL_NAMES
+from lfx.base.models.openai_constants import (
+    OPENAI_CHAT_MODEL_NAMES,
+    OPENAI_CHAT_MODEL_OPTIONS,
+    OPENAI_REASONING_MODEL_NAMES,
+    OPENAI_REASONING_MODEL_OPTIONS,
+)
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, openai_compatible_client_kwargs
 from lfx.field_typing import LanguageModel
 from lfx.field_typing.range_spec import RangeSpec
@@ -44,8 +49,8 @@ class OpenAIModelComponent(LCModelComponent):
             name="model_name",
             display_name="Model Name",
             advanced=False,
-            options=OPENAI_CHAT_MODEL_NAMES + OPENAI_REASONING_MODEL_NAMES,
-            value=OPENAI_CHAT_MODEL_NAMES[0],
+            options=OPENAI_CHAT_MODEL_OPTIONS + OPENAI_REASONING_MODEL_OPTIONS,
+            value=OPENAI_CHAT_MODEL_OPTIONS[0],
             combobox=True,
             real_time_refresh=True,
         ),
@@ -96,6 +101,8 @@ class OpenAIModelComponent(LCModelComponent):
     ]
 
     def build_model(self) -> LanguageModel:  # type: ignore[type-var]
+        if warning := self._get_model_migration_warning(self.model_name):
+            logger.warning(warning)
         logger.debug(f"Executing request with model: {self.model_name}")
         logger.debug(f"API key type: {type(self.api_key)}, value: {'***' if self.api_key else None}")
         api_key_value = secret_value_to_str(self.api_key) if self.api_key else None
@@ -170,6 +177,8 @@ class OpenAIModelComponent(LCModelComponent):
         if isinstance(e, NotFoundError):
             body = getattr(e, "body", None) or {}
             if isinstance(body, dict) and body.get("code") == "model_not_found":
+                if warning := self._get_model_migration_warning(self.model_name):
+                    return warning
                 return (
                     f"Model '{self.model_name}' is not available for this OpenAI account. "
                     "Your API tier may not have access yet — check "
@@ -182,7 +191,24 @@ class OpenAIModelComponent(LCModelComponent):
                 return message
         return None
 
+    def _get_model_migration_warning(self, model_name: str) -> str:
+        if model_name not in {"gpt-5", "gpt-5-mini", "gpt-5-nano"}:
+            return ""
+        return (
+            f"Migration required: OpenAI lists {model_name} for API shutdown on 2026-12-11. "
+            "Select and test a supported replacement. The saved model has not been changed. "
+            "See https://developers.openai.com/api/docs/deprecations#upcoming-deprecations."
+        )
+
+    async def update_frontend_node(self, new_frontend_node: dict, current_frontend_node: dict) -> dict:
+        new_frontend_node = await super().update_frontend_node(new_frontend_node, current_frontend_node)
+        template = new_frontend_node["template"]
+        self.update_build_config(template, template["model_name"]["value"], "model_name")
+        return new_frontend_node
+
     def update_build_config(self, build_config: dict, field_value: Any, field_name: str | None = None) -> dict:
+        if field_name == "model_name" and "model_name" in build_config:
+            build_config["model_name"]["helper_text"] = self._get_model_migration_warning(field_value)
         if field_name in {"base_url", "model_name", "api_key"} and field_value in OPENAI_REASONING_MODEL_NAMES:
             build_config["temperature"]["show"] = False
             build_config["seed"]["show"] = False
