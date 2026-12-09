@@ -116,6 +116,30 @@ def test_malformed_later_item_rejects_entire_batch(field):
         verify(request(payload(messages=[MESSAGE, bad])), secrets(), tolerance_s=0)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [{"body": "x" * 5000}, {"body": 1}, "Hello", None],
+    ids=["too-long", "not-a-string", "not-an-object", "missing"],
+)
+@pytest.mark.parametrize("receive_messages", [False, True], ids=["statuses-only", "both"])
+def test_malformed_text_is_skipped_without_refusing_the_rest_of_the_batch(text, receive_messages):
+    """A statuses-only combined trigger skipped such a row before receivers were shared, and still does.
+
+    A trigger that takes messages used to refuse the batch instead. Under a
+    shared receiver that refusal would drop every member's statuses, so the
+    row is skipped for every trigger.
+    """
+    message = {key: value for key, value in MESSAGE.items() if key != "text"}
+    if text is not None:
+        message["text"] = text
+    body = request(payload(messages=[message], statuses=[STATUS]))
+    result = verify(body, secrets({**CONFIG, "receive_messages": receive_messages}), tolerance_s=0)
+    assert [item["version"] for item in result.source_items] == ["delivered:1792700001"]
+    assert result.response_status == 200
+    batch = parse_batch(body, app_secret=SECRET, waba_id="222", phone_id="333")
+    assert [item.status for item in batch] == ["delivered"]
+
+
 def test_oversized_batch_rejects_without_partial_delivery():
     with pytest.raises(IngressRejected):
         verify(request(payload(messages=[MESSAGE] * (MAX_ITEMS + 1))), secrets(), tolerance_s=0)

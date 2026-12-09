@@ -178,7 +178,9 @@ def _item(row: Any, *, event: str, waba_id: str, phone_id: str, app_secret: str)
             return None
         text = row.get("text")
         if not isinstance(text, dict) or not isinstance(text.get("body"), str) or len(text["body"]) > MAX_TEXT:
-            raise _bad_payload()
+            # Skipped like a message type no trigger takes. Refusing the batch
+            # would drop every other item, for every trigger sharing it.
+            return None
         data["text"] = redact(text["body"], app_secret)
         return BatchItem(event=event, message_id=message_id, sender=sender, version="message", data=data)
     status = row.get("status")
@@ -198,9 +200,12 @@ def parse_batch(
     """Verify Meta's signature and normalize every item for this WABA and phone.
 
     No trigger's settings apply here, so one parse serves every trigger that
-    shares the receiver. A malformed row anywhere in the batch rejects the
-    whole batch, and so does a batch over ``MAX_ITEMS`` rows, so no trigger is
-    ever handed part of one. Entries for another WABA or phone are ignored.
+    shares the receiver. A malformed envelope, or a row without a valid id or
+    timestamp, rejects the whole batch, and so does a batch over ``MAX_ITEMS``
+    rows, so no trigger is ever handed part of one. A text message whose body
+    is missing, not a string, or longer than ``MAX_TEXT`` is skipped instead,
+    as a single-trigger receiver with messages turned off skipped it. Entries
+    for another WABA or phone are ignored.
     """
     _check_signature(request, app_secret)
     secret = app_secret or ""
