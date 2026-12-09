@@ -786,6 +786,50 @@ describe("RunDataTab", () => {
     ).toHaveTextContent('"hi"');
   });
 
+  it("closes the dialog and the run menu on Escape without unselecting the component", async () => {
+    setRecord(
+      RUN_A,
+      "Parser-ab12c",
+      1,
+      recorded(RUN_A, "Parser-ab12c", [build()]),
+    );
+    // Stands in for the canvas hotkey that unselects every component on
+    // Escape: it listens on the document in the bubble phase.
+    const canvasEscape = jest.fn();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") canvasEscape();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    const user = userEvent.setup();
+
+    try {
+      renderTab();
+      await screen.findByTestId("run-data-record");
+
+      const expand = screen.getByTestId("run-data-expand");
+      await user.click(expand);
+      await screen.findByTestId("run-data-dialog");
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByTestId("run-data-dialog")).toBeNull(),
+      );
+      await waitFor(() => expect(expand).toHaveFocus());
+
+      const selector = screen.getByTestId("run-data-run-selector");
+      await user.click(selector);
+      await screen.findByTestId("run-data-run-menu");
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByTestId("run-data-run-menu")).toBeNull(),
+      );
+      await waitFor(() => expect(selector).toHaveFocus());
+
+      expect(canvasEscape).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", onKeyDown);
+    }
+  });
+
   it("loads older runs into the selector", async () => {
     olderRuns = [runSummary(RUN_B, "2026-11-02T10:00:00Z")];
     const user = userEvent.setup();

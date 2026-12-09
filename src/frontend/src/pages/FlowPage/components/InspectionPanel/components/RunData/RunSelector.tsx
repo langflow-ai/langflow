@@ -18,6 +18,7 @@ import type {
 import { formatTotalLatency } from "@/pages/FlowPage/components/TraceComponent/traceViewHelpers";
 import type { RunSelection } from "@/stores/runInspectionStore";
 import { cn } from "@/utils/utils";
+import { keepSelectionOnEscape } from "./keep-selection-on-escape";
 import { formatRunTime } from "./run-data-utils";
 
 const LATEST_VALUE = "latest";
@@ -122,6 +123,7 @@ export default function RunSelector({
       <DropdownMenuContent
         align="start"
         className="max-h-80 w-[288px] overflow-y-auto"
+        onEscapeKeyDown={keepSelectionOnEscape}
         data-testid="run-data-run-menu"
       >
         <DropdownMenuRadioGroup
