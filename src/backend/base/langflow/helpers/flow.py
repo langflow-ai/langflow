@@ -411,8 +411,9 @@ def _forward_request_variables(
 ) -> None:
     """Give a nested target the calling run's request variables when the caller owns it.
 
-    The run endpoints check request variables only against the flow a request names
-    (``_reject_shared_secret_variable_overrides``), never against a flow that flow runs.
+    The run endpoints' shared-secret checks (``_reject_shared_secret_variable_overrides``
+    on v1, the inline ``globals`` check on v2) see only the flow a request names, never a
+    flow that flow runs.
     An owner may override any variable in their own flow, so the target receives them
     only when the caller owns it. Another caller's variables could redirect a hidden
     credential in the target that no check has seen, so they stay with the parent.

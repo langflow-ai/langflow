@@ -1,4 +1,4 @@
-"""Run Flow hands the parent run's request variables to its child flow (#16891, LE-3620).
+"""Run Flow hands the parent run's request variables to its child flow (#16891).
 
 The run endpoints check request variables against the flow the request named, and only
 that flow's saved data (``_reject_shared_secret_variable_overrides``). A child that Run
