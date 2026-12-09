@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
-import { useBlocker, useParams } from "react-router-dom";
+import { type BlockerFunction, useBlocker, useParams } from "react-router-dom";
 import { AssistantPanel } from "@/components/core/assistantPanel";
 import { FlowPageSlidingContainerContent } from "@/components/core/playgroundComponent/sliding-container/components/flow-page-sliding-container";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar";
@@ -42,6 +42,7 @@ import Page from "./components/PageComponent";
 import { FlowInsightsContent } from "./components/TraceComponent/FlowInsightsContent";
 import useLoadFlowForRoute from "./hooks/use-load-flow-for-route";
 import { useRunInspectionSync } from "./hooks/use-run-inspection-sync";
+import { changesOnlyPinnedRun } from "./run-link";
 import { saveBeforeLeaving } from "./save-before-leaving";
 
 function FlowPageMainContent({
@@ -106,7 +107,15 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
     (currentFlow?.data?.nodes?.length ?? 0) > 0;
 
   const isBuilding = useFlowStore((state) => state.isBuilding);
-  const blocker = useBlocker(changesNotSaved || isBuilding);
+  const guardLeaving = changesNotSaved || isBuilding;
+  // Pinning a run in the run inspector only changes `?run=`: it neither leaves
+  // the flow nor edits it, so it must not ask to save or stop a build.
+  const shouldBlock = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) =>
+      guardLeaving && !changesOnlyPinnedRun(currentLocation, nextLocation),
+    [guardLeaving],
+  );
+  const blocker = useBlocker(shouldBlock);
 
   const setOnFlowPage = useFlowStore((state) => state.setOnFlowPage);
   const navigate = useCustomNavigate();

@@ -7,9 +7,7 @@ import {
   pinnedRunId,
   useRunInspectionStore,
 } from "@/stores/runInspectionStore";
-
-/** The query parameter that pins a run in the canvas inspector. */
-export const RUN_SEARCH_PARAM = "run";
+import { RUN_SEARCH_PARAM } from "../run-link";
 
 /**
  * Keeps the canvas run inspector in step with the flow page.
