@@ -92,11 +92,11 @@ One delivery starts a separate flow for every trigger that matches it. If **What
 :::warning
 A status trigger can start its own flow again. Every message the business sends reports its own statuses:
 
-- A flow on **WhatsApp: On Message Sent** or **WhatsApp: On Message Delivered** that sends a WhatsApp message runs again for that message, with no limit.
+- A flow on **WhatsApp: On Message Sent** or **WhatsApp: On Message Delivered** that sends a WhatsApp message runs again for that message, and again for every message it sends after that.
 - A flow on **WhatsApp: On Message Read** runs again each time the recipient reads a message it sent.
 - A flow on **WhatsApp: On Message Failed** runs again when its own send also fails, such as a text resend after the 24-hour customer service window closes.
 
-Langflow does not stop these loops, and Meta bills template messages. In these flows, do not send a WhatsApp message to a number that **Allowed Recipient Numbers** accepts. An empty list accepts every number. Send alerts through another channel, or list your customers' numbers and leave the operator's number out. In a flow on **WhatsApp: On Message or Status** with **Receive Delivery Statuses** on, a status branch that sends a WhatsApp message loops the same way. A send does not report a deleted status, so **WhatsApp: On Message Deleted** does not loop.
+Langflow does not stop these loops, and Meta bills template messages. A loop also spends the receiver's shared delivery budget, so your other WhatsApp triggers can stop receiving events until you pause the looping trigger. In these flows, do not send a WhatsApp message to a number that **Allowed Recipient Numbers** accepts. An empty list accepts every number. Send alerts through another channel, or list your customers' numbers and leave the operator's number out. In a flow on **WhatsApp: On Message or Status** with **Receive Delivery Statuses** on, a status branch that sends a WhatsApp message loops the same way. A send does not report a deleted status, so **WhatsApp: On Message Deleted** does not loop.
 :::
 
 ## Enable an event trigger
@@ -140,7 +140,7 @@ For a message-to-reply flow, use **WhatsApp: On Message Received**, or leave **R
 | Resume reports that the app/WABA already has a receiver | Another Langflow user's WhatsApp triggers use the receiver. That user must pause or remove all of their WhatsApp triggers and let cleanup finish before your triggers can start. |
 | Resume asks you to pause all WhatsApp triggers before changing the ingress origin | The receiver's callback URL uses an earlier `LANGFLOW_TRIGGER_INGRESS_ORIGIN`. Pause every WhatsApp trigger and let receiver cleanup finish, then resume the triggers. The new receiver uses the current origin. |
 | One message starts two replies | **WhatsApp: On Message or Status** with text messages on and **WhatsApp: On Message Received** both run for it. Reply from only one flow. |
-| A status flow runs again and again | The flow sends WhatsApp messages that report their own statuses. Pause the trigger, then stop sending to numbers that **Allowed Recipient Numbers** accepts. |
+| A status flow runs again and again, or your other WhatsApp triggers stop receiving events | The flow sends WhatsApp messages that report their own statuses, and the loop spends the receiver's shared delivery budget. Pause the trigger, then stop sending to numbers that **Allowed Recipient Numbers** accepts. |
 | No new events arrive | Check that the trigger is active, then check Meta's webhook delivery dashboard, app subscription, callback routing, signature secret, selected event types, and number allowlist. |
 | Events arrived while the receiver was unavailable | Meta may retry delivery within its retry window. Langflow cannot retrieve missed message history after provider retries end. Replay an event from the event list only if it was already received. |
 
