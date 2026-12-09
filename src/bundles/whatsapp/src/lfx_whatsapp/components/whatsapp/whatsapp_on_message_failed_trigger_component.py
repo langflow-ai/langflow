@@ -9,7 +9,11 @@ from lfx_whatsapp._triggers import WhatsAppStatusTriggerComponent, text_message,
 
 class WhatsAppOnMessageFailedTriggerComponent(WhatsAppStatusTriggerComponent):
     display_name = "WhatsApp: On Message Failed"
-    description = "Run when WhatsApp reports that a message from the business phone could not be delivered."
+    description = (
+        "Run when WhatsApp reports that a message from the business phone could not be delivered. A WhatsApp "
+        "message this flow sends that fails too runs the flow again, so do not send one to a number that Allowed "
+        "Recipient Numbers accepts."
+    )
     name = "WhatsAppOnMessageFailedTrigger"
     trigger_kind = "whatsapp.message.failed"
     capability_ids = ("whatsapp.trigger.message.failed.webhook",)

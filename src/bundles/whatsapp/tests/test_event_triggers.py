@@ -144,6 +144,13 @@ def test_status_output_names_the_message_recipient_status_and_time(status, cls):
     assert trigger.status == f"Status {status}"
 
 
+@pytest.mark.parametrize(("status", "cls"), STATUS_TRIGGERS.items())
+def test_status_triggers_a_flow_can_start_again_warn_against_sending(status, cls):
+    """A message the flow sends reports its own sent, delivered, read, or failed status. A deleted status it cannot."""
+    loops = "runs the flow again" in cls.description and "Allowed Recipient Numbers accepts" in cls.description
+    assert loops is (status != "deleted")
+
+
 @pytest.mark.parametrize(
     ("cls", "data"),
     [
