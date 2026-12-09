@@ -223,17 +223,29 @@ async def test_a_locked_flow_is_left_alone_rather_than_failing_the_save(
 
 @pytest.mark.usefixtures("active_user")
 async def test_a_written_flow_looks_edited(client: AsyncClient, logged_in_headers, active_user):
-    """Nothing bumps updated_at for us, and a flow whose contents changed is not untouched."""
+    """Nothing bumps updated_at for us, and a flow whose contents changed is not untouched.
+
+    The version token moves too, so an editor open on the flow adopts the save or sees a conflict
+    instead of saving its older graph over it.
+    """
     project_id = await create_project(client, logged_in_headers, name="wt-updated-at")
-    flow_id = await create_flow(active_user, folder_id=project_id, data=agent_flow_data())
+    created = await client.post(
+        "api/v1/flows/",
+        json={"name": "harness-flow", "data": agent_flow_data(), "folder_id": project_id},
+        headers=logged_in_headers,
+    )
+    flow_id = created.json()["id"]
     async with session_scope() as session:
-        before = (await session.exec(select(Flow).where(Flow.id == UUID(flow_id)))).first().updated_at
+        before = (await session.exec(select(Flow).where(Flow.id == UUID(flow_id)))).first()
 
     await save_config(client, logged_in_headers, project_id, {"system_prompt": "Be terse"})
 
     async with session_scope() as session:
-        after = (await session.exec(select(Flow).where(Flow.id == UUID(flow_id)))).first().updated_at
-    assert after > before
+        after = (await session.exec(select(Flow).where(Flow.id == UUID(flow_id)))).first()
+    assert after.updated_at > before.updated_at
+    assert before.version_token is not None
+    assert after.version_token != before.version_token
+    assert after.last_modified_by == active_user.id
 
 
 def echo_flow_data():
