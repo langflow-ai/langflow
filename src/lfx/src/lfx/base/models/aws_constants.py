@@ -13,6 +13,14 @@ AWS_MODELS_DETAILED = [
         provider="Amazon Bedrock", name="amazon.titan-text-premier-v1:0", icon="Amazon", tool_calling=True
     ),
     # Anthropic Models - Claude 4.x
+    # Sonnet 4.6 cross-region inference profiles: default to US geography for Bedrock Converse.
+    create_model_metadata(
+        provider="Amazon Bedrock", name="us.anthropic.claude-sonnet-4-6", icon="Amazon", tool_calling=True
+    ),
+    # Global routing is available by explicit selection.
+    create_model_metadata(
+        provider="Amazon Bedrock", name="global.anthropic.claude-sonnet-4-6", icon="Amazon", tool_calling=True
+    ),
     create_model_metadata(
         provider="Amazon Bedrock", name="anthropic.claude-opus-4-7", icon="Amazon", tool_calling=True
     ),
