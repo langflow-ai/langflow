@@ -314,6 +314,41 @@ async def test_palette_hides_only_the_component_whose_action_is_blocked(monkeypa
     assert set(filtered["google"]) == {"GoogleDriveSearchComponent"}
 
 
+async def test_palette_keeps_a_component_that_needs_a_connection_the_user_lacks(monkeypatch, index) -> None:
+    """An approved integration stays discoverable before the builder connects it.
+
+    The palette decision is policy only: it never reads the caller's
+    connections, so a component with a required connection field is listed
+    for a user with none. The builder places it and adds a connection there.
+    """
+    from unittest.mock import AsyncMock
+
+    from langflow.services.connection.service import DatabaseConnectionResolverService
+    from lfx.services import deps as lfx_deps
+
+    visible_rows = AsyncMock(return_value=[])
+    monkeypatch.setattr(DatabaseConnectionResolverService, "_list_visible_rows", visible_rows)
+    bundle = PolicyBundleService()
+    bundle.publish(
+        PolicyBundleSnapshot(revision=1, initialized=True, approved_integration_provider_ids=frozenset({"google"}))
+    )
+    service = IntegrationPolicyService(policy_bundle_service=bundle)
+    monkeypatch.setattr(lfx_deps, "get_integration_policy_service", lambda: service)
+    monkeypatch.setattr(
+        "langflow.services.integration_policy_discovery.build_integration_capability_index",
+        lambda *_args, **_kwargs: index,
+    )
+    component = _connection_component(provider="google", capabilities=[SEARCH_CAPABILITY])
+    component["template"]["connection"]["required"] = True
+
+    filtered = await filter_component_palette_by_integration_policy(
+        {"google": {"GoogleDriveSearchComponent": component}}, user_id="user-without-connections"
+    )
+
+    assert set(filtered["google"]) == {"GoogleDriveSearchComponent"}
+    visible_rows.assert_not_awaited()
+
+
 async def test_palette_never_mutates_the_process_wide_registry_cache(monkeypatch, index) -> None:
     from lfx.services import deps as lfx_deps
 

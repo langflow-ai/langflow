@@ -250,6 +250,222 @@ async def test_include_blocked_explains_every_decision_for_the_operator_panel(
     assert capabilities[SEARCH_CAPABILITY]["allowed"] is False
 
 
+# --------------------------------------------------------------------------- restricted providers
+
+RESTRICTED_ENTRY = {
+    "provider_id": PROVIDER,
+    "display_name": "Google Workspace",
+    "icon": None,
+    "reason": "organization_policy",
+}
+
+
+def _restricted_ids(body: dict) -> set[str]:
+    return {item["provider_id"] for item in body["restricted_providers"]}
+
+
+@pytest.mark.usefixtures("active_user", "loaded_integration")
+async def test_unrestricted_policy_reports_no_restricted_providers(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+) -> None:
+    """With no ceiling and no deny-list, nothing is reported as turned off."""
+    response = await client.get("api/v1/integrations", headers=logged_in_headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["restricted_providers"] == []
+
+
+@pytest.mark.usefixtures("active_user", "loaded_integration")
+async def test_provider_outside_the_ceiling_is_listed_as_restricted_for_a_builder(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    integration_policy,
+) -> None:
+    """A builder learns the provider was turned off, at provider level only."""
+    integration_policy(providers=frozenset({UNLOADED_PROVIDER}))
+
+    response = await client.get("api/v1/integrations", headers=logged_in_headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert PROVIDER not in {item["provider_id"] for item in body["providers"]}
+    entry = next(item for item in body["restricted_providers"] if item["provider_id"] == PROVIDER)
+    assert entry == RESTRICTED_ENTRY
+
+
+@pytest.mark.usefixtures("active_user", "loaded_integration")
+async def test_approved_provider_with_every_action_blocked_is_listed_as_restricted(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    integration_policy,
+) -> None:
+    """The palette hides it for the same reason, so the builder gets the same explanation."""
+    integration_policy(actions=frozenset({SEARCH_KEY, DELETE_KEY}))
+
+    response = await client.get("api/v1/integrations", headers=logged_in_headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert PROVIDER not in {item["provider_id"] for item in body["providers"]}
+    assert body["restricted_providers"] == [RESTRICTED_ENTRY]
+
+
+@pytest.mark.usefixtures("active_user", "loaded_integration")
+async def test_provider_with_one_usable_action_is_not_restricted(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    integration_policy,
+) -> None:
+    """Action-level blocks stay hidden: the provider is still usable."""
+    integration_policy(actions=frozenset({DELETE_KEY}))
+
+    response = await client.get("api/v1/integrations", headers=logged_in_headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert PROVIDER in {item["provider_id"] for item in body["providers"]}
+    assert body["restricted_providers"] == []
+
+
+@pytest.mark.usefixtures("active_user", "loaded_integration")
+async def test_explicit_deny_all_lists_every_loaded_provider_as_restricted(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    integration_policy,
+) -> None:
+    from langflow.api.v1.integrations import loaded_integrations
+
+    integration_policy(providers=frozenset())
+
+    response = await client.get("api/v1/integrations", headers=logged_in_headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["providers"] == []
+    assert _restricted_ids(body) == {integration.provider_id for integration in loaded_integrations()}
+    assert PROVIDER in _restricted_ids(body)
+
+
+@pytest.mark.usefixtures("active_user", "loaded_integration")
+@pytest.mark.parametrize("approved", [True, False])
+async def test_restricted_providers_never_disclose_actions_or_the_ceiling(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    integration_policy,
+    *,
+    approved: bool,
+) -> None:
+    """Only the provider is named: no capability ids, policy keys, or ceiling entries."""
+    integration_policy(
+        providers=frozenset({PROVIDER if approved else UNLOADED_PROVIDER}),
+        actions=frozenset({SEARCH_KEY, DELETE_KEY}),
+    )
+
+    response = await client.get("api/v1/integrations", headers=logged_in_headers)
+
+    assert response.status_code == 200, response.text
+    assert PROVIDER in _restricted_ids(response.json())
+    for undisclosed in (SEARCH_CAPABILITY, DELETE_CAPABILITY, SEARCH_KEY, DELETE_KEY, UNLOADED_PROVIDER):
+        assert undisclosed not in response.text
+
+
+@pytest.mark.usefixtures("active_user", "loaded_integration")
+async def test_restricted_providers_follow_the_provider_filter(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    integration_policy,
+) -> None:
+    integration_policy(providers=frozenset())
+
+    matching = await client.get(f"api/v1/integrations?provider={PROVIDER}", headers=logged_in_headers)
+    other = await client.get(f"api/v1/integrations?provider={UNLOADED_PROVIDER}", headers=logged_in_headers)
+
+    assert matching.status_code == other.status_code == 200
+    assert matching.json()["restricted_providers"] == [RESTRICTED_ENTRY]
+    assert other.json()["restricted_providers"] == []
+
+
+@pytest.mark.usefixtures("loaded_integration")
+async def test_restricted_providers_follow_the_flow_policy_scope(
+    client: AsyncClient,
+    active_user,
+    logged_in_headers: dict[str, str],
+    monkeypatch,
+) -> None:
+    """A plugin ceiling scoped to a project decides the list the same way it decides ``/all``."""
+    from uuid import uuid4
+
+    from langflow.services.database.models.flow.model import Flow
+    from langflow.services.database.models.folder.model import Folder
+    from langflow.services.deps import session_scope
+    from lfx.services.integration_policy import IntegrationPolicyService
+
+    async with session_scope() as session:
+        projects = [Folder(name=f"integration-scope-{uuid4()}", user_id=active_user.id) for _ in range(2)]
+        session.add_all(projects)
+        await session.flush()
+        flows = [
+            Flow(
+                name=f"integration-scope-flow-{uuid4()}",
+                data={"nodes": [], "edges": []},
+                user_id=active_user.id,
+                folder_id=project.id,
+            )
+            for project in projects
+        ]
+        session.add_all(flows)
+        await session.flush()
+        allowed_project = str(projects[0].id)
+        allowed_flow, denied_flow = (str(flow.id) for flow in flows)
+
+    class ProjectScopedPolicy(IntegrationPolicyService):
+        """Allow every provider only inside one project, as a workspace plugin might."""
+
+        def get_allowed_provider_ids(self, *, context, candidate_provider_ids, purpose):
+            _ = purpose
+            project_id = context.attributes.get("project_id")
+            return candidate_provider_ids if str(project_id) == allowed_project else frozenset()
+
+    policy = ProjectScopedPolicy()
+    monkeypatch.setattr("lfx.services.deps.get_integration_policy_service", lambda: policy)
+
+    unscoped = await client.get(f"api/v1/integrations?provider={PROVIDER}", headers=logged_in_headers)
+    in_scope = await client.get(
+        f"api/v1/integrations?provider={PROVIDER}&flow_id={allowed_flow}", headers=logged_in_headers
+    )
+    out_of_scope = await client.get(
+        f"api/v1/integrations?provider={PROVIDER}&flow_id={denied_flow}", headers=logged_in_headers
+    )
+
+    assert unscoped.status_code == in_scope.status_code == out_of_scope.status_code == 200
+    assert unscoped.json()["restricted_providers"] == [RESTRICTED_ENTRY]
+    assert [item["provider_id"] for item in in_scope.json()["providers"]] == [PROVIDER]
+    assert in_scope.json()["restricted_providers"] == []
+    assert out_of_scope.json()["providers"] == []
+    assert out_of_scope.json()["restricted_providers"] == [RESTRICTED_ENTRY]
+
+
+@pytest.mark.usefixtures("loaded_integration")
+async def test_operator_listing_adds_only_the_restricted_providers_field(
+    client: AsyncClient,
+    logged_in_headers_super_user: dict[str, str],
+    integration_policy,
+) -> None:
+    """``include_blocked`` keeps the blocked provider in ``providers`` and also names it as restricted."""
+    integration_policy(providers=frozenset({UNLOADED_PROVIDER}))
+
+    response = await client.get("api/v1/integrations?include_blocked=true", headers=logged_in_headers_super_user)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"providers", "restricted_providers", "deployment_context"}
+    entry = next(item for item in body["providers"] if item["provider_id"] == PROVIDER)
+    assert entry["approved"] is False
+    assert {capability["id"] for capability in entry["capabilities"]} == {SEARCH_CAPABILITY, DELETE_CAPABILITY}
+    assert next(item for item in body["restricted_providers"] if item["provider_id"] == PROVIDER) == RESTRICTED_ENTRY
+
+
 @pytest.mark.usefixtures("active_user", "loaded_integration")
 async def test_provider_is_enabled_once_the_caller_has_a_connection(
     client: AsyncClient,
