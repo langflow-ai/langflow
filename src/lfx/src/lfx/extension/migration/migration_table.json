@@ -5325,6 +5325,21 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "QstateSwapQuoteComponent",
+      "target": "ext:qstate:QstateSwapQuoteComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "QstateSwapReceiptComponent",
+      "target": "ext:qstate:QstateSwapReceiptComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "QstateVerifyReceiptComponent",
+      "target": "ext:qstate:QstateVerifyReceiptComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [

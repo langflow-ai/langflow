@@ -1,0 +1,97 @@
+---
+title: qstate
+slug: /bundles-qstate
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **qstate** bundle.
+
+[qstate](https://qstate.tensorust.com/) is a swap quote and post-quantum notary API for AI agents, run by Tensorust.
+Its receipts are signed with both ML-DSA-87 (FIPS 204) and SLH-DSA-SHAKE-256f (FIPS 205) by the open-source [qstate](https://crates.io/crates/qstate) library.
+
+All three components are free to call and need no API key.
+They never hold a wallet and never sign or send anything.
+
+**Fee:** a swap quote includes Tensorust's 0.85% integrator fee.
+The fee is already deducted from the quoted output, itemised in the quote's `fee` field, and paid inside the swap transaction only if the user signs and sends it.
+
+## qstate Swap Quote
+
+This component quotes a swap and builds an unsigned transaction for the taker's own wallet, on EVM chains, Solana, or cross-chain, including native Bitcoin.
+It compares 0x, KyberSwap, Velora, CoW Protocol, Jupiter, Relay, LI.FI, deBridge, and THORChain, and returns the route with the best net output.
+
+It outputs a [`Data`](/data-types#json) object with the quote: the `sell` and `buy` amounts, the `fee`, the `quote_id`, and the unsigned `transaction`, or a CoW order or deposit address, depending on the source.
+Requests that include an address on the OFAC SDN list are refused.
+
+When the component is used as a [tool](/agents-tools), the agent can set the chains, tokens, amount, taker, and recipient.
+
+### qstate Swap Quote parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Chain (`chain`) | String | Input parameter. The chain the taker sells on. Default: `base`. |
+| Sell Token (`sell_token`) | String | Input parameter. The token to sell, as an address or `native`. |
+| Buy Token (`buy_token`) | String | Input parameter. The token to receive, as an address or `native`. |
+| Sell Amount (`sell_amount`) | String | Input parameter. A whole number of the sell token's base units, such as `1000000` for 1 USDC. |
+| Taker Wallet (`taker`) | String | Input parameter. The wallet that signs and pays. |
+| Destination Chain (`dest_chain`) | String | Input parameter. The destination chain of a cross-chain swap. |
+| Recipient (`recipient`) | String | Input parameter. The wallet that receives the bought token, if not the taker. |
+| Slippage (bps) (`slippage_bps`) | Integer | Input parameter. Allowed slippage in basis points, from 1 to 1000. Default: `50`. |
+| Source (`swap_source`) | String | Input parameter. `best` compares every source that serves the route. Default: `best`. |
+| Price Only (`price_only`) | Boolean | Input parameter. Return the price without a transaction. Default: `false`. |
+| Partner ID (`partner`) | String | Input parameter. Optional revenue-share partner id registered with qstate, which receives up to half of the fee. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for qstate to answer. Default: `60`. |
+
+## qstate Swap Receipt
+
+This component issues a free post-quantum notary receipt for a swap after it was executed.
+qstate reads the transaction, CoW order, or Solana signature from the chain, records what was swapped and the fee transfers, and signs the record.
+
+It outputs a [`Data`](/data-types#json) object with the signed `record` and its `receipt`.
+
+### qstate Swap Receipt parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Chain (`chain`) | String | Input parameter. The chain the swap was sent on. Default: `base`. |
+| Transaction (`tx_hash`) | String | Input parameter. The EVM transaction hash, CoW order uid, or Solana transaction signature of the swap. |
+| Quote ID (`quote_id`) | String | Input parameter. Optional `quote_id` from **qstate Swap Quote**. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for qstate to answer. Default: `60`. |
+
+## qstate Verify Receipt
+
+This component checks a qstate receipt.
+A receipt is valid only when both of its signatures verify against the notary key and the signed fields match.
+If you pass a whole **qstate Swap Receipt** answer, the component also checks that its swap `record` hashes to the value the receipt signs, so an edited record is reported as not valid.
+An answer whose `record` is missing or is not a JSON object is rejected with an error. To check the signatures only, pass the receipt itself.
+
+It outputs a [`Data`](/data-types#json) object whose `valid` field is `true` only when everything checks out.
+For a swap receipt answer, `record_matches_hash` reports the record check.
+An invalid receipt is returned as a result with `valid: false`, not as an error.
+
+### qstate Verify Receipt parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Receipt (`receipt`) | String | Input parameter. The receipt JSON exactly as issued, or a whole **qstate Swap Receipt** answer, whose swap record is then checked against the signed hash. |
+| Batch Item (`batch_item`) | String | Input parameter. For batch receipts only, the item JSON `{hash, index, audit_path}` to check against the batch root. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for qstate to answer. Default: `60`. |
+
+## Notarize your own data
+
+This bundle doesn't notarize your own data.
+qstate's notarize endpoints charge $0.01 per receipt and $0.10 per batch of up to 1,000 hashes, paid in USDC on Base over [x402](https://x402.org), which needs an x402 client and a funded wallet.
+For details, see the [qstate API](https://qstate.tensorust.com/).
+
+## See also
+
+* [Use components as tools](/agents-tools)
