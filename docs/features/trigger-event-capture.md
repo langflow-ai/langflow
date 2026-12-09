@@ -82,12 +82,24 @@ Every later event in the window is kept the same way. An event that arrives afte
 
 A window holds its trigger on until it is disarmed. Disarming takes the trigger's write lock, as `/disable` does, and has two steps:
 
-1. When the trigger is still in the state the window armed it into, it returns to `restore_state` through `revoke_for_trigger`. For a source provider, that enqueues the same provider cleanup a pause enqueues, so the remote webhook or subscription is removed.
+1. The trigger returns to `restore_state` through `revoke_for_trigger` when it is in one of these states. For a source provider, that enqueues the same provider cleanup a pause enqueues, so the remote webhook or subscription is removed.
+   - The state the window armed it into: `active`, or `pending` with no error while a push source subscribes.
+   - `error` or `needs_reconnect`. The system moves a trigger there only after it was armed, so the window's own arming led there. The trigger keeps its `last_error`, so a restored `pending` trigger reads `config_invalid` until a save clears the error, and a restored `paused` trigger carries the error beside its `paused` reason.
 2. Every queued, non-test row created during the window is marked `skipped` with `sample_only`. A row left `pending` would otherwise wait forever on a trigger that is no longer on.
 
 `DELETE /capture` disarms right away, including a window that already ended. Otherwise the source maintenance tick disarms each ended window after it ends stale windows, and the cleanup pass at the end of the same tick removes the remote subscription.
 
-A trigger that left the armed state for another reason keeps that state. For example, an owner or admin pause, a `needs_reconnect`, or an error is never undone by a disarm.
+A pause by the owner or an administrator is never undone by a disarm. Neither is a `pending` trigger with an error, which a source listener records when it finds the configuration invalid.
+
+Restoring `error` and `needs_reconnect` keeps a rule that other code relies on: a trigger in an armed state (`active`, `error`, `needs_reconnect`) is one its owner turned on. A canvas save moves a Slack trigger from `error` back to `active` when its configuration validates again, and an operator's bulk resume re-arms what their bulk pause took out. Left in `error` or `needs_reconnect`, a trigger armed only for a sample would be turned on by either one.
+
+### Lock order
+
+Every writer of a window takes the trigger's write lock first, then writes the window: a start, a cancel, the disarm, an operator's bulk pause, and `enable` when it hands a window to the owner. A cancel that races an enable on the same trigger therefore waits for it on PostgreSQL, rather than deadlocking with it.
+
+### Operator bulk pause
+
+An operator's bulk pause takes out armed triggers and marks each as paused by an administrator, so their bulk resume can re-arm it. A trigger that is armed only for a sample is not paused that way. Instead, its open window ends as `failed` with the reason `paused_by_admin`, and the trigger is disarmed back to `restore_state` with no administrator mark. The operator's audit row carries `outcome: sample_listening_ended`. A later bulk resume leaves the trigger alone, because its owner never turned it on.
 
 ### Turning the trigger on
 
@@ -110,7 +122,7 @@ All routes live under `/api/v1/triggers` and use the existing trigger route guar
 
 Starting and canceling need flow write rather than execute, because neither runs the flow. Flow write is also what `/enable` needs, so arming a trigger for a sample grants nothing the builder could not already do.
 
-A start that the trigger cannot serve answers 409 with `{"code", "message"}`, through the same `refusal_detail` the enable route uses. A policy denial while arming answers 403, as `/enable` does. On a kind that can listen, the code matches `blocked_actions.listen` on the trigger's read. For a trigger that waits on a reconnect, the route reads the connection the same way the read does, so a repaired connection answers `ready_to_resume`, not `needs_reconnect`.
+A start that the trigger cannot serve answers 409 with `{"code", "message"}`, through the same `refusal_detail` the enable route uses. A policy denial while arming answers 403 with the code `policy_blocked` or `governance_blocked`, as `/enable` does, and writes a `trigger:policy_denied` audit row with the purpose `enable` even when the optional authorization audit is off. A blocked integration action answers 403 with its `error_code` and `provider`, also as `/enable` does. On a kind that can listen, the code matches `blocked_actions.listen` on the trigger's read. For a trigger that waits on a reconnect, the route reads the connection the same way the read does, so a repaired connection answers `ready_to_resume`, not `needs_reconnect`.
 
 | Code | When |
 |---|---|
@@ -232,12 +244,19 @@ A refused start shows an error notice. When the 409 code is a trigger state reas
 
 - An ended window is disarmed at the next source maintenance tick, so the trigger stays on for up to one poll interval after the window ends. `DELETE /capture` disarms right away.
 - A trigger paused by a canvas change (`source_settings_changed`) returns as `paused`. Its reason then reads `paused`.
-- A sample event still passes the policy check and the connection preflight. A denial there acts as it does for a run: it can pause the trigger or move it to `needs_reconnect`, and the disarm then leaves that state alone.
+- A sample event still passes the policy check and the connection preflight. A denial there acts as it does for a run. A policy denial pauses the trigger, and the disarm leaves that pause alone. A connection denial moves it to `needs_reconnect`, and the disarm returns it to `restore_state` with the error kept.
 - Test events and replays run during a sample-only window, as they do on a trigger that is on.
 - Queued rows in an open window that the owner turns on run once the window becomes `observe`.
-- While `listening_for_sample` applies, the trigger's reason does not show `listener_unavailable`. The start already refuses a window that no listener could fill.
+- While `listening_for_sample` applies, the trigger's reason does not show `listener_unavailable`. The `listen` capability still reads the listener finding, so it is blocked with `listener_unavailable`, as the start route refuses it.
+- A `pending` trigger restored from `error` or `needs_reconnect` reads `config_invalid`, and blocks `listen`, until a save clears its error.
 
 ## Not covered here
 
 - A PostgreSQL race test for two concurrent claims. The guarded update is the same shape the dispatcher's event fence uses.
-- End-to-end tests of sample-only mode for WhatsApp, and for providers that expand source hints, such as Microsoft and Google. The GitHub, Slack, and inbound webhook paths have tests.
+- A PostgreSQL test of the lock order between cancel and enable. A unit test checks that a cancel locks the trigger before it writes the window.
+- Arm and disarm tests for most transports. These have one:
+  - GitHub: a real hook is created, a signed delivery is kept, a delivery claimed before the disarm is kept rather than deferred, and the cleanup pass deletes the hook.
+  - Slack Events API: arming, disarming, a refused arm, and a save that breaks and fixes the configuration during a window. These tests check the trigger's state, not Slack's app registration.
+  - Inbound webhook: the service and API tests.
+- These transports have no sample-only arm and disarm test: Slack Socket Mode, Microsoft and Google push and poll (the providers that expand source hints), GitLab, Jira, Confluence, Salesforce, ServiceNow, Discord Gateway, Telegram, and WhatsApp.
+- Playwright specs for sample-only listening are written against the stateful mock but were not run.
