@@ -214,7 +214,17 @@ The field shows one of these under the picker:
   scope. The button opens the same dialog as the dropdown's **Add connection**,
   over the canvas and scoped to the flow. It appears only after the
   connection list has loaded, so a builder who already has a usable
-  connection never sees it flash.
+  connection never sees it flash. It also appears only when a new connection
+  could fill the field. A connection the builder creates belongs to the
+  builder, and only a superuser can share one with the instance. So the
+  button stays hidden on another builder's flow when the field needs the
+  flow owner's connection (`ownership_mode="user"`), and for a non-superuser
+  when the field needs an instance connection. The dropdown still offers
+  **Add connection** in both cases.
+
+  Every empty field's button has the same accessible name, **Add
+  connection**. Its `aria-describedby` points at the field's label, which
+  names the provider, so a screen reader user can tell the buttons apart.
 - The restricted reason, when the provider is in `restricted`:
 
   > Your organization has turned off Jira Cloud. Contact your administrator.
@@ -227,9 +237,9 @@ The field shows one of these under the picker:
   "unavailable" text for these cases. An older server that omits
   `restricted_providers` gets the generic text.
 
-The dropdown's empty state uses the provider's display name, such as "No
-Google connections yet.", and falls back to the provider ID while the catalog
-loads.
+The closed picker's label and the dropdown's empty state use the provider's
+display name, such as "Select a Google connection" and "No Google connections
+yet.", and fall back to the provider ID while the catalog loads.
 
 When the dialog closes, focus returns to the control that opened it. After a
 new usable connection is selected, the inline button is gone, so focus returns
