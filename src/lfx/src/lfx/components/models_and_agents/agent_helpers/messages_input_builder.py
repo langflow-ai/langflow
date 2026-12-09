@@ -9,6 +9,7 @@ from collections.abc import Iterable
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
+from lfx.base.agents.utils import history_item_to_lc_message, system_messages_first
 from lfx.log.logger import logger
 from lfx.schema.data import Data
 from lfx.schema.message import Message
@@ -22,7 +23,7 @@ def build_initial_messages(
     chat_history: list[Data] | list[Message] | Data | Iterable[Data | Message] | None,
 ) -> list[BaseMessage]:
     """Convert (input_value, chat_history) into the messages list expected by create_agent."""
-    messages: list[BaseMessage] = []
+    history: list[BaseMessage] = []
 
     if chat_history is not None:
         for item in _normalize_history(chat_history):
@@ -31,8 +32,9 @@ def build_initial_messages(
                 continue
             converted = _safe_to_lc_message(item)
             if converted is not None:
-                messages.append(converted)
+                history.append(converted)
 
+    messages = system_messages_first(history)
     if not _append_input(messages, input_value):
         # No fresh user turn: inject a deterministic prompt — blank content or a tail
         # AIMessage makes providers fail or silently re-run earlier tool calls.
@@ -95,7 +97,7 @@ def _safe_to_lc_message(item: Data | Message) -> BaseMessage | None:
     `ValueError` so genuine bugs in `to_lc_message` implementations still surface.
     """
     try:
-        return item.to_lc_message()
+        return history_item_to_lc_message(item)
     except ValueError as exc:
         logger.warning(f"Skipping malformed chat_history item ({type(item).__name__})", exc_info=exc)
         return None
