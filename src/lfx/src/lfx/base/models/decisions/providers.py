@@ -369,11 +369,14 @@ def evaluate_provider(
     if not math.isfinite(timeout) or timeout <= 0 or timeout > MAX_TIMEOUT:
         msg = f"Timeout (seconds) must be more than 0 and at most {MAX_TIMEOUT}."
         raise DecisionConfigurationError(msg)
+    headers = {"Authorization": f"Bearer {api_key}"}
+    if provider == "Perplexity":
+        headers["X-Pplx-Integration"] = "langflow"
     try:
         response = provider_safe_httpx_post(
             ENDPOINTS[provider],
             json=payload,
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=headers,
             timeout=timeout,
             follow_redirects=False,
         )
