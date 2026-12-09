@@ -131,16 +131,21 @@ In the events drawer, a test row is tagged **Test (synthetic)**, and the capture
 
 - **Idle:** a **Listen for test event** button. When the server blocks `listen`, the button stays focusable, shows the reason in its tooltip, and sends nothing. For example, a paused trigger says "Resume the trigger first."
 - **Listening:** a status line, a sentence that says the event also runs the flow, a "Stops in m:ss" countdown, and a **Stop listening** button. When the trigger reports `listener_unavailable`, the status adds that reason, and the window stays open.
-- **Ended:** one line per outcome. A capture names the provider and says the event also ran the flow. A cancel says "Stopped listening." A timeout says how many minutes the window listened and what to check. A failure shows the trigger's state reason and its stored error.
+- **Ended:** one line per outcome. A capture names the provider and says the event also ran the flow. A cancel says "Stopped listening." A timeout says how many minutes the window listened and what to check. A failure shows the state reason the window ended with. The trigger's stored error follows only while the trigger still has that reason, so a later error never appears under an earlier failure.
+- **Stopped trigger:** a window that is still open on a trigger that left `active` can no longer capture an event. The control shows the failure that the maintenance pass will record, with the trigger's state reason, instead of "Listening".
 - **View sample** opens the drawer on `sample_event_id` whenever one exists and no window is open.
+
+An ended window's outcome stays on the node for one hour after `ended_at`. The outcome of a window that the node watched while it listened stays until the node unmounts. An older outcome is hidden, so a builder who returns a week later sees an idle control, not last week's result. **View sample** stays either way.
 
 The status lines sit in an `aria-live="polite"` region that stays mounted, so each change of state is announced once. The countdown is a `role="timer"` element outside that region, so it is not read aloud every second. The listening icon pulses only under `motion-safe`.
 
 The control counts down on the browser's clock from `expires_at`. A window past its expiry reads as timed out before the next poll confirms it, the same rule the server applies on read.
 
+The server's answer, not the browser's clock, picks the button. **Stop listening** shows while the server offers `stop_listening`, and **Listen for test event** shows while it offers `listen`. If the browser's clock runs ahead of the server, the status can read as timed out while **Stop listening** is still offered. The builder can then cancel a window that the server still holds open.
+
 ### Badge
 
-While a window is open, the node badge reads **Listening** in the trigger state's own style. The badge popover offers the same Listen or Stop listening button beside **Send test event**.
+While a window is open on an `active` trigger, the node badge reads **Listening** in the trigger state's own style. Once the trigger leaves `active`, the badge reads the trigger's state, such as **Paused**, even before the maintenance pass ends the window. The badge popover offers the same Listen or Stop listening button beside **Send test event**.
 
 ### Opening the sample
 
