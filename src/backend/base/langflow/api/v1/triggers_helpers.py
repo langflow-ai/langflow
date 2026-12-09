@@ -135,22 +135,7 @@ async def present(
         for row, _flow, _owner in rows
         if row.state == TriggerState.NEEDS_RECONNECT.value and row.connection_id is not None
     }
-    # Only non-secret metadata is loaded, once for the whole page. Keeping the
-    # rows here also lets readiness validators use the session's identity map.
-    connections = (
-        {
-            connection.id: (connection, credential_updated_at)
-            for connection, credential_updated_at in (
-                await session.exec(
-                    select(Connection, ConnectionSecret.updated_at)
-                    .outerjoin(ConnectionSecret, ConnectionSecret.connection_id == Connection.id)
-                    .where(col(Connection.id).in_(connection_ids))
-                )
-            ).all()
-        }
-        if connection_ids
-        else {}
-    )
+    connections = await _connection_metadata(session, connection_ids)
     resume_blocks = await _canvas_resume_blocks(session, rows)
     unheard = await _without_a_listener(session, rows)
     # One query each for the page's newest captures and samples, never one per trigger.
@@ -317,6 +302,41 @@ async def _canvas_resume_blocks(
         except CodedTriggerError:
             blocks[flow_id] = TriggerReason.MULTIPLE_TRIGGERS
     return blocks
+
+
+async def _connection_metadata(
+    session: AsyncSession, connection_ids: set[UUID]
+) -> dict[UUID, tuple[Connection, datetime | None]]:
+    """Each connection with the time its credential was last stored, in one query.
+
+    Only non-secret metadata is loaded. Keeping the rows in the session also
+    lets readiness validators use its identity map.
+    """
+    if not connection_ids:
+        return {}
+    statement = (
+        select(Connection, ConnectionSecret.updated_at)
+        .outerjoin(ConnectionSecret, col(ConnectionSecret.connection_id) == col(Connection.id))
+        .where(col(Connection.id).in_(connection_ids))
+    )
+    return {
+        connection.id: (connection, credential_updated_at)
+        for connection, credential_updated_at in (await session.exec(statement)).all()
+    }
+
+
+async def recovery_reason_for(session: AsyncSession, row: Trigger) -> TriggerReason | None:
+    """The connection recovery reason ``present`` gives ``row``, or ``None`` when it needs no reconnect.
+
+    A route that refuses ``row`` passes it to ``trigger_reason`` so the refusal
+    uses the reason the trigger's badge shows. For example, a trigger whose
+    connection was repaired reads ``ready_to_resume``, not ``needs_reconnect``.
+    """
+    if row.state != TriggerState.NEEDS_RECONNECT.value:
+        return None
+    connections = await _connection_metadata(session, {row.connection_id} if row.connection_id is not None else set())
+    connection, credential_updated_at = connections.get(row.connection_id, (None, None))
+    return await _connection_recovery_reason(session, row, connection, credential_updated_at)
 
 
 async def _connection_recovery_reason(

@@ -35,6 +35,7 @@ from langflow.api.v1.triggers_helpers import (
     present,
     present_events,
     present_one,
+    recovery_reason_for,
 )
 from langflow.services.auth.utils import get_current_active_superuser
 from langflow.services.authorization import FlowAction, ensure_flow_permission
@@ -665,9 +666,12 @@ async def start_trigger_capture(
         service=service, session=session, user=current_user, trigger_id=trigger_id, action=FlowAction.WRITE
     )
     timeout_s = (payload or TriggerCaptureStart()).timeout_s
+    # A refusal carries the reason the badge shows, which for a trigger waiting
+    # on a reconnect depends on its connection's current state.
+    recovery_reason = await recovery_reason_for(session, row)
     try:
         started, created = await capture.start_capture(
-            session, trigger_id=row.id, user_id=current_user.id, timeout_s=timeout_s
+            session, trigger_id=row.id, user_id=current_user.id, timeout_s=timeout_s, recovery_reason=recovery_reason
         )
     except TriggerNotFoundError as exc:
         raise _not_found() from exc

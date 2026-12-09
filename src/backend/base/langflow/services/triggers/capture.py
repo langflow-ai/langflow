@@ -252,17 +252,24 @@ async def _finish(
     return True
 
 
-async def _require_can_listen(session: AsyncSession, row: Trigger) -> None:
+async def _require_can_listen(
+    session: AsyncSession, row: Trigger, *, recovery_reason: TriggerReason | None = None
+) -> None:
     """Refuse a start the trigger could never serve, with the reason its badge already shows.
 
     Only a trigger that is on can listen, because an ``observe`` capture adds
     nothing to delivery. A trigger fed only by the listener process also needs a
     listener running, or the window would expire without a chance of an event.
+
+    ``recovery_reason`` is the caller's reading of the trigger's connection, as
+    ``trigger_capabilities`` takes it. Without it, a trigger that waits on a
+    reconnect would be refused with ``needs_reconnect`` even when its badge
+    shows ``ready_to_resume`` or ``consent_required``.
     """
     if row.kind in CAPTURE_UNSUPPORTED_KINDS:
         raise CaptureRefusedError(TriggerReason.LISTEN_UNSUPPORTED)
     if row.state != TriggerState.ACTIVE.value:
-        raise CaptureRefusedError(trigger_reason(row) or TriggerReason.ERROR)
+        raise CaptureRefusedError(trigger_reason(row, recovery_reason=recovery_reason) or TriggerReason.ERROR)
     from langflow.services.triggers.listeners.availability import listener_running, needs_listener
 
     if needs_listener(row) and not await listener_running(session):
@@ -270,14 +277,20 @@ async def _require_can_listen(session: AsyncSession, row: Trigger) -> None:
 
 
 async def start_capture(
-    session: AsyncSession, *, trigger_id: UUID, user_id: UUID | None, timeout_s: int
+    session: AsyncSession,
+    *,
+    trigger_id: UUID,
+    user_id: UUID | None,
+    timeout_s: int,
+    recovery_reason: TriggerReason | None = None,
 ) -> tuple[TriggerCapture, bool]:
     """Open a listening window on the trigger, or return the one already open.
 
     Returns ``(capture, created)``. The trigger's write lock serializes this
     with a concurrent start and with state changes, so the state checked here is
     the state the window opens against. An open window that has run out of time
-    is recorded as timed out and replaced.
+    is recorded as timed out and replaced. ``recovery_reason`` only changes the
+    code a refusal carries; see :func:`_require_can_listen`.
 
     ``started_at`` comes from the database clock, the same clock that stamps a
     ledger row's ``created_at``, so the "created after the window opened" rule
@@ -286,7 +299,7 @@ async def start_capture(
     row = await lock_trigger(session, trigger_id)
     if row is None:
         raise TriggerNotFoundError(str(trigger_id))
-    await _require_can_listen(session, row)
+    await _require_can_listen(session, row, recovery_reason=recovery_reason)
     now = _now()
     current = await open_capture(session, row.id)
     if current is not None:

@@ -49,12 +49,12 @@ All routes live under `/api/v1/triggers` and use the existing trigger route guar
 
 Starting and canceling need flow write rather than execute, because neither runs the flow.
 
-A start that the trigger cannot serve answers 409 with `{"code", "message"}`, through the same `refusal_detail` the enable route uses:
+A start that the trigger cannot serve answers 409 with `{"code", "message"}`, through the same `refusal_detail` the enable route uses. On a kind that can listen, the code matches `blocked_actions.listen` on the trigger's read. For a trigger that waits on a reconnect, the route reads the connection the same way the read does, so a repaired connection answers `ready_to_resume`, not `needs_reconnect`.
 
 | Code | When |
 |---|---|
 | `listen_unsupported` | A `schedule` or `listener_selftest` trigger. Neither receives provider events. The message suggests a test event instead. |
-| `pending`, `paused`, `source_settings_changed` | The trigger is not on. The message asks the builder to turn it on. |
+| `pending`, `paused`, `source_settings_changed`, `ready_to_resume` | The trigger is not on. The message asks the builder to turn it on. |
 | `paused_by_admin`, `node_removed`, `config_invalid`, `needs_reconnect`, `consent_required`, `error`, `expired`, `dead` | The trigger's own state reason. |
 | `listener_unavailable` | The trigger is fed only by `langflow listeners`, and no listener process serves this database. The window could only time out. |
 

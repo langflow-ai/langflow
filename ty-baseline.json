@@ -5600,18 +5600,6 @@
     "src/backend/base/langflow/api/v1/triggers_helpers.py": [
       {
         "rule": "invalid-argument-type",
-        "startColumn": 49,
-        "endColumn": 96,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 49,
-        "endColumn": 96,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
         "startColumn": 45,
         "endColumn": 67,
         "lineCount": 1
