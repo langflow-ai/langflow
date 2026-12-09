@@ -573,9 +573,6 @@ async def _new_flow(
             db_flow.id = effective_id
 
         db_flow.updated_at = datetime.now(timezone.utc)
-        # Stamped at creation so the very first concurrent edit is already protected;
-        # without it a brand-new flow has nothing to compare and saves unconditionally.
-        db_flow.version_token = uuid4()
         db_flow.last_modified_by = user_id
         await _validate_and_assign_folder(session, db_flow, owner_id, widen_for_authz=widen_for_authz)
 

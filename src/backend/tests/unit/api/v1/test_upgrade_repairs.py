@@ -14,7 +14,7 @@ from langflow.services.flow_repair import service
 from langflow.services.flow_repair.planning import data_digest
 from langflow.services.flow_repair.retention import REPAIR_RETENTION_REASON
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
-from sqlmodel import select
+from sqlmodel import select, update
 
 from tests.unit.services.flow_repair.test_planning import graph, node, registry
 
@@ -61,11 +61,13 @@ async def _flow(owner_id, *, data=None, token=True, **kwargs):
             name=f"repair-flow-{uuid4()}",
             user_id=owner_id,
             data=data if data is not None else graph(),
-            version_token=uuid4() if token else None,
             **kwargs,
         )
         session.add(row)
         await session.flush()
+        if not token:
+            # The insert default replaces an explicit None, so an UPDATE stands in for a pre-token row.
+            await session.exec(update(Flow).where(Flow.id == row.id).values(version_token=None))
         return row.id
 
 

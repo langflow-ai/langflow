@@ -257,10 +257,13 @@ class Flow(FlowBase, table=True):  # type: ignore[call-arg]
     )
     revoked_public_share_id: UUID | None = Field(default=None, nullable=True)
     folder: Optional["Folder"] = Relationship(back_populates="flows")
+    # The factory is also the column's insert default, and an INSERT leaves out None values,
+    # so a creation path that passes version_token=None still gets a token. The column stays
+    # nullable while a 1.13 instance can still write to the same database during an upgrade.
     version_token: UUID | None = Field(
-        default=None,
+        default_factory=uuid4,
         nullable=True,
-        description="Rotated whenever data changes. NULL means the row predates preconditions.",
+        description="Rotated whenever data changes. NULL only on a row an older release created.",
     )
     last_modified_by: UUID | None = Field(
         default=None,
