@@ -143,7 +143,7 @@ To resolve this error, clear Langflow Desktop's Python virtual environment:
 3. Delete the `venv` or `python_env` folder.
 4. Restart Langflow Desktop.
 
-If the issue persists, ensure you have installed Python 3.11–3.14 (3.15 is in preview), and it is accessible by your Langflow installation. If the Python version is correct, try reinstalling Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
+If the issue persists, ensure you have installed Python 3.11 through 3.14 and that your Langflow installation can access it. If the Python version is correct, try reinstalling Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
 
 ### Langflow startup failed
 
@@ -213,7 +213,7 @@ To resolve this error, do the following:
 4. Delete the `venv` or `python_env` folder in the Langflow Desktop data directory.
 5. Restart Langflow Desktop.
 
-If the issue persists, ensure Python 3.11–3.14 is installed and accessible (3.15 is in preview), or reinstall Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
+If the issue persists, ensure Python 3.11 through 3.14 is installed and accessible, or reinstall Langflow Desktop from [langflow.org/desktop](https://langflow.org/desktop).
 
 ### Python environment failed: Python check failed
 
@@ -505,18 +505,17 @@ Your flows are still in the database. They belong to the account that auto-login
 If startup exits, set `LANGFLOW_SUPERUSER_PASSWORD` before you start Langflow. If sign-in still fails, temporarily re-enable auto-login and set a password on that same account:
 
 1. Back up the database and configuration directory.
-2. Stop Langflow. Set `LANGFLOW_AUTO_LOGIN=true` in the environment or `.env` file, then start Langflow with the same database and configuration directory. Keep the instance restricted to trusted local access until you finish.
-3. Request an auto-login token, and copy the `access_token` value from the response:
+2. Stop Langflow. Set `LANGFLOW_AUTO_LOGIN=true` in the environment or `.env` file. If `LANGFLOW_COOKIE_DOMAIN` is set, unset it until step 6, because curl doesn't save a cookie whose domain doesn't match `localhost`. Then start Langflow with the same database and configuration directory. Keep the instance restricted to trusted local access until you finish.
+3. Request an auto-login session, and save its cookies to a file. The response sets the session in cookies and doesn't include a token in its body.
 
     ```bash
-    curl -s http://localhost:7860/api/v1/auto_login
+    curl -s -c langflow-cookies.txt http://localhost:7860/api/v1/auto_login
     ```
 
 4. Get the account's ID, and copy the `id` value from the response:
 
     ```bash
-    curl -s http://localhost:7860/api/v1/users/whoami \
-      -H "Authorization: Bearer ACCESS_TOKEN"
+    curl -s -b langflow-cookies.txt http://localhost:7860/api/v1/users/whoami
     ```
 
 5. Set a strong password on that account. Don't use the legacy default value `langflow`. Read the password into a variable so that it isn't stored in your shell history, and avoid `"` and `\` characters, which break the JSON body.
@@ -524,12 +523,12 @@ If startup exits, set `LANGFLOW_SUPERUSER_PASSWORD` before you start Langflow. I
     ```bash
     read -rs NEW_PASSWORD
     curl -s -X PATCH http://localhost:7860/api/v1/users/USER_ID \
-      -H "Authorization: Bearer ACCESS_TOKEN" \
+      -b langflow-cookies.txt \
       -H "Content-Type: application/json" \
       -d "{\"password\": \"$NEW_PASSWORD\"}"
     ```
 
-6. Stop Langflow. Remove `LANGFLOW_AUTO_LOGIN=true` or set it to `false`. If the account's username isn't `langflow`, set `LANGFLOW_SUPERUSER` to it. Set `LANGFLOW_SUPERUSER_PASSWORD` to the password from step 5. Startup requires this variable, but it doesn't overwrite the password you just set.
+6. Stop Langflow, and delete `langflow-cookies.txt`. Remove `LANGFLOW_AUTO_LOGIN=true` or set it to `false`, and restore `LANGFLOW_COOKIE_DOMAIN` if you unset it. If the account's username isn't `langflow`, set `LANGFLOW_SUPERUSER` to it. Set `LANGFLOW_SUPERUSER_PASSWORD` to the password from step 5. Startup requires this variable, but it doesn't overwrite the password you just set.
 7. Start Langflow, sign in with that username and password, and verify that your existing flows are present.
 
 Don't delete the database or reinstall Langflow to regain access, because that can permanently remove your flows.

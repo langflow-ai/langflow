@@ -17,7 +17,7 @@ A Redis-backed job queue stores build events in [Redis Streams](https://redis.io
 To configure a multi-worker Langflow process, follow the steps to enable the Redis job queue.
 
 :::note
-The Redis job queue covers the v1 build endpoints (`/api/v1/build/*`). It has no effect on background runs of the v2 workflows API, which are configured separately with `LANGFLOW_BACKGROUND_BACKEND`. See [Scale background runs](#scale-background-runs).
+The Redis job queue covers the v1 build endpoints (`/api/v1/build/*`). It has no effect on background runs of the v2 Workflow API, which are configured separately with `LANGFLOW_BACKGROUND_BACKEND`. See [Scale background runs](#scale-background-runs).
 :::
 
 After the Redis job queue is configured, you can optionally follow [recommended Gunicorn settings](#recommended-gunicorn-settings) to reduce memory use and keep workers healthy. This tuning applies to Linux production hosts only. On Windows and macOS, `langflow run` uses a single Uvicorn process.
@@ -373,7 +373,7 @@ For more information, see [Login rate limiting](/api-keys-and-authentication#log
 
 ### Background run settings
 
-These settings control background runs of the v2 workflows API. For details, see [Scale background runs](#scale-background-runs).
+These settings control background runs of the v2 Workflow API. For details, see [Scale background runs](#scale-background-runs).
 
 | Variable | Default | Description |
 |---|---|---|

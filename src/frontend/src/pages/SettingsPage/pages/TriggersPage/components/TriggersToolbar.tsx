@@ -1,6 +1,7 @@
 import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
 import type { TriggerStateFilter } from "@/components/core/triggers/helpers/filter-triggers";
+import { providerFilterKey } from "@/components/core/triggers/helpers/trigger-presentation";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -118,7 +119,7 @@ export function TriggersToolbar({
             </SelectItem>
             {providers.map((id) => (
               <SelectItem key={id} value={id}>
-                {t(`triggers.provider.${id}`, { defaultValue: id })}
+                {t(providerFilterKey(id), { defaultValue: id })}
               </SelectItem>
             ))}
           </SelectContent>
