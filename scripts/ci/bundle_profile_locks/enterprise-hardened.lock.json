@@ -208,9 +208,9 @@
       "providers": [
         "lfx-servicenow"
       ],
-      "requested": ">=0.1.1,<1.0.0",
-      "requirement": "lfx-servicenow==0.1.1",
-      "resolved_version": "0.1.1"
+      "requested": ">=0.2.0,<1.0.0",
+      "requirement": "lfx-servicenow==0.2.0",
+      "resolved_version": "0.2.0"
     },
     {
       "distribution": "lfx-slack",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:3fbd5ee1dd9da97f",
+  "profile_digest": "sha256:d1efa66e6cc54ea0",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
