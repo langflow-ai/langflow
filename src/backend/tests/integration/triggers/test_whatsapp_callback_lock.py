@@ -82,6 +82,8 @@ async def member(session, owner, *, state="active"):
         config={"mechanism_id": "whatsapp.webhook"},
         connection_id=saved.id,
         public_id=uuid4().hex,
+        # Enabling mints the signing secret, so a pending member is mid-enable, not only saved.
+        signing_secret_encrypted=f"synthetic-envelope-{uuid4().hex}",  # pragma: allowlist secret
         state=state,
     )
     session.add(trigger)
