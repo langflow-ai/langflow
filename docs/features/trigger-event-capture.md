@@ -2,11 +2,16 @@
 
 A builder can listen for one real event on a trigger while building its flow. The first real event the trigger runs inside a listening window becomes the trigger's sample, so the builder can inspect the fields a provider actually sends instead of the synthetic body of a test event.
 
-This note covers the backend (the capture table, four routes, the dispatcher hook, and the capability answers) and the frontend (the node control, the badge, and the events drawer). Listening on a trigger that is not on, called sample-only mode, is not part of this change.
+This note covers the backend (the capture table, four routes, the dispatcher hook, and the capability answers) and the frontend (the node control, the badge, and the events drawer). It also covers sample-only mode, which lets a builder listen on a trigger that is not on without running the flow.
 
 ## Behavior
 
-A capture is a listening window on one trigger. The window opens in `observe` mode, which requires the trigger to be on (`active`). Observe mode never changes delivery. The event that becomes the sample runs the flow exactly as it would have without the capture. Nothing is held back, consumed, or run twice.
+A capture is a listening window on one trigger. It opens in one of two modes, chosen by the trigger's state when the builder starts listening:
+
+- **`observe`**, on a trigger that is on (`active`). Observe mode never changes delivery. The event that becomes the sample runs the flow exactly as it would have without the capture. Nothing is held back, consumed, or run twice.
+- **`sample_only`**, on a trigger its owner left `pending` or `paused`. Listening turns the trigger on for the window only, and no event in the window runs the flow. See [Sample-only mode](#sample-only-mode).
+
+The rest of this section describes `observe` mode.
 
 An event fills a window only when all of these are true:
 
@@ -37,9 +42,60 @@ Every transition out of `listening` is a conditional update guarded on `state = 
 | The timeout passes | Source maintenance pass, or a later start or cancel | `timed_out` | `timed_out` |
 | The trigger leaves `active` | Source maintenance pass | `failed` | The trigger's state reason, such as `paused` or `needs_reconnect` |
 
+A `sample_only` window also stays open while the trigger it armed is `pending` with no error, because a push source stays `pending` until its subscription completes.
+
 The maintenance pass runs first in the dispatcher's source-maintenance tick. Reads report an open window past its expiry as `timed_out` before that pass records it. A client never counts below zero, even when no instance runs the dispatcher.
 
 The default timeout is 600 seconds. A client may choose 60 to 1,800 seconds.
+
+## Sample-only mode
+
+A builder often wires a trigger before they want it to run. Sample-only mode lets them listen for a real event on that trigger without turning it on for good and without running the flow.
+
+### Arming
+
+`POST /capture` on a trigger that is not on arms it for the window. Only a state the owner chose qualifies:
+
+| State | Reasons that can arm |
+|---|---|
+| `pending` | `pending`, `ready_to_resume` |
+| `paused` | `paused`, `source_settings_changed` |
+
+Every other state and reason is refused with its own code, as before. That covers an admin pause, a removed node, invalid settings, a revoked connection, an error, an expired subscription, and a dead trigger. Each needs its own fix first, and a sample window never overrides it.
+
+Arming goes through `TriggerService.enable`, the same path as `POST /enable`. It runs the trigger policy check with the `enable` purpose, the canvas and node checks, the connection admission checks, and the provider's `prepare` step. A refusal there refuses the start the same way `/enable` refuses: 403 for a policy denial, with the denial recorded, and 409 for any other reason. Nothing is armed and no window opens.
+
+The new window records the state to return to in `restore_state`, and `listen_start` audits it. Arming and the window commit together. A push source stays `pending` after the commit and subscribes the way `/enable` does. If the subscription fails, the window ends as `failed` with `end_reason` `error`, and the trigger goes back to `restore_state` with no error.
+
+### What happens to events
+
+While a `sample_only` window holds the trigger on, the dispatcher keeps each real event and never runs it:
+
+1. The dispatcher reads the trigger's windows once, by the event's `created_at`. Test and replay rows skip the read and run as they always do.
+2. The event passes the same hint expansion, delivery filter, policy check, and connection preflight a run would. An event the trigger would drop is dropped, not kept.
+3. Instead of submitting a run, the dispatcher marks the event `skipped` with the error `sample_only`. No run quota is reserved.
+4. The first such event fills the window, so it becomes the sample.
+
+Every later event in the window is kept the same way. An event that arrives after the window ended, while the trigger is still held on, is kept too. So is a row the dispatcher claimed before a disarm and processed after it. The dispatcher matches such a row to its window by when the row was created.
+
+### Disarming
+
+A window holds its trigger on until it is disarmed. Disarming takes the trigger's write lock, as `/disable` does, and has two steps:
+
+1. When the trigger is still in the state the window armed it into, it returns to `restore_state` through `revoke_for_trigger`. For a source provider, that enqueues the same provider cleanup a pause enqueues, so the remote webhook or subscription is removed.
+2. Every queued, non-test row created during the window is marked `skipped` with `sample_only`. A row left `pending` would otherwise wait forever on a trigger that is no longer on.
+
+`DELETE /capture` disarms right away, including a window that already ended. Otherwise the source maintenance tick disarms each ended window after it ends stale windows, and the cleanup pass at the end of the same tick removes the remote subscription.
+
+A trigger that left the armed state for another reason keeps that state. For example, an owner or admin pause, a `needs_reconnect`, or an error is never undone by a disarm.
+
+### Turning the trigger on
+
+`TriggerService.enable` hands a held trigger to its owner. An open `sample_only` window becomes an `observe` window, so the builder keeps listening and later events run. An ended window stops holding the trigger, and the rows it kept stay `skipped`.
+
+### Listening again
+
+Starting again while an ended window still holds the trigger on keeps the trigger on. The new window carries the earlier `restore_state`, and the earlier window is disarmed at the new window's `started_at`, so no event falls between the two.
 
 ## API
 
@@ -47,20 +103,20 @@ All routes live under `/api/v1/triggers` and use the existing trigger route guar
 
 | Route | Permission | Behavior |
 |---|---|---|
-| `POST /{trigger_id}/capture` | Flow write | Opens a window and answers 201, or returns the open one with 200. The body is optional: `{"timeout_s": 600}`. Audits `trigger:listen_start` when it opens a window. |
+| `POST /{trigger_id}/capture` | Flow write | Opens a window and answers 201, or returns the open one with 200. On a trigger that is not on, arms it for a `sample_only` window. The body is optional: `{"timeout_s": 600}`. Audits `trigger:listen_start` when it opens a window, with `mode` and, for a sample-only window, `restore_state`. |
 | `GET /{trigger_id}/capture` | Flow read | The newest capture, open or ended, with the captured event embedded as `event`. Answers 404 when the trigger has never listened. |
-| `DELETE /{trigger_id}/capture` | Flow write | Stops listening. Answers 204 whether or not a window was open. Audits `trigger:listen_cancel` only when it ended a window. |
+| `DELETE /{trigger_id}/capture` | Flow write | Stops listening, and disarms a trigger a sample-only window holds on. Answers 204 whether or not a window was open. Audits `trigger:listen_cancel` only when it ended a window. |
 | `GET /{trigger_id}/events/{event_id}` | Flow read | One ledger row, scoped to its trigger. Lets a client open a sample that is past the first page of events. An event of another trigger is 404. |
 
-Starting and canceling need flow write rather than execute, because neither runs the flow.
+Starting and canceling need flow write rather than execute, because neither runs the flow. Flow write is also what `/enable` needs, so arming a trigger for a sample grants nothing the builder could not already do.
 
-A start that the trigger cannot serve answers 409 with `{"code", "message"}`, through the same `refusal_detail` the enable route uses. On a kind that can listen, the code matches `blocked_actions.listen` on the trigger's read. For a trigger that waits on a reconnect, the route reads the connection the same way the read does, so a repaired connection answers `ready_to_resume`, not `needs_reconnect`.
+A start that the trigger cannot serve answers 409 with `{"code", "message"}`, through the same `refusal_detail` the enable route uses. A policy denial while arming answers 403, as `/enable` does. On a kind that can listen, the code matches `blocked_actions.listen` on the trigger's read. For a trigger that waits on a reconnect, the route reads the connection the same way the read does, so a repaired connection answers `ready_to_resume`, not `needs_reconnect`.
 
 | Code | When |
 |---|---|
 | `listen_unsupported` | A `schedule` or `listener_selftest` trigger. Neither receives provider events. The message suggests a test event instead. |
-| `pending`, `paused`, `source_settings_changed`, `ready_to_resume` | The trigger is not on. The message asks the builder to turn it on. |
 | `paused_by_admin`, `node_removed`, `config_invalid`, `needs_reconnect`, `consent_required`, `error`, `expired`, `dead` | The trigger's own state reason. |
+| Any `/enable` refusal code, such as `multiple_triggers` or `background_runs_not_allowed` | Arming for a sample-only window was refused. |
 | `listener_unavailable` | The trigger is fed only by `langflow listeners`, and no listener process serves this database. The window could only time out. |
 
 Every trigger read (`TriggerRead`) also carries two new fields, filled with one batched query per page:
@@ -74,11 +130,15 @@ Every trigger read (`TriggerRead`) also carries two new fields, filled with one 
 
 - Absent for `schedule` and `listener_selftest` kinds, as `rotate_secret` is absent for every kind except the inbound webhook.
 - `listen` is allowed on an `active` trigger for a caller with flow write.
-- `listen` is blocked with the trigger's state reason when it is not `active`. A state reason outranks a caller reason, as it does for the other actions.
+- `listen` is allowed on a trigger that can arm for a sample, as listed in [Arming](#arming). Whatever blocks `resume` blocks it too, such as `multiple_triggers`.
+- `listen` is blocked with the trigger's state reason on any other trigger that is not `active`. A state reason outranks a caller reason, as it does for the other actions.
 - `listen` is blocked with `listener_unavailable` when no listener process serves a listener-fed trigger.
 - `stop_listening` replaces `listen` while a window is open. It stays available after the trigger stops, because canceling only ends the window.
 
-`TriggerReason` gains `listen_unsupported`. It is used only as a refusal code for a start on a kind that cannot listen, never as a capability reason.
+`TriggerReason` gains two codes:
+
+- `listen_unsupported` is used only as a refusal code for a start on a kind that cannot listen, never as a capability reason.
+- `listening_for_sample` is the state reason of an `active` trigger that a sample-only window holds on. It outranks every other reason for an `active` row, including `listener_unavailable`. While it applies, the trigger offers `resume`, which turns it on for real, and hides `pause`, because the owner never turned it on.
 
 ## Data model
 
@@ -89,11 +149,12 @@ Revision `7ef5ddc25726` adds the `trigger_capture` table:
 | `id` | Primary key |
 | `trigger_id` | Cascades with the trigger |
 | `started_by_user_id` | Set to null when that user is removed or erased |
-| `mode` | `observe` or `sample_only`. Only `observe` is written today. |
+| `mode` | `observe` or `sample_only` |
 | `state` | `listening`, `captured`, `canceled`, `timed_out`, or `failed` |
 | `started_at` | Database clock, the same clock that stamps a ledger row's `created_at` |
 | `expires_at`, `ended_at` | Window bounds |
-| `disarmed_at`, `restore_state` | Reserved for sample-only mode. Unused today. |
+| `restore_state` | The trigger state a `sample_only` window returns its trigger to. Null on an `observe` window, and cleared when the owner turns the trigger on. |
+| `disarmed_at` | When a `sample_only` window stopped holding its trigger on. A window with `restore_state` set and `disarmed_at` null holds its trigger. |
 | `event_id` | The sample. Set to null when the ledger row is purged. |
 | `end_reason` | See the table in "How a window ends" |
 
@@ -121,7 +182,7 @@ The two actions sit side by side, and their copy keeps them apart:
 | Action | What it does | Tooltip |
 |---|---|---|
 | **Send test event** | Runs the flow with a synthetic example body. | "Runs the flow with a synthetic example event." |
-| **Listen for test event** | Waits for one real event from the provider. | "Waits for one real event from {provider}." |
+| **Listen for test event** | Waits for one real event from the provider. | "Waits for one real event from {provider}." On a trigger that is off: "Waits for one real event from {provider} and keeps it as a sample without running the flow." |
 
 In the events drawer, a test row is tagged **Test (synthetic)**, and the captured sample is tagged **Sample**.
 
@@ -129,10 +190,10 @@ In the events drawer, a test row is tagged **Test (synthetic)**, and the capture
 
 `TriggerListenControl` renders in the trigger node's body, under the Enabled controls. It renders nothing when the server offers neither action, so a Schedule trigger has no Listen control.
 
-- **Idle:** a **Listen for test event** button. When the server blocks `listen`, the button stays focusable, shows the reason in its tooltip, and sends nothing. For example, a paused trigger says "Resume the trigger first."
-- **Listening:** a status line, a sentence that says the event also runs the flow, a "Stops in m:ss" countdown, and a **Stop listening** button. When the trigger reports `listener_unavailable`, the status adds that reason, and the window stays open.
+- **Idle:** a **Listen for test event** button. When the server blocks `listen`, the button stays focusable, shows the reason in its tooltip, and sends nothing. For example, an admin-paused trigger says "Resume the trigger first."
+- **Listening:** a status line, a sentence that says whether the event also runs the flow or is kept as a sample, a "Stops in m:ss" countdown, and a **Stop listening** button. When the trigger reports `listener_unavailable`, the status adds that reason, and the window stays open.
 - **Ended:** one line per outcome. A capture names the provider and says the event also ran the flow. A cancel says "Stopped listening." A timeout says how many minutes the window listened and what to check. A failure shows the state reason the window ended with. The trigger's stored error follows only while the trigger still has that reason, so a later error never appears under an earlier failure.
-- **Stopped trigger:** a window that is still open on a trigger that left `active` can no longer capture an event. The control shows the failure that the maintenance pass will record, with the trigger's state reason, instead of "Listening".
+- **Stopped trigger:** a window that is still open on a trigger that left `active` can no longer capture an event. The control shows the failure that the maintenance pass will record, with the trigger's state reason, instead of "Listening". A `sample_only` window on a `pending` trigger with no error is still listening, because its push source is subscribing.
 - **View sample** opens the drawer on `sample_event_id` whenever one exists and no window is open.
 
 An ended window's outcome stays on the node for one hour after `ended_at`. The outcome of a window that the node watched while it listened stays until the node unmounts. An older outcome is hidden, so a builder who returns a week later sees an idle control, not last week's result. **View sample** stays either way.
@@ -143,9 +204,13 @@ The control counts down on the browser's clock from `expires_at`. A window past 
 
 The server's answer, not the browser's clock, picks the button. **Stop listening** shows while the server offers `stop_listening`, and **Listen for test event** shows while it offers `listen`. If the browser's clock runs ahead of the server, the status can read as timed out while **Stop listening** is still offered. The builder can then cancel a window that the server still holds open.
 
+### Enabled switch
+
+A trigger with the reason `listening_for_sample` is on only for the builder's window, so the node's **Enabled** switch reads as off. Turning it on calls `/enable`, which hands the trigger to its owner. The window keeps listening, and later events run.
+
 ### Badge
 
-While a window is open on an `active` trigger, the node badge reads **Listening** in the trigger state's own style. Once the trigger leaves `active`, the badge reads the trigger's state, such as **Paused**, even before the maintenance pass ends the window. The badge popover offers the same Listen or Stop listening button beside **Send test event**.
+While a window is open on an `active` trigger, the node badge reads **Listening** in the trigger state's own style. A trigger with the reason `listening_for_sample` never reads as **Active**: it uses the **Pending** style, and reads **Pending** once its window ends and until it is disarmed. Once the trigger leaves `active`, the badge reads the trigger's state, such as **Paused**, even before the maintenance pass ends the window. The badge popover offers the same Listen or Stop listening button beside **Send test event**.
 
 ### Opening the sample
 
@@ -163,7 +228,16 @@ The drawer accepts an `initialEventId`. When that event is past the loaded page,
 
 A refused start shows an error notice. When the 409 code is a trigger state reason, the notice uses the same words as the Listen button's tooltip. Any other code falls back to the general refusal text.
 
+## Known limits
+
+- An ended window is disarmed at the next source maintenance tick, so the trigger stays on for up to one poll interval after the window ends. `DELETE /capture` disarms right away.
+- A trigger paused by a canvas change (`source_settings_changed`) returns as `paused`. Its reason then reads `paused`.
+- A sample event still passes the policy check and the connection preflight. A denial there acts as it does for a run: it can pause the trigger or move it to `needs_reconnect`, and the disarm then leaves that state alone.
+- Test events and replays run during a sample-only window, as they do on a trigger that is on.
+- Queued rows in an open window that the owner turns on run once the window becomes `observe`.
+- While `listening_for_sample` applies, the trigger's reason does not show `listener_unavailable`. The start already refuses a window that no listener could fill.
+
 ## Not covered here
 
-- Sample-only mode, which arms a `pending` or `paused` trigger for the window without running the flow.
 - A PostgreSQL race test for two concurrent claims. The guarded update is the same shape the dispatcher's event fence uses.
+- End-to-end tests of sample-only mode for WhatsApp, and for providers that expand source hints, such as Microsoft and Google. The GitHub, Slack, and inbound webhook paths have tests.
