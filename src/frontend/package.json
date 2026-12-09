@@ -1,6 +1,6 @@
 {
   "name": "langflow",
-  "version": "1.13.5",
+  "version": "1.14.0",
   "private": true,
   "engines": {
     "node": ">=20.19.0"
@@ -8,6 +8,7 @@
   "overrides": {
     "tar": "^7.5.21",
     "tar-fs": "^2.1.4",
+    "cross-spawn": "^7.1.1",
     "glob": "^14.0.6",
     "test-exclude": "^7.0.0",
     "picomatch": "^4.0.4",
@@ -44,7 +45,7 @@
     "basic-ftp": "^6.2.6",
     "source-map-js": "^1.2.2",
     "handlebars": "^4.7.10",
-    "minimatch": "^11.0.8",
+    "minimatch": "^11.0.10",
     "serialize-javascript": "^7.0.5",
     "undici": "^8.12.2",
     "postcss-selector-parser": "^7.1.6",
@@ -52,7 +53,7 @@
     "fast-uri": "^4.2.3",
     "proxy-addr": "^2.0.8",
     "adm-zip": "^0.6.1",
-    "ws": "^8.21.3",
+    "ws": "^8.23.0",
     "browserslist": "^4.28.8",
     "body-parser": "^2.4.0",
     "file-type": "^21.3.4",
@@ -104,7 +105,7 @@
     "ag-grid-community": "^32.3.9",
     "ag-grid-react": "^32.3.9",
     "ansi-to-html": "^0.7.2",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "base64-js": "^1.5.1",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
@@ -142,7 +143,7 @@
     "react-icons": "^5.2.1",
     "react-markdown": "^9.1.0",
     "react-pdf": "^9.0.0",
-    "react-router-dom": "^7.18.2",
+    "react-router-dom": "^7.18.5",
     "react-sortablejs": "^6.1.4",
     "react-syntax-highlighter": "^16.1.0",
     "reactflow": "^11.11.3",
@@ -244,7 +245,7 @@
     "ts-jest": "^29.4.0",
     "typescript": "^5.4.5",
     "ua-parser-js": "^1.0.38",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vite-plugin-istanbul": "^8.0.0",
     "vite-plugin-svgr": "^4.5.0",
     "vite-tsconfig-paths": "^6.1.0"

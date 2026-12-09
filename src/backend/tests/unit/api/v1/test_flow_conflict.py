@@ -268,6 +268,70 @@ async def test_a_refused_racer_is_told_who_won(client: AsyncClient, logged_in_he
         assert detail["current_version_token"] != flow["version_token"]
 
 
+async def test_concurrent_losers_are_told_the_real_current_token(client: AsyncClient, logged_in_headers):
+    """The token a loser is shown is the one its "Keep my version" sends back, so it must be the flow's.
+
+    End to end only: a loser can be refused by ensure_version_precondition before it reaches the claim,
+    and this test cannot tell which refused it. The forced race below covers the claim itself.
+    """
+    import asyncio
+    from datetime import datetime
+
+    flow = await _create_flow(client, logged_in_headers)
+    headers = {**logged_in_headers, "If-Match": flow["version_token"]}
+
+    responses = await asyncio.gather(
+        *(
+            client.patch(f"api/v1/flows/{flow['id']}", json={"data": _graph(f"racer-{i}")}, headers=headers)
+            for i in range(4)
+        )
+    )
+    state = (await client.get(f"api/v1/flows/{flow['id']}/version-state", headers=logged_in_headers)).json()
+
+    refused = [r.json()["detail"] for r in responses if r.status_code == status.HTTP_409_CONFLICT]
+    assert refused, [r.status_code for r in responses]
+    for detail in refused:
+        assert detail["current_version_token"] == state["version_token"]
+        assert datetime.fromisoformat(detail["modified_at"]) == datetime.fromisoformat(state["updated_at"])
+    kept = await client.post(
+        f"api/v1/flows/{flow['id']}/overwrite",
+        json={"data": _graph("mine")},
+        headers={**logged_in_headers, "If-Match": refused[0]["current_version_token"]},
+    )
+    assert kept.status_code == status.HTTP_200_OK, kept.text
+
+
+async def test_a_loser_whose_rival_committed_mid_save_reports_the_rivals_token(client: AsyncClient, logged_in_headers):
+    """Forces the race: the rival commits after the loser has read the flow and before it claims the turn."""
+    from fastapi import HTTPException
+    from langflow.api.v1.flow_conflict import claim_version_token
+    from langflow.services.database.models.flow.model import Flow
+    from langflow.services.deps import session_scope
+
+    flow = await _create_flow(client, logged_in_headers)
+    read_token = uuid.UUID(flow["version_token"])
+    rival_token = uuid.uuid4()
+
+    async with session_scope() as loser:
+        db_flow = await loser.get(Flow, uuid.UUID(flow["id"]))
+        assert db_flow is not None
+        async with session_scope() as rival:
+            rival_flow = await rival.get(Flow, uuid.UUID(flow["id"]))
+            assert rival_flow is not None
+            rival_flow.version_token = rival_token
+            rival.add(rival_flow)
+
+        with pytest.raises(HTTPException) as refused:
+            await claim_version_token(loser, db_flow, read_token)
+        # The refused caller's cached row keeps the token it read, not the one it failed to claim.
+        assert db_flow.version_token == read_token
+
+    detail = refused.value.detail
+    assert refused.value.status_code == status.HTTP_409_CONFLICT
+    assert isinstance(detail, dict)
+    assert detail["current_version_token"] == str(rival_token)
+
+
 async def test_overwrite_replaces_the_flow_with_the_merged_graph(client: AsyncClient, logged_in_headers):
     flow = await _create_flow(client, logged_in_headers)
     theirs = await client.patch(
@@ -304,6 +368,78 @@ async def test_overwrite_keeps_the_replaced_version_in_history(client: AsyncClie
     assert entries, "the replaced version must be recoverable"
     archived = await client.get(f"api/v1/flows/{flow['id']}/versions/{entries[0]['id']}", headers=logged_in_headers)
     assert archived.json()["data"]["nodes"][0]["id"] == "n-theirs"
+
+
+async def _overwrite_a_version_written_by(client: AsyncClient, headers, author_id: uuid.UUID) -> dict:
+    """Overwrite a flow whose last save is attributed to another user, as a shared editor's is."""
+    from langflow.services.database.models.flow.model import Flow
+    from langflow.services.deps import session_scope
+
+    flow = await _create_flow(client, headers)
+    theirs = await client.patch(f"api/v1/flows/{flow['id']}", json={"data": _graph("theirs")}, headers=headers)
+    async with session_scope() as session:
+        db_flow = await session.get(Flow, uuid.UUID(flow["id"]))
+        assert db_flow is not None
+        db_flow.last_modified_by = author_id
+        session.add(db_flow)
+
+    overwritten = await client.post(
+        f"api/v1/flows/{flow['id']}/overwrite",
+        json={"data": _graph("merged")},
+        headers={**headers, "If-Match": theirs.json()["version_token"]},
+    )
+    assert overwritten.status_code == status.HTTP_200_OK, overwritten.text
+    return flow
+
+
+async def test_owner_can_recover_a_version_another_user_wrote_after_overwriting(
+    client: AsyncClient, logged_in_headers, user_two
+):
+    """The archive is filed under its author, and the owner must still reach it.
+
+    With two real users the replaced version belongs to whoever wrote it last,
+    not to the flow's owner. History scoped to the caller's own entries hid it
+    from everyone: the owner listed nothing and the author has no access to the
+    flow's history at all, so overwriting lost their work after all.
+    """
+    flow = await _overwrite_a_version_written_by(client, logged_in_headers, user_two.id)
+
+    versions = await client.get(f"api/v1/flows/{flow['id']}/versions/", headers=logged_in_headers)
+    entries = versions.json()["entries"]
+    assert len(entries) == 1, "the owner must see the version that was replaced"
+    assert entries[0]["username"] == user_two.username, "history must keep naming who wrote it"
+    archived = await client.get(f"api/v1/flows/{flow['id']}/versions/{entries[0]['id']}", headers=logged_in_headers)
+    assert archived.status_code == status.HTTP_200_OK, archived.text
+    assert archived.json()["data"]["nodes"][0]["id"] == "n-theirs"
+
+
+async def test_owner_can_delete_a_version_another_user_wrote(client: AsyncClient, logged_in_headers, user_two):
+    """An entry the owner can see must also be one the owner can remove."""
+    flow = await _overwrite_a_version_written_by(client, logged_in_headers, user_two.id)
+    versions = await client.get(f"api/v1/flows/{flow['id']}/versions/", headers=logged_in_headers)
+    entry_id = versions.json()["entries"][0]["id"]
+
+    deleted = await client.delete(f"api/v1/flows/{flow['id']}/versions/{entry_id}", headers=logged_in_headers)
+
+    assert deleted.status_code == status.HTTP_204_NO_CONTENT, deleted.text
+    remaining = await client.get(f"api/v1/flows/{flow['id']}/versions/", headers=logged_in_headers)
+    assert remaining.json()["entries"] == []
+
+
+async def test_owner_can_pick_a_version_another_user_wrote_for_deployment(
+    client: AsyncClient, logged_in_headers, user_two
+):
+    """Choosing what to deploy reads versions by id, and must see the same ones history shows."""
+    flow = await _overwrite_a_version_written_by(client, logged_in_headers, user_two.id)
+    versions = await client.get(f"api/v1/flows/{flow['id']}/versions/", headers=logged_in_headers)
+    entry_id = versions.json()["entries"][0]["id"]
+
+    detected = await client.post(
+        "api/v1/variables/detections", json={"flow_version_ids": [entry_id]}, headers=logged_in_headers
+    )
+
+    assert detected.status_code == status.HTTP_200_OK, detected.text
+    assert detected.json() == {"variables": []}
 
 
 async def test_overwrite_is_still_refused_when_the_flow_moved_again(client: AsyncClient, logged_in_headers):
