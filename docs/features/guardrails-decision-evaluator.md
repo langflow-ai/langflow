@@ -14,8 +14,8 @@ The checks themselves run through `evaluate_independent_checks()`. For how one c
 | Decision Model | `decision_model` | Either AI method with Decision Model | A `ModelInput` with `model_type="decision"`. Required when shown. |
 | Language Model | `model` | Either AI method with Language Model | Unchanged. |
 | API Key | `api_key` | Same as Language Model | Overrides the language model's key only. It's never sent to a decision provider. |
-| Strictness | `block_threshold` | Rules + AI, Rules only, or AI checks with Decision Model | The blocking threshold. In AI checks, it's shown only with a decision model. |
-| Strictness | `heuristic_threshold` | AI checks | The original jailbreak and prompt injection heuristic. Unchanged. |
+| Strictness | `block_threshold` | Rules + AI, Rules only, or AI checks with Decision Model | The blocking threshold. In AI checks, it's shown only with a decision model, and its help text names that role. |
+| Heuristic Strictness | `heuristic_threshold` | AI checks | The original jailbreak and prompt injection heuristic. It was named Strictness before AI checks could show both sliders. |
 
 - Hidden fields keep their values, so switching **Model Type** back restores the other model.
 - When the selected configuration uses the decision model, `update_build_config` refreshes the options of `decision_model` instead of `model`.
@@ -151,7 +151,7 @@ With **AI checks** and **Decision Model**, the component keeps the original AI c
 
 ### Order and stopping
 
-1. When Jailbreak or Prompt Injection is enabled, the original jailbreak and prompt injection heuristic runs first. It reads **Strictness** (`heuristic_threshold`) exactly as the language model path does.
+1. When Jailbreak or Prompt Injection is enabled, the original jailbreak and prompt injection heuristic runs first. It reads **Heuristic Strictness** (`heuristic_threshold`) exactly as the language model path does.
    - When it matches, the text fails with the original justification of the first of those two categories. No request is sent, every category is `not_requested`, and no evidence log is written.
    - The language model path asks earlier categories, such as PII, before it reaches the heuristic. Only the order differs. Either way, the text fails.
 1. Otherwise, each category is asked in order. The first one whose violation probability is at or above the blocking threshold fails the text with its original justification. Later categories are `not_requested`.

@@ -1322,7 +1322,10 @@ class GuardrailsV2Component(GuardrailsComponent):
         SliderInput(
             name="block_threshold",
             display_name="Strictness",
-            info="Higher strictness blocks lower-risk findings. Advanced deployment settings can override this value.",
+            info=(
+                "Higher strictness blocks lower-risk findings. In AI checks with a Decision Model, it sets the "
+                "probability of Yes at which a category fails. Advanced deployment settings can override this value."
+            ),
             value=0.75,
             range_spec=RangeSpec(min=0, max=1, step=0.05),
             min_label="Permissive",
@@ -1491,7 +1494,8 @@ class GuardrailsV2Component(GuardrailsComponent):
         ),
         SliderInput(
             name="heuristic_threshold",
-            display_name="Strictness",
+            # Distinct from the blocking threshold's Strictness, which AI checks shows with a Decision Model.
+            display_name="Heuristic Strictness",
             info="Controls known jailbreak and prompt injection checks in AI checks mode. Higher is stricter.",
             value=0.7,
             range_spec=RangeSpec(min=0, max=1, step=0.1),

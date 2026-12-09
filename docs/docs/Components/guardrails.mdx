@@ -60,7 +60,7 @@ A run with several categories makes several billed requests.
 
 The probability of Yes is the category's risk:
 
-- In **AI checks**, the existing jailbreak/injection heuristic still runs first. Categories are then checked in order. The first category whose probability reaches the blocking threshold fails the text, and later categories aren't checked. A second **Strictness** setting controls that threshold. By default, a probability of `0.75` or higher fails.
+- In **AI checks**, the existing jailbreak/injection heuristic still runs first. Categories are then checked in order. The first category whose probability reaches the blocking threshold fails the text, and later categories aren't checked. **Strictness** controls that threshold, and **Heuristic Strictness** still controls the heuristic. By default, a probability of `0.75` or higher fails.
 - In **Rules + AI**, the probability is compared with the blocking and review thresholds. A model can raise a rule's risk score but can't override a rule block. Text with a model finding at or above the review threshold can't be sanitized, because the model doesn't locate the finding in the text.
 
 If a check fails or the provider declines to answer, the evaluation is incomplete:
@@ -98,7 +98,7 @@ Adopt **Rules + AI** explicitly to use the combined evaluation. In that method, 
 
 ## Advanced controls
 
-**Strictness** increases from permissive to strict as you move right. In **AI checks**, it controls the existing jailbreak/injection heuristic. In rule methods, it controls the blocking threshold. **AI checks** with a decision model shows both settings. The displayed value is `1 - threshold`; stored thresholds retain their original meaning. For example, a stored block threshold of `0.75` displays as strictness `0.25`.
+**Strictness** and **Heuristic Strictness** increase from permissive to strict as you move right. **Heuristic Strictness** appears only in **AI checks** and controls the existing jailbreak/injection heuristic. **Strictness** controls the blocking threshold in rule methods and in **AI checks** with a decision model. The displayed value is `1 - threshold`; stored thresholds retain their original meaning. For example, a stored block threshold of `0.75` displays as strictness `0.25`.
 
 Rule methods also expose **Review Threshold** and **Action for Flagged Text**. Findings at or above the blocking threshold go to Fail. Findings between the review and blocking thresholds use the selected action:
 

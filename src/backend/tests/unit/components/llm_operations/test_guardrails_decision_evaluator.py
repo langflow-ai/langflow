@@ -907,6 +907,10 @@ def test_ai_checks_form_shows_the_decision_model_and_its_threshold(monkeypatch):
     assert config["block_threshold"]["show"] is True
     # The original heuristic still runs first.
     assert config["heuristic_threshold"]["show"] is True
+    # Both sliders are shown, so each has its own name and the blocking one says what it does here.
+    assert config["block_threshold"]["display_name"] == "Strictness"
+    assert config["heuristic_threshold"]["display_name"] == "Heuristic Strictness"
+    assert "In AI checks with a Decision Model" in config["block_threshold"]["info"]
     # AI checks always fails closed and has no review stage or rules.
     for name in ("fail_closed", "sanitize_threshold", "medium_risk_action", "llm_mode", "direction"):
         assert config[name]["show"] is False, name
