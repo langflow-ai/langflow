@@ -167,16 +167,107 @@ class TestGitLoaderComponent:
         assert not filter_func(str(repository / ".." / "loader-outside" / "nested.txt"))
 
     async def test_remote_load_documents_preserves_safe_files(self, gitloader_repo_with_symlinks, monkeypatch):
+        from contextlib import asynccontextmanager
+        from pathlib import Path
+
+        import anyio
         from lfx.components.git.git import GitLoaderComponent
 
         _, repository = gitloader_repo_with_symlinks
         monkeypatch.setattr("lfx.components.git.git.validate_git_repository_url", lambda _: None)
         component = GitLoaderComponent(repo_source="Remote", clone_url=repository.as_uri(), branch="main")
+        clone_dirs = []
+        temp_clone_dir = component.temp_clone_dir
+
+        @asynccontextmanager
+        async def tracked_temp_clone_dir():
+            async with temp_clone_dir() as temp_dir:
+                clone_dirs.append(Path(temp_dir))
+                yield temp_dir
+
+        monkeypatch.setattr(component, "temp_clone_dir", tracked_temp_clone_dir)
 
         result = await component.load_documents()
 
         assert sorted(item.data["source"] for item in result) == ["README.md", "docs/guide.txt"]
         assert all("OUTSIDE_REPOSITORY_CONTENT" not in item.data["text"] for item in result)
+        assert len(clone_dirs) == 1
+        assert not await anyio.Path(clone_dirs[0]).exists()
+
+    async def test_temp_clone_dir_removes_non_empty_directory(self):
+        from pathlib import Path
+
+        import anyio
+        from lfx.components.git.git import GitLoaderComponent
+
+        component = GitLoaderComponent(repo_source="Remote", clone_url="https://example.com/repo.git")
+
+        async with component.temp_clone_dir() as temp_dir:
+            clone_dir = Path(temp_dir)
+            nested_dir = clone_dir / "nested"
+            nested_dir.mkdir()
+            (nested_dir / "tracked.txt").write_text("repository content", encoding="utf-8")
+
+        assert not await anyio.Path(clone_dir).exists()
+
+    async def test_remote_load_documents_cleans_up_cloned_repository(self, tmp_path, monkeypatch):
+        from contextlib import asynccontextmanager
+        from pathlib import Path
+
+        import anyio
+        from git import Repo
+        from lfx.components.git.git import GitLoaderComponent
+
+        repository = tmp_path / "remote-repository"
+        repository.mkdir()
+        (repository / "README.md").write_text("repository readme\n", encoding="utf-8")
+        git_repo = Repo.init(repository, initial_branch="main")
+        git_repo.index.add("README.md")
+        with git_repo.config_writer() as config:
+            config.set_value("user", "name", "Test User")
+            config.set_value("user", "email", "test@example.com")
+        git_repo.index.commit("Add repository fixture")
+
+        monkeypatch.setattr("lfx.components.git.git.validate_git_repository_url", lambda _: None)
+        component = GitLoaderComponent(repo_source="Remote", clone_url=repository.as_uri(), branch="main")
+        clone_dirs = []
+        temp_clone_dir = component.temp_clone_dir
+
+        @asynccontextmanager
+        async def tracked_temp_clone_dir():
+            async with temp_clone_dir() as temp_dir:
+                clone_dirs.append(Path(temp_dir))
+                yield temp_dir
+
+        monkeypatch.setattr(component, "temp_clone_dir", tracked_temp_clone_dir)
+
+        result = await component.load_documents()
+
+        assert [item.data["text"].replace("\r\n", "\n") for item in result] == ["repository readme\n"]
+        assert len(clone_dirs) == 1
+        assert not await anyio.Path(clone_dirs[0]).exists()
+
+    async def test_temp_clone_dir_does_not_mask_body_exception(self):
+        from pathlib import Path
+
+        import anyio
+        from lfx.components.git.git import GitLoaderComponent
+
+        component = GitLoaderComponent(repo_source="Remote", clone_url="https://example.com/repo.git")
+        clone_dirs = []
+
+        async def load_with_error():
+            async with component.temp_clone_dir() as temp_dir:
+                clone_dir = Path(temp_dir)
+                clone_dirs.append(clone_dir)
+                (clone_dir / "tracked.txt").write_text("repository content", encoding="utf-8")
+                msg = "original load error"
+                raise RuntimeError(msg)
+
+        with pytest.raises(RuntimeError, match="original load error"):
+            await load_with_error()
+
+        assert not await anyio.Path(clone_dirs[0]).exists()
 
     async def test_load_documents_combines_confinement_and_filters(self, gitloader_repo_with_symlinks):
         from lfx.components.git.git import GitLoaderComponent

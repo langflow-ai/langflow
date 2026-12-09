@@ -1,9 +1,10 @@
 import ntpath
 import os
 import re
+import shutil
 import stat
 import tempfile
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, suppress
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -108,6 +109,19 @@ def _read_file_bytes(file_path: str, *, repository_root: Path | None = None, lim
 _GIT_SYMLINK_MODE = 0o120000
 
 
+def _remove_temp_directory(temp_dir: str) -> None:
+    def remove_readonly(function, path, _exc_info):
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            return
+        if not stat.S_ISLNK(mode):
+            Path(path).chmod(mode | stat.S_IWRITE)
+        function(path)
+
+    shutil.rmtree(temp_dir, onerror=remove_readonly)
+
+
 class _RepositoryGitLoader(GitLoader):
     """Read working-tree files without following symlinks swapped in after filtering."""
 
@@ -115,49 +129,54 @@ class _RepositoryGitLoader(GitLoader):
         from git import Blob, Repo
 
         _require_secure_path_opens()
-        if not Path(self.repo_path).exists() and self.clone_url is None:
-            msg = f"Path {self.repo_path} does not exist"
-            raise ValueError(msg)
-        if self.clone_url:
-            if Path(self.repo_path, ".git").is_dir():
-                repo = Repo(self.repo_path)
-                if repo.remotes.origin.url != self.clone_url:
-                    msg = "A different repository is already cloned at this path."
-                    raise ValueError(msg)
+        repo = None
+        try:
+            if not Path(self.repo_path).exists() and self.clone_url is None:
+                msg = f"Path {self.repo_path} does not exist"
+                raise ValueError(msg)
+            if self.clone_url:
+                if Path(self.repo_path, ".git").is_dir():
+                    repo = Repo(self.repo_path)
+                    if repo.remotes.origin.url != self.clone_url:
+                        msg = "A different repository is already cloned at this path."
+                        raise ValueError(msg)
+                else:
+                    repo = Repo.clone_from(self.clone_url, self.repo_path)
+                repo.git.checkout(self.branch)
             else:
-                repo = Repo.clone_from(self.clone_url, self.repo_path)
-            repo.git.checkout(self.branch)
-        else:
-            repo = Repo(self.repo_path)
-            repo.git.checkout(self.branch)
+                repo = Repo(self.repo_path)
+                repo.git.checkout(self.branch)
 
-        for item in repo.tree().traverse():
-            if not isinstance(item, Blob) or item.mode == _GIT_SYMLINK_MODE:
-                continue
-
-            file_path = str(Path(self.repo_path) / item.path)
-            if repo.ignored([file_path]):
-                continue
-            if self.file_filter and not self.file_filter(file_path):
-                continue
-
-            rel_file_path = os.path.relpath(file_path, self.repo_path)
-            try:
-                content = _read_file_bytes(file_path, repository_root=Path(self.repo_path))
-                try:
-                    text_content = content.decode("utf-8")
-                except UnicodeDecodeError:
+            for item in repo.tree().traverse():
+                if not isinstance(item, Blob) or item.mode == _GIT_SYMLINK_MODE:
                     continue
 
-                metadata = {
-                    "source": rel_file_path,
-                    "file_path": rel_file_path,
-                    "file_name": item.name,
-                    "file_type": Path(item.name).suffix,
-                }
-                yield Document(page_content=text_content, metadata=metadata)
-            except Exception as e:  # noqa: BLE001
-                print(f"Error reading file {file_path}: {e}")  # noqa: T201
+                file_path = str(Path(self.repo_path) / item.path)
+                if repo.ignored([file_path]):
+                    continue
+                if self.file_filter and not self.file_filter(file_path):
+                    continue
+
+                rel_file_path = os.path.relpath(file_path, self.repo_path)
+                try:
+                    content = _read_file_bytes(file_path, repository_root=Path(self.repo_path))
+                    try:
+                        text_content = content.decode("utf-8")
+                    except UnicodeDecodeError:
+                        continue
+
+                    metadata = {
+                        "source": rel_file_path,
+                        "file_path": rel_file_path,
+                        "file_name": item.name,
+                        "file_type": Path(item.name).suffix,
+                    }
+                    yield Document(page_content=text_content, metadata=metadata)
+                except Exception as e:  # noqa: BLE001
+                    print(f"Error reading file {file_path}: {e}")  # noqa: T201
+        finally:
+            if repo is not None:
+                repo.close()
 
 
 class GitLoaderComponent(Component):
@@ -365,9 +384,14 @@ class GitLoaderComponent(Component):
         try:
             temp_dir = tempfile.mkdtemp(prefix="langflow_clone_")
             yield temp_dir
-        finally:
+        except BaseException:
             if temp_dir:
-                await anyio.Path(temp_dir).rmdir()
+                with suppress(OSError):
+                    await anyio.to_thread.run_sync(_remove_temp_directory, temp_dir)
+            raise
+        else:
+            if temp_dir:
+                await anyio.to_thread.run_sync(_remove_temp_directory, temp_dir)
 
     def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None) -> dict:
         # Hide fields by default
@@ -386,7 +410,7 @@ class GitLoaderComponent(Component):
 
         return build_config
 
-    async def build_gitloader(self) -> GitLoader:
+    async def build_gitloader(self, *, repo_path: str | None = None) -> GitLoader:
         file_filter_patterns = getattr(self, "file_filter", None)
         content_filter_pattern = getattr(self, "content_filter", None)
 
@@ -401,8 +425,11 @@ class GitLoaderComponent(Component):
             # (RCE), file:// / local paths (arbitrary file read), and SSRF-blocked hosts.
             clone_url = self.clone_url
             validate_git_repository_url(clone_url)
-            async with self.temp_clone_dir() as temp_dir:
-                repo_path = str(Path(temp_dir).resolve())
+            if repo_path is None:
+                async with self.temp_clone_dir() as temp_dir:
+                    repo_path = str(await anyio.Path(temp_dir).resolve())
+            else:
+                repo_path = str(await anyio.Path(repo_path).resolve())
 
         combined_filter = self.build_combined_filter(file_filter_patterns, content_filter_pattern, repo_path)
 
@@ -419,7 +446,12 @@ class GitLoaderComponent(Component):
         )
 
     async def load_documents(self) -> list[Data]:
-        gitloader = await self.build_gitloader()
-        data = [Data.from_document(doc) async for doc in gitloader.alazy_load()]
+        if getattr(self, "repo_source", None) == "Local":
+            gitloader = await self.build_gitloader()
+            data = [Data.from_document(doc) async for doc in gitloader.alazy_load()]
+        else:
+            async with self.temp_clone_dir() as temp_dir:
+                gitloader = await self.build_gitloader(repo_path=temp_dir)
+                data = [Data.from_document(doc) async for doc in gitloader.alazy_load()]
         self.status = data
         return data
