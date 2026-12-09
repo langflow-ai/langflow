@@ -93,11 +93,18 @@ test.describe("integration availability in the sidebar and on the canvas", () =>
       await expect(actionButton).not.toHaveAttribute("aria-disabled", "true");
       await page.runA11yScan("sidebar-slack-needs-connection");
 
+      // Neither hint blocks placement: add the trigger, then the action.
+      const nodes = page.locator(".react-flow__node");
+      await trigger.hover();
+      await trigger
+        .getByTestId("add-component-button-slack:-on-message")
+        .click();
+      await expect(nodes).toHaveCount(1);
       await action.hover();
       await action
         .getByTestId("add-component-button-slack:-send-message-(as-user)")
         .click();
-      await expect(page.locator(".react-flow__node")).toHaveCount(1);
+      await expect(nodes).toHaveCount(2);
     },
   );
 
