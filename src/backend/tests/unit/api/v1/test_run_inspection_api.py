@@ -233,6 +233,39 @@ async def test_long_values_are_truncated_to_the_server_limits(
     assert execution["outputs"]["annotations"] == [{"path": ["text"], "kind": "truncated", "original_length": 8}]
 
 
+async def test_error_text_gets_the_same_mask_and_length_rules_as_other_values(
+    client: AsyncClient, logged_in_headers, active_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings_service().settings, "max_text_length", 10)
+    flow_id = await _flow(active_user.id)
+    run_id = await _record_run(
+        flow_id,
+        [
+            {"vertex": "Fetch-1", "outputs": {}, "error": RuntimeError("GET https://api.example/v1?key=abc failed")},
+            {"vertex": "Masked-1", "outputs": {}, "error": RuntimeError("**********")},
+        ],
+    )
+
+    long_error = await client.get(
+        _record_url(run_id, "Fetch-1"), params={"flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+    masked_error = await client.get(
+        _record_url(run_id, "Masked-1"), params={"flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+
+    [long_execution] = long_error.json()["executions"]
+    assert long_execution["error"] == {
+        "value": "GET https:",
+        "annotations": [{"path": [], "kind": "truncated", "original_length": 41}],
+    }
+    assert "key=abc" not in long_error.text
+    [masked_execution] = masked_error.json()["executions"]
+    assert masked_execution["error"] == {
+        "value": None,
+        "annotations": [{"path": [], "kind": "redacted", "original_length": None}],
+    }
+
+
 async def test_each_build_of_a_looped_component_is_its_own_execution(
     client: AsyncClient, logged_in_headers, active_user
 ):
@@ -355,11 +388,11 @@ async def test_an_output_named_error_stays_separate_from_the_merged_error(
     )
 
     [named_execution] = named.json()["executions"]
-    assert named_execution["error"] is None
+    assert named_execution["error"] == {"value": None, "annotations": []}
     assert named_execution["outputs"]["value"] == {"error": "field is optional"}
     [failed_execution] = failed.json()["executions"]
     assert failed_execution["status"] == "error"
-    assert failed_execution["error"] == "boom"
+    assert failed_execution["error"] == {"value": "boom", "annotations": []}
     assert failed_execution["outputs"]["value"] == {"partial": "kept"}
     assert failed_execution["logs"]["value"] == [{"message": "started", "type": "text"}]
 
@@ -458,6 +491,35 @@ async def test_a_reader_granted_by_a_plugin_sees_runs_of_a_flow_they_do_not_own(
     assert [run["run_id"] for run in listed.json()["runs"]] == [str(run_id)]
     assert record.status_code == status.HTTP_200_OK, record.text
     assert record.json()["executions"][0]["outputs"]["value"] == {"message": "shared"}
+
+
+async def test_a_reader_who_does_not_own_the_flow_gets_a_generic_error_message(
+    client: AsyncClient, logged_in_headers, user_two, monkeypatch
+):
+    flow_id = await _flow(user_two.id)
+    run_id = await _record_run(
+        flow_id,
+        [
+            {"vertex": "Fetch-1", "outputs": {}, "error": RuntimeError("GET https://api.example/v1?key=abc failed")},
+            {"vertex": "ChatInput-1", "outputs": {"message": "shared"}},
+        ],
+    )
+    _install_plugin(monkeypatch, {"read"})
+
+    failed = await client.get(
+        _record_url(run_id, "Fetch-1"), params={"flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+    succeeded = await client.get(
+        _record_url(run_id, "ChatInput-1"), params={"flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+
+    assert failed.status_code == status.HTTP_200_OK, failed.text
+    assert "api.example" not in failed.text
+    [failed_execution] = failed.json()["executions"]
+    assert failed_execution["status"] == "error"
+    assert failed_execution["error"] == {"value": "Workflow execution failed.", "annotations": []}
+    [succeeded_execution] = succeeded.json()["executions"]
+    assert succeeded_execution["error"] == {"value": None, "annotations": []}
 
 
 async def test_a_plugin_denial_answers_404_not_403(client: AsyncClient, logged_in_headers, user_two, monkeypatch):

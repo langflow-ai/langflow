@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import InstrumentedAttribute
 
 from langflow.api.utils import DbSession
+from langflow.api.utils.execution_errors import SAFE_WORKFLOW_ERROR_MESSAGE
 from langflow.services.auth.utils import get_current_active_user
 from langflow.services.authorization import FlowAction, ensure_flow_permission
 from langflow.services.authorization.fetch import authorized_or_owner_scoped, deny_to_404
@@ -100,7 +101,8 @@ async def get_component_run_record_route(
     """Return what one component received and returned in one run, with redaction annotations.
 
     ``state`` is ``run_not_found`` until the run's trace is written, which happens when the run
-    ends. A run of a different flow answers 404.
+    ends. A run of a different flow answers 404. Only the flow's owner gets a component's error
+    text; other readers get the generic message that build streams send them.
     """
     flow = await _readable_flow_or_404(session, flow_id=flow_id, user=current_user)
     settings = get_settings_service().settings
@@ -112,6 +114,7 @@ async def get_component_run_record_route(
             component_id=component_id,
             max_text_length=settings.max_text_length,
             max_items_length=settings.max_items_length,
+            withheld_error_message=None if flow.user_id == current_user.id else SAFE_WORKFLOW_ERROR_MESSAGE,
         )
     except RunNotInFlowError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND) from exc

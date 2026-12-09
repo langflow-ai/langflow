@@ -182,8 +182,9 @@ returns one component's record in one run:
 
 Each execution has `execution`, `status`, `started_at`, `ended_at`,
 `latency_ms`, `error`, `inputs`, `outputs`, `outputs_recorded`, and `logs`.
-`inputs`, `outputs`, and `logs` are each `{ value, annotations }`, the shape
-the structured value tree takes. `outputs_recorded` is `false` when the run
+`error`, `inputs`, `outputs`, and `logs` are each `{ value, annotations }`, the
+shape the structured value tree takes. `error.value` is the error text, or
+`null` when the build did not fail. `outputs_recorded` is `false` when the run
 ended before the build reported a result, so an empty result and a missing one
 look different.
 
@@ -193,7 +194,8 @@ for a short time after a run finishes.
 ### Masking and truncation
 
 The reader walks each recorded value and returns a copy. The stored record is
-never changed.
+never changed. The error text is walked too, because exception text can quote
+request URLs or the values a validator rejected.
 
 - A value under a credential-like key, using the same key rules as
   transactions, becomes `null` with a `redacted` annotation. This covers spans
@@ -218,6 +220,12 @@ The flow is loaded share-aware, then checked with
 unknown flow, and a plugin denial all answer 404, never 403. A run is read only
 through the flow that recorded it; a run of another flow answers 404. The
 routes are registered in `scripts/ci/authz_endpoint_matrix.json`.
+
+Only the flow's owner gets a component's error text. Any other reader, such as
+a collaborator an authorization plugin grants `read`, gets
+`Workflow execution failed.` as `error.value` for a failed build. This is the
+message build streams already send to callers who do not own the flow. Inputs,
+outputs, and logs are the same for every reader.
 
 ### Tests
 

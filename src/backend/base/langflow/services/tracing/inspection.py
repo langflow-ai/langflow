@@ -80,7 +80,9 @@ class ComponentExecution(BaseModel):
     started_at: datetime | None
     ended_at: datetime | None
     latency_ms: int
-    error: str | None
+    # The recorded error text, walked like the other values. ``value`` is null when the build
+    # did not fail.
+    error: InspectedValue
     inputs: InspectedValue
     outputs: InspectedValue
     # False when the run ended before this build reported a result.
@@ -366,18 +368,25 @@ def _execution(
     *,
     max_text_length: int | None,
     max_items_length: int | None,
+    withheld_error_message: str | None,
 ) -> ComponentExecution:
     def inspect(value: Any) -> InspectedValue:
         return inspect_value(value, max_text_length=max_text_length, max_items_length=max_items_length)
 
     outputs, logs = _split_outputs(span)
+    # Exception text is stored as raised, so it can quote request URLs or the values a
+    # validator rejected. It gets the same mask and length rules as every other value.
+    if span.error is not None and withheld_error_message is not None:
+        error = InspectedValue(value=withheld_error_message)
+    else:
+        error = inspect(span.error)
     return ComponentExecution(
         execution=execution,
         status=span.status or SpanStatus.UNSET,
         started_at=_utc(span.start_time),
         ended_at=_utc(span.end_time),
         latency_ms=span.latency_ms,
-        error=span.error,
+        error=error,
         inputs=inspect(span.inputs),
         outputs=inspect(outputs) if outputs is not None else InspectedValue(),
         outputs_recorded=outputs is not None,
@@ -393,8 +402,12 @@ async def get_component_run_record(
     component_id: str,
     max_text_length: int | None,
     max_items_length: int | None,
+    withheld_error_message: str | None,
 ) -> ComponentRunRecord:
     """Return ``component_id``'s executions in run ``run_id`` of ``flow``.
+
+    ``withheld_error_message`` replaces the text of every recorded error when set. Callers set it
+    for a reader who does not own the flow, the way build streams hide error details from them.
 
     Raises:
         RunNotInFlowError: The run belongs to another flow. A run ID never reads through a
@@ -445,6 +458,7 @@ async def get_component_run_record(
                 matched[span.id][0],
                 max_text_length=max_text_length,
                 max_items_length=max_items_length,
+                withheld_error_message=withheld_error_message,
             )
             for span in ordered
         ],
