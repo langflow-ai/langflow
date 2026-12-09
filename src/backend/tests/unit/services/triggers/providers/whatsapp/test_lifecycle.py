@@ -95,8 +95,7 @@ async def live_receiver(session):
     return await receiver.receiver(session, settings(), lock=False)
 
 
-def handshake(public_id, token=TOKEN):
-    del public_id
+def handshake(token=TOKEN):
     return IngressRequest(
         provider="whatsapp",
         method="GET",
@@ -127,7 +126,7 @@ def callbacks(monkeypatch):
 
 
 @pytest.fixture
-def distinct_tokens(monkeypatch):
+def distinct_tokens(monkeypatch, callbacks):  # noqa: ARG001 - set up after ``callbacks`` to replace its token
     """Give every trigger its own verify token, derived from its sealed secret."""
 
     def decrypt(value):
@@ -246,7 +245,7 @@ async def test_provision_retries_own_uncertain_create_without_overwriting_anothe
                 "verify_token": TOKEN,
             }
             assert result.client_state_digest == state_digest(TOKEN)
-            delivery = await receiver.shared_ingress(session, handshake(trigger.public_id), trigger.public_id)
+            delivery = await receiver.shared_ingress(session, handshake(), trigger.public_id)
             assert delivery.receiver == "waba:111:222"
             assert delivery.handshake == "4321"
 
@@ -386,14 +385,6 @@ async def test_member_waits_while_the_holder_is_still_installing(database, monke
 
 
 async def test_member_takes_over_a_receiver_whose_holder_failed_setup(database, monkeypatch, distinct_tokens):
-    async def address(_session, trigger):
-        return f"https://receiver.example/api/v1/triggers/ingress/whatsapp/{trigger.public_id}"
-
-    async def source_lease(*_args, **_kwargs):
-        return lease()
-
-    monkeypatch.setattr(lifecycle, "source_ingress_url", address)
-    monkeypatch.setattr(lifecycle, "source_lease", source_lease)
     async with AsyncSession(database, expire_on_commit=False) as session:
         failed = await saved_trigger(session)
         await lifecycle.prepare(session, failed)
@@ -510,15 +501,6 @@ async def test_another_owners_trigger_leaving_never_changes_the_receiver(databas
 
 async def test_receiver_without_a_stored_digest_keeps_verifying_after_a_handoff(database, monkeypatch, distinct_tokens):
     """Rows saved before receivers were shared verify Meta with the holder's secret."""
-
-    async def address(_session, trigger):
-        return f"https://receiver.example/api/v1/triggers/ingress/whatsapp/{trigger.public_id}"
-
-    async def source_lease(*_args, **_kwargs):
-        return lease()
-
-    monkeypatch.setattr(lifecycle, "source_ingress_url", address)
-    monkeypatch.setattr(lifecycle, "source_lease", source_lease)
     async with AsyncSession(database, expire_on_commit=False) as session:
         holder = await saved_trigger(session)
         row = await installed_receiver(session, monkeypatch, holder)
@@ -527,7 +509,7 @@ async def test_receiver_without_a_stored_digest_keeps_verifying_after_a_handoff(
         await session.flush()
         receiver_id = holder.public_id
         original = distinct_tokens(holder)
-        assert (await receiver.shared_ingress(session, handshake(receiver_id, original), receiver_id)).handshake
+        assert (await receiver.shared_ingress(session, handshake(original), receiver_id)).handshake
         member = await saved_trigger(session, owner=holder.user_id)
         await lifecycle.prepare(session, member)
         holder.state = "paused"
@@ -536,22 +518,13 @@ async def test_receiver_without_a_stored_digest_keeps_verifying_after_a_handoff(
         row = await live_receiver(session)
         assert row.trigger_id == member.id
         assert row.client_state_digest == state_digest(original)
-        assert (await receiver.shared_ingress(session, handshake(receiver_id, original), receiver_id)).handshake
+        assert (await receiver.shared_ingress(session, handshake(original), receiver_id)).handshake
         with pytest.raises(IngressRejected):
-            await receiver.shared_ingress(session, handshake(receiver_id, distinct_tokens(member)), receiver_id)
+            await receiver.shared_ingress(session, handshake(distinct_tokens(member)), receiver_id)
 
 
 async def test_rotating_the_holders_signing_secret_keeps_meta_verification(database, monkeypatch, distinct_tokens):
     """Meta keeps the token it was given at install, so the row's digest, not the secret, decides."""
-
-    async def address(_session, trigger):
-        return f"https://receiver.example/api/v1/triggers/ingress/whatsapp/{trigger.public_id}"
-
-    async def source_lease(*_args, **_kwargs):
-        return lease()
-
-    monkeypatch.setattr(lifecycle, "source_ingress_url", address)
-    monkeypatch.setattr(lifecycle, "source_lease", source_lease)
     async with AsyncSession(database, expire_on_commit=False) as session:
         holder = await saved_trigger(session)
         await installed_receiver(session, monkeypatch, holder)
@@ -559,12 +532,10 @@ async def test_rotating_the_holders_signing_secret_keeps_meta_verification(datab
         holder.signing_secret_encrypted = f"synthetic-envelope-{uuid4().hex}"  # pragma: allowlist secret
         session.add(holder)
         await session.flush()
-        delivery = await receiver.shared_ingress(session, handshake(holder.public_id, installed), holder.public_id)
+        delivery = await receiver.shared_ingress(session, handshake(installed), holder.public_id)
         assert delivery.handshake == "4321"
         with pytest.raises(IngressRejected):
-            await receiver.shared_ingress(
-                session, handshake(holder.public_id, distinct_tokens(holder)), holder.public_id
-            )
+            await receiver.shared_ingress(session, handshake(distinct_tokens(holder)), holder.public_id)
 
 
 @pytest.mark.usefixtures("callbacks")
@@ -617,7 +588,7 @@ async def test_receiver_stops_verifying_once_no_member_can_use_it(database, monk
         session.add(conn)
         await session.flush()
         with pytest.raises(IngressRejected):
-            await receiver.shared_ingress(session, handshake(trigger.public_id), trigger.public_id)
+            await receiver.shared_ingress(session, handshake(), trigger.public_id)
         delivery = await receiver.shared_ingress(session, signed(payload()), trigger.public_id)
         assert await delivery.routes(session) == []
 
