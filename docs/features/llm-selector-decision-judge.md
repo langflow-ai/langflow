@@ -232,13 +232,13 @@ The same test checks that the inspection view recognizes every fixture: each has
 
 Every Decision Model run records `judgment.duration_ms` and the decision call's token usage in the evidence. Generation is recorded separately in `generation`, so the overhead of judging is the `judgment` entry alone.
 
-`src/backend/tests/unit/components/llm_operations/test_llm_selector_overhead.py` measures it over 20 prompts, from a one-line greeting to a worked proof. Each prompt runs through **Selected Model Info**, which selects a model without generating, so only the decision call costs anything. The report gives the p50 and p95 decision latency, by the nearest-rank method, the decision tokens, and how often each reason occurred. An unsure or failed answer counts toward the report instead of stopping it.
+`src/backend/tests/unit/components/llm_operations/test_llm_selector_overhead.py` measures it over 20 prompts, from a one-line greeting to a worked proof. Each prompt runs through **Selected Model Info**, which selects a model without generating, so only the decision call costs anything. The report gives the p50 and p95 decision latency, by the nearest-rank method, the decision tokens, and how often each reason occurred. The mean token count covers only the answers that reported usage, and the report says how many did. An unsure or failed answer counts toward the report instead of stopping it.
 
 - The offline tests run the measurement with the HTTP transport replaced, so the measurement code runs in CI.
-- The live test sends the 20 prompts to TypeSafe `jev-latest`. It is marked `api_key_required` and runs only when `TYPESAFE_API_KEY` is set. TypeSafe bills each request. To run it and print the report:
+- The live test sends the 20 prompts to TypeSafe `jev-latest`. It is marked `api_key_required` and runs only when `TYPESAFE_API_KEY` is set. TypeSafe bills each request. Each decision call waits at most 30 seconds, and the test allows 11 minutes in all, so a slow provider still produces a report. The test conftest ends any test after 120 seconds, so the live test skips itself unless `LANGFLOW_TEST_HARD_TIMEOUT=0` is set. To run it and print the report:
 
 ```bash
-uv run pytest src/backend/tests/unit/components/llm_operations/test_llm_selector_overhead.py -m api_key_required -s
+LANGFLOW_TEST_HARD_TIMEOUT=0 uv run pytest src/backend/tests/unit/components/llm_operations/test_llm_selector_overhead.py -m api_key_required -s
 ```
 
 ### Result quality
