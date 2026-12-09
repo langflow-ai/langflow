@@ -55,6 +55,7 @@ figranium = []
 funasr = []
 git = ["GitPython>=3.2.1", "langchain-community>=0.4.1,<1.0.0"]
 glean = []
+gnani = ["langchain-openai>=1.1.6"]
 google = ["lfx-google>=0.4.1,<1.0.0"]
 groq = ["langchain-groq~=1.1.1"]
 homeassistant = ["requests>=2.32.0"]
@@ -137,6 +138,7 @@ all = [
     "lfx-bundles[funasr]",
     "lfx-bundles[git]",
     "lfx-bundles[glean]",
+    "lfx-bundles[gnani]",
     "lfx-bundles[groq]",
     "lfx-bundles[homeassistant]",
     "lfx-bundles[huggingface]",
@@ -212,6 +214,7 @@ all-no-torch = [
     "lfx-bundles[funasr]",
     "lfx-bundles[git]",
     "lfx-bundles[glean]",
+    "lfx-bundles[gnani]",
     "lfx-bundles[groq]",
     "lfx-bundles[homeassistant]",
     "lfx-bundles[huggingface]",
