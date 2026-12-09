@@ -3,7 +3,7 @@ from base64 import b64encode
 import httpx
 from lfx.custom import Component
 from lfx.io import DropdownInput, MessageTextInput, Output, SecretStrInput
-from lfx.schema.content_types import AudioContent
+from lfx.schema.content_types import AudioContent, ContentBlock
 from lfx.schema.message import Message
 from lfx.utils.secrets import secret_value_to_str
 
@@ -155,4 +155,4 @@ class GnaniTimbreComponent(Component):
             )
         response.raise_for_status()
         audio = AudioContent(base64=b64encode(response.content).decode("ascii"), mime_type=self.formats[self.container])
-        return await Message.create(content_blocks=[audio])
+        return await Message.create(content_blocks=[ContentBlock(title="Generated speech", contents=[audio])])

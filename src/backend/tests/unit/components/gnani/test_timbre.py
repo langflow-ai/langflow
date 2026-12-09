@@ -6,6 +6,8 @@ import pytest
 
 pytest.importorskip("lfx_bundles")
 
+from langflow.schema.message import MessageResponse
+from langflow.services.database.models.message.model import MessageTable
 from lfx_bundles.gnani.timbre import GnaniTimbreComponent
 
 from tests.base import ComponentTestBaseWithoutClient
@@ -48,10 +50,15 @@ class TestGnaniTimbre(ComponentTestBaseWithoutClient):
     async def test_audio_message(self, default_kwargs, inference, model, voice, speed, container, mime):
         inputs = default_kwargs | {"model": model, "voice": voice, "speed": speed, "container": container}
         result = await GnaniTimbreComponent(**inputs).synthesize()
-        (audio,) = result.content_blocks
-        assert audio.type == "audio"
-        assert audio.mime_type == mime
-        assert b64decode(audio.base64) == b"generated audio"
+        # Chat Output supplies the sender and session before storing the message.
+        result.sender, result.sender_name, result.session_id = "Machine", "AI", "test-session"
+        stored = MessageTable.from_message(result)
+        history = MessageResponse.model_validate(stored, from_attributes=True)
+        (group,) = history.content_blocks
+        (audio,) = group["contents"]
+        assert audio["type"] == "audio"
+        assert audio["mime_type"] == mime
+        assert b64decode(audio["base64"]) == b"generated audio"
         request = inference.calls.last.request
         assert request.headers["X-API-Key-ID"] == "test-gnani-key"
         assert json.loads(request.content) == {
