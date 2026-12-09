@@ -848,10 +848,20 @@ class Vertex:
         context = (
             otel_trace.set_span_in_context(flow_span) if flow_span is not None and flow_span.is_recording() else None
         )
+        # Read with getattr so a partly built vertex still builds. The span never turns a
+        # component's own result or error into an AttributeError of its own.
+        attributes = {
+            key: str(value)
+            for key, value in (
+                ("component.type", getattr(self, "vertex_type", None)),
+                ("component.id", getattr(self, "id", None)),
+            )
+            if value is not None
+        }
         span = otel_trace.get_tracer(APPLICATION_TRACER_NAME).start_span(
             COMPONENT_EXECUTION_SPAN_NAME,
             context=context,
-            attributes={"component.type": str(self.vertex_type), "component.id": str(self.id)},
+            attributes=attributes,
         )
         status = "ok"
         try:
