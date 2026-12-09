@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from typing import TYPE_CHECKING
 
 import pytest
 from langflow.api.utils import migration_pause
 from langflow.services.background_execution.executor import InProcessExecutor
-from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractAsyncContextManager
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @pytest.fixture(autouse=True)
@@ -32,9 +36,9 @@ def maintenance_not_paused(monkeypatch):
     """
 
     async def not_paused(
-        session_maker: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None,
+        session_maker: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None,  # noqa: ARG001
         *,
-        warn: bool = True,
+        warn: bool = True,  # noqa: ARG001
     ) -> bool:
         return False
 
@@ -67,9 +71,9 @@ async def test_worker_waits_out_a_migration_pause(monkeypatch):
     answers = iter([None, False])
 
     async def pause_then_resume(
-        session_maker: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None,
+        session_maker: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None,  # noqa: ARG001
         *,
-        warn: bool = True,
+        warn: bool = True,  # noqa: ARG001
     ) -> bool | None:
         return next(answers, False)
 
