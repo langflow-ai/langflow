@@ -138,30 +138,80 @@ export function parseJsonText(value: unknown): unknown {
 }
 
 /**
+ * Text that earlier layers write in place of a secret. Matches
+ * `REDACTION_MARKERS` in `langflow/services/tracing/inspection.py`, which masks
+ * these strings in recorded values but cannot see inside JSON text.
+ */
+const REDACTION_MARKERS: ReadonlySet<string> = new Set([
+  "**********",
+  "*****",
+  "***REDACTED***",
+  "[REDACTED]",
+]);
+
+/** Replaces mask text with null and notes `redacted` at its path. */
+function maskRedactionMarkers(
+  value: unknown,
+  path: ValuePath,
+  notes: ValueAnnotation[],
+): unknown {
+  if (typeof value === "string") {
+    if (!REDACTION_MARKERS.has(value)) return value;
+    notes.push({ path, kind: "redacted" });
+    return null;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, index) =>
+      maskRedactionMarkers(item, [...path, index], notes),
+    );
+  }
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        maskRedactionMarkers(item, [...path, key], notes),
+      ]),
+    );
+  }
+  return value;
+}
+
+/**
  * Replaces each top-level field whose text holds a JSON object or array with
  * the parsed value, so it shows as a tree. A field with an annotation stays as
  * recorded: shortened text is not valid JSON, and a masked value has no text.
+ *
+ * Mask text inside the parsed value becomes a `redacted` note, the way the
+ * server treats it elsewhere, so the tree never shows it as data. The returned
+ * annotations are the given ones plus those notes.
  */
 export function parseJsonFields(
   value: unknown,
   annotations: readonly ValueAnnotation[],
-): { value: unknown; parsed: string[] } {
-  if (!isRecord(value)) return { value, parsed: [] };
+): { value: unknown; parsed: string[]; annotations: ValueAnnotation[] } {
+  if (!isRecord(value)) {
+    return { value, parsed: [], annotations: [...annotations] };
+  }
   const annotated = new Set(
     annotations
       .filter((annotation) => annotation.path.length === 1)
       .map((annotation) => annotation.path[0]),
   );
   const parsed: string[] = [];
+  const notes: ValueAnnotation[] = [];
   const next: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
     const json = annotated.has(key) ? undefined : parseJsonText(item);
     if (json === undefined) {
       next[key] = item;
     } else {
-      next[key] = json;
+      next[key] = maskRedactionMarkers(json, [key], notes);
       parsed.push(key);
     }
   }
-  return { value: parsed.length > 0 ? next : value, parsed };
+  return {
+    value: parsed.length > 0 ? next : value,
+    parsed,
+    annotations: [...annotations, ...notes],
+  };
 }

@@ -149,7 +149,13 @@ export default function RunDataSections({
   );
   const parsedAny = inputs.parsed.length > 0 || outputs.parsed.length > 0;
   const inputValue = showRawText ? execution.inputs.value : inputs.value;
+  const inputAnnotations = showRawText
+    ? execution.inputs.annotations
+    : inputs.annotations;
   const outputValue = showRawText ? execution.outputs.value : outputs.value;
+  const outputAnnotations = showRawText
+    ? execution.outputs.annotations
+    : outputs.annotations;
   // A masked error comes back as null with a note at its root, so a failed
   // build whose error text was withheld still shows the section.
   const hasError =
@@ -220,7 +226,7 @@ export default function RunDataSections({
         <StructuredValueTree
           value={inputValue}
           rootLabel={t("inspectionPanel.runData.inputs")}
-          annotations={execution.inputs.annotations}
+          annotations={inputAnnotations}
           defaultExpandDepth={defaultExpandDepth}
           testId={`${testIdPrefix}-inputs-tree`}
         />
@@ -255,9 +261,7 @@ export default function RunDataSections({
               key={name}
               value={value}
               rootLabel={outputLabels.get(name) ?? name}
-              annotations={annotationsUnder(execution.outputs.annotations, [
-                name,
-              ])}
+              annotations={annotationsUnder(outputAnnotations, [name])}
               defaultExpandDepth={defaultExpandDepth}
               testId={`${testIdPrefix}-output-${name}`}
             />

@@ -735,6 +735,36 @@ describe("RunDataTab", () => {
     );
   });
 
+  it("shows mask text inside JSON text as Redacted, not as data", async () => {
+    setRecord(
+      RUN_A,
+      "Parser-ab12c",
+      1,
+      recorded(RUN_A, "Parser-ab12c", [
+        build({
+          inputs: {
+            value: { event_payload: '{"token": "[REDACTED]", "order_id": 7}' },
+            annotations: [],
+          },
+        }),
+      ]),
+    );
+    const user = userEvent.setup();
+
+    renderTab();
+
+    const inputs = await screen.findByTestId("run-data-inputs-tree");
+    await user.click(within(inputs).getByText("event_payload"));
+    expect(
+      within(screen.getByTestId("run-data-inputs-tree")).getByTestId(
+        "structured-value-redacted",
+      ),
+    ).toBeVisible();
+    expect(screen.getByTestId("run-data-inputs-tree")).not.toHaveTextContent(
+      "[REDACTED]",
+    );
+  });
+
   it("opens the same view in a wide dialog", async () => {
     setRecord(
       RUN_A,

@@ -334,7 +334,8 @@ Each build shows these sections, rendered with `StructuredValueTree` so masked
 and shortened values carry the same tags as everywhere else:
 
 - **Error**, only when the build failed, with a **Redacted** or **Truncated**
-  tag when the API annotated the text.
+  tag when the API annotated the text. A masked error has no text, so the
+  section shows only the **Redacted** tag.
 - **Inputs**, followed by a collapsed "Not recorded in this run" list of node
   fields that have no recorded value. `code` and `_type` are left out.
 - **Outputs**, one tree per output, labeled with the output's display name,
@@ -346,6 +347,13 @@ A top-level input or output field whose text holds a JSON object or array is
 shown as a tree. A note says so, and **Show raw text** switches back to the
 recorded text. A field with an annotation keeps its recorded text, because
 shortened text is not valid JSON.
+
+The server checks whole strings against the mask list but does not look
+inside JSON text. When the browser parses a field, it applies the same mask
+list to the strings inside it, so a trigger adapter's `[REDACTED]` in an
+`event_payload` shows as a **Redacted** tag rather than as data. The browser
+does not apply the credential key rules inside parsed text, because the raw
+text, which is already visible, holds the same values.
 
 The expand button opens the same sections in a wide dialog with two levels
 expanded.

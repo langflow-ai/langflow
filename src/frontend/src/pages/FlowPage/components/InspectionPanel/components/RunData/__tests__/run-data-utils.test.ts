@@ -147,5 +147,28 @@ describe("parseJsonFields", () => {
 
     expect(result.value).toBe(value);
     expect(result.parsed).toEqual([]);
+    expect(result.annotations).toEqual([]);
+  });
+
+  it("turns mask text inside parsed JSON into redacted notes", () => {
+    const given = [{ path: ["masked"], kind: "redacted" as const }];
+    const result = parseJsonFields(
+      {
+        event_payload:
+          '{"token": "[REDACTED]", "items": ["**********", "ok"], "note": "*****x"}',
+        masked: null,
+      },
+      given,
+    );
+
+    expect(result.value).toEqual({
+      event_payload: { token: null, items: [null, "ok"], note: "*****x" },
+      masked: null,
+    });
+    expect(result.annotations).toEqual([
+      ...given,
+      { path: ["event_payload", "token"], kind: "redacted" },
+      { path: ["event_payload", "items", 0], kind: "redacted" },
+    ]);
   });
 });
