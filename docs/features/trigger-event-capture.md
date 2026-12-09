@@ -2,7 +2,7 @@
 
 A builder can listen for one real event on a trigger while building its flow. The first real event the trigger runs inside a listening window becomes the trigger's sample, so the builder can inspect the fields a provider actually sends instead of the synthetic body of a test event.
 
-This note covers the backend: the capture table, four routes, the dispatcher hook, and the capability answers. The node and drawer controls ship separately. Listening on a trigger that is not on, called sample-only mode, is not part of this change.
+This note covers the backend (the capture table, four routes, the dispatcher hook, and the capability answers) and the frontend (the node control, the badge, and the events drawer). Listening on a trigger that is not on, called sample-only mode, is not part of this change.
 
 ## Behavior
 
@@ -110,8 +110,55 @@ On PostgreSQL, `started_at` is the start of the listen request's transaction, no
 - `sample_event_id` joins the ledger, so a purged sample is never reported. `GET /capture` returns the capture without `event` in that case.
 - The data-subject inventory lists `trigger_capture`. A builder erase clears `started_by_user_id` on captures the builder started on someone else's trigger. Captures on the builder's own triggers go with those triggers.
 
+## Frontend
+
+The frontend renders the server's answers as given. It never decides from `state` whether a trigger can listen; it reads `listen` and `stop_listening` from `allowed_actions` and `blocked_actions`.
+
+### Listen versus Send test event
+
+The two actions sit side by side, and their copy keeps them apart:
+
+| Action | What it does | Tooltip |
+|---|---|---|
+| **Send test event** | Runs the flow with a synthetic example body. | "Runs the flow with a synthetic example event." |
+| **Listen for test event** | Waits for one real event from the provider. | "Waits for one real event from {provider}." |
+
+In the events drawer, a test row is tagged **Test (synthetic)**, and the captured sample is tagged **Sample**.
+
+### Node control
+
+`TriggerListenControl` renders in the trigger node's body, under the Enabled controls. It renders nothing when the server offers neither action, so a Schedule trigger has no Listen control.
+
+- **Idle:** a **Listen for test event** button. When the server blocks `listen`, the button stays focusable, shows the reason in its tooltip, and sends nothing. For example, a paused trigger says "Resume the trigger first."
+- **Listening:** a status line, a sentence that says the event also runs the flow, a "Stops in m:ss" countdown, and a **Stop listening** button. When the trigger reports `listener_unavailable`, the status adds that reason, and the window stays open.
+- **Ended:** one line per outcome. A capture names the provider and says the event also ran the flow. A cancel says "Stopped listening." A timeout says how many minutes the window listened and what to check. A failure shows the trigger's state reason and its stored error.
+- **View sample** opens the drawer on `sample_event_id` whenever one exists and no window is open.
+
+The status lines sit in an `aria-live="polite"` region that stays mounted, so each change of state is announced once. The countdown is a `role="timer"` element outside that region, so it is not read aloud every second. The listening icon pulses only under `motion-safe`.
+
+The control counts down on the browser's clock from `expires_at`. A window past its expiry reads as timed out before the next poll confirms it, the same rule the server applies on read.
+
+### Badge
+
+While a window is open, the node badge reads **Listening** in the trigger state's own style. The badge popover offers the same Listen or Stop listening button beside **Send test event**.
+
+### Opening the sample
+
+The events drawer lives with the badge, while the Listen control lives in the node body. `triggerInspectorStore` connects the two. It holds which trigger's drawer is open and on which event. The badge closes its entry when the node unmounts, so a drawer never opens in another flow.
+
+`useCaptureOutcome` follows the newest capture from poll to poll:
+
+- The tab that started listening opens the drawer on the captured event. The start mutation records the capture id before the trigger list refreshes, so a capture that ends before the next poll still counts.
+- Another tab that saw the window listening shows a notice instead, so a second window on the same flow is not taken over.
+- A capture that ended before the page loaded does nothing.
+
+The drawer accepts an `initialEventId`. When that event is past the loaded page, the drawer fetches it from `GET /{trigger_id}/events/{event_id}` and shows "Loading events…" until it arrives, rather than flash the newest event. If the event was purged, the drawer falls back to the newest event.
+
+### Refusals
+
+A refused start shows an error notice. When the 409 code is a trigger state reason, the notice uses the same words as the Listen button's tooltip. Any other code falls back to the general refusal text.
+
 ## Not covered here
 
 - Sample-only mode, which arms a `pending` or `paused` trigger for the window without running the flow.
-- The node control, the countdown, and the events drawer selection.
 - A PostgreSQL race test for two concurrent claims. The guarded update is the same shape the dispatcher's event fence uses.
