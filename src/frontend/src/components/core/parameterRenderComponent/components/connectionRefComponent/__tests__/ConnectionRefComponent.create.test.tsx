@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import {
@@ -163,6 +163,18 @@ async function openCreation(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole("dialog", { name: "Add connection" });
 }
 
+/**
+ * Let the picker's frame callback run. The dialog's own focus return lands
+ * first, on a timer; the picker then moves focus to its final target in the
+ * next frame, so a focus assertion means something only after that frame.
+ */
+async function afterNextFrame() {
+  await act(
+    () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
+}
+
 /** Open the dropdown and wait until the catalog says the provider is usable. */
 async function waitForCatalog(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("combobox"));
@@ -278,6 +290,8 @@ describe("canvas connection creation", () => {
       );
       await user.click(screen.getByRole("button", { name: "Cancel" }));
       await waitFor(() => expect(inlineAdd()).toHaveFocus());
+      await afterNextFrame();
+      expect(inlineAdd()).toHaveFocus();
     });
 
     it("selects the new connection and returns focus to the picker", async () => {
@@ -294,6 +308,8 @@ describe("canvas connection creation", () => {
       expect(handleOnNewValue).toHaveBeenCalledWith({ value: "google/new" });
       expect(inlineAdd()).not.toBeInTheDocument();
       await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus());
+      await afterNextFrame();
+      expect(screen.getByRole("combobox")).toHaveFocus();
     });
 
     it("is offered when the only connection cannot run the action", async () => {
@@ -377,9 +393,17 @@ describe("canvas connection creation", () => {
       ).toBeEnabled();
     });
 
-    it("is not offered while provider availability is loading", () => {
+    it("is not offered while provider availability is loading", async () => {
+      const user = userEvent.setup();
       mockListIntegrations.mockReturnValue(new Promise(() => {}));
       renderPicker();
+
+      // The connection list has loaded empty; only the catalog is pending,
+      // so the provider is still named by its id.
+      await user.click(screen.getByRole("combobox"));
+      expect(
+        await screen.findByText("No google connections yet."),
+      ).toBeVisible();
 
       expect(inlineAdd()).not.toBeInTheDocument();
     });
