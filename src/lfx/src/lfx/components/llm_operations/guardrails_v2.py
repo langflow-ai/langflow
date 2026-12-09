@@ -2159,8 +2159,7 @@ JSON:"""
         if not matched:
             return False
         # Read exactly as the language model path reads it, so the slider means the same with either model.
-        threshold = float(getattr(self, "heuristic_threshold", "0.7") or "0.7")
-        return matched[0] >= threshold
+        return matched[0] >= self._heuristic_threshold()
 
     def _violates(self, outcome: CheckOutcome) -> bool:
         """Whether an answered check reaches the blocking threshold."""

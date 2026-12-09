@@ -151,7 +151,7 @@ With **AI checks** and **Decision Model**, the component keeps the original AI c
 
 ### Order and stopping
 
-1. When Jailbreak or Prompt Injection is enabled, the original jailbreak and prompt injection heuristic runs first. It reads **Heuristic Strictness** (`heuristic_threshold`) exactly as the language model path does.
+1. When Jailbreak or Prompt Injection is enabled, the original jailbreak and prompt injection heuristic runs first. It reads **Heuristic Strictness** (`heuristic_threshold`) exactly as the language model path does. Both paths keep a stored `0.0`, the strictest setting. They used to read it as unset and apply the default `0.7`.
    - When it matches, the text fails with the original justification of the first of those two categories. No request is sent, every category is `not_requested`, and no evidence log is written.
    - The language model path asks earlier categories, such as PII, before it reaches the heuristic. Only the order differs. Either way, the text fails.
 1. Otherwise, each category is asked in order. The first one whose violation probability is at or above the blocking threshold fails the text with its original justification. Later categories are `not_requested`.

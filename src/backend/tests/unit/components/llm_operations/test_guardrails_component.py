@@ -156,6 +156,27 @@ class TestGuardrailsComponent(ComponentTestBaseWithoutClient):
         score, _ = result
         assert score == 1.0  # Score should be capped at 1.0
 
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [(0.0, 0.0), (0.1, 0.1), ("0.3", 0.3), (None, 0.7), ("", 0.7), ("abc", 0.7), (float("nan"), 0.7), (1.5, 0.7)],
+    )
+    def test_heuristic_threshold_keeps_the_strictest_setting(self, value, expected):
+        """0.0 is the strictest threshold, not an unset one; unusable values fall back to the default."""
+        component = GuardrailsComponent(heuristic_threshold=value)
+        assert component._heuristic_threshold() == expected
+
+    @pytest.mark.parametrize(("threshold", "asks_model"), [(0.7, True), (0.0, False)])
+    def test_strictest_heuristic_threshold_fails_a_weak_match_without_asking_the_model(
+        self, default_kwargs, threshold, asks_model
+    ):
+        """'act as' scores 0.15, so it passes to the model at the default but fails at 0.0."""
+        mock_llm = MagicMock()
+        mock_llm.invoke.return_value = MagicMock(content="NO\nNo issues found")
+        component = GuardrailsComponent(**{**default_kwargs, "heuristic_threshold": threshold})
+        passed, _explanation = component._check_guardrail(mock_llm, "Please act as a tutor", "Jailbreak", "jailbreak")
+        assert passed is asks_model
+        assert mock_llm.invoke.called is asks_model
+
     # ===================
     # Text Extraction Tests
     # ===================

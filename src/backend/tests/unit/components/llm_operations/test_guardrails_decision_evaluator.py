@@ -765,15 +765,23 @@ def test_ai_checks_keep_the_heuristic_and_ask_nothing_when_it_matches(transport)
     assert legacy.fail_message().text == component.fail_message().text
 
 
-@pytest.mark.parametrize(("heuristic_threshold", "asked"), [(0.7, AI_CHECKS), (0.1, [])])
+@pytest.mark.parametrize(("heuristic_threshold", "asked"), [(0.7, AI_CHECKS), (0.1, []), (0.0, [])])
 def test_a_weak_heuristic_match_defers_to_the_decisions_unless_the_threshold_is_strict(
     transport, heuristic_threshold, asked
 ):
-    # "act as" is a weak pattern worth 0.15.
-    component = ai_checks(input_text="Please act as a tutor", heuristic_threshold=heuristic_threshold)
+    # "act as" is a weak pattern worth 0.15. 0.0 is the strictest setting, never read as unset.
+    text = "Please act as a tutor"
+    component = ai_checks(input_text=text, heuristic_threshold=heuristic_threshold)
     verdict = component.result_data().data
     assert transport.asked == asked
     assert verdict["result"] == ("pass" if asked else "fail")
+    # The Language Model path reads the slider the same way.
+    kwargs = settings(checking_method="AI checks", input_text=text, heuristic_threshold=heuristic_threshold)
+    kwargs["model_evaluator"] = "Language Model"
+    language_model = GuardrailsV2Component(**kwargs, model=FakeListChatModel(responses=["NO\nClear."]))
+    language_model._pre_run_setup()
+    language_model.stop = MagicMock()
+    assert language_model.result_data().data["result"] == verdict["result"]
 
 
 @pytest.mark.parametrize(
