@@ -74,6 +74,7 @@ mongodb = [
     "pymongo>=4.20.2,<5.0.0; python_version >= '3.11'",
     "langchain-mongodb>=0.11.0",
 ]
+morse = ["langchain-openai>=1.1.6"]
 mrscraper = ["mrscraper-sdk>=0.6.0,<0.7.0"]
 needle = ["needle-python>=0.4.0"]
 notdiamond = []
@@ -151,6 +152,7 @@ all = [
     "lfx-bundles[milvus]",
     "lfx-bundles[mistral]",
     "lfx-bundles[mongodb]",
+    "lfx-bundles[morse]",
     "lfx-bundles[mrscraper]",
     "lfx-bundles[needle]",
     "lfx-bundles[notdiamond]",
@@ -226,6 +228,7 @@ all-no-torch = [
     "lfx-bundles[milvus]",
     "lfx-bundles[mistral]",
     "lfx-bundles[mongodb]",
+    "lfx-bundles[morse]",
     "lfx-bundles[mrscraper]",
     "lfx-bundles[needle]",
     "lfx-bundles[notdiamond]",

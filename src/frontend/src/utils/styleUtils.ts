@@ -503,6 +503,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Milvus", name: "milvus", icon: "Milvus" },
   { display_name: "MistralAI", name: "mistral", icon: "MistralAI" },
   { display_name: "MongoDB", name: "mongodb", icon: "MongoDB" },
+  { display_name: "Morse", name: "morse", icon: "Morse" },
   { display_name: "MrScraper", name: "mrscraper", icon: "MrScraper" },
   { display_name: "Needle", name: "needle", icon: "Needle" },
   { display_name: "NextPlaid", name: "nextplaid", icon: "NextPlaid" },
