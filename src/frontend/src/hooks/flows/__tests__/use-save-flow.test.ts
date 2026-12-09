@@ -1,5 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: store mocks intentionally accept multiple selector shapes
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import useSaveFlow from "../use-save-flow";
 
 const mockSetFlows = jest.fn();
@@ -16,8 +16,15 @@ jest.mock("@/controllers/API/queries/flows/use-get-flow", () => ({
   useGetFlow: () => ({ mutate: mockGetFlow }),
 }));
 
+// Each case scripts the request through `mockMutate`'s callbacks; the hook
+// itself awaits `mutateAsync`, which settles the same way.
 jest.mock("@/controllers/API/queries/flows/use-patch-update-flow", () => ({
-  usePatchUpdateFlow: () => ({ mutate: mockMutate }),
+  usePatchUpdateFlow: () => ({
+    mutateAsync: (payload: unknown) =>
+      new Promise((resolve, reject) =>
+        mockMutate(payload, { onSuccess: resolve, onError: reject }),
+      ),
+  }),
 }));
 
 jest.mock("@/stores/alertStore", () => ({
@@ -84,6 +91,9 @@ describe("useSaveFlow", () => {
       },
       onFlowPage: true,
       setCurrentFlow: mockSetCurrentFlow,
+      // Emptying the canvas is an edit, and only the person's own edits put the
+      // graph on the wire.
+      userEditedSinceLoad: true,
     };
 
     flowsManagerState = {
@@ -171,6 +181,92 @@ describe("useSaveFlow", () => {
 
     expect(mockSetErrorData).not.toHaveBeenCalled();
     expect(mockSetSaveLoading).toHaveBeenCalledWith(false);
+  });
+
+  it("reports the actionable message once when a legacy graph save is refused", async () => {
+    const message =
+      "A flow can have only one trigger. Remove the extra triggers and try again.";
+    const error = {
+      response: {
+        status: 422,
+        data: {
+          detail: [
+            { msg: `Value error, ${message}` },
+            { msg: `Value error, ${message}` },
+          ],
+        },
+      },
+    };
+    mockMutate.mockImplementation((_payload, options) =>
+      options.onError(error),
+    );
+    const { result } = renderHook(() => useSaveFlow());
+
+    await expect(result.current()).rejects.toBe(error);
+
+    expect(mockSetErrorData).toHaveBeenCalledTimes(1);
+    expect(mockSetErrorData).toHaveBeenCalledWith({
+      title: "Failed to save flow",
+      list: [message],
+    });
+  });
+
+  it("saves metadata without sending or discarding unsaved canvas edits", async () => {
+    const saved = {
+      ...flowsManagerState.currentFlow,
+      version_token: "built-on",
+    };
+    flowsManagerState.currentFlow = saved;
+    const live = { ...flowStoreState.currentFlow, version_token: "built-on" };
+    flowStoreState.currentFlow = live;
+    mockMutate.mockImplementation((_payload, options) => {
+      options.onSuccess({
+        ...saved,
+        name: "Renamed",
+        version_token: "other-writer",
+      });
+    });
+    const { result } = renderHook(() => useSaveFlow());
+
+    await result.current({ ...live, name: "Renamed" }, { metadataOnly: true });
+
+    expect(mockMutate.mock.calls[0][0]).toEqual({
+      id: "flow-1",
+      name: "Renamed",
+      description: "desc",
+      locked: false,
+      versionToken: null,
+    });
+    expect(mockSetCurrentFlow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Renamed",
+        data: live.data,
+        version_token: "built-on",
+      }),
+    );
+    expect(mockSetFlows.mock.calls[0][0][0].data).toBe(saved.data);
+    expect(mockSetFlows.mock.calls[0][0][0].version_token).toBe("built-on");
+  });
+
+  it("renames a flow card without fetching or sending its graph", async () => {
+    const card = {
+      ...flowsManagerState.currentFlow,
+      data: null,
+      name: "Renamed card",
+    };
+    flowStoreState.currentFlow = undefined;
+    flowStoreState.onFlowPage = false;
+    flowsManagerState.currentFlow = undefined;
+    mockMutate.mockImplementation((_payload, options) =>
+      options.onSuccess(card),
+    );
+    const { result } = renderHook(() => useSaveFlow());
+
+    await result.current(card, { metadataOnly: true });
+
+    expect(mockMutate.mock.calls[0][0]).not.toHaveProperty("data");
+    expect(mockGetFlow).not.toHaveBeenCalled();
+    expect(mockSetCurrentFlow).not.toHaveBeenCalled();
   });
 
   it("suppresses the store-inconsistency toast too so the caller never gets two", async () => {
@@ -502,6 +598,8 @@ describe("useSaveFlow", () => {
 
       const { result } = renderHook(() => useSaveFlow());
       const inFlight = result.current({ ...lockedFlow, locked: false });
+      // The graph save starts once the unlock request has settled.
+      await waitFor(() => expect(resolveSave).toBeDefined());
       landNodeUpdate();
 
       resolveSave!();
@@ -563,6 +661,53 @@ describe("useSaveFlow", () => {
 
       expect(mockSetCurrentFlow).not.toHaveBeenCalled();
     });
+  });
+
+  it("keeps the graph and token it built on after a save that sent no graph", async () => {
+    // Somebody else moved the graph on before this rename. The response carries
+    // their graph and token; adopting them as the baseline would let the next
+    // autosave send this canvas under their token and overwrite them unseen.
+    flowStoreState.userEditedSinceLoad = false;
+    flowsManagerState.currentFlow = {
+      ...flowsManagerState.currentFlow,
+      version_token: "token-mine",
+    };
+    flowStoreState.currentFlow = {
+      ...flowsManagerState.currentFlow,
+      name: "Renamed",
+    };
+    flowStoreState.nodes = flowsManagerState.currentFlow.data.nodes;
+    flowStoreState.edges = flowsManagerState.currentFlow.data.edges;
+    const theirs = {
+      ...flowsManagerState.currentFlow,
+      name: "Renamed",
+      version_token: "token-theirs",
+      data: { nodes: [{ id: "their-node" }], edges: [], viewport: {} },
+    };
+    mockMutate.mockImplementation((payload, options) => {
+      expect("data" in payload).toBe(false);
+      options.onSuccess(theirs);
+    });
+
+    const { result } = renderHook(() => useSaveFlow());
+    await result.current();
+
+    const [savedFlows] = mockSetFlows.mock.calls[0];
+    expect(savedFlows[0]).toEqual(
+      expect.objectContaining({
+        name: "Renamed",
+        version_token: "token-mine",
+        data: flowsManagerState.currentFlow.data,
+      }),
+    );
+    const [adopted] = mockSetCurrentFlow.mock.calls[0];
+    expect(adopted).toEqual(
+      expect.objectContaining({
+        name: "Renamed",
+        version_token: "token-mine",
+        data: flowsManagerState.currentFlow.data,
+      }),
+    );
   });
 
   it("still adopts the saved flow when the canvas did not change", async () => {

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/utils/utils";
 import IconComponent from "../../../components/common/genericIconComponent";
+import { getSessionLabel } from "../helpers/session-label";
 import type { ChatViewWrapperProps } from "../types/chat-view-wrapper";
 import ChatView from "./chatView/components/chat-view";
 import { MessageHistoryLoader } from "./message-history-loader";
@@ -29,7 +30,7 @@ export const ChatViewWrapper = ({
   return (
     <div
       className={cn(
-        "flex h-full w-full flex-col justify-between px-4 pb-4 pt-2",
+        "flex h-full w-full flex-col justify-between px-4 pb-[calc(theme(spacing.4)+env(safe-area-inset-bottom))] pt-2",
         selectedViewField ? "hidden" : "",
       )}
     >
@@ -66,7 +67,7 @@ export const ChatViewWrapper = ({
           >
             {visibleSession === currentFlowId
               ? t("modal.io.defaultSession")
-              : `${visibleSession}`}
+              : getSessionLabel(visibleSession, currentFlowId)}
           </div>
         )}
         <div

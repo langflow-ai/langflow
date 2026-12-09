@@ -21,7 +21,7 @@ import asyncio
 import contextlib
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from copy import deepcopy
 from typing import Final
 from uuid import UUID, uuid4
@@ -30,7 +30,7 @@ from ag_ui.core import CustomEvent
 from fastapi import BackgroundTasks, HTTPException, Request
 from fastapi.responses import EventSourceResponse
 from fastapi.sse import format_sse_event
-from lfx.events.event_manager import create_default_event_manager
+from lfx.events.event_manager import create_default_event_manager, is_non_fatal_error
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph.checkpoint.store import CheckpointStore
 from lfx.graph.exceptions import GraphPausedException
@@ -39,6 +39,7 @@ from lfx.log.logger import logger
 from lfx.observability import execution_protocol, extract_trace_link, queued_trace_link, tracing_is_available
 from lfx.schema.schema import InputValueRequest
 from lfx.schema.workflow import JobStatus, WorkflowExecutionResponse
+from lfx.utils.async_helpers import RUN_CANCEL_GRACE_SECONDS, cancel_and_wait
 from lfx.utils.flow_validation import prepare_flow_build_for_user_from_cache
 from lfx.workflow.adapters import StreamAdapter, StreamEvent
 from lfx.workflow.adapters.langflow import (
@@ -53,12 +54,18 @@ from lfx.workflow.converters import (
     run_response_to_workflow_response,
 )
 
-from langflow.api.utils import extract_global_variables_from_headers
 from langflow.api.utils.execution_errors import caller_owns_flow, error_for_client
+from langflow.api.utils.execution_principal import (
+    FAMILY_WORKFLOW_V2,
+    execution_principal_for,
+    stamp_execution_principal,
+)
+from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
+from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
 from langflow.api.v1.schemas import FlowDataRequest, RunResponse
 from langflow.api.v2.workflow_validation import _validate_output_ids
 from langflow.api.warm_graph import warm_deepcopy
-from langflow.exceptions.api import WorkflowTimeoutError, WorkflowValidationError
+from langflow.exceptions.api import WorkflowServiceUnavailableError, WorkflowTimeoutError, WorkflowValidationError
 from langflow.processing.process import process_tweaks, run_graph_internal
 from langflow.services.database.models.flow.model import AccessTypeEnum, FlowRead
 from langflow.services.database.models.user.model import UserRead
@@ -73,6 +80,11 @@ from langflow.utils.flow_secrets import (
 
 # Configuration constants
 EXECUTION_TIMEOUT = 300  # 5 minutes default timeout for sync execution, used as a fallback
+
+# Keep idle HTTP streams below common proxy timeouts. Comments belong at the
+# response boundary so background jobs never persist or publish them as events.
+_STREAM_KEEPALIVE_INTERVAL_SECONDS = 15.0
+_STREAM_KEEPALIVE_FRAME = b": keepalive\n\n"
 
 
 def _resolve_execution_timeout() -> int:
@@ -91,6 +103,9 @@ def _resolve_execution_timeout() -> int:
 # so a slow consumer applies backpressure to the build loop instead of
 # letting frames accumulate without bound when the network is slow.
 _EVENT_QUEUE_MAX_SIZE = 256
+# Synchronous custom callbacks have no await point. Give their bursts a bounded
+# reserve while the background runner commits the preceding events.
+_BACKGROUND_BURST_BYTES = 4 * 1024 * 1024
 
 
 class _CeilingFromSettings:
@@ -111,20 +126,6 @@ async def generate_flow_events(*args, **kwargs) -> None:
     from langflow.api.build import generate_flow_events as _generate_flow_events
 
     await _generate_flow_events(*args, **kwargs)
-
-
-def _resolve_request_variables(body_globals: dict[str, str], http_request: Request | None) -> dict[str, str]:
-    """Merge request-level global variables for a v2 workflow execution.
-
-    v2 workflows take globals from the JSON request body (``globals``). The
-    ``X-LANGFLOW-GLOBAL-VAR-*`` headers remain a supported transport (the
-    OpenAI-compatible Responses API passes globals that way); body globals win
-    on conflict.
-    """
-    header_globals: dict[str, str] = {}
-    if http_request is not None:
-        header_globals = extract_global_variables_from_headers(http_request.headers)
-    return {**header_globals, **dict(body_globals or {})}
 
 
 def _build_run_inputs(parsed: ParsedWorkflowRun) -> list[InputValueRequest] | None:
@@ -164,31 +165,59 @@ _QueueItem = tuple[str | None, bytes | None, float]
 class _WorkflowEventQueue:
     """Bounded EventManager handoff that fails explicitly instead of dropping events."""
 
-    def __init__(self, maxsize: int) -> None:
-        self._queue: asyncio.Queue[_QueueItem] = asyncio.Queue(maxsize=maxsize)
+    def __init__(self, maxsize: int, *, background_bursts: bool = False) -> None:
+        self._maxsize = maxsize
+        self._space = asyncio.Event() if background_bursts else None
+        self._queued_bytes = 0
+        self._queue: asyncio.Queue[_QueueItem] = asyncio.Queue(maxsize=0 if background_bursts else maxsize)
         self._overflowed = False
+        self._closed = False
         self._loop = asyncio.get_running_loop()
         self._overflow_task: asyncio.Task[None] | None = None
 
     @property
     def maxsize(self) -> int:
-        return self._queue.maxsize
+        return self._maxsize
 
     async def get(self) -> _QueueItem:
-        return await self._queue.get()
+        item = await self._queue.get()
+        if self._space is not None and not self._overflowed:
+            self._queued_bytes -= self._item_size(item)
+            if self._queue.qsize() < self.maxsize:
+                self._space.set()
+        return item
+
+    @staticmethod
+    def _item_size(item: _QueueItem) -> int:
+        # Charge small events for the queue entry and event ID as well as the payload.
+        return 128 + len(item[1] or b"")
 
     async def put(self, item: _QueueItem) -> None:
-        if self._overflowed:
+        if self._overflowed or self._closed:
             return
+        if self._space is not None:
+            while self._queue.qsize() >= self.maxsize:
+                self._space.clear()
+                await self._space.wait()
+                if self._overflowed or self._closed:
+                    return
+            self._queued_bytes += self._item_size(item)
         await self._queue.put(item)
 
     def put_nowait(self, item: _QueueItem) -> None:
-        if self._overflowed:
+        if self._overflowed or self._closed:
             return
         try:
+            if self._space is not None:
+                size = self._item_size(item)
+                if self._queue.qsize() >= self.maxsize and self._queued_bytes + size > _BACKGROUND_BURST_BYTES:
+                    raise asyncio.QueueFull
+                self._queued_bytes += size
             self._queue.put_nowait(item)
         except asyncio.QueueFull:
             self._overflowed = True
+            if self._space is not None:
+                self._space.set()
             self._overflow_task = self._loop.create_task(self._emit_overflow_error())
 
     async def _emit_overflow_error(self) -> None:
@@ -200,6 +229,18 @@ class _WorkflowEventQueue:
         }
         await self._queue.put((f"error-{uuid4()}", json.dumps(payload).encode("utf-8"), time.time()))
         await self._queue.put((None, None, time.time()))
+
+    def close(self) -> None:
+        """Mark the consumer gone: later puts return at once and a blocked put is released.
+
+        Nothing reads the queue after the consumer stops, so the run's terminal sentinel
+        ``put`` on a full queue would otherwise block forever and pin the run task.
+        """
+        self._closed = True
+        if self._space is not None:
+            self._space.set()
+        while not self._queue.empty():
+            self._queue.get_nowait()
 
     async def aclose(self) -> None:
         if self._overflow_task is not None and not self._overflow_task.done():
@@ -246,10 +287,14 @@ async def _stream_event_frames(
     # Required, not defaulted: a default is how an unwired caller gets a confidently wrong
     # label, which is the one thing the absent-rather-than-"unknown" rule exists to prevent.
     protocol: str,
+    # Same rule as ``protocol``, for a stronger reason: this one is an authorization
+    # input, so it is required rather than defaulted. ``protocol`` is telemetry;
+    # ``execution_family`` decides whose connections the run may resolve.
+    execution_family: str,
     emit_output_capture: bool = False,
     expose_error_details: bool = False,
-    execution_timeout: float | None | _CeilingFromSettings = _CEILING_FROM_SETTINGS,
-) -> AsyncIterator[tuple[bytes, str]]:
+    execution_timeout: float | _CeilingFromSettings | None = _CEILING_FROM_SETTINGS,
+) -> AsyncGenerator[tuple[bytes, str], None]:
     """Run a flow via the v1 build-vertex loop, dispatch its events through ``adapter``.
 
     Yields ``(sse_frame_bytes, event_type_str)`` pairs. The consumer
@@ -275,11 +320,11 @@ async def _stream_event_frames(
     always wins, which made the documented ``background_job_timeout=None``
     ("no timeout") silently cap at the sync ceiling instead.
     """
-    # EventManager uses put_nowait(), so a plain bounded asyncio.Queue would
-    # silently drop frames via QueueFull. This adapter keeps memory bounded and
-    # converts overflow into an explicit stream error + sentinel.
-    queue = _WorkflowEventQueue(maxsize=_EVENT_QUEUE_MAX_SIZE)
-    event_manager = create_default_event_manager(queue)
+    # Background AG-UI persists each token before publishing it. Let component
+    # and agent iterators wait for that writer and allow bounded callback bursts.
+    background_agui = parsed.mode == "background" and adapter.name == "agui"
+    queue = _WorkflowEventQueue(maxsize=_EVENT_QUEUE_MAX_SIZE, background_bursts=background_agui)
+    event_manager = create_default_event_manager(queue, await_token_capacity=background_agui)
     input_request = _single_input_value_request(parsed)
     # Ceiling for the modes whose caller is waiting on a socket (stream, public).
     # Sync uses its own asyncio.wait_for upstream; background passes None and is
@@ -370,11 +415,13 @@ async def _stream_event_frames(
                         job_id=job_id,
                         resume=resume,
                         track_job_status=track_job_status,
+                        fail_on_component_error=protocol != "v2.public",
                         # The sync path applies tweaks before Graph construction; this loop
                         # builds from the DB (or request data), so without this the streaming
                         # and background paths silently drop request tweaks.
                         tweaks=parsed.tweaks,
                         expose_error_details=expose_error_details,
+                        execution_family=execution_family,
                         redact_build_params=(
                             provider_policy_flow is not None
                             and not caller_owns_flow(provider_policy_flow, current_user)
@@ -429,6 +476,7 @@ async def _stream_event_frames(
     side_channel_events = frozenset({"add_message", "token", "remove_message", "error", "end"})
     terminal_error_type = getattr(adapter, "terminal_error_type", None)
     terminal_error_seen = False
+    error_card_sent = False
     stream_paused = False
     _stream_completed = False
     _stream_cancelled = False
@@ -451,7 +499,14 @@ async def _stream_event_frames(
             payload = json.loads(value.decode("utf-8"))
             event_type = payload.get("event", "")
             event_data = payload.get("data") or {}
-            if emit_side_channel and event_type in side_channel_events:
+            non_fatal_error = event_type == "error" and is_non_fatal_error(event_data)
+            # A stored component error is a Playground card with owner diagnostics. The run's final error repeats it.
+            error_card = non_fatal_error and expose_error_details and bool(event_data.get("id"))
+            skip_mirror = event_type == "error" and not error_card and (non_fatal_error or error_card_sent)
+            error_card_sent = error_card_sent or error_card
+            # Nothing may follow the terminal error on the wire, so the build
+            # loop's trailing ``end`` is not mirrored after RUN_ERROR.
+            if emit_side_channel and event_type in side_channel_events and not (terminal_error_seen or skip_mirror):
                 # The mirror forwards EventManager payloads verbatim, and a message
                 # names the component that produced it (an LLM's ``source.source``
                 # is the model name). A run without graph state must not leak that
@@ -501,7 +556,7 @@ async def _stream_event_frames(
                 seq += 1
 
             for event in adapter.translate(event_type, event_data):
-                if terminal_error_type is not None and event.type == terminal_error_type:
+                if terminal_error_type is not None and event.type == terminal_error_type and not non_fatal_error:
                     terminal_error_seen = True
                 frame_bytes, frame_type = _frame(event, seq)
                 # Runner detects a pause by the langflow-side type; agui maps it to CUSTOM.
@@ -537,13 +592,16 @@ async def _stream_event_frames(
         _stream_cancelled = True
         raise
     finally:
-        if not run_task.done():
-            run_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await run_task
-        await queue.aclose()
+        queue.close()
+        # One cancel, not one per event-loop tick from the cancelled response scope a
+        # client disconnect leaves this in; see cancel_and_wait for why a bare
+        # ``await run_task`` here re-cancels every running component.
+        try:
+            await cancel_and_wait(run_task, grace_seconds=RUN_CANCEL_GRACE_SECONDS)
+        finally:
+            await queue.aclose()
         # Emit a RunPayload so Enterprise metering (run_event_store) and the
-        # Scarf telemetry pipeline both see every v2 workflow run.
+        # Product telemetry pipeline both see every v2 workflow run.
         # Mirrors the v1 endpoints.py instrumentation for the streaming path.
         # Skip on: pause (run is resumable), client disconnect (not a failure).
         if not stream_paused and not _stream_cancelled:
@@ -567,6 +625,40 @@ async def _stream_event_frames(
                 await logger.awarning("Telemetry hook failed for streaming run %s", run_id or flow_id, exc_info=True)
 
 
+async def _with_transport_keepalive(frames: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """Keep an idle SSE response alive without cancelling or changing source events.
+
+    The same source read remains pending across heartbeat deadlines. Closing the
+    response cancels that read once, waits for its cleanup, and closes the source.
+    """
+    next_frame: asyncio.Task[bytes] | None = asyncio.create_task(anext(frames))
+    try:
+        while next_frame is not None:
+            done, _pending = await asyncio.wait({next_frame}, timeout=_STREAM_KEEPALIVE_INTERVAL_SECONDS)
+            if not done:
+                yield _STREAM_KEEPALIVE_FRAME
+                continue
+            ready = next_frame
+            next_frame = None
+            try:
+                frame = ready.result()
+            except StopAsyncIteration:
+                return
+            next_frame = asyncio.create_task(anext(frames))
+            yield frame
+    finally:
+        try:
+            if next_frame is not None:
+                # The source already bounds run cleanup. Shield this read's
+                # teardown from the response's level-triggered cancellation.
+                with contextlib.suppress(StopAsyncIteration):
+                    await cancel_and_wait(next_frame, grace_seconds=None)
+        finally:
+            close = getattr(frames, "aclose", None)
+            if close is not None:
+                await close()
+
+
 def _execute_streaming_workflow(
     *,
     adapter: StreamAdapter,
@@ -585,25 +677,30 @@ def _execute_streaming_workflow(
     """
 
     async def _frames_only() -> AsyncIterator[bytes]:
-        async for frame, _event_type in _stream_event_frames(
-            adapter=adapter,
-            flow_id=flow.id,
-            flow_name=flow.name,
-            background_tasks=background_tasks,
-            parsed=parsed,
-            current_user=current_user,
-            provider_policy_flow=flow,
-            source_flow_owner_id=flow.user_id,
-            run_id=run_id,
-            # The live v2 stream. Which client sent it is a separate attribute, read from the
-            # X-Langflow-Client header, because the playground calls this same public endpoint.
-            protocol="v2",
-            expose_error_details=caller_owns_flow(flow, current_user),
-        ):
-            yield frame
+        """Strip internal event types while retaining ownership of the source."""
+        async with contextlib.aclosing(
+            _stream_event_frames(
+                adapter=adapter,
+                flow_id=flow.id,
+                flow_name=flow.name,
+                background_tasks=background_tasks,
+                parsed=parsed,
+                current_user=current_user,
+                provider_policy_flow=flow,
+                source_flow_owner_id=flow.user_id,
+                run_id=run_id,
+                # The live v2 stream. Which client sent it is a separate attribute, read from the
+                # X-Langflow-Client header, because the playground calls this same public endpoint.
+                protocol="v2",
+                execution_family=FAMILY_WORKFLOW_V2,
+                expose_error_details=caller_owns_flow(flow, current_user),
+            )
+        ) as frames:
+            async for frame, _event_type in frames:
+                yield frame
 
     return EventSourceResponse(
-        _frames_only(),
+        _with_transport_keepalive(_frames_only()),
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
@@ -618,6 +715,7 @@ async def execute_sync_workflow_with_timeout(
     checkpoint_store: CheckpointStore | None = None,
     *,
     expose_error_details: bool | None = None,
+    execution_family: str = FAMILY_WORKFLOW_V2,
 ) -> WorkflowExecutionResponse:
     """Execute workflow with timeout protection.
 
@@ -631,6 +729,8 @@ async def execute_sync_workflow_with_timeout(
         checkpoint_store: When provided, enables HITL checkpointing so a flow that
             pauses for human input returns a ``suspended`` response instead of failing.
         expose_error_details: Override the owner-derived client error policy.
+        execution_family: Matrix family for connection resolution, forwarded to
+            ``execute_sync_workflow``.
 
     Returns:
         WorkflowExecutionResponse with complete results
@@ -650,6 +750,7 @@ async def execute_sync_workflow_with_timeout(
                 http_request=http_request,
                 checkpoint_store=checkpoint_store,
                 expose_error_details=expose_error_details,
+                execution_family=execution_family,
             ),
             timeout=_resolve_execution_timeout(),
         )
@@ -700,10 +801,11 @@ async def execute_sync_workflow(
     job_id: UUID,
     current_user: UserRead,
     background_tasks: BackgroundTasks,  # noqa: ARG001
-    http_request: Request,
+    http_request: Request,  # noqa: ARG001
     checkpoint_store: CheckpointStore | None = None,
     *,
     expose_error_details: bool | None = None,
+    execution_family: str = FAMILY_WORKFLOW_V2,
 ) -> WorkflowExecutionResponse:
     """Execute workflow synchronously and return complete results.
 
@@ -717,7 +819,7 @@ async def execute_sync_workflow(
     Execution Flow:
         1. Apply tweaks and chat input from the parsed AG-UI request
         2. Validate flow data exists
-        3. Extract context from HTTP headers
+        3. Resolve request-level variables from the body ``globals``
         4. Build graph from flow data with tweaks applied
         5. Identify terminal nodes for execution
         6. Execute graph and collect results
@@ -729,11 +831,17 @@ async def execute_sync_workflow(
         job_id: Generated job ID for tracking this execution
         current_user: Authenticated user for permission checks
         background_tasks: FastAPI background tasks (unused in sync mode)
-        http_request: The HTTP request object for extracting headers
+        http_request: The HTTP request object (kept for signature parity; v2 no longer
+            reads request-level variables from headers — the router rejects them)
         checkpoint_store: When provided, enables HITL checkpointing so a pausing flow
             returns a ``suspended`` response (carrying the human-input request) instead of
             running through. Off by default, so non-HITL callers are unchanged.
         expose_error_details: Override the owner-derived client error policy.
+        execution_family: The matrix family this run belongs to (workflow_v2, or
+            ``a2a`` when the A2A surface borrows this executor). It selects the
+            identity the graph resolves connections under; A2A callers admitted
+            through the public grant arrive as the anonymous execution user and
+            resolve no user connection at all.
 
     Returns:
         WorkflowExecutionResponse: Complete execution results with outputs and metadata
@@ -757,18 +865,18 @@ async def execute_sync_workflow(
         client_error = error_for_client(validation_error, expose_details=False)
         raise WorkflowValidationError(str(client_error)) from validation_error
 
-    # Resolve request-level variables: body ``globals`` plus the legacy
-    # X-LANGFLOW-GLOBAL-VAR-* headers (still used by the Responses API).
-    # Body globals win on conflict.
-    request_variables = _resolve_request_variables(parsed.globals, http_request)
+    # Request-level variables come only from the body ``globals`` for v2 (GA):
+    # the legacy X-LANGFLOW-GLOBAL-VAR-* header transport is rejected at the
+    # router before dispatch (reject_legacy_global_var_headers), so nothing is
+    # merged from headers here.
+    request_variables = dict(parsed.globals or {})
     if (
         request_variables
         and not caller_owns_flow(flow, current_user)
         and strip_secret_field_values(flow.data) != flow.data
     ):
-        # Headers are resolved only in the sync execution path, after the
-        # request admission gate. A bound URL override could redirect an
-        # owner's hidden credential despite an unchanged stored graph.
+        # Body globals could redirect an owner's hidden credential on a shared
+        # flow despite an unchanged stored graph; reject before the graph build.
         raise HTTPException(
             status_code=400,
             detail="Cannot override variables in a shared flow using its owner's hidden credentials.",
@@ -786,6 +894,15 @@ async def execute_sync_workflow(
         # component policy. It must win over ``flow.data``, and it must bypass the warm
         # template — which is built from the unsanitized stored row.
         sanitized_flow_data = parsed.data
+        # ``getattr``: the same tolerance ``caller_owns_flow`` above applies, since
+        # this executor is also driven with partial flow objects (A2A's prepared
+        # public flow, and the job-runner stubs).
+        execution_principal = execution_principal_for(
+            execution_family,
+            user=current_user,
+            flow_owner_id=getattr(flow, "user_id", None),
+            end_user_id=parsed.end_user_id,
+        )
         # Opt-in warm fast-path: serve a deepcopy of the pre-built template
         # instead of rebuilding. Cold-fall-back (None) for tweaks, request context/globals,
         # or a HITL/checkpointed run — none of which fit a shared user-agnostic template.
@@ -802,6 +919,7 @@ async def execute_sync_workflow(
                     user_id=user_id,
                     session_id=session_id,
                     stream=False,
+                    execution_principal=execution_principal,
                 )
             if graph is None:
                 # Use deepcopy to prevent mutation of the original flow.data
@@ -816,7 +934,10 @@ async def execute_sync_workflow(
                     user_id=user_id,
                     flow_name=flow.name,
                     context=context,
+                    authorized_legacy_flow_ids=await get_authorized_legacy_flow_ids(flow.id),
+                    authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, user_id),
                 )
+        stamp_execution_principal(graph, execution_principal)
         # Serving-plane end-user scoping: an anonymous run is ephemeral, so mark the
         # graph non-persisting (astore_message honors this per component). Defaults
         # True for every other run.
@@ -856,13 +977,20 @@ async def execute_sync_workflow(
     warnings = [warning] if warning else []
     # user_id stays the executing service account (flow fetch / resume rely on it); the end
     # user is recorded in job_metadata so status/stop isolate to it. See F8 / create_job.
-    await job_service.create_job(
+    # The run starts right below in this request, so the row is born IN_PROGRESS rather
+    # than QUEUED and then flipped: one statement less, and the startup sweep, which
+    # re-enqueues QUEUED workflow rows as background runs, never sees a sync run QUEUED.
+    created_job = await job_service.create_job(
         job_id=job_id,
         flow_id=flow_id_str,
         user_id=current_user.id,
         end_user_id=parsed.end_user_id,
         # Keep the notice available to GET status even when sync result caching is off.
         initial_metadata={"component_substitution_warning": warning} if warning else None,
+        status=JobStatus.IN_PROGRESS,
+        # Live from insert, then kept alive by execute_with_status, so an orphan sweep
+        # cannot fail it mid-run. Its own job_metadata write comes after the run ends.
+        heartbeat=True,
     )
     _sync_run_paused = False
     _sync_run_success = False
@@ -880,6 +1008,9 @@ async def execute_sync_workflow(
             task_result, execution_session_id = await job_service.execute_with_status(
                 job_id=job_id,
                 run_coro_func=run_graph_internal,
+                mark_in_progress=False,
+                keep_alive=True,
+                created_job=created_job,
                 graph=graph,
                 flow_id=flow_id_str,
                 session_id=session_id,
@@ -894,7 +1025,7 @@ async def execute_sync_workflow(
         # shared executor is also used by PUBLIC/A2A and delegated-share runs;
         # letting either caller schedule this hook would spend another user's
         # credentials and persist into their private knowledge base.
-        if caller_owns_flow(flow, current_user):
+        if await caller_may_act_as_owner(flow, current_user, "memory_base_capture"):
             try:
                 _run_id_uuid = UUID(graph.run_id) if graph.run_id else None  # type-cast only; same run_id set on graph
                 await get_task_service().fire_and_forget_task(
@@ -903,7 +1034,7 @@ async def execute_sync_workflow(
                     session_id=execution_session_id,
                     job_id=_run_id_uuid,
                 )
-            except (RuntimeError, ValueError, OSError):
+            except (RuntimeError, ValueError, OSError, WorkflowServiceUnavailableError):
                 await logger.awarning("Memory base hook scheduling failed for flow %s", flow.id, exc_info=True)
 
         # Build RunResponse
@@ -981,7 +1112,7 @@ async def execute_sync_workflow(
         return error_response
     finally:
         # Emit a RunPayload so Enterprise metering (run_event_store) and the
-        # Scarf telemetry pipeline both see every v2 sync workflow run.
+        # Product telemetry pipeline both see every v2 sync workflow run.
         # Mirrors the _stream_event_frames instrumentation for the SSE path.
         if not _sync_run_paused:
             try:

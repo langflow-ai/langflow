@@ -5,11 +5,13 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { BuildStatus } from "@/constants/enums";
+import { BASE_URL_API } from "@/customization/config-constants";
 import useAuthStore from "@/stores/authStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { VertexBuildTypeAPI } from "@/types/api";
 import type { VertexLayerElementType } from "@/types/zustand/flow";
+import { WEBHOOK_COMPONENT } from "@/utils/componentConstraints";
 
 const SSE_EVENTS = {
   CONNECTED: "connected",
@@ -118,12 +120,12 @@ function handleError(eventOrError: Event): void {
 }
 
 function hasWebhookComponent(
-  flow: { data?: { nodes?: Array<{ id: string }> } } | null,
+  flow: { data?: { nodes?: Array<{ data?: { type?: string } }> } } | null,
 ): boolean {
   if (!flow?.data?.nodes) {
     return false;
   }
-  return flow.data.nodes.some((node) => node.id.includes("Webhook"));
+  return flow.data.nodes.some((node) => node.data?.type === WEBHOOK_COMPONENT);
 }
 
 export function useWebhookEvents() {
@@ -144,7 +146,7 @@ export function useWebhookEvents() {
     }
 
     const flowIdentifier = currentFlow.endpoint_name || currentFlow.id;
-    let sseUrl = `/api/v1/webhook-events/${flowIdentifier}`;
+    let sseUrl = `${BASE_URL_API}webhook-events/${flowIdentifier}`;
 
     if (apiKey) {
       sseUrl += `?x-api-key=${encodeURIComponent(apiKey)}`;

@@ -3,15 +3,21 @@ import { isBlockedByCatalogPolicy } from "@/CustomNodes/helpers/check-code-valid
 import ShadTooltip from "@/components/common/shadTooltipComponent";
 import useFlowStore from "@/stores/flowStore";
 import { useUtilityStore } from "@/stores/utilityStore";
-import { getPresentComponentTypes } from "@/utils/componentConstraints";
+import {
+  getPresentComponentTypes,
+  placementKeysOf,
+} from "@/utils/componentConstraints";
+import { isTriggerComponent } from "@/utils/trigger-component";
 import { removeCountFromString } from "@/utils/utils";
 import { TOOLTIP_MESSAGES } from "../helpers/constants";
 import { disableItem } from "../helpers/disable-item";
+import { getBundleComponentLabel } from "../helpers/get-bundle-component-label";
 import { getDisabledTooltip } from "../helpers/get-disabled-tooltip";
 import SidebarDraggableComponent from "./sidebarDraggableComponent";
 
 const SidebarItemsList = ({
   item,
+  bundleDisplayName = "",
   dataFilter,
   nodeColors,
   onDragStart,
@@ -47,11 +53,22 @@ const SidebarItemsList = ({
         })
         .map((SBItemName) => {
           const currentItem = dataFilter[item.name][SBItemName];
+          const paletteLabel = bundleDisplayName
+            ? getBundleComponentLabel(
+                bundleDisplayName,
+                currentItem.display_name,
+              )
+            : undefined;
           if (SBItemName === "MCPTools") {
             return null;
           }
 
-          if (SBItemName === "ChatInput" || SBItemName === "Webhook") {
+          // Constrained placement: these read the canvas to disable themselves.
+          if (
+            SBItemName === "ChatInput" ||
+            SBItemName === "Webhook" ||
+            isTriggerComponent(currentItem)
+          ) {
             return (
               <UniqueInputsDraggableComponent
                 key={SBItemName}
@@ -61,6 +78,7 @@ const SidebarItemsList = ({
                 onDragStart={onDragStart}
                 nodeColors={nodeColors}
                 blockedComponentTypes={blockedComponentTypes}
+                paletteLabel={paletteLabel}
               />
             );
           }
@@ -89,6 +107,7 @@ const SidebarItemsList = ({
                 itemName={SBItemName}
                 error={!!currentItem.error}
                 display_name={currentItem.display_name}
+                paletteLabel={paletteLabel}
                 official={currentItem.official !== false}
                 beta={currentItem.beta ?? false}
                 legacy={currentItem.legacy ?? false}
@@ -113,6 +132,7 @@ const UniqueInputsDraggableComponent = ({
   onDragStart,
   nodeColors,
   blockedComponentTypes,
+  paletteLabel,
 }) => {
   const nodes = useFlowStore((state) => state.nodes);
   const presentComponentTypes = useMemo(
@@ -126,6 +146,7 @@ const UniqueInputsDraggableComponent = ({
     blockedComponentTypes,
     removeCountFromString(SBItemName),
   );
+  const candidate = placementKeysOf(SBItemName, currentItem);
 
   return (
     <ShadTooltip
@@ -147,14 +168,15 @@ const UniqueInputsDraggableComponent = ({
         itemName={SBItemName}
         error={!!currentItem.error}
         display_name={currentItem.display_name}
+        paletteLabel={paletteLabel}
         official={currentItem.official !== false}
         beta={currentItem.beta ?? false}
         legacy={currentItem.legacy ?? false}
-        disabled={isBlocked || disableItem(SBItemName, presentComponentTypes)}
+        disabled={isBlocked || disableItem(candidate, presentComponentTypes)}
         disabledTooltip={
           isBlocked
             ? TOOLTIP_MESSAGES.BLOCKED_BY_CATALOG_POLICY
-            : getDisabledTooltip(SBItemName, presentComponentTypes)
+            : getDisabledTooltip(candidate, presentComponentTypes)
         }
       />
     </ShadTooltip>

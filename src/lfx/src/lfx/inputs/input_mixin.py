@@ -13,6 +13,8 @@ from pydantic import (
 from lfx.field_typing.conditional_options import ConditionalOptions
 from lfx.field_typing.range_spec import RangeSpec
 from lfx.inputs.validators import CoalesceBool
+from lfx.integrations.capabilities import ConditionalScopeRequirement
+from lfx.integrations.models import PROVIDER_ID_PATTERN
 from lfx.schema.cross_module import CrossModuleModel
 
 
@@ -28,6 +30,7 @@ class FieldTypes(str, Enum):
     ACTION_PICKER = "actionPicker"
     DURATION = "duration"
     CONNECTION = "connect"
+    CONNECTION_REF = "connection_ref"
     AUTH = "auth"
     FILE = "file"
     PROMPT = "prompt"
@@ -56,6 +59,7 @@ SENSITIVE_FIELD_TYPES = {
     FieldTypes.AUTH,
     FieldTypes.FILE,
     FieldTypes.CONNECTION,
+    FieldTypes.CONNECTION_REF,
     FieldTypes.MCP,
 }
 
@@ -154,7 +158,7 @@ class ModelInputMixin(BaseModel):
     model_name: str | None = None
     """Name of the model to be used in the input."""
     model_type: str | None = "language"
-    """Type of model: 'language' or 'embedding'. Defaults to 'language'."""
+    """Type of model: 'language', 'embedding', or 'decision'. Defaults to 'language'."""
     model_options: list[dict[str, Any]] | None = Field(
         default=None,
         validation_alias="options",
@@ -321,6 +325,8 @@ class DropDownMixin(BaseModel):
     """Variable that defines the value of the toggle button. Defaults to None."""
     toggle_disable: bool | None = None
     """Variable that defines if the toggle button is disabled. Defaults to None."""
+    translate_options: bool | None = None
+    """Show the options in the reader's language; the value saved is still the English option."""
 
     @field_validator("toggle_value")
     @classmethod
@@ -357,6 +363,18 @@ class ConnectionMixin(BaseModel):
     """Specifies the category of the field. Defaults to an empty list."""
     options: list[dict[str, Any]] = Field(default_factory=list)
     """List of dictionaries with metadata for each option."""
+
+
+class ConnectionRefMixin(BaseModel):
+    """Provider and capability metadata for a portable connection reference."""
+
+    provider: str = Field(pattern=PROVIDER_ID_PATTERN, max_length=120)
+    auth_profile_id: str = ""
+    required_scopes: list[str] = Field(default_factory=list)
+    conditional_scopes: list[ConditionalScopeRequirement] = Field(default_factory=list)
+    identity_kind: Literal["user", "instance", "any"] = "any"
+    ownership_mode: Literal["user", "instance", "any"] = "any"
+    capabilities: list[str] = Field(default_factory=list)
 
 
 class TabMixin(BaseModel):

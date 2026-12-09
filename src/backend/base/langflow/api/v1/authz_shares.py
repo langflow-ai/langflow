@@ -26,6 +26,7 @@ from langflow.services.database.models.auth import (
     SharePermissionLevel,
     ShareScope,
 )
+from langflow.services.database.models.connection import Connection
 from langflow.services.database.models.deployment.model import Deployment
 from langflow.services.database.models.file.model import File as UserFile
 from langflow.services.database.models.flow.model import Flow
@@ -35,6 +36,7 @@ from langflow.services.database.models.memory_base.model import MemoryBase
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.variable.model import Variable
 from langflow.services.deps import get_authorization_service
+from langflow.services.variable.constants import is_oauth_registration_variable
 
 router = APIRouter(prefix="/authz/shares", tags=["Authorization"], include_in_schema=False)
 
@@ -49,6 +51,7 @@ _RESOURCE_OWNER_LOOKUPS: dict[str, tuple[type, str]] = {
     "knowledge_base": (KnowledgeBaseRecord, "user_id"),
     "variable": (Variable, "user_id"),
     "file": (UserFile, "user_id"),
+    "connection": (Connection, "owner_id"),
 }
 
 
@@ -71,6 +74,8 @@ async def _resolve_resource_owner(
         row = await session.get(MemoryBase, resource_id)
     if row is None:
         return None
+    if resource_type == "variable" and is_oauth_registration_variable(row.name):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found")
     return getattr(row, owner_attr, None)
 
 
@@ -291,6 +296,11 @@ async def _ensure_can_administer_share(
 
 def _ensure_supported_share_permission(*, resource_type: str, scope: str, permission_level: str) -> None:
     """Reject share levels that have no matching public flow product behavior."""
+    if resource_type == "connection" and scope == ShareScope.PUBLIC.value:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Connections cannot be shared publicly.",
+        )
     if resource_type != "flow" or scope != ShareScope.PUBLIC.value:
         return
     if permission_level == SharePermissionLevel.EXECUTE.value:
@@ -298,6 +308,37 @@ def _ensure_supported_share_permission(*, resource_type: str, scope: str, permis
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail="PUBLIC flow shares require permission_level 'execute'.",
+    )
+
+
+async def _validate_share_write(
+    *,
+    actor: User,
+    owner_id: UUID | None,
+    resource_type: str,
+    resource_id: UUID,
+    scope: str,
+    target_id: UUID | None,
+    permission_level: str,
+    operation: str,
+) -> None:
+    """Let the authorization plugin veto a share write (``BaseAuthorizationService.validate_share_write``).
+
+    A service without the hook (an older plugin, a test double) allows it. A hook that raises anything but
+    ``HTTPException`` is not swallowed: the write fails rather than going ahead unchecked.
+    """
+    hook = getattr(get_authorization_service(), "validate_share_write", None)
+    if hook is None:
+        return
+    await hook(
+        actor=actor,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        owner_id=owner_id,
+        scope=scope,
+        target_id=target_id,
+        permission_level=permission_level,
+        operation=operation,
     )
 
 
@@ -328,11 +369,23 @@ async def create_share(
             current_user,
             ShareAction.CREATE,
             share_user_id=owner_id,
+            backing_resource_type=payload.resource_type,
+            backing_resource_id=payload.resource_id,
         )
         _ensure_supported_share_permission(
             resource_type=payload.resource_type,
             scope=payload.scope,
             permission_level=payload.permission_level,
+        )
+        await _validate_share_write(
+            actor=current_user,
+            owner_id=owner_id,
+            resource_type=payload.resource_type,
+            resource_id=payload.resource_id,
+            scope=payload.scope,
+            target_id=payload.target_id,
+            permission_level=payload.permission_level,
+            operation="create",
         )
     except HTTPException as exc:
         raise deny_to_404(exc, detail="Resource not found") from exc
@@ -401,11 +454,16 @@ async def list_shares(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ShareRead]:
     """List share rows visible to the caller (paginated, max 200)."""
-    await ensure_share_permission(
-        current_user,
-        ShareAction.READ,
-        share_user_id=current_user.id,
-    )
+    from langflow.services.auth.context import get_current_auth_context
+
+    credential = get_current_auth_context()
+    restricted_key = bool(credential and credential.api_key_restricted)
+    if not restricted_key:
+        await ensure_share_permission(
+            current_user,
+            ShareAction.READ,
+            share_user_id=current_user.id,
+        )
 
     stmt = select(AuthzShare)
     if resource_type is not None:
@@ -423,12 +481,14 @@ async def list_shares(
         stmt = stmt.where(AuthzShare.scope == scope_value)
 
     # Stable ordering with offset/limit pagination.
-    stmt = stmt.order_by(AuthzShare.created_at.desc(), AuthzShare.id).offset(offset).limit(limit)
+    stmt = stmt.order_by(AuthzShare.created_at.desc(), AuthzShare.id)
+    if not restricted_key:
+        stmt = stmt.offset(offset).limit(limit)
 
     rows = list(await session.exec(stmt))
 
     is_superuser = getattr(current_user, "is_superuser", False)
-    if is_superuser:
+    if is_superuser and not restricted_key:
         return await _serialize_shares(session, rows)
 
     # Pre-fetch team memberships (avoid N+1 per row).
@@ -446,13 +506,31 @@ async def list_shares(
                 resource_type=row.resource_type,
                 resource_id=row.resource_id,
             )
-        if _row_visible_to(
+        if is_superuser or _row_visible_to(
             row=row,
             user_id=current_user.id,
             resource_owner_id=owner_cache[key],
             caller_team_ids=caller_team_ids,
         ):
+            if restricted_key:
+                try:
+                    await ensure_share_permission(
+                        current_user,
+                        ShareAction.READ,
+                        share_id=row.id,
+                        share_user_id=owner_cache[key],
+                        backing_resource_type=row.resource_type,
+                        backing_resource_id=row.resource_id,
+                    )
+                except HTTPException as exc:
+                    if exc.status_code not in {403, 404}:
+                        raise
+                    continue
             visible.append(row)
+            if restricted_key and len(visible) >= offset + limit:
+                break
+    if restricted_key:
+        visible = visible[offset : offset + limit]
     return await _serialize_shares(session, visible)
 
 
@@ -496,6 +574,8 @@ async def get_share(
         ShareAction.READ,
         share_id=share_id,
         share_user_id=owner_id,
+        backing_resource_type=row.resource_type,
+        backing_resource_id=row.resource_id,
     )
 
     if not getattr(current_user, "is_superuser", False) and not await _user_can_see_share(
@@ -535,12 +615,27 @@ async def update_share(
         ShareAction.UPDATE,
         share_id=share_id,
         share_user_id=owner_id,
+        backing_resource_type=row.resource_type,
+        backing_resource_id=row.resource_id,
     )
     _ensure_supported_share_permission(
         resource_type=row.resource_type,
         scope=row.scope,
         permission_level=payload.permission_level,
     )
+    try:
+        await _validate_share_write(
+            actor=current_user,
+            owner_id=owner_id,
+            resource_type=row.resource_type,
+            resource_id=row.resource_id,
+            scope=row.scope,
+            target_id=row.target_id,
+            permission_level=payload.permission_level,
+            operation="update",
+        )
+    except HTTPException as exc:
+        raise deny_to_404(exc, detail="Share not found") from exc
 
     # Validate permission_level (422 before DB CHECK).
     try:
@@ -605,7 +700,22 @@ async def delete_share(
         ShareAction.DELETE,
         share_id=share_id,
         share_user_id=owner_id,
+        backing_resource_type=row.resource_type,
+        backing_resource_id=row.resource_id,
     )
+    try:
+        await _validate_share_write(
+            actor=current_user,
+            owner_id=owner_id,
+            resource_type=row.resource_type,
+            resource_id=row.resource_id,
+            scope=row.scope,
+            target_id=row.target_id,
+            permission_level=row.permission_level,
+            operation="delete",
+        )
+    except HTTPException as exc:
+        raise deny_to_404(exc, detail="Share not found") from exc
 
     snapshot = ShareRuleSnapshot(
         share_id=row.id,

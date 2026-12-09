@@ -1,13 +1,20 @@
 from pathlib import Path, PurePath, PureWindowsPath
 
-from lfx.base.data.utils import TEXT_FILE_TYPES, parallel_load_data, parse_text_file_to_data, retrieve_file_paths
+import lfx
+from lfx.base.data.utils import (
+    TEXT_FILE_TYPES,
+    parallel_load_data,
+    parse_local_text_file_to_data,
+    parse_text_file_to_data,
+    retrieve_file_paths,
+)
 from lfx.custom.custom_component.component import Component
 from lfx.io import BoolInput, IntInput, MessageTextInput, MultiselectInput
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.services.deps import get_settings_service
 from lfx.template.field.base import Output
-from lfx.utils.file_path_security import component_file_access_scopes, enforce_local_file_access
+from lfx.utils.file_path_security import component_file_access_scopes, enforce_local_file_access, is_mcp_credential_file
 
 
 class DirectoryComponent(Component):
@@ -17,7 +24,7 @@ class DirectoryComponent(Component):
     icon = "folder"
     name = "Directory"
     legacy = True
-    replacement = ["data.File"]
+    replacement = ["files_and_knowledge.File"]
 
     inputs = [
         MessageTextInput(
@@ -82,8 +89,14 @@ class DirectoryComponent(Component):
         path_parts = (*PurePath(path).parts, *PureWindowsPath(path).parts)
         return any(part == ".." for part in path_parts)
 
+    @staticmethod
+    def _bundled_components_root() -> Path:
+        # The component sources shipped with lfx are public, read-only package files that the
+        # Langflow Assistant reads wherever lfx is installed, whatever the working directory.
+        return (Path(lfx.__file__).parent / "components").resolve()
+
     def _allowed_roots(self) -> list[Path]:
-        roots = {Path.cwd().resolve()}
+        roots = {Path.cwd().resolve(), self._bundled_components_root()}
         configured_roots = getattr(get_settings_service().settings, "directory_component_allowed_roots", []) or []
         for root in configured_roots:
             if root:
@@ -117,10 +130,12 @@ class DirectoryComponent(Component):
         use_multithreading = self.use_multithreading
 
         resolved_path = self._resolve_directory_path(path)
+        bundled_sources = Path(resolved_path).is_relative_to(self._bundled_components_root())
 
         # Security: confine directory reads to the storage dir in restricted (multi-tenant)
         # mode so a tenant cannot recursively read arbitrary server directories.
-        resolved_path = str(enforce_local_file_access(resolved_path, scope_ids=component_file_access_scopes(self)))
+        if not bundled_sources:
+            resolved_path = str(enforce_local_file_access(resolved_path, scope_ids=component_file_access_scopes(self)))
 
         # If no types are specified, use all supported types
         if not types:
@@ -137,12 +152,25 @@ class DirectoryComponent(Component):
         file_paths = retrieve_file_paths(
             resolved_path, load_hidden=load_hidden, recursive=recursive, depth=depth, types=valid_types
         )
+        if not bundled_sources:
+            file_paths = [
+                file_path
+                for file_path in file_paths
+                if not is_mcp_credential_file(file_path) and not is_mcp_credential_file(Path(file_path).resolve())
+            ]
+
+        # The bundled sources are package files on the local disk, so read them directly whatever
+        # the storage backend. Under S3 the storage-aware reader confines every local read to the
+        # user's storage scope, which would undo the exemption above.
+        load_function = parse_local_text_file_to_data if bundled_sources else parse_text_file_to_data
 
         loaded_data = []
         if use_multithreading:
-            loaded_data = parallel_load_data(file_paths, silent_errors=silent_errors, max_concurrency=max_concurrency)
+            loaded_data = parallel_load_data(
+                file_paths, silent_errors=silent_errors, max_concurrency=max_concurrency, load_function=load_function
+            )
         else:
-            loaded_data = [parse_text_file_to_data(file_path, silent_errors=silent_errors) for file_path in file_paths]
+            loaded_data = [load_function(file_path, silent_errors=silent_errors) for file_path in file_paths]
 
         valid_data = [x for x in loaded_data if x is not None and isinstance(x, Data)]
         self.status = valid_data

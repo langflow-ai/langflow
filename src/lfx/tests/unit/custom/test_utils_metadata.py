@@ -1,9 +1,31 @@
 """Test metadata functionality in custom utils."""
 
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 from lfx.custom.utils import _generate_code_hash, build_component_metadata, build_custom_component_template_from_inputs
+
+
+def test_registry_error_clears_integration_stamps_on_reused_templates(monkeypatch):
+    from lfx.custom.utils import _stamp_integration_policy_identity
+
+    node = SimpleNamespace(
+        metadata={
+            "integration_provider_id": "old-provider",
+            "integration_capability_ids": ["old-provider.action"],
+            "module": "keep.this.module",
+        }
+    )
+
+    def unavailable_registry():
+        msg = "capability registry unavailable"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr("lfx.extension.bundle_registry.get_default_registry", unavailable_registry)
+    _stamp_integration_policy_identity(node, object())
+
+    assert node.metadata == {"module": "keep.this.module"}
 
 
 class TestCodeHashGeneration:
@@ -63,9 +85,11 @@ class TestMetadataInTemplateBuilders:
         mock_frontend.display_name = "Test Component"
         mock_frontend_class.from_inputs.return_value = mock_frontend
 
-        # Create test component
-        test_component = Mock(spec=Component)
-        test_component.__class__.__name__ = "TestComponent"
+        class TestComponent(Component):
+            pass
+
+        # A spec reports its class through __class__; keep the production base unchanged.
+        test_component = Mock(spec=TestComponent)
         test_component._code = "class TestComponent: pass"
         test_component.code = "class TestComponent: pass"  # Ensure code is a string, not Mock
         test_component.template_config = {"inputs": []}
@@ -103,9 +127,10 @@ class TestMetadataInTemplateBuilders:
         mock_frontend.to_dict = Mock(return_value={"test": "data"})
         mock_frontend_class.return_value = mock_frontend
 
-        # Create test component
-        test_component = Mock(spec=CustomComponent)
-        test_component.__class__.__name__ = "CustomTestComponent"
+        class CustomTestComponent(CustomComponent):
+            pass
+
+        test_component = Mock(spec=CustomTestComponent)
         test_component._code = "class CustomTestComponent: pass"
         test_component.code = "class CustomTestComponent: pass"  # Ensure code is a string, not Mock
         test_component.template_config = {"display_name": "Test"}
@@ -629,9 +654,10 @@ class LMStudioModelComponent(LCModelComponent):
         mock_frontend.set_base_classes_from_outputs = Mock()
         mock_frontend.display_name = "My Test Component"
 
-        # Create test component
-        test_component = Mock(spec=Component)
-        test_component.__class__.__name__ = "TestComponent"
+        class TestComponent(Component):
+            pass
+
+        test_component = Mock(spec=TestComponent)
         test_component._code = "class TestComponent: pass"
         test_component.template_config = {"inputs": []}
 
@@ -655,3 +681,18 @@ class LMStudioModelComponent(LCModelComponent):
         # assert mock_frontend.metadata["module"] == "custom_components.my_test_component"
         # assert "code_hash" in mock_frontend.metadata
         # assert len(mock_frontend.metadata["code_hash"]) == 12
+
+
+def test_trigger_components_are_marked_with_their_kind_and_other_components_are_not():
+    """The palette hides every trigger behind one flag by this marker, wherever it is listed."""
+    from lfx.components.triggers.schedule_trigger import ScheduleTriggerComponent
+    from lfx.custom.utils import _stamp_trigger_kind
+
+    trigger_node = SimpleNamespace(metadata={})
+    _stamp_trigger_kind(trigger_node, ScheduleTriggerComponent())
+    assert trigger_node.metadata == {"trigger_kind": "schedule"}
+
+    # A reused template never keeps a stale marker.
+    reused = SimpleNamespace(metadata={"trigger_kind": "schedule", "module": "keep.this.module"})
+    _stamp_trigger_kind(reused, object())
+    assert reused.metadata == {"module": "keep.this.module"}

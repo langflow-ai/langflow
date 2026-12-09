@@ -31,6 +31,12 @@ frontend:
   - "src/lfx/src/lfx/_assets/component_index.json"
 docs:
   - "docs/**"
+# Files outside the python filter that still change the ty result.
+lint:
+  - "ty-baseline.json"
+  - "Makefile"
+  - ".github/workflows/lint-py.yml"
+  - "src/sdk/**"
 docker:
   - "docker/**"
   - "uv.lock"
@@ -112,6 +118,15 @@ database:
   - "src/frontend/src/controllers/**"
   - "src/frontend/tests/core/features/**"
   - "src/frontend/tests/extended/features/**"
+
+# Code whose tests need a real S3-compatible server (SeaweedFS in CI).
+storage:
+  - "src/backend/base/langflow/services/storage/**"
+  - "src/backend/base/langflow/api/utils/file_relocation.py"
+  - "src/lfx/src/lfx/services/storage/**"
+  - "src/backend/tests/unit/api/utils/test_file_relocation.py"
+  - "src/backend/tests/unit/services/storage/**"
+  - ".github/workflows/ci.yml"
 
 design-md:
   - "DESIGN.md"

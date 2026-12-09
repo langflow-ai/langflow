@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useUtilityStore } from "@/stores/utilityStore";
 import SideBarFoldersButtonsComponent from "..";
 
 const mockMutateAddFolder = jest.fn();
@@ -105,6 +106,21 @@ jest.mock("@/customization/feature-flags", () => ({
   ENABLE_KNOWLEDGE_BASES: false,
   ENABLE_MCP_NOTICE: false,
 }));
+
+jest.mock("@/customization/components/custom-project-sidebar", () => {
+  const actual = jest.requireActual(
+    "@/customization/components/custom-project-sidebar",
+  );
+
+  return {
+    ...actual,
+    useCustomProjectSidebar: (projects: typeof mockFolders) => ({
+      projects,
+      tools: null,
+      footer: <div>Custom footer</div>,
+    }),
+  };
+});
 
 jest.mock("@/customization/hooks/use-custom-navigate", () => ({
   useCustomNavigate: () => jest.fn(),
@@ -263,6 +279,26 @@ describe("project name tooltip", () => {
       // A title that drifts from the text is worse than none: the tooltip
       // would claim a different project than the row it belongs to.
       expect(cell).toHaveAttribute("title", cell?.textContent ?? "");
+    }
+  });
+
+  it("renders a custom footer without disabled file-management items", () => {
+    render(<SideBarFoldersButtonsComponent handleChangeFolder={jest.fn()} />);
+
+    expect(screen.getByText("Custom footer")).toBeInTheDocument();
+    expect(screen.queryByText("sidebar.knowledge")).not.toBeInTheDocument();
+    expect(screen.queryByText("sidebar.myFiles")).not.toBeInTheDocument();
+  });
+
+  it("shows the Evaluations entry when Evals is on even with file management off", () => {
+    useUtilityStore.setState({ featureFlags: { evals: true } });
+    try {
+      render(<SideBarFoldersButtonsComponent handleChangeFolder={jest.fn()} />);
+
+      expect(screen.getByTestId("sidebar-evaluations")).toBeInTheDocument();
+      expect(screen.queryByText("sidebar.myFiles")).not.toBeInTheDocument();
+    } finally {
+      useUtilityStore.setState({ featureFlags: {} });
     }
   });
 

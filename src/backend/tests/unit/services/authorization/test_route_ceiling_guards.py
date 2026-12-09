@@ -24,7 +24,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from langflow.services.authorization.access_ceiling import (
     ExternalAccessContext,
     set_current_external_access_context,
@@ -54,6 +54,13 @@ def _wire_guard_services(monkeypatch):
     install_settings(monkeypatch, authz_enabled=False, audit_enabled=True)
     install_authz(monkeypatch, _StubAuthorizationService(allow=True))
     install_audit_recorder(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def unpaused_database(monkeypatch):
+    # These tests set up no database. Keep admission from reading whatever
+    # database another test left on this worker.
+    monkeypatch.setattr("langflow.api.utils.migration_pause._database_pause_status", AsyncMock(return_value=False))
 
 
 def _viewer_ceiling() -> ExternalAccessContext:
@@ -193,15 +200,17 @@ async def test_files_upload_viewer_denied(owner):
     flow = _make_flow(owner.id)
     storage = MagicMock(save_file=AsyncMock())
     settings_service = SimpleNamespace(settings=SimpleNamespace(max_file_size_upload=100))
-    upload = SimpleNamespace(size=1, filename="x.txt", read=AsyncMock(return_value=b"data"))
+    request = MagicMock(spec=Request)
+    session = SimpleNamespace(commit=AsyncMock())
 
     set_current_external_access_context(_viewer_ceiling())
     try:
         with pytest.raises(HTTPException) as exc_info:
             await files.upload_file(
-                file=upload,
+                request=request,
                 flow=flow,
                 current_user=owner,
+                session=session,
                 storage_service=storage,
                 settings_service=settings_service,
             )
@@ -209,6 +218,8 @@ async def test_files_upload_viewer_denied(owner):
         set_current_external_access_context(None)
 
     assert exc_info.value.status_code == 403
+    session.commit.assert_not_awaited()
+    request.body.assert_not_awaited()
     storage.save_file.assert_not_awaited()
 
 
@@ -222,7 +233,13 @@ async def test_files_delete_viewer_denied(owner):
     set_current_external_access_context(_viewer_ceiling())
     try:
         with pytest.raises(HTTPException) as exc_info:
-            await files.delete_file(file_name="x.txt", flow=flow, current_user=owner, storage_service=storage)
+            await files.delete_file(
+                file_name="x.txt",
+                flow=flow,
+                current_user=owner,
+                session=SimpleNamespace(get=AsyncMock(return_value=None)),
+                storage_service=storage,
+            )
     finally:
         set_current_external_access_context(None)
 
@@ -235,9 +252,15 @@ async def test_files_delete_owner_proceeds(owner):
     from langflow.api.v1 import files
 
     flow = _make_flow(owner.id)
-    storage = MagicMock(delete_file=AsyncMock())
+    storage = MagicMock(delete_file=AsyncMock(), get_file_size=AsyncMock())
 
-    result = await files.delete_file(file_name="x.txt", flow=flow, current_user=owner, storage_service=storage)
+    result = await files.delete_file(
+        file_name="x.txt",
+        flow=flow,
+        current_user=owner,
+        session=SimpleNamespace(get=AsyncMock(return_value=None)),
+        storage_service=storage,
+    )
 
     storage.delete_file.assert_awaited_once()
     assert "deleted successfully" in result["message"]
@@ -413,6 +436,7 @@ async def test_custom_component_update_viewer_denied_before_build(monkeypatch, o
 async def test_custom_component_editor_passes_ceiling(monkeypatch, owner):
     """An editor ceiling allows component instantiation (create is in the editor set)."""
     from langflow.api.v1 import endpoints
+    from langflow.api.v1.schemas import CustomComponentRequest
 
     # Stub the build pipeline so the route returns without real execution; the
     # point is that the ceiling check does NOT short-circuit for an editor.
@@ -429,7 +453,7 @@ async def test_custom_component_editor_passes_ceiling(monkeypatch, owner):
     monkeypatch.setattr(endpoints, "get_settings_service", lambda: SimpleNamespace(settings=settings))
     # ``isinstance(instance, Component)`` must be False so the optional
     # run_and_validate_update_outputs branch is skipped for this MagicMock.
-    raw_code = SimpleNamespace(code="print('x')", frontend_node=None)
+    raw_code = CustomComponentRequest(code="print('x')")
     request = SimpleNamespace(state=SimpleNamespace(locale="en"))
 
     set_current_external_access_context(ExternalAccessContext(provider="openrag", subject="s-1", level="editor"))

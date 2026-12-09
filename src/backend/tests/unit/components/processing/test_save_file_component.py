@@ -1,4 +1,5 @@
 import contextlib
+import csv
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -40,6 +41,12 @@ class TestSaveToFileComponent(ComponentTestBaseWithoutClient):
     def file_names_mapping(self):
         """Return the file names mapping for different versions."""
         return []  # New component
+
+    @pytest.fixture
+    def skipped_outputs(self):
+        return {
+            "message": "uploads the file to the current user's file store, which needs a user in the database",
+        }
 
     def test_basic_setup(self, component_class, default_kwargs):
         """Test basic component initialization."""
@@ -582,7 +589,170 @@ class TestSaveToFileComponent(ComponentTestBaseWithoutClient):
             assert "test_output.csv" in result.text
             assert "test_output.csv.csv" not in result.text
 
+    @staticmethod
+    def _csv_rows(path: Path) -> list[list[str]]:
+        with path.open(encoding="utf-8", newline="") as stream:
+            return list(csv.reader(stream))
+
+    @staticmethod
+    def _csv_saver(component, input_kind: str):
+        save = getattr(component, f"_save_{input_kind}")
+        wrap = (lambda payload: Data(data=payload)) if input_kind == "data" else DataFrame
+        return lambda payload, path: save(wrap(payload), path, "csv")
+
+    @pytest.mark.parametrize("input_kind", ["data", "dataframe"])
+    @pytest.mark.parametrize("columns", [["a", "b"], ["first,name", 'last\n"name"'], [1, 2]])
+    def test_csv_append_writes_values_under_the_existing_header(self, component_class, tmp_path, input_kind, columns):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        save = self._csv_saver(component, input_kind)
+
+        save({columns[0]: [1], columns[1]: [2]}, path)
+        save({columns[1]: [3], columns[0]: [4]}, path)
+
+        assert self._csv_rows(path) == [[str(column) for column in columns], ["1", "2"], ["4", "3"]]
+
+    @pytest.mark.parametrize("input_kind", ["data", "dataframe"])
+    @pytest.mark.parametrize("columns", [["a"], ["a", "c"], ["a", "b", "c"]])
+    def test_csv_append_rejects_other_columns_without_changing_the_file(
+        self, component_class, tmp_path, input_kind, columns
+    ):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        save = self._csv_saver(component, input_kind)
+        save({"a": [1], "b": [2]}, path)
+        original = path.read_bytes()
+
+        with pytest.raises(ValueError, match="columns of the existing CSV file"):
+            save({column: [3] for column in columns}, path)
+
+        assert path.read_bytes() == original
+
+    @pytest.mark.parametrize("input_kind", ["data", "dataframe"])
+    def test_csv_append_to_an_empty_file_writes_the_header(self, component_class, tmp_path, input_kind):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        path.touch()
+
+        self._csv_saver(component, input_kind)({"a": [1], "b": [2]}, path)
+
+        assert self._csv_rows(path) == [["a", "b"], ["1", "2"]]
+
+    @pytest.mark.parametrize("input_kind", ["data", "dataframe"])
+    @pytest.mark.parametrize("payload", [{}, {"x": [], "y": []}], ids=["no_columns", "zero_rows_with_columns"])
+    def test_csv_append_of_an_empty_input_leaves_the_file_unchanged(
+        self, component_class, tmp_path, input_kind, payload
+    ):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        save = self._csv_saver(component, input_kind)
+        save({"a": [1], "b": [2]}, path)
+        original = path.read_bytes()
+
+        save(payload, path)
+
+        assert path.read_bytes() == original
+
+    @pytest.mark.parametrize("input_kind", ["data", "dataframe"])
+    def test_csv_append_of_zero_rows_leaves_an_empty_file_empty(self, component_class, tmp_path, input_kind):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        path.touch()
+
+        self._csv_saver(component, input_kind)({"a": [], "b": []}, path)
+
+        assert path.read_bytes() == b""
+
+    @pytest.mark.parametrize("input_kind", ["data", "dataframe"])
+    @pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+    def test_csv_append_ends_a_last_row_that_has_no_newline(self, component_class, tmp_path, input_kind, newline):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        path.write_bytes(b"a,b" + newline + b"1,2")
+
+        self._csv_saver(component, input_kind)({"b": [3], "a": [4]}, path)
+
+        assert path.read_bytes() == b"a,b" + newline + b"1,2" + newline + b"4,3" + newline
+        assert self._csv_rows(path) == [["a", "b"], ["1", "2"], ["4", "3"]]
+
+    def test_csv_append_to_a_file_that_is_not_utf8_compares_its_header(self, component_class, tmp_path):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        path.write_bytes("a,b\ncaf\u00e9,1\n".encode("cp1252"))
+        save = self._csv_saver(component, "dataframe")
+
+        save({"b": [2], "a": [3]}, path)
+
+        assert path.read_bytes().splitlines()[-1] == b"3,2"
+
+    @pytest.mark.parametrize(
+        ("existing", "columns"),
+        [
+            ("name,caf\u00e9\n".encode("cp1252"), ["name", "caf\u00e9"]),
+            (b"a,\xff\n", ["a", "\ufffd"]),
+            (b'"a,b', ["a,b"]),
+            (b'"a,b\n' + b"x" * 200_000 + b"\n", ["a", "b"]),
+        ],
+        ids=["not_utf8", "invalid_bytes_match_replacement_character", "unclosed_quote", "oversized_field"],
+    )
+    def test_csv_append_refuses_a_header_it_cannot_read(self, component_class, tmp_path, existing, columns):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        path.write_bytes(existing)
+
+        with pytest.raises(ValueError, match="columns of the existing CSV file"):
+            self._csv_saver(component, "dataframe")({column: [index] for index, column in enumerate(columns)}, path)
+
+        assert path.read_bytes() == existing
+
+    @pytest.mark.parametrize("columns", [["same", "same"], pd.MultiIndex.from_tuples([("a", "x"), ("b", "y")])])
+    def test_csv_append_keeps_identical_duplicate_or_multilevel_headers(self, component_class, tmp_path, columns):
+        component = component_class()
+        component.set_attributes({"append_mode": True})
+        path = tmp_path / "rows.csv"
+        frame = DataFrame(pd.DataFrame([[1, 2]], columns=columns))
+        component._save_dataframe(frame, path, "csv")
+        original = path.read_bytes()
+
+        component._save_dataframe(frame, path, "csv")
+
+        assert path.read_bytes() == original + frame.to_csv(index=False, header=False).encode("utf-8")
+
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("appended", "recorded", "expected"),
+        [(True, "entry", "record"), (True, None, "upload"), (False, None, "upload")],
+    )
+    async def test_an_append_updates_the_my_files_entry_that_stores_the_file(
+        self, component_class, tmp_path, appended, recorded, expected
+    ):
+        saved = tmp_path / "ledger.csv"
+        saved.write_text("a,b\n1,2\n", encoding="utf-8")
+        component = component_class(_user_id=str(uuid4()))
+        component.set_attributes({"append_mode": True})
+
+        with (
+            patch("langflow.api.v2.files.upload_user_file", new_callable=AsyncMock) as upload,
+            patch("langflow.api.v2.file_replace.record_appended_user_file", new_callable=AsyncMock) as record,
+            patch("lfx.components.files_and_knowledge.save_file.session_scope") as session,
+            patch("langflow.services.database.models.user.crud.get_user_by_id", new_callable=AsyncMock),
+        ):
+            session.return_value.__aenter__.return_value = AsyncMock()
+            record.return_value = recorded
+            result = await component._upload_file(saved, appended=appended)
+
+        assert result == {"record": recorded, "upload": upload.return_value}[expected]
+        assert record.await_count == (1 if appended else 0)
+        assert upload.await_count == (1 if expected == "upload" else 0)
+
     async def test_append_mode_txt_file(self, component_class):
         """Test append mode for text files."""
         from tempfile import NamedTemporaryFile
@@ -968,13 +1138,17 @@ def test_end_user_segment_none_when_absent():
     assert _save_component_with_end_user(None)._serving_end_user_segment() is None
 
 
-def test_end_user_segment_readable_id_preserved():
-    assert _save_component_with_end_user("alice")._serving_end_user_segment() == "alice"
+@pytest.mark.parametrize("end_user", ["alice", "0c870455-b9e3-480c-bc84-0794de978f51", "a/b\\c", "...", "CON", "café"])
+def test_end_user_segment_preserves_the_full_identity(end_user):
+    """The lowercase encoding must round-trip every byte without unsafe filename characters."""
+    from base64 import b32decode
 
-
-def test_end_user_segment_uuid_preserved():
-    uid = "0c870455-b9e3-480c-bc84-0794de978f51"
-    assert _save_component_with_end_user(uid)._serving_end_user_segment() == uid
+    segment = _save_component_with_end_user(end_user)._serving_end_user_segment()
+    assert segment.startswith("end_user-")
+    encoded = segment.removeprefix("end_user-")
+    assert encoded == encoded.lower()
+    assert b32decode(encoded.upper() + "=" * (-len(encoded) % 8)).decode("utf-8") == end_user
+    assert _save_component_with_end_user(end_user)._serving_end_user_segment() == segment
 
 
 def test_end_user_segment_blocks_path_traversal():
@@ -985,5 +1159,103 @@ def test_end_user_segment_blocks_path_traversal():
     assert "\\" not in seg
 
 
-def test_end_user_segment_sanitizes_separators():
-    assert _save_component_with_end_user("a/b\\c")._serving_end_user_segment() == "a_b_c"
+def _restricted_settings(config_dir: Path) -> MagicMock:
+    settings = MagicMock()
+    settings.storage_type = "local"
+    settings.restrict_local_file_access = True
+    settings.config_dir = str(config_dir)
+    service = MagicMock()
+    service.settings = settings
+    return service
+
+
+async def _save_as_end_user(end_user: str, config_dir: Path, file_name: str, content: str = "hello") -> Path:
+    component = _save_component_with_end_user(end_user)
+    component.set_attributes(
+        {"input": Message(text=content), "file_name": file_name, "storage_location": [{"name": "Local"}]}
+    )
+    service = _restricted_settings(config_dir)
+    with (
+        patch("lfx.components.files_and_knowledge.save_file.get_settings_service", return_value=service),
+        patch("lfx.utils.file_path_security.get_settings_service", return_value=service),
+        patch.object(SaveToFileComponent, "_upload_file", new=AsyncMock(return_value=None)),
+    ):
+        await component._save_to_local()
+    return config_dir / component._serving_end_user_segment() / f"{file_name}.json"
+
+
+@pytest.mark.parametrize("end_users", [("a/b", "a?b"), ("a@b", "a_b"), ("Alice", "alice"), (".alice", "alice")])
+async def test_should_keep_same_named_files_separate_for_distinct_end_users(tmp_path, end_users):
+    """Saving another user's report must preserve the first report and its ownership."""
+    from lfx.utils.end_user_storage import end_user_folder_owners
+
+    first = await _save_as_end_user(end_users[0], tmp_path, "report", "first user's content")
+    second = await _save_as_end_user(end_users[1], tmp_path, "report", "second user's content")
+
+    assert first != second
+    assert json.loads(first.read_text(encoding="utf-8"))["message"] == "first user's content"
+    assert json.loads(second.read_text(encoding="utf-8"))["message"] == "second user's content"
+    assert end_user_folder_owners(tmp_path, first.parent.name) == frozenset({end_users[0]})
+    assert end_user_folder_owners(tmp_path, second.parent.name) == frozenset({end_users[1]})
+
+
+async def test_should_record_the_end_user_as_owner_of_their_save_folder(tmp_path):
+    from lfx.utils.end_user_storage import end_user_folder_owners
+
+    saved_file = await _save_as_end_user("alice@example.com", tmp_path, "notes")
+
+    assert [path.stem for path in saved_file.parent.iterdir()] == ["notes"]
+    assert end_user_folder_owners(tmp_path, saved_file.parent.name) == frozenset({"alice@example.com"})
+
+
+@pytest.mark.parametrize("end_user", ["a" * 145, "é" * 72 + "a"])
+async def test_should_save_the_longest_supported_end_user_identity(tmp_path, end_user):
+    """The folder, lock, registry entry and atomic temporary filename must all fit."""
+    saved_file = await _save_as_end_user(end_user, tmp_path, "report")
+
+    assert json.loads(saved_file.read_text(encoding="utf-8"))["message"] == "hello"
+
+
+@pytest.mark.parametrize("end_user", ["a" * 146, "é" * 73])
+async def test_should_reject_overlong_end_user_identity_before_writing(tmp_path, end_user):
+    """Reject oversized UTF-8 identities without truncating or falling back to a shared scope."""
+    with pytest.raises(ValueError, match="1 to 145 UTF-8 bytes"):
+        await _save_as_end_user(end_user, tmp_path, "report")
+
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("previous_owner", [None, "another-user"])
+async def test_should_not_overwrite_an_existing_encoded_folder_without_sole_ownership(tmp_path, previous_owner):
+    """An encoded name may already exist as another user's legacy folder."""
+    from lfx.utils.end_user_storage import record_end_user_folder
+
+    segment = _save_component_with_end_user("alice")._serving_end_user_segment()
+    if previous_owner:
+        record_end_user_folder(tmp_path, segment, previous_owner)
+    directory = tmp_path / segment
+    directory.mkdir(exist_ok=True)
+    report = directory / "report.json"
+    report.write_text("existing content", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Cannot save to an end-user folder"):
+        await _save_as_end_user("alice", tmp_path, "report")
+
+    assert report.read_text(encoding="utf-8") == "existing content"
+
+
+async def test_should_not_claim_a_preexisting_unmarked_directory(tmp_path):
+    from langflow.services.data_subjects.storage_steps import run_storage_item
+    from lfx.utils.end_user_storage import end_user_folder_owners
+
+    directory = tmp_path / "shared-runtime"
+    directory.mkdir()
+    unrelated = directory / "runtime.bin"
+    unrelated.write_text("application data", encoding="utf-8")
+
+    await _save_as_end_user("shared-runtime", tmp_path, "notes")
+    with patch("langflow.services.data_subjects.storage_steps._config_dir", return_value=tmp_path):
+        await run_storage_item({"kind": "save_file_dir", "value": "shared-runtime", "end_user_id": "shared-runtime"})
+
+    assert unrelated.read_text(encoding="utf-8") == "application data"
+    assert end_user_folder_owners(tmp_path, "shared-runtime") is None

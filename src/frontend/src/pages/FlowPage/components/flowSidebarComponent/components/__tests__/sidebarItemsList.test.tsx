@@ -39,6 +39,7 @@ jest.mock("@/stores/utilityStore", () => ({
 }));
 
 jest.mock("@/utils/componentConstraints", () => ({
+  placementKeysOf: jest.fn((type: string) => [type]),
   getPresentComponentTypes: jest.fn(
     (nodes: Array<{ data?: { type?: string } }>) =>
       new Set(nodes.map((node) => node?.data?.type).filter(Boolean)),
@@ -50,15 +51,18 @@ jest.mock("@/utils/utils", () => ({
 }));
 
 jest.mock("../../helpers/disable-item", () => ({
-  disableItem: jest.fn(
-    (itemName, present: ReadonlySet<string>) =>
+  disableItem: jest.fn((candidate, present: ReadonlySet<string>) => {
+    const itemName = [candidate].flat()[0];
+    return (
       (itemName === "ChatInput" && present.has("ChatInput")) ||
-      (itemName === "Webhook" && present.has("Webhook")),
-  ),
+      (itemName === "Webhook" && present.has("Webhook"))
+    );
+  }),
 }));
 
 jest.mock("../../helpers/get-disabled-tooltip", () => ({
-  getDisabledTooltip: jest.fn((itemName, present: ReadonlySet<string>) => {
+  getDisabledTooltip: jest.fn((candidate, present: ReadonlySet<string>) => {
+    const itemName = [candidate].flat()[0];
     if (itemName === "ChatInput" && present.has("ChatInput"))
       return "Chat Input already added";
     if (itemName === "Webhook" && present.has("Webhook"))
@@ -78,6 +82,7 @@ jest.mock("../sidebarDraggableComponent", () => ({
     itemName,
     error,
     display_name,
+    paletteLabel,
     official,
     beta,
     legacy,
@@ -92,6 +97,7 @@ jest.mock("../sidebarDraggableComponent", () => ({
     itemName?: string;
     error?: boolean;
     display_name?: string;
+    paletteLabel?: string;
     official?: boolean;
     beta?: boolean;
     legacy?: boolean;
@@ -106,6 +112,7 @@ jest.mock("../sidebarDraggableComponent", () => ({
       data-item-name={itemName}
       data-error={error}
       data-display-name={display_name}
+      data-palette-label={paletteLabel}
       data-official={official}
       data-beta={beta}
       data-legacy={legacy}
@@ -115,7 +122,7 @@ jest.mock("../sidebarDraggableComponent", () => ({
         onDragStart?.({ type: "dragstart" }, { type: itemName, node: apiClass })
       }
     >
-      {display_name}
+      {paletteLabel ?? display_name}
     </div>
   ),
 }));
@@ -663,6 +670,30 @@ describe("SidebarItemsList", () => {
   });
 
   describe("Props Handling", () => {
+    it("shortens only the visible label for an item in a bundle", () => {
+      render(
+        <SidebarItemsList
+          {...defaultProps}
+          item={{ name: "slack", icon: "Slack" }}
+          bundleDisplayName="Slack"
+          dataFilter={{
+            slack: {
+              SlackOnMessage: {
+                display_name: "Slack: On Message",
+                icon: "Slack",
+              },
+            },
+          }}
+          nodeColors={{ slack: "#FF0000" }}
+        />,
+      );
+
+      const row = screen.getByTestId("draggable-SlackOnMessage");
+      expect(row).toHaveTextContent("On Message");
+      expect(row).toHaveAttribute("data-display-name", "Slack: On Message");
+      expect(row).toHaveAttribute("data-palette-label", "On Message");
+    });
+
     it("should handle different item names", () => {
       const propsWithDifferentItem = {
         ...defaultProps,

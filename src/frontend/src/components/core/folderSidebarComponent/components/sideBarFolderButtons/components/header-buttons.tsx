@@ -4,21 +4,28 @@ import IconComponent from "@/components/common/genericIconComponent";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useUpdateUser } from "@/controllers/API/queries/auth";
 import CustomGetStartedProgress from "@/customization/components/custom-get-started-progress";
+import { useCustomNewProjectButton } from "@/customization/hooks/use-custom-new-project-button";
 import useAuthStore from "@/stores/authStore";
 import { useUtilityStore } from "@/stores/utilityStore";
+import { cn } from "@/utils/utils";
 import { AddFolderButton } from "./add-folder-button";
 import { UploadFolderButton } from "./upload-folder-button";
 
+// Header of the project sidebar: title, upload and new-project buttons.
 export const HeaderButtons = ({
   handleUploadFlowsToFolder,
   isUpdatingFolder,
   isPending,
   addNewFolder,
+  containerClassName,
+  titleClassName,
 }: {
   handleUploadFlowsToFolder: () => void;
   isUpdatingFolder: boolean;
   isPending: boolean;
   addNewFolder: () => void;
+  containerClassName?: string;
+  titleClassName?: string;
 }) => {
   const { t } = useTranslation();
   const userData = useAuthStore((state) => state.userData);
@@ -28,6 +35,8 @@ export const HeaderButtons = ({
   const hideNewProjectButton = useUtilityStore(
     (state) => state.hideNewProjectButton,
   );
+
+  const newProjectButton = useCustomNewProjectButton();
 
   const [isDismissedDialog, setIsDismissedDialog] = useState(
     userData?.optins?.dialog_dismissed,
@@ -65,26 +74,28 @@ export const HeaderButtons = ({
   return (
     <>
       {!hideGettingStartedProgress && !isDismissedDialog && userData && (
-        <>
-          <CustomGetStartedProgress
-            userData={userData!}
-            isGithubStarred={isGithubStarred ?? false}
-            isDiscordJoined={isDiscordJoined ?? false}
-            handleDismissDialog={handleDismissDialog}
-          />
-
-          <div className="-mx-4 mt-1 w-[280px]">
-            <hr className="border-t-1 w-full" />
-          </div>
-        </>
+        <CustomGetStartedProgress
+          userData={userData}
+          isGithubStarred={isGithubStarred ?? false}
+          isDiscordJoined={isDiscordJoined ?? false}
+          handleDismissDialog={handleDismissDialog}
+        />
       )}
 
-      <div className="flex shrink-0 items-center justify-between gap-2 pt-2">
+      <div
+        className={cn(
+          "flex shrink-0 items-center justify-between gap-2 pt-2",
+          containerClassName,
+        )}
+      >
         <SidebarTrigger className="lg:hidden">
           <IconComponent name="PanelLeftClose" className="h-4 w-4" />
         </SidebarTrigger>
 
-        <div id="project-sidebar-title" className="flex-1 text-sm font-medium">
+        <div
+          id="project-sidebar-title"
+          className={cn("flex-1 text-sm font-medium", titleClassName)}
+        >
           {t("sidebar.projects")}
         </div>
         <div className="flex items-center gap-1">
@@ -97,10 +108,16 @@ export const HeaderButtons = ({
               onClick={addNewFolder}
               disabled={isUpdatingFolder}
               loading={isPending}
+              blockedReason={newProjectButton.blockedReason}
             />
           )}
         </div>
       </div>
+      {!hideNewProjectButton && newProjectButton.blockedReason && (
+        <p aria-hidden="true" className="text-xs text-muted-foreground">
+          {newProjectButton.blockedHint || newProjectButton.blockedReason}
+        </p>
+      )}
     </>
   );
 };

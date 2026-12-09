@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlmodel import col, delete, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow.model import Flow, is_virtual_flow_id
 from langflow.services.database.models.vertex_builds.model import VertexBuildBase, VertexBuildTable
 from langflow.services.deps import get_settings_service
 
@@ -34,6 +34,8 @@ async def get_vertex_builds_by_flow_id(
     """
     if isinstance(flow_id, str):
         flow_id = UUID(flow_id)
+    if is_virtual_flow_id(flow_id):
+        return []
     subquery = (
         select(VertexBuildTable.id, func.max(VertexBuildTable.timestamp).label("max_timestamp"))
         .where(VertexBuildTable.flow_id == flow_id)
@@ -101,31 +103,35 @@ async def log_vertex_build(
         db.add(table)
         await db.flush()
 
-        # 2) Delete older builds for this vertex, keeping newest max_per_vertex
-        keep_vertex_subq = (
-            select(VertexBuildTable.build_id)
-            .where(
+        # 2) Delete older builds for this vertex, keeping newest max_per_vertex. A negative limit keeps all.
+        if max_per_vertex >= 0:
+            keep_vertex_subq = (
+                select(VertexBuildTable.build_id)
+                .where(
+                    VertexBuildTable.flow_id == vertex_build.flow_id,
+                    VertexBuildTable.id == vertex_build.id,
+                )
+                .order_by(col(VertexBuildTable.timestamp).desc(), col(VertexBuildTable.build_id).desc())
+                .limit(max_per_vertex)
+            )
+            delete_vertex_older = delete(VertexBuildTable).where(
                 VertexBuildTable.flow_id == vertex_build.flow_id,
                 VertexBuildTable.id == vertex_build.id,
+                col(VertexBuildTable.build_id).not_in(keep_vertex_subq),
             )
-            .order_by(col(VertexBuildTable.timestamp).desc(), col(VertexBuildTable.build_id).desc())
-            .limit(max_per_vertex)
-        )
-        delete_vertex_older = delete(VertexBuildTable).where(
-            VertexBuildTable.flow_id == vertex_build.flow_id,
-            VertexBuildTable.id == vertex_build.id,
-            col(VertexBuildTable.build_id).not_in(keep_vertex_subq),
-        )
-        await db.exec(delete_vertex_older)
+            await db.exec(delete_vertex_older)
 
-        # 3) Delete older builds globally, keeping newest max_global
-        keep_global_subq = (
-            select(VertexBuildTable.build_id)
-            .order_by(col(VertexBuildTable.timestamp).desc(), col(VertexBuildTable.build_id).desc())
-            .limit(max_global)
-        )
-        delete_global_older = delete(VertexBuildTable).where(col(VertexBuildTable.build_id).not_in(keep_global_subq))
-        await db.exec(delete_global_older)
+        # 3) Delete older builds globally, keeping newest max_global. A negative limit keeps all.
+        if max_global >= 0:
+            keep_global_subq = (
+                select(VertexBuildTable.build_id)
+                .order_by(col(VertexBuildTable.timestamp).desc(), col(VertexBuildTable.build_id).desc())
+                .limit(max_global)
+            )
+            delete_global_older = delete(VertexBuildTable).where(
+                col(VertexBuildTable.build_id).not_in(keep_global_subq)
+            )
+            await db.exec(delete_global_older)
 
         # 4) Commit transaction
         await db.commit()
@@ -149,6 +155,8 @@ async def delete_vertex_builds_by_flow_id(db: AsyncSession, flow_id: UUID, user_
         This operation is permanent and cannot be undone. Use with caution.
         The function commits the transaction automatically.
     """
+    if is_virtual_flow_id(UUID(str(flow_id))):
+        return
     owned_flow_subquery = select(Flow.id).where(Flow.id == flow_id, Flow.user_id == user_id)
     stmt = delete(VertexBuildTable).where(col(VertexBuildTable.flow_id).in_(owned_flow_subquery))
     await db.exec(stmt)

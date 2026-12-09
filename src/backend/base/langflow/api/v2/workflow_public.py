@@ -25,6 +25,7 @@ definition. The handler also enforces the public-access mitigations:
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -38,8 +39,10 @@ from lfx.schema.workflow import (
 )
 from lfx.utils.flow_validation import (
     PUBLIC_CATALOG_POLICY_UNAVAILABLE_MESSAGE,
+    PUBLIC_CUSTOM_COMPONENTS_BLOCKED_MESSAGE,
     CatalogPolicyIdentityUnavailableError,
     CustomComponentValidationError,
+    PublicCustomComponentBlockedError,
     prepare_public_flow_build,
     validate_catalog_policy_for_flow,
     validate_public_flow_no_code_execution,
@@ -60,6 +63,7 @@ from langflow.api.utils.flow_utils import (
     validate_public_files,
     verify_public_flow_and_get_user,
 )
+from langflow.api.v1.run_validation import flow_requires_hitl
 from langflow.services.auth.utils import get_current_user_optional
 from langflow.services.authorization.public_access import (
     PUBLIC_FLOW_NOT_FOUND_DETAIL,
@@ -69,6 +73,11 @@ from langflow.services.authorization.public_access import (
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_settings_service, session_scope
+
+PUBLIC_HITL_UNSUPPORTED_DETAIL = (
+    "This flow uses Human-in-the-Loop (a Human Input node or a tool that requires approval), which "
+    "the public workflow endpoint cannot execute because it cannot pause and resume."
+)
 
 router = APIRouter(prefix="/workflows/public", tags=["Workflow (public)"], include_in_schema=False)
 
@@ -123,8 +132,9 @@ async def execute_public_workflow(
     # Lazy-import to avoid the circular ``v2.workflow`` -> ``api.build`` ->
     # ``v1.chat`` -> ``api.build`` cycle that fires when ``v2.__init__`` is
     # collected at import time.
+    from langflow.api.utils.execution_principal import FAMILY_WORKFLOW_PUBLIC_V2
     from langflow.api.v2.workflow import _unknown_protocol_http_exception
-    from langflow.api.v2.workflow_execution import _stream_event_frames
+    from langflow.api.v2.workflow_execution import _stream_event_frames, _with_transport_keepalive
 
     # Throttle before any DB lookup or flow execution so an anonymous flood is
     # rejected cheaply, not after spending the flow owner's resources.
@@ -197,6 +207,10 @@ async def execute_public_workflow(
             # Smart Transform lambda). Without this, any public flow containing
             # such a component is an unauthenticated code-execution primitive.
             validate_public_flow_no_code_execution(flow.data)
+            # Stream-only and not resumable by a visitor, so a Human Input would run
+            # every branch before anyone decides.
+            if flow_requires_hitl(flow.data):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=PUBLIC_HITL_UNSUPPORTED_DETAIL)
             # Mirror v1's public build: substitute trusted server component
             # source and reject unknown custom components before the graph is
             # built. The explicit custom-code opt-in may preserve approved code,
@@ -212,6 +226,10 @@ async def execute_public_workflow(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=PUBLIC_CATALOG_POLICY_UNAVAILABLE_MESSAGE,
+        ) from exc
+    except PublicCustomComponentBlockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=PUBLIC_CUSTOM_COMPONENTS_BLOCKED_MESSAGE
         ) from exc
     except CustomComponentValidationError as exc:
         # The raw message embeds the blocked component class names; do
@@ -240,6 +258,8 @@ async def execute_public_workflow(
             # asks for it is rejected by ``extra="forbid"`` rather than silently
             # ignored.
             expose_graph_state=False,
+            # The visitor has no node status, so a failed component must fail the run.
+            fail_run_on_component_error=True,
         ),
     )
 
@@ -269,25 +289,32 @@ async def execute_public_workflow(
     )
 
     async def _frames_only() -> AsyncIterator[bytes]:
-        async for frame, _event_type in _stream_event_frames(
-            adapter=adapter,
-            flow_id=virtual_flow_id,
-            flow_name=flow_name,
-            background_tasks=background_tasks,
-            parsed=parsed,
-            current_user=public_user,
-            provider_policy_flow=flow,
-            source_flow_id=real_flow_id,
-            source_flow_owner_id=source_flow_owner_id,
-            run_id=run_id,
-            # Anonymous shared-link traffic, kept apart from signed-in v2 runs the same way
-            # playground.public is kept apart from playground.
-            protocol="v2.public",
-            expose_error_details=False,
-        ):
-            yield frame
+        """Strip internal event types and close the public run on disconnect."""
+        async with contextlib.aclosing(
+            _stream_event_frames(
+                adapter=adapter,
+                flow_id=virtual_flow_id,
+                flow_name=flow_name,
+                background_tasks=background_tasks,
+                parsed=parsed,
+                current_user=public_user,
+                provider_policy_flow=flow,
+                source_flow_id=real_flow_id,
+                source_flow_owner_id=source_flow_owner_id,
+                run_id=run_id,
+                # Anonymous shared-link traffic, kept apart from signed-in v2 runs the same way
+                # playground.public is kept apart from playground.
+                protocol="v2.public",
+                # The anonymous visitor principal: no user connection is ever resolved
+                # for a public run, whichever connection the flow references.
+                execution_family=FAMILY_WORKFLOW_PUBLIC_V2,
+                expose_error_details=False,
+            )
+        ) as frames:
+            async for frame, _event_type in frames:
+                yield frame
 
     return EventSourceResponse(
-        _frames_only(),
+        _with_transport_keepalive(_frames_only()),
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

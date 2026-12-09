@@ -82,7 +82,9 @@ class SecuritySettings(BaseModel):
     exempted — a hostname that *resolves* to loopback is still blocked, so DNS-rebinding cannot
     abuse this. When SSRF validation is enabled, credential-bearing URLs guarded by
     ``lfx.base.models.provider_ssrf`` use the strict path and require an explicit
-    ``ssrf_allowed_hosts`` entry for loopback. Has no effect on the API Request component,
+    ``ssrf_allowed_hosts`` entry for loopback. MCP HTTP and SSE servers also require that
+    explicit entry, including when listing a registered server's tools.
+    Has no effect on the API Request component,
     database URLs, or git URLs, which validate loopback independently."""
 
     kb_allowed_hosts: list[str] = []
@@ -129,7 +131,7 @@ class SecuritySettings(BaseModel):
 
     Note: this is a beta feature. For security in a multi-tenant environment,
     use hardware-level isolation to restrict access."""
-    custom_component_admin_only: bool = False
+    custom_component_admin_only: bool = True
     """If set to True, only admin users can edit custom component code. Regular editors
     are blocked from modifying custom component templates."""
 
@@ -394,6 +396,20 @@ class SecuritySettings(BaseModel):
     """Public-flow runs allowed per minute per IP on the unauthenticated v1 build and v2 workflow endpoints.
     V1 uses one bucket per flow; v2 uses its public-workflow bucket. Each run executes as the flow owner, so
     anonymous callers are throttled separately from and more generously than login. Gated by rate_limit_enabled."""
+    connection_metadata_rate_limit_per_minute: int = 60
+    """Connection and integration metadata reads allowed per minute per authenticated user.
+
+    These endpoints return no credential material and make no outbound provider call, and the UI polls
+    the connection listing every two seconds while an OAuth consent is pending, so they get their own
+    bucket sized for that poll rather than the login budget. Writes take
+    connection_write_rate_limit_per_minute; credential tests, health checks, and the OAuth endpoints
+    stay on the tighter per-endpoint buckets. Gated by rate_limit_enabled."""
+    connection_write_rate_limit_per_minute: int = 30
+    """Connection creates, updates, revokes, and deletes allowed per minute per authenticated user.
+
+    The four share one bucket, sized for a person managing connections in the UI rather than the login
+    budget, which cut a user off after five actions. Counting per user rather than per client IP keeps
+    users behind one NAT or proxy from throttling each other. Gated by rate_limit_enabled."""
 
     @field_validator("sandbox_allowed_domains", mode="after")
     @classmethod

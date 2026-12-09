@@ -33,7 +33,11 @@ export const URLs = {
   MCP: `mcp/project`,
   MCP_SERVERS: `mcp/servers`,
   A2A: `a2a`,
+  KNOWLEDGE_BASE_STORAGE: `knowledge-base-storage`,
   KNOWLEDGE_BASES: `knowledge_bases`,
+  DATASETS: `datasets`,
+  EVALUATIONS: `evaluations`,
+  EVALUATION_RUNS: `evaluation-runs`,
   MEMORIES: `memories`,
   MODELS: `models`,
   MODEL_PROVIDERS: `models/providers`,
@@ -47,8 +51,16 @@ export const URLs = {
   AGENTIC_CHECK_CONFIG: `agentic/check-config`,
   AGENTIC_FILES: `agentic/files`,
   POLICY_BUNDLE: `policy-bundle`,
+  MIGRATION: `migration`,
+  MAINTENANCE: `maintenance`,
+  UPGRADE_REPORTS: `upgrade-reports`,
+  UPGRADE_REPAIRS: `upgrade-repairs`,
+  CONNECTIONS: `connections`,
+  TRIGGERS: `triggers`,
+  INTEGRATIONS: `integrations`,
   EXTENSIONS: `extensions`,
   AUTHZ_ME_PERMISSIONS: `authz/me/permissions`,
+  AUTHZ_SHARES: `authz/shares`,
 } as const;
 
 // IMPORTANT: FOLDERS endpoint now points to 'projects' for backward compatibility

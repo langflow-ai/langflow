@@ -88,20 +88,19 @@ export default function IOModal({
   );
   const PlaygroundTitle = playgroundPage && flowName ? flowName : "Playground";
 
+  const sessionsQuery = useGetSessionsFromFlowQuery({
+    id: currentFlowId,
+    enabled: open,
+  });
   const {
     data: sessionsFromDb,
     isLoading: sessionsLoading,
     refetch: refetchSessions,
-  } = useGetSessionsFromFlowQuery(
-    {
-      id: currentFlowId,
-    },
-    { enabled: open },
-  );
+  } = sessionsQuery;
 
   useEffect(() => {
     if (sessionsFromDb && !sessionsLoading) {
-      const sessions = [...sessionsFromDb.sessions];
+      const sessions = [...sessionsFromDb];
       // Always include the currentFlowId as the default session if it's not already present
       if (!sessions.includes(currentFlowId)) {
         sessions.unshift(currentFlowId);
@@ -231,9 +230,16 @@ export default function IOModal({
     if (playgroundPage && !isAuthenticatedPlayground() && messages.length > 0) {
       window.sessionStorage.setItem(currentFlowId, JSON.stringify(messages));
     }
-    if (newChatOnPlayground && !sessionsLoading) {
-      // "New chat" sends under the generated `sessionId`. Select it by id: the
-      // refetched list is newest first and may not be complete.
+    // "New chat" sends under the generated `sessionId` (already namespaced on
+    // the playground page). Wait for its first message: the history load that
+    // opening a new chat triggers also changes `messages`, and refetching then
+    // would miss the session. Select it by id: the refetched list is newest
+    // first and may not be complete.
+    if (
+      newChatOnPlayground &&
+      !sessionsLoading &&
+      messages.some((message) => message.session_id === sessionId)
+    ) {
       const newSessionId = sessionId;
       const handleRefetchAndSetSession = async () => {
         try {
@@ -251,7 +257,12 @@ export default function IOModal({
 
   useEffect(() => {
     if (!visibleSession) {
-      setSessionId(createNewSessionName());
+      const name = createNewSessionName();
+      // The public playground stores sessions as `${virtualFlowId}:${name}` (the
+      // backend leaves an already-scoped id unchanged), so send under that id and
+      // the new-chat selection effect above matches what the server lists and
+      // filters on.
+      setSessionId(playgroundPage ? `${currentFlowId}:${name}` : name);
       setCurrentSessionId(currentFlowId);
     } else if (visibleSession) {
       setSessionId(visibleSession);
@@ -370,10 +381,10 @@ export default function IOModal({
                 )}
               >
                 <div className="flex items-center justify-between gap-2 pb-8 align-middle">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <div
                       className={cn(
-                        `flex rounded p-1`,
+                        `flex shrink-0 rounded p-1`,
                         swatchColors[swatchIndex],
                       )}
                     >
@@ -383,9 +394,19 @@ export default function IOModal({
                       />
                     </div>
                     {sidebarOpen && (
-                      <div className="truncate font-semibold">
-                        {PlaygroundTitle}
-                      </div>
+                      <ShadTooltip
+                        styleClasses="z-50"
+                        side="bottom"
+                        align="start"
+                        content={PlaygroundTitle}
+                      >
+                        <div
+                          className="truncate font-semibold"
+                          data-testid="playground-sidebar-title"
+                        >
+                          {PlaygroundTitle}
+                        </div>
+                      </ShadTooltip>
                     )}
                   </div>
                   <ShadTooltip
@@ -399,7 +420,7 @@ export default function IOModal({
                   >
                     <Button
                       variant="ghost"
-                      className="flex h-8 w-8 items-center justify-center !p-0"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center !p-0"
                       onClick={() => setSidebarOpen(!sidebarOpen)}
                       aria-label={
                         sidebarOpen
@@ -418,6 +439,7 @@ export default function IOModal({
                 {sidebarOpen && !sessionsLoading && (
                   <SidebarOpenView
                     sessions={sessions}
+                    sessionsPagination={sessionsQuery}
                     setSelectedViewField={setSelectedViewField}
                     setvisibleSession={setvisibleSession}
                     handleDeleteSession={handleDeleteSession}
@@ -428,7 +450,7 @@ export default function IOModal({
                   />
                 )}
                 {sidebarOpen && showPublishOptions && (
-                  <div className="absolute bottom-2 left-0 flex w-full flex-col gap-8 border-t border-border px-2 py-4 transition-all">
+                  <div className="absolute bottom-[calc(theme(spacing.2)+env(safe-area-inset-bottom))] left-0 flex w-full flex-col gap-8 border-t border-border px-2 py-4 transition-all">
                     <div className="flex items-center justify-between px-2">
                       <div className="text-sm">{t("modal.io.theme")}</div>
                       <ThemeButtons />

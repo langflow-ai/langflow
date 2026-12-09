@@ -8,10 +8,10 @@ on:
         required: false
         type: string
       python-versions:
-        description: "Python Versions"
+        description: "Supported application Python versions (3.11-3.14)"
         required: false
         type: string
-        default: "['3.10', '3.14']"
+        default: "['3.11', '3.14']"
       frontend-tests-folder:
         description: "Frontend Tests Folder"
         required: false
@@ -31,7 +31,7 @@ on:
         description: "Runner to use for the tests"
         required: false
         type: string
-        default: "ubuntu-latest"
+        default: "ubuntu-24.04"
   workflow_dispatch:
     inputs:
       ref:
@@ -39,19 +39,20 @@ on:
         required: false
         type: string
       python-versions:
-        description: "Python Versions"
+        description: "Supported application Python versions (3.11-3.14)"
         required: false
         type: string
-        default: "['3.10', '3.14']"
+        default: "['3.11', '3.14']"
       runs-on:
         description: "Runner to use for the tests"
         required: false
         type: choice
         options:
+          - ubuntu-24.04
           - ubuntu-latest
           - self-hosted
           - '["self-hosted", "linux", "ARM64", "langflow-ai-arm64-40gb-ephemeral"]'
-        default: ubuntu-latest
+        default: ubuntu-24.04
   pull_request:
     # ready_for_review matters: every job below is gated on the PR not being a draft, so a PR
     # opened as a draft and later marked ready has no run where that gate was ever true.
@@ -94,6 +95,22 @@ jobs:
             exit 1
           fi
           echo "✅ PR title is complete."
+
+  check-migration-head:
+    name: Check Alembic Migration Head
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Require one migration head
+        run: >-
+          python src/backend/base/langflow/alembic/migration_graph.py
+          src/backend/base/langflow/alembic/versions
 
   check-nightly-status:
     name: Check PyPI Version Update
@@ -197,6 +214,7 @@ jobs:
       database: ${{ steps.filter.outputs.database }}
       docker: ${{ steps.filter.outputs.docker }}
       design-md: ${{ steps.filter.outputs.design-md }}
+      storage: ${{ steps.filter.outputs.storage }}
       docs-only: ${{
         steps.filter.outputs.docs == 'true' &&
         steps.filter.outputs.python != 'true' &&
@@ -209,7 +227,8 @@ jobs:
         steps.filter.outputs.workspace != 'true' &&
         steps.filter.outputs.api != 'true' &&
         steps.filter.outputs.database != 'true' &&
-        steps.filter.outputs.docker != 'true'
+        steps.filter.outputs.docker != 'true' &&
+        steps.filter.outputs.lint != 'true'
         }}
 
     steps:
@@ -256,7 +275,7 @@ jobs:
       )
     uses: ./.github/workflows/python_test.yml
     with:
-      python-versions: ${{ inputs.python-versions || '["3.10", "3.14"]' }}
+      python-versions: ${{ inputs.python-versions || '["3.11", "3.14"]' }}
       runs-on: ${{ inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
       ref: ${{ inputs.ref || github.ref }}
     secrets:
@@ -279,6 +298,23 @@ jobs:
     uses: ./.github/workflows/lint-js.yml
     with:
       allow-failure: ${{ inputs.release == true }}
+
+  lint-backend:
+    needs: [path-filter, set-ci-condition]
+    name: Lint Backend
+    # Not gated on the python filter: SDK and baseline changes also move ty's result.
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.set-ci-condition.outputs.should-run-ci == 'true' &&
+      (
+        inputs.run-all-tests ||
+        (needs.path-filter.result != 'skipped' &&
+        needs.path-filter.outputs.docs-only != 'true')
+      )
+    uses: ./.github/workflows/lint-py.yml
+    with:
+      ref: ${{ inputs.ref || github.ref }}
 
   test-frontend-unit:
     needs: [path-filter, set-ci-condition]
@@ -321,7 +357,8 @@ jobs:
     with:
       tests_folder: ${{ inputs.frontend-tests-folder }}
       release: ${{ inputs.release || false }}
-      runs-on: ${{ inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
+      # Pin the default PR runner to a version supported by Playwright 1.60.
+      runs-on: ${{ inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-24.04' }}
       ref: ${{ inputs.ref || github.ref }}
   test-docs-build:
     needs: path-filter
@@ -370,6 +407,60 @@ jobs:
     name: Test Docker Images
     if: ${{ needs.path-filter.outputs.docker == 'true' && needs.set-ci-condition.outputs.should-run-tests == 'true' }}
     uses: ./.github/workflows/docker_test.yml
+
+  test-object-storage:
+    needs: [path-filter, set-ci-condition]
+    name: Object Storage Tests (S3)
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.set-ci-condition.outputs.should-run-tests == 'true' &&
+      (
+        inputs.run-all-tests ||
+        (needs.path-filter.result != 'skipped' &&
+        needs.path-filter.outputs.storage == 'true')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      # SeaweedFS's S3 gateway: MinIO no longer publishes pullable images. A service
+      # container cannot pass it the "server" command, so start it here. With no S3
+      # config it accepts any credentials.
+      - name: Start S3 server
+        run: |
+          docker run -d --name s3 -p 8333:8333 chrislusf/seaweedfs:4.47 server -s3 -s3.port=8333
+          for _ in $(seq 30); do
+            curl -sf -o /dev/null http://localhost:8333/ && exit 0
+            sleep 2
+          done
+          docker logs s3
+          exit 1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: latest-known
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: uv sync
+
+      # These tests are marked api_key_required, so the unit lanes deselect them.
+      - name: Run object storage tests against S3
+        env:
+          AWS_ACCESS_KEY_ID: langflow
+          AWS_SECRET_ACCESS_KEY: langflow-s3  # pragma: allowlist secret
+          AWS_ENDPOINT_URL: http://localhost:8333
+          AWS_DEFAULT_REGION: us-east-1
+        run: uv run pytest src/backend/tests/unit/api/utils/test_file_relocation.py -v
 
   lint-design-md:
     needs: path-filter
@@ -459,13 +550,16 @@ jobs:
     needs:
       [
         validate-pr-title,
+        check-migration-head,
         test-backend,
         test-frontend-unit,
         test-frontend,
         test-docs-build,
         test-templates,
         test-docker,
+        test-object-storage,
         lint-design-md,
+        lint-backend,
         set-ci-condition,
         path-filter,
         check-nightly-status,
@@ -528,8 +622,12 @@ jobs:
                   "  - Template Tests: Check starter project templates"
                 elif $job == "test-docker" then
                   "  - Docker Tests: Check Docker image builds and version verification"
+                elif $job == "test-object-storage" then
+                  "  - Object Storage Tests: Check S3 storage and file relocation against a real S3 server"
                 elif $job == "lint-design-md" then
                   "  - DESIGN.md Lint: Check token references, WCAG contrast, and spec compliance"
+                elif $job == "lint-backend" then
+                  "  - Backend Lint: Run make lint locally and fix the new ty diagnostics"
                 elif $job == "path-filter" then
                   "  - Path Filter: File path filtering failed"
                 elif $job == "set-ci-condition" then

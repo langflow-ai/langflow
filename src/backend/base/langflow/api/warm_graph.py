@@ -19,10 +19,12 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from langflow.api.global_variable_fields import is_global_variable_eligible_field
+from langflow.api.utils.execution_principal import stamp_execution_principal
 from langflow.services.warm_registry.service import flow_version
 
 if TYPE_CHECKING:
     from lfx.graph.graph.base import Graph
+    from lfx.services.authorization.base import ExecutionPrincipal
 
     from langflow.api.v1.schemas import SimplifiedAPIRequest
     from langflow.services.database.models.flow.model import Flow
@@ -127,12 +129,15 @@ async def warm_deepcopy(
     user_id: Any,
     session_id: str | None,
     stream: bool = False,
+    execution_principal: ExecutionPrincipal | None = None,
 ) -> Graph | None:
     """Return a run-ready deepcopy of the warm template, or ``None`` to rebuild cold.
 
     Built-in fall-backs: warming disabled, cache miss (and not lazily warmable), or a
     transient store-availability failure. The returned graph carries the flow's structure
     (built at warm time) plus this run's ``user_id``/``session_id`` (applied to the copy),
+    plus this run's ``execution_principal`` (re-stamped AFTER ``apply_run_defaults``,
+    which would otherwise leave the copy on the lfx headless-operator identity),
     so callers use it exactly like a freshly-built graph. Per-request *policy* gates
     (tweaks / context / auto-bind / HITL) are the caller's responsibility — they differ by
     run path — and must be checked BEFORE calling this.
@@ -174,6 +179,13 @@ async def warm_deepcopy(
         # per-user extension events as the historical cold execution path.
         return None
 
+    cached_legacy_ids = getattr(hit[0], "authorized_legacy_flow_ids", frozenset())
+    if cached_legacy_ids:
+        from langflow.api.utils.flow_utils import get_authorized_legacy_flow_ids
+
+        if await get_authorized_legacy_flow_ids(flow_id_str) != cached_legacy_ids:
+            return None
+
     # Catalog and custom-component policy can change without touching the Flow
     # row. Revalidate the cached raw payload on every hit, matching the defense
     # in depth in Graph.from_payload instead of letting a newly blocked
@@ -181,14 +193,20 @@ async def warm_deepcopy(
     validate_flow_for_current_settings(hit[0])
 
     run_user_id = str(user_id) if user_id is not None else None
+    # The template is user-agnostic: this run's extra file scopes are asked for here, never read from it.
+    from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes
+
+    extra_file_scopes = await get_authorized_extra_file_scopes(flow_id_str, run_user_id)
     copy_for_run = getattr(hit[0], "copy_for_run", None)
     if callable(copy_for_run):
         graph = copy_for_run(
             user_id=run_user_id,
             before_instantiate=lambda run_graph: _apply_implicit_stream_tweak(run_graph, stream=stream),
+            **({"authorized_extra_file_scopes": extra_file_scopes} if extra_file_scopes else {}),
         )
     else:
         graph = deepcopy(hit[0])
+        graph.authorized_extra_file_scopes = extra_file_scopes
         _apply_implicit_stream_tweak(graph, stream=stream)
     # Thread this run's identity onto the copy (the template is user-agnostic). This is
     # what lets explicit load_from_db fields resolve for the calling user, exactly like a
@@ -199,6 +217,12 @@ async def warm_deepcopy(
         user_id=run_user_id,
         overwrite_user_id=user_id is not None,
     )
+    # The warm template is user-agnostic and therefore carries
+    # ``ExecutionPrincipal.unknown()``, which ``apply_run_defaults`` stamps as the
+    # lfx headless operator. Re-stamp the caller's route-family principal so a warm
+    # hit resolves connections exactly like the cold ``Graph.from_payload`` path.
+    if execution_principal is not None:
+        stamp_execution_principal(graph, execution_principal)
     return graph
 
 
@@ -209,6 +233,7 @@ async def try_warm_run_graph(
     user_id: Any,
     context: dict | None,
     stream: bool = False,
+    execution_principal: ExecutionPrincipal | None = None,
 ) -> Graph | None:
     """v1 ``simple_run_flow`` warm resolver: gate on the v1 signals, then ``warm_deepcopy``.
 
@@ -230,4 +255,5 @@ async def try_warm_run_graph(
         user_id=user_id,
         session_id=input_request.session_id,
         stream=stream,
+        execution_principal=execution_principal,
     )

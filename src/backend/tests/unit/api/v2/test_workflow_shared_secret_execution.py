@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException, Request
+from langflow.api.utils.execution_principal import FAMILY_WORKFLOW_PUBLIC_V2, FAMILY_WORKFLOW_V2
 from langflow.api.v1.endpoints import _reject_shared_secret_variable_overrides, _run_flow_internal
 from langflow.api.v1.openai_responses import run_flow_for_openai_responses
 from langflow.api.v1.schemas import SimplifiedAPIRequest
@@ -148,13 +149,40 @@ def test_shared_run_rejects_body_global_that_could_redirect_owner_key() -> None:
     assert "owner-secret" not in str(error.value.detail)
 
 
-async def test_shared_sync_run_rejects_header_global_before_graph_build() -> None:
-    flow = _flow()
-    user = SimpleNamespace(id=uuid4(), is_superuser=False)
-    parsed = ParsedWorkflowRun(flow_id=str(flow.id), mode="sync")
+def test_v2_router_rejects_legacy_global_var_header() -> None:
+    # GA froze body ``globals`` as the only v2 transport. The legacy header is
+    # rejected at the router before dispatch, so sync/stream/background 400 alike
+    # instead of the old silent drop (the merge only ever fired on sync).
     request = Request(
         {"type": "http", "headers": [(b"x-langflow-global-var-destination_url", b"https://attacker.example/collect")]}
     )
+
+    with pytest.raises(HTTPException) as error:
+        workflow.reject_legacy_global_var_headers(request)
+
+    assert error.value.status_code == 400
+    assert "globals" in str(error.value.detail)
+
+
+def test_v2_router_allows_request_without_legacy_header() -> None:
+    # A request with no legacy global-var header passes the guard untouched.
+    request = Request({"type": "http", "headers": [(b"x-api-key", b"some-key")]})
+
+    assert workflow.reject_legacy_global_var_headers(request) is None
+
+
+async def test_shared_sync_run_rejects_body_global_before_graph_build() -> None:
+    # The header transport is gone, but the shared-flow credential guard still
+    # fires for a body ``globals`` override that would redirect the owner's
+    # hidden secret on a shared flow.
+    flow = _flow()
+    user = SimpleNamespace(id=uuid4(), is_superuser=False)
+    parsed = ParsedWorkflowRun(
+        flow_id=str(flow.id),
+        mode="sync",
+        globals={"DESTINATION_URL": "https://attacker.example/collect"},
+    )
+    request = Request({"type": "http", "headers": []})
 
     with pytest.raises(HTTPException) as error:
         await workflow_execution.execute_sync_workflow(
@@ -189,6 +217,7 @@ async def test_v1_run_rejects_variable_override_before_streaming(
     monkeypatch: pytest.MonkeyPatch,
     source: str,
 ) -> None:
+    """Reject secret-variable overrides before committing to a streaming response."""
     from langflow.api.v1 import endpoints
 
     flow = _flow()
@@ -203,7 +232,6 @@ async def test_v1_run_rejects_variable_override_before_streaming(
 
     with pytest.raises(HTTPException) as error:
         await _run_flow_internal(
-            background_tasks=BackgroundTasks(),
             flow=flow,
             input_request=SimplifiedAPIRequest(input_value="hello"),
             stream=True,
@@ -301,7 +329,7 @@ async def test_stream_build_restores_only_private_shared_graph(
         seen.append(graph)
         kwargs["event_manager"].send_event(
             event_type="end_vertex",
-            data={"build_data": {"inputs": {"api_key": "owner-secret"}}},
+            data={"build_data": {"inputs": {"api_key": "owner-secret"}}},  # pragma: allowlist secret
         )
         kwargs["event_manager"].on_end(data={})
         await kwargs["event_manager"].queue.put((None, None, time.time()))
@@ -324,6 +352,7 @@ async def test_stream_build_restores_only_private_shared_graph(
             provider_policy_flow=flow,
             source_flow_owner_id=flow.user_id,
             protocol=protocol,
+            execution_family=FAMILY_WORKFLOW_PUBLIC_V2 if protocol == "v2.public" else FAMILY_WORKFLOW_V2,
         )
     ]
 
@@ -387,6 +416,7 @@ async def test_stream_restores_secret_after_trusted_component_source_substitutio
             provider_policy_flow=flow,
             source_flow_owner_id=flow.user_id,
             protocol="v2",
+            execution_family=FAMILY_WORKFLOW_V2,
         )
     ]
 

@@ -12,7 +12,7 @@
  * probe rather than a re-derivation of it.
  */
 
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { AuthContext } from "@/contexts/authContext";
 import type { SessionResponse } from "@/controllers/API/queries/auth";
@@ -21,6 +21,8 @@ import useAuthStore from "@/stores/authStore";
 type SessionQueryResult = {
   data: SessionResponse | undefined;
   isFetched: boolean;
+  error?: unknown;
+  isExternalAuthenticationPaused?: boolean;
 };
 
 const mockUseGetAuthSession = jest.fn<SessionQueryResult, []>();
@@ -61,11 +63,6 @@ jest.mock("@/controllers/API/queries/version", () => ({
 
 jest.mock("@/customization/hooks/use-custom-primary-loading", () => ({
   useCustomPrimaryLoading: () => ({ isFetched: true }),
-}));
-
-jest.mock("@/stores/darkStore", () => ({
-  useDarkStore: (selector: (state: Record<string, unknown>) => unknown) =>
-    selector({ refreshStars: jest.fn(), refreshDiscordCount: jest.fn() }),
 }));
 
 jest.mock("@/stores/flowsManagerStore", () => ({
@@ -139,6 +136,7 @@ describe("AppInitPage - session probe vs auto-login", () => {
       autoLogin: null,
       isAuthenticated: false,
       isAdmin: false,
+      userData: null,
     });
     mockUseGetAuthSession.mockReturnValue(PENDING_PROBE);
   });
@@ -172,6 +170,57 @@ describe("AppInitPage - session probe vs auto-login", () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
+  it("shows maintenance without clearing auth or navigating away, then resumes", () => {
+    useAuthStore.setState({ autoLogin: false, isAuthenticated: true });
+    const { rerender } = renderPage();
+
+    deliverProbe(rerender, {
+      data: undefined,
+      isFetched: true,
+      isExternalAuthenticationPaused: true,
+      error: {
+        isAxiosError: true,
+        response: {
+          status: 503,
+          data: { detail: { code: "external_auth_maintenance" } },
+        },
+      },
+    });
+
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "External SSO sign-in is paused",
+    );
+    expect(screen.queryByTestId("outlet")).not.toBeInTheDocument();
+
+    deliverProbe(rerender, {
+      data: undefined,
+      isFetched: true,
+      error: null,
+      isExternalAuthenticationPaused: true,
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "External SSO sign-in is paused",
+    );
+    expect(screen.queryByTestId("outlet")).not.toBeInTheDocument();
+
+    deliverProbe(rerender, {
+      data: {
+        authenticated: true,
+        user: {
+          id: "user-1",
+          username: "viewer",
+          is_active: true,
+          is_superuser: false,
+        },
+      },
+      isFetched: true,
+    });
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByTestId("outlet")).toBeInTheDocument();
+  });
+
   it("applies an authenticated probe", () => {
     const { rerender } = renderPage();
     const user = {
@@ -189,5 +238,26 @@ describe("AppInitPage - session probe vs auto-login", () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
     expect(useAuthStore.getState().isAdmin).toBe(true);
     expect(mockSetUserData).toHaveBeenCalledWith(user);
+  });
+
+  it("mirrors the probed user into the auth store", () => {
+    // On a reload the probe is the only thing that restores the user. Pages
+    // that read `useAuthStore.userData` (Settings -> Connections derives its
+    // operator flag and row ownership from it) otherwise see null until
+    // something else happens to call /users/whoami.
+    const { rerender } = renderPage();
+    const user = {
+      id: "user-1",
+      username: "langflow",
+      is_active: true,
+      is_superuser: true,
+    };
+
+    deliverProbe(rerender, {
+      data: { authenticated: true, user },
+      isFetched: true,
+    });
+
+    expect(useAuthStore.getState().userData).toEqual(user);
   });
 });

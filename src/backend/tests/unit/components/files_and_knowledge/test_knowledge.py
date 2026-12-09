@@ -31,6 +31,8 @@ from lfx.components.files_and_knowledge.knowledge import (
     _is_retrieve_mode,
 )
 from lfx.components.files_and_knowledge.retrieval import KnowledgeBaseComponent
+from lfx.schema.data import Data
+from lfx.schema.dataframe import DataFrame
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +110,29 @@ class TestKnowledgeComponentShape:
     )
     def test_collection_name_validation_rejects_chroma_incompatible_names(self, name: str) -> None:
         assert not KnowledgeComponent().is_valid_collection_name(name)
+
+
+@pytest.mark.parametrize(("mode", "action"), [(MODE_RETRIEVE, "read"), (MODE_INGEST, "ingest")])
+async def test_picker_refresh_preserves_only_an_authorized_shared_selection(active_user, mode, action):
+    from langflow.api.utils import knowledge_base_service
+    from lfx.components.files_and_knowledge import knowledge
+
+    component = KnowledgeComponent()
+    component._user_id = str(active_user.id)
+    config = _build_config_from_inputs(component)
+    config["mode"]["value"] = mode
+    config["knowledge_base"]["value"] = "shared"
+    with (
+        patch.object(knowledge, "get_knowledge_bases", AsyncMock(return_value=["owned"])),
+        patch.object(knowledge_base_service, "get_shared_for_run", AsyncMock(side_effect=[object(), None])) as shared,
+    ):
+        refreshed = await component.update_build_config(config, "shared", "knowledge_base")
+        assert refreshed["knowledge_base"]["value"] == "shared"
+        assert refreshed["knowledge_base"]["options"] == ["owned", "shared"]
+        shared.assert_awaited_once_with(active_user.id, "shared", action)
+        refreshed = await component.update_build_config(refreshed, "shared", "knowledge_base")
+        assert refreshed["knowledge_base"]["value"] is None
+        assert refreshed["knowledge_base"]["options"] == ["owned"]
 
 
 # ---------------------------------------------------------------------------
@@ -275,6 +300,27 @@ class TestOutputMethodModeDispatch:
 
         assert result is sentinel
         component.build_kb_info.assert_awaited_once()
+
+    @pytest.mark.parametrize("mode", [MODE_INGEST, MODE_RETRIEVE])
+    @pytest.mark.parametrize("reverse_outputs", [False, True])
+    async def test_each_build_evaluates_selected_mode_once(self, mode, reverse_outputs) -> None:
+        component = KnowledgeComponent(mode=mode)
+        if reverse_outputs:
+            component.outputs = list(reversed(component.outputs))
+        value = Data(text="ingested") if mode == MODE_INGEST else DataFrame({"text": ["retrieved"]})
+        operation = AsyncMock(return_value=value)
+        setattr(component, "build_kb_info" if mode == MODE_INGEST else "retrieve_data", operation)
+
+        for expected_calls in (1, 2):
+            component.reset_all_output_values()
+            results, _artifacts = await component._build_results()
+            assert {"dataframe_output", "retrieve_data"} <= results.keys()
+            if mode == MODE_INGEST:
+                assert results["dataframe_output"].text == results["retrieve_data"].text == "ingested"
+            else:
+                assert results["dataframe_output"]["text"].tolist() == ["retrieved"]
+                assert results["retrieve_data"]["text"].tolist() == ["retrieved"]
+            assert operation.await_count == expected_calls
 
 
 # ---------------------------------------------------------------------------
@@ -534,7 +580,7 @@ class TestKnowledgeProviderPolicyPreflight:
             parameters={"knowledge_base": "support_docs", "mode": mode},
         )
 
-        metadata_lookup.assert_awaited_once_with("support_docs")
+        metadata_lookup.assert_awaited_once_with("support_docs", mode=mode)
         resolve_policy.assert_awaited_once_with(
             user_id="policy-actor",
             providers=["openai"],
@@ -579,8 +625,23 @@ class TestKnowledgeProviderPolicyPreflight:
                 parameters={"knowledge_base": "missing_docs"},
             )
 
-        metadata_lookup.assert_awaited_once_with("missing_docs")
+        metadata_lookup.assert_awaited_once_with("missing_docs", mode=MODE_INGEST)
         resolve_policy.assert_not_awaited()
+
+    async def test_missing_saved_kb_names_the_knowledge_base_instead_of_a_provider(self, monkeypatch) -> None:
+        from lfx.services.model_provider_policy import ModelProviderPolicyError, ModelProviderPolicyPurpose
+
+        component = KnowledgeComponent(knowledge_base="missing_docs", _user_id=self.USER_ID)
+        monkeypatch.setattr(component, "_get_kb_metadata", AsyncMock(return_value={}))
+
+        with pytest.raises(ModelProviderPolicyError) as raised:
+            await component.arequire_model_provider_policy(
+                ModelProviderPolicyPurpose.USE,
+                user_id="policy-actor",
+                parameters={"knowledge_base": "missing_docs"},
+            )
+
+        assert str(raised.value) == "Knowledge base 'missing_docs' is not available to this run."
 
 
 # ---------------------------------------------------------------------------
@@ -833,7 +894,7 @@ class TestKbPathsBackwardCompatibleSymbols:
         from lfx.components.files_and_knowledge._kb_paths import load_kb_metadata
 
         (tmp_path / "embedding_metadata.json").write_text(
-            json.dumps({"model": "text-embedding-3-small", "api_key": "encrypted"}),
+            json.dumps({"model": "text-embedding-3-small", "api_key": "encrypted"}),  # pragma: allowlist secret
             encoding="utf-8",
         )
 

@@ -31,8 +31,63 @@ describe("useGetConfig", () => {
     useUtilityStore.setState({
       catalogGovernanceEnabled: false,
       substituteOutdatedComponentCode: true,
+      vectorStoreConfigLoaded: false,
+      localVectorStoreAvailable: true,
+      defaultVectorStoreBackend: undefined,
+      configuredVectorStoreBackends: [],
     });
   });
+
+  it.each(["opensearch", undefined])(
+    "marks vector-store config ready after a full response with default %s",
+    async (backend) => {
+      mockApiGet.mockResolvedValue({
+        data: {
+          type: "full",
+          max_file_size_upload: 100,
+          local_vector_store_available: false,
+          default_vector_store_backend: backend,
+          configured_vector_store_backends: ["postgres", "opensearch"],
+        },
+      });
+      renderHook(() => useGetConfig());
+      expect(useUtilityStore.getState()).toMatchObject({
+        vectorStoreConfigLoaded: false,
+      });
+      await act(async () => {
+        await mockQueryFn?.();
+      });
+      expect(useUtilityStore.getState()).toMatchObject({
+        vectorStoreConfigLoaded: true,
+        localVectorStoreAvailable: false,
+        defaultVectorStoreBackend: backend,
+        configuredVectorStoreBackends: ["postgres", "opensearch"],
+      });
+    },
+  );
+
+  it.each([
+    [10, 10 * 1024 * 1024],
+    [undefined, 100 * 1024 * 1024],
+  ])(
+    "stores the public upload limit %p as %p bytes",
+    async (publicLimit, expected) => {
+      mockApiGet.mockResolvedValue({
+        data: {
+          type: "public",
+          max_file_size_upload: 100,
+          public_max_file_size_upload: publicLimit,
+        },
+      });
+
+      renderHook(() => useGetConfig());
+      await act(async () => {
+        await mockQueryFn?.();
+      });
+
+      expect(useUtilityStore.getState().publicMaxFileSizeUpload).toBe(expected);
+    },
+  );
 
   it("stores component-policy and catalog flags from public config", async () => {
     mockApiGet.mockResolvedValue({
@@ -60,6 +115,9 @@ describe("useGetConfig", () => {
     expect(useUtilityStore.getState().substituteOutdatedComponentCode).toBe(
       false,
     );
+    expect(useUtilityStore.getState()).toMatchObject({
+      vectorStoreConfigLoaded: false,
+    });
   });
 
   it("defaults trusted outdated-component substitution on for older config responses", async () => {

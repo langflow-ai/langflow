@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from enum import Enum
 from importlib import import_module
 from pathlib import Path
@@ -8,15 +9,17 @@ from secrets import token_urlsafe
 from typing import TYPE_CHECKING
 
 from lfx.log.logger import logger
+from lfx.services.authorization import AuthorizationMutationKind
 from lfx.services.settings.constants import (
     DEFAULT_SUPERUSER,
     LEGACY_DEFAULT_SUPERUSER_PASSWORD,
 )
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
-from sqlalchemy import delete
+from sqlalchemy import delete, func
 from sqlalchemy import exc as sqlalchemy_exc
 from sqlmodel import col, select
 
+from langflow.services.authorization.lifecycle import acquire_identity_mutation_lock
 from langflow.services.cache.base import ExternalAsyncBaseCacheService
 from langflow.services.cache.factory import CacheServiceFactory
 from langflow.services.database.models.transactions.model import TransactionTable
@@ -24,10 +27,19 @@ from langflow.services.database.models.vertex_builds.model import VertexBuildTab
 from langflow.services.database.utils import initialize_database
 from langflow.services.schema import ServiceType
 
-from .deps import get_auth_service, get_db_service, get_service, get_settings_service, session_scope
+from .deps import (
+    get_auth_service,
+    get_authorization_service,
+    get_db_service,
+    get_service,
+    get_settings_service,
+    session_scope,
+)
 
 if TYPE_CHECKING:
     from lfx.services.settings.manager import SettingsService
+    from sqlalchemy import Select, UnaryExpression
+    from sqlalchemy.orm import InstrumentedAttribute
     from sqlmodel.ext.asyncio.session import AsyncSession
 
 
@@ -58,14 +70,10 @@ def get_auto_login_superuser_password(auth_settings) -> str:
 
 
 async def _get_superuser_by_username(session: AsyncSession, username: str):
-    from langflow.services.database.models.user.model import User
+    from langflow.services.database.models.user.crud import get_user_by_username_case_insensitive
 
-    stmt = select(User).where(
-        User.username == username,
-        User.is_superuser == True,  # noqa: E712
-    )
-    result = await session.exec(stmt)
-    return result.first()
+    user = await get_user_by_username_case_insensitive(session, username)
+    return user if user is not None and user.is_superuser else None
 
 
 async def _rotate_legacy_default_superuser_password(session: AsyncSession, user, replacement_password: str) -> bool:
@@ -93,16 +101,30 @@ async def get_or_create_super_user(
     *,
     rotate_legacy_default_password: bool = False,
 ):
-    from langflow.services.database.models.user.model import User
+    from langflow.services.database.models.user.crud import get_user_by_username_case_insensitive
 
-    stmt = select(User).where(User.username == username)
-    result = await session.exec(stmt)
-    user = result.first()
+    # Case-insensitive so a configured "Admin" resolves to an existing "admin"
+    # (and the checks below) instead of a create that the unique index rejects.
+    user = await get_user_by_username_case_insensitive(session, username)
 
     auth = get_auth_service()
     if user and user.is_superuser:
+        if is_default and user.retired_at is not None:
+            user.is_active = True
+            user.retired_at = None
+            session.add(user)
+            await session.flush()
         if rotate_legacy_default_password:
             await _rotate_legacy_default_superuser_password(session, user, password)
+        if not is_default and not auth.verify_password(password, user.password):
+            await logger.awarning(
+                "LANGFLOW_SUPERUSER_PASSWORD was not applied because the configured superuser "
+                "already exists with a different password. The existing password was preserved. "
+                "To recover access after upgrading, see "
+                "https://github.com/langflow-ai/langflow/blob/release-1.13.0/"
+                "docs/docs/Develop/api-keys-and-authentication.mdx"
+                "#recover-access-after-upgrading-recover-access-after-upgrading"
+            )
         return None  # Superuser already exists
 
     if user and is_default:
@@ -169,6 +191,9 @@ async def setup_superuser(settings_service: SettingsService, session: AsyncSessi
                     is_default=True,
                     rotate_legacy_default_password=True,
                 )
+                existing_superuser = super_user or await _get_superuser_by_username(session, username)
+                if existing_superuser is not None:
+                    settings_service.auth_settings.SUPERUSER = existing_superuser.username
                 if super_user:  # Only initialize if user was created
                     from langflow.initial_setup.setup import get_or_create_default_folder
                     from langflow.services.deps import get_variable_service
@@ -185,7 +210,6 @@ async def setup_superuser(settings_service: SettingsService, session: AsyncSessi
                     _ = await get_or_create_default_folder(session, super_user.id)
                     await logger.adebug("Auto-login superuser initialized successfully")
                     return SetupSuperuserResult.AUTO_LOGIN_INITIALIZED
-                existing_superuser = await _get_superuser_by_username(session, username)
                 if existing_superuser is None:
                     msg = "AUTO_LOGIN is enabled but the configured bootstrap user is not a superuser."
                     await logger.aerror(msg)
@@ -199,19 +223,23 @@ async def setup_superuser(settings_service: SettingsService, session: AsyncSessi
                 "(another worker may hold it, or the lock file may be stale). "
                 "Verifying whether the default superuser exists.",
             )
-            exists = (await _get_superuser_by_username(session, username)) is not None
-            if not exists:
+            existing_superuser = await _get_superuser_by_username(session, username)
+            if existing_superuser is None or not existing_superuser.is_active:
                 msg = (
                     "AUTO_LOGIN is enabled but the default superuser was not initialized: "
                     "could not acquire the initialization lock within the timeout and no matching "
-                    "superuser exists in the database. Retry startup or create a superuser manually."
+                    "active superuser exists in the database. Retry startup or create a superuser manually."
                 )
                 await logger.aerror(msg)
                 raise RuntimeError(msg) from exc
+            settings_service.auth_settings.SUPERUSER = existing_superuser.username
             return SetupSuperuserResult.AUTO_LOGIN_LOCK_TIMEOUT_SUPERUSER_PRESENT
         finally:
             settings_service.auth_settings.reset_credentials()
-    # Remove the default superuser if it exists
+    # Retirement can flush before the configured account is looked up.
+    # Take the identity lock before either operation touches a user row.
+    authorization_service = get_authorization_service()
+    await acquire_identity_mutation_lock(authorization_service, session, kind=AuthorizationMutationKind.USER_CREATED)
     await teardown_superuser(settings_service, session)
     # If AUTO_LOGIN is disabled, require configured credentials.
     username = settings_service.auth_settings.SUPERUSER or DEFAULT_SUPERUSER
@@ -220,7 +248,12 @@ async def setup_superuser(settings_service: SettingsService, session: AsyncSessi
     await logger.adebug(f"Setup superuser: username={username}, has_password={bool(password)}")
 
     if not username or not password:
-        msg = "Username and password must be set"
+        msg = (
+            "Username and password must be set. "
+            "Set LANGFLOW_SUPERUSER_PASSWORD before starting Langflow. "
+            "If you are upgrading an existing auto-login installation, "
+            "see https://docs.langflow.org/next/api-keys-and-authentication#upgrade-from-auto-login"
+        )
         await logger.aerror(f"Missing credentials: username={username}, password={'set' if password else 'not set'}")
         raise ValueError(msg)
 
@@ -240,6 +273,17 @@ async def setup_superuser(settings_service: SettingsService, session: AsyncSessi
             is_default=is_default,
             rotate_legacy_default_password=True,
         )
+        # An auth extension may roll back the caller transaction before returning
+        # the committed account. Re-run teardown under the lock so its lookup sees
+        # the post-lock state; it preserves signed-in and already-retired accounts.
+        if user is not None and username.lower() != DEFAULT_SUPERUSER.lower():
+            await acquire_identity_mutation_lock(
+                authorization_service, session, kind=AuthorizationMutationKind.USER_CREATED
+            )
+            await teardown_superuser(settings_service, session)
+        configured_superuser = user or await _get_superuser_by_username(session, username)
+        if configured_superuser is not None:
+            settings_service.auth_settings.SUPERUSER = configured_superuser.username
         if user is not None:
             await logger.adebug("Superuser created successfully.")
             outcome = SetupSuperuserResult.SUPERUSER_CREATED
@@ -399,37 +443,102 @@ async def migrate_orphaned_mcp_servers_config(
         return True
 
 
-async def teardown_superuser(settings_service: SettingsService, session: AsyncSession) -> None:
-    """Remove the default superuser when AUTO_LOGIN is disabled and it was never used to sign in.
+async def _first_table_owned_by(session: AsyncSession, user_id) -> str | None:
+    """The first table holding a row for this user, across every table that references ``user.id``.
 
-    If the default account has ``last_login_at`` set, it is kept. Deletion can still fail with
-    an integrity error when the user owns rows (e.g. flows) without ORM cascade — callers see
-    ``RuntimeError`` so startup or shutdown does not silently ignore the problem.
+    Runs at every startup, so it stops at the first hit instead of counting.
     """
-    if not settings_service.auth_settings.AUTO_LOGIN:
-        await logger.adebug("AUTO_LOGIN is set to False. Removing default superuser if unused.")
-        try:
-            username = DEFAULT_SUPERUSER
-            from langflow.services.database.models.user.model import User
+    from sqlmodel import SQLModel
 
-            stmt = select(User).where(User.username == username)
-            result = await session.exec(stmt)
-            user = result.first()
+    import langflow.services.database.models  # noqa: F401 - importing registers every table on the metadata
 
-            if user and user.is_superuser is True and not user.last_login_at:
-                await session.delete(user)
-                await logger.adebug("Default superuser removed successfully.")
-        except Exception as exc:
-            await logger.aexception("Could not remove default superuser.")
-            msg = "Could not remove default superuser."
-            raise RuntimeError(msg) from exc
+    for table in SQLModel.metadata.sorted_tables:
+        for foreign_key in table.foreign_keys:
+            if foreign_key.column.table.name != "user" or foreign_key.column.name != "id":
+                continue
+            hit = (
+                await session.exec(select(1).select_from(table).where(foreign_key.parent == user_id).limit(1))
+            ).first()
+            if hit is not None:
+                return table.name
+    return None
+
+
+async def teardown_superuser(settings_service: SettingsService, session: AsyncSession) -> None:
+    """Retire the default superuser when AUTO_LOGIN is disabled and it was never used to sign in.
+
+    The account is what AUTO_LOGIN leaves behind, and with AUTO_LOGIN off it must not stay
+    usable. Its data is another matter: an instance used only through the API, or adopted
+    into a new deployment, can hold all of its work under this account, and deleting the
+    row cascades to every flow and project it owns. So:
+
+    - it owns nothing: delete it, as before;
+    - the configured superuser is this same account: claim it. Set the configured password,
+      reactivate it, and clear ``retired_at``;
+    - otherwise: retire it once. Deactivate it and record ``retired_at``. Anyone could act as
+      this account while AUTO_LOGIN was on, and its API keys and tokens check ``is_active``,
+      not the password, so deactivating is what stops them. A password that is still empty
+      or the legacy default is also replaced with a random one, since reactivating the account
+      would otherwise bring it back usable by anyone who knows the default.
+
+    A retired account is left alone on later restarts, so an admin who reactivates it or sets
+    its password with ``PATCH /api/v1/users/<id>`` is not undone. An account that has signed in
+    (``last_login_at`` set) is left alone unless the configured superuser reclaims a retired account.
+    """
+    if settings_service.auth_settings.AUTO_LOGIN:
+        return
+    try:
+        user = await _get_superuser_by_username(session, DEFAULT_SUPERUSER)
+        if user is None:
+            return
+        username = settings_service.auth_settings.SUPERUSER or DEFAULT_SUPERUSER
+        claimed = username.lower() == DEFAULT_SUPERUSER.lower()
+        if user.last_login_at and not (claimed and user.retired_at):
+            return
+        if user.retired_at and not claimed:
+            return
+
+        owned = await _first_table_owned_by(session, user.id)
+        if owned is None:
+            await session.delete(user)
+            await logger.adebug("Default superuser removed successfully.")
+            return
+
+        auth = get_auth_service()
+        if claimed:
+            # The configured password restores access to this account and its existing work.
+            password = _secret_value(settings_service.auth_settings.SUPERUSER_PASSWORD)
+            if password and password != LEGACY_DEFAULT_SUPERUSER_PASSWORD.get_secret_value():
+                user.password = auth.get_password_hash(password)
+                user.is_active = True
+                user.retired_at = None
+                session.add(user)
+                await logger.awarning(
+                    f"Kept the default superuser '{DEFAULT_SUPERUSER}', which owns rows in '{owned}', "
+                    "and set its password to the configured LANGFLOW_SUPERUSER_PASSWORD."
+                )
+            return
+
+        defaults = ("", LEGACY_DEFAULT_SUPERUSER_PASSWORD.get_secret_value())
+        if not user.password or any(auth.verify_password(default, user.password) for default in defaults):
+            user.password = auth.get_password_hash(token_urlsafe(32))
+        user.is_active = False
+        user.retired_at = datetime.now(timezone.utc)
+        session.add(user)
+        await logger.awarning(
+            f"AUTO_LOGIN is off, so the default superuser '{DEFAULT_SUPERUSER}' was deactivated: its "
+            f"password, API keys and tokens no longer work. It owns rows in '{owned}', so it was kept "
+            "rather than deleted. Another superuser can reactivate it and set a password with "
+            f"PATCH /api/v1/users/{user.id}."
+        )
+    except Exception as exc:
+        await logger.aexception("Could not retire default superuser.")
+        msg = "Could not retire default superuser."
+        raise RuntimeError(msg) from exc
 
 
 async def teardown_services() -> None:
     """Teardown all the services."""
-    async with session_scope() as session:
-        await teardown_superuser(get_settings_service(), session)
-
     from lfx.services.manager import get_service_manager
 
     service_manager = get_service_manager()
@@ -461,27 +570,42 @@ def initialize_session_service() -> None:
     )
 
 
+def _beyond_newest_per_partition(
+    key: InstrumentedAttribute,
+    keep: int,
+    *,
+    partition_by: tuple[InstrumentedAttribute, ...],
+    newest_first: tuple[UnaryExpression, ...],
+) -> Select:
+    """Select ``key`` for every row ranked after the ``keep`` newest rows of its partition."""
+    ranked = select(
+        key.label("key"),
+        func.row_number().over(partition_by=partition_by, order_by=newest_first).label("rank"),
+    ).subquery()
+    return select(ranked.c.key).where(ranked.c.rank > keep)
+
+
 async def clean_transactions(settings_service: SettingsService, session: AsyncSession) -> None:
     """Clean up old transactions from the database.
 
-    This function deletes transactions that exceed the maximum number to keep (configured in settings).
-    It orders transactions by timestamp descending and removes the oldest ones beyond the limit.
+    Keeps the newest ``max_transactions_to_keep`` transactions of each flow, the same
+    contract the runtime retention sweeper enforces. Timestamp ties are broken by id.
+    A negative setting keeps every transaction.
 
     Args:
         settings_service: The settings service containing configuration like max_transactions_to_keep
         session: The database session to use for the deletion
     """
+    max_entries = settings_service.settings.max_transactions_to_keep
+    if max_entries < 0:
+        return
     try:
-        # Delete transactions using bulk delete
-        delete_stmt = delete(TransactionTable).where(
-            col(TransactionTable.id).in_(
-                select(TransactionTable.id)
-                .order_by(col(TransactionTable.timestamp).desc())
-                .offset(settings_service.settings.max_transactions_to_keep)
-            )
+        newest_first = (col(TransactionTable.timestamp).desc(), col(TransactionTable.id).desc())
+        beyond = _beyond_newest_per_partition(
+            TransactionTable.id, max_entries, partition_by=(TransactionTable.flow_id,), newest_first=newest_first
         )
-
-        await session.exec(delete_stmt)
+        stmt = delete(TransactionTable).where(col(TransactionTable.id).in_(beyond))
+        await session.exec(stmt.execution_options(synchronize_session=False))
         logger.debug("Successfully cleaned up old transactions")
     except (sqlalchemy_exc.SQLAlchemyError, asyncio.TimeoutError) as exc:
         logger.error(f"Error cleaning up transactions: {exc!s}")
@@ -534,24 +658,34 @@ async def clean_authz_audit_log(settings_service: SettingsService, session: Asyn
 async def clean_vertex_builds(settings_service: SettingsService, session: AsyncSession) -> None:
     """Clean up old vertex builds from the database.
 
-    This function deletes vertex builds that exceed the maximum number to keep (configured in settings).
-    It orders vertex builds by timestamp descending and removes the oldest ones beyond the limit.
+    Mirrors the runtime retention sweeper: first keeps the newest
+    ``max_vertex_builds_per_vertex`` builds of each vertex of each flow, then the newest
+    ``max_vertex_builds_to_keep`` builds overall. Rows are identified by ``build_id``,
+    since a vertex id repeats in every build. Timestamp ties are broken by ``build_id``.
+    A negative setting skips its limit.
 
     Args:
         settings_service: The settings service containing configuration like max_vertex_builds_to_keep
         session: The database session to use for the deletion
     """
+    settings = settings_service.settings
+    newest_first = (col(VertexBuildTable.timestamp).desc(), col(VertexBuildTable.build_id).desc())
     try:
-        # Delete vertex builds using bulk delete
-        delete_stmt = delete(VertexBuildTable).where(
-            col(VertexBuildTable.id).in_(
-                select(VertexBuildTable.id)
-                .order_by(col(VertexBuildTable.timestamp).desc())
-                .offset(settings_service.settings.max_vertex_builds_to_keep)
+        if settings.max_vertex_builds_per_vertex >= 0:
+            beyond_vertex = _beyond_newest_per_partition(
+                VertexBuildTable.build_id,
+                settings.max_vertex_builds_per_vertex,
+                partition_by=(VertexBuildTable.flow_id, VertexBuildTable.id),
+                newest_first=newest_first,
             )
-        )
-
-        await session.exec(delete_stmt)
+            stmt = delete(VertexBuildTable).where(col(VertexBuildTable.build_id).in_(beyond_vertex))
+            await session.exec(stmt.execution_options(synchronize_session=False))
+        if settings.max_vertex_builds_to_keep >= 0:
+            beyond_global = (
+                select(VertexBuildTable.build_id).order_by(*newest_first).offset(settings.max_vertex_builds_to_keep)
+            )
+            stmt = delete(VertexBuildTable).where(col(VertexBuildTable.build_id).in_(beyond_global))
+            await session.exec(stmt.execution_options(synchronize_session=False))
         logger.debug("Successfully cleaned up old vertex builds")
     except (sqlalchemy_exc.SQLAlchemyError, asyncio.TimeoutError) as exc:
         logger.error(f"Error cleaning up vertex builds: {exc!s}")
@@ -566,6 +700,7 @@ def register_all_service_factories() -> None:
 
     service_manager = get_service_manager()
     from lfx.services.executor import factory as executor_factory
+    from lfx.services.integration_policy.service import IntegrationPolicyService
     from lfx.services.mcp_composer import factory as mcp_composer_factory
     from lfx.services.model_provider_policy.service import ModelProviderPolicyService
     from lfx.services.policy_bundle.service import PolicyBundleService
@@ -580,6 +715,8 @@ def register_all_service_factories() -> None:
     from langflow.services.catalog_policy.service import LangflowCatalogPolicyService
     from langflow.services.chat import factory as chat_factory
     from langflow.services.checkpoint import factory as checkpoint_factory
+    from langflow.services.connection import factory as connection_factory
+    from langflow.services.connection.service import DatabaseConnectionResolverService
     from langflow.services.database import factory as database_factory
     from langflow.services.job_queue import factory as job_queue_factory
     from langflow.services.session import factory as session_factory
@@ -612,6 +749,15 @@ def register_all_service_factories() -> None:
     service_manager.register_factory(task_factory.TaskServiceFactory())
     service_manager.register_factory(store_factory.StoreServiceFactory())
     service_manager.register_factory(shared_component_cache_factory.SharedComponentCacheServiceFactory())
+    # Standalone LFX keeps its environment resolver. Full Langflow resolves
+    # handles from encrypted connection rows unless a host plugin overrides
+    # this service through lfx.toml.
+    service_manager.register_service_class(
+        ServiceType.CONNECTION_RESOLVER_SERVICE,
+        DatabaseConnectionResolverService,
+        override=True,
+    )
+    service_manager.register_factory(connection_factory.ConnectionResolverServiceFactory())
     # Override LFX's no-op auth service with Langflow's full JWT implementation
     service_manager.register_service_class(ServiceType.AUTH_SERVICE, AuthService, override=True)
     service_manager.register_factory(auth_factory.AuthServiceFactory())
@@ -640,6 +786,13 @@ def register_all_service_factories() -> None:
     service_manager.register_service_class(
         ServiceType.MODEL_PROVIDER_POLICY_SERVICE,
         ModelProviderPolicyService,
+        override=True,
+    )
+    # Integration governance shares the bundle coordinator with the provider and
+    # catalog services, so one published revision decides all three.
+    service_manager.register_service_class(
+        ServiceType.INTEGRATION_POLICY_SERVICE,
+        IntegrationPolicyService,
         override=True,
     )
     service_manager.register_factory(mcp_composer_factory.MCPComposerServiceFactory())
@@ -755,3 +908,6 @@ async def initialize_services(*, fix_migration: bool = False, skip_superuser_set
         await clean_transactions(settings_service, session)
         await clean_vertex_builds(settings_service, session)
         await clean_authz_audit_log(settings_service, session)
+        from langflow.services.audit.retention import clean_audit_events
+
+        await clean_audit_events(settings_service, session)

@@ -3,7 +3,7 @@ from enum import Enum
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Column, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Column, DateTime, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
@@ -27,7 +27,8 @@ class JobType(str, Enum):
 
     WORKFLOW: for workflow execution
     INGESTION: for knowledge base ingestion
-    EVALUATION: for evaluation of workflows.
+    EVALUATION: for evaluation of workflows
+    DEPLOYMENT_COPY: for copying a deployment's content to the plane that serves it.
 
     Can be extended in future for other types of jobs.
     """
@@ -35,6 +36,7 @@ class JobType(str, Enum):
     WORKFLOW = "workflow"
     INGESTION = "ingestion"
     EVALUATION = "evaluation"
+    DEPLOYMENT_COPY = "deployment_copy"
 
 
 class JobBase(SQLModel):
@@ -53,6 +55,16 @@ class JobBase(SQLModel):
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
     finished_timestamp: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    # Typed mirror of job_metadata["heartbeat_at"], written by the same UPDATE that
+    # takes the lease. The scaled claim poll needs the lease age in its WHERE clause
+    # so a QUEUED row whose lease is still fresh never occupies a candidate slot; a
+    # JSON string cannot be compared to a cutoff in SQL without per-dialect
+    # extraction and casting. is_lease_stale still reads the metadata copy, which
+    # stays the claim token for the guarded release and terminalize paths.
+    lease_heartbeat_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
@@ -92,6 +104,41 @@ class JobBase(SQLModel):
 
 class Job(JobBase, table=True):  # type: ignore[call-arg]
     __tablename__ = "job"
+    # The background metrics collector filters on status every tick, takes a MIN over
+    # created_timestamp for the oldest queued job, and ranges over finished_timestamp for the
+    # duration window. Without these each tick's cost grows
+    # with the whole job history rather than with the work in flight. The all-time
+    # outcome aggregate still scans history and is collected less frequently.
+    # The scaled backend's claim poll (claim_next_queued_lease) filters on
+    # status + type and sorts by created_timestamp on every worker poll, and the
+    # watchdog scans status + type on its interval. ix_job_status_created cannot
+    # serve those: the type filter sits between the two sorted columns, so
+    # without the composite below the hottest query in the fleet degrades into a
+    # scan+sort over every row retention has not yet removed.
+    __table_args__ = (
+        Index("ix_job_status_created", "status", "created_timestamp"),
+        Index("ix_job_finished_timestamp", "finished_timestamp"),
+        Index("ix_job_claim_scan", "status", "type", "created_timestamp"),
+    )
+
+
+class JobMetricTotals(SQLModel, table=True):  # type: ignore[call-arg]
+    """Constant-size archive of background outcomes removed by job retention.
+
+    Row 1 is updated atomically with deletion. It contains no job/user identifiers
+    or payloads and survives retention and process restarts.
+    """
+
+    __tablename__ = "background_job_metric_totals"
+
+    id: int = Field(default=1, primary_key=True)
+    started: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0")))
+    completed: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0")))
+    failed_error: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0")))
+    failed_worker_lost: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0")))
+    failed_input_timeout: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0")))
+    timed_out: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0")))
+    cancelled: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0")))
 
 
 class JobEvent(SQLModel, table=True):  # type: ignore[call-arg]

@@ -18,6 +18,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from langflow.helpers.flow import json_schema_from_flow
+from langflow.schema.project_auth import stored_project_auth_type
 from langflow.services.database.models import Folder
 from langflow.services.database.models.flow.model import Flow
 from langflow.utils.version import get_version_info
@@ -148,7 +149,8 @@ async def folder_auth_type(flow: Flow, session: AsyncSession) -> str:
         return "none"
     # Query the folder explicitly; lazy-loading flow.folder would raise in async.
     folder = (await session.exec(select(Folder).where(Folder.id == flow.folder_id))).first()
-    return (folder.auth_settings or {}).get("auth_type", "none") if folder else "none"
+    auth_type = stored_project_auth_type(folder.auth_settings) if folder else None
+    return "none" if auth_type is None else auth_type
 
 
 async def resolve_card_security(
@@ -194,8 +196,8 @@ async def build_agent_card(flow: Flow, *, rpc_url: str, session: AsyncSession) -
     # can be flagged for A2A with empty/unbuildable data, so degrade to an empty
     # input contract rather than 500ing the public discovery endpoint.
     try:
-        # json_schema_from_flow does a full, synchronous graph build; offload it
-        # so this public endpoint never blocks the event loop.
+        # json_schema_from_flow parses the graph synchronously (without instantiating
+        # components); offload it so this public endpoint never blocks the event loop.
         input_schema = await asyncio.to_thread(json_schema_from_flow, flow, require_api_editable=False)
     except Exception:  # noqa: BLE001 - any graph build failure degrades, not crashes
         logger.warning("Could not build A2A input schema for flow %s; serving empty input contract", flow.id)

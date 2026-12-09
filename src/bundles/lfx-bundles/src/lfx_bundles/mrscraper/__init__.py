@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from lfx.utils.lazy_import import import_mod
 
 if TYPE_CHECKING:
+    from .mrscraper_account import MrscraperAccount
     from .mrscraper_ai_scraper import MrscraperAiScraper
     from .mrscraper_batch_scrape import MrscraperBatchScrape
     from .mrscraper_crawl_website import MrscraperCrawlWebsite
@@ -13,8 +14,12 @@ if TYPE_CHECKING:
     from .mrscraper_get_results import MrscraperGetResults
     from .mrscraper_run_ai_scraper import MrscraperRunAiScraper
     from .mrscraper_run_manual_scraper import MrscraperRunManualScraper
+    from .mrscraper_web_search import MrscraperWebSearch
 
+# The AI, crawl, batch, rerun and result components were retired in 1.13.0. They stay
+# importable so saved nodes report their replacement instead of failing to load.
 _dynamic_imports = {
+    "MrscraperAccount": "mrscraper_account",
     "MrscraperAiScraper": "mrscraper_ai_scraper",
     "MrscraperBatchScrape": "mrscraper_batch_scrape",
     "MrscraperCrawlWebsite": "mrscraper_crawl_website",
@@ -23,9 +28,11 @@ _dynamic_imports = {
     "MrscraperGetResults": "mrscraper_get_results",
     "MrscraperRunAiScraper": "mrscraper_run_ai_scraper",
     "MrscraperRunManualScraper": "mrscraper_run_manual_scraper",
+    "MrscraperWebSearch": "mrscraper_web_search",
 }
 
 __all__ = [
+    "MrscraperAccount",
     "MrscraperAiScraper",
     "MrscraperBatchScrape",
     "MrscraperCrawlWebsite",
@@ -34,6 +41,7 @@ __all__ = [
     "MrscraperGetResults",
     "MrscraperRunAiScraper",
     "MrscraperRunManualScraper",
+    "MrscraperWebSearch",
 ]
 
 

@@ -30,6 +30,17 @@ const buttonVariants = cva(
         "menu-active":
           "font-semibold hover:bg-muted hover:text-accent-foreground focus-visible:!ring-offset-0",
         link: "underline-offset-4 hover:underline text-primary",
+        conflictPrimary:
+          "bg-[linear-gradient(167deg,hsl(var(--accent-indigo-foreground))_0%,var(--medium-indigo)_100%)] text-white hover:opacity-90",
+        conflictQuiet: "text-muted-foreground hover:text-foreground",
+        // `note-neutral` is a near-white surface token, not a text one: at 90%
+        // lightness it left "Duplicate Flow" at roughly 1.1:1 on the light
+        // theme's white dialog, which reads as a disabled button rather than
+        // the alternative it is.
+        conflictSecondary:
+          "border border-border text-foreground hover:bg-muted",
+        conflictConfirm:
+          "border border-muted bg-muted text-foreground hover:bg-muted",
       },
       size: {
         default: "h-10 py-2 px-4",
@@ -41,6 +52,11 @@ const buttonVariants = cva(
         icon: "p-1 rounded-md",
         iconSm: "p-0.5 rounded-md",
         "node-toolbar": "py-[6px] px-[6px] rounded-md",
+        banner: "px-3.5 py-1.5 rounded-[10px] text-[13px] leading-[19.5px]",
+        dialogAction:
+          "px-4 py-2 rounded-[10px] text-[13px] leading-[19.5px] gap-2 [&_svg]:size-3.5",
+        dialogFooter:
+          "px-3.5 py-[7px] rounded-lg text-xs leading-[18px] gap-1.5",
       },
     },
     defaultVariants: {
@@ -60,11 +76,24 @@ export interface ButtonProps
   shouldScale?: boolean;
 }
 
+// i18n.ts keeps <html lang> on the active locale; Turkish needs it for i/İ and I/ı.
+// An invalid tag (e.g. "en_US") would make the casing calls throw, so it falls back.
+function getCasingLocale(): string | undefined {
+  try {
+    return Intl.getCanonicalLocales(document.documentElement.lang)[0];
+  } catch {
+    return undefined;
+  }
+}
+
 function toTitleCase(text: string) {
+  const lang = getCasingLocale();
   return text
     ?.split(" ")
     ?.map(
-      (word) => word?.charAt(0)?.toUpperCase() + word?.slice(1)?.toLowerCase(),
+      (word) =>
+        word?.charAt(0)?.toLocaleUpperCase(lang) +
+        word?.slice(1)?.toLocaleLowerCase(lang),
     )
     ?.join(" ");
 }
@@ -196,7 +225,9 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           ref={setRefs}
           {...props}
           disabled={nativeDisabled || undefined}
-          aria-disabled={isBusy || undefined}
+          // Keep a caller's aria-disabled: a blocked control stays focusable so
+          // its reason reaches keyboard and screen-reader users.
+          aria-disabled={isBusy || props["aria-disabled"] || undefined}
           aria-busy={isBusy || undefined}
           onClick={handleClick}
           onKeyDown={handleKeyDown}

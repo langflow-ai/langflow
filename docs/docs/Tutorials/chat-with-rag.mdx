@@ -37,10 +37,11 @@ This tutorial demonstrates how you can use Langflow to create a chatbot applicat
 
 2. Add your **OpenAI** API key to both **OpenAI Embeddings** components.
 
-3. Optional: Replace both **Astra DB** vector store components with a **Chroma DB** or another vector store component of your choice.
-This tutorial uses Chroma DB.
+3. Configure both [**Astra DB** components](/bundles-datastax) with your database credentials and the same collection.
+You can replace both with another supported vector store provider, using the same store for ingestion and retrieval.
+Chroma components shown in older screenshots are retired in Langflow 1.13.
 
-    The **Load Data Flow** should have **Read File**, **Split Text**, **Embedding Model**, vector store (such as **Chroma DB**), and **Chat Output** components:
+    The **Load Data Flow** should have **Read File**, **Split Text**, **Embedding Model**, vector store (such as **Astra DB**), and **Chat Output** components:
 
     ![File loader chat flow](/img/tutorial-chatbot-embed-files.png)
 
@@ -133,9 +134,11 @@ This tutorial uses JavaScript for demonstration purposes.
 
 1. To construct the chatbot, gather the following information:
 
-    * `LANGFLOW_SERVER_ADDRESS`: Your Langflow server's domain. The default value is `127.0.0.1:7860`. You can get this value from the code snippets on your flow's [**API access** pane](/concepts-publish#api-access).
-    * `FLOW_ID`: Your flow's UUID or custom endpoint name. You can get this value from the code snippets on your flow's [**API access** pane](/concepts-publish#api-access).
+    * `LANGFLOW_SERVER_ADDRESS`: Your Langflow server's domain. The default value is `127.0.0.1:7860`.
+    * `FLOW_ID`: Your flow's UUID or custom endpoint name.
     * `LANGFLOW_API_KEY`: A valid [Langflow API key](/api-keys-and-authentication).
+
+    These samples use the **v1** tab of the [**API access** pane](/concepts-publish#api-access). `FLOW_ID` is the last segment of the `/api/v1/run/` URL.
 
 2. Copy the following script into a JavaScript file, and then replace the placeholders with the information you gathered in the previous step:
 

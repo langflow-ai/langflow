@@ -41,14 +41,9 @@ class TestLoopComponentWithAPI(ComponentTestBaseWithClient):
     def default_kwargs(self):
         """Return the default kwargs for the component."""
         return {
-            "data": [[Data(text="Hello World")]],
+            "data": [Data(text="Hello World")],
             "loop_input": [Data(text=TEXT)],
         }
-
-    def test_latest_version(self, component_class, default_kwargs) -> None:
-        """Test that the component works with the latest version."""
-        result = component_class(**default_kwargs)
-        assert result is not None, "Component returned None for the latest version."
 
     async def _create_flow(self, client, json_loop_test, logged_in_headers):
         vector_store = orjson.loads(json_loop_test)
@@ -68,6 +63,7 @@ class TestLoopComponentWithAPI(ComponentTestBaseWithClient):
         assert len(messages[0].text) > 0
         return messages
 
+    @pytest.mark.usefixtures("administrator_user")
     async def test_build_flow_loop(self, client, json_loop_test, logged_in_headers):
         """Test building a flow with a loop component."""
         # Create the flow
@@ -109,6 +105,7 @@ class TestLoopComponentWithAPI(ComponentTestBaseWithClient):
             )
             found.append(expected_text)
 
+    @pytest.mark.usefixtures("administrator_user")
     async def test_run_flow_loop(self, client: AsyncClient, created_api_key, json_loop_test, logged_in_headers):
         flow_id, _ = await self._create_flow(client, json_loop_test, logged_in_headers)
         headers = {"x-api-key": created_api_key.api_key}

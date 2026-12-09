@@ -13,6 +13,11 @@ Due to strict SemVer requirements, Langflow Desktop can have different patch ver
 
 ## Prepare to upgrade
 
+For an existing 1.11.x Python installation, follow [Upgrade from Langflow 1.11.x](/get-started-installation#upgrade-from-langflow-111).
+An in-place package upgrade can retain incompatible optional providers from the old full installation.
+The procedure uses a new environment with the `bundles` extra and preserves the instance's database, encryption key, files, and knowledge storage.
+Keep backups taken before the first new-version startup so you can restore them if needed.
+
 :::warning
 Whenever possible, the Langflow team recommends installing new Langflow versions in a new virtual environment or VM before upgrading your primary installation.
 This allows you to [import flows](/concepts-flows-import#import-a-flow) from your existing installation and test them in the new version without disrupting your existing installation.
@@ -46,128 +51,73 @@ To avoid the impact of potential breaking changes and test new versions, the Lan
 
     If you made changes to your flows in the isolated installation, you might want to export and import those flows back to your upgraded primary installation so you don't have to repeat the component upgrade process.
 
-## 1.12.x
+## 1.14.x
 
 Highlights of this release include the following changes. For all changes, see the [Changelog](https://github.com/langflow-ai/langflow/releases/latest).
 
 ### Breaking changes
 
-- Connector security (1.12.4)
+- Python 3.10 support is discontinued
 
-    Update the server or the database URL before you upgrade if the connection matches one of these cases.
+    Python 3.10 is end of life, and Langflow 1.14 no longer supports it.
+    Install Langflow with Python 3.11 through 3.14.
+    The Langflow and Langflow Base packages do not install on Python 3.15.
+    The LFX and bundle packages allow Python 3.15, but that support is experimental.
 
-    If PGVector connects to `localhost` or `127.0.0.1`, add that host to `LANGFLOW_SSRF_ALLOWED_HOSTS`. For example, `LANGFLOW_SSRF_ALLOWED_HOSTS=localhost,127.0.0.1`. Do the same for a private or container hostname, such as `postgres`. A public hostname needs no entry. MongoDB and Couchbase SRV targets must be allowlisted by their own hostnames, or by a wildcard such as `*.cluster.internal`. For more information, see [SSRF protection](/api-keys-and-authentication#ssrf-protection).
+    For installation requirements, see [Install Langflow](/get-started-installation#install-and-run-the-langflow-oss-python-package).
 
-    If an SQL Database URL starts with `mysql+mysqlconnector://`, add `allow_local_infile=false` to the query string. If it starts with `mariadb+mariadbconnector://`, add `local_infile=false`. Use `?` when the URL has no query string, and `&` when it already has one: `mysql+mysqlconnector://user:password@db.example.com/app?allow_local_infile=false`. On a trusted single-tenant server, `LANGFLOW_RESTRICT_LOCAL_FILE_ACCESS=false` keeps the previous URLs working and also lets flows read local server files. For more information, see [component hardening](/api-keys-and-authentication#multi-tenant-component-hardening).
+- Workflow API requests
 
-    If the URL points at a TLS certificate or key on the server, copy the file into a directory only an administrator can change, set `LANGFLOW_DATABASE_TLS_FILES_DIR` to that directory, and point the URL at the new path. For example, set `LANGFLOW_DATABASE_TLS_FILES_DIR=/etc/langflow/db-tls` and use `postgresql://user:password@db.example.com/app?sslrootcert=/etc/langflow/db-tls/ca.pem`. PostgreSQL `sslrootcert`, `sslcert`, and `sslkey`, and MySQL or MariaDB `ssl_ca`, `ssl_cert`, and `ssl_key`, can use files in that directory. For more information, see [component hardening](/api-keys-and-authentication#multi-tenant-component-hardening).
+    `X-LANGFLOW-GLOBAL-VAR-*` headers are no longer accepted.
+    Request-level variables are moved to the body `globals` field, which is accepted only in `sync` mode. A `stream` or `background` request that includes `globals` returns `422`.
+    Flows that contain a Human Input component no longer run in `sync` or `stream` mode, and require `background` mode.
 
-- Custom component input names (1.12.4)
+    For more information, see [Pass request-level global variables](./workflow-api#request-level-global-variables) and [Resume a suspended run](./workflow-api#resume-a-suspended-run).
 
-    A custom component input `name` can no longer match a method name on `Component` or `CustomComponent`, or a method defined by the custom component class.
+- Parser: templates only support top-level fields
 
-    Names that commonly collide include `index`, `start`, `stop`, `run`, `log`, `validate`, and `variables`. Components that previously ran without reading `self.<name>` will also fail to load.
+    A **Parser** template that reads a nested value, such as `{customer[name]}`, or an attribute, such as `{text.upper}`, now fails with the error `Parser templates only support top-level field names`.
 
-    To fix the collision, rename the custom component's input `name` and update any connections that target it. The display name is not affected.
-
-    For more information, see [Inputs](components-custom-components#inputs).
-
-- MCP stdio Node.js launch options (1.12.4)
-
-    MCP stdio configurations can no longer place Node.js runtime options or `inspect` before a server script, even when `LANGFLOW_MCP_SERVER_INTERPRETER_HARDENING` is `false`.
-
-    For example, `node --no-warnings server.js` must be changed to `node server.js`. Options intended for the server may still follow its script, such as `node server.js --server-option`.
-
-    Shell wrappers also reject sh/bash glob and brace expansion, and cmd variable, caret, or double-quote syntax. Use an approved launcher directly with separate command and arguments for those payloads.
-
-- `langflow-base` is now the minimal install
-
-    Langflow 1.12 makes `langflow-base` a complete, version-aligned installation of the Langflow application.
-    Replace any `langflow-base~=0.x` pins with `langflow-base~=1.12.0` pins.
-
-- Ongoing breaking change: bundle separation
-
-    Bundle separation concludes in 1.12.
-    `uv pip install langflow` no longer installs all provider bundles, and includes only a curated list of providers.
-
-    Saved flows continue to operate as expected, and existing component class names remain compatible.
-    If a required provider package is not installed, the component is visible in the visual editor, but the flow won't build or run until you install the package.
-
-    Langflow displays an error that names the missing package, so you can install it.
-    To install a package, such as Exa, run `uv pip install lfx-exa` in your virtual environment.
-
-    For more information, see [Additional bundles](extensions-bundle-list#additional-bundles).
-
-- Admin Page removed
-
-    Langflow OSS no longer includes an **Admin Page**.
-    The `/admin` route, the account-menu **Admin Page** link, and the user-management page are gone.
-    Superusers can no longer manage users or passwords in the visual editor.
-
-    To manage users, use the [Users API](/api-users).
-    `/login/admin` is still the admin sign-in endpoint and page.
-
-    For more information, see [Manage users as an administrator](/api-keys-and-authentication#manage-users-as-an-administrator).
+    For more information, see [Parser](./parser).
 
 ### New features
 
-- OpenTelemetry export
+- Workflow API is generally available
 
-    Langflow can export health traces, metrics, and logs over OTLP to your own backend.
+    The Workflow API is generally available in Langflow 1.14, and is no longer in beta.
 
-    For more information, see [OpenTelemetry](./observability-opentelemetry), [New Relic](./observability-new-relic), and [Instana](./observability-instana).
+    For more information, see the [Workflow API](./workflow-api) and the [Workflow API quickstart](./workflow-api-quickstart).
 
-- Python Interpreter microVM sandbox
+- Connections
 
-    Set `LANGFLOW_SANDBOX_BACKEND=exec-sandbox` to run the [**Python Interpreter** component](/python-interpreter) in a dedicated [QEMU microVM](https://www.qemu.org/docs/master/system/i386/microvm.html) instead of in the Langflow server process.
-    The microVM is not included in a default `uv pip install langflow` installation.
-    To install it, run `uv pip install 'langflow[sandbox]'`.
+    Langflow 1.14 includes new persistent connections to Jira Cloud, GitHub, GitLab, Confluence Cloud, ServiceNow, Telegram, and WhatsApp Business accounts.
+    For more information, see [Connections](./connections).
 
-    For more information, see [Isolate executions in a microVM](/python-interpreter#sandbox).
+- Secret-key audit and rotation CLI
 
-- Production preflight checks
+    The Langflow CLI command `langflow secrets audit` reads stored encrypted values, and `langflow secrets rotate` rewraps the secret values under a new root key.
+    For more information, see [`langflow secrets audit`](./configuration-cli#langflow-secrets-audit) and [`langflow secrets rotate`](./configuration-cli#langflow-secrets-rotate).
 
-    Set `LANGFLOW_DEPLOYMENT_PROFILE=prod` to probe your Langflow deployment before any workers start.
-    The default remains `dev`, which skips prod checks.
+- Evaluations
 
-    For more information, see [Production preflight checks](/deployment-prod-best-practices#production-preflight).
+    Langflow 1.14 can run a flow against a dataset of test cases and return a score for every answer.
+    The feature is on by default. To turn it off, set `LANGFLOW_FEATURE_EVALS=false`.
+    For more information, see [Evaluate flows](./evaluations).
 
-- Disable the legacy MCP SSE transport
+- Decision models
 
-    Set `LANGFLOW_MCP_SSE_ENABLED=false` to return a `404` from the legacy SSE transport endpoint.
-    Streamable HTTP is not affected.
+    A decision model answers one fixed question about text and returns probabilities instead of generated text.
+    The **Smart Router** component can call the same decision models in **Decision Model** mode, and uses the probabilities to choose a route.
 
-    For more information, see [Disable the legacy MCP SSE transport](/mcp-server#disable-legacy-sse).
+    For more information, see [Decision Model](./decision-model) and [Decision Model mode](./smart-router#decision-model-mode).
 
-- OrcaRouter bundle
+## 1.13.x
 
-    The **OrcaRouter** bundle adds an OrcaRouter language model component.
+For 1.13.x release notes, see the [1.13.x documentation](https://docs.langflow.org/1.13.0/release-notes).
 
-    For more information, see [OrcaRouter](./bundles-orcarouter).
+## 1.12.x
 
-- IBM Confluent bundle
-
-    The **IBM Confluent** bundle adds Kafka, Tableflow, and Real-Time Context Engine components.
-
-    For more information, see [IBM Confluent](./bundles-confluent).
-
-- Deployment tweak policy
-
-    Set `LANGFLOW_TWEAKS_POLICY` to control which component fields an API caller can override at run time.
-
-    For more information, see [Restrict API tweaks](./deployment-tweaks-policy).
-
-- Catalog and model policy APIs
-
-    Superusers can block or allow components, starter templates, model providers, and specific models.
-
-    For more information, see [Catalog and model policy](./api-governance-policy).
-
-- Guardrails checking methods (1.12.2)
-
-    The [**Guardrails** component](/guardrails) now includes a **Checking Method** field, which supports various methods for checking guardrails.
-
-    For more information, see [Guardrails](/guardrails).
+For 1.12.x release notes, see the [1.12.x documentation](https://docs.langflow.org/1.12.0/release-notes).
 
 ## 1.11.x
 
@@ -176,14 +126,6 @@ For 1.11.x release notes, see the [1.11.x documentation](https://docs.langflow.o
 ## 1.10.x
 
 For 1.10.x release notes, see the [1.10.x documentation](https://docs.langflow.org/1.10.0/release-notes).
-
-## 1.9.x
-
-For 1.9.x release notes, see the [1.9.x documentation](https://docs.langflow.org/1.9.0/release-notes).
-
-## 1.8.x
-
-For 1.8.x release notes, see the [1.8.x documentation](https://docs.langflow.org/1.8.0/release-notes).
 
 ## Earlier releases
 

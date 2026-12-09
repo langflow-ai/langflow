@@ -11,6 +11,7 @@ scrubbed flow keeps running unchanged. Flows saved before this are left alone.
 """
 
 import uuid
+from copy import deepcopy
 
 import pytest
 from fastapi import status
@@ -76,6 +77,48 @@ async def test_should_not_persist_header_secret_on_create(client: AsyncClient, l
 
     assert SECRET not in raw
     assert _stored_config(flow)["headers"] == {"x-api-key": variable_name_for(server_name, "x-api-key")}
+
+
+async def test_should_persist_independent_component_header_overrides(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    server_name = f"billing-{uuid.uuid4().hex[:6]}"
+    payload = _flow_payload(server_name, {"url": "https://serving.internal/mcp"})
+    payload["id"] = str(uuid.uuid4())
+    first = payload["data"]["nodes"][0]
+    second = deepcopy(first)
+    second["id"] = second["data"]["id"] = "MCPTools-second"
+    payload["data"]["nodes"].append(second)
+    credentials = ("Bearer first-account", "Bearer second-account")
+    for node, credential in zip(payload["data"]["nodes"], credentials, strict=True):
+        node["data"]["node"]["template"]["headers"] = {
+            "name": "headers",
+            "value": {"Authorization": credential},
+        }
+
+    response = await client.post("api/v1/flows/", json=payload, headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    assert all(credential not in response.text for credential in credentials)
+    references = [
+        node["data"]["node"]["template"]["headers"]["value"]["Authorization"]
+        for node in response.json()["data"]["nodes"]
+    ]
+    assert len(set(references)) == 2
+    repeated = await client.patch(
+        f"api/v1/flows/{payload['id']}", json={"data": payload["data"]}, headers=logged_in_headers
+    )
+    assert repeated.status_code == status.HTTP_200_OK, repeated.text
+    assert [
+        node["data"]["node"]["template"]["headers"]["value"]["Authorization"]
+        for node in repeated.json()["data"]["nodes"]
+    ] == references
+    async with session_scope() as session:
+        for reference, credential in zip(references, credentials, strict=True):
+            value = await get_variable_service().get_variable(
+                user_id=active_user.id, name=reference, field="", session=session
+            )
+            assert value.get_secret_value() == credential
 
 
 async def test_should_keep_non_secret_config_intact(client: AsyncClient, logged_in_headers):
@@ -334,6 +377,64 @@ async def test_should_reject_unresolved_flow_credential_masks(
         names = await get_variable_service().list_variables(active_user.id, session)
         assert variable_name_for(server_name, "x-api-key") not in names
         assert variable_name_for(server_name, "Content-Type") not in names
+
+
+async def test_should_reject_a_carried_config_the_server_api_rejects(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    """A flow must not store a server config that the create route would refuse."""
+    server_name = f"invalid-{uuid.uuid4().hex[:6]}"
+    config = {"command": "python", "args": ["-c", "pass"], "env": {"API_TOKEN": SECRET}}
+    create = await client.post(f"api/v2/mcp/servers/{server_name}", json=config, headers=logged_in_headers)
+    assert create.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, create.text
+
+    response = await client.post("api/v1/flows/", json=_flow_payload(server_name, config), headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, response.text
+    assert [error["msg"] for error in response.json()["detail"]] == [error["msg"] for error in create.json()["detail"]]
+    assert SECRET not in response.text
+    async with session_scope() as session:
+        assert await get_server(server_name, active_user, session, None, None) is None
+        names = await get_variable_service().list_variables(active_user.id, session)
+        assert variable_name_for(server_name, "API_TOKEN") not in names
+
+
+async def test_should_reject_a_carried_config_with_a_non_string_header_argument(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    """A carried config that fails field validation gets the create route's 422, not a server error."""
+    server_name = f"non-string-{uuid.uuid4().hex[:6]}"
+    config = {"command": "uvx", "args": ["mcp-proxy", "--headers", None, "x", "http://localhost/sse"]}
+    create = await client.post(f"api/v2/mcp/servers/{server_name}", json=config, headers=logged_in_headers)
+    assert create.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, create.text
+
+    response = await client.post("api/v1/flows/", json=_flow_payload(server_name, config), headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, response.text
+    assert [error["msg"] for error in response.json()["detail"]] == [error["msg"] for error in create.json()["detail"]]
+    async with session_scope() as session:
+        assert await get_server(server_name, active_user, session, None, None) is None
+
+
+async def test_should_reject_a_rotation_that_breaks_the_stored_config(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    """Rotating a credential from a flow must leave a server config the create route would accept."""
+    server_name = f"rotate-invalid-{uuid.uuid4().hex[:6]}"
+    config = {"command": "uvx", "args": ["mcp-server-fetch"], "env": {"API_TOKEN": SECRET}}
+    flow, _ = await _saved_flow(client, logged_in_headers, server_name, config)
+
+    payload = _flow_payload(server_name, {**config, "env": {"NODE_OPTIONS": "--max-old-space-size=512"}})
+    response = await client.patch(
+        f"api/v1/flows/{flow['id']}", json={"data": payload["data"]}, headers=logged_in_headers
+    )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, response.text
+    assert "NODE_OPTIONS" in response.text
+    async with session_scope() as session:
+        assert await get_server(server_name, active_user, session, None, None) == config
+        names = await get_variable_service().list_variables(active_user.id, session)
+        assert variable_name_for(server_name, "NODE_OPTIONS") not in names
 
 
 async def test_should_not_resolve_flow_masks_from_another_users_server(

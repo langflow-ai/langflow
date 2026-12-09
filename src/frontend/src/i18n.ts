@@ -8,7 +8,9 @@ const SUPPORTED_LANGUAGES = [
   "es",
   "fr",
   "ja",
+  "ko",
   "pt",
+  "tr",
   "zh-Hans",
 ] as const;
 

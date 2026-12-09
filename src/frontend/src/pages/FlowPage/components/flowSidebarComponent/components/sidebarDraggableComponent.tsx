@@ -28,6 +28,7 @@ import {
   downloadNode,
   getNodeId,
 } from "@/utils/reactflowUtils";
+import { isTriggerComponent } from "@/utils/trigger-component";
 import { cn, removeCountFromString } from "@/utils/utils";
 
 export const SidebarDraggableComponent = forwardRef(
@@ -35,6 +36,7 @@ export const SidebarDraggableComponent = forwardRef(
     {
       sectionName,
       display_name,
+      paletteLabel,
       icon,
       itemName,
       error,
@@ -52,6 +54,7 @@ export const SidebarDraggableComponent = forwardRef(
       apiClass: APIClassType;
       icon: string;
       display_name: string;
+      paletteLabel?: string;
       itemName: string;
       error: boolean;
       color: string;
@@ -133,7 +136,11 @@ export const SidebarDraggableComponent = forwardRef(
     // visible text — so it goes into the name too ("Add Listen Beta to
     // canvas"), otherwise voice-control users saying "click Listen Beta"
     // get no match. Keep these literals in sync with the badges below.
-    const visibleName = [display_name, beta && "Beta", legacy && "Legacy"]
+    const visibleName = [
+      paletteLabel ?? display_name,
+      beta && "Beta",
+      legacy && "Legacy",
+    ]
       .filter(Boolean)
       .join(" ");
     const addToCanvasLabel = t("sidebar.addComponentToCanvas", {
@@ -217,12 +224,19 @@ export const SidebarDraggableComponent = forwardRef(
                 className="h-[18px] w-[18px] shrink-0"
               />
               <div className="flex flex-1 items-center overflow-hidden">
+                {isTriggerComponent(apiClass) && (
+                  <ForwardedIconComponent
+                    name="Zap"
+                    className="mr-1 h-3.5 w-3.5 shrink-0"
+                    dataTestId="sidebar-trigger-icon"
+                  />
+                )}
                 <ShadTooltip content={display_name} styleClasses="z-50">
                   <span
                     data-testid="display-name"
                     className="truncate text-sm font-normal"
                   >
-                    {display_name}
+                    {paletteLabel ?? display_name}
                   </span>
                 </ShadTooltip>
                 {beta && (
@@ -266,10 +280,6 @@ export const SidebarDraggableComponent = forwardRef(
                 </Button>
               )}
               <div ref={popoverRef}>
-                <ForwardedIconComponent
-                  name="GripVertical"
-                  className="h-4 w-4 shrink-0 text-muted-foreground group-hover/draggable:text-primary"
-                />
                 <SelectTrigger
                   variant="plain"
                   tabIndex={-1}

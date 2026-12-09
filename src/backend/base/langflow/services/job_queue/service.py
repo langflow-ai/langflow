@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import random
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -9,6 +10,7 @@ if TYPE_CHECKING:
     from collections.abc import Coroutine
 
 from lfx.log.logger import logger
+from lfx.services.settings.feature_flags import FEATURE_FLAGS
 
 from langflow.events.event_manager import EventManager
 from langflow.services.base import Service
@@ -18,6 +20,11 @@ if TYPE_CHECKING:
 
 # Sentinel value written to Redis Streams to signal end-of-stream to consumers.
 _STREAM_SENTINEL_DATA = b"__sentinel__"
+# Base interval for the periodic in-memory queue cleanup sweep, and the +/-20%
+# jitter applied to it so replicas that start near-simultaneously (a rolling
+# deploy) desynchronize their sweeps instead of polling in lockstep forever.
+_CLEANUP_INTERVAL_S = 60
+_CLEANUP_JITTER_FRACTION = 0.2
 
 # Shared Redis key prefix for job event streams. Producer (RedisJobQueueService) and
 # consumer (RedisQueueWrapper) MUST agree on this — keep a single source of truth.
@@ -322,8 +329,22 @@ class JobQueueService(Service):
             existing_task.cancel()
 
         # Wrap the coroutine so that any crash emits on_error + sentinel before exit.
-        task = asyncio.create_task(self._guarded_task(job_id, task_coro, event_manager, main_queue))
+        from langflow.api.utils.migration_pause import admitted_maintenance_caller
+
+        task = asyncio.create_task(
+            self._guarded_task(
+                job_id, task_coro, event_manager, main_queue, maintenance_caller=admitted_maintenance_caller()
+            )
+        )
+        # Also close a coroutine canceled before the wrapper gets its first turn.
+        task.add_done_callback(lambda _done: task_coro.close())
         self._queues[job_id] = (main_queue, event_manager, task, None)
+        if FEATURE_FLAGS.instance_migration:
+            # Loaded only where an instance can be paused. The task goes on after the request that started
+            # it has answered, so it holds a place of its own among the changes a migration pause waits for.
+            from langflow.api.utils.migration_pause import writing_on
+
+            writing_on(task, name="background_task")
         logger.debug(f"New task started for job_id {job_id}")
 
     @staticmethod
@@ -332,6 +353,8 @@ class JobQueueService(Service):
         task_coro: Coroutine,
         event_manager: EventManager,
         main_queue: asyncio.Queue,
+        *,
+        maintenance_caller: UUID | None = None,
     ) -> None:
         """Run *task_coro* and guarantee the end-of-stream sentinel is written on crash.
 
@@ -351,6 +374,12 @@ class JobQueueService(Service):
         cancel paths and any backend-specific end-of-stream delivery.
         """
         try:
+            from langflow.api.utils.migration_pause import write_refusal
+
+            # The request already owns the file pause's drain slot. Database
+            # maintenance is checked again when the queued coroutine can start.
+            while await write_refusal(maintenance_caller, check_file=False):  # noqa: ASYNC110
+                await asyncio.sleep(0.1)
             await task_coro
         except asyncio.CancelledError:
             raise
@@ -505,7 +534,10 @@ class JobQueueService(Service):
         """
         while not self._closed:
             try:
-                await asyncio.sleep(60)  # Sleep for 60 seconds before next cleanup attempt.
+                jittered = _CLEANUP_INTERVAL_S * random.uniform(  # noqa: S311 - jitter, not crypto
+                    1 - _CLEANUP_JITTER_FRACTION, 1 + _CLEANUP_JITTER_FRACTION
+                )
+                await asyncio.sleep(jittered)
                 await self._cleanup_old_queues()
             except asyncio.CancelledError:
                 await logger.adebug("Periodic cleanup task received cancellation signal.")

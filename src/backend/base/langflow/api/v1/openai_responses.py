@@ -3,10 +3,11 @@ import json
 import time
 import uuid
 from collections.abc import AsyncGenerator
+from datetime import datetime, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from lfx.log.logger import logger
 from lfx.observability import execution_protocol
 from lfx.schema.openai_responses_schemas import create_openai_error, create_openai_error_chunk
@@ -18,7 +19,8 @@ from lfx.workflow.end_user_identity import (
 )
 
 from langflow.api.utils import extract_global_variables_from_headers
-from langflow.api.utils.execution_errors import SAFE_TOOL_ERROR_MESSAGE, error_for_client
+from langflow.api.utils.execution_errors import SAFE_TOOL_ERROR_MESSAGE, error_details_for_client, error_for_client
+from langflow.api.utils.execution_principal import FAMILY_OPENAI_RESPONSES
 from langflow.api.v1.endpoints import (
     _caller_owns_flow,
     _reject_shared_secret_variable_overrides,
@@ -214,6 +216,7 @@ async def run_flow_for_openai_responses(
                         context=context,
                         expose_error_details=expose_error_details,
                         http_request=http_request,
+                        execution_family=FAMILY_OPENAI_RESPONSES,
                     )
                 )
 
@@ -653,6 +656,7 @@ async def run_flow_for_openai_responses(
             context=context,
             expose_error_details=expose_error_details,
             http_request=http_request,
+            execution_family=FAMILY_OPENAI_RESPONSES,
         )
 
     # Extract output text, tool calls, and usage from result
@@ -888,6 +892,7 @@ async def create_response(
             detail=end_user_required_detail(exc),
         ) from exc
 
+    # Run failures return error responses instead of raising, so FastAPI retains their background tasks.
     try:
         # Process the request
         result = await run_flow_for_openai_responses(
@@ -909,19 +914,26 @@ async def create_response(
         )
         return OpenAIErrorResponse(error=error_response["error"])
 
-    except ValueError as exc:
-        await logger.aerror("OpenAI Responses flow validation failed: %s", exc, exc_info=True)
-        client_error = error_for_client(exc, expose_details=expose_error_details)
-        error_response = create_openai_error(
-            message=str(client_error),
-            type_="invalid_request_error",
-            code="invalid_flow_request",
-        )
-        return OpenAIErrorResponse(error=error_response["error"])
-
     except Exception as exc:  # noqa: BLE001
-        await logger.aexception("Error processing OpenAI Responses request")
+        # This route answers in the OpenAI error envelope rather than raising, so an
+        # integration failure keeps its typed code and its sanitized sentence there
+        # instead of being stringified through an HTTPException the client cannot read.
+        integration_details = error_details_for_client(exc, expose_details=expose_error_details)
         client_error = error_for_client(exc, expose_details=expose_error_details)
+
+        # Graph.arun wraps component failures in ValueError. Only an untyped
+        # ValueError is a validation error; a wrapped integration failure must
+        # reach the status-preserving response below.
+        if isinstance(exc, ValueError) and integration_details.code is None:
+            await logger.aerror("OpenAI Responses flow validation failed: %s", exc, exc_info=True)
+            error_response = create_openai_error(
+                message=str(client_error),
+                type_="invalid_request_error",
+                code="invalid_flow_request",
+            )
+            return OpenAIErrorResponse(error=error_response["error"])
+
+        await logger.aexception("Error processing OpenAI Responses request")
 
         # Log telemetry for failed completion
         background_tasks.add_task(
@@ -932,17 +944,24 @@ async def create_response(
                 run_success=False,
                 run_error_message=str(exc),
                 run_id=None,  # OpenAI endpoint doesn't use simple_run_flow
+                run_completed_at=datetime.now(timezone.utc),
             ),
         )
 
         # Return OpenAI-compatible error
         error_response = create_openai_error(
-            message=str(client_error),
+            message=integration_details.message if integration_details.code else str(client_error),
             type_="processing_error",
+            code=integration_details.code,
         )
+        if integration_details.code and isinstance(client_error, HTTPException):
+            # A typed integration failure keeps the status error_for_client mapped
+            # (401 expired, 403 not authorized, 429 rate limited). OpenAI SDKs branch
+            # on it, and a 200 would read as a successful response.
+            return JSONResponse(status_code=client_error.status_code, content={"error": error_response["error"]})
         return OpenAIErrorResponse(error=error_response["error"])
 
-    # Log telemetry for successful completion
+    # Capture completion before deferred recording can cross a UTC day boundary.
     if not request.stream:  # Only log for non-streaming responses
         end_time = time.perf_counter()
         background_tasks.add_task(
@@ -953,6 +972,7 @@ async def create_response(
                 run_success=True,
                 run_error_message="",
                 run_id=None,  # OpenAI endpoint doesn't use simple_run_flow
+                run_completed_at=datetime.now(timezone.utc),
             ),
         )
 

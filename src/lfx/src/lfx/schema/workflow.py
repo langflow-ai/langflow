@@ -130,9 +130,9 @@ class WorkflowExecutionRequest(BaseModel):
             "Request-level global variables made available to workflow components. "
             "Keys may use any printable string up to "
             f"{GLOBAL_KEY_MAX_LEN} chars; values are capped at "
-            f"{GLOBAL_VALUE_MAX_LEN} chars. Body globals always win over the "
-            "legacy ``X-LANGFLOW-GLOBAL-VAR-*`` headers. Honored in sync mode; "
-            "ignored for stream/background modes."
+            f"{GLOBAL_VALUE_MAX_LEN} chars. On the v2 workflow API this request "
+            "body field is the only transport for request-level variables. "
+            "Applied in sync mode."
         ),
     )
 
@@ -270,9 +270,9 @@ class WorkflowRunRequest(BaseModel):
             "Request-level global variables made available to workflow components. "
             "Keys may use any printable string up to "
             f"{GLOBAL_KEY_MAX_LEN} chars; values are capped at "
-            f"{GLOBAL_VALUE_MAX_LEN} chars. Body globals always win over the "
-            "legacy ``X-LANGFLOW-GLOBAL-VAR-*`` headers. Honored in sync mode; "
-            "ignored for stream/background modes."
+            f"{GLOBAL_VALUE_MAX_LEN} chars. On the v2 workflow API this request "
+            "body field is the only transport for request-level variables. "
+            "Applied in sync mode."
         ),
     )
     idempotency_key: str | None = Field(
@@ -511,26 +511,20 @@ class WorkflowResumeResponse(BaseModel):
     message: str | None = None
 
 
+# FastAPI registers ``model`` in components.schemas and emits oneOf $refs.
+# Inlining model_json_schema() leaves the discriminator mapping pointing at names
+# that are never created, which Redoc cannot resolve.
+WorkflowExecutionResult = Annotated[
+    WorkflowExecutionResponse | WorkflowJobResponse,
+    Field(discriminator="object"),
+]
+
 # OpenAPI response definitions
 WORKFLOW_EXECUTION_RESPONSES = {
     200: {
+        "model": WorkflowExecutionResult,
         "description": "Workflow execution response",
         "content": {
-            "application/json": {
-                "schema": {
-                    "oneOf": [
-                        WorkflowExecutionResponse.model_json_schema(),
-                        WorkflowJobResponse.model_json_schema(),
-                    ],
-                    "discriminator": {
-                        "propertyName": "object",
-                        "mapping": {
-                            "response": "#/components/schemas/WorkflowExecutionResponse",
-                            "job": "#/components/schemas/WorkflowJobResponse",
-                        },
-                    },
-                }
-            },
             "text/event-stream": {
                 "schema": WorkflowStreamEvent.model_json_schema(),
                 "description": "Server-sent events for streaming execution",

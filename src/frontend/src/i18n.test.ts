@@ -7,12 +7,13 @@
 
 // Import the real i18n instance and loadLanguage (not the mock from jest.setup.js)
 jest.unmock("react-i18next");
+
 import i18n, { loadLanguage } from "./i18n";
 
 describe("loadLanguage", () => {
   beforeEach(() => {
     // Clear cached non-English bundles between tests
-    ["fr", "ja", "es", "de", "pt", "zh-Hans"].forEach((lang) => {
+    ["fr", "ja", "ko", "es", "de", "pt", "tr", "zh-Hans"].forEach((lang) => {
       if (i18n.hasResourceBundle(lang, "translation")) {
         i18n.removeResourceBundle(lang, "translation");
       }
@@ -50,4 +51,36 @@ describe("loadLanguage", () => {
     expect(i18n.hasResourceBundle("fr", "translation")).toBe(true);
     expect(i18n.hasResourceBundle("ja", "translation")).toBe(true);
   });
+});
+
+describe("Turkish locale", () => {
+  afterEach(() => {
+    localStorage.removeItem("languagePreference");
+  });
+
+  it("loads the Turkish bundle with translated strings", async () => {
+    await loadLanguage("tr");
+
+    expect(i18n.hasResourceBundle("tr", "translation")).toBe(true);
+    expect(i18n.t("settings.saveButton", { lng: "tr" })).toBe("Kaydet");
+  });
+
+  // detectedLang is computed once at import, so each case loads a fresh module.
+  it.each([
+    ["tr", "tr"],
+    ["tr-TR", "tr"],
+    ["tr-CY", "tr"],
+    ["trk", "en"],
+  ])(
+    "maps a stored preference of %s to %s and sets <html lang>",
+    (stored, expected) => {
+      localStorage.setItem("languagePreference", stored);
+
+      jest.isolateModules(() => {
+        const { detectedLang } = require("./i18n");
+        expect(detectedLang).toBe(expected);
+      });
+      expect(document.documentElement.lang).toBe(expected);
+    },
+  );
 });

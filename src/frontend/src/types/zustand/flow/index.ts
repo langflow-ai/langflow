@@ -7,7 +7,9 @@ import type {
   ReactFlowInstance,
   Viewport,
 } from "@xyflow/react";
+import type { SaveFlowOptions } from "@/hooks/flows/use-save-flow";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
+import type { Message } from "@/types/messages";
 import type { BuildStatus, EventDeliveryType } from "../../../constants/enums";
 import type { LogsLogType, VertexBuildTypeAPI } from "../../api";
 import type { ChatInputType, ChatOutputType } from "../../chat";
@@ -29,10 +31,13 @@ export type FlowPoolObjectType = {
   buildId: string;
 };
 
+// A store write that is not the user's edit - a template refresh on mount, a
+// model-input refresh after load - still belongs on the canvas but must not
+// trigger a save. Autosaving it writes the flow on someone's behalf, which
+// under an edit precondition would also take their turn to write.
+export type FlowMutationOptions = { autoSave?: boolean };
+
 export type FlowPoolObjectTypeNew = {
-  //build
-  //1 - error->logs
-  //2 - success-> result
   timestamp: string;
   valid: boolean;
   data: {
@@ -67,6 +72,10 @@ export type ComponentsToUpdateType = {
   blocked: boolean;
   breakingChange: boolean;
   userEdited: boolean;
+  /** Retired components are reported on the component, never updated. */
+  retired?: boolean;
+  retiredIn?: string;
+  replacement?: string[];
 };
 
 export type AutoSaveFlowType = ((flow?: FlowType) => void) & {
@@ -74,10 +83,12 @@ export type AutoSaveFlowType = ((flow?: FlowType) => void) & {
   flush: () => Promise<void> | void;
   // Saves `flow` after every pending and in-flight save; later autosaves wait
   // for it. Rejects when that save fails.
-  enqueue: (flow: FlowType) => Promise<void>;
+  enqueue: (flow: FlowType, options?: SaveFlowOptions) => Promise<void>;
 };
 
 export type FlowStoreType = {
+  /** True once a user-originated mutation has landed since this flow was loaded. */
+  userEditedSinceLoad: boolean;
   dismissedNodes: string[];
   addDismissedNodes: (dismissedNodes: string[]) => void;
   removeDismissedNodes: (dismissedNodes: string[]) => void;
@@ -100,7 +111,7 @@ export type FlowStoreType = {
       | ComponentsToUpdateType[]
       | ((oldState: ComponentsToUpdateType[]) => ComponentsToUpdateType[]),
   ) => void;
-  updateComponentsToUpdate: (nodes: AllNodeType[]) => void;
+  updateComponentsToUpdate: (nodes: AllNodeType[], edges?: EdgeType[]) => void;
   onFlowPage: boolean;
   setOnFlowPage: (onFlowPage: boolean) => void;
   flowPool: FlowPoolType;
@@ -162,16 +173,23 @@ export type FlowStoreType = {
   onEdgesChange: OnEdgesChange<EdgeType>;
   setNodes: (
     update: AllNodeType[] | ((oldState: AllNodeType[]) => AllNodeType[]),
+    options?: FlowMutationOptions,
   ) => void;
   setEdges: (
     update: EdgeType[] | ((oldState: EdgeType[]) => EdgeType[]),
+    options?: FlowMutationOptions,
   ) => void;
-  setNodesAndEdges: (nodes: AllNodeType[], edges: EdgeType[]) => void;
+  setNodesAndEdges: (
+    nodes: AllNodeType[],
+    edges: EdgeType[],
+    options?: FlowMutationOptions,
+  ) => void;
   setNode: (
     id: string,
     update: AllNodeType | ((oldState: AllNodeType) => AllNodeType),
     isUserChange?: boolean,
     callback?: () => void,
+    options?: FlowMutationOptions,
   ) => void;
   getNode: (id: string) => AllNodeType | undefined;
   deleteNode: (nodeId: string | Array<string>) => void;
@@ -223,6 +241,7 @@ export type FlowStoreType = {
     session,
     stream,
     eventDelivery,
+    onUserMessage,
   }: {
     startNodeId?: string;
     stopNodeId?: string;
@@ -232,6 +251,7 @@ export type FlowStoreType = {
     session?: string;
     stream?: boolean;
     eventDelivery?: EventDeliveryType;
+    onUserMessage?: (message: Message) => void;
   }) => Promise<void>;
   getFlow: () => { nodes: Node[]; edges: EdgeType[]; viewport: Viewport };
   updateVerticesBuild: (
@@ -250,12 +270,20 @@ export type FlowStoreType = {
     runId?: string;
     verticesToRun: string[];
   } | null;
-  updateBuildStatus: (nodeIdList: string[], status: BuildStatus) => void;
+  updateBuildStatus: (
+    nodeIdList: string[],
+    status: BuildStatus,
+    branchSkip?: { skippedBy: string; takenOutputs: string[] },
+  ) => void;
   revertBuiltStatusFromBuilding: () => void;
   flowBuildStatus: {
     [key: string]: {
       status: BuildStatus;
       timestamp?: string;
+      /** The branch component (If-Else, Smart Router) whose route skipped this node. */
+      skippedBy?: string;
+      /** The outputs of `skippedBy` that the router took instead. */
+      takenOutputs?: string[];
     };
   };
   updateFlowPool: (

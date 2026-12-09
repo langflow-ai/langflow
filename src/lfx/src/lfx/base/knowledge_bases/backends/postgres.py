@@ -31,6 +31,7 @@ from langchain_core.documents import Document
 from langchain_core.vectorstores import VectorStore
 
 from lfx.base.knowledge_bases.backends.base import (
+    METADATA_KEY_JOB_ID,
     BackendConfigurationError,
     BackendType,
     BaseVectorStoreBackend,
@@ -137,8 +138,26 @@ def _drop_table_sql(table: str) -> str:
 
 
 def _iter_documents_sql(table: str, *, include_embeddings: bool) -> str:
-    columns = "document, cmetadata" + (", embedding" if include_embeddings else "")
+    columns = "id, document, cmetadata" + (", embedding" if include_embeddings else "")
     return f"SELECT {columns} FROM {_validate_table_name(table)}"  # noqa: S608 — table name validated above
+
+
+def _count_job_sql(table: str) -> str:
+    return (
+        f"SELECT count(*) FROM {_validate_table_name(table)} "  # noqa: S608 — table name validated; :where is bound
+        "WHERE cmetadata @> CAST(:where AS jsonb)"
+    )
+
+
+def _job_documents_sql(table: str, *, by_job: bool, resume: bool) -> str:
+    conditions = [
+        condition
+        for condition, wanted in (("cmetadata @> CAST(:where AS jsonb)", by_job), ("id > :after_id", resume))
+        if wanted
+    ]
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    # Table name validated; conditions are fixed strings and values are bound.
+    return f"SELECT id, document, cmetadata, embedding FROM {_validate_table_name(table)}{where} ORDER BY id"  # noqa: S608
 
 
 def _parse_vector_dim(type_str: str | None) -> int | None:
@@ -218,8 +237,20 @@ def postgres_env_configured() -> bool:
 
 
 def resolve_default_kb_backend() -> str:
-    """Return the backend for a new KB when the client omits a selection."""
-    return BackendType.POSTGRES.value if postgres_env_configured() else BackendType.CHROMA.value
+    """Return the backend for a new KB when the client omits a selection.
+
+    pgVector is the default whenever it is provisioned. A deployment that
+    provisions only OpenSearch (``OPENSEARCH_URL``) defaults to that instead, so
+    headless and multi-replica KBs land on a shared store. With neither
+    configured the fallback is host-local SQLite (dev).
+    """
+    from lfx.base.knowledge_bases.backends.opensearch import opensearch_env_configured
+
+    if postgres_env_configured():
+        return BackendType.POSTGRES.value
+    if opensearch_env_configured():
+        return BackendType.OPENSEARCH.value
+    return BackendType.SQLITE.value
 
 
 def _coerce_embedding(raw: Any) -> list[float] | None:
@@ -237,22 +268,27 @@ class _PostgresVectorStore(VectorStore):
     """Async LangChain VectorStore facade over ``PostgresBackend``."""
 
     def __init__(self, backend: PostgresBackend) -> None:
+        """Capture the PostgreSQL backend exposed by this vector-store facade."""
         self._backend = backend
 
     @property
     def embeddings(self):
+        """Expose the configured embedding function."""
         return self._backend.embedding_function
 
     @classmethod
     def from_texts(cls, *args, **kwargs):
+        """Reject construction that bypasses the PostgreSQL backend configuration."""
         msg = "PostgresVectorStore must be constructed through PostgresBackend."
         raise NotImplementedError(msg)
 
     def similarity_search(self, *args, **kwargs):
+        """Reject synchronous search in the asynchronous PostgreSQL facade."""
         msg = "Use the async PostgresVectorStore search methods."
         raise NotImplementedError(msg)
 
     async def aadd_documents(self, documents: list[Document], **kwargs: Any) -> list[str]:
+        """Write documents through the PostgreSQL backend and return their IDs."""
         return await self._backend._add_documents(documents, ids=kwargs.get("ids"))  # noqa: SLF001
 
     async def asimilarity_search(
@@ -263,6 +299,7 @@ class _PostgresVectorStore(VectorStore):
         filter: dict[str, Any] | None = None,  # noqa: A002
         **kwargs: Any,  # noqa: ARG002
     ) -> list[Document]:
+        """Return matching documents from the native asynchronous query."""
         results = await self._backend._similarity_search(query, k=k, filter=filter)  # noqa: SLF001
         return [document for document, _score in results]
 
@@ -274,13 +311,17 @@ class _PostgresVectorStore(VectorStore):
         filter: dict[str, Any] | None = None,  # noqa: A002
         **kwargs: Any,  # noqa: ARG002
     ) -> list[tuple[Document, float]]:
+        """Return matching documents together with their native distances."""
         return await self._backend._similarity_search(query, k=k, filter=filter)  # noqa: SLF001
 
 
 class PostgresBackend(BaseVectorStoreBackend):
     """Postgres + pgvector as a Langflow KB backend (environment-driven)."""
 
+    distance_metric = "cosine"  # the HNSW index is built with vector_cosine_ops
+
     backend_type = BackendType.POSTGRES
+    supports_staging = True
 
     # ---- config / secret resolution -------------------------------------
 
@@ -288,6 +329,7 @@ class PostgresBackend(BaseVectorStoreBackend):
         # Never honor a backend_config-provided environment-variable name here:
         # backend_config is tenant-controlled, while this credential belongs to
         # the deployment.
+        """Resolve the configured database URL using the backend credential policy."""
         connection_string = read_connection_string_from_env()
         if not connection_string:
             msg = (
@@ -300,12 +342,19 @@ class PostgresBackend(BaseVectorStoreBackend):
         self._resolved_connection_string = _normalize_driver(connection_string)
 
     @property
+    def store_location(self) -> tuple[Any, ...]:
+        """The resolved database and this KB's table."""
+        return (self._resolved_connection_string, self.table_name)
+
+    @property
     def collection_name(self) -> str:
         """Return a stable, non-identifying collection name scoped to the owner."""
         owner_id = self._coerce_user_uuid()
         if owner_id is None:
             msg = "PostgresBackend requires a valid user_id to isolate its collection."
             raise ValueError(msg)
+        if self.staging_token:
+            return self._staging_name()
         return owner_scoped_collection_name(owner_id, self.kb_name)
 
     @property
@@ -313,8 +362,21 @@ class PostgresBackend(BaseVectorStoreBackend):
         """Physical embedding table for this collection (validated for SQL use)."""
         return _validate_table_name(self.collection_name)
 
+    def staging(self, token: str) -> PostgresBackend:
+        """Staging shares this backend's connection pool: same database, same credentials.
+
+        A pool per staging copy doubled the connections each sync request opened, and four
+        Editor pods copying at once ran serving's Postgres out of connections.
+        """
+        staged = super().staging(token)
+        staged._pool_owner = self  # noqa: SLF001 — same class
+        return staged
+
     def _ensure_async_engine(self):
         """Lazily build the sidecar async engine used for count/scan/delete/ping."""
+        owner = getattr(self, "_pool_owner", None)
+        if owner is not None and getattr(owner, "_pg_engine", None) is not None:
+            return owner._pg_engine  # noqa: SLF001 — same class
         engine = getattr(self, "_pg_engine", None)
         if engine is not None:
             return engine
@@ -328,7 +390,11 @@ class PostgresBackend(BaseVectorStoreBackend):
             msg = "PostgresBackend requires SQLAlchemy async support (install the pgvector extra)."
             raise RuntimeError(msg) from exc
         engine = create_async_engine(connection_string, pool_pre_ping=True)
-        self._pg_engine = engine
+        if owner is not None:
+            # The owner had not opened its pool yet: open it for both, so the owner's teardown closes it.
+            owner._pg_engine = engine  # noqa: SLF001 — same class
+        else:
+            self._pg_engine = engine
         return engine
 
     def _require_pgvector(self) -> None:
@@ -448,6 +514,7 @@ class PostgresBackend(BaseVectorStoreBackend):
                 )
 
     async def _table_exists(self, conn: AsyncConnection) -> bool:
+        """Check whether the configured PostgreSQL vector table exists."""
         from sqlalchemy import text
 
         return (await conn.scalar(text("SELECT to_regclass(:name)"), {"name": self.table_name})) is not None
@@ -499,6 +566,7 @@ class PostgresBackend(BaseVectorStoreBackend):
     # ---- the one required method ----------------------------------------
 
     def _build_vector_store(self) -> VectorStore:
+        """Create the asynchronous vector-store facade for this backend."""
         return _PostgresVectorStore(self)
 
     async def _add_documents(self, documents: list[Document], *, ids: Sequence[str] | None = None) -> list[str]:
@@ -513,6 +581,38 @@ class PostgresBackend(BaseVectorStoreBackend):
         if not vectors:
             return []
 
+        document_ids = (
+            list(ids)
+            if ids is not None
+            else [str(document.id) if document.id is not None else str(uuid.uuid4()) for document in documents]
+        )
+        if len(document_ids) != len(documents):
+            msg = "The number of document ids must match the number of documents."
+            raise ValueError(msg)
+        await self._upsert_rows(
+            document_ids,
+            [document.page_content for document in documents],
+            [document.metadata for document in documents],
+            vectors,
+        )
+        return document_ids
+
+    async def _write_embedded(self, ids: list[str], docs: list[IngestedDocument]) -> None:
+        await self._upsert_rows(
+            ids,
+            [doc.content for doc in docs],
+            [doc.metadata for doc in docs],
+            [doc.embedding for doc in docs],  # type: ignore[misc]  # validated non-empty by the caller
+        )
+
+    async def _upsert_rows(
+        self,
+        ids: list[str],
+        contents: list[str],
+        metadatas: list[dict[str, Any]],
+        vectors: list[list[float]],
+    ) -> None:
+        """Upsert rows keyed by id. Shared by the embedding and precomputed-vector writes."""
         # The embedding dimension is only knowable once we have real vectors, so
         # the typed, indexed table is provisioned lazily on first write. Memoize
         # per (backend instance, dimension): a large ingest batches through one
@@ -527,25 +627,11 @@ class PostgresBackend(BaseVectorStoreBackend):
         embedding = self._embedding_table()
         from sqlalchemy.dialects.postgresql import insert
 
-        document_ids = (
-            list(ids)
-            if ids is not None
-            else [str(document.id) if document.id is not None else str(uuid.uuid4()) for document in documents]
-        )
-        if len(document_ids) != len(documents):
-            msg = "The number of document ids must match the number of documents."
-            raise ValueError(msg)
-
         engine = self._ensure_async_engine()
         async with engine.begin() as conn:
             rows = [
-                {
-                    "id": document_id,
-                    "embedding": vector,
-                    "document": document.page_content,
-                    "cmetadata": document.metadata,
-                }
-                for document_id, document, vector in zip(document_ids, documents, vectors, strict=True)
+                {"id": row_id, "embedding": vector, "document": content, "cmetadata": metadata}
+                for row_id, content, metadata, vector in zip(ids, contents, metadatas, vectors, strict=True)
             ]
             statement = insert(embedding).values(rows)
             statement = statement.on_conflict_do_update(
@@ -557,7 +643,6 @@ class PostgresBackend(BaseVectorStoreBackend):
                 },
             )
             await conn.execute(statement)
-        return document_ids
 
     async def _similarity_search(
         self,
@@ -616,7 +701,27 @@ class PostgresBackend(BaseVectorStoreBackend):
 
     # ---- native metrics / lifecycle (override the base defaults) --------
 
+    async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
+        """Read document identities through the table's primary key."""
+        if not ids:
+            return []
+        await self.ensure_ready()
+        from sqlalchemy import select
+
+        table = self._embedding_table()
+        async with self._ensure_async_engine().connect() as conn:
+            if not await self._table_exists(conn):
+                return []
+            rows = await conn.execute(
+                select(table.c.id, table.c.document, table.c.cmetadata).where(table.c.id.in_(ids))
+            )
+            return [
+                Document(id=str(row.id), page_content=row.document or "", metadata=dict(row.cmetadata or {}))
+                for row in rows.all()
+            ]
+
     async def count(self) -> int:
+        """Count rows in the vector table, treating an unprovisioned table as empty."""
         await self.ensure_ready()
         from sqlalchemy import text
 
@@ -659,9 +764,10 @@ class PostgresBackend(BaseVectorStoreBackend):
             async for row in result:
                 batch.append(
                     IngestedDocument(
-                        content=row[0] or "",
-                        metadata=dict(row[1] or {}),
-                        embedding=_coerce_embedding(row[2]) if include_embeddings else None,
+                        content=row[1] or "",
+                        metadata=dict(row[2] or {}),
+                        embedding=_coerce_embedding(row[3]) if include_embeddings else None,
+                        id=row[0],
                     )
                 )
                 if len(batch) >= batch_size:
@@ -669,6 +775,59 @@ class PostgresBackend(BaseVectorStoreBackend):
                     batch = []
             if batch:
                 yield batch
+
+    async def iter_job_documents(
+        self,
+        job_id: str | None,
+        *,
+        batch_size: int = 5000,
+        after_id: str | None = None,
+    ) -> AsyncIterator[list[IngestedDocument]]:
+        """Stream one job's chunks with vectors in id order, or every chunk when ``job_id`` is None."""
+        await self.ensure_ready()
+        from sqlalchemy import text
+
+        query = _job_documents_sql(self.table_name, by_job=job_id is not None, resume=after_id is not None)
+        params: dict[str, str] = {}
+        if job_id is not None:
+            params["where"] = json.dumps({METADATA_KEY_JOB_ID: str(job_id)})
+        if after_id is not None:
+            params["after_id"] = after_id
+        engine = self._ensure_async_engine()
+        async with engine.connect() as conn:
+            if not await self._table_exists(conn):
+                return
+            result = await conn.stream(text(query), params)
+            batch: list[IngestedDocument] = []
+            async for row in result:
+                batch.append(
+                    IngestedDocument(
+                        content=row[1] or "",
+                        metadata=dict(row[2] or {}),
+                        embedding=_coerce_embedding(row[3]),
+                        id=row[0],
+                    )
+                )
+                if len(batch) >= batch_size:
+                    yield batch
+                    batch = []
+            if batch:
+                yield batch
+
+    async def count_job(self, job_id: str) -> int:
+        """Count one job's chunks, treating an unprovisioned table as empty."""
+        await self.ensure_ready()
+        from sqlalchemy import text
+
+        engine = self._ensure_async_engine()
+        async with engine.connect() as conn:
+            if not await self._table_exists(conn):
+                return 0
+            value = await conn.scalar(
+                text(_count_job_sql(self.table_name)),
+                {"where": json.dumps({METADATA_KEY_JOB_ID: str(job_id)})},
+            )
+        return int(value or 0)
 
     async def delete_by(self, where: dict[str, Any]) -> None:
         """Delete chunks whose ``cmetadata`` contains ``where`` (JSONB @>)."""
@@ -688,6 +847,7 @@ class PostgresBackend(BaseVectorStoreBackend):
             raise
 
     async def storage_size_bytes(self) -> int:
+        """Estimate PostgreSQL table storage size without calling the embedding provider."""
         await self.ensure_ready()
         from sqlalchemy import text
 
@@ -700,7 +860,56 @@ class PostgresBackend(BaseVectorStoreBackend):
             await logger.awarning("Postgres storage_size_bytes failed for %s: %s", self.kb_name, exc)
             return 0
 
+    async def merge_staging(self, token: str, *, limit: int | None = None) -> int:
+        """Upsert one deploy's staged rows into the live table, and drop staging once it is empty.
+
+        Without ``limit``, every row in one transaction: flows see none of the staged chunks, then
+        all of them. With it, at most ``limit`` rows, each slice moved out of staging in the same
+        transaction it lands in, so a cut call loses nothing and the next one carries on.
+        """
+        if limit is not None and limit < 1:
+            # A slice of nothing would never empty staging, and a caller looping until 0 would stop early.
+            msg = f"limit must be at least 1, got {limit}"
+            raise ValueError(msg)
+        await self.ensure_ready()
+        from sqlalchemy import text
+
+        staged = self.staging(token)
+        source = staged.table_name
+        engine = self._ensure_async_engine()
+        async with engine.connect() as conn:
+            dim = await staged._existing_embedding_dim(conn)  # noqa: SLF001 — same class
+        if dim is None:
+            return 0  # nothing staged, or an earlier run already merged it
+        # Creates the live table on a first deploy, and refuses a width the live table does not have.
+        await self._ensure_embedding_table(dim)
+        target = self.table_name
+        async with engine.begin() as conn:
+            # Two pods may merge the same deploy: the second waits here, then finds staging gone.
+            await conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _ADVISORY_LOCK_KEY})
+            if await conn.scalar(text("SELECT to_regclass(:name)"), {"name": source}) is None:
+                return 0
+            upsert = (
+                f'INSERT INTO "{target}" (id, embedding, document, cmetadata) '  # noqa: S608 — names validated
+                "SELECT id, embedding, document, cmetadata FROM {rows} "
+                "ON CONFLICT (id) DO UPDATE SET embedding = EXCLUDED.embedding, "
+                "document = EXCLUDED.document, cmetadata = EXCLUDED.cmetadata"
+            )
+            if limit is None:
+                result = await conn.execute(text(upsert.format(rows=f'"{source}"')))
+            else:
+                moved = (
+                    f'WITH moved AS (DELETE FROM "{source}" WHERE id IN '  # noqa: S608 — names validated
+                    f'(SELECT id FROM "{source}" LIMIT :limit) RETURNING id, embedding, document, cmetadata) '
+                )
+                result = await conn.execute(text(moved + upsert.format(rows="moved")), {"limit": limit})
+                if await conn.scalar(text(f'SELECT EXISTS (SELECT 1 FROM "{source}")')):  # noqa: S608
+                    return int(result.rowcount or 0)
+            await conn.execute(text(_drop_table_sql(source)))
+        return int(result.rowcount or 0)
+
     async def delete_collection(self) -> None:
+        """Drop the configured vector table and its indexes."""
         await self.ensure_ready()
         from sqlalchemy import text
 
@@ -773,6 +982,7 @@ class PostgresBackend(BaseVectorStoreBackend):
         )
 
     async def teardown(self) -> None:
+        """Dispose PostgreSQL resources and clear cached table provisioning state."""
         engine = getattr(self, "_pg_engine", None)
         if engine is not None:
             try:

@@ -156,7 +156,7 @@ async def test_prepare_admin_only_flow_build_substitutes_server_source(monkeypat
         "ensure_component_hash_lookups_loaded",
         AsyncMock(return_value={"ChatInput": {"same-hash"}}),
     )
-    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code: trusted_code)
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: trusted_code)
 
     flow = {"nodes": [_node("known", "ChatInput", submitted_code)], "edges": []}
     sanitized = await fv.prepare_admin_only_flow_build(flow)
@@ -178,7 +178,7 @@ async def test_prepare_admin_only_flow_build_fails_closed_without_trusted_source
         "ensure_component_hash_lookups_loaded",
         AsyncMock(return_value={"ChatInput": {code_hash}}),
     )
-    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code: None)
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: None)
 
     flow = {"nodes": [_node("known", "ChatInput", code)], "edges": []}
     with pytest.raises(CustomComponentValidationError, match="no trusted server component"):
@@ -210,7 +210,7 @@ async def test_prepare_admin_only_flow_build_rejects_group_proxy_code(monkeypatc
         lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
     )
     monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", AsyncMock(return_value=hashes))
-    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code: trusted)
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: trusted)
     raw = _group_with_proxy(_node("child", "ChatInput", trusted), "code", injected)
     assert process_flow(raw)["nodes"][0]["data"]["node"]["template"]["code"]["value"] == injected
 
@@ -227,7 +227,7 @@ async def test_prepare_admin_only_flow_build_preserves_safe_group(monkeypatch):
     trusted = "# trusted ChatInput code"
     hashes = {"ChatInput": {fv._compute_code_hash(trusted)}}
     monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", AsyncMock(return_value=hashes))
-    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code: trusted)
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: trusted)
     raw = _group_with_proxy(_node("child", "ChatInput", trusted), "input_value", "hello")
 
     prepared = await fv.prepare_admin_only_flow_build(raw)
@@ -259,9 +259,9 @@ def _configure_admin_only_outdated_substitution(monkeypatch):
         "lfx.services.deps.get_catalog_policy_service",
         lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
     )
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: type_to_hash)
-    monkeypatch.setattr(fv, "get_component_code_lookups_for_validation", lambda: type_to_code)
-    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code: current_code)
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: type_to_hash)
+    monkeypatch.setattr(fv, "get_component_code_lookups_for_validation", lambda _cache=None: type_to_code)
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: current_code)
     monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", AsyncMock(return_value=type_to_hash))
     return current_code
 
@@ -297,6 +297,80 @@ def test_prepare_flow_build_for_user_from_cache_keeps_outdated_substitution_cumu
     assert flow["nodes"][0]["data"]["node"]["template"]["code"]["value"] == stored_code
 
 
+EXPORTED_CHAT_INPUT_CODE = "from lfx.custom import Component\n\n\nclass ChatInput(Component):\n    pass\n"
+
+
+def _exported_node(node_id: str, component_type: str, lines: list) -> dict:
+    """Build a node in the downloaded-flow shape, which stores code as a list of lines."""
+    template = {"code": {"type": "code", "value": lines}}
+    return {"id": node_id, "data": {"id": node_id, "type": component_type, "node": {"template": template}}}
+
+
+def _configure_restricted_exported_code(monkeypatch) -> None:
+    """Trust one exact ChatInput source in admin-only restricted mode, without drift substitution."""
+    from lfx.utils import flow_validation as fv
+
+    type_to_hash = {"ChatInput": {fv._compute_code_hash(EXPORTED_CHAT_INPUT_CODE)}}
+    settings_service = SimpleNamespace(
+        settings=SimpleNamespace(
+            allow_custom_components=False,
+            substitute_outdated_component_code=False,
+            block_code_interpreter_components=False,
+            custom_component_admin_only=True,
+        )
+    )
+    monkeypatch.setattr("lfx.services.deps.get_settings_service", lambda: settings_service)
+    monkeypatch.setattr(
+        "lfx.services.deps.get_catalog_policy_service",
+        lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
+    )
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: type_to_hash)
+    monkeypatch.setattr(
+        fv,
+        "get_trusted_code_for_validation",
+        lambda code, _cache=None: code if code == EXPORTED_CHAT_INPUT_CODE else None,
+    )
+    monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", AsyncMock(return_value=type_to_hash))
+
+
+async def _prepare_flow_build(flow: dict, *, is_superuser: bool, from_cache: bool) -> dict | None:
+    from lfx.utils import flow_validation as fv
+
+    if from_cache:
+        return fv.prepare_flow_build_for_user_from_cache(flow, is_superuser=is_superuser)
+    return await fv.prepare_flow_build_for_user(flow, is_superuser=is_superuser)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("from_cache", [False, True])
+@pytest.mark.parametrize("is_superuser", [False, True])
+async def test_prepare_flow_build_for_user_accepts_exported_code_lines(monkeypatch, is_superuser, from_cache):
+    """Restricted checks hash the joined source that Graph.from_payload builds."""
+    _configure_restricted_exported_code(monkeypatch)
+    lines = EXPORTED_CHAT_INPUT_CODE.split("\n")
+    flow = {"data": {"nodes": [_exported_node("known", "ChatInput", lines)], "edges": []}}
+
+    sanitized = await _prepare_flow_build(flow, is_superuser=is_superuser, from_cache=from_cache)
+
+    if is_superuser:
+        assert sanitized is None
+    else:
+        assert sanitized is not None
+        assert sanitized["nodes"][0]["data"]["node"]["template"]["code"]["value"] == EXPORTED_CHAT_INPUT_CODE
+    assert flow["data"]["nodes"][0]["data"]["node"]["template"]["code"]["value"] == lines
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_superuser", [False, True])
+async def test_prepare_flow_build_for_user_blocks_malformed_code_lines(monkeypatch, is_superuser):
+    """Lines that cannot be joined stay as they are, so the policy check still blocks them."""
+    _configure_restricted_exported_code(monkeypatch)
+    flow = {"nodes": [_exported_node("known", "ChatInput", ["class ChatInput:", None])], "edges": []}
+
+    with pytest.raises(CustomComponentValidationError, match="custom components are not allowed"):
+        await _prepare_flow_build(flow, is_superuser=is_superuser, from_cache=False)
+
+
 @pytest.mark.asyncio
 async def test_prepare_flow_build_for_user_keeps_code_interpreter_policy_cumulative(monkeypatch):
     """Admin-only sanitization must not disable the separate code-interpreter gate."""
@@ -322,7 +396,10 @@ async def test_prepare_flow_build_for_user_keeps_code_interpreter_policy_cumulat
         await fv.prepare_flow_build_for_user(_code_interpreter_raw_graph(), is_superuser=False)
 
 
-@pytest.mark.parametrize("component_type", ["PythonREPLComponent", "PythonFunction", "PythonREPLTool"])
+@pytest.mark.parametrize(
+    "component_type",
+    ["PythonREPLComponent", "PythonFunction", "PythonREPLTool", "ext:toolguard:PoliciesComponent@official"],
+)
 @pytest.mark.parametrize("shape", ["direct", "grouped", "relabelled"])
 @pytest.mark.parametrize("from_cache", [False, True])
 async def test_admin_only_blocks_trusted_code_execution_components(monkeypatch, component_type, shape, from_cache):
@@ -341,9 +418,9 @@ async def test_admin_only_blocks_trusted_code_execution_components(monkeypatch, 
         "lfx.services.deps.get_catalog_policy_service",
         lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
     )
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: hashes)
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: hashes)
     monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", AsyncMock(return_value=hashes))
-    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code: source)
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: source)
     node = _node("interpreter", "ChatInput" if shape == "relabelled" else component_type, source)
     payload = (
         _group_with_proxy(node, "input_value", "local-canary") if shape == "grouped" else {"nodes": [node], "edges": []}
@@ -437,7 +514,7 @@ def test_prepare_flow_build_for_user_from_cache_maps_malformed_shapes_to_policy_
         )
     )
     monkeypatch.setattr("lfx.services.deps.get_settings_service", lambda: settings_service)
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", dict)
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: {})
 
     with pytest.raises(CustomComponentValidationError):
         fv.prepare_flow_build_for_user_from_cache(flow, is_superuser=False)
@@ -616,7 +693,7 @@ def test_catalog_policy_validation_blocks_nested_components():
 def test_catalog_policy_validation_is_exact_case_sensitive_and_empty_snapshot_allows(monkeypatch):
     monkeypatch.setattr(
         "lfx.utils.flow_validation.get_component_identity_index_for_validation",
-        lambda: _catalog_identity_index(),
+        lambda _cache=None: _catalog_identity_index(),
     )
     validate_catalog_policy_for_flow(
         _catalog_flow("agent"),
@@ -644,7 +721,7 @@ def test_catalog_policy_flow_validation_resolves_canonical_and_legacy_identities
 ):
     monkeypatch.setattr(
         "lfx.utils.flow_validation.get_component_identity_index_for_validation",
-        lambda: _catalog_identity_index(),
+        lambda _cache=None: _catalog_identity_index(),
     )
 
     with pytest.raises(CatalogPolicyValidationError, match=canonical):
@@ -657,7 +734,7 @@ def test_catalog_policy_flow_validation_resolves_canonical_and_legacy_identities
 def test_catalog_policy_alias_validation_fails_closed_without_component_identity_cache(monkeypatch):
     monkeypatch.setattr(
         "lfx.utils.flow_validation.get_component_identity_index_for_validation",
-        lambda: None,
+        lambda _cache=None: None,
     )
 
     # Exact identities remain enforceable without the registry cache.
@@ -694,7 +771,7 @@ def test_catalog_policy_alias_validation_fails_closed_with_empty_published_regis
 def test_catalog_policy_validation_blocks_nested_legacy_alias(monkeypatch):
     monkeypatch.setattr(
         "lfx.utils.flow_validation.get_component_identity_index_for_validation",
-        lambda: _catalog_identity_index(),
+        lambda _cache=None: _catalog_identity_index(),
     )
     flow = _catalog_flow("Group")
     flow["nodes"][0]["data"]["node"]["flow"] = {"data": _catalog_flow("PromptComponent")}
@@ -711,7 +788,7 @@ def test_catalog_policy_component_code_blocks_known_alias_before_execution(monke
     code_hash = hashlib.sha256(code.encode()).hexdigest()[:12]
     monkeypatch.setattr(
         "lfx.utils.flow_validation.get_component_hash_lookups_for_validation",
-        lambda: {"Agent": {code_hash}, "AgentComponent": {code_hash}},
+        lambda _cache=None: {"Agent": {code_hash}, "AgentComponent": {code_hash}},
     )
 
     with pytest.raises(CatalogPolicyValidationError, match="AgentComponent"):
@@ -737,7 +814,7 @@ def test_catalog_policy_component_code_empty_snapshot_does_not_require_template_
 def test_catalog_policy_component_code_fails_closed_while_identities_initialize(monkeypatch):
     monkeypatch.setattr(
         "lfx.utils.flow_validation.get_component_hash_lookups_for_validation",
-        lambda: None,
+        lambda _cache=None: None,
     )
 
     with pytest.raises(CatalogPolicyIdentityUnavailableError, match="identities are still initializing"):
@@ -770,7 +847,7 @@ def test_catalog_policy_component_code_does_not_build_from_transient_component_c
 def test_catalog_policy_component_type_is_exact_and_empty_snapshot_allows(monkeypatch):
     monkeypatch.setattr(
         "lfx.utils.flow_validation.get_component_identity_index_for_validation",
-        lambda: _catalog_identity_index(),
+        lambda _cache=None: _catalog_identity_index(),
     )
     snapshot = CatalogPolicySnapshot(blocked_component_keys={"Agent"})
 
@@ -798,7 +875,7 @@ def test_catalog_policy_materialized_component_resolves_canonical_identity(
 ):
     monkeypatch.setattr(
         "lfx.utils.flow_validation.get_component_identity_index_for_validation",
-        lambda: _catalog_identity_index(),
+        lambda _cache=None: _catalog_identity_index(),
     )
 
     with pytest.raises(CatalogPolicyValidationError, match=canonical):
@@ -851,11 +928,12 @@ def _server_components() -> dict:
     }
 
 
-def _public_settings(*, allow_custom=True, allow_public_custom=False) -> SimpleNamespace:
+def _public_settings(*, allow_custom=True, allow_public_custom=False, admin_only=False) -> SimpleNamespace:
     return SimpleNamespace(
         settings=SimpleNamespace(
             allow_custom_components=allow_custom,
             allow_public_custom_components=allow_public_custom,
+            custom_component_admin_only=admin_only,
         )
     )
 
@@ -957,6 +1035,31 @@ def test_substitute_trusted_node_code_recurses_into_inlined_subflows():
         }
     ]
     assert fv._substitute_trusted_node_code(nodes, {"ChatInput": "# trusted"}) == ["Evil (inner)"]
+
+
+def test_substitute_trusted_node_code_blocks_authored_custom_component():
+    """A user-authored Custom Component must be blocked, not swapped for the template's code.
+
+    The editor saves every user-authored component as type ``CustomComponent``, the type of the
+    sample template. Substituting the template's code would run a different component whose
+    output methods do not exist, instead of refusing the custom code.
+    """
+    from lfx.utils import flow_validation as fv
+
+    node = _node("cc", "CustomComponent", "class FormatAnswer(Component): ...", display_name="Format Answer")
+    blocked = fv._substitute_trusted_node_code([node], {"CustomComponent": "# trusted template"})
+
+    assert blocked == ["Format Answer (cc)"]
+    assert node["data"]["node"]["template"]["code"]["value"] == "class FormatAnswer(Component): ..."
+
+
+def test_substitute_trusted_node_code_keeps_unmodified_custom_component_template():
+    """The shipped Custom Component template is server code and still runs on public builds."""
+    from lfx.utils import flow_validation as fv
+
+    node = _node("cc", "CustomComponent", "# trusted template")
+    assert fv._substitute_trusted_node_code([node], {"CustomComponent": "# trusted template"}) == []
+    assert node["data"]["node"]["template"]["code"]["value"] == "# trusted template"
 
 
 def test_substitute_trusted_node_code_leaves_codeless_nodes_untouched():
@@ -1153,7 +1256,7 @@ async def test_prepare_public_flow_build_opt_in_checks_group_proxy(monkeypatch):
         "lfx.services.deps.get_settings_service",
         lambda: _public_settings(allow_custom=True, allow_public_custom=True),
     )
-    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target: None)
+    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target, **_kwargs: None)
     raw = _group_with_proxy(
         _mcp_node({"name": "remote", "config": {"url": "https://example.com"}}),
         "mcp_server",
@@ -1220,7 +1323,7 @@ def test_public_graph_opt_in_rejects_proxy_mcp_stdio_before_initialization(monke
         "lfx.services.deps.get_settings_service",
         lambda: _public_settings(allow_custom=True, allow_public_custom=True),
     )
-    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target: None)
+    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target, **_kwargs: None)
     initialized = []
     monkeypatch.setattr(Graph, "initialize", lambda self: initialized.append(self))
     raw = _group_with_proxy(_mcp_node({"url": "https://example.com"}), "mcp_server", {"command": "python"})
@@ -1257,7 +1360,7 @@ async def test_prepare_public_flow_build_rechecks_code_execution_after_substitut
     monkeypatch.setattr(
         fv,
         "get_component_hash_lookups_for_validation",
-        lambda: {"PythonREPLComponent": {trusted_repl_hash}},
+        lambda _cache=None: {"PythonREPLComponent": {trusted_repl_hash}},
     )
 
     flow = {
@@ -1292,7 +1395,7 @@ def test_public_component_lookup_snapshot_linearizes_reload(monkeypatch):
     reload_finished = Event()
     results: list[tuple[dict[str, str], object]] = []
 
-    def read_code():
+    def read_code(_cache=None):
         code_read_started.set()
         assert release_code_read.wait(timeout=2)
         return component_cache.type_to_code
@@ -1301,7 +1404,7 @@ def test_public_component_lookup_snapshot_linearizes_reload(monkeypatch):
     monkeypatch.setattr(
         fv,
         "get_component_hash_lookups_for_validation",
-        lambda: component_cache.type_to_current_hash,
+        lambda _cache=None: component_cache.type_to_current_hash,
     )
 
     def read_snapshot() -> None:
@@ -1451,13 +1554,77 @@ async def test_prepare_public_flow_build_opt_in_honors_global(monkeypatch):
         lambda: _public_settings(allow_custom=True, allow_public_custom=True),
     )
     seen = {}
-    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda target: seen.setdefault("target", target))
+    monkeypatch.setattr(
+        fv, "validate_flow_for_current_settings", lambda target, **_kwargs: seen.setdefault("target", target)
+    )
 
     flow = {"nodes": [_node("x", "MyCustom", "import os")], "edges": []}
     prepared = await fv.prepare_public_flow_build(flow)
     assert prepared is not flow
     assert prepared == flow
     assert seen.get("target") == prepared
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("component_type", ["ChatInput", "MyCustom"])
+async def test_public_opt_in_honors_admin_only_before_build(monkeypatch, grouped, component_type):
+    from lfx.interface.components import component_cache
+    from lfx.utils import flow_validation as fv
+
+    trusted = "# trusted ChatInput code"
+    hashes = _public_lookup_snapshot({"ChatInput": trusted})[1]
+    monkeypatch.setattr(
+        "lfx.services.deps.get_settings_service",
+        lambda: _public_settings(allow_public_custom=True, admin_only=True),
+    )
+    monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", AsyncMock(return_value=hashes))
+    monkeypatch.setattr(component_cache, "type_to_code", {"ChatInput": trusted})
+    monkeypatch.setattr(component_cache, "type_to_current_hash", hashes)
+    monkeypatch.setattr(component_cache, "code_by_hash", {fv._compute_code_hash(trusted): trusted})
+    flow = {"nodes": [_node("child", component_type, "# untrusted stored source")], "edges": []}
+    if grouped:
+        flow = _group_with_proxy(_node("child", component_type, trusted), "code", "# untrusted stored source")
+
+    with pytest.raises(CustomComponentValidationError, match="Flow build blocked"):
+        await fv.prepare_public_flow_build(flow)
+
+    control = {"nodes": [_node("child", "ChatInput", trusted)], "edges": []}
+    prepared = await fv.prepare_public_flow_build(control)
+    assert prepared == control
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("component_type", ["ChatInput", "MyCustom"])
+def test_public_graph_opt_in_honors_admin_only_before_initialization(monkeypatch, grouped, component_type):
+    from lfx.graph.graph.base import Graph
+    from lfx.interface.components import component_cache
+    from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
+    from lfx.utils import flow_validation as fv
+
+    trusted = "# trusted ChatInput code"
+    monkeypatch.setattr(
+        "lfx.services.deps.get_settings_service",
+        lambda: _public_settings(allow_public_custom=True, admin_only=True),
+    )
+    monkeypatch.setattr(component_cache, "all_types_dict", {"inputs": {}})
+    monkeypatch.setattr(component_cache, "all_types_ready", True)
+    monkeypatch.setattr(component_cache, "type_to_code", {"ChatInput": trusted})
+    monkeypatch.setattr(component_cache, "type_to_current_hash", _public_lookup_snapshot({"ChatInput": trusted})[1])
+    monkeypatch.setattr(component_cache, "code_by_hash", {fv._compute_code_hash(trusted): trusted})
+    initialized = []
+    monkeypatch.setattr(Graph, "initialize", lambda self: initialized.append(self))
+    raw = {"nodes": [_node("child", component_type, "# untrusted stored source")], "edges": []}
+    if grouped:
+        raw = _group_with_proxy(_node("child", component_type, trusted), "code", "# untrusted stored source")
+    graph = Graph(user_id=str(PUBLIC_ANONYMOUS_ACTOR_ID), instantiate_components=False)
+
+    with pytest.raises(CustomComponentValidationError, match="Flow build blocked"):
+        graph.add_nodes_and_edges(raw["nodes"], raw["edges"])
+    assert initialized == []
+
+    graph.add_nodes_and_edges([_node("child", "ChatInput", trusted)], [])
+    assert initialized == [graph]
 
 
 @pytest.mark.asyncio
@@ -1469,7 +1636,7 @@ async def test_prepare_public_flow_build_opt_in_still_blocks_code_execution(monk
         "lfx.services.deps.get_settings_service",
         lambda: _public_settings(allow_custom=True, allow_public_custom=True),
     )
-    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target: None)
+    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target, **_kwargs: None)
 
     with pytest.raises(PublicFlowValidationError, match="code-execution"):
         await fv.prepare_public_flow_build(_flow_with_component("PythonREPLComponent"))
@@ -1486,7 +1653,7 @@ async def test_prepare_public_flow_build_restricted_opt_in_checks_effective_subs
     settings_service = _public_settings(allow_custom=False, allow_public_custom=True)
     monkeypatch.setattr(settings_service.settings, "substitute_outdated_component_code", True, raising=False)
     monkeypatch.setattr("lfx.services.deps.get_settings_service", lambda: settings_service)
-    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target: None)
+    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target, **_kwargs: None)
     monkeypatch.setattr(
         fv,
         "_ensure_public_component_lookup_snapshot",
@@ -1580,11 +1747,7 @@ def test_public_flow_blocks_reported_code_execution_agents(component_type):
 
 def test_public_flow_blocks_structured_data_analysis_starter_template():
     """The bundled data-analysis starter contains OpenDsStarAgent and must be rejected publicly."""
-    repo_root = Path(__file__).resolve().parents[5]
-    starter_path = (
-        repo_root
-        / "src/bundles/lfx-bundles/src/lfx_bundles/codeagents/starter_projects/Structured Data Analysis Agent.json"
-    )
+    starter_path = Path(__file__).with_name("fixtures") / "structured_data_analysis_agent.json"
     starter_flow = json.loads(starter_path.read_text())
 
     with pytest.raises(PublicFlowValidationError) as exc_info:
@@ -1739,7 +1902,7 @@ def test_public_flow_blocks_flow_invoking_component_relabelled_via_code_hash(mon
     run_flow_code = "class RunFlowComponent(Component):\n    name = 'RunFlow'\n"
     code_hash = fv._compute_code_hash(run_flow_code)
     # Pretend the server's known RunFlow template hashes to this code.
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: {"RunFlow": {code_hash}})
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: {"RunFlow": {code_hash}})
 
     # Declared type is innocuous and in NEITHER blocklist, but the code is RunFlow's.
     evasive = _flow_with_typed_code("Totally Innocent", run_flow_code)
@@ -1754,7 +1917,9 @@ def test_public_flow_blocks_code_execution_component_relabelled_via_code_hash(mo
 
     repl_code = "class PythonREPLComponent(Component):\n    pass\n"
     code_hash = fv._compute_code_hash(repl_code)
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: {"PythonREPLComponent": {code_hash}})
+    monkeypatch.setattr(
+        fv, "get_component_hash_lookups_for_validation", lambda _cache=None: {"PythonREPLComponent": {code_hash}}
+    )
 
     evasive = _flow_with_typed_code("Harmless Label", repl_code)
     with pytest.raises(PublicFlowValidationError) as exc_info:
@@ -1766,7 +1931,9 @@ def test_public_flow_code_hash_allows_unrelated_code(monkeypatch):
     """A node whose code does not match any blocked template hash must still build."""
     from lfx.utils import flow_validation as fv
 
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: {"RunFlow": {"deadbeefcafe"}})
+    monkeypatch.setattr(
+        fv, "get_component_hash_lookups_for_validation", lambda _cache=None: {"RunFlow": {"deadbeefcafe"}}
+    )
     safe = _flow_with_typed_code("ChatInput", "class ChatInput(Component):\n    pass\n")
     validate_public_flow_no_code_execution(safe)  # must not raise
 
@@ -1775,7 +1942,7 @@ def test_public_flow_type_block_works_without_hash_lookups(monkeypatch):
     """When the hash lookup is unavailable, canonical type-name matching still blocks."""
     from lfx.utils import flow_validation as fv
 
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: None)
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: None)
     with pytest.raises(PublicFlowValidationError):
         validate_public_flow_no_code_execution(_flow_with_component("RunFlow"))
 
@@ -1950,7 +2117,7 @@ async def test_prepare_public_flow_build_blocks_mcp_stdio_under_custom_component
         "lfx.services.deps.get_settings_service",
         lambda: _public_settings(allow_custom=True, allow_public_custom=True),
     )
-    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target: None)
+    monkeypatch.setattr(fv, "validate_flow_for_current_settings", lambda _target, **_kwargs: None)
 
     flow = _mcp_flow({"name": "srv", "config": dict(STDIO_CONFIG)})
     with pytest.raises(PublicFlowValidationError):
@@ -2080,7 +2247,7 @@ def test_graph_rejects_proxy_injected_code_interpreter_before_initialization(mon
     monkeypatch.setattr(
         fv,
         "get_component_hash_lookups_for_validation",
-        lambda: {"PythonREPLComponent": {fv._compute_code_hash(trusted_interpreter)}},
+        lambda _cache=None: {"PythonREPLComponent": {fv._compute_code_hash(trusted_interpreter)}},
     )
     initialized = []
     monkeypatch.setattr(Graph, "initialize", lambda self: initialized.append(self))
@@ -2108,7 +2275,7 @@ def test_interpreter_policy_fails_closed_without_hash_registry(monkeypatch):
         "lfx.services.deps.get_catalog_policy_service",
         lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
     )
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: None)
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: None)
     initialized = []
     monkeypatch.setattr(Graph, "initialize", lambda self: initialized.append(self))
     raw = _group_with_proxy(_node("child", "ChatInput", "# benign code"), "code", "# interpreter code")
@@ -2147,7 +2314,7 @@ async def test_interpreter_only_build_loads_hashes_before_validation(monkeypatch
         "lfx.services.deps.get_catalog_policy_service",
         lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
     )
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: cached_hashes)
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: cached_hashes)
     monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", load_hashes)
 
     raw = {"nodes": [_node("child", "ChatInput", trusted)]}
@@ -2180,7 +2347,7 @@ async def test_interpreter_only_build_loads_hashes_for_proxy_created_code(monkey
         "lfx.services.deps.get_catalog_policy_service",
         lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
     )
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: cached_hashes)
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: cached_hashes)
     monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", load_hashes)
 
     raw = _group_with_proxy(_node("child", "ChatInput", ""), "code", trusted)
@@ -2205,7 +2372,7 @@ async def test_interpreter_only_build_skips_hash_loading_for_codeless_flow(monke
         "lfx.services.deps.get_catalog_policy_service",
         lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
     )
-    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: None)
+    monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: None)
     load_hashes = AsyncMock(side_effect=RuntimeError("registry unavailable"))
     monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", load_hashes)
 

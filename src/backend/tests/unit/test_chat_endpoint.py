@@ -565,7 +565,10 @@ async def test_should_have_public_cancel_endpoint_accessible_without_auth(client
 
 
 @pytest.mark.benchmark
-async def test_build_public_tmp_ignores_data_parameter(client, json_memory_chatbot_no_llm, logged_in_headers):
+@pytest.mark.security
+async def test_build_public_tmp_ignores_data_parameter(
+    client, json_memory_chatbot_no_llm, logged_in_headers, monkeypatch
+):
     """Test that build_public_tmp endpoint silently ignores data parameter for security.
 
     Security Test: Verifies that when a user attempts to provide custom flow data
@@ -586,6 +589,10 @@ async def test_build_public_tmp_ignores_data_parameter(client, json_memory_chatb
     # Create malicious flow data with different structure
     malicious_data = {"nodes": [{"id": "malicious", "data": {"type": "CustomComponent"}}], "edges": []}
 
+    # Capture the graph dispatched to the build
+    captured: dict = {}
+    _stub_start_flow_build(monkeypatch, captured)
+
     # Set a client_id cookie
     client.cookies.set("client_id", "test-security-client-123")
 
@@ -603,6 +610,13 @@ async def test_build_public_tmp_ignores_data_parameter(client, json_memory_chatb
     assert response.status_code == codes.OK
     response_data = response.json()
     assert "job_id" in response_data
+
+    # The build must run the stored flow, never the malicious data
+    stored_node_ids = {node["id"] for node in json.loads(json_memory_chatbot_no_llm)["data"]["nodes"]}
+    built_data = captured["data"]
+    built_node_ids = stored_node_ids if built_data is None else {node["id"] for node in built_data.nodes}
+    assert "malicious" not in built_node_ids
+    assert built_node_ids == stored_node_ids
 
 
 @pytest.mark.benchmark
@@ -1231,8 +1245,11 @@ async def test_build_public_tmp_rejects_custom_component(client, json_memory_cha
         headers={"Content-Type": "application/json"},
     )
 
+    from lfx.utils.flow_validation import PUBLIC_CUSTOM_COMPONENTS_BLOCKED_MESSAGE
+
     assert response.status_code == codes.BAD_REQUEST
-    assert response.json()["detail"] == "This flow cannot be executed."
+    assert response.json()["detail"] == PUBLIC_CUSTOM_COMPONENTS_BLOCKED_MESSAGE
+    assert "Evil Custom" not in response.text
 
 
 @pytest.mark.benchmark
@@ -1323,8 +1340,16 @@ async def test_cancel_build_public_tmp_job_accessible_by_any_auth_user(
 
 @pytest.mark.asyncio
 @pytest.mark.security
-async def test_job_owner_cleaned_up_after_cleanup_job():
+@pytest.mark.parametrize("admission_delay", [0, 0.4])
+async def test_job_owner_cleaned_up_after_cleanup_job(monkeypatch, admission_delay):
     """JobQueueService.cleanup_job removes the _job_owners entry for the job."""
+    from langflow.api.utils import migration_pause
+
+    async def unpaused_database():
+        await asyncio.sleep(admission_delay)
+        return False
+
+    monkeypatch.setattr(migration_pause, "_database_pause_status", unpaused_database)
     service = JobQueueService()
     service.start()
 
@@ -1338,7 +1363,9 @@ async def test_job_owner_cleaned_up_after_cleanup_job():
             await asyncio.sleep(0)
 
         service.start_job(job_id, _noop())
-        await asyncio.sleep(0.05)
+        task = service._queues[job_id][2]
+        assert task is not None
+        await asyncio.wait_for(task, timeout=2.0)
         await service.register_job_owner(job_id, user_id)
 
         assert await service.get_job_owner(job_id) == user_id

@@ -109,6 +109,51 @@ async def test_login_unsuccessful_wrong_username(client):
     assert response.json()["detail"] == "Incorrect username or password"
 
 
+async def test_auto_login_endpoint_respects_auth_setting(client, monkeypatch):
+    auth_settings = get_settings_service().auth_settings
+    response = await client.get("api/v1/auto_login")
+    assert response.status_code == 403
+    assert "access_token" not in response.json()
+
+    monkeypatch.setattr(auth_settings, "AUTO_LOGIN", True)
+    response = await client.get("api/v1/auto_login")
+    assert response.status_code == 200
+
+    profile = await client.get("api/v1/users/whoami")
+    assert profile.status_code == 200
+    assert profile.json()["is_superuser"] is True
+
+
+async def test_auto_login_delivers_the_session_only_in_cookies(client, monkeypatch):
+    """Auto-login takes no credentials, so its response body must not hold the tokens."""
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTO_LOGIN", True)
+
+    response = await client.get("api/v1/auto_login", headers={"Origin": "https://other.example"})
+
+    assert response.status_code == 200
+    assert response.json() == {"message": "Auto login successful", "auto_login": True}
+    access_token = response.cookies["access_token_lf"]
+    refresh_token = response.cookies["refresh_token_lf"]
+    assert access_token
+    assert refresh_token
+    assert access_token not in response.text
+    assert refresh_token not in response.text
+    token_cookies = [
+        header
+        for header in response.headers.get_list("set-cookie")
+        if header.startswith(("access_token_lf=", "refresh_token_lf="))
+    ]
+    assert len(token_cookies) == 2
+    assert all("httponly" in header.lower() for header in token_cookies)
+
+    # The cookies alone carry a working session, including its renewal.
+    profile = await client.get("api/v1/users/whoami")
+    assert profile.status_code == 200
+    assert profile.json()["is_superuser"] is True
+    assert (await client.post("api/v1/refresh")).status_code == 200
+    assert (await client.get("api/v1/users/whoami")).status_code == 200
+
+
 async def test_login_unsuccessful_wrong_password(client, test_user, async_session):
     # Adding the test user to the database
     async_session.add(test_user)

@@ -6,7 +6,7 @@ export const ENABLE_SOCIAL_LINKS = true;
 export const ENABLE_BRANDING = true;
 export const ENABLE_MVPS = false;
 export const ENABLE_CUSTOM_PARAM = false;
-export const ENABLE_INTEGRATIONS = false;
+export const ENABLE_INTEGRATIONS = true;
 export const ENABLE_DATASTAX_LANGFLOW = false;
 export const ENABLE_FILE_MANAGEMENT = true;
 export const ENABLE_PUBLISH = true;
@@ -17,6 +17,12 @@ export const ENABLE_MCP = true;
 export const ENABLE_MCP_NOTICE = false;
 export const ENABLE_KNOWLEDGE_BASES = true;
 export const ENABLE_INSPECTION_PANEL = true;
+// Triggers UI (TRG-7): the palette category, the node badge and Enabled
+// switch, Settings › Triggers and the events drawer. A kill switch: a
+// distribution that turns it off hides every trigger, because flow-save
+// reconciliation creates rows in `pending` and only the Enabled switch arms
+// them, so a trigger without that control would never fire.
+export const ENABLE_TRIGGERS = true;
 
 export const ENABLE_MCP_COMPOSER =
   import.meta.env.LANGFLOW_MCP_COMPOSER_ENABLED === "true";

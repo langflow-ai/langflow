@@ -24,6 +24,10 @@
         "lfx"
       ],
       "forbidden_distributions": [
+        "accelerate",
+        "agent-lifecycle-toolkit",
+        "chromadb",
+        "langchain-chroma",
         "langflow",
         "lfx-bundles",
         "torch",
@@ -64,16 +68,27 @@
         "lfx-anthropic",
         "lfx-azure",
         "lfx-cohere",
+        "lfx-confluence",
         "lfx-datastax",
+        "lfx-discord",
         "lfx-docling",
+        "lfx-github",
+        "lfx-gitlab",
         "lfx-google",
         "lfx-ibm",
+        "lfx-jira",
+        "lfx-microsoft",
         "lfx-ollama",
         "lfx-openai",
         "lfx-openai-compatible",
         "lfx-oracle",
+        "lfx-salesforce",
+        "lfx-servicenow",
+        "lfx-slack",
+        "lfx-telegram",
         "lfx-toolguard",
-        "lfx-vllm"
+        "lfx-vllm",
+        "lfx-whatsapp"
       ],
       "forbidden_distributions_add": [
         "lfx-arxiv",
@@ -84,6 +99,8 @@
         "lfx-firecrawl",
         "lfx-nextplaid",
         "lfx-paddle",
+        "lfx-serpingapi",
+        "lfx-serply",
         "lfx-valkey"
       ],
       "forbidden_distributions_remove": [
@@ -96,16 +113,27 @@
           "lfx-anthropic",
           "lfx-azure",
           "lfx-cohere",
+          "lfx-confluence",
           "lfx-datastax",
+          "lfx-discord",
           "lfx-docling",
+          "lfx-github",
+          "lfx-gitlab",
           "lfx-google",
           "lfx-ibm",
+          "lfx-jira",
+          "lfx-microsoft",
           "lfx-ollama",
           "lfx-openai",
           "lfx-openai-compatible",
           "lfx-oracle",
+          "lfx-salesforce",
+          "lfx-servicenow",
+          "lfx-slack",
+          "lfx-telegram",
           "lfx-toolguard",
-          "lfx-vllm"
+          "lfx-vllm",
+          "lfx-whatsapp"
         ],
         "lfx.bundles": []
       },
@@ -119,7 +147,18 @@
         ],
         "lfx-google": [
           "lfx_google/extension.json",
+          "lfx_google/components/google/capabilities.v1.json",
           "lfx_google/components/google/google_generative_ai.py"
+        ],
+        "lfx-microsoft": [
+          "lfx_microsoft/extension.json",
+          "lfx_microsoft/components/microsoft/capabilities.v1.json",
+          "lfx_microsoft/components/microsoft/outlook_send.py"
+        ],
+        "lfx-slack": [
+          "lfx_slack/extension.json",
+          "lfx_slack/components/slack/capabilities.v1.json",
+          "lfx_slack/components/slack/slack_search.py"
         ],
         "lfx-azure": [
           "lfx_azure/extension.json",
@@ -138,6 +177,26 @@
         "lfx-toolguard": [
           "lfx_toolguard/extension.json",
           "lfx_toolguard/components/models_and_agents/policies_component.py"
+        ],
+        "lfx-github": [
+          "lfx_github/extension.json",
+          "lfx_github/components/github/capabilities.v1.json",
+          "lfx_github/components/github/issue_trigger.py"
+        ],
+        "lfx-telegram": [
+          "lfx_telegram/extension.json",
+          "lfx_telegram/components/telegram/capabilities.v1.json",
+          "lfx_telegram/components/telegram/telegram_reply.py"
+        ],
+        "lfx-whatsapp": [
+          "lfx_whatsapp/extension.json",
+          "lfx_whatsapp/components/whatsapp/capabilities.v1.json",
+          "lfx_whatsapp/components/whatsapp/whatsapp_on_event_trigger_component.py"
+        ],
+        "lfx-discord": [
+          "lfx_discord/extension.json",
+          "lfx_discord/components/discord/capabilities.v1.json",
+          "lfx_discord/components/discord/discord_send_message.py"
         ]
       },
       "module_checks": [
@@ -190,6 +249,8 @@
         "lfx-firecrawl",
         "lfx-nextplaid",
         "lfx-paddle",
+        "lfx-serpingapi",
+        "lfx-serply",
         "lfx-valkey"
       ],
       "forbidden_distributions_remove": [
@@ -202,6 +263,8 @@
         "lfx-firecrawl",
         "lfx-nextplaid",
         "lfx-paddle",
+        "lfx-serpingapi",
+        "lfx-serply",
         "lfx-valkey"
       ],
       "entry_points": {
@@ -211,24 +274,37 @@
           "lfx-arxiv",
           "lfx-azure",
           "lfx-cohere",
+          "lfx-confluence",
           "lfx-confluent",
           "lfx-datastax",
+          "lfx-discord",
           "lfx-docling",
           "lfx-duckduckgo",
           "lfx-empiriolabs",
           "lfx-exa",
           "lfx-firecrawl",
+          "lfx-github",
+          "lfx-gitlab",
           "lfx-google",
           "lfx-ibm",
+          "lfx-jira",
+          "lfx-microsoft",
           "lfx-nextplaid",
           "lfx-ollama",
           "lfx-openai",
           "lfx-openai-compatible",
           "lfx-oracle",
           "lfx-paddle",
+          "lfx-salesforce",
+          "lfx-serpingapi",
+          "lfx-serply",
+          "lfx-servicenow",
+          "lfx-slack",
+          "lfx-telegram",
           "lfx-toolguard",
           "lfx-valkey",
-          "lfx-vllm"
+          "lfx-vllm",
+          "lfx-whatsapp"
         ],
         "lfx.bundles": [
           "lfx_bundles"
@@ -255,6 +331,8 @@
         "deepseek",
         "elastic",
         "faiss",
+        "figranium",
+        "funasr",
         "git",
         "glean",
         "groq",
@@ -262,6 +340,7 @@
         "huggingface",
         "icosacomputing",
         "jigsawstack",
+        "keenable",
         "langwatch",
         "litellm",
         "lmstudio",
@@ -277,17 +356,21 @@
         "novita",
         "nvidia",
         "olivya",
+        "olostep",
         "openrouter",
         "orcarouter",
         "perplexity",
         "pgvector",
         "pinecone",
+        "plivo",
+        "popnow",
         "qdrant",
         "redis",
         "sambanova",
         "scrapegraph",
         "searchapi",
         "serpapi",
+        "socialscrape",
         "spider",
         "supabase",
         "tavily",
@@ -315,7 +398,18 @@
         ],
         "lfx-google": [
           "lfx_google/extension.json",
+          "lfx_google/components/google/capabilities.v1.json",
           "lfx_google/components/google/google_generative_ai.py"
+        ],
+        "lfx-microsoft": [
+          "lfx_microsoft/extension.json",
+          "lfx_microsoft/components/microsoft/capabilities.v1.json",
+          "lfx_microsoft/components/microsoft/outlook_send.py"
+        ],
+        "lfx-slack": [
+          "lfx_slack/extension.json",
+          "lfx_slack/components/slack/capabilities.v1.json",
+          "lfx_slack/components/slack/slack_search.py"
         ],
         "lfx-azure": [
           "lfx_azure/extension.json",
@@ -329,8 +423,22 @@
         ],
         "lfx-bundles": [
           "lfx_bundles/mongodb/mongodb_atlas.py",
-          "lfx_bundles/codeagents/starter_projects/Structured Data Analysis Agent.json",
           "lfx_bundles/youtube/starter_projects/Youtube Analysis.json"
+        ],
+        "lfx-telegram": [
+          "lfx_telegram/extension.json",
+          "lfx_telegram/components/telegram/capabilities.v1.json",
+          "lfx_telegram/components/telegram/telegram_reply.py"
+        ],
+        "lfx-whatsapp": [
+          "lfx_whatsapp/extension.json",
+          "lfx_whatsapp/components/whatsapp/capabilities.v1.json",
+          "lfx_whatsapp/components/whatsapp/whatsapp_on_event_trigger_component.py"
+        ],
+        "lfx-discord": [
+          "lfx_discord/extension.json",
+          "lfx_discord/components/discord/capabilities.v1.json",
+          "lfx_discord/components/discord/discord_send_message.py"
         ]
       },
       "module_checks": [

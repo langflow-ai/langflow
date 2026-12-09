@@ -3,10 +3,13 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from lfx.base.data.utils import parse_text_file_to_data
 from lfx.components.files_and_knowledge.directory import DirectoryComponent
 from lfx.schema import Data, DataFrame
 from lfx.services.deps import get_settings_service
+from lfx.utils.file_path_security import LocalFileAccessError
 
+import lfx
 from tests.base import ComponentTestBaseWithoutClient
 
 
@@ -92,6 +95,7 @@ class TestDirectoryComponent(ComponentTestBaseWithoutClient):
             mock_retrieve_file_paths.return_value,
             max_concurrency=max_concurrency,
             silent_errors=silent_errors,
+            load_function=parse_text_file_to_data,
         )
 
     def test_directory_blocked_outside_storage_when_restricted(self, tmp_path):
@@ -128,6 +132,20 @@ class TestDirectoryComponent(ComponentTestBaseWithoutClient):
             )
             with pytest.raises(ValueError, match="outside the authenticated user's storage scope"):
                 blocked.load_directory()
+
+    def test_directory_skips_mcp_credential_files(self, tmp_path, monkeypatch):
+        owner = tmp_path / "user-owner"
+        owner.mkdir()
+        (owner / "document.json").write_text('{"document": true}', encoding="utf-8")
+        credential_file = owner / "_mcp_servers.json"
+        credential_file.write_text("{}", encoding="utf-8")
+        (owner / "alias.json").symlink_to(credential_file)
+        monkeypatch.setattr(get_settings_service().settings, "directory_component_allowed_roots", [str(tmp_path)])
+
+        component = DirectoryComponent()
+        component.set_attributes({"path": str(owner), "types": ["json"]})
+
+        assert [Path(data.data["file_path"]).name for data in component.load_directory()] == ["document.json"]
 
     def test_directory_without_mocks(self, monkeypatch):
         directory_component = DirectoryComponent()
@@ -387,6 +405,140 @@ class TestDirectoryComponent(ComponentTestBaseWithoutClient):
         results = directory_component.load_directory()
 
         assert [result.text for result in results] == ["configured content"]
+
+    def test_directory_loads_bundled_lfx_components_outside_working_root(self, tmp_path, monkeypatch):
+        """The installed lfx components dir loads even when the process runs from elsewhere.
+
+        Langflow Desktop runs from its data dir, so the Assistant's read of the bundled
+        component sources sits outside the working root.
+        """
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(get_settings_service().settings, "directory_component_allowed_roots", [])
+        components_dir = Path(lfx.__file__).parent / "components"
+
+        directory_component = DirectoryComponent()
+        directory_component.set_attributes(
+            {
+                "path": str(components_dir),
+                "recursive": False,
+                "use_multithreading": False,
+                "silent_errors": False,
+                "types": ["py"],
+            }
+        )
+
+        results = directory_component.load_directory()
+
+        assert results
+        assert all(Path(result.data["file_path"]).parent == components_dir.resolve() for result in results)
+
+    def test_directory_loads_bundled_lfx_components_when_local_file_access_is_restricted(self, tmp_path, monkeypatch):
+        """Bundled component sources are public package files, not another tenant's storage."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(get_settings_service().settings, "directory_component_allowed_roots", [])
+        monkeypatch.setattr(get_settings_service().settings, "restrict_local_file_access", True)
+
+        directory_component = DirectoryComponent()
+        directory_component.set_attributes(
+            {
+                "path": str(Path(lfx.__file__).parent / "components"),
+                "recursive": False,
+                "use_multithreading": False,
+                "silent_errors": False,
+                "types": ["py"],
+            }
+        )
+
+        assert directory_component.load_directory()
+
+    def test_directory_still_confines_working_root_when_local_file_access_is_restricted(self, tmp_path, monkeypatch):
+        """Trusting the bundled sources must not lift the restriction for any other path."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "secret.txt").write_text("server file", encoding="utf-8")
+        monkeypatch.chdir(workspace)
+        monkeypatch.setattr(get_settings_service().settings, "directory_component_allowed_roots", [])
+        monkeypatch.setattr(get_settings_service().settings, "restrict_local_file_access", True)
+
+        directory_component = DirectoryComponent()
+        directory_component.set_attributes(
+            {
+                "path": str(workspace),
+                "recursive": False,
+                "use_multithreading": False,
+                "silent_errors": False,
+                "types": ["txt"],
+            }
+        )
+
+        with pytest.raises(LocalFileAccessError):
+            directory_component.load_directory()
+
+    @pytest.mark.parametrize("use_multithreading", [False, True])
+    def test_directory_loads_bundled_lfx_components_with_s3_storage(self, tmp_path, monkeypatch, use_multithreading):
+        """With S3 storage the bundled sources are still read from the local package.
+
+        Under S3 the storage-aware reader confines every local read to the user's storage
+        scope, so the Directory component reads the bundled sources directly instead.
+        """
+        monkeypatch.chdir(tmp_path)
+        settings = get_settings_service().settings
+        monkeypatch.setattr(settings, "directory_component_allowed_roots", [])
+        monkeypatch.setattr(settings, "restrict_local_file_access", True)
+        monkeypatch.setattr(settings, "storage_type", "s3")
+        components_dir = Path(lfx.__file__).parent / "components"
+
+        directory_component = DirectoryComponent()
+        directory_component.set_attributes(
+            {
+                "path": str(components_dir),
+                "recursive": False,
+                "use_multithreading": use_multithreading,
+                "max_concurrency": 2,
+                "silent_errors": False,
+                "types": ["py"],
+            }
+        )
+
+        results = directory_component.load_directory()
+
+        assert results
+        assert all(Path(result.data["file_path"]).parent == components_dir.resolve() for result in results)
+
+    def test_directory_still_confines_working_root_with_s3_storage(self, tmp_path, monkeypatch):
+        """Reading the bundled sources directly must not lift the restriction for any other path."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "secret.txt").write_text("server file", encoding="utf-8")
+        monkeypatch.chdir(workspace)
+        settings = get_settings_service().settings
+        monkeypatch.setattr(settings, "directory_component_allowed_roots", [])
+        monkeypatch.setattr(settings, "restrict_local_file_access", True)
+        monkeypatch.setattr(settings, "storage_type", "s3")
+
+        directory_component = DirectoryComponent()
+        directory_component.set_attributes(
+            {
+                "path": str(workspace),
+                "recursive": False,
+                "use_multithreading": False,
+                "silent_errors": False,
+                "types": ["txt"],
+            }
+        )
+
+        with pytest.raises(LocalFileAccessError):
+            directory_component.load_directory()
+
+    def test_directory_rejects_lfx_package_outside_bundled_components(self, tmp_path, monkeypatch):
+        """Only the bundled components dir is trusted, not the rest of the lfx install."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(get_settings_service().settings, "directory_component_allowed_roots", [])
+
+        directory_component = DirectoryComponent()
+
+        with pytest.raises(ValueError, match="Directory path escapes the allowed root"):
+            directory_component._resolve_directory_path(str(Path(lfx.__file__).parent))
 
     def test_directory_allows_drive_absolute_path_inside_allowed_root(self, tmp_path, monkeypatch):
         r"""A Windows drive/UNC path inside a configured allowed root must not be blanket-rejected.

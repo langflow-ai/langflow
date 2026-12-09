@@ -15,7 +15,9 @@ guard.
 
 from __future__ import annotations
 
+import asyncio
 import re
+import threading
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
@@ -48,9 +50,235 @@ def _make_backend(
     # ``_build_vector_store`` can run without touching variable_service.
     backend._resolved_url = "https://example.local:9200"
     backend._resolved_username = "admin"
-    backend._resolved_password = "secret"  # noqa: S105 — test fixture  # pragma: allowlist secret
+    backend._resolved_password = uuid4().hex
     backend._secrets_resolved = True
     return backend
+
+
+class _OpenSearchReadError(Exception):
+    """The transport error fields exposed by opensearch-py."""
+
+    def __init__(self, status_code: int, error: str) -> None:
+        super().__init__(error)
+        self.status_code = status_code
+        self.error = error
+
+
+async def test_id_lookup_reads_current_documents_without_a_scan(tmp_path):
+    backend = _make_backend(tmp_path)
+    backend._vector_store = MagicMock()
+    backend._os_client = MagicMock()
+    backend._os_index = "test_index"
+    backend._os_text_field = "legacy_text"
+    backend._os_client.mget.return_value = {
+        "docs": [
+            {"_id": "one", "found": True, "_source": {"text": "stored", "metadata": {"job_id": "prior"}}},
+            {"_id": "missing", "found": False},
+        ]
+    }
+    documents = await backend.get_documents_by_ids(["one", "missing", "one"])
+    assert [(doc.id, doc.page_content, doc.metadata) for doc in documents] == [("one", "stored", {"job_id": "prior"})]
+    backend._os_client.mget.assert_called_once_with(index="test_index", body={"ids": ["one", "missing"]})
+    backend._os_client.search.assert_not_called()
+
+
+async def test_id_lookup_treats_per_document_missing_index_as_empty(tmp_path):
+    backend = _make_backend(tmp_path)
+    backend._vector_store = MagicMock()
+    backend._os_client = MagicMock()
+    backend._os_index = "test_index"
+    backend._os_client.mget.return_value = {
+        "docs": [
+            {
+                "_index": "test_index",
+                "_id": doc_id,
+                "error": {
+                    "type": "index_not_found_exception",
+                    "reason": "no such index [test_index]",
+                    "index": "test_index",
+                },
+            }
+            for doc_id in ["one", "two"]
+        ]
+    }
+    assert await backend.get_documents_by_ids(["one", "two"]) == []
+
+
+@pytest.mark.parametrize("error_type", ["unavailable", "security_exception", "search_context_missing_exception"])
+@pytest.mark.parametrize("missing_index_first", [False, True])
+async def test_id_lookup_does_not_treat_a_partial_failure_as_missing(tmp_path, error_type, missing_index_first):
+    backend = _make_backend(tmp_path)
+    backend._vector_store = MagicMock()
+    backend._os_client = MagicMock()
+    backend._os_index = "test_index"
+    results = [{"_id": "one", "error": {"type": error_type}}]
+    if missing_index_first:
+        results.insert(0, {"_id": "missing", "error": {"type": "index_not_found_exception"}})
+    backend._os_client.mget.return_value = {"docs": results}
+    with pytest.raises(RuntimeError, match="could not check"):
+        await backend.get_documents_by_ids(["one"])
+
+
+@pytest.mark.parametrize("operation", ["count", "iter_documents", "get_documents_by_ids"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError("remote unavailable"),
+        _OpenSearchReadError(401, "security_exception"),
+        _OpenSearchReadError(403, "security_exception"),
+        _OpenSearchReadError(404, "Not Found"),
+        _OpenSearchReadError(404, "search_context_missing_exception"),
+    ],
+)
+async def test_remote_read_propagates_failure(tmp_path, operation, error):
+    backend = _make_backend(tmp_path)
+    backend._vector_store = MagicMock()
+    backend._os_client = MagicMock()
+    backend._os_client.count.side_effect = error
+    backend._os_client.mget.side_effect = error
+    backend._os_index = "test_index"
+    backend._os_vector_field = DEFAULT_VECTOR_FIELD
+    backend._os_text_field = DEFAULT_TEXT_FIELD
+    if operation == "count":
+        with pytest.raises(type(error), match=str(error)):
+            await backend.count()
+    elif operation == "iter_documents":
+        with patch("opensearchpy.helpers.scan", side_effect=error), pytest.raises(type(error), match=str(error)):
+            _ = [batch async for batch in backend.iter_documents()]
+    else:
+        with pytest.raises(type(error), match=str(error)):
+            await backend.get_documents_by_ids(["one"])
+
+
+async def test_missing_index_is_an_empty_store(tmp_path):
+    backend = _make_backend(tmp_path)
+    error = _OpenSearchReadError(404, "index_not_found_exception")
+    backend._vector_store = MagicMock()
+    backend._os_client = MagicMock()
+    backend._os_client.count.side_effect = error
+    backend._os_client.mget.side_effect = error
+    backend._os_index = "test_index"
+    backend._os_vector_field = DEFAULT_VECTOR_FIELD
+    backend._os_text_field = DEFAULT_TEXT_FIELD
+    assert await backend.count() == 0
+    assert await backend.get_documents_by_ids(["one"]) == []
+    with patch("opensearchpy.helpers.scan", side_effect=error):
+        assert [batch async for batch in backend.iter_documents()] == []
+
+
+@pytest.mark.parametrize("batch_size", [1, 2])
+async def test_scan_failure_after_a_hit_is_not_successful_completion(tmp_path, batch_size):
+    backend = _make_backend(tmp_path)
+    backend._os_client = MagicMock()
+    backend._os_index = "test_index"
+    backend._os_vector_field = DEFAULT_VECTOR_FIELD
+    backend._os_text_field = DEFAULT_TEXT_FIELD
+    closed = threading.Event()
+
+    def interrupted_scan(*_args, **_kwargs):
+        try:
+            yield {"_id": "first", "_source": {"text": "first chunk"}}
+            raise _OpenSearchReadError(404, "index_not_found_exception")
+        finally:
+            closed.set()
+
+    with (
+        patch("opensearchpy.helpers.scan", side_effect=interrupted_scan),
+        pytest.raises(_OpenSearchReadError, match="index_not_found_exception"),
+    ):
+        _ = [batch async for batch in backend.iter_documents(batch_size=batch_size)]
+    assert closed.is_set()
+
+
+async def test_count_rejects_partial_shard_failure(tmp_path):
+    backend = _make_backend(tmp_path)
+    backend._os_client = MagicMock()
+    backend._os_client.count.return_value = {"count": 0, "_shards": {"total": 2, "successful": 1, "failed": 1}}
+    backend._os_index = "test_index"
+    with pytest.raises(RuntimeError, match="did not complete"):
+        await backend.count()
+
+
+@pytest.mark.no_blockbuster
+@pytest.mark.parametrize("operation", ["delete_by", "delete_collection", "embedded_write"])
+async def test_cancelled_remote_mutation_drains_native_worker(tmp_path, operation):
+    from lfx.base.knowledge_bases.backends.base import IngestedDocument
+
+    backend = _make_backend(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+    completed = threading.Event()
+
+    def blocked_request(*_args, **_kwargs):
+        started.set()
+        assert release.wait(5)
+        completed.set()
+        return {"acknowledged": True, "deleted": 1, "failures": [], "timed_out": False}
+
+    client = MagicMock()
+    client.indices.delete.side_effect = blocked_request
+    client.delete_by_query.side_effect = blocked_request
+    backend._os_client = client
+    backend._os_index = "test_index"
+    backend._vector_store = MagicMock(bulk_size=500)
+    backend._vector_store.add_embeddings.side_effect = blocked_request
+    if operation == "embedded_write":
+        pending = backend._write_embedded(["id"], [IngestedDocument(id="id", content="text", embedding=[1.0])])
+    elif operation == "delete_by":
+        pending = backend.delete_by({"session_id": "session"})
+    else:
+        pending = backend.delete_collection()
+    task = asyncio.create_task(pending)
+    try:
+        assert await asyncio.to_thread(started.wait, 2)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done(), "The native request must drain before the coroutine releases its fence"
+        assert not completed.is_set()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert completed.is_set()
+
+
+@pytest.mark.parametrize("operation", ["delete_by", "delete_collection"])
+async def test_remote_delete_propagates_transport_failure(tmp_path, operation):
+    backend = _make_backend(tmp_path)
+    client = MagicMock()
+    client.indices.delete.side_effect = OSError("remote unavailable")
+    client.delete_by_query.side_effect = OSError("remote unavailable")
+    backend._os_client = client
+    backend._os_index = "test_index"
+    pending = backend.delete_by({"session_id": "session"}) if operation == "delete_by" else backend.delete_collection()
+    with pytest.raises(OSError, match="remote unavailable"):
+        await pending
+
+
+@pytest.mark.parametrize("result", [{"timed_out": True}, {"failures": [{}]}, {"version_conflicts": 1}])
+async def test_document_delete_rejects_partial_success(tmp_path, result):
+    backend = _make_backend(tmp_path)
+    backend._os_client = MagicMock()
+    backend._os_client.delete_by_query.return_value = result
+    backend._os_index = "test_index"
+    with pytest.raises(RuntimeError, match="did not complete"):
+        await backend.delete_by({"session_id": "session"})
+
+
+async def test_collection_delete_initializes_fresh_client_and_requires_acknowledgement(tmp_path):
+    backend = OpenSearchBackend(kb_name="test", kb_path=tmp_path)
+    client = MagicMock()
+    client.indices.delete.return_value = {"acknowledged": False}
+
+    async def initialize():
+        backend._os_client = client
+        backend._os_index = "test_index"
+
+    backend.ensure_ready = AsyncMock(side_effect=initialize)
+    with pytest.raises(RuntimeError, match="did not acknowledge"):
+        await backend.delete_collection()
+    backend.ensure_ready.assert_awaited_once()
+    client.indices.delete.assert_called_once_with(index="test_index", ignore_unavailable=True)
 
 
 class TestOpenSearchBackendVectorFieldDefault:
@@ -110,6 +338,115 @@ class TestOpenSearchBackendVectorFieldDefault:
         assert backend._os_vector_field == "embedding"
 
 
+class TestOpenSearchDistanceMetric:
+    """Relocation must compare the actual index metric, including legacy indexes."""
+
+    @pytest.mark.parametrize(
+        ("field", "expected"),
+        [
+            ({"method": {"space_type": "l2"}}, "l2"),
+            ({"method": {"space_type": "cosinesimil"}}, "cosine"),
+            ({"space_type": "innerproduct", "method": {"name": "hnsw"}}, "inner_product"),
+            ({"space_type": "l1"}, "l1"),
+        ],
+    )
+    async def test_existing_mapping_overrides_config(self, tmp_path, field, expected):
+        backend = _make_backend(
+            tmp_path, {"index_name": "test_index", "space_type": "cosinesimil", "vector_field": "legacy_field"}
+        )
+        client = MagicMock()
+        client.indices.get_mapping.return_value = {
+            "test_index": {"mappings": {"properties": {"vector_field": {"type": "knn_vector", **field}}}}
+        }
+        with (
+            patch("opensearchpy.OpenSearch", return_value=client),
+            patch("langchain_community.vectorstores.OpenSearchVectorSearch", MagicMock()),
+        ):
+            assert await backend.get_distance_metric() == expected
+        client.indices.get_mapping.assert_called_once_with(index="test_index")
+
+    async def test_missing_index_uses_configured_metric(self, tmp_path):
+        from opensearchpy.exceptions import NotFoundError
+
+        backend = _make_backend(tmp_path, {"index_name": "test_index", "space_type": "innerproduct"})
+        backend._os_client = MagicMock()
+        backend._os_index = "test_index"
+        backend._os_client.indices.get_mapping.side_effect = NotFoundError(404, "index_not_found_exception", {})
+        assert await backend.get_distance_metric() == "inner_product"
+
+    @pytest.mark.parametrize("error", ["Not Found", "search_context_missing_exception"])
+    async def test_unrelated_404_does_not_use_configured_metric(self, tmp_path, error):
+        from opensearchpy.exceptions import NotFoundError
+
+        backend = _make_backend(tmp_path, {"index_name": "test_index", "space_type": "innerproduct"})
+        backend._os_client = MagicMock()
+        backend._os_index = "test_index"
+        backend._os_client.indices.get_mapping.side_effect = NotFoundError(404, error, {})
+        with pytest.raises(NotFoundError, match=error):
+            await backend.get_distance_metric()
+
+    @pytest.mark.parametrize(
+        "mapping",
+        [
+            {},
+            {"mappings": {"properties": {"vector_field": {"type": "float"}}}},
+            {"mappings": {"properties": {"vector_field": {"type": "knn_vector", "model_id": "trained"}}}},
+            {
+                "mappings": {
+                    "properties": {
+                        "vector_field": {
+                            "type": "knn_vector",
+                            "space_type": "l2",
+                            "method": {"space_type": "cosinesimil"},
+                        }
+                    }
+                }
+            },
+        ],
+    )
+    async def test_indeterminate_existing_mapping_is_rejected(self, tmp_path, mapping):
+        backend = _make_backend(tmp_path)
+        backend._os_client = MagicMock()
+        backend._os_index = "test_index"
+        backend._os_client.indices.get_mapping.return_value = {"test_index": mapping}
+        with pytest.raises(ValueError, match="Cannot determine"):
+            await backend.get_distance_metric()
+
+    async def test_mapping_transport_error_is_not_a_missing_index(self, tmp_path):
+        backend = _make_backend(tmp_path)
+        backend._os_client = MagicMock()
+        backend._os_index = "test_index"
+        backend._os_client.indices.get_mapping.side_effect = OSError("remote unavailable")
+        with pytest.raises(OSError, match="remote unavailable"):
+            await backend.get_distance_metric()
+
+
+@pytest.mark.parametrize("write", ["ingest", "copy"])
+async def test_writes_pass_configured_metric_even_after_store_was_built(tmp_path, write):
+    from langchain_core.documents import Document
+    from lfx.base.knowledge_bases.backends.base import IngestedDocument
+
+    backend = _make_backend(tmp_path, {"index_name": "test_index", "space_type": "cosinesimil"})
+    store = MagicMock(bulk_size=500)
+    store.aadd_documents = AsyncMock()
+    backend._vector_store = store
+    if write == "ingest":
+        docs = [Document(id="chunk", page_content="doc")]
+        await backend.add_documents(docs)
+        # Each chunk also carries its own id in metadata, for the per-job read's sort.
+        store.aadd_documents.assert_awaited_once_with(
+            [Document(id="chunk", page_content="doc", metadata={"kb_chunk_id": "chunk"})],
+            ids=["chunk"],
+            space_type="cosinesimil",
+        )
+    else:
+        docs = [IngestedDocument(id="chunk", content="doc", embedding=[1.0, 0.0])]
+        await backend.add_embedded_documents(docs)
+        store.add_embeddings.assert_called_once_with(
+            [("doc", [1.0, 0.0])], metadatas=[{"kb_chunk_id": "chunk"}], ids=["chunk"], space_type="cosinesimil"
+        )
+
+
 # OpenSearch index names: lowercase, none of ``\\ / * ? " < > | , # :`` or
 # whitespace, no leading ``- _ + .``, at most 255 bytes.
 _VALID_INDEX_NAME = re.compile(r"^(?![-_+.])[^A-Z\\/*?\"<>|,#:\s]{1,255}$")
@@ -134,7 +471,7 @@ class TestOpenSearchIndexIsolation:
         )
         backend._resolved_url = "https://example.local:9200"
         backend._resolved_username = "admin"
-        backend._resolved_password = "secret"  # noqa: S105 — test fixture  # pragma: allowlist secret
+        backend._resolved_password = uuid4().hex
         backend._secrets_resolved = True
         return backend
 
@@ -446,6 +783,30 @@ class TestOpenSearchIterDocumentsEmbeddings:
 
         assert captured.get("_source_excludes") == ["chunk_embedding", "vector_field"]
 
+    @pytest.mark.asyncio
+    async def test_iter_documents_asks_for_source_when_embeddings_are_requested(self, tmp_path: Path) -> None:
+        # OpenSearch 3.8+ can strip knn_vector fields from every response (the
+        # knn_default_excludes processor) unless the request sets _source itself,
+        # so a read that needs the vectors must send _source=true.
+        backend = _make_backend(tmp_path)
+        fake_hits = [{"_id": "x", "_source": {"text": "c", "metadata": {}, "vector_field": [0.1]}}]
+        captured: dict = {}
+
+        def _fake_scan(_client, **kwargs):
+            captured.update(kwargs)
+            return (hit for hit in fake_hits)
+
+        with (
+            patch("opensearchpy.OpenSearch", return_value=MagicMock()),
+            patch("langchain_community.vectorstores.OpenSearchVectorSearch", MagicMock()),
+            patch("opensearchpy.helpers.scan", side_effect=_fake_scan),
+        ):
+            _ = backend.vector_store
+            _ = [batch async for batch in backend.iter_documents(include_embeddings=True)]
+
+        assert captured.get("_source") is True
+        assert "_source_excludes" not in captured
+
 
 class TestOpenSearchSimilaritySearchFilterHandling:
     """Pin the ``filter`` kwarg behaviour of ``similarity_search``.
@@ -500,6 +861,17 @@ class TestOpenSearchSimilaritySearchFilterHandling:
         fake_vs = MagicMock()
         fake_vs.asimilarity_search = AsyncMock(return_value=[])
         backend._vector_store = fake_vs
+        # What dynamic mapping gives a string: analyzed text plus a keyword copy.
+        backend._os_index = "idx"
+        backend._os_client = MagicMock()
+        backend._os_client.indices.get_field_mapping.return_value = {
+            "idx": {
+                "mappings": {
+                    "metadata.session_id": {"mapping": {"session_id": {"type": "text"}}},
+                    "metadata.session_id.keyword": {"mapping": {"keyword": {"type": "keyword"}}},
+                }
+            }
+        }
 
         await backend.similarity_search(query="hi", k=3, filter={"session_id": "s1"})
 
@@ -509,10 +881,8 @@ class TestOpenSearchSimilaritySearchFilterHandling:
                 "must": [
                     {
                         "bool": {
-                            "should": [
-                                {"match": {"session_id": "s1"}},
-                                {"match": {"metadata.session_id": "s1"}},
-                            ],
+                            # Only the layout the index maps: LangChain nests metadata.
+                            "should": [{"term": {"metadata.session_id.keyword": "s1"}}],
                             "minimum_should_match": 1,
                         }
                     }
@@ -521,7 +891,42 @@ class TestOpenSearchSimilaritySearchFilterHandling:
         }
         # The retrieval filter and the delete rollback path must produce the
         # exact same translation so they can never drift.
-        assert forwarded == backend._translate_where({"session_id": "s1"})
+        assert forwarded == await backend._exact_where(backend._os_client, {"session_id": "s1"})
+
+    @pytest.mark.asyncio
+    async def test_a_dropped_index_forgets_the_fields_it_mapped(self, tmp_path: Path) -> None:
+        # A new index can map the same key differently. Do not reuse the old exact field.
+        backend = _make_backend(tmp_path)
+        backend._os_index = "idx"
+        client = backend._os_client = MagicMock()
+        client.indices.delete.return_value = {"acknowledged": True}
+        backend.ensure_ready = AsyncMock()
+        client.indices.get_field_mapping.return_value = {
+            "idx": {
+                "mappings": {
+                    "metadata.end_user_id": {"mapping": {"end_user_id": {"type": "text"}}},
+                    "metadata.end_user_id.keyword": {"mapping": {"keyword": {"type": "keyword"}}},
+                }
+            }
+        }
+        assert await backend._exact_fields(client, "end_user_id") == ("metadata.end_user_id.keyword",)
+
+        await backend.delete_collection()
+        client.indices.get_field_mapping.return_value = {
+            "idx": {"mappings": {"metadata.end_user_id": {"mapping": {"end_user_id": {"type": "date"}}}}}
+        }
+        with pytest.raises(ValueError, match="unnormalized keyword"):
+            await backend._exact_fields(client, "end_user_id")
+
+    def test_a_filter_matches_numbers_exactly_and_refuses_strings_the_keyword_copy_skips(self) -> None:
+        from lfx.base.knowledge_bases.backends.opensearch import KEYWORD_IGNORE_ABOVE, OpenSearchBackend
+
+        assert OpenSearchBackend._translate_where({"page": 3})["bool"]["must"][0]["bool"]["should"] == [
+            {"term": {"page": 3}},
+            {"term": {"metadata.page": 3}},
+        ]
+        with pytest.raises(ValueError, match="longer than"):
+            OpenSearchBackend._translate_where({"end_user_id": "u" * (KEYWORD_IGNORE_ABOVE + 1)})
 
     @pytest.mark.asyncio
     async def test_with_scores_routes_to_score_method_and_drops_none_filter(self, tmp_path: Path) -> None:
@@ -588,7 +993,7 @@ class TestOpenSearchSSRFProtection:
         from lfx.utils.ssrf_protection import SSRFProtectionError
 
         backend = self._backend(tmp_path, "http://169.254.169.254/latest/meta-data/")
-        with pytest.raises(SSRFProtectionError, match="blocked"):
+        with pytest.raises(SSRFProtectionError, match="not allowed"):
             await backend._resolve_secrets()
 
     @pytest.mark.usefixtures("ssrf_env")
@@ -596,7 +1001,7 @@ class TestOpenSearchSSRFProtection:
         from lfx.utils.ssrf_protection import SSRFProtectionError
 
         backend = self._backend(tmp_path, "http://10.0.0.5:9200")
-        with pytest.raises(SSRFProtectionError, match="blocked"):
+        with pytest.raises(SSRFProtectionError, match="not allowed"):
             await backend._resolve_secrets()
 
     @pytest.mark.usefixtures("ssrf_env")
@@ -606,7 +1011,7 @@ class TestOpenSearchSSRFProtection:
         backend = self._backend(tmp_path, "http://opensearch.internal:9200")
         with (
             patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["10.1.2.3"]),
-            pytest.raises(SSRFProtectionError, match="blocked"),
+            pytest.raises(SSRFProtectionError, match="not allowed"),
         ):
             await backend._resolve_secrets()
 
@@ -635,7 +1040,7 @@ class TestOpenSearchSSRFProtection:
         result = await backend.test_connection()
         assert result.ok is False
         assert result.details["type"] == "SSRFProtectionError"
-        assert "blocked" in result.message
+        assert "not allowed" in result.message
 
     @pytest.mark.usefixtures("ssrf_env")
     async def test_blocked_url_is_never_stashed_for_later_paths(self, tmp_path: Path) -> None:
@@ -686,7 +1091,7 @@ class TestOpenSearchDestinationPolicy:
         backend = self._backend(tmp_path, "https://rebind.attacker.example:9200", "variable")
         with (
             patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["93.184.216.34"]),
-            pytest.raises(SSRFProtectionError, match="not an approved destination"),
+            pytest.raises(SSRFProtectionError, match="not allowed"),
         ):
             await backend._resolve_secrets()
         assert getattr(backend, "_resolved_url", None) is None
@@ -713,4 +1118,154 @@ class TestOpenSearchDestinationPolicy:
             result = await backend.test_connection()
         assert result.ok is False
         assert result.details["type"] == "SSRFProtectionError"
-        assert "not an approved destination" in result.message
+        assert "not allowed" in result.message
+
+
+class TestJobReadSortField:
+    """Which field the per-job read sorts on, without a live cluster."""
+
+    @staticmethod
+    def _backend(
+        tmp_path, *, mapped: bool, missing: int = 0, mapping_error: Exception | None = None, tied: bool = False
+    ):
+        from lfx.base.knowledge_bases.backends.opensearch import CHUNK_ID_SORT_FIELD
+
+        backend = _make_backend(tmp_path)
+        backend._os_index = "test_index"
+        client = MagicMock()
+        if mapping_error is not None:
+            client.indices.get_field_mapping.side_effect = mapping_error
+        else:
+            client.indices.get_field_mapping.return_value = {
+                "test_index": {"mappings": {CHUNK_ID_SORT_FIELD: {"mapping": {}}} if mapped else {}}
+            }
+        client.count.return_value = {"count": missing}
+        client.search.return_value = {
+            "aggregations": {"tie": {"buckets": [{"key": "c1", "doc_count": 3}] if tied else []}}
+        }
+        return backend, client
+
+    async def test_every_chunk_carrying_the_field_sorts_on_it(self, tmp_path):
+        from lfx.base.knowledge_bases.backends.opensearch import CHUNK_ID_SORT_FIELD
+
+        backend, client = self._backend(tmp_path, mapped=True)
+        assert await backend._job_sort_field(client, {"match_all": {}}) == CHUNK_ID_SORT_FIELD
+
+    async def test_chunks_sharing_one_id_sort_on_the_unique_id(self, tmp_path):
+        # QA L9: 1,500 chunks with one kb_chunk_id read 500, because search_after skipped the tie.
+        backend, client = self._backend(tmp_path, mapped=True, tied=True)
+        assert await backend._job_sort_field(client, {"match_all": {}}) == "_id"
+
+    async def test_a_chunk_without_the_field_keeps_the_id_sort(self, tmp_path):
+        backend, client = self._backend(tmp_path, mapped=True, missing=3)
+        assert await backend._job_sort_field(client, {"match_all": {}}) == "_id"
+
+    @pytest.mark.parametrize("missing", [0, 3])
+    async def test_a_partial_missing_field_count_stops_the_job_read(self, tmp_path, missing):
+        backend, client = self._backend(tmp_path, mapped=True, missing=missing)
+        backend._os_client = client
+        backend._os_text_field = DEFAULT_TEXT_FIELD
+        backend._os_vector_field = DEFAULT_VECTOR_FIELD
+        client.count.return_value = {
+            "count": missing,
+            "_shards": {"total": 2, "successful": 1, "failed": 1},
+        }
+        client.search.return_value = {"hits": {"hits": []}, "_shards": {"total": 2, "successful": 2, "failed": 0}}
+
+        with pytest.raises(RuntimeError, match="OpenSearch count did not complete on all shards"):
+            await anext(backend.iter_job_documents("job-a"))
+
+        client.search.assert_not_called()
+
+    async def test_an_index_that_never_mapped_the_field_keeps_the_id_sort(self, tmp_path):
+        backend, client = self._backend(tmp_path, mapped=False)
+        assert await backend._job_sort_field(client, {"match_all": {}}) == "_id"
+        client.count.assert_not_called()
+
+    async def test_a_mapping_lookup_that_fails_keeps_the_id_sort(self, tmp_path):
+        backend, client = self._backend(tmp_path, mapped=True, mapping_error=OSError("no index"))
+        assert await backend._job_sort_field(client, {"match_all": {}}) == "_id"
+
+
+async def test_reads_by_id_do_not_hand_back_the_chunk_id_field(tmp_path):
+    from lfx.base.knowledge_bases.backends.opensearch import CHUNK_ID_KEY
+
+    backend = _make_backend(tmp_path)
+    backend._vector_store = MagicMock()
+    backend._os_index = "test_index"
+    backend._os_text_field = "text"
+    backend._os_client = MagicMock()
+    backend._os_client.mget.return_value = {
+        "docs": [{"_id": "a", "found": True, "_source": {"text": "t", "metadata": {"job_id": "j", CHUNK_ID_KEY: "a"}}}]
+    }
+
+    [doc] = await backend.get_documents_by_ids(["a"])
+
+    assert doc.metadata == {"job_id": "j"}
+
+
+async def test_a_key_mapped_only_as_analyzed_text_is_refused_rather_than_matched_loosely(tmp_path) -> None:
+    """A term on analyzed text matches nothing and a phrase matches others; neither is an exact delete."""
+    backend = _make_backend(tmp_path)
+    backend._os_index = "idx"
+    client = MagicMock()
+    client.indices.get_field_mapping.return_value = {
+        "idx": {"mappings": {"metadata.session_id": {"mapping": {"session_id": {"type": "text"}}}}}
+    }
+
+    with pytest.raises(ValueError, match="only as analyzed text"):
+        await backend._exact_where(client, {"session_id": "session-a"})
+
+
+async def test_a_date_mapped_key_is_matched_on_the_field_itself(tmp_path) -> None:
+    backend = _make_backend(tmp_path)
+    backend._os_index = "idx"
+    client = MagicMock()
+    client.indices.get_field_mapping.return_value = {
+        "idx": {"mappings": {"metadata.published_at": {"mapping": {"published_at": {"type": "date"}}}}}
+    }
+
+    where = await backend._exact_where(client, {"published_at": "2024-05-01"})
+
+    assert where["bool"]["must"][0]["bool"]["should"] == [{"term": {"metadata.published_at": "2024-05-01"}}]
+
+
+@pytest.mark.parametrize("mapping", [{"type": "date"}, {"type": "keyword", "normalizer": "lowercase"}])
+async def test_erasure_rejects_an_identity_mapping_that_can_merge_distinct_ids(tmp_path, mapping) -> None:
+    backend = _make_backend(tmp_path)
+    backend._os_index = "idx"
+    client = backend._os_client = MagicMock()
+    client.indices.get_field_mapping.return_value = {
+        "idx": {
+            "mappings": {
+                "end_user_id": {"mapping": {"end_user_id": {"type": "keyword"}}},
+                "metadata.end_user_id": {"mapping": {"end_user_id": mapping}},
+            }
+        }
+    }
+
+    with pytest.raises(ValueError, match="unnormalized keyword"):
+        await backend.delete_by({"end_user_id": "2024-05-01"})
+
+    client.delete_by_query.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "search_status",
+    [{"timed_out": True, "_shards": {"failed": 0}}, {"timed_out": False, "_shards": {"failed": 1}}],
+)
+async def test_staging_merge_leaves_the_index_intact_after_a_partial_search(search_status) -> None:
+    from lfx.base.knowledge_bases.backends.opensearch import OpenSearchBackend
+
+    client = MagicMock()
+    client.indices.refresh.return_value = {"_shards": {"failed": 0}}
+    client.search.return_value = {
+        **search_status,
+        "hits": {"hits": [], "total": {"value": 0, "relation": "eq"}},
+    }
+
+    with pytest.raises(RuntimeError, match="did not complete the search"):
+        await OpenSearchBackend._merge_slice(client, source="staged", target="live", limit=10)
+
+    client.bulk.assert_not_called()
+    client.indices.delete.assert_not_called()

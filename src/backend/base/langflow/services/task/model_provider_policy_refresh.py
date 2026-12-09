@@ -19,6 +19,20 @@ from langflow.services.model_provider_policy import (
 DEFAULT_MODEL_PROVIDER_POLICY_REFRESH_INTERVAL_SECONDS = 10.0
 
 
+def _integration_policy_managed_externally() -> bool:
+    """Return whether a plugin owns the integration ceiling.
+
+    A host without a registered integration policy service owns nothing
+    externally, which keeps this predicate false and the worker running.
+    """
+    from lfx.services.deps import get_integration_policy_service
+
+    try:
+        return get_integration_policy_service().external_approved_integration_provider_ids is not None
+    except (TypeError, ImportError):
+        return False
+
+
 class ModelProviderPolicyRefreshWorker:
     """Poll the durable policy version so every backend worker converges."""
 
@@ -44,9 +58,17 @@ class ModelProviderPolicyRefreshWorker:
         service = get_model_provider_policy_service()
         if service.external_approved_provider_ids is not None:
             catalog_service = get_catalog_policy_service()
-            if catalog_service.external_policy_snapshot is not None:
+            # The worker refreshes one shared bundle, so it may only stand down
+            # when every decision the bundle carries is owned by a plugin. An
+            # integration ceiling Langflow still owns keeps the worker running.
+            if (
+                catalog_service.external_policy_snapshot is not None
+                and _integration_policy_managed_externally()
+                and get_policy_bundle_service().snapshot.approved_trigger_kinds is None
+            ):
                 await logger.adebug(
-                    "Policy-bundle refresh worker not started: provider and catalog policies are externally managed"
+                    "Policy-bundle refresh worker not started: provider, catalog, and integration policies "
+                    "are externally managed"
                 )
                 return
 
@@ -97,7 +119,12 @@ class ModelProviderPolicyRefreshWorker:
             async with session_scope() as session:
                 state = await get_model_provider_policy_state(session)
             deny_all_required = bool(state.approved_provider_ids)
-            return apply_model_provider_policy_state(state, invalidate_external=False)
+            changed = apply_model_provider_policy_state(state, invalidate_external=False)
+            from langflow.services.triggers.policy import pause_disallowed_triggers
+
+            async with session_scope() as session:
+                paused = await pause_disallowed_triggers(session)
+            return changed or bool(paused)
         except Exception as exc:  # noqa: BLE001
             deny_all_required = deny_all_required or isinstance(exc, ModelProviderPolicyNotInitializedError)
             service = get_model_provider_policy_service()
@@ -112,6 +139,19 @@ class ModelProviderPolicyRefreshWorker:
                     changed = bundle_service.mark_source_unavailable()
                     if changed:
                         service.invalidate()
+            # A deployment can govern integrations while leaving model providers
+            # unrestricted. Expire integration allows even if the model service
+            # already marked the shared source unavailable above.
+            bundle_service = get_policy_bundle_service()
+            snapshot = bundle_service.snapshot
+            if snapshot.approved_trigger_kinds is not None:
+                changed = bundle_service.mark_source_unavailable() or changed
+            if snapshot.approved_integration_provider_ids is not None or snapshot.blocked_integration_action_keys:
+                from lfx.services.deps import get_integration_policy_service
+
+                changed = bundle_service.mark_source_unavailable() or changed
+                with contextlib.suppress(TypeError, ImportError):
+                    get_integration_policy_service().invalidate()
             with contextlib.suppress(Exception):
                 await logger.aerror(f"Model-provider policy refresh failed: {exc}")
             return changed

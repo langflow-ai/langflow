@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -14,7 +14,7 @@ from lfx.log.logger import logger
 from langflow.services.auth.context import (
     current_auth_context_for_audit,
     current_auth_context_for_authz,
-    current_auth_is_api_key,
+    current_auth_is_restricted_api_key,
 )
 from langflow.services.authorization import audit as _audit
 from langflow.services.authorization.access_ceiling import (
@@ -22,6 +22,8 @@ from langflow.services.authorization.access_ceiling import (
     get_current_external_access_context,
 )
 from langflow.services.authorization.actions import (
+    ConnectionAction,
+    DatasetAction,
     DeploymentAction,
     FileAction,
     FlowAction,
@@ -32,11 +34,14 @@ from langflow.services.authorization.actions import (
     VariableAction,
     VoiceAction,
 )
+from langflow.services.authorization.refusal import mark_authorization_refusal
 from langflow.services.deps import get_authorization_service, get_settings_service
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import AsyncIterator, Iterator, Sequence
     from uuid import UUID
+
+    from sqlmodel.ext.asyncio.session import AsyncSession
 
     from langflow.services.database.models.user.model import User, UserRead
 
@@ -46,10 +51,12 @@ _ACTION_ENUMS = (
     DeploymentAction,
     ProjectAction,
     KnowledgeBaseAction,
+    DatasetAction,
     VariableAction,
     FileAction,
     ShareAction,
     ProviderAccountAction,
+    ConnectionAction,
     VoiceAction,
 )
 
@@ -64,6 +71,7 @@ _OWNER_CONTEXT_KEYS = (
     "file_user_id",
     "share_user_id",
     "provider_account_user_id",
+    "connection_owner_id",
     "voice_user_id",
 )
 
@@ -95,6 +103,28 @@ def _auth_audit_details() -> dict[str, str]:
 _capability_probe: ContextVar[bool] = ContextVar("langflow_authz_capability_probe", default=False)
 
 
+@asynccontextmanager
+async def audit_guard_in_transaction(session: AsyncSession) -> AsyncIterator[None]:
+    """Audit a locked permission recheck without waiting on a second DB writer.
+
+    Durable allows commit with the caller's mutation. A denial first releases
+    the lock, then persists its audit through the normal writer before raising.
+    """
+    decisions: list[dict[str, Any]] = []
+    try:
+        with _audit.collect_guard_decisions(decisions):
+            yield
+    except Exception:
+        await session.rollback()
+        for decision in decisions:
+            await _audit.audit_decision(**decision)
+        raise
+    else:
+        for decision in decisions:
+            if not _audit.stage_audit_decision(session=session, **decision):
+                await _audit.audit_decision(**decision)
+
+
 @contextmanager
 def capability_probe() -> Iterator[None]:
     """Evaluate permissions for a UI capability answer without auditing the check.
@@ -110,6 +140,11 @@ def capability_probe() -> Iterator[None]:
         yield
     finally:
         _capability_probe.reset(token)
+
+
+def is_decision_audit_suppressed() -> bool:
+    """True while a check runs that must leave no decision row, for plugins that write their own."""
+    return _capability_probe.get()
 
 
 async def _audit_suppressed() -> None:
@@ -136,33 +171,36 @@ def _audit_guard_decision(
     """
     if _capability_probe.get():
         return _audit_suppressed()
-    return _audit.audit_decision(
-        user_id=user_id,
-        action=action,
-        obj=obj,
-        result=result,
-        details={**(details or {}), "event": _audit.AUDIT_EVENT_DECISION},
-    )
+    if result == _audit.AUDIT_DENY and current_auth_is_restricted_api_key():
+        details = {"reason": "api_key_or_owner_access_denied", **(details or {})}
+    decision: dict[str, Any] = {
+        "user_id": user_id,
+        "action": action,
+        "obj": obj,
+        "result": result,
+        "details": {**(details or {}), "event": _audit.AUDIT_EVENT_DECISION},
+    }
+    return _audit.audit_decision(**decision)
 
 
 async def _api_key_scopes_require_plugin_enforcement() -> bool:
     """Return True when owner override must not hide API-key caveats."""
-    if not current_auth_is_api_key():
-        return False
+    return current_auth_is_restricted_api_key()
 
-    settings = get_settings_service()
-    if not settings.auth_settings.AUTHZ_ENABLED:
-        return False
 
-    authz = get_authorization_service()
-    supports_api_key_scopes = getattr(authz, "supports_api_key_scopes", None)
-    if supports_api_key_scopes is None:
-        return False
+async def require_api_key_scope_support() -> None:
+    """Refuse scoped credentials when their restrictions cannot be enforced."""
+    if not current_auth_is_restricted_api_key():
+        return
     try:
-        return bool(await supports_api_key_scopes())
+        settings = get_settings_service()
+        authz = get_authorization_service()
+        supported = getattr(authz, "supports_api_key_scopes", None)
+        if settings.auth_settings.AUTHZ_ENABLED and supported is not None and await supported():
+            return
     except Exception:  # noqa: BLE001
-        logger.exception("Authorization plugin failed API-key scope capability check; preserving owner override")
-        return False
+        logger.exception("Authorization plugin failed API-key scope capability check")
+    raise mark_authorization_refusal(HTTPException(status_code=403, detail=_DEFAULT_DENY_DETAIL))
 
 
 async def should_apply_owner_override() -> bool:
@@ -175,10 +213,12 @@ def _coerce_action(
     | FlowAction
     | ProjectAction
     | KnowledgeBaseAction
+    | DatasetAction
     | VariableAction
     | FileAction
     | ShareAction
     | ProviderAccountAction
+    | ConnectionAction
     | VoiceAction
     | str,
 ) -> str:
@@ -226,6 +266,17 @@ async def ensure_permission(
         if owner_key in merged_context and merged_context[owner_key] is not None:
             audit_details[owner_key] = str(merged_context[owner_key])
 
+    try:
+        await require_api_key_scope_support()
+    except HTTPException:
+        await _audit_guard_decision(
+            user_id=user.id,
+            action=audit_action,
+            obj=obj,
+            result=_audit.AUDIT_DENY,
+            details={**audit_details, "reason": "api_key_scope_enforcement_unavailable"},
+        )
+        raise
     settings = get_settings_service()
     if not settings.auth_settings.AUTHZ_ENABLED:
         # Auditing is independently configurable so operators can observe the
@@ -259,9 +310,11 @@ async def ensure_permission(
             result=_audit.AUDIT_DENY,
             details={**audit_details, "error": str(exc)},
         )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=deny_detail,
+        raise mark_authorization_refusal(
+            HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=deny_detail,
+            )
         ) from exc
 
     await _audit_guard_decision(
@@ -273,9 +326,11 @@ async def ensure_permission(
     )
 
     if not allowed:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=deny_detail,
+        raise mark_authorization_refusal(
+            HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=deny_detail,
+            )
         )
 
 
@@ -306,9 +361,11 @@ async def _ensure_resource_permission(
                 "external_access_level": external_context.level,
             },
         )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="External credentials do not allow this action",
+        raise mark_authorization_refusal(
+            HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="External credentials do not allow this action",
+            )
         )
 
     if (
@@ -326,6 +383,13 @@ async def _ensure_resource_permission(
         )
         return
 
+    if current_auth_is_restricted_api_key():
+        extra_context = {
+            **extra_context,
+            "api_key_owner_override_allowed": bool(
+                owner_override_allowed and owner_id is not None and getattr(user, "id", None) == owner_id
+            ),
+        }
     await ensure_permission(
         user,
         domain=resolved_domain,
@@ -409,6 +473,13 @@ _RESOURCE_SPECS: dict[str, _ResourceSpec] = {
         scope_kw="project_id",
         extra_context_kws=("kb_name",),
     ),
+    "dataset": _ResourceSpec(
+        resource_type="dataset",
+        owner_kw="dataset_user_id",
+        id_kw="dataset_id",
+        workspace_kw="workspace_id",
+        scope_kw=None,
+    ),
     "variable": _ResourceSpec(
         resource_type="variable",
         owner_kw="variable_user_id",
@@ -429,6 +500,7 @@ _RESOURCE_SPECS: dict[str, _ResourceSpec] = {
         id_kw="share_id",
         workspace_kw=None,
         scope_kw=None,
+        extra_context_kws=("backing_resource_type", "backing_resource_id"),
         # Creating a share authorizes against the already-existing target
         # resource owner, not the prospective share-row owner.
         owner_override_on_create=True,
@@ -440,6 +512,16 @@ _RESOURCE_SPECS: dict[str, _ResourceSpec] = {
         workspace_kw=None,
         scope_kw=None,
         # A newly-created provider account always belongs to the caller.
+        owner_override_on_create=True,
+    ),
+    "connection": _ResourceSpec(
+        resource_type="connection",
+        owner_kw="connection_owner_id",
+        id_kw="connection_id",
+        workspace_kw=None,
+        scope_kw=None,
+        # User-owned creates belong to the caller. Instance-owned creates are
+        # additionally restricted to superusers by the API route.
         owner_override_on_create=True,
     ),
     "voice": _ResourceSpec(
@@ -459,6 +541,7 @@ async def _ensure_typed(
     act_str: str,
     kwargs: dict[str, Any],
     domain_override: str | None,
+    allow_owner_override: bool = True,
 ) -> None:
     """Shared body for ``ensure_*_permission`` helpers.
 
@@ -497,6 +580,8 @@ async def _ensure_typed(
         # that scope policy by kb_id directly (mirrors the legacy clone).
         extra_context[spec.id_kw] = resource_id
     for key in spec.extra_context_kws:
+        if spec_key == "share" and kwargs.get(key) is None:
+            continue
         extra_context[key] = kwargs.get(key)
 
     # On CREATE the resource does not exist yet, so ownership can only come
@@ -506,10 +591,10 @@ async def _ensure_typed(
     container_owner_id = kwargs.get(spec.create_container_owner_kw) if spec.create_container_owner_kw else None
     if is_create and spec.create_container_owner_kw is not None:
         override_owner_id = container_owner_id
-        owner_override_allowed = True
+        owner_override_allowed = allow_owner_override
     else:
         override_owner_id = owner_id
-        owner_override_allowed = not is_create or spec.owner_override_on_create
+        owner_override_allowed = allow_owner_override and (not is_create or spec.owner_override_on_create)
 
     await _ensure_resource_permission(
         user,
@@ -562,6 +647,35 @@ async def ensure_flow_permission(
     )
 
 
+async def ensure_flow_audit_read_permission(
+    user: User | UserRead,
+    *,
+    flow_id: UUID | None = None,
+    flow_user_id: UUID | None = None,
+    workspace_id: UUID | None = None,
+    folder_id: UUID | None = None,
+) -> None:
+    """Require ``flow:audit_read`` without the ordinary resource-owner override.
+
+    Reading a trail must not add to it, so the decision is enforced but never recorded.
+    """
+    with capability_probe():
+        await _ensure_typed(
+            user,
+            spec_key="flow",
+            act_str=FlowAction.AUDIT_READ.value,
+            kwargs={
+                "flow_id": flow_id,
+                "flow_user_id": flow_user_id,
+                "workspace_id": workspace_id,
+                "folder_id": folder_id,
+                "folder_user_id": None,
+            },
+            domain_override=None,
+            allow_owner_override=False,
+        )
+
+
 async def _audit_flow_decision_batch(
     *,
     user_id: UUID | None,
@@ -605,6 +719,7 @@ async def ensure_flows_permission(
     if not flow_ids:
         return
 
+    await require_api_key_scope_support()
     act_str = _coerce_action(act)
     user_id = getattr(user, "id", None)
     resolved_domain = _resolve_authz_domain(workspace_id, folder_id)
@@ -625,9 +740,11 @@ async def ensure_flows_permission(
                 "flow_count": len(flow_ids),
             },
         )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="External credentials do not allow this action",
+        raise mark_authorization_refusal(
+            HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="External credentials do not allow this action",
+            )
         )
 
     settings = get_settings_service()
@@ -640,7 +757,21 @@ async def ensure_flows_permission(
         )
         return
 
-    auth_context = _auth_context(user)
+    # Mirrors the extra_context ensure_flow_permission -> _ensure_typed builds
+    # for the "flow" resource spec (workspace_id, folder_id, flow_user_id,
+    # folder_user_id) so a plugin sees the same context fields whether a flow
+    # is authorized individually or as part of this batch. folder_user_id is
+    # always None here: it only carries the destination-project owner for
+    # CREATE, and CREATE has no existing flow owner to batch against.
+    extra_context: dict[str, Any] = {
+        "workspace_id": workspace_id,
+        "folder_id": folder_id,
+        "flow_user_id": flow_user_id,
+        "folder_user_id": None,
+    }
+    auth_context = {**extra_context, **_auth_context(user)}
+    if current_auth_is_restricted_api_key():
+        auth_context["api_key_owner_override_allowed"] = user_id is not None and flow_user_id == user_id
     owner_override_enabled = await should_apply_owner_override()
     if owner_override_enabled and user_id is not None and flow_user_id == user_id:
         await _audit_flow_decision_batch(
@@ -669,9 +800,11 @@ async def ensure_flows_permission(
             result=_audit.AUDIT_DENY,
             details={"domain": resolved_domain, "error": str(exc), **_auth_audit_details()},
         )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=_DEFAULT_DENY_DETAIL,
+        raise mark_authorization_refusal(
+            HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_DEFAULT_DENY_DETAIL,
+            )
         ) from exc
 
     if len(results) != len(flow_ids):
@@ -693,9 +826,11 @@ async def ensure_flows_permission(
                 **_auth_audit_details(),
             },
         )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=_DEFAULT_DENY_DETAIL,
+        raise mark_authorization_refusal(
+            HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_DEFAULT_DENY_DETAIL,
+            )
         )
 
     await _audit_flow_decision_batch(
@@ -708,9 +843,11 @@ async def ensure_flows_permission(
         ],
     )
     if not all(results):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=_DEFAULT_DENY_DETAIL,
+        raise mark_authorization_refusal(
+            HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_DEFAULT_DENY_DETAIL,
+            )
         )
 
 
@@ -760,6 +897,27 @@ async def ensure_provider_account_permission(
     )
 
 
+async def ensure_connection_permission(
+    user: User | UserRead,
+    act: ConnectionAction | str,
+    *,
+    connection_id: UUID | None = None,
+    connection_owner_id: UUID | None = None,
+    domain: str | None = None,
+) -> None:
+    """Check permission for connection metadata or credential use."""
+    await _ensure_typed(
+        user,
+        spec_key="connection",
+        act_str=_coerce_action(act),
+        kwargs={
+            "connection_id": connection_id,
+            "connection_owner_id": connection_owner_id,
+        },
+        domain_override=domain,
+    )
+
+
 async def ensure_voice_permission(
     user: User | UserRead,
     act: VoiceAction | str,
@@ -804,6 +962,32 @@ async def ensure_project_permission(
     )
 
 
+async def ensure_project_audit_read_permission(
+    user: User | UserRead,
+    *,
+    project_id: UUID | None = None,
+    project_user_id: UUID | None = None,
+    workspace_id: UUID | None = None,
+) -> None:
+    """Require ``project:audit_read`` without the ordinary resource-owner override.
+
+    Reading a trail must not add to it, so the decision is enforced but never recorded.
+    """
+    with capability_probe():
+        await _ensure_typed(
+            user,
+            spec_key="project",
+            act_str=ProjectAction.AUDIT_READ.value,
+            kwargs={
+                "project_id": project_id,
+                "project_user_id": project_user_id,
+                "workspace_id": workspace_id,
+            },
+            domain_override=None,
+            allow_owner_override=False,
+        )
+
+
 async def ensure_knowledge_base_permission(
     user: User | UserRead,
     act: KnowledgeBaseAction | str,
@@ -826,6 +1010,29 @@ async def ensure_knowledge_base_permission(
             "kb_name": kb_name,
             "workspace_id": workspace_id,
             "project_id": project_id,
+        },
+        domain_override=domain,
+    )
+
+
+async def ensure_dataset_permission(
+    user: User | UserRead,
+    act: DatasetAction | str,
+    *,
+    dataset_id: UUID | None = None,
+    dataset_user_id: UUID | None = None,
+    workspace_id: UUID | None = None,
+    domain: str | None = None,
+) -> None:
+    """Check Evals dataset permission (owner override, then plugin enforce)."""
+    await _ensure_typed(
+        user,
+        spec_key="dataset",
+        act_str=_coerce_action(act),
+        kwargs={
+            "dataset_id": dataset_id,
+            "dataset_user_id": dataset_user_id,
+            "workspace_id": workspace_id,
         },
         domain_override=domain,
     )
@@ -884,6 +1091,8 @@ async def ensure_share_permission(
     share_id: UUID | None = None,
     share_user_id: UUID | None = None,
     domain: str | None = None,
+    backing_resource_type: str | None = None,
+    backing_resource_id: UUID | str | None = None,
 ) -> None:
     """Check share-row permission (owner override, then plugin enforce)."""
     await _ensure_typed(
@@ -893,6 +1102,8 @@ async def ensure_share_permission(
         kwargs={
             "share_id": share_id,
             "share_user_id": share_user_id,
+            "backing_resource_type": backing_resource_type,
+            "backing_resource_id": backing_resource_id,
         },
         domain_override=domain,
     )

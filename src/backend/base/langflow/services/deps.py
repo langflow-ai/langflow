@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Union, cast
 
 from langflow.services.schema import ServiceType
 
@@ -27,12 +27,14 @@ if TYPE_CHECKING:
 from lfx.services.auth.base import BaseAuthService  # noqa: TC002
 from lfx.services.authorization.base import BaseAuthorizationService  # noqa: TC002
 from lfx.services.catalog_policy.base import BaseCatalogPolicyService  # noqa: TC002
+from lfx.services.connection.base import BaseConnectionResolverService  # noqa: TC002
 from lfx.services.policy_bundle.base import BasePolicyBundleService  # noqa: TC002
 from lfx.services.settings.service import SettingsService  # noqa: TC002
 
 from langflow.services.job_queue.service import JobQueueService  # noqa: TC001
 from langflow.services.storage.service import StorageService  # noqa: TC001
 from langflow.services.telemetry.service import TelemetryService  # noqa: TC001
+from langflow.services.triggers.service import TriggerService  # noqa: TC001
 
 
 def get_service(service_type: ServiceType, default=None):
@@ -181,6 +183,16 @@ async def session_scope() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
+@asynccontextmanager
+async def session_scope_readonly() -> AsyncGenerator[AsyncSession, None]:
+    """A read-only session scope, typed as the SQLModel session that the database service creates."""
+    from lfx.services.deps import session_scope_readonly as lfx_session_scope_readonly
+
+    async with lfx_session_scope_readonly() as session:
+        # lfx types the session as SQLAlchemy's, but the database service creates SQLModel sessions.
+        yield cast("AsyncSession", session)
+
+
 def get_cache_service() -> Union[CacheService, AsyncBaseCacheService]:  # noqa: UP007
     """Retrieves the cache service from the service manager.
 
@@ -298,6 +310,20 @@ def get_authorization_service() -> BaseAuthorizationService:
     from langflow.services.authorization.factory import AuthorizationServiceFactory
 
     return get_service(ServiceType.AUTHORIZATION_SERVICE, AuthorizationServiceFactory())
+
+
+def get_connection_resolver_service() -> BaseConnectionResolverService:
+    """Retrieve Langflow's active host-pluggable connection resolver."""
+    from langflow.services.connection.factory import ConnectionResolverServiceFactory
+
+    return get_service(ServiceType.CONNECTION_RESOLVER_SERVICE, ConnectionResolverServiceFactory())
+
+
+def get_trigger_service() -> TriggerService:
+    """Retrieve the trigger persistence service."""
+    from langflow.services.triggers.factory import TriggerServiceFactory
+
+    return get_service(ServiceType.TRIGGER_SERVICE, TriggerServiceFactory())
 
 
 def get_catalog_policy_service() -> BaseCatalogPolicyService:

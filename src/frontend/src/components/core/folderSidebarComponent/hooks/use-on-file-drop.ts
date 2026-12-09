@@ -1,6 +1,8 @@
-import { usePostUploadFlowToFolder } from "@/controllers/API/queries/folders/use-post-upload-to-folder";
-import useSaveFlow from "@/hooks/flows/use-save-flow";
 import { useTranslation } from "react-i18next";
+import { usePostUploadFlowToFolder } from "@/controllers/API/queries/folders/use-post-upload-to-folder";
+import { handleBlockedSave } from "@/hooks/flows/handle-blocked-save";
+import useSaveFlow from "@/hooks/flows/use-save-flow";
+import { extractApiErrorMessages } from "@/utils/apiError";
 import useAlertStore from "../../../../stores/alertStore";
 import useFlowsManagerStore from "../../../../stores/flowsManagerStore";
 import { useFolderStore } from "../../../../stores/foldersStore";
@@ -18,7 +20,16 @@ const useFileDrop = (folderId: string) => {
   const saveFlow = useSaveFlow();
   const flows = useFlowsManagerStore((state) => state.flows);
 
-  const { mutate: uploadFlowToFolder } = usePostUploadFlowToFolder();
+  // On the hook rather than the call: a second drop replaces the callbacks of a
+  // call still in flight, so the first upload's failure would show no alert.
+  const { mutate: uploadFlowToFolder } = usePostUploadFlowToFolder({
+    onError: (err) => {
+      setErrorData({
+        title: t("errors.upload"),
+        list: extractApiErrorMessages(err),
+      });
+    },
+  });
   const handleFileDrop = async (e, folderId) => {
     if (e.dataTransfer.types.some((type) => type === "Files")) {
       if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -119,7 +130,7 @@ const useFileDrop = (folderId: string) => {
     setFolderDragging(false);
     setFolderIdDragging("");
 
-    saveFlow(updatedFlow);
+    saveFlow(updatedFlow).catch(handleBlockedSave);
   };
 
   const uploadFormData = (data, folderId) => {

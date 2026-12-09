@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
+import type { BranchSkip } from "@/CustomNodes/helpers/get-branch-skip";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { BuildStatus } from "@/constants/enums";
+import type { VertexBuildTypeAPI } from "@/types/api";
 import type { UsageType } from "@/types/chat";
 import { formatTokenCount } from "@/utils/format-token-count";
 
@@ -82,15 +84,53 @@ const BuildStatusDisplay = ({
   validationStatus,
   validationString,
   lastRunTime,
+  branchSkip,
+}: {
+  buildStatus: BuildStatus | undefined;
+  validationStatus: VertexBuildTypeAPI | null;
+  validationString: string;
+  lastRunTime: string | undefined;
+  branchSkip?: BranchSkip | null;
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   if (buildStatus === BuildStatus.BUILDING) {
     return <StatusMessage>{t("flow.statusBuilding")}</StatusMessage>;
   }
 
   if (buildStatus === BuildStatus.INACTIVE) {
-    return <StatusMessage>{t("flow.statusInactive")}</StatusMessage>;
+    // A blocked node may still hold its last build; show it as history.
+    const lastDuration = validationStatus?.data?.duration;
+    return (
+      <div className="flex flex-col gap-1">
+        <StatusMessage>
+          {branchSkip
+            ? t("flow.statusBranchNotTaken")
+            : t("flow.statusInactive")}
+        </StatusMessage>
+        {branchSkip && branchSkip.outputs.length > 0 && (
+          <div className="break-words text-sm text-foreground">
+            {t("flow.statusBranchTakenTo", {
+              component: branchSkip.component,
+              outputs: new Intl.ListFormat(i18n.language).format(
+                branchSkip.outputs,
+              ),
+            })}
+          </div>
+        )}
+        {lastDuration && (
+          <>
+            {validationStatus.timestamp && (
+              <TimeStamp
+                prefix={t("flow.runTimestampPrefix")}
+                time={new Date(validationStatus.timestamp).toLocaleString()}
+              />
+            )}
+            <Duration duration={lastDuration} />
+          </>
+        )}
+      </div>
+    );
   }
 
   if (buildStatus === BuildStatus.ERROR && !validationStatus) {

@@ -167,15 +167,26 @@ jobs:
           uv run --no-sync ./scripts/ci/update_lfx_version.py $LFX_TAG $SDK_TAG
           echo "Updating base/main project versions to the shared nightly tag"
           uv run --no-sync ./scripts/ci/update_pyproject_combined.py main $RELEASE_TAG $BASE_TAG $LFX_TAG
+          # Only the nightly tag receives this commit; the development branch stays unchanged.
+          uv run --no-sync python scripts/ci/release_auth_defaults.py prepare
 
           uv lock
           cd src/lfx && uv lock && cd ../..
 
           git add pyproject.toml src/backend/base/pyproject.toml src/lfx/pyproject.toml \
-            src/lfx/src/lfx/_assets/component_index.json src/sdk/pyproject.toml uv.lock
-          # The nightly keeps canonical package names and the stable `lfx-*` bundles
-          # are not modified (see src/bundles/NIGHTLY.md), so no bundle pyprojects ride this commit.
-          git commit -m "Update version for nightly"
+            src/lfx/src/lfx/_assets/component_index.json src/sdk/pyproject.toml uv.lock \
+            src/lfx/src/lfx/services/settings/auth.py
+          # Bundles requiring the matching final LFX release get a .devN version
+          # and exact runtime pin only on this tag (see src/bundles/NIGHTLY.md).
+          git add src/bundles/*/pyproject.toml src/bundles/*/src/*/extension.json
+          # GITHUB_TOKEN tag pushes fail with "Unable to determine if workflow can be created or
+          # updated due to timeout" once this branch's .github/workflows drift far from the
+          # default branch's, which GitHub diffs against. Nothing runs workflows from this tag,
+          # so it carries main's.
+          git fetch origin main
+          git checkout --no-overlay FETCH_HEAD -- .github/workflows
+          git commit -m "Update version for nightly" \
+            -m "Copy .github/workflows from main so the GITHUB_TOKEN tag push passes GitHub's workflow check."
 
           echo "Tagging main with $RELEASE_TAG"
           if ! git tag -a $RELEASE_TAG -m "Langflow nightly $RELEASE_TAG"; then
@@ -183,11 +194,8 @@ jobs:
             exit 1
           fi
 
-          echo "Pushing main tag $RELEASE_TAG"
-          if ! git push origin $RELEASE_TAG; then
-            echo "Tag push failed. Check if the tag already exists. Exiting the workflow."
-            exit 1
-          fi
+          echo "Pushing nightly tag $RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
           # TODO: notify on failure
 
       - name: Checkout main nightly tag
@@ -257,7 +265,7 @@ jobs:
     needs: [resolve-release-branch, create-nightly-tag]
     uses: ./.github/workflows/python_test.yml
     with:
-      python-versions: '["3.10", "3.11", "3.12", "3.13", "3.14"]'
+      python-versions: '["3.11", "3.12", "3.13", "3.14"]'
       runs-on: ${{ inputs['runs_on'] || github.event.inputs['runs_on'] || 'ubuntu-latest' }}
       ref: ${{ needs.resolve-release-branch.outputs.branch }}
     secrets:
@@ -272,7 +280,7 @@ jobs:
   #   needs: create-nightly-tag
   #   uses: ./.github/workflows/integration_tests.yml
   #   with:
-  #     python-versions: '["3.10", "3.11", "3.12", "3.13"]'
+  #     python-versions: '["3.11", "3.12", "3.13"]'
   #     ref: ${{ needs.create-nightly-tag.outputs.tag }}
 
   stress-tests:

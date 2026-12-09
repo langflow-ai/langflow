@@ -7,6 +7,7 @@ from uuid import UUID
 from langchain_core.chat_history import BaseChatMessageHistory
 from langchain_core.messages import BaseMessage
 from lfx.log.logger import logger
+from lfx.memory.flow_context import is_evals_memory_isolated
 from lfx.utils.async_helpers import run_until_complete
 from sqlalchemy import delete
 from sqlmodel import col, select
@@ -86,6 +87,21 @@ def _bound_message_scope() -> tuple[UUID, UUID] | None:
     return flow_id, user_id
 
 
+async def _validate_message_executor(session: AsyncSession) -> None:
+    from lfx.memory.flow_context import (
+        get_current_message_execution_principal,
+        get_current_message_executor_id,
+        has_current_flow_scope,
+    )
+
+    if has_current_flow_scope():
+        from langflow.services.deps import get_auth_service
+
+        await get_auth_service().validate_execution_user(
+            get_current_message_executor_id(), principal=get_current_message_execution_principal(), db=session
+        )
+
+
 def _get_variable_query(
     sender: str | None = None,
     sender_name: str | None = None,
@@ -161,6 +177,8 @@ def get_messages(
     Returns:
         List[Data]: A list of Data objects representing the retrieved messages.
     """
+    if is_evals_memory_isolated():
+        return []
     return run_until_complete(
         aget_messages(
             sender,
@@ -203,6 +221,8 @@ async def aget_messages(
     Returns:
         List[Data]: A list of Data objects representing the retrieved messages.
     """
+    if is_evals_memory_isolated():
+        return []
     # Session and context IDs are caller-controlled and may collide across users.
     # Frozen saved components also call this function without either scope.
     flow_id, user_id = _message_scope(flow_id, user_id)
@@ -269,6 +289,7 @@ async def aupdate_messages(messages: Message | list[Message]) -> list[Message]:
     graph_scope = _bound_message_scope()
 
     async with session_scope() as session:
+        await _validate_message_executor(session)
         updated_messages: list[MessageTable] = []
         for message in messages:
             if graph_scope is None:
@@ -305,6 +326,11 @@ async def aupdate_messages(messages: Message | list[Message]) -> list[Message]:
         return [MessageRead.model_validate(message, from_attributes=True) for message in updated_messages]
 
 
+def _expires_on_commit(session) -> bool:
+    """Whether committing drops the loaded attributes (sessions without the flag: assume it does)."""
+    return bool(getattr(getattr(session, "sync_session", session), "expire_on_commit", True))
+
+
 async def aadd_messagetables(messages: list[MessageTable], session: AsyncSession):
     """Add messages to the database.
 
@@ -313,13 +339,19 @@ async def aadd_messagetables(messages: list[MessageTable], session: AsyncSession
         session: Database session
     """
     try:
+        await _validate_message_executor(session)
         for message in messages:
             result = session.add(message)
             if asyncio.iscoroutine(result):
                 await result
         await session.commit()
-        for message in messages:
-            await session.refresh(message)
+        # Every column is set in Python before the INSERT (the id and timestamp
+        # included; the table has no server-side defaults), so reading the rows
+        # back would only cost a SELECT per message. A session that expires on
+        # commit has dropped those values, so it still needs the refresh.
+        if _expires_on_commit(session):
+            for message in messages:
+                await session.refresh(message)
     except asyncio.CancelledError:
         try:
             await session.rollback()
@@ -336,9 +368,14 @@ async def aadd_messagetables(messages: list[MessageTable], session: AsyncSession
 
     new_messages = []
     for msg in messages:
-        msg.properties = json.loads(msg.properties) if isinstance(msg.properties, str) else msg.properties  # type: ignore[arg-type]
-        msg.content_blocks = [json.loads(j) if isinstance(j, str) else j for j in msg.content_blocks]  # type: ignore[arg-type]
-        msg.category = msg.category or ""
+        # Assign only what needs converting: each assignment marks the row dirty,
+        # and the caller's commit then checks out a connection to flush a no-op.
+        if isinstance(msg.properties, str):
+            msg.properties = json.loads(msg.properties)
+        if any(isinstance(j, str) for j in msg.content_blocks):
+            msg.content_blocks = [json.loads(j) if isinstance(j, str) else j for j in msg.content_blocks]  # type: ignore[arg-type]
+        if msg.category is None:
+            msg.category = ""
         new_messages.append(msg)
 
     return [MessageRead.model_validate(message, from_attributes=True) for message in new_messages]
@@ -531,10 +568,12 @@ class LCBuiltinChatMemory(BaseChatMessageHistory):
         flow_id: str,
         session_id: str,
         context_id: str | None = None,
+        user_id: str | UUID | None = None,
     ) -> None:
-        self.flow_id = flow_id
+        self.flow_id = UUID(str(flow_id))
         self.session_id = session_id
         self.context_id = context_id
+        self.user_id = user_id
 
     def _require_scope(self) -> tuple[UUID, UUID]:
         from lfx.memory.flow_context import (

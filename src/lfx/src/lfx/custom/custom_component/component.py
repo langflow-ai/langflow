@@ -5,15 +5,19 @@ import asyncio
 import inspect
 import logging
 from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import aclosing
 from copy import deepcopy
+from functools import WRAPPER_ASSIGNMENTS, update_wrapper
 from pathlib import Path
 from textwrap import dedent
+from types import FunctionType
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 from uuid import UUID
 
 import nanoid
 import pandas as pd
 import yaml
+from langchain_core.messages import BaseMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ValidationError
 
@@ -28,12 +32,15 @@ from lfx.custom.annotation_validation import (
 )
 from lfx.custom.custom_component.input_names import ensure_inputs_not_shadowed_by_methods
 from lfx.custom.tree_visitor import RequiredInputsVisitor
+from lfx.events.event_manager import emit_token
 from lfx.exceptions.component import StreamingError
 from lfx.field_typing import Tool  # noqa: TC001
 
 # Lazy imports avoid circular deps: create_state_model (lfx.graph.state.model),
 # has_chat_output (lfx.graph.utils).
 from lfx.helpers.custom import format_type
+from lfx.log.logger import redact_keys
+from lfx.mcp.redact import is_sensitive_field
 from lfx.memory import astore_message, aupdate_messages, delete_message
 from lfx.schema.artifact import get_artifact_type, post_process_raw
 from lfx.schema.data import Data
@@ -44,20 +51,21 @@ from lfx.schema.token_usage import accumulate_usage, extract_usage_from_chunk
 from lfx.serialization.serialization import serialize
 from lfx.template.field.base import UNDEFINED, Input, Output
 from lfx.template.frontend_node.custom_components import ComponentFrontendNode
-from lfx.utils.async_helpers import run_until_complete
-from lfx.utils.secrets import is_secret_value, unwrap_secret_value
+from lfx.utils.async_helpers import async_delegate_target, run_until_complete
+from lfx.utils.secrets import is_secret_name, is_secret_value, normalized_secret_name, unwrap_secret_value
 from lfx.utils.util import find_closest_match
 
 from .custom_component import CustomComponent
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from lfx.base.tools.component_tool import ComponentToolkit
     from lfx.events.event_manager import EventManager
     from lfx.graph.edge.schema import EdgeData
     from lfx.graph.vertex.base import Vertex
     from lfx.inputs.inputs import InputTypes
+    from lfx.integrations.models import CredentialLease
     from lfx.schema.dataframe import DataFrame
     from lfx.schema.log import LoggableType
     from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
@@ -100,6 +108,85 @@ def _mask_secret_value(value: Any) -> Any:
     return value
 
 
+def _is_credential_header(name: Any) -> bool:
+    name = str(name).strip()
+    # Mask every header flow export nulls (is_secret_name). The log redaction list, with the keys an
+    # operator adds through LANGFLOW_LOG_REDACT_KEYS, and the field check in lfx.mcp.redact also
+    # catch names export keeps, such as auth, X-APIKey, X-PassWord and X-RapidAPIKey, which reads
+    # as x_rapid_apikey once normalized.
+    return (
+        is_secret_name(name)
+        or name.lower() in redact_keys()
+        or is_sensitive_field(name)
+        or is_sensitive_field(normalized_secret_name(name))
+    )
+
+
+def _mask_credential_headers(value: Any) -> Any:
+    """Mask credential header values in a header dict or key/value rows, keeping header names.
+
+    Values under other names are searched too, so a credential header nested in them is masked.
+    """
+    if isinstance(value, list):
+        return [_mask_credential_headers(row) for row in value]
+    if isinstance(value, Data):
+        return value.model_copy(update={"data": _mask_credential_headers(value.data)})
+    if not isinstance(value, dict):
+        return _mask_secret_value(value)
+    if "key" in value and "value" in value:
+        masked = "**********" if _is_credential_header(value["key"]) else _mask_credential_headers(value["value"])
+        return {**value, "value": masked}
+    return {
+        name: "**********" if _is_credential_header(name) else _mask_credential_headers(item)
+        for name, item in value.items()
+    }
+
+
+def _header_cells(value: Any) -> Iterator[tuple[Any, Any]]:
+    """Yield (name, value) for each header in a header dict or key/value rows, including rows in Data."""
+    if isinstance(value, list):
+        for row in value:
+            yield from _header_cells(row)
+    elif isinstance(value, Data):
+        yield from _header_cells(value.data)
+    elif isinstance(value, dict):
+        yield from [(value["key"], value["value"])] if "key" in value and "value" in value else value.items()
+
+
+def _credential_header_values(value: Any) -> list[Any]:
+    """Return the header values _mask_credential_headers masks, including ones nested under other names."""
+    return [
+        text
+        for name, item in _header_cells(value)
+        for text in ([item] if _is_credential_header(name) else _credential_header_values(item))
+    ]
+
+
+def _get_trace_secret_texts(input_: Any) -> list[str]:
+    """Return an input's credential-named header and MCP env values, so trace outputs and logs hide them.
+
+    AUTH and CONNECTION values are left out. In-tree they hold status words, redirect URLs and toolkit
+    names, which masking as substrings would garble, and trace inputs already mask them whole.
+    """
+    from lfx.inputs.input_mixin import FieldTypes
+
+    value = getattr(input_, "value", None)
+    if getattr(input_, "field_type", None) == FieldTypes.MCP:
+        # Credential-named env and header entries only, by the header-input rule. The server name,
+        # command, url, args and ordinary entries such as PORT stay visible.
+        config = value.get("config") if isinstance(value, dict) else None
+        if not isinstance(config, dict):
+            return []
+        env = config.get("env") if isinstance(config.get("env"), dict) else {}
+        cells = [*env.items(), *_header_cells(config.get("headers"))]
+        texts = [item for name, item in cells if _is_credential_header(name)]
+    elif "header" in input_.name.lower():
+        texts = _credential_header_values(value)
+    else:
+        return []
+    return [text for text in map(unwrap_secret_value, texts) if isinstance(text, str) and text]
+
+
 def _get_secret_text(input_obj: Any, value: Any) -> str | None:
     if input_obj is None or not getattr(input_obj, "password", False):
         return None
@@ -122,6 +209,37 @@ def _fallback_default(input_obj: Any) -> Any:
 
 def _copy_component_template(items: list[Any]) -> list[Any]:
     return [item.model_copy(deep=True) if isinstance(item, BaseModel) else deepcopy(item) for item in items]
+
+
+def check_model_provider_policy(method):
+    """Apply the shared standalone gate to direct model-builder calls."""
+    from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
+
+    if inspect.iscoroutinefunction(method):
+
+        async def checked_async(self, *args, **kwargs):
+            await self.arequire_model_provider_policy(ModelProviderPolicyPurpose.USE)
+            return await method(self, *args, **kwargs)
+
+        wrapper = checked_async
+
+    else:
+
+        def checked(self, *args, **kwargs):
+            self.require_model_provider_policy(ModelProviderPolicyPurpose.USE)
+            return method(self, *args, **kwargs)
+
+        wrapper = checked
+
+    # Return annotations resolve against the original provider module. Keep
+    # deferred annotations lazy so wrapping a builder cannot execute them.
+    wrapper = FunctionType(wrapper.__code__, method.__globals__, closure=wrapper.__closure__)
+    update_wrapper(wrapper, method, assigned=tuple(name for name in WRAPPER_ASSIGNMENTS if name != "__annotations__"))
+    if annotator := getattr(method, "__annotate__", None):
+        wrapper.__annotate__ = annotator
+    else:
+        wrapper.__annotations__ = method.__annotations__
+    return wrapper
 
 
 class PlaceholderGraph(NamedTuple):
@@ -164,10 +282,21 @@ class PlaceholderGraph(NamedTuple):
 
 
 class Component(CustomComponent):
+    # An explicit promise by each concrete component author, not inherited approval.
+    # Supported components have static dependencies and materialized outputs, do not
+    # mutate graph scheduling/shared branch state, and own/await all their work.
+    supports_dependency_ready_scheduling: ClassVar[bool] = False
     inputs: list[InputTypes] = []
     outputs: list[Output] = []
     selected_output: str | None = None
     code_class_base_inheritance: ClassVar[str] = "Component"
+
+    def __init_subclass__(cls, **kwargs):
+        """Protect direct builders, including saved nodes with explicit provider IDs."""
+        super().__init_subclass__(**kwargs)
+        for name in ("build_model", "build_embeddings"):
+            if method := cls.__dict__.get(name):
+                setattr(cls, name, check_model_provider_policy(method))
 
     def __init__(self, **kwargs) -> None:
         self.inputs = _copy_component_template(getattr(self.__class__, "inputs", []))
@@ -606,6 +735,53 @@ class Component(CustomComponent):
         msg = f"Input {name} not found in {self.__class__.__name__}"
         raise ValueError(msg)
 
+    def resolve_connection(self, field_name: str) -> CredentialLease:
+        """Create a lazy credential lease for a declared connection-reference input."""
+        from lfx.inputs.inputs import ConnectionRefInput
+        from lfx.integrations.models import ConnectionRef, ConnectionResolutionRequest, CredentialLease
+        from lfx.services.authorization.base import ExecutionPrincipal
+        from lfx.services.deps import get_connection_resolver
+
+        input_model = self._inputs.get(field_name)
+        if not isinstance(input_model, ConnectionRefInput):
+            msg = f"Input {field_name!r} is not a ConnectionRefInput"
+            raise TypeError(msg)
+        value = getattr(self, field_name, input_model.value)
+        ref = ConnectionRef.parse(value)
+        if ref.provider != input_model.provider:
+            msg = (
+                f"Connection reference provider {ref.provider!r} does not match "
+                f"declared provider {input_model.provider!r}"
+            )
+            raise ValueError(msg)
+        graph = getattr(self, "graph", None)
+        principal = getattr(graph, "execution_principal", ExecutionPrincipal.unknown())
+        if self.get_vertex() is None:
+            from lfx.integrations.configuration import current_connection_configuration_principal
+
+            principal = current_connection_configuration_principal() or principal
+        # Refuse before a lease exists: no credential is minted, decrypted, or
+        # refreshed for a provider or action the deployment policy denies.
+        capability_ids = self._require_integration_policy_for_input(input_model)
+        required_scopes = set(input_model.required_scopes)
+        inputs = {name: getattr(self, name, model.value) for name, model in self._inputs.items()}
+        required_scopes.update(
+            requirement.scope
+            for requirement in input_model.conditional_scopes
+            if requirement.condition.is_active(inputs)
+        )
+        run_id = getattr(graph, "_run_id", None)
+        request = ConnectionResolutionRequest(
+            ref=ref,
+            principal=principal,
+            required_scopes=frozenset(required_scopes),
+            capability_ids=frozenset(capability_ids),
+            component_id=self.get_id(),
+            flow_id=str(graph.flow_id) if graph is not None and graph.flow_id is not None else None,
+            run_id=str(run_id) if run_id else None,
+        )
+        return CredentialLease(get_connection_resolver(), request)
+
     def get_output(self, name: str) -> Any:
         """Retrieves the output with the specified name.
 
@@ -726,6 +902,10 @@ class Component(CustomComponent):
         """
         self._validate_inputs(params)
         self._validate_outputs()
+
+    def migrate_saved_node(self, saved_node: dict[str, Any]) -> dict[str, Any]:
+        """Return the saved node's upgrade values without mutating the original node."""
+        return saved_node
 
     async def run_and_validate_update_outputs(self, frontend_node: dict, field_name: str, field_value: Any):
         if inspect.iscoroutinefunction(self.update_outputs):
@@ -1263,12 +1443,24 @@ class Component(CustomComponent):
             setattr(self, output.name, output)
             self._outputs_map[output.name] = output
 
-    @staticmethod
-    def _get_trace_value(input_: Any) -> Any:
+    def register_secret_value(self, value: str) -> None:
+        """Keep a runtime credential out of traces, logs, and outputs."""
+        if value:
+            self._secret_values.add(value)
+
+    def _get_trace_value(self, input_: Any) -> Any:
         """Return an input value safe to send to tracing providers."""
-        if getattr(input_, "password", False):
+        from lfx.inputs.input_mixin import FieldTypes
+
+        # Auth, connection and MCP values can hold credentials without password=True.
+        credential_types = {FieldTypes.AUTH, FieldTypes.CONNECTION, FieldTypes.MCP}
+        if getattr(input_, "password", False) or getattr(input_, "field_type", None) in credential_types:
             return "**********"
-        return _mask_secret_value(input_.value)
+        value = input_.value
+        # Header inputs are plain dicts or tables, so mask credential headers by name.
+        if "header" in input_.name.lower():
+            value = _mask_credential_headers(value)
+        return self._sanitize_trace_value(value)
 
     def get_trace_as_inputs(self):
         predefined_inputs = {
@@ -1294,7 +1486,7 @@ class Component(CustomComponent):
         metadata = self.get_trace_as_metadata()
         async with self.tracing_service.trace_component(self, self.trace_name, inputs, metadata):
             results, artifacts = await self._build_results()
-            self.tracing_service.set_outputs(self.trace_name, results)
+            self.tracing_service.set_outputs(self.trace_name, self._sanitize_trace_value(results))
 
         return results, artifacts
 
@@ -1310,7 +1502,11 @@ class Component(CustomComponent):
         from lfx.base.models.model import LCModelComponent
 
         if not isinstance(self, LCModelComponent | LCEmbeddingsModel):
-            return None
+            explicit_id = getattr(self, "model_provider_id", None)
+            if not isinstance(explicit_id, str) or not explicit_id.strip():
+                return None
+            if not any(output.method in {"build_model", "build_embeddings"} for output in self.outputs):
+                return None
 
         from lfx.base.models.provider_registry import (
             model_component_provider_id,
@@ -1332,52 +1528,71 @@ class Component(CustomComponent):
         if not isinstance(effective_parameters, Mapping):
             return ()
 
-        provider_ids: list[str] = []
-        for input_ in getattr(self, "_inputs", {}).values():
-            if not isinstance(input_, ModelInput) or not isinstance(input_.name, str):
-                continue
-            model_selection = effective_parameters.get(input_.name)
-            if isinstance(model_selection, Mapping):
-                model_selection = [model_selection]
-            if (
-                not isinstance(model_selection, list)
-                or not model_selection
-                or not isinstance(model_selection[0], Mapping)
-            ):
-                continue
+        from lfx.base.models.provider_selection import raw_model_provider_names
 
-            provider = ""
-            if input_.name == "model":
-                # This mirrors apply_model_overrides: a non-empty raw provider
-                # override applies to the canonical ``model`` selector only.
-                # StrInput overrides are never load_from_db, so this identity is
-                # safe to inspect before secrets.
-                provider_override = effective_parameters.get("provider")
-                provider = provider_override.strip() if isinstance(provider_override, str) else ""
-            if not provider:
-                selected_provider = model_selection[0].get("provider")
-                provider = selected_provider.strip() if isinstance(selected_provider, str) else ""
-            if provider:
-                provider_id = resolve_provider_id(provider)
-                if provider_id not in provider_ids:
-                    provider_ids.append(provider_id)
-
-        # Historical Agent/ALTK nodes used a plain DropdownInput named
-        # ``agent_llm`` instead of ModelInput. Saved flows execute their
-        # embedded component source, so they do not inherit a newer Agent
-        # override; recognize the stable legacy selector in the shared base.
-        legacy_provider = effective_parameters.get("agent_llm")
-        if isinstance(legacy_provider, str):
-            legacy_provider = legacy_provider.strip()
-            if legacy_provider and legacy_provider != "Custom":
-                provider_id = resolve_provider_id(legacy_provider)
-                if provider_id not in provider_ids:
-                    provider_ids.append(provider_id)
-        return tuple(provider_ids)
+        names = (
+            input_.name
+            for input_ in getattr(self, "_inputs", {}).values()
+            if isinstance(input_, ModelInput) and isinstance(input_.name, str)
+        )
+        return tuple(
+            dict.fromkeys(resolve_provider_id(name) for name in raw_model_provider_names(names, effective_parameters))
+        )
 
     def _selected_model_provider_policy_id(self, parameters: Mapping[str, Any] | None = None) -> str | None:
         """Return the first selected ModelInput provider for compatibility."""
         return next(iter(self._selected_model_provider_policy_ids(parameters)), None)
+
+    def _standalone_model_policy_selection(
+        self, parameters: Mapping[str, Any] | None = None
+    ) -> tuple[tuple[str, ...], str | None]:
+        """Read a standalone model's public identity without hydrating its inputs."""
+        from lfx.base.embeddings.model import LCEmbeddingsModel
+
+        methods = {output.method for output in self.outputs}
+        # Historical embedding nodes also inherit LCModelComponent. Their
+        # declared builder, rather than their base class alone, identifies the
+        # model type. Mixed outputs check both typed identities.
+        model_type: str | None = (
+            "embeddings" if isinstance(self, LCEmbeddingsModel) or "build_embeddings" in methods else "llm"
+        )
+        if {"build_model", "build_embeddings"}.issubset(methods):
+            model_type = None
+
+        model_names: list[str] = []
+
+        def read_input(name):
+            return parameters[name] if parameters is not None and name in parameters else getattr(self, name, None)
+
+        for name in ("model_name", "model", "model_id"):
+            input_ = self._inputs.get(name)
+            if input_ is None:
+                continue
+            # Explicit vertex parameters win over the component's saved default.
+            # An unresolved upstream value is checked again by the builder after
+            # hydration; it must never be reinterpreted as a default model.
+            value = read_input(name)
+            if isinstance(value, str) and value:
+                model_names.append(value)
+                if name == "model_id" and value == "custom" and "custom_model" in self._inputs:
+                    custom_model = read_input("custom_model")
+                    if isinstance(custom_model, str) and custom_model:
+                        model_names.append(custom_model)
+
+        # SDK kwargs can override the serialized request model even when the
+        # visible selector is allowed (OpenAI's extra_body is merged last).
+        # Check every configured identity rather than replacing the selector.
+        kwargs = read_input("model_kwargs") if "model_kwargs" in self._inputs else None
+        if isinstance(kwargs, Mapping):
+            extra_body = kwargs.get("extra_body")
+            for overrides in (kwargs, extra_body):
+                if not isinstance(overrides, Mapping):
+                    continue
+                for name in ("model", "model_name", "model_id"):
+                    value = overrides.get(name)
+                    if isinstance(value, str) and value and value not in model_names:
+                        model_names.append(value)
+        return tuple(model_names), model_type
 
     async def _additional_model_provider_policy_ids(
         self,
@@ -1402,11 +1617,14 @@ class Component(CustomComponent):
 
         from lfx.services.model_provider_policy import require_model_provider
 
-        require_model_provider(
+        snapshot = require_model_provider(
             user_id=self.user_id,
             provider=provider_id,
             purpose=purpose,
         )
+        model_names, model_type = self._standalone_model_policy_selection()
+        for model_name in model_names:
+            snapshot.require_model(provider_id, model_name, model_type=model_type)
 
     async def arequire_model_provider_policy(
         self,
@@ -1434,10 +1652,127 @@ class Component(CustomComponent):
         )
         for provider_id in provider_ids:
             snapshot.require(provider_id)
+        if standalone_provider_id:
+            model_names, model_type = self._standalone_model_policy_selection(parameters)
+            for model_name in model_names:
+                snapshot.require_model(standalone_provider_id, model_name, model_type=model_type)
+
+    def _integration_policy_inputs(self):
+        """Return every connection-reference input this component declares."""
+        from lfx.inputs.inputs import ConnectionRefInput
+
+        return [input_model for input_model in self._inputs.values() if isinstance(input_model, ConnectionRefInput)]
+
+    def select_integration_capabilities(self, capability_ids: tuple[str, ...]) -> tuple[str, ...]:
+        """Select the declared capabilities this invocation will execute.
+
+        Action-picker bundles override this pure hook using their current input
+        values. Return a non-empty subset of the supplied capability IDs, never
+        policy keys. The default requires every declared capability. This hook
+        runs before the output method, and again before credential resolution;
+        it must not perform I/O or mutate the component's inputs.
+        """
+        return capability_ids
+
+    def _selected_integration_capabilities(self, provider_id: str, capability_ids: Iterable[str]) -> tuple[str, ...]:
+        """Validate bundle selection before it can narrow an execution gate."""
+        from lfx.integrations.errors import ActionUnsupportedError
+
+        declared = tuple(capability_ids)
+        if not declared:
+            return ()
+        if type(self)._get_tools is not Component._get_tools or type(self).to_toolkit is not Component.to_toolkit:
+            # A custom toolset can return arbitrary callables, independently of
+            # the picker's current value. Its leases and construction must cover
+            # every action until it supplies a per-tool capability contract.
+            return declared
+        selected = tuple(self.select_integration_capabilities(declared))
+        if not selected or not set(selected).issubset(declared):
+            raise ActionUnsupportedError(provider=provider_id, http_status=422)
+        return selected
+
+    def _require_integration_policy_for_input(self, input_model, purpose=None) -> tuple[str, ...]:
+        """Gate a connection's selected actions and return their capability IDs."""
+        from lfx.services.integration_policy import (
+            IntegrationPolicyPurpose,
+            require_integration_actions,
+        )
+
+        effective_purpose = purpose or IntegrationPolicyPurpose.USE
+        capability_ids = self._selected_integration_capabilities(input_model.provider, input_model.capabilities)
+        self._require_headless_integration_support(input_model.provider, capability_ids)
+        require_integration_actions(
+            user_id=self.user_id,
+            provider_id=input_model.provider,
+            policy_keys=(),
+            capability_ids=capability_ids,
+            purpose=effective_purpose,
+        )
+        return capability_ids
+
+    def _require_headless_integration_support(self, provider_id: str, capability_ids: Iterable[str]) -> None:
+        from lfx.services.integration_policy.utils import require_headless_integration_support
+
+        graph = getattr(self, "graph", None)
+        principal = getattr(graph, "execution_principal", None)
+        if principal is not None and principal.kind == "headless_operator":
+            require_headless_integration_support(provider_id, capability_ids)
+
+    def require_integration_policy(self, purpose=None) -> None:
+        """Gate the selected integration actions before any adapter can run.
+
+        A blocked action must fail before the component body executes, not only
+        when a credential is resolved. Two declarations are checked, for the
+        same reason discovery reads both: a connection-backed component names
+        its actions on its ``ConnectionRefInput``, while an API-key-mode action
+        component names none and is identified by the bundle capability whose
+        ``component_ref`` is this class.
+        """
+        from lfx.services.integration_policy import (
+            IntegrationPolicyPurpose,
+            require_integration_actions,
+        )
+        from lfx.services.integration_policy.utils import integration_capabilities_for_component_class
+
+        effective_purpose = purpose or IntegrationPolicyPurpose.USE
+        for input_model in self._integration_policy_inputs():
+            self._require_integration_policy_for_input(input_model, effective_purpose)
+
+        for provider_id, capabilities in integration_capabilities_for_component_class(type(self).__name__).items():
+            selected = self._selected_integration_capabilities(provider_id, capabilities)
+            self._require_headless_integration_support(provider_id, selected)
+            require_integration_actions(
+                user_id=self.user_id,
+                provider_id=provider_id,
+                policy_keys=(),
+                capability_ids=selected,
+                purpose=effective_purpose,
+            )
+
+    def _require_integration_providers_for_toolkit(self) -> None:
+        """Gate tool construction before invocation arguments are available."""
+        from lfx.services.integration_policy import require_integration_provider
+        from lfx.services.integration_policy.utils import integration_capabilities_for_component_class
+
+        providers = {input_model.provider for input_model in self._integration_policy_inputs()}
+        providers.update(integration_capabilities_for_component_class(type(self).__name__))
+        for provider_id in providers:
+            require_integration_provider(user_id=self.user_id, provider_id=provider_id)
 
     async def build_results(self):
         """Build the results of the component."""
+        from lfx.services.integration_policy import IntegrationPolicyPurpose
         from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
+
+        running_output = self.__dict__.get("_running_output")
+        if running_output is not None:
+            # Raised before the error-reporting block so the outer build reports it exactly once.
+            msg = (
+                f'Output "{running_output.name}" of "{self.display_name}" uses method "{running_output.method}", '
+                f'which runs the component again instead of returning a value. Define "{running_output.method}" '
+                "on the component."
+            )
+            raise RuntimeError(msg)
 
         self.require_model_provider_policy(ModelProviderPolicyPurpose.USE)
 
@@ -1448,6 +1783,18 @@ class Component(CustomComponent):
         else:
             session_id = None
         try:
+            outputs = self._get_outputs_to_process()
+            if (
+                outputs
+                and all(output.method == "to_toolkit" for output in outputs)
+                and type(self)._get_tools is Component._get_tools
+                and type(self).to_toolkit is Component.to_toolkit
+            ):
+                # A tool's action can be an argument supplied later by the
+                # agent. Its invocation wrapper gates that selection after set().
+                self._require_integration_providers_for_toolkit()
+            else:
+                self.require_integration_policy(IntegrationPolicyPurpose.USE)
             if self.tracing_service:
                 return await self._build_with_tracing()
             return await self._build_without_tracing()
@@ -1561,12 +1908,33 @@ class Component(CustomComponent):
             msg = f'Output "{output.name}" does not have a method defined.'
             raise ValueError(msg)
 
-        method = getattr(self, output.method)
         try:
-            result = await method() if inspect.iscoroutinefunction(method) else await asyncio.to_thread(method)
+            method = getattr(self, output.method)
+        except AttributeError as e:
+            if hasattr(type(self), output.method):
+                raise
+            msg = (
+                f'Output "{output.name}" of "{self.display_name}" uses method "{output.method}", '
+                "which the component does not define."
+            )
+            raise AttributeError(msg) from e
+        # A sync output method that merely wraps a coroutine (``delegates_to``) is awaited
+        # directly instead of running in a thread that would spin up its own event loop.
+        async_method = async_delegate_target(self, output.method)
+        previous_running_output = self.__dict__.get("_running_output")
+        self._running_output = output
+        try:
+            if async_method is not None:
+                result = await async_method()
+            elif inspect.iscoroutinefunction(method):
+                result = await method()
+            else:
+                result = await asyncio.to_thread(method)
         except TypeError as e:
             msg = f'Error running method "{output.method}": {e}'
             raise TypeError(msg) from e
+        finally:
+            self._running_output = previous_running_output
 
         if (
             self._vertex is not None
@@ -1617,42 +1985,52 @@ class Component(CustomComponent):
         raw, artifact_type = post_process_raw(raw, artifact_type)
         return {"repr": custom_repr, "raw": raw, "type": artifact_type}
 
-    def _sanitize_secret_string(self, value: str) -> str:
-        for secret in sorted(self._secret_values, key=len, reverse=True):
+    def _sanitize_secret_string(self, value: str, secret_values: set[str] | None = None) -> str:
+        secret_values = self._secret_values if secret_values is None else secret_values
+        for secret in sorted(secret_values, key=len, reverse=True):
             value = value.replace(secret, "**********")
         return value
 
-    def _sanitize_secret_values(self, value):
-        """Return a sanitized value without mutating caller-owned Message or Data objects."""
-        if not self._secret_values:
+    def _sanitize_secret_values(self, value, secret_values: set[str] | None = None):
+        """Return a sanitized value without mutating caller-owned Message or Data objects.
+
+        Password input values are masked unless ``secret_values`` names the strings to mask.
+        """
+        secret_values = self._secret_values if secret_values is None else secret_values
+        if not secret_values:
             return _mask_secret_value(value)
         value = _mask_secret_value(value)
         if isinstance(value, str):
-            return self._sanitize_secret_string(value)
+            return self._sanitize_secret_string(value, secret_values)
         if isinstance(value, Message):
             sanitized = value.model_copy(
                 update={
-                    "data": self._sanitize_secret_values(value.data),
+                    "data": self._sanitize_secret_values(value.data, secret_values),
                     "content_blocks": list(value.content_blocks),
                 }
             )
             if isinstance(value.text, str):
-                sanitized.text = self._sanitize_secret_string(value.text)
+                sanitized.text = self._sanitize_secret_string(value.text, secret_values)
             return sanitized
         if isinstance(value, Data):
             default_value = value.default_value
             if isinstance(default_value, str):
-                default_value = self._sanitize_secret_string(default_value)
+                default_value = self._sanitize_secret_string(default_value, secret_values)
             return value.model_copy(
-                update={"data": self._sanitize_secret_values(value.data), "default_value": default_value}
+                update={"data": self._sanitize_secret_values(value.data, secret_values), "default_value": default_value}
             )
         if isinstance(value, dict):
-            return {key: self._sanitize_secret_values(item) for key, item in value.items()}
+            return {key: self._sanitize_secret_values(item, secret_values) for key, item in value.items()}
         if isinstance(value, list):
-            return [self._sanitize_secret_values(item) for item in value]
+            return [self._sanitize_secret_values(item, secret_values) for item in value]
         if isinstance(value, tuple):
-            return tuple(self._sanitize_secret_values(item) for item in value)
+            return tuple(self._sanitize_secret_values(item, secret_values) for item in value)
         return value
+
+    def _sanitize_trace_value(self, value):
+        """Return a copy for tracing providers, masking password values and credential header and MCP env values."""
+        trace_secret_values = {text for input_ in self._inputs.values() for text in _get_trace_secret_texts(input_)}
+        return self._sanitize_secret_values(value, self._secret_values | trace_secret_values)
 
     def _process_raw_result(self, result):
         return self.extract_data(result)
@@ -1691,18 +2069,17 @@ class Component(CustomComponent):
         self._artifacts = artifacts
         self._results = results
         if self.tracing_service:
-            self.tracing_service.set_outputs(self.trace_name, results)
+            self.tracing_service.set_outputs(self.trace_name, self._sanitize_trace_value(results))
 
     def custom_repr(self):
-        if self.repr_value == "":
-            self.repr_value = self.status
-        if isinstance(self.repr_value, dict):
-            return yaml.dump(self.repr_value)
-        if isinstance(self.repr_value, str):
-            return self.repr_value
-        if isinstance(self.repr_value, BaseModel) and not isinstance(self.repr_value, Data):
-            return str(self.repr_value)
-        return self.repr_value
+        repr_value = self.status if self.repr_value == "" else self.repr_value
+        if isinstance(repr_value, dict):
+            return yaml.dump(repr_value)
+        if isinstance(repr_value, str):
+            return repr_value
+        if isinstance(repr_value, BaseModel) and not isinstance(repr_value, Data):
+            return str(repr_value)
+        return repr_value
 
     def build_inputs(self):
         """Builds the inputs for the custom component.
@@ -1745,6 +2122,8 @@ class Component(CustomComponent):
         """
         # Get tools from subclass implementation
         # Handle both sync and async _get_tools methods
+        if type(self)._get_tools is not Component._get_tools:
+            self.require_integration_policy()
         if asyncio.iscoroutinefunction(self._get_tools):
             tools = await self._get_tools()
         else:
@@ -1755,7 +2134,8 @@ class Component(CustomComponent):
             return self._update_tools_with_metadata(tools=tools, metadata=self.tools_metadata)
 
         # If no metadata exists yet, filter based on enabled_tools
-        return self._filter_tools_by_status(tools=tools, metadata=None)
+        component_toolkit: type[ComponentToolkit] = get_component_toolkit()
+        return component_toolkit(component=self).protect_tools(self._filter_tools_by_status(tools=tools, metadata=None))
 
     async def _get_tools(self) -> list[Tool]:
         """Get the list of tools for this component.
@@ -1927,7 +2307,8 @@ class Component(CustomComponent):
         self._logs.append(log)
         if self.tracing_service and self._vertex:
             try:
-                self.tracing_service.add_log(trace_name=self.trace_name, log=log)
+                trace_log = log.model_copy(update={"message": self._sanitize_trace_value(log.message)})
+                self.tracing_service.add_log(trace_name=self.trace_name, log=trace_log)
             except RuntimeError as e:
                 # No component context available (e.g., when called as a tool outside normal execution)
                 # Logs are still stored in self._logs for later retrieval
@@ -2259,7 +2640,11 @@ class Component(CustomComponent):
             usage_data: Usage | None = None
             for chunk in iterator:
                 complete_message = await self._process_chunk(
-                    chunk.content, complete_message, message_id, message, first_chunk=first_chunk
+                    chunk.text if isinstance(chunk, BaseMessage) else chunk.content,
+                    complete_message,
+                    message_id,
+                    message,
+                    first_chunk=first_chunk,
                 )
                 first_chunk = False
                 chunk_usage = extract_usage_from_chunk(chunk)
@@ -2275,13 +2660,21 @@ class Component(CustomComponent):
         complete_message = ""
         first_chunk = True
         usage_data: Usage | None = None
-        async for chunk in iterator:
-            complete_message = await self._process_chunk(
-                chunk.content, complete_message, message_id, message, first_chunk=first_chunk
-            )
-            first_chunk = False
-            chunk_usage = extract_usage_from_chunk(chunk)
-            usage_data = accumulate_usage(usage_data, chunk_usage)
+        # Async iteration does not automatically call ``aclose`` when a consumer
+        # breaks early.  Close the iterator here so scoped tracing callbacks (and
+        # any provider-owned stream resources) are released on every exit path.
+        async with aclosing(iterator):
+            async for chunk in iterator:
+                complete_message = await self._process_chunk(
+                    chunk.text if isinstance(chunk, BaseMessage) else chunk.content,
+                    complete_message,
+                    message_id,
+                    message,
+                    first_chunk=first_chunk,
+                )
+                first_chunk = False
+                chunk_usage = extract_usage_from_chunk(chunk)
+                usage_data = accumulate_usage(usage_data, chunk_usage)
         return complete_message, usage_data
 
     async def _process_chunk(
@@ -2295,7 +2688,7 @@ class Component(CustomComponent):
                 msg_copy.text = complete_message
                 msg_copy.properties.state = "partial"
                 await self._send_message_event(msg_copy, id_=message_id)
-            await asyncio.to_thread(
+            await emit_token(
                 self._event_manager.on_token,
                 data={
                     "chunk": chunk,
@@ -2321,7 +2714,11 @@ class Component(CustomComponent):
 
         vertex_data = getattr(self._vertex, "data", None)
         context_note = (
-            explain_restricted_component_mismatch(vertex_data.get("type"), vertex_data.get("node"))
+            explain_restricted_component_mismatch(
+                vertex_data.get("type"),
+                vertex_data.get("node"),
+                vertex=self._vertex,
+            )
             if isinstance(vertex_data, Mapping)
             else None
         )
@@ -2333,6 +2730,28 @@ class Component(CustomComponent):
             source=source,
             context_note=context_note,
         )
+        client_error = None
+        if self._event_manager is not None and not getattr(getattr(self, "graph", None), "expose_error_details", False):
+            client_error = _delegated_client_error(exception)
+        if client_error is not None:
+            # Keep the durable owner diagnostic, but never send its policy keys,
+            # connection handles, blocked model or traceback to delegated/public consumers.
+            if self._should_skip_message(error_message):
+                return None
+            self._ensure_message_required_fields(error_message)
+            stored_message = await self._store_message(error_message)
+            self._stored_message_id = stored_message.get_id()
+            client_message = ErrorMessage(
+                flow_id=flow_id,
+                exception=client_error,
+                session_id=session_id,
+                trace_name=trace_name,
+                source=source,
+                include_traceback=False,
+            )
+            await self._send_message_event(client_message, id_=self._stored_message_id)
+            self.status = stored_message
+            return stored_message
         await self.send_message(error_message)
         return error_message
 
@@ -2427,6 +2846,38 @@ class Component(CustomComponent):
             str: The formatted error message with component display name.
         """
         return f"[Component: {self.display_name or self.__class__.__name__}] {message}"
+
+
+def _delegated_client_error(exception: BaseException) -> BaseException | None:
+    """The redacted error a delegated/public consumer sees, or ``None`` to send the original.
+
+    Mirrors the API error policy (``langflow.api.utils.execution_errors``): the
+    typed code, provider and hint cross; the connection handle, the blocked model
+    and the traceback do not.
+    """
+    from lfx.integrations.errors import IntegrationError, _iter_errors
+    from lfx.services.model_provider_policy import ModelProviderPolicyError
+
+    errors = list(_iter_errors(exception))
+    integration_error = next((error for error in errors if isinstance(error, IntegrationError)), None)
+    if integration_error is not None:
+        client_error = IntegrationError(
+            "This flow could not use one of its connections.",
+            hint=integration_error.hint,
+            provider=integration_error.provider,
+            http_status=integration_error.http_status,
+            retryable=integration_error.retryable,
+        )
+        client_error.code = integration_error.code
+        return client_error
+    policy_error = next((error for error in errors if isinstance(error, ModelProviderPolicyError)), None)
+    if policy_error is not None:
+        return ModelProviderPolicyError(
+            policy_error.provider_id,
+            policy_error.purpose,
+            message="This flow uses a model that is not enabled here. Ask an administrator to enable the model.",
+        )
+    return None
 
 
 def _get_component_toolkit():
