@@ -56,8 +56,15 @@ def sanitize_url_for_display(url: str) -> str:
         parsed = urlparse(url)
     except ValueError:
         return url
-    if not parsed.scheme or not parsed.hostname:
+    if not parsed.scheme:
         return url
+    if not parsed.hostname:
+        if "@" not in parsed.netloc:
+            return url
+        # A socket DSN such as postgresql://user:pw@/db?host=/cloudsql/x names no host,
+        # but its userinfo and query are as sensitive as anywhere else.
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"{parsed.scheme}://{port}{parsed.path}"
     host = f"{parsed.hostname}:{parsed.port}" if parsed.port else parsed.hostname
     return f"{parsed.scheme}://{host}{parsed.path}"
 
