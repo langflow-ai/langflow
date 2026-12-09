@@ -126,6 +126,8 @@ async def test_anonymous_public_policy_error_stream_hides_policy_key_and_traceba
 
 # What Chat Output raises when nothing is connected to it.
 _RAW_COMPONENT_ERROR = "Input data cannot be None"
+# What a caller without detailed errors sees in place of a component's own error.
+_COMPONENT_ERROR_SENTENCE = "A component reported an error."
 
 
 async def _create_public_flow_with_failing_component(client, json_memory_chatbot_no_llm, headers) -> str:
@@ -163,11 +165,10 @@ def _assert_component_error_is_redacted(events_text: str) -> None:
     errors = _component_error_events(events_text)
     assert errors, events_text
     for error in errors:
-        # The same sentence the terminal error event gives a caller without detailed errors.
-        assert error["text"].strip() == "Workflow execution failed."
+        assert error["text"].strip() == _COMPONENT_ERROR_SENTENCE
         details = _error_details(error)
         assert details["traceback"] == ""
-        assert "Workflow execution failed." in details["reason"]
+        assert _COMPONENT_ERROR_SENTENCE in details["reason"]
     assert _RAW_COMPONENT_ERROR not in events_text
     assert "Traceback" not in events_text
     assert "/lfx/" not in events_text
@@ -208,6 +209,40 @@ async def test_logged_in_non_owner_component_error_stream_hides_traceback(
     assert events.status_code == 200, events.text
 
     _assert_component_error_is_redacted(events.text)
+
+
+@pytest.mark.no_blockbuster
+async def test_signed_in_visitor_cannot_read_the_component_error_back_from_shared_history(
+    client, json_memory_chatbot_no_llm, logged_in_headers, user_two
+):
+    """A signed-in visitor's public run stores its messages under the visitor's own flow ID.
+
+    The shared playground reads that history back, so the stored copy must be as redacted as the stream.
+    """
+    flow_id = await _create_public_flow_with_failing_component(client, json_memory_chatbot_no_llm, logged_in_headers)
+    login = await client.post(
+        "api/v1/login",
+        data={"username": user_two.username, "password": "hashed_password"},  # pragma: allowlist secret
+    )
+    assert login.status_code == 200, login.text
+    visitor_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    client.cookies.set("client_id", str(uuid4()))
+
+    response = await client.post(f"api/v1/build_public_tmp/{flow_id}/flow", json={}, headers=visitor_headers)
+    assert response.status_code == 200, response.text
+    events = await client.get(f"api/v1/build_public_tmp/{response.json()['job_id']}/events")
+    assert events.status_code == 200, events.text
+    _assert_component_error_is_redacted(events.text)
+
+    history = await client.get(
+        "api/v1/monitor/messages/shared", params={"source_flow_id": flow_id}, headers=visitor_headers
+    )
+    assert history.status_code == 200, history.text
+    assert history.json(), "the failed run should leave its error message in the visitor's history"
+    assert _COMPONENT_ERROR_SENTENCE in history.text
+    assert _RAW_COMPONENT_ERROR not in history.text
+    assert "Traceback" not in history.text
+    assert "/lfx/" not in history.text
 
 
 @pytest.mark.no_blockbuster

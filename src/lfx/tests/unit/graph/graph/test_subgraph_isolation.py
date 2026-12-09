@@ -105,6 +105,20 @@ class TestSubgraphIsolation:
             assert subgraph.end_user_id == "alice"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("expose_error_details", [True, False])
+    async def test_create_subgraph_inherits_the_caller_error_policy(self, expose_error_details):
+        """A loop iteration streams to the parent's caller, so it follows the same error policy."""
+        chat_input = ChatInput(_id="chat_input")
+        chat_input.set(input_value="test")
+        chat_output = ChatOutput(_id="chat_output")
+        chat_output.set(input_value=chat_input.message_response)
+        parent_graph = Graph(chat_input, chat_output)
+        parent_graph.expose_error_details = expose_error_details
+
+        async with parent_graph.create_subgraph({"chat_input", "chat_output"}) as subgraph:
+            assert subgraph.expose_error_details is expose_error_details
+
+    @pytest.mark.asyncio
     async def test_create_subgraph_inherits_authorized_legacy_flow_ids(self):
         chat_input = ChatInput(_id="chat_input")
         chat_input.set(input_value="test")
