@@ -61,8 +61,10 @@ provider. The combined trigger's settings normalize exactly as before.
 - **Error Text**, on the failed trigger, is the delivery guidance as a
   message in the recipient's conversation session.
 
-An output reads only its trigger's own event type. A manual run, or a
-rehearsal with a pasted event of another type, yields empty outputs.
+Every output except Event reads only its trigger's own event type. A manual
+run yields empty outputs. A rehearsal with a pasted event of another type
+leaves every output but Event empty, and the node status says the event is
+not this trigger's type.
 
 ## Several flows for one delivery
 
@@ -108,9 +110,9 @@ catalogs.
 ## Tests
 
 - `src/bundles/whatsapp/tests/test_event_triggers.py` covers each trigger's
-  kind, settings, labels, and outputs, manual runs, outputs for another event
-  type, a reply to a received message, the capability catalog, and the
-  unchanged combined trigger.
+  kind, settings, labels, and outputs, manual runs, outputs and node status
+  for another event type, a reply to a received message, the capability
+  catalog, and the unchanged combined trigger.
 - `tests/unit/services/triggers/providers/whatsapp/test_kinds.py` covers the
   declared kinds, discovery against a bundle without the event triggers, and
   `normalize_config` for every kind.
