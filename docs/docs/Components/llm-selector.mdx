@@ -36,7 +36,9 @@ The input and output components create a seamless chat interaction where you sen
 
 ![LLM Selector component](/img/component-llm-router.png)
 
-In this mode, if the judge LLM's reply can't be read as a model number, or the selected model fails, the selector uses the first connected model when **Fallback to First Model** is enabled.
+In this mode, if the judge LLM's reply can't be read as a model number, or names a model that isn't connected, the selector always uses the first connected model.
+**Fallback to First Model** doesn't change this.
+If the judge LLM or the selected model fails with an error, the selector uses the first connected model only when **Fallback to First Model** is enabled. Otherwise, the run stops.
 This is the behavior of earlier releases, kept so that saved flows run as before.
 
 ## Decision Model mode
@@ -127,7 +129,7 @@ The component's token usage adds the decision request's tokens to the selected m
 | `use_openrouter_specs` | **Use OpenRouter Specs** | Input parameter. Whether to fetch model specifications from the OpenRouter API. If `false`, only the model name is provided to the judge. Default: Enabled (`true`) |
 | `timeout` | **API Timeout** | Input parameter. Set a timeout duration in seconds for requests to the OpenRouter API. Default: `10` |
 | `decision_timeout` | **Decision Timeout** | Input parameter. **Decision Model** mode only. How long to wait for the decision model, in seconds: more than 0 and at most 300. Default: `60` |
-| `fallback_to_first` | **Fallback to First Model** | Input parameter. **Language Model** mode only. Whether to use the first LLM in `models` as a backup if routing fails to reach the selected model. Default: Enabled (`true`) |
+| `fallback_to_first` | **Fallback to First Model** | Input parameter. **Language Model** mode only. Whether to use the first LLM in `models` as a backup if routing fails to reach the selected model. Applies only when the judge LLM or the selected model fails with an error. A judge reply that can't be read as a model number always selects the first model, whatever this setting. Default: Enabled (`true`) |
 
 ## LLM Selector outputs
 

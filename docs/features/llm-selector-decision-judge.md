@@ -221,7 +221,7 @@ The same test checks that the inspection view recognizes every fixture: each has
 ## Compatibility
 
 - The class name `LLMSelectorComponent` is unchanged, so saved flows keep working.
-- Language Model mode is unchanged, including **Fallback to First Model** and its fallback when the judge's answer can't be parsed.
+- Language Model mode is unchanged. A judge reply that can't be read as a model number, or names a model that isn't connected, still selects the first model whatever **Fallback to First Model** says. The toggle still applies only when the judge or the selected model raises one of the errors `route_to_model` catches.
 - The outputs are static, so saved edges need no migration.
 - `get_selected_model_info` and `get_routing_decision` are now `async` methods in both modes, because Decision Model mode awaits the selection. The graph awaits them either way, and their Language Model results are unchanged. Code that calls them directly must await them.
 - The component index and the backend locale catalog pick up the new fields. The new help text is static, so no dynamic text needs translation keys.
