@@ -26,6 +26,211 @@ components:
         - role
       title: AdministrationCapabilities
       type: object
+    ApiKeyPermissionOptions:
+      properties:
+        resource_actions:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          title: Resource Actions
+          type: object
+        roles:
+          items:
+            $ref: '#/components/schemas/ApiKeyPermissionRoleOption'
+          title: Roles
+          type: array
+        scope_types:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          title: Scope Types
+          type: object
+        supported:
+          default: false
+          title: Supported
+          type: boolean
+      title: ApiKeyPermissionOptions
+      type: object
+    ApiKeyPermissionPolicy:
+      additionalProperties: false
+      description: Non-empty key limits that never replace the owner's current access.
+      properties:
+        restrictions:
+          items:
+            $ref: '#/components/schemas/ApiKeyResourceRestriction'
+          maxItems: 100
+          title: Restrictions
+          type: array
+        roles:
+          items:
+            $ref: '#/components/schemas/ApiKeyRoleGrant'
+          maxItems: 100
+          title: Roles
+          type: array
+      title: ApiKeyPermissionPolicy
+      type: object
+    ApiKeyPermissionRoleOption:
+      properties:
+        description:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Description
+        id:
+          format: uuid
+          title: Id
+          type: string
+        name:
+          title: Name
+          type: string
+        permissions:
+          items:
+            type: string
+          title: Permissions
+          type: array
+      required:
+        - id
+        - name
+      title: ApiKeyPermissionRoleOption
+      type: object
+    ApiKeyPermissionsUpdate:
+      additionalProperties: false
+      description: Replace a key's complete permission policy, or explicitly remove it.
+      properties:
+        permissions:
+          anyOf:
+            - $ref: '#/components/schemas/ApiKeyPermissionPolicy'
+            - type: 'null'
+      required:
+        - permissions
+      title: ApiKeyPermissionsUpdate
+      type: object
+    ApiKeyRead:
+      properties:
+        api_key:
+          title: Api Key
+          type: string
+        created_at:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Created At
+        expires_at:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Expires At
+        id:
+          format: uuid
+          title: Id
+          type: string
+        is_active:
+          default: true
+          title: Is Active
+          type: boolean
+        last_used_at:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Last Used At
+        name:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Name
+        permissions:
+          anyOf:
+            - additionalProperties: true
+              type: object
+            - type: 'null'
+          title: Permissions
+        total_uses:
+          default: 0
+          title: Total Uses
+          type: integer
+        user_id:
+          format: uuid
+          title: User Id
+          type: string
+      required:
+        - id
+        - api_key
+        - user_id
+        - created_at
+      title: ApiKeyRead
+      type: object
+    ApiKeyResourceRestriction:
+      additionalProperties: false
+      description: One allowlist entry intersected with owner access and selected roles.
+      properties:
+        actions:
+          items:
+            type: string
+          maxItems: 32
+          minItems: 1
+          title: Actions
+          type: array
+        domain_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Domain Id
+        domain_type:
+          default: global
+          enum:
+            - global
+            - workspace
+            - project
+          title: Domain Type
+          type: string
+        resource_ids:
+          anyOf:
+            - items:
+                maxLength: 256
+                minLength: 1
+                type: string
+              maxItems: 200
+              minItems: 1
+              type: array
+            - type: 'null'
+          title: Resource Ids
+        resource_type:
+          title: Resource Type
+          type: string
+      required:
+        - resource_type
+        - actions
+      title: ApiKeyResourceRestriction
+      type: object
+    ApiKeyRoleGrant:
+      additionalProperties: false
+      description: A live role definition used as a permission ceiling.
+      properties:
+        domain_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Domain Id
+        domain_type:
+          default: global
+          enum:
+            - global
+            - workspace
+            - project
+          title: Domain Type
+          type: string
+        role_id:
+          format: uuid
+          title: Role Id
+          type: string
+      required:
+        - role_id
+      title: ApiKeyRoleGrant
+      type: object
     AuditActorRead:
       properties:
         acting_issuer:
@@ -44,6 +249,16 @@ components:
               type: string
             - type: 'null'
           title: Id
+        represented_issuer:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Represented Issuer
+        represented_subject:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Represented Subject
         type:
           title: Type
           type: string
@@ -57,6 +272,8 @@ components:
         - type
         - id
         - user_id
+        - represented_issuer
+        - represented_subject
         - acting_issuer
         - acting_subject
       title: AuditActorRead
@@ -79,6 +296,16 @@ components:
               type: string
             - type: 'null'
           title: Id
+        represented_issuer:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Represented Issuer
+        represented_subject:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Represented Subject
         type:
           anyOf:
             - type: string
@@ -96,6 +323,8 @@ components:
         - user_id
         - acting_issuer
         - acting_subject
+        - represented_issuer
+        - represented_subject
       title: AuditFeedActor
       type: object
     AuditFeedItem:
@@ -234,11 +463,28 @@ components:
         - authz
       title: AuditSource
       type: string
+    AuthProfileRead:
+      description: >-
+        The scopes an auth profile's registration needs whichever actions it
+        serves.
+      properties:
+        default_scopes:
+          items:
+            type: string
+          title: Default Scopes
+          type: array
+        id:
+          title: Id
+          type: string
+      required:
+        - id
+        - default_scopes
+      title: AuthProfileRead
+      type: object
     AuthSettings:
       description: Model representing authentication settings for MCP.
       properties:
         auth_type:
-          default: none
           enum:
             - none
             - apikey
@@ -302,6 +548,8 @@ components:
             - type: string
             - type: 'null'
           title: Oauth Token Url
+      required:
+        - auth_type
       title: AuthSettings
       type: object
     AuthorizationCapabilities:
@@ -404,6 +652,38 @@ components:
             - type: 'null'
       title: Body_experimental_run_flow_api_v1_run_advanced__flow_id_or_name__post
       type: object
+    Body_import_csv_api_v1_datasets__dataset_id__import_post:
+      properties:
+        expected_column:
+          anyOf:
+            - maxLength: 255
+              type: string
+            - type: 'null'
+          title: Expected Column
+        file:
+          contentMediaType: application/octet-stream
+          title: File
+          type: string
+        input_column:
+          maxLength: 255
+          minLength: 1
+          title: Input Column
+          type: string
+      required:
+        - file
+        - input_column
+      title: Body_import_csv_api_v1_datasets__dataset_id__import_post
+      type: object
+    Body_preview_csv_import_api_v1_datasets__dataset_id__import_preview_post:
+      properties:
+        file:
+          contentMediaType: application/octet-stream
+          title: File
+          type: string
+      required:
+        - file
+      title: Body_preview_csv_import_api_v1_datasets__dataset_id__import_preview_post
+      type: object
     Body_simplified_run_flow_api_v1_run__flow_id_or_name__post:
       properties:
         context:
@@ -417,16 +697,6 @@ components:
             - $ref: '#/components/schemas/SimplifiedAPIRequest'
             - type: 'null'
       title: Body_simplified_run_flow_api_v1_run__flow_id_or_name__post
-      type: object
-    Body_upload_file_api_v1_files_upload__flow_id__post:
-      properties:
-        file:
-          contentMediaType: application/octet-stream
-          title: File
-          type: string
-      required:
-        - file
-      title: Body_upload_file_api_v1_files_upload__flow_id__post
       type: object
     Body_upload_file_api_v1_flows_upload__post:
       properties:
@@ -625,6 +895,15 @@ components:
         - type
       title: ChatOutputResponse
       type: object
+    CheckRequest:
+      properties:
+        target_version:
+          title: Target Version
+          type: string
+      required:
+        - target_version
+      title: CheckRequest
+      type: object
     CleanupRetryRequest:
       additionalProperties: false
       properties:
@@ -700,6 +979,28 @@ components:
         - uses_composer
       title: ComposerUrlResponse
       type: object
+    ConditionalScopeRequirement:
+      additionalProperties: false
+      description: Scope activated only when its declared input predicate matches.
+      properties:
+        condition:
+          $ref: '#/components/schemas/ScopeCondition'
+        role:
+          enum:
+            - optional
+            - alternative
+          title: Role
+          type: string
+        scope:
+          minLength: 1
+          title: Scope
+          type: string
+      required:
+        - scope
+        - role
+        - condition
+      title: ConditionalScopeRequirement
+      type: object
     ConfigResponse:
       description: >-
         Full configuration response for authenticated users.
@@ -743,6 +1044,11 @@ components:
           default: false
           title: Catalog Governance Enabled
           type: boolean
+        configured_vector_store_backends:
+          items:
+            type: string
+          title: Configured Vector Store Backends
+          type: array
         custom_component_admin_only:
           title: Custom Component Admin Only
           type: boolean
@@ -808,6 +1114,12 @@ components:
         public_flow_expiration:
           title: Public Flow Expiration
           type: integer
+        retired_components:
+          additionalProperties:
+            additionalProperties: true
+            type: object
+          title: Retired Components
+          type: object
         serialization_max_items_length:
           title: Serialization Max Items Length
           type: integer
@@ -817,6 +1129,10 @@ components:
         substitute_outdated_component_code:
           title: Substitute Outdated Component Code
           type: boolean
+        trigger_polling_interval:
+          default: 5000
+          title: Trigger Polling Interval
+          type: integer
         type:
           const: full
           default: full
@@ -1146,6 +1462,7 @@ components:
         - oauth-denied
         - oauth-expired
         - oauth-failed
+        - oauth-refresh-token-missing
       title: ConnectionStatusReason
       type: string
     ConnectionTestRequest:
@@ -1158,6 +1475,20 @@ components:
           title: Required Scopes
           type: array
       title: ConnectionTestRequest
+      type: object
+    ConnectionTokenRenewal:
+      additionalProperties: false
+      description: Replace a manual token without changing its connection handle or owner.
+      properties:
+        allow_non_interactive:
+          default: false
+          title: Allow Non Interactive
+          type: boolean
+        credentials:
+          $ref: '#/components/schemas/ConnectionCredentialWrite'
+      required:
+        - credentials
+      title: ConnectionTokenRenewal
       type: object
     ConnectionUpdate:
       additionalProperties: false
@@ -1183,6 +1514,44 @@ components:
             - type: 'null'
           title: Display Name
       title: ConnectionUpdate
+      type: object
+    CsvImportResult:
+      properties:
+        imported:
+          title: Imported
+          type: integer
+        skipped:
+          items:
+            $ref: '#/components/schemas/SkippedRow'
+          title: Skipped
+          type: array
+      required:
+        - imported
+        - skipped
+      title: CsvImportResult
+      type: object
+    CsvPreview:
+      properties:
+        headers:
+          items:
+            type: string
+          title: Headers
+          type: array
+        rows:
+          items:
+            items:
+              type: string
+            type: array
+          title: Rows
+          type: array
+        total_rows:
+          title: Total Rows
+          type: integer
+      required:
+        - headers
+        - rows
+        - total_rows
+      title: CsvPreview
       type: object
     DataSubjectRef:
       description: >-
@@ -1357,6 +1726,248 @@ components:
         - end_user
       title: DataSubjectType
       type: string
+    DatasetCreate:
+      properties:
+        description:
+          anyOf:
+            - maxLength: 2000
+              type: string
+            - type: 'null'
+          title: Description
+        name:
+          maxLength: 255
+          minLength: 1
+          title: Name
+          type: string
+      required:
+        - name
+      title: DatasetCreate
+      type: object
+    DatasetExampleRead:
+      properties:
+        description:
+          title: Description
+          type: string
+        item_count:
+          title: Item Count
+          type: integer
+        key:
+          title: Key
+          type: string
+        name:
+          title: Name
+          type: string
+      required:
+        - key
+        - name
+        - description
+        - item_count
+      title: DatasetExampleRead
+      type: object
+    DatasetItemPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/DatasetItemRead'
+          title: Items
+          type: array
+        page:
+          title: Page
+          type: integer
+        size:
+          title: Size
+          type: integer
+        total:
+          title: Total
+          type: integer
+      required:
+        - total
+        - page
+        - size
+        - items
+      title: DatasetItemPage
+      type: object
+    DatasetItemRead:
+      properties:
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        expected_output:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Expected Output
+        id:
+          format: uuid
+          title: Id
+          type: string
+        input:
+          title: Input
+          type: string
+        position:
+          title: Position
+          type: integer
+        source:
+          title: Source
+          type: string
+        updated_at:
+          format: date-time
+          title: Updated At
+          type: string
+      required:
+        - id
+        - position
+        - input
+        - expected_output
+        - source
+        - created_at
+        - updated_at
+      title: DatasetItemRead
+      type: object
+    DatasetItemUpdate:
+      properties:
+        clear_expected_output:
+          default: false
+          title: Clear Expected Output
+          type: boolean
+        expected_output:
+          anyOf:
+            - maxLength: 100000
+              type: string
+            - type: 'null'
+          title: Expected Output
+        input:
+          anyOf:
+            - maxLength: 100000
+              minLength: 1
+              type: string
+            - type: 'null'
+          title: Input
+      title: DatasetItemUpdate
+      type: object
+    DatasetItemWrite:
+      properties:
+        expected_output:
+          anyOf:
+            - maxLength: 100000
+              type: string
+            - type: 'null'
+          title: Expected Output
+        input:
+          maxLength: 100000
+          minLength: 1
+          title: Input
+          type: string
+      required:
+        - input
+      title: DatasetItemWrite
+      type: object
+    DatasetItemsCreate:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/DatasetItemWrite'
+          maxItems: 500
+          minItems: 1
+          title: Items
+          type: array
+      required:
+        - items
+      title: DatasetItemsCreate
+      type: object
+    DatasetItemsDelete:
+      properties:
+        ids:
+          items:
+            format: uuid
+            type: string
+          maxItems: 5000
+          minItems: 1
+          title: Ids
+          type: array
+      required:
+        - ids
+      title: DatasetItemsDelete
+      type: object
+    DatasetPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/DatasetRead'
+          title: Items
+          type: array
+        page:
+          title: Page
+          type: integer
+        size:
+          title: Size
+          type: integer
+        total:
+          title: Total
+          type: integer
+      required:
+        - total
+        - page
+        - size
+        - items
+      title: DatasetPage
+      type: object
+    DatasetRead:
+      properties:
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        description:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Description
+        id:
+          format: uuid
+          title: Id
+          type: string
+        item_count:
+          title: Item Count
+          type: integer
+        name:
+          title: Name
+          type: string
+        revision:
+          title: Revision
+          type: integer
+        updated_at:
+          format: date-time
+          title: Updated At
+          type: string
+      required:
+        - id
+        - name
+        - description
+        - revision
+        - item_count
+        - created_at
+        - updated_at
+      title: DatasetRead
+      type: object
+    DatasetUpdate:
+      properties:
+        description:
+          anyOf:
+            - maxLength: 2000
+              type: string
+            - type: 'null'
+          title: Description
+        name:
+          anyOf:
+            - maxLength: 255
+              minLength: 1
+              type: string
+            - type: 'null'
+          title: Name
+      title: DatasetUpdate
+      type: object
     DeploymentSnapshot:
       description: A complete, safe baseline suitable for an Editor import.
       properties:
@@ -1396,11 +2007,20 @@ components:
             type: string
           title: Required Providers
           type: array
+        required_variable_declarations:
+          items:
+            $ref: '#/components/schemas/DeploymentSnapshotRequiredVariable'
+          title: Required Variable Declarations
+          type: array
         required_variables:
           items:
             type: string
           title: Required Variables
           type: array
+        schema_version:
+          default: 1
+          title: Schema Version
+          type: integer
         unresolved_model_fields:
           default: 0
           title: Unresolved Model Fields
@@ -1587,6 +2207,28 @@ components:
         - name
       title: DeploymentSnapshotRequiredModel
       type: object
+    DeploymentSnapshotRequiredVariable:
+      description: >-
+        A variable name and source kind; null kind requires resolution before
+        activation.
+      properties:
+        kind:
+          anyOf:
+            - enum:
+                - secret
+                - plain
+              type: string
+            - type: 'null'
+          title: Kind
+        name:
+          minLength: 1
+          title: Name
+          type: string
+      required:
+        - name
+        - kind
+      title: DeploymentSnapshotRequiredVariable
+      type: object
     DryRunSummary:
       properties:
         blocked_by:
@@ -1705,6 +2347,577 @@ components:
         - error
       title: ErrorDetail
       type: object
+    EstimateRead:
+      properties:
+        basis:
+          enum:
+            - history
+            - model
+          title: Basis
+          type: string
+        cost_high:
+          anyOf:
+            - type: number
+            - type: 'null'
+          title: Cost High
+        cost_low:
+          anyOf:
+            - type: number
+            - type: 'null'
+          title: Cost Low
+        flow_tokens_high:
+          title: Flow Tokens High
+          type: integer
+        flow_tokens_low:
+          title: Flow Tokens Low
+          type: integer
+        has_agent:
+          default: false
+          title: Has Agent
+          type: boolean
+        items:
+          title: Items
+          type: integer
+        judge_calls:
+          title: Judge Calls
+          type: integer
+        judge_tokens_high:
+          title: Judge Tokens High
+          type: integer
+        judge_tokens_low:
+          title: Judge Tokens Low
+          type: integer
+        llm_calls:
+          title: Llm Calls
+          type: integer
+        tokens_high:
+          title: Tokens High
+          type: integer
+        tokens_low:
+          title: Tokens Low
+          type: integer
+        unpriced_models:
+          items:
+            type: string
+          title: Unpriced Models
+          type: array
+        variants:
+          default: 1
+          title: Variants
+          type: integer
+      required:
+        - items
+        - basis
+        - llm_calls
+        - judge_calls
+        - flow_tokens_low
+        - flow_tokens_high
+        - judge_tokens_low
+        - judge_tokens_high
+        - tokens_low
+        - tokens_high
+        - cost_low
+        - cost_high
+      title: EstimateRead
+      type: object
+    EstimateRequest:
+      properties:
+        dataset_id:
+          format: uuid
+          title: Dataset Id
+          type: string
+        flow_id:
+          format: uuid
+          title: Flow Id
+          type: string
+        flow_version_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Flow Version Id
+        model_overrides:
+          items:
+            $ref: '#/components/schemas/ModelOverride'
+          maxItems: 50
+          title: Model Overrides
+          type: array
+        scorers:
+          items:
+            $ref: '#/components/schemas/ScorerSpec'
+          maxItems: 10
+          title: Scorers
+          type: array
+        variants:
+          items:
+            $ref: '#/components/schemas/ModelVariant'
+          maxItems: 8
+          title: Variants
+          type: array
+      required:
+        - flow_id
+        - dataset_id
+      title: EstimateRequest
+      type: object
+    EvaluationCreate:
+      description: >-
+        With ``?run=true``, ``model_overrides`` or ``variants`` set the models
+        of the run(s); stored on each run.
+      properties:
+        dataset_id:
+          format: uuid
+          title: Dataset Id
+          type: string
+        flow_id:
+          format: uuid
+          title: Flow Id
+          type: string
+        flow_version_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Flow Version Id
+        model_overrides:
+          items:
+            $ref: '#/components/schemas/ModelOverride'
+          maxItems: 50
+          title: Model Overrides
+          type: array
+        name:
+          anyOf:
+            - maxLength: 255
+              type: string
+            - type: 'null'
+          title: Name
+        output_vertex_id:
+          anyOf:
+            - maxLength: 255
+              type: string
+            - type: 'null'
+          title: Output Vertex Id
+        pass_threshold:
+          default: 0.5
+          maximum: 1
+          minimum: 0
+          title: Pass Threshold
+          type: number
+        scorers:
+          items:
+            $ref: '#/components/schemas/ScorerSpec'
+          maxItems: 10
+          minItems: 1
+          title: Scorers
+          type: array
+        variants:
+          items:
+            $ref: '#/components/schemas/ModelVariant'
+          maxItems: 8
+          title: Variants
+          type: array
+      required:
+        - flow_id
+        - dataset_id
+        - scorers
+      title: EvaluationCreate
+      type: object
+    EvaluationPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/EvaluationRead'
+          title: Items
+          type: array
+        page:
+          title: Page
+          type: integer
+        size:
+          title: Size
+          type: integer
+        total:
+          title: Total
+          type: integer
+      required:
+        - total
+        - page
+        - size
+        - items
+      title: EvaluationPage
+      type: object
+    EvaluationRead:
+      properties:
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        dataset_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Dataset Id
+        dataset_name:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Dataset Name
+        flow_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Flow Id
+        flow_name:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Flow Name
+        id:
+          format: uuid
+          title: Id
+          type: string
+        last_run:
+          anyOf:
+            - $ref: '#/components/schemas/EvaluationRunRead'
+            - type: 'null'
+        name:
+          title: Name
+          type: string
+        output_vertex_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Output Vertex Id
+        pass_threshold:
+          title: Pass Threshold
+          type: number
+        project_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Project Id
+        scorers:
+          items:
+            additionalProperties: true
+            type: object
+          title: Scorers
+          type: array
+        updated_at:
+          format: date-time
+          title: Updated At
+          type: string
+      required:
+        - id
+        - name
+        - project_id
+        - flow_id
+        - flow_name
+        - dataset_id
+        - dataset_name
+        - output_vertex_id
+        - scorers
+        - pass_threshold
+        - created_at
+        - updated_at
+      title: EvaluationRead
+      type: object
+    EvaluationResultPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/EvaluationResultRead'
+          title: Items
+          type: array
+        page:
+          title: Page
+          type: integer
+        size:
+          title: Size
+          type: integer
+        total:
+          title: Total
+          type: integer
+      required:
+        - total
+        - page
+        - size
+        - items
+      title: EvaluationResultPage
+      type: object
+    EvaluationResultRead:
+      properties:
+        actual_output:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Actual Output
+        cost_flow:
+          anyOf:
+            - type: number
+            - type: 'null'
+          title: Cost Flow
+        cost_judge:
+          anyOf:
+            - type: number
+            - type: 'null'
+          title: Cost Judge
+        duration_ms:
+          title: Duration Ms
+          type: integer
+        error:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Error
+        expected_output:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Expected Output
+        id:
+          format: uuid
+          title: Id
+          type: string
+        input:
+          title: Input
+          type: string
+        output_truncated:
+          title: Output Truncated
+          type: boolean
+        passed:
+          anyOf:
+            - type: boolean
+            - type: 'null'
+          title: Passed
+        position:
+          title: Position
+          type: integer
+        preview:
+          default: false
+          title: Preview
+          type: boolean
+        scores:
+          additionalProperties: true
+          title: Scores
+          type: object
+        tokens_flow:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Tokens Flow
+        tokens_judge:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Tokens Judge
+        trace_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Trace Id
+      required:
+        - id
+        - position
+        - input
+        - expected_output
+        - actual_output
+        - output_truncated
+        - error
+        - scores
+        - passed
+        - duration_ms
+        - tokens_flow
+        - tokens_judge
+        - cost_flow
+        - cost_judge
+        - trace_id
+      title: EvaluationResultRead
+      type: object
+    EvaluationRunPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/EvaluationRunRead'
+          title: Items
+          type: array
+        page:
+          title: Page
+          type: integer
+        size:
+          title: Size
+          type: integer
+        total:
+          title: Total
+          type: integer
+      required:
+        - total
+        - page
+        - size
+        - items
+      title: EvaluationRunPage
+      type: object
+    EvaluationRunRead:
+      properties:
+        completed_items:
+          title: Completed Items
+          type: integer
+        config:
+          additionalProperties: true
+          title: Config
+          type: object
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        dataset_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Dataset Id
+        dataset_name:
+          title: Dataset Name
+          type: string
+        dataset_revision:
+          title: Dataset Revision
+          type: integer
+        error:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Error
+        estimate:
+          anyOf:
+            - additionalProperties: true
+              type: object
+            - type: 'null'
+          title: Estimate
+        evaluation_id:
+          format: uuid
+          title: Evaluation Id
+          type: string
+        failed_items:
+          title: Failed Items
+          type: integer
+        finished_at:
+          anyOf:
+            - format: date-time
+              type: string
+            - type: 'null'
+          title: Finished At
+        flow_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Flow Id
+        flow_name:
+          title: Flow Name
+          type: string
+        flow_version_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Flow Version Id
+        flow_version_number:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Flow Version Number
+        flow_version_source:
+          title: Flow Version Source
+          type: string
+        id:
+          format: uuid
+          title: Id
+          type: string
+        passed_items:
+          title: Passed Items
+          type: integer
+        started_at:
+          anyOf:
+            - format: date-time
+              type: string
+            - type: 'null'
+          title: Started At
+        status:
+          title: Status
+          type: string
+        summary:
+          anyOf:
+            - additionalProperties: true
+              type: object
+            - type: 'null'
+          title: Summary
+        total_items:
+          title: Total Items
+          type: integer
+      required:
+        - id
+        - evaluation_id
+        - status
+        - flow_id
+        - flow_name
+        - flow_version_id
+        - flow_version_number
+        - flow_version_source
+        - dataset_id
+        - dataset_name
+        - dataset_revision
+        - config
+        - total_items
+        - completed_items
+        - failed_items
+        - passed_items
+        - summary
+        - estimate
+        - error
+        - started_at
+        - finished_at
+        - created_at
+      title: EvaluationRunRead
+      type: object
+    EvaluationUpdate:
+      properties:
+        dataset_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Dataset Id
+        name:
+          anyOf:
+            - maxLength: 255
+              minLength: 1
+              type: string
+            - type: 'null'
+          title: Name
+        output_vertex_id:
+          anyOf:
+            - maxLength: 255
+              type: string
+            - type: 'null'
+          title: Output Vertex Id
+        pass_threshold:
+          anyOf:
+            - maximum: 1
+              minimum: 0
+              type: number
+            - type: 'null'
+          title: Pass Threshold
+        scorers:
+          anyOf:
+            - items:
+                $ref: '#/components/schemas/ScorerSpec'
+              maxItems: 10
+              minItems: 1
+              type: array
+            - type: 'null'
+          title: Scorers
+      title: EvaluationUpdate
+      type: object
     EventDeliveryType:
       enum:
         - streaming
@@ -1712,6 +2925,26 @@ components:
         - polling
       title: EventDeliveryType
       type: string
+    ExampleLabels:
+      description: >-
+        The example's name and description in the caller's language; the rows
+        keep the example's text.
+      properties:
+        description:
+          anyOf:
+            - maxLength: 2000
+              type: string
+            - type: 'null'
+          title: Description
+        name:
+          anyOf:
+            - maxLength: 255
+              minLength: 1
+              type: string
+            - type: 'null'
+          title: Name
+      title: ExampleLabels
+      type: object
     ExecutingIdentityDescriptor:
       additionalProperties: false
       description: Non-secret identity metadata shown by connection pickers.
@@ -1770,6 +3003,10 @@ components:
         data_subject_requests:
           default: false
           title: Data Subject Requests
+          type: boolean
+        evals:
+          default: true
+          title: Evals
           type: boolean
         instance_migration:
           default: false
@@ -1861,6 +3098,54 @@ components:
         - items
         - next_cursor
       title: FlowAuditPage
+      type: object
+    FlowCheckIssue:
+      properties:
+        code:
+          title: Code
+          type: string
+        components:
+          items:
+            type: string
+          title: Components
+          type: array
+        message:
+          title: Message
+          type: string
+      required:
+        - code
+        - message
+      title: FlowCheckIssue
+      type: object
+    FlowCheckReport:
+      properties:
+        blocking:
+          items:
+            $ref: '#/components/schemas/FlowCheckIssue'
+          title: Blocking
+          type: array
+        model_pickers:
+          items:
+            $ref: '#/components/schemas/FlowModelField'
+          title: Model Pickers
+          type: array
+        output_vertices:
+          items:
+            additionalProperties:
+              type: string
+            type: object
+          title: Output Vertices
+          type: array
+        warnings:
+          items:
+            $ref: '#/components/schemas/FlowCheckIssue'
+          title: Warnings
+          type: array
+      required:
+        - blocking
+        - warnings
+        - output_vertices
+      title: FlowCheckReport
       type: object
     FlowCreate:
       properties:
@@ -2172,6 +3457,41 @@ components:
         - flows
       title: FlowListCreate
       type: object
+    FlowModelField:
+      description: >-
+        A model picker of one component, which a run can swap with
+        ``ModelOverride``.
+      properties:
+        component:
+          title: Component
+          type: string
+        display_name:
+          title: Display Name
+          type: string
+        field:
+          title: Field
+          type: string
+        model_type:
+          title: Model Type
+          type: string
+        node_id:
+          title: Node Id
+          type: string
+        value:
+          items:
+            additionalProperties: true
+            type: object
+          title: Value
+          type: array
+      required:
+        - node_id
+        - component
+        - field
+        - display_name
+        - model_type
+        - value
+      title: FlowModelField
+      type: object
     FlowOverwrite:
       description: The merged graph a person chose to write over the version they reviewed.
       properties:
@@ -2477,7 +3797,6 @@ components:
             - additionalProperties: true
               type: object
             - type: 'null'
-          description: Authentication settings for the folder/project
           title: Auth Settings
         components_list:
           anyOf:
@@ -2837,6 +4156,11 @@ components:
             - type: string
             - type: 'null'
           title: Component Ref
+        conditional_scopes:
+          items:
+            $ref: '#/components/schemas/ConditionalScopeRequirement'
+          title: Conditional Scopes
+          type: array
         deployment_contexts:
           items:
             type: string
@@ -2863,6 +4187,11 @@ components:
           items:
             type: string
           title: Policy Keys
+          type: array
+        required_scopes:
+          items:
+            type: string
+          title: Required Scopes
           type: array
         risk:
           title: Risk
@@ -2914,6 +4243,14 @@ components:
           description: False when the provider is outside the operator ceiling.
           title: Approved
           type: boolean
+        auth_profiles:
+          description: >-
+            The auth profiles the listed capabilities use, so a registration
+            form can prefill their scopes.
+          items:
+            $ref: '#/components/schemas/AuthProfileRead'
+          title: Auth Profiles
+          type: array
         capabilities:
           items:
             $ref: '#/components/schemas/IntegrationCapabilityRead'
@@ -2942,6 +4279,11 @@ components:
             - type: string
             - type: 'null'
           title: Icon
+        manual_token_profiles:
+          items:
+            $ref: '#/components/schemas/ManualTokenProfileRead'
+          title: Manual Token Profiles
+          type: array
         provider_id:
           title: Provider Id
           type: string
@@ -2966,6 +4308,197 @@ components:
         - suspended
       title: JobStatus
       type: string
+    JsonValue: {}
+    LegacyPolicyBundleHistoryRead:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/LegacyPolicyBundleRead'
+          title: Items
+          type: array
+        next_before_revision:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Next Before Revision
+      required:
+        - items
+        - next_before_revision
+      title: LegacyPolicyBundleHistoryRead
+      type: object
+    LegacyPolicyBundleRead:
+      properties:
+        approved_integration_provider_ids:
+          items:
+            type: string
+          title: Approved Integration Provider Ids
+          type: array
+        approved_provider_ids:
+          items:
+            type: string
+          title: Approved Provider Ids
+          type: array
+        approved_trigger_kinds:
+          anyOf:
+            - items:
+                type: string
+              type: array
+            - type: 'null'
+          title: Approved Trigger Kinds
+        blocked_component_keys:
+          items:
+            type: string
+          title: Blocked Component Keys
+          type: array
+        blocked_integration_action_keys:
+          items:
+            type: string
+          title: Blocked Integration Action Keys
+          type: array
+        blocked_model_keys:
+          items:
+            type: string
+          title: Blocked Model Keys
+          type: array
+        blocked_template_keys:
+          items:
+            type: string
+          title: Blocked Template Keys
+          type: array
+        content_hash:
+          title: Content Hash
+          type: string
+        created_at:
+          anyOf:
+            - format: date-time
+              type: string
+            - type: 'null'
+          title: Created At
+        created_by:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Created By
+        initialized:
+          title: Initialized
+          type: boolean
+        managed_externally:
+          default: false
+          title: Managed Externally
+          type: boolean
+        reason:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Reason
+        revision:
+          title: Revision
+          type: integer
+        rollback_of_revision:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Rollback Of Revision
+        source:
+          title: Source
+          type: string
+      required:
+        - revision
+        - initialized
+        - source
+        - approved_provider_ids
+        - blocked_component_keys
+        - blocked_template_keys
+        - blocked_model_keys
+        - approved_integration_provider_ids
+        - blocked_integration_action_keys
+        - approved_trigger_kinds
+        - content_hash
+        - created_at
+        - created_by
+        - reason
+        - rollback_of_revision
+      title: LegacyPolicyBundleRead
+      type: object
+    LegacyPolicyBundleWrite:
+      description: Keep the API v1 representation safe for old servers and browser clients.
+      properties:
+        approved_integration_provider_ids:
+          anyOf:
+            - items:
+                maxLength: 120
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9._-]*$
+                type: string
+              maxItems: 1000
+              type: array
+            - type: 'null'
+          title: Approved Integration Provider Ids
+        approved_provider_ids:
+          items:
+            maxLength: 255
+            pattern: ^[a-z0-9][a-z0-9._-]*$
+            type: string
+          maxItems: 1000
+          title: Approved Provider Ids
+          type: array
+        approved_trigger_kinds:
+          anyOf:
+            - items:
+                type: string
+              maxItems: 1000
+              type: array
+            - type: 'null'
+          title: Approved Trigger Kinds
+        blocked_component_keys:
+          items:
+            maxLength: 255
+            minLength: 1
+            type: string
+          maxItems: 1000
+          title: Blocked Component Keys
+          type: array
+        blocked_integration_action_keys:
+          items:
+            maxLength: 255
+            minLength: 1
+            type: string
+          maxItems: 1000
+          title: Blocked Integration Action Keys
+          type: array
+        blocked_model_keys:
+          items:
+            maxLength: 255
+            minLength: 1
+            type: string
+          maxItems: 1000
+          title: Blocked Model Keys
+          type: array
+        blocked_template_keys:
+          items:
+            maxLength: 255
+            minLength: 1
+            type: string
+          maxItems: 1000
+          title: Blocked Template Keys
+          type: array
+        expected_revision:
+          minimum: 1
+          title: Expected Revision
+          type: integer
+        reason:
+          anyOf:
+            - maxLength: 1024
+              type: string
+            - type: 'null'
+          title: Reason
+      required:
+        - expected_revision
+        - approved_provider_ids
+        - blocked_component_keys
+        - blocked_template_keys
+      title: LegacyPolicyBundleWrite
+      type: object
     MCPInstallRequest:
       properties:
         client:
@@ -3071,6 +4604,84 @@ components:
       required:
         - id
       title: MCPSettings
+      type: object
+    MaintenanceRead:
+      properties:
+        maintenance:
+          title: Maintenance
+          type: boolean
+        migration:
+          title: Migration
+          type: boolean
+        paused:
+          title: Paused
+          type: boolean
+        queued_jobs:
+          default: 0
+          title: Queued Jobs
+          type: integer
+        reason:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Reason
+        running_jobs:
+          default: 0
+          title: Running Jobs
+          type: integer
+        set_at:
+          anyOf:
+            - format: date-time
+              type: string
+            - type: 'null'
+          title: Set At
+        set_by:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Set By
+      required:
+        - maintenance
+        - paused
+        - migration
+      title: MaintenanceRead
+      type: object
+    MaintenanceRequest:
+      properties:
+        reason:
+          anyOf:
+            - maxLength: 1024
+              type: string
+            - type: 'null'
+          title: Reason
+      title: MaintenanceRequest
+      type: object
+    ManualTokenProfileRead:
+      description: >-
+        A token profile whose server hook verifies identity and permission
+        grants.
+      properties:
+        id:
+          title: Id
+          type: string
+        identity:
+          title: Identity
+          type: string
+        required_scopes:
+          items:
+            type: string
+          title: Required Scopes
+          type: array
+        requires_expiry:
+          default: false
+          title: Requires Expiry
+          type: boolean
+      required:
+        - id
+        - identity
+        - required_scopes
+      title: ManualTokenProfileRead
       type: object
     MessageRead:
       properties:
@@ -3300,6 +4911,35 @@ components:
           title: Text
       title: MessageUpdate
       type: object
+    ModelOverride:
+      description: >-
+        Run one model field of the flow with another model, for this run only;
+        the flow is not changed.
+      properties:
+        field:
+          maxLength: 255
+          minLength: 1
+          title: Field
+          type: string
+        node_id:
+          maxLength: 255
+          minLength: 1
+          title: Node Id
+          type: string
+        value:
+          items:
+            additionalProperties: true
+            type: object
+          maxItems: 1
+          minItems: 1
+          title: Value
+          type: array
+      required:
+        - node_id
+        - field
+        - value
+      title: ModelOverride
+      type: object
     ModelProviderPolicyRead:
       description: >-
         Current deployment ceiling plus every provider registered in this
@@ -3338,6 +4978,19 @@ components:
       required:
         - approved_provider_ids
       title: ModelProviderPolicyWrite
+      type: object
+    ModelVariant:
+      description: >-
+        One version of the flow's models in a comparison: the whole dataset runs
+        once per variant.
+      properties:
+        model_overrides:
+          items:
+            $ref: '#/components/schemas/ModelOverride'
+          maxItems: 50
+          title: Model Overrides
+          type: array
+      title: ModelVariant
       type: object
     OAuthRegistrationListRead:
       properties:
@@ -3398,6 +5051,12 @@ components:
         provider:
           title: Provider
           type: string
+        required_scopes:
+          description: Scopes every connection must request.
+          items:
+            type: string
+          title: Required Scopes
+          type: array
         scopes:
           description: The operator's ceiling; a start request selects a nonempty subset.
           items:
@@ -3679,15 +5338,24 @@ components:
     PolicyBundleRead:
       properties:
         approved_integration_provider_ids:
-          items:
-            type: string
+          anyOf:
+            - items:
+                type: string
+              type: array
+            - type: 'null'
           title: Approved Integration Provider Ids
-          type: array
         approved_provider_ids:
           items:
             type: string
           title: Approved Provider Ids
           type: array
+        approved_trigger_kinds:
+          anyOf:
+            - items:
+                type: string
+              type: array
+            - type: 'null'
+          title: Approved Trigger Kinds
         blocked_component_keys:
           items:
             type: string
@@ -3756,6 +5424,7 @@ components:
         - blocked_model_keys
         - approved_integration_provider_ids
         - blocked_integration_action_keys
+        - approved_trigger_kinds
         - content_hash
         - created_at
         - created_by
@@ -3783,13 +5452,15 @@ components:
       description: Complete replacement guarded by the caller's observed revision.
       properties:
         approved_integration_provider_ids:
-          items:
-            maxLength: 120
-            pattern: ^[a-zA-Z0-9][a-zA-Z0-9._-]*$
-            type: string
-          maxItems: 1000
+          anyOf:
+            - items:
+                maxLength: 120
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9._-]*$
+                type: string
+              maxItems: 1000
+              type: array
+            - type: 'null'
           title: Approved Integration Provider Ids
-          type: array
         approved_provider_ids:
           items:
             maxLength: 255
@@ -3798,6 +5469,14 @@ components:
           maxItems: 1000
           title: Approved Provider Ids
           type: array
+        approved_trigger_kinds:
+          anyOf:
+            - items:
+                type: string
+              maxItems: 1000
+              type: array
+            - type: 'null'
+          title: Approved Trigger Kinds
         blocked_component_keys:
           items:
             maxLength: 255
@@ -3939,16 +5618,30 @@ components:
             - type: string
             - type: 'null'
           title: Description
+        execution_principal_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Execution Principal Id
         flows:
           items:
             $ref: '#/components/schemas/ReplacementFlowCreate'
           title: Flows
           type: array
+        prepare_memory_bases:
+          default: false
+          title: Prepare Memory Bases
+          type: boolean
         project_name:
           anyOf:
             - type: string
             - type: 'null'
           title: Project Name
+        variables:
+          anyOf:
+            - $ref: '#/components/schemas/ReplacementVariables'
+            - type: 'null'
       required:
         - description
         - flows
@@ -4327,6 +6020,228 @@ components:
         - provider
       title: RegisteredModelProviderRead
       type: object
+    ReleaseChoices:
+      properties:
+        current:
+          title: Current
+          type: string
+        package:
+          title: Package
+          type: string
+        releases:
+          items:
+            type: string
+          title: Releases
+          type: array
+      required:
+        - current
+        - package
+        - releases
+      title: ReleaseChoices
+      type: object
+    RepairApplyRequest:
+      additionalProperties: false
+      properties:
+        flows:
+          items:
+            $ref: '#/components/schemas/RepairSelection'
+          maxItems: 100
+          minItems: 1
+          title: Flows
+          type: array
+        report_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Report Id
+        target_sha256:
+          pattern: ^[0-9a-f]{64}$
+          title: Target Sha256
+          type: string
+      required:
+        - flows
+        - target_sha256
+      title: RepairApplyRequest
+      type: object
+    RepairBatchResult:
+      properties:
+        lfx_version:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Lfx Version
+        results:
+          items:
+            $ref: '#/components/schemas/RepairResult'
+          title: Results
+          type: array
+        target_sha256:
+          title: Target Sha256
+          type: string
+        target_version:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Target Version
+      required:
+        - target_sha256
+        - results
+      title: RepairBatchResult
+      type: object
+    RepairHistory:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RepairHistoryEntry'
+          title: Items
+          type: array
+        limit:
+          title: Limit
+          type: integer
+        offset:
+          title: Offset
+          type: integer
+        total:
+          title: Total
+          type: integer
+      required:
+        - items
+        - total
+        - offset
+        - limit
+      title: RepairHistory
+      type: object
+    RepairHistoryEntry:
+      properties:
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        created_by:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Created By
+        id:
+          format: uuid
+          title: Id
+          type: string
+        result:
+          additionalProperties:
+            $ref: '#/components/schemas/JsonValue'
+          title: Result
+          type: object
+        target_sha256:
+          title: Target Sha256
+          type: string
+      required:
+        - id
+        - created_at
+        - created_by
+        - target_sha256
+        - result
+      title: RepairHistoryEntry
+      type: object
+    RepairPreviewRequest:
+      additionalProperties: false
+      properties:
+        flow_ids:
+          items:
+            format: uuid
+            type: string
+          maxItems: 100
+          minItems: 1
+          title: Flow Ids
+          type: array
+        report_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Report Id
+      required:
+        - flow_ids
+      title: RepairPreviewRequest
+      type: object
+    RepairResult:
+      properties:
+        data_sha256:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Data Sha256
+        flow_id:
+          format: uuid
+          title: Flow Id
+          type: string
+        reason_codes:
+          items:
+            type: string
+          title: Reason Codes
+          type: array
+        reason_detail:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Reason Detail
+        recovery_version_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Recovery Version Id
+        status:
+          enum:
+            - ready
+            - updated
+            - unchanged
+            - manual
+            - conflict
+            - forbidden
+            - not_found
+            - failed
+          title: Status
+          type: string
+        updated_nodes:
+          default: 0
+          title: Updated Nodes
+          type: integer
+        version_token:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Version Token
+      required:
+        - flow_id
+        - status
+      title: RepairResult
+      type: object
+    RepairSelection:
+      additionalProperties: false
+      properties:
+        data_sha256:
+          pattern: ^[0-9a-f]{64}$
+          title: Data Sha256
+          type: string
+        flow_id:
+          format: uuid
+          title: Flow Id
+          type: string
+        version_token:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Version Token
+      required:
+        - flow_id
+        - version_token
+        - data_sha256
+      title: RepairSelection
+      type: object
     ReplacementFlowCreate:
       additionalProperties: false
       description: Ordinary flow-create fields with the stable id required by replacement.
@@ -4473,6 +6388,202 @@ components:
         - data
         - id
       title: ReplacementFlowCreate
+      type: object
+    ReplacementVariableDeclaration:
+      additionalProperties: false
+      description: A value-free variable dependency validated by the serving plane.
+      properties:
+        kind:
+          anyOf:
+            - enum:
+                - secret
+                - plain
+              type: string
+            - type: 'null'
+          title: Kind
+        name:
+          maxLength: 512
+          minLength: 1
+          title: Name
+          type: string
+      required:
+        - name
+        - kind
+      title: ReplacementVariableDeclaration
+      type: object
+    ReplacementVariables:
+      additionalProperties: false
+      description: The approved execution target and an optional staged transfer.
+      properties:
+        declarations:
+          items:
+            $ref: '#/components/schemas/ReplacementVariableDeclaration'
+          maxItems: 2000
+          title: Declarations
+          type: array
+        target_id:
+          format: uuid
+          title: Target Id
+          type: string
+        transfer_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Transfer Id
+      required:
+        - target_id
+        - declarations
+      title: ReplacementVariables
+      type: object
+    ReportDetail:
+      properties:
+        content_sha256:
+          title: Content Sha256
+          type: string
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        created_by:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Created By
+        document:
+          additionalProperties:
+            $ref: '#/components/schemas/JsonValue'
+          title: Document
+          type: object
+        failing_count:
+          title: Failing Count
+          type: integer
+        flow_count:
+          title: Flow Count
+          type: integer
+        generated_at:
+          format: date-time
+          title: Generated At
+          type: string
+        id:
+          format: uuid
+          title: Id
+          type: string
+        source_identity:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Source Identity
+        target_version:
+          title: Target Version
+          type: string
+        warning_count:
+          title: Warning Count
+          type: integer
+      required:
+        - id
+        - created_at
+        - created_by
+        - generated_at
+        - source_identity
+        - target_version
+        - flow_count
+        - warning_count
+        - failing_count
+        - content_sha256
+        - document
+      title: ReportDetail
+      type: object
+    ReportHistory:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ReportHistorySummary'
+          title: Items
+          type: array
+        limit:
+          title: Limit
+          type: integer
+        offset:
+          title: Offset
+          type: integer
+        total:
+          title: Total
+          type: integer
+      required:
+        - items
+        - total
+        - offset
+        - limit
+      title: ReportHistory
+      type: object
+    ReportHistorySummary:
+      properties:
+        content_sha256:
+          title: Content Sha256
+          type: string
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        created_by:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Created By
+        duplicate:
+          title: Duplicate
+          type: boolean
+        failing_count:
+          title: Failing Count
+          type: integer
+        flow_count:
+          title: Flow Count
+          type: integer
+        generated_at:
+          format: date-time
+          title: Generated At
+          type: string
+        id:
+          format: uuid
+          title: Id
+          type: string
+        incomplete:
+          title: Incomplete
+          type: boolean
+        source_database:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Source Database
+        source_identity:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Source Identity
+        target_version:
+          title: Target Version
+          type: string
+        warning_count:
+          title: Warning Count
+          type: integer
+      required:
+        - id
+        - created_at
+        - created_by
+        - generated_at
+        - source_identity
+        - target_version
+        - flow_count
+        - warning_count
+        - failing_count
+        - content_sha256
+        - source_database
+        - incomplete
+        - duplicate
+      title: ReportHistorySummary
       type: object
     ResultData:
       properties:
@@ -4835,6 +6946,138 @@ components:
           title: Session Id
       title: RunResponse
       type: object
+    RunStart:
+      properties:
+        flow_version_id:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: 'null'
+          title: Flow Version Id
+        model_overrides:
+          items:
+            $ref: '#/components/schemas/ModelOverride'
+          maxItems: 50
+          title: Model Overrides
+          type: array
+        variants:
+          items:
+            $ref: '#/components/schemas/ModelVariant'
+          maxItems: 8
+          title: Variants
+          type: array
+      title: RunStart
+      type: object
+    SavedOAuthRegistrationListRead:
+      properties:
+        registrations:
+          items:
+            $ref: '#/components/schemas/SavedOAuthRegistrationRead'
+          title: Registrations
+          type: array
+      required:
+        - registrations
+      title: SavedOAuthRegistrationListRead
+      type: object
+    SavedOAuthRegistrationRead:
+      description: A registration saved from Settings > Connections, without its secrets.
+      properties:
+        has_secret:
+          title: Has Secret
+          type: boolean
+        id:
+          title: Id
+          type: string
+        registration:
+          additionalProperties: true
+          title: Registration
+          type: object
+        saved_by:
+          title: Saved By
+          type: string
+        status:
+          enum:
+            - active
+            - overridden
+            - pending
+            - removed
+          title: Status
+          type: string
+        updated_at:
+          anyOf:
+            - format: date-time
+              type: string
+            - type: 'null'
+          title: Updated At
+      required:
+        - id
+        - registration
+        - has_secret
+        - saved_by
+        - status
+      title: SavedOAuthRegistrationRead
+      type: object
+    SavedOAuthRegistrationWrite:
+      additionalProperties: false
+      properties:
+        registration:
+          additionalProperties: true
+          title: Registration
+          type: object
+      required:
+        - registration
+      title: SavedOAuthRegistrationWrite
+      type: object
+    ScopeCondition:
+      additionalProperties: false
+      description: Input predicate controlling whether a conditional scope is active.
+      properties:
+        input:
+          pattern: ^[a-z][a-z0-9_]*$
+          title: Input
+          type: string
+        kind:
+          enum:
+            - input_present
+            - input_truthy
+          title: Kind
+          type: string
+      required:
+        - kind
+        - input
+      title: ScopeCondition
+      type: object
+    ScorerSpec:
+      properties:
+        config:
+          additionalProperties: true
+          title: Config
+          type: object
+        name:
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9 _.-]+$
+          title: Name
+          type: string
+        type:
+          enum:
+            - exact_match
+            - contains
+            - similarity
+            - llm_judge
+          title: Type
+          type: string
+        weight:
+          default: 1
+          exclusiveMinimum: 0
+          maximum: 100
+          title: Weight
+          type: number
+      required:
+        - type
+        - name
+      title: ScorerSpec
+      type: object
     SimplifiedAPIRequest:
       properties:
         input_type:
@@ -4897,6 +7140,19 @@ components:
             user.
           title: User Id
       title: SimplifiedAPIRequest
+      type: object
+    SkippedRow:
+      properties:
+        reason:
+          title: Reason
+          type: string
+        row:
+          title: Row
+          type: integer
+      required:
+        - row
+        - reason
+      title: SkippedRow
       type: object
     Source:
       properties:
@@ -5359,6 +7615,27 @@ components:
         - status
       title: TransactionLogsResponse
       type: object
+    TriggerAction:
+      description: >-
+        Per-trigger operations a client may offer, in display order.
+
+
+        Each maps to one route, except ``reconnect``, which is the client's own
+
+        navigation to the connection's reconnect or background-runs consent
+        flow,
+
+        followed by ``resume``.
+      enum:
+        - pause
+        - resume
+        - test
+        - reconnect
+        - replay
+        - delete
+        - rotate_secret
+      title: TriggerAction
+      type: string
     TriggerBindingTarget:
       description: >-
         What a fired event runs.
@@ -5375,6 +7652,114 @@ components:
         - deployment
       title: TriggerBindingTarget
       type: string
+    TriggerBulkFailure:
+      properties:
+        detail:
+          title: Detail
+          type: string
+        trigger_id:
+          format: uuid
+          title: Trigger Id
+          type: string
+      required:
+        - trigger_id
+        - detail
+      title: TriggerBulkFailure
+      type: object
+    TriggerBulkRequest:
+      additionalProperties: false
+      description: >-
+        Select triggers for an operator bulk pause or resume.
+
+
+        At least one filter is required so an empty body can never mean "every
+
+        trigger on the instance". Filters together select their intersection.
+
+        Core triggers (schedule, inbound webhook) have no provider; ``kind``
+        selects them.
+      properties:
+        dry_run:
+          default: false
+          title: Dry Run
+          type: boolean
+        kind:
+          anyOf:
+            - maxLength: 64
+              pattern: ^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$
+              type: string
+            - type: 'null'
+          title: Kind
+        provider:
+          anyOf:
+            - maxLength: 64
+              pattern: ^[a-z][a-z0-9_-]*$
+              type: string
+            - type: 'null'
+          title: Provider
+        trigger_ids:
+          anyOf:
+            - items:
+                format: uuid
+                type: string
+              maxItems: 500
+              minItems: 1
+              type: array
+            - type: 'null'
+          title: Trigger Ids
+      title: TriggerBulkRequest
+      type: object
+    TriggerBulkResult:
+      description: >-
+        What a bulk pause or resume did, or would do on a dry run.
+
+
+        ``matched`` counts every trigger the filter selected; each lands in
+        exactly
+
+        one of ``changed``, ``unchanged`` (not eligible: already paused, never
+
+        enabled, or not paused by an operator) or ``failed``.
+      properties:
+        action:
+          $ref: '#/components/schemas/TriggerAction'
+        changed:
+          items:
+            format: uuid
+            type: string
+          title: Changed
+          type: array
+        dry_run:
+          title: Dry Run
+          type: boolean
+        failed:
+          items:
+            $ref: '#/components/schemas/TriggerBulkFailure'
+          title: Failed
+          type: array
+        matched:
+          title: Matched
+          type: integer
+        owners:
+          description: Distinct owners of the changed triggers.
+          title: Owners
+          type: integer
+        unchanged:
+          items:
+            format: uuid
+            type: string
+          title: Unchanged
+          type: array
+      required:
+        - action
+        - dry_run
+        - matched
+        - changed
+        - unchanged
+        - failed
+        - owners
+      title: TriggerBulkResult
+      type: object
     TriggerCreate:
       additionalProperties: false
       properties:
@@ -5455,6 +7840,17 @@ components:
         - flow_id
       title: TriggerCreate
       type: object
+    TriggerEventFilter:
+      description: >-
+        The events drawer's filters, applied by the server so they search every
+        event, not one page.
+      enum:
+        - failed
+        - skipped
+        - replays
+        - tests
+      title: TriggerEventFilter
+      type: string
     TriggerEventRead:
       properties:
         attempt:
@@ -5480,6 +7876,11 @@ components:
             - type: string
             - type: 'null'
           title: Error
+        error_detail:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Error Detail
         id:
           format: uuid
           title: Id
@@ -5561,6 +7962,13 @@ components:
         - has_signing_secret
       title: TriggerIngressRead
       type: object
+    TriggerListScope:
+      description: Whose triggers ``GET /triggers`` returns.
+      enum:
+        - mine
+        - all
+      title: TriggerListScope
+      type: string
     TriggerPinRequest:
       additionalProperties: false
       description: >-
@@ -5586,9 +7994,27 @@ components:
       type: object
     TriggerRead:
       properties:
+        admin_paused_at:
+          anyOf:
+            - format: date-time
+              type: string
+            - type: 'null'
+          title: Admin Paused At
+        allowed_actions:
+          items:
+            $ref: '#/components/schemas/TriggerAction'
+          title: Allowed Actions
+          type: array
         binding_target:
           title: Binding Target
           type: string
+        blocked_actions:
+          additionalProperties:
+            $ref: '#/components/schemas/TriggerReason'
+          propertyNames:
+            $ref: '#/components/schemas/TriggerAction'
+          title: Blocked Actions
+          type: object
         concurrency_limit:
           title: Concurrency Limit
           type: integer
@@ -5618,6 +8044,11 @@ components:
           format: uuid
           title: Flow Id
           type: string
+        flow_name:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Flow Name
         flow_version_id:
           anyOf:
             - format: uuid
@@ -5636,6 +8067,11 @@ components:
             - type: string
             - type: 'null'
           title: Last Error
+        last_error_code:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Last Error Code
         last_fired_at:
           anyOf:
             - format: date-time
@@ -5659,11 +8095,20 @@ components:
             - type: string
             - type: 'null'
           title: Node Id
+        owner_username:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Owner Username
         provider:
           anyOf:
             - type: string
             - type: 'null'
           title: Provider
+        reason:
+          anyOf:
+            - $ref: '#/components/schemas/TriggerReason'
+            - type: 'null'
         session_policy:
           title: Session Policy
           type: string
@@ -5706,6 +8151,43 @@ components:
         - updated_at
       title: TriggerRead
       type: object
+    TriggerReason:
+      description: >-
+        Stable, locale-catalog keys explaining a trigger's state or a refused
+        action.
+
+
+        ``TriggerRead.reason`` carries one of the state reasons (or null for a
+
+        healthy, running trigger); ``TriggerRead.blocked_actions`` maps each
+        refused
+
+        action to a state reason or to one of the caller reasons below. The
+        human
+
+        detail stays in ``last_error``.
+      enum:
+        - pending
+        - config_invalid
+        - run_at_passed
+        - degraded
+        - listener_unavailable
+        - paused
+        - paused_by_admin
+        - node_removed
+        - source_settings_changed
+        - error
+        - needs_reconnect
+        - consent_required
+        - ready_to_resume
+        - expired
+        - dead
+        - multiple_triggers
+        - insufficient_permission
+        - not_connection_owner
+        - reconnect_not_needed
+      title: TriggerReason
+      type: string
     TriggerReplayRequest:
       additionalProperties: false
       description: Replay one ledger row as a new, linked event.
@@ -5727,6 +8209,40 @@ components:
         - shared
       title: TriggerSessionPolicy
       type: string
+    TriggerSessionRead:
+      description: What started a trigger-run chat session, so the Playground can label it.
+      properties:
+        kind:
+          title: Kind
+          type: string
+        provider:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Provider
+        session_id:
+          title: Session Id
+          type: string
+        started_at:
+          format: date-time
+          title: Started At
+          type: string
+        trigger_id:
+          format: uuid
+          title: Trigger Id
+          type: string
+        trigger_name:
+          title: Trigger Name
+          type: string
+      required:
+        - session_id
+        - trigger_id
+        - trigger_name
+        - kind
+        - provider
+        - started_at
+      title: TriggerSessionRead
+      type: object
     TriggerSigningSecretRead:
       description: >-
         The one response that carries a signing secret, on the way out.
@@ -6439,9 +8955,9 @@ components:
           description: >-
             Request-level global variables made available to workflow
             components. Keys may use any printable string up to 256 chars;
-            values are capped at 65536 chars. Body globals always win over the
-            legacy ``X-LANGFLOW-GLOBAL-VAR-*`` headers. Honored in sync mode;
-            ignored for stream/background modes.
+            values are capped at 65536 chars. On the v2 workflow API this
+            request body field is the only transport for request-level
+            variables. Applied in sync mode.
           propertyNames:
             maxLength: 256
             minLength: 1
@@ -6664,7 +9180,7 @@ components:
       type: oauth2
 info:
   title: Langflow
-  version: 1.13.0
+  version: 1.14.0
 openapi: 3.1.0
 paths:
   /api/v1/a2a/agents:
@@ -6705,21 +9221,7 @@ paths:
         - a2a
   /api/v1/a2a/{flow_id}/.well-known/agent-card.json:
     get:
-      description: >-
-        Serve the spec-valid A2A agent card for an agent-typed, a2a_enabled
-        flow.
-
-
-        Public by design: the A2A public agent card is unauthenticated by spec,
-        so
-
-        gating it behind login would break standard discovery. Returns 404 when
-        the
-
-        flag is off, the flow does not exist, the flow is not flow_type=agent,
-        or
-
-        a2a_enabled is falsy.
+      description: Serve an enabled agent's card to callers authorized to read it.
       operationId: get_agent_card_api_v1_a2a__flow_id___well_known_agent_card_json_get
       parameters:
         - in: path
@@ -6849,6 +9351,61 @@ paths:
       summary: Get All
       tags:
         - Base
+  /api/v1/api_key/permission-options:
+    get:
+      operationId: get_api_key_permission_options_api_v1_api_key_permission_options_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyPermissionOptions'
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Get Api Key Permission Options
+      tags:
+        - APIKey
+  /api/v1/api_key/{api_key_id}/permissions:
+    patch:
+      operationId: >-
+        update_api_key_permissions_route_api_v1_api_key__api_key_id__permissions_patch
+      parameters:
+        - in: path
+          name: api_key_id
+          required: true
+          schema:
+            format: uuid
+            title: Api Key Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyPermissionsUpdate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Update Api Key Permissions Route
+      tags:
+        - APIKey
   /api/v1/audits:
     get:
       description: >-
@@ -6982,6 +9539,18 @@ paths:
           required: false
           schema:
             format: uuid
+            type: string
+        - description: Exact represented-user subject.
+          in: query
+          name: represented_subject
+          required: false
+          schema:
+            type: string
+        - description: Represented-user issuer. Requires represented_subject.
+          in: query
+          name: represented_issuer
+          required: false
+          schema:
             type: string
         - description: Inclusive RFC 3339 timestamp.
           in: query
@@ -7169,6 +9738,18 @@ paths:
           required: false
           schema:
             format: uuid
+            type: string
+        - description: Exact represented-user subject.
+          in: query
+          name: represented_subject
+          required: false
+          schema:
+            type: string
+        - description: Represented-user issuer. Requires represented_subject.
+          in: query
+          name: represented_issuer
+          required: false
+          schema:
             type: string
         - description: Inclusive RFC 3339 timestamp.
           in: query
@@ -8738,6 +11319,11 @@ paths:
 
         rather than advertised: a picker must not offer consent that cannot
         start.
+
+        A provider-filtered request reports the safe configuration error when
+        none
+
+        of its configured registrations can start consent and policy allows it.
       operationId: list_oauth_registrations_api_v1_connections_oauth_registrations_get
       parameters:
         - in: query
@@ -8786,6 +11372,96 @@ paths:
         - API key query: []
         - API key header: []
       summary: List Oauth Registrations
+      tags:
+        - Connections
+  /api/v1/connections/oauth/registrations/saved:
+    get:
+      description: >-
+        List registrations saved from the UI by any superuser, and what still
+        waits for a restart.
+      operationId: >-
+        list_saved_oauth_registrations_api_v1_connections_oauth_registrations_saved_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedOAuthRegistrationListRead'
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: List Saved Oauth Registrations
+      tags:
+        - Connections
+  /api/v1/connections/oauth/registrations/saved/{registration_id}:
+    delete:
+      description: >-
+        Remove a saved registration and refresh this process without overriding
+        environment values.
+      operationId: >-
+        delete_saved_oauth_registration_api_v1_connections_oauth_registrations_saved__registration_id__delete
+      parameters:
+        - in: path
+          name: registration_id
+          required: true
+          schema:
+            maxLength: 120
+            pattern: ^[a-z0-9][a-z0-9_-]*$
+            title: Registration Id
+            type: string
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Delete Saved Oauth Registration
+      tags:
+        - Connections
+    put:
+      description: >-
+        Save an instance registration and apply the resulting OAuth settings to
+        this process.
+      operationId: >-
+        save_oauth_registration_api_v1_connections_oauth_registrations_saved__registration_id__put
+      parameters:
+        - in: path
+          name: registration_id
+          required: true
+          schema:
+            maxLength: 120
+            pattern: ^[a-z0-9][a-z0-9_-]*$
+            title: Registration Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavedOAuthRegistrationWrite'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Save Oauth Registration
       tags:
         - Connections
   /api/v1/connections/oauth/{provider}/browser:
@@ -9066,6 +11742,44 @@ paths:
         - API key query: []
         - API key header: []
       summary: Test Connection
+      tags:
+        - Connections
+  /api/v1/connections/{connection_id}/token:
+    post:
+      description: Validate a replacement token and update the owner's existing connection.
+      operationId: renew_connection_token_api_v1_connections__connection_id__token_post
+      parameters:
+        - in: path
+          name: connection_id
+          required: true
+          schema:
+            format: uuid
+            title: Connection Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionTokenRenewal'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Renew Connection Token
       tags:
         - Connections
   /api/v1/data-subjects/end-users:
@@ -9473,6 +12187,1153 @@ paths:
       summary: Retry Request
       tags:
         - Data Subjects
+  /api/v1/datasets/:
+    get:
+      operationId: list_datasets_api_v1_datasets__get
+      parameters:
+        - in: query
+          name: search
+          required: false
+          schema:
+            anyOf:
+              - maxLength: 200
+                type: string
+              - type: 'null'
+            title: Search
+        - in: query
+          name: page
+          required: false
+          schema:
+            default: 1
+            minimum: 1
+            title: Page
+            type: integer
+        - in: query
+          name: size
+          required: false
+          schema:
+            default: 50
+            maximum: 200
+            minimum: 1
+            title: Size
+            type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetPage'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: List Datasets
+      tags:
+        - Evals
+    post:
+      operationId: create_dataset_api_v1_datasets__post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetCreate'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Create Dataset
+      tags:
+        - Evals
+  /api/v1/datasets/examples:
+    get:
+      operationId: list_dataset_examples_api_v1_datasets_examples_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/DatasetExampleRead'
+                title: Response List Dataset Examples Api V1 Datasets Examples Get
+                type: array
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: List Dataset Examples
+      tags:
+        - Evals
+  /api/v1/datasets/examples/{key}:
+    post:
+      operationId: create_dataset_from_example_api_v1_datasets_examples__key__post
+      parameters:
+        - in: path
+          name: key
+          required: true
+          schema:
+            title: Key
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/ExampleLabels'
+                - type: 'null'
+              title: Labels
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Create Dataset From Example
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}:
+    delete:
+      operationId: delete_dataset_api_v1_datasets__dataset_id__delete
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Delete Dataset
+      tags:
+        - Evals
+    get:
+      operationId: get_dataset_api_v1_datasets__dataset_id__get
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Get Dataset
+      tags:
+        - Evals
+    patch:
+      operationId: update_dataset_api_v1_datasets__dataset_id__patch
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetUpdate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Update Dataset
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}/duplicate:
+    post:
+      operationId: duplicate_dataset_api_v1_datasets__dataset_id__duplicate_post
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Duplicate Dataset
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}/examples/{key}:
+    post:
+      operationId: add_example_to_dataset_api_v1_datasets__dataset_id__examples__key__post
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+        - in: path
+          name: key
+          required: true
+          schema:
+            title: Key
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/ExampleLabels'
+                - type: 'null'
+              title: Labels
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Add Example To Dataset
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}/export:
+    get:
+      operationId: export_csv_api_v1_datasets__dataset_id__export_get
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Export Csv
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}/import:
+    post:
+      operationId: import_csv_api_v1_datasets__dataset_id__import_post
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: >-
+                #/components/schemas/Body_import_csv_api_v1_datasets__dataset_id__import_post
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CsvImportResult'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Import Csv
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}/import/preview:
+    post:
+      operationId: preview_csv_import_api_v1_datasets__dataset_id__import_preview_post
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: >-
+                #/components/schemas/Body_preview_csv_import_api_v1_datasets__dataset_id__import_preview_post
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CsvPreview'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Preview Csv Import
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}/items:
+    get:
+      operationId: list_dataset_items_api_v1_datasets__dataset_id__items_get
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+        - in: query
+          name: search
+          required: false
+          schema:
+            anyOf:
+              - maxLength: 200
+                type: string
+              - type: 'null'
+            title: Search
+        - in: query
+          name: page
+          required: false
+          schema:
+            default: 1
+            minimum: 1
+            title: Page
+            type: integer
+        - in: query
+          name: size
+          required: false
+          schema:
+            default: 50
+            maximum: 5000
+            minimum: 1
+            title: Size
+            type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetItemPage'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: List Dataset Items
+      tags:
+        - Evals
+    post:
+      operationId: add_dataset_items_api_v1_datasets__dataset_id__items_post
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetItemsCreate'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/DatasetItemRead'
+                title: >-
+                  Response Add Dataset Items Api V1 Datasets  Dataset Id  Items
+                  Post
+                type: array
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Add Dataset Items
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}/items/delete:
+    post:
+      operationId: delete_dataset_items_api_v1_datasets__dataset_id__items_delete_post
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetItemsDelete'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: integer
+                title: >-
+                  Response Delete Dataset Items Api V1 Datasets  Dataset Id 
+                  Items Delete Post
+                type: object
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Delete Dataset Items
+      tags:
+        - Evals
+  /api/v1/datasets/{dataset_id}/items/{item_id}:
+    patch:
+      operationId: update_dataset_item_api_v1_datasets__dataset_id__items__item_id__patch
+      parameters:
+        - in: path
+          name: dataset_id
+          required: true
+          schema:
+            format: uuid
+            title: Dataset Id
+            type: string
+        - in: path
+          name: item_id
+          required: true
+          schema:
+            format: uuid
+            title: Item Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetItemUpdate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetItemRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Update Dataset Item
+      tags:
+        - Evals
+  /api/v1/evaluation-runs/{run_id}:
+    get:
+      operationId: get_evaluation_run_api_v1_evaluation_runs__run_id__get
+      parameters:
+        - in: path
+          name: run_id
+          required: true
+          schema:
+            format: uuid
+            title: Run Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationRunRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Get Evaluation Run
+      tags:
+        - Evals
+  /api/v1/evaluation-runs/{run_id}/cancel:
+    post:
+      operationId: >-
+        cancel_evaluation_run_endpoint_api_v1_evaluation_runs__run_id__cancel_post
+      parameters:
+        - in: path
+          name: run_id
+          required: true
+          schema:
+            format: uuid
+            title: Run Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationRunRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Cancel Evaluation Run Endpoint
+      tags:
+        - Evals
+  /api/v1/evaluation-runs/{run_id}/export:
+    get:
+      operationId: export_evaluation_run_api_v1_evaluation_runs__run_id__export_get
+      parameters:
+        - in: path
+          name: run_id
+          required: true
+          schema:
+            format: uuid
+            title: Run Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Export Evaluation Run
+      tags:
+        - Evals
+  /api/v1/evaluation-runs/{run_id}/results:
+    get:
+      operationId: list_evaluation_results_api_v1_evaluation_runs__run_id__results_get
+      parameters:
+        - in: path
+          name: run_id
+          required: true
+          schema:
+            format: uuid
+            title: Run Id
+            type: string
+        - in: query
+          name: passed
+          required: false
+          schema:
+            anyOf:
+              - type: boolean
+              - type: 'null'
+            title: Passed
+        - in: query
+          name: page
+          required: false
+          schema:
+            default: 1
+            minimum: 1
+            title: Page
+            type: integer
+        - in: query
+          name: size
+          required: false
+          schema:
+            default: 50
+            maximum: 5000
+            minimum: 1
+            title: Size
+            type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationResultPage'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: List Evaluation Results
+      tags:
+        - Evals
+  /api/v1/evaluation-runs/{run_id}/results/{result_id}:
+    get:
+      operationId: >-
+        get_evaluation_result_api_v1_evaluation_runs__run_id__results__result_id__get
+      parameters:
+        - in: path
+          name: run_id
+          required: true
+          schema:
+            format: uuid
+            title: Run Id
+            type: string
+        - in: path
+          name: result_id
+          required: true
+          schema:
+            format: uuid
+            title: Result Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationResultRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Get Evaluation Result
+      tags:
+        - Evals
+  /api/v1/evaluations:
+    get:
+      operationId: list_evaluations_api_v1_evaluations_get
+      parameters:
+        - in: query
+          name: project_id
+          required: false
+          schema:
+            anyOf:
+              - format: uuid
+                type: string
+              - type: 'null'
+            title: Project Id
+        - in: query
+          name: flow_id
+          required: false
+          schema:
+            anyOf:
+              - format: uuid
+                type: string
+              - type: 'null'
+            title: Flow Id
+        - in: query
+          name: page
+          required: false
+          schema:
+            default: 1
+            minimum: 1
+            title: Page
+            type: integer
+        - in: query
+          name: size
+          required: false
+          schema:
+            default: 50
+            maximum: 200
+            minimum: 1
+            title: Size
+            type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationPage'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: List Evaluations
+      tags:
+        - Evals
+    post:
+      operationId: create_evaluation_api_v1_evaluations_post
+      parameters:
+        - in: query
+          name: run
+          required: false
+          schema:
+            default: false
+            title: Run
+            type: boolean
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvaluationCreate'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/EvaluationRunRead'
+                  - $ref: '#/components/schemas/EvaluationRead'
+                title: Response Create Evaluation Api V1 Evaluations Post
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Create Evaluation
+      tags:
+        - Evals
+  /api/v1/evaluations/check:
+    get:
+      operationId: check_flow_for_evaluation_api_v1_evaluations_check_get
+      parameters:
+        - in: query
+          name: flow_id
+          required: true
+          schema:
+            format: uuid
+            title: Flow Id
+            type: string
+        - in: query
+          name: output_vertex_id
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Output Vertex Id
+        - in: query
+          name: flow_version_id
+          required: false
+          schema:
+            anyOf:
+              - format: uuid
+                type: string
+              - type: 'null'
+            title: Flow Version Id
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowCheckReport'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Check Flow For Evaluation
+      tags:
+        - Evals
+  /api/v1/evaluations/estimate:
+    post:
+      operationId: estimate_evaluation_api_v1_evaluations_estimate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EstimateRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstimateRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Estimate Evaluation
+      tags:
+        - Evals
+  /api/v1/evaluations/{evaluation_id}:
+    delete:
+      operationId: delete_evaluation_api_v1_evaluations__evaluation_id__delete
+      parameters:
+        - in: path
+          name: evaluation_id
+          required: true
+          schema:
+            format: uuid
+            title: Evaluation Id
+            type: string
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Delete Evaluation
+      tags:
+        - Evals
+    get:
+      operationId: get_evaluation_api_v1_evaluations__evaluation_id__get
+      parameters:
+        - in: path
+          name: evaluation_id
+          required: true
+          schema:
+            format: uuid
+            title: Evaluation Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Get Evaluation
+      tags:
+        - Evals
+    patch:
+      operationId: update_evaluation_api_v1_evaluations__evaluation_id__patch
+      parameters:
+        - in: path
+          name: evaluation_id
+          required: true
+          schema:
+            format: uuid
+            title: Evaluation Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvaluationUpdate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Update Evaluation
+      tags:
+        - Evals
+  /api/v1/evaluations/{evaluation_id}/runs:
+    get:
+      operationId: list_evaluation_runs_api_v1_evaluations__evaluation_id__runs_get
+      parameters:
+        - in: path
+          name: evaluation_id
+          required: true
+          schema:
+            format: uuid
+            title: Evaluation Id
+            type: string
+        - in: query
+          name: page
+          required: false
+          schema:
+            default: 1
+            minimum: 1
+            title: Page
+            type: integer
+        - in: query
+          name: size
+          required: false
+          schema:
+            default: 50
+            maximum: 200
+            minimum: 1
+            title: Size
+            type: integer
+        - in: query
+          name: comparison_id
+          required: false
+          schema:
+            anyOf:
+              - maxLength: 64
+                type: string
+              - type: 'null'
+            title: Comparison Id
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationRunPage'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: List Evaluation Runs
+      tags:
+        - Evals
+    post:
+      operationId: >-
+        start_evaluation_run_endpoint_api_v1_evaluations__evaluation_id__runs_post
+      parameters:
+        - in: path
+          name: evaluation_id
+          required: true
+          schema:
+            format: uuid
+            title: Evaluation Id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/RunStart'
+                - type: 'null'
+              title: Payload
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationRunRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Start Evaluation Run Endpoint
+      tags:
+        - Evals
   /api/v1/extensions/events:
     get:
       description: >-
@@ -9669,7 +13530,6 @@ paths:
           name: flow_id
           required: true
           schema:
-            format: uuid
             title: Flow Id
             type: string
       responses:
@@ -9790,8 +13650,14 @@ paths:
         content:
           multipart/form-data:
             schema:
-              $ref: >-
-                #/components/schemas/Body_upload_file_api_v1_files_upload__flow_id__post
+              properties:
+                file:
+                  contentMediaType: application/octet-stream
+                  title: File
+                  type: string
+              required:
+                - file
+              type: object
         required: true
       responses:
         '201':
@@ -10061,15 +13927,27 @@ paths:
           schema:
             format: uuid
             type: string
-        - description: Exact represented-user subject.
+        - description: Exact authenticated-actor subject.
           in: query
           name: acting_subject
           required: false
           schema:
             type: string
-        - description: Represented-user issuer; requires acting_subject.
+        - description: Authenticated-actor issuer; requires acting_subject.
           in: query
           name: acting_issuer
+          required: false
+          schema:
+            type: string
+        - description: Exact represented-user subject.
+          in: query
+          name: represented_subject
+          required: false
+          schema:
+            type: string
+        - description: Represented-user issuer; requires represented_subject.
+          in: query
+          name: represented_issuer
           required: false
           schema:
             type: string
@@ -10878,6 +14756,25 @@ paths:
       summary: Get Inventory
       tags:
         - Knowledge Base Upgrade
+  /api/v1/knowledge-base-storage/inventory/retry:
+    post:
+      description: >-
+        Rescan repaired legacy folders even when there is no registered base to
+        retry.
+      operationId: retry_inventory_api_v1_knowledge_base_storage_inventory_retry_post
+      responses:
+        '202':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Retry Inventory
+      tags:
+        - Knowledge Base Upgrade
   /api/v1/knowledge-base-storage/migrations:
     get:
       description: Return bounded, credential-free migration status and operator guidance.
@@ -11022,6 +14919,69 @@ paths:
       summary: Storage Status
       tags:
         - Knowledge Base Upgrade
+  /api/v1/maintenance/off:
+    post:
+      operationId: disable_maintenance_api_v1_maintenance_off_post
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceRead'
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Disable Maintenance
+      tags:
+        - Maintenance
+  /api/v1/maintenance/on:
+    post:
+      operationId: enable_maintenance_api_v1_maintenance_on_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Enable Maintenance
+      tags:
+        - Maintenance
+  /api/v1/maintenance/status:
+    get:
+      operationId: read_status_api_v1_maintenance_status_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceRead'
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Read Status
+      tags:
+        - Maintenance
   /api/v1/mcp/project/{project_id}:
     get:
       description: List project MCP tools.
@@ -12317,35 +16277,35 @@ paths:
         - Monitor
   /api/v1/policy-bundle:
     get:
-      operationId: read_policy_bundle_api_v1_policy_bundle_get
+      operationId: read_legacy_policy_bundle_api_v1_policy_bundle_get
       responses:
         '200':
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PolicyBundleRead'
+                $ref: '#/components/schemas/LegacyPolicyBundleRead'
           description: Successful Response
       security:
         - OAuth2PasswordBearerCookie: []
         - API key query: []
         - API key header: []
-      summary: Read Policy Bundle
+      summary: Read Legacy Policy Bundle
       tags:
         - Policy Bundle
     put:
-      operationId: replace_policy_bundle_api_v1_policy_bundle_put
+      operationId: replace_legacy_policy_bundle_api_v1_policy_bundle_put
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PolicyBundleWrite'
+              $ref: '#/components/schemas/LegacyPolicyBundleWrite'
         required: true
       responses:
         '200':
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PolicyBundleRead'
+                $ref: '#/components/schemas/LegacyPolicyBundleRead'
           description: Successful Response
         '422':
           content:
@@ -12357,12 +16317,12 @@ paths:
         - OAuth2PasswordBearerCookie: []
         - API key query: []
         - API key header: []
-      summary: Replace Policy Bundle
+      summary: Replace Legacy Policy Bundle
       tags:
         - Policy Bundle
   /api/v1/policy-bundle/history:
     get:
-      operationId: read_policy_bundle_history_api_v1_policy_bundle_history_get
+      operationId: read_legacy_policy_bundle_history_api_v1_policy_bundle_history_get
       parameters:
         - in: query
           name: limit
@@ -12387,7 +16347,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PolicyBundleHistoryRead'
+                $ref: '#/components/schemas/LegacyPolicyBundleHistoryRead'
           description: Successful Response
         '422':
           content:
@@ -12399,12 +16359,13 @@ paths:
         - OAuth2PasswordBearerCookie: []
         - API key query: []
         - API key header: []
-      summary: Read Policy Bundle History
+      summary: Read Legacy Policy Bundle History
       tags:
         - Policy Bundle
   /api/v1/policy-bundle/rollback/{revision}:
     post:
-      operationId: rollback_policy_bundle_api_v1_policy_bundle_rollback__revision__post
+      operationId: >-
+        rollback_legacy_policy_bundle_api_v1_policy_bundle_rollback__revision__post
       parameters:
         - in: path
           name: revision
@@ -12423,7 +16384,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PolicyBundleRead'
+                $ref: '#/components/schemas/LegacyPolicyBundleRead'
           description: Successful Response
         '422':
           content:
@@ -12435,7 +16396,7 @@ paths:
         - OAuth2PasswordBearerCookie: []
         - API key query: []
         - API key header: []
-      summary: Rollback Policy Bundle
+      summary: Rollback Legacy Policy Bundle
       tags:
         - Policy Bundle
   /api/v1/projects/:
@@ -12566,15 +16527,27 @@ paths:
           schema:
             format: uuid
             type: string
-        - description: Exact represented-user subject.
+        - description: Exact authenticated-actor subject.
           in: query
           name: acting_subject
           required: false
           schema:
             type: string
-        - description: Represented-user issuer; requires acting_subject.
+        - description: Authenticated-actor issuer; requires acting_subject.
           in: query
           name: acting_issuer
+          required: false
+          schema:
+            type: string
+        - description: Exact represented-user subject.
+          in: query
+          name: represented_subject
+          required: false
+          schema:
+            type: string
+        - description: Represented-user issuer; requires represented_subject.
+          in: query
+          name: represented_issuer
           required: false
           schema:
             type: string
@@ -13074,10 +17047,6 @@ paths:
         selection, tweaks, and streaming capability.
 
 
-        This endpoint supports running flows with caching to enhance performance
-        and efficiency.
-
-
         ### Parameters:
 
         - `flow` (Flow): The flow object to be executed, resolved via dependency
@@ -13096,9 +17065,9 @@ paths:
         - `stream` (bool, optional): Specifies whether the results should be
         streamed. Defaults to False.
 
-        - `session_id` (Union[None, str], optional): An optional session ID to
-        utilize existing session data for the flow
-          execution.
+        - `session_id` (Union[None, str], optional): The chat-memory session for
+        the run, as on `/run`. A new ID
+          starts a new session.
         - `api_key_user` (User): The user associated with the current API key.
         Automatically resolved from the API key.
 
@@ -13199,7 +17168,6 @@ paths:
 
 
         Args:
-            background_tasks (BackgroundTasks): FastAPI background task manager
             flow (FlowRead | None): The flow to execute, loaded via dependency
             input_request (SimplifiedAPIRequest | None): Input parameters for the flow
             stream (bool): Whether to stream the response
@@ -13304,27 +17272,66 @@ paths:
   /api/v1/triggers:
     get:
       description: >-
-        List the triggers on one flow.
+        List triggers, newest first, each with its flow's name.
 
 
-        ``flow_id`` is required rather than optional: an unscoped list would
-        have to
+        With ``flow_id``, the triggers on that one flow, authorized as a flow
+        read
 
-        fan out over every flow the caller can read, and the answer a client
-        wants is
+        (404 when the caller cannot read it). Without it, the triggers on every
+        flow
 
-        always "the triggers on this flow".
+        the caller can read, including shared flows when a registered plugin
+
+        supports cross-user fetch. ``scope=all`` is the
+
+        operator view: every user's triggers with each owner's username,
+        superuser
+
+        only.
       operationId: list_triggers_api_v1_triggers_get
       parameters:
-        - description: Flow whose triggers to list
+        - description: Only the triggers on this flow
           in: query
           name: flow_id
-          required: true
+          required: false
           schema:
-            description: Flow whose triggers to list
-            format: uuid
+            anyOf:
+              - format: uuid
+                type: string
+              - type: 'null'
+            description: Only the triggers on this flow
             title: Flow Id
-            type: string
+        - description: >-
+            'mine': every flow the caller can read. 'all': every user's triggers
+            (superuser only).
+          in: query
+          name: scope
+          required: false
+          schema:
+            $ref: '#/components/schemas/TriggerListScope'
+            default: mine
+            description: >-
+              'mine': every flow the caller can read. 'all': every user's
+              triggers (superuser only).
+        - in: query
+          name: provider
+          required: false
+          schema:
+            anyOf:
+              - maxLength: 64
+                pattern: ^[a-z][a-z0-9_-]*$
+                type: string
+              - type: 'null'
+            title: Provider
+        - in: query
+          name: state
+          required: false
+          schema:
+            anyOf:
+              - $ref: '#/components/schemas/TriggerState'
+              - type: 'null'
+            title: State
         - in: query
           name: limit
           required: false
@@ -13372,11 +17379,9 @@ paths:
 
         The trigger is owned by the *flow owner*, not by whoever created it. The
 
-        execution-principal matrix classifies a trigger run as ``flow_owner``,
-        and
+        dispatcher uses that owner as the default run user. Flow-save
 
-        flow-save reconciliation already creates rows that way; keying the API
-        path
+        reconciliation already creates rows that way; keying the API path
 
         off the caller instead would give one flow two kinds of trigger identity
 
@@ -13409,6 +17414,94 @@ paths:
         - API key query: []
         - API key header: []
       summary: Create Trigger
+      tags:
+        - Triggers
+  /api/v1/triggers/bulk/pause:
+    post:
+      description: >-
+        Pause every armed trigger the filter selects, across all users.
+        Superuser only.
+
+
+        For incident response. Only ``active``, ``error`` and
+        ``needs_reconnect``
+
+        triggers are paused; each is marked so its owner sees
+        ``paused_by_admin``
+
+        and the operator's bulk resume can re-arm exactly these. ``dry_run``
+        reports
+
+        the same answer without changing anything, for a confirmation dialog.
+      operationId: bulk_pause_triggers_api_v1_triggers_bulk_pause_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriggerBulkRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TriggerBulkResult'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Bulk Pause Triggers
+      tags:
+        - Triggers
+  /api/v1/triggers/bulk/resume:
+    post:
+      description: >-
+        Resume the triggers an operator paused that the filter selects.
+        Superuser only.
+
+
+        A trigger its owner paused stays paused. A trigger that cannot start is
+
+        reported in ``failed``: if enabling it is refused it stays paused,
+        released
+
+        from the operator's hold, with the reason in ``last_error``; if a push
+
+        source's subscription fails, the trigger records the failure as it would
+
+        for the owner's own resume. Each change commits with its audit row.
+      operationId: bulk_resume_triggers_api_v1_triggers_bulk_resume_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriggerBulkRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TriggerBulkResult'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Bulk Resume Triggers
       tags:
         - Triggers
   /api/v1/triggers/ingress/slack/apps/{registration_id}:
@@ -13490,6 +17583,44 @@ paths:
       tags:
         - Triggers
   /api/v1/triggers/ingress/{provider}/{public_id}:
+    get:
+      description: Accept one provider delivery and append it to the trigger's ledger.
+      operationId: >-
+        receive_provider_delivery_api_v1_triggers_ingress__provider___public_id__get
+      parameters:
+        - in: path
+          name: provider
+          required: true
+          schema:
+            maxLength: 32
+            minLength: 1
+            pattern: ^[a-z][a-z0-9_]*$
+            title: Provider
+            type: string
+        - in: path
+          name: public_id
+          required: true
+          schema:
+            maxLength: 64
+            minLength: 8
+            pattern: ^[A-Za-z0-9_-]+$
+            title: Public Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Receive Provider Delivery
+      tags:
+        - Triggers
     post:
       description: Accept one provider delivery and append it to the trigger's ledger.
       operationId: >-
@@ -13526,6 +17657,60 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
           description: Validation Error
       summary: Receive Provider Delivery
+      tags:
+        - Triggers
+  /api/v1/triggers/sessions:
+    get:
+      description: >-
+        What started each of ``session_ids`` that a trigger on ``flow_id`` ran,
+        for the Playground's labels.
+
+
+        Authorized as a flow read (404 when the caller cannot read it). Session
+        ids
+
+        no trigger on the flow started are left out.
+      operationId: list_trigger_sessions_api_v1_triggers_sessions_get
+      parameters:
+        - description: The flow whose Playground sessions to label
+          in: query
+          name: flow_id
+          required: true
+          schema:
+            description: The flow whose Playground sessions to label
+            format: uuid
+            title: Flow Id
+            type: string
+        - in: query
+          name: session_id
+          required: true
+          schema:
+            items:
+              type: string
+            maxItems: 100
+            title: Session Id
+            type: array
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/TriggerSessionRead'
+                title: Response List Trigger Sessions Api V1 Triggers Sessions Get
+                type: array
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: List Trigger Sessions
       tags:
         - Triggers
   /api/v1/triggers/{trigger_id}:
@@ -13711,6 +17896,14 @@ paths:
             minimum: 0
             title: Offset
             type: integer
+        - in: query
+          name: filter
+          required: false
+          schema:
+            anyOf:
+              - $ref: '#/components/schemas/TriggerEventFilter'
+              - type: 'null'
+            title: Filter
       responses:
         '200':
           content:
@@ -13920,11 +18113,16 @@ paths:
         - Triggers
   /api/v1/triggers/{trigger_id}/test:
     post:
-      description: |-
+      description: >-
         Append a synthetic event so an owner can exercise the whole path.
 
-        The event goes through the ordinary ledger and dispatcher — there is no
-        side-channel — so a passing test is evidence about production behaviour.
+
+        The event goes through the ordinary ledger and dispatcher. With no
+        custom
+
+        payload, an inbound webhook test uses the same envelope and example body
+
+        as the documented webhook delivery.
       operationId: test_trigger_api_v1_triggers__trigger_id__test_post
       parameters:
         - in: path
@@ -13960,6 +18158,284 @@ paths:
       summary: Test Trigger
       tags:
         - Triggers
+  /api/v1/upgrade-repairs/apply:
+    post:
+      operationId: apply_selected_api_v1_upgrade_repairs_apply_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepairApplyRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairBatchResult'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Apply Selected
+      tags:
+        - Upgrade repairs
+  /api/v1/upgrade-repairs/preview:
+    post:
+      operationId: preview_selected_api_v1_upgrade_repairs_preview_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepairPreviewRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairBatchResult'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Preview Selected
+      tags:
+        - Upgrade repairs
+  /api/v1/upgrade-reports:
+    get:
+      operationId: history_api_v1_upgrade_reports_get
+      parameters:
+        - in: query
+          name: offset
+          required: false
+          schema:
+            default: 0
+            minimum: 0
+            title: Offset
+            type: integer
+        - in: query
+          name: limit
+          required: false
+          schema:
+            default: 20
+            maximum: 100
+            minimum: 1
+            title: Limit
+            type: integer
+        - in: query
+          name: target_version
+          required: false
+          schema:
+            anyOf:
+              - maxLength: 128
+                type: string
+              - type: 'null'
+            title: Target Version
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportHistory'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: History
+      tags:
+        - Upgrade Reports
+    post:
+      operationId: import_report_api_v1_upgrade_reports_post
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportDetail'
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Import Report
+      tags:
+        - Upgrade Reports
+  /api/v1/upgrade-reports/checks:
+    post:
+      operationId: run_upgrade_check_api_v1_upgrade_reports_checks_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Run Upgrade Check
+      tags:
+        - Upgrade Reports
+  /api/v1/upgrade-reports/checks/releases:
+    get:
+      operationId: releases_api_v1_upgrade_reports_checks_releases_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseChoices'
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Releases
+      tags:
+        - Upgrade Reports
+  /api/v1/upgrade-reports/{report_id}:
+    get:
+      operationId: detail_api_v1_upgrade_reports__report_id__get
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema:
+            format: uuid
+            title: Report Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportDetail'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Detail
+      tags:
+        - Upgrade Reports
+  /api/v1/upgrade-reports/{report_id}/export:
+    get:
+      operationId: export_api_v1_upgrade_reports__report_id__export_get
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema:
+            format: uuid
+            title: Report Id
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Export
+      tags:
+        - Upgrade Reports
+  /api/v1/upgrade-reports/{report_id}/repairs:
+    get:
+      operationId: repair_history_api_v1_upgrade_reports__report_id__repairs_get
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema:
+            format: uuid
+            title: Report Id
+            type: string
+        - in: query
+          name: offset
+          required: false
+          schema:
+            default: 0
+            minimum: 0
+            title: Offset
+            type: integer
+        - in: query
+          name: limit
+          required: false
+          schema:
+            default: 50
+            maximum: 100
+            minimum: 1
+            title: Limit
+            type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairHistory'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Repair History
+      tags:
+        - Upgrade Reports
   /api/v1/users/:
     get:
       description: Retrieve a list of users from the database with pagination.
@@ -14915,6 +19391,129 @@ paths:
       summary: Add Server
       tags:
         - MCP
+  /api/v2/policy-bundle:
+    get:
+      operationId: read_policy_bundle_api_v2_policy_bundle_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyBundleRead'
+          description: Successful Response
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Read Policy Bundle
+      tags:
+        - Policy Bundle
+    put:
+      operationId: replace_policy_bundle_api_v2_policy_bundle_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyBundleWrite'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyBundleRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Replace Policy Bundle
+      tags:
+        - Policy Bundle
+  /api/v2/policy-bundle/history:
+    get:
+      operationId: read_policy_bundle_history_api_v2_policy_bundle_history_get
+      parameters:
+        - in: query
+          name: limit
+          required: false
+          schema:
+            default: 50
+            maximum: 200
+            minimum: 1
+            title: Limit
+            type: integer
+        - in: query
+          name: before_revision
+          required: false
+          schema:
+            anyOf:
+              - minimum: 1
+                type: integer
+              - type: 'null'
+            title: Before Revision
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyBundleHistoryRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Read Policy Bundle History
+      tags:
+        - Policy Bundle
+  /api/v2/policy-bundle/rollback/{revision}:
+    post:
+      operationId: rollback_policy_bundle_api_v2_policy_bundle_rollback__revision__post
+      parameters:
+        - in: path
+          name: revision
+          required: true
+          schema:
+            title: Revision
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyBundleRollbackWrite'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyBundleRead'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+        - OAuth2PasswordBearerCookie: []
+        - API key query: []
+        - API key header: []
+      summary: Rollback Policy Bundle
+      tags:
+        - Policy Bundle
   /api/v2/workflows:
     get:
       description: Get status of workflow job by job ID
