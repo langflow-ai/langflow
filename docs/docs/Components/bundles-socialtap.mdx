@@ -1,0 +1,127 @@
+---
+title: SocialTap
+slug: /bundles-socialtap
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **SocialTap** bundle.
+
+[SocialTap](https://socialtap.dev/?ref=oss-langflow) is a social media scraper API.
+It returns public profiles, posts, comments, and transcripts from platforms such as TikTok, Instagram, YouTube, Reddit, and X, with the same fields on every platform.
+
+All components need a SocialTap API key.
+[Sign up](https://socialtap.dev/signup/?ref=oss-langflow) to get one, then enter it in the **SocialTap API Key** field, or store it in a [global variable](/configuration-global-variables) named `SOCIALTAP_API_KEY`.
+
+Each component has a **Platform** dropdown and sends one request to `socialtap.dev`.
+Each successful request uses SocialTap credits.
+Failed requests are free.
+A failed request comes back as a `Data` object, or a one-row `Table`, with an `error` field.
+
+For more information, see the [SocialTap documentation](https://socialtap.dev/docs/?ref=oss-langflow).
+
+## SocialTap Profile
+
+This component gets one account's profile.
+It outputs a [`Data`](/data-types#json) object with the `username`, `display_name`, `bio`, `url`, `is_verified`, `external_links`, and `metrics` such as `follower_count` and `post_count`.
+A field the platform doesn't show is `null`.
+
+### SocialTap Profile parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| SocialTap API Key (`api_key`) | SecretString | Input parameter. Your SocialTap API key. |
+| Platform (`platform`) | Dropdown | Input parameter. The platform the account is on, such as `tiktok`, `instagram`, `youtube`, or `x`. |
+| Handle (`handle`) | String | Input parameter. The account's handle, with or without a leading `@`, or a link to the profile. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for SocialTap to answer. Default: `60`. |
+
+## SocialTap Posts
+
+This component lists one page of an account's posts.
+
+It has two outputs:
+
+* **Posts**: a [`Table`](/data-types#table) with one row per post. The columns include `id`, `url`, `text`, `published_at`, `author`, `media`, and `metrics` such as `view_count` and `like_count`.
+* **Page Info**: a [`Data`](/data-types#json) object with the `next_cursor` for the next page and `has_more`.
+
+To read the next page, enter the `next_cursor` in the **Cursor** field and run the component again.
+Each page uses credits.
+
+### SocialTap Posts parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| SocialTap API Key (`api_key`) | SecretString | Input parameter. Your SocialTap API key. |
+| Platform (`platform`) | Dropdown | Input parameter. The platform the account is on, such as `tiktok`, `instagram`, `youtube`, or `x`. |
+| Handle (`handle`) | String | Input parameter. The account's handle, with or without a leading `@`, or a link to the profile. |
+| Cursor (`cursor`) | String | Input parameter. The `next_cursor` from a previous run, to read the next page. Leave empty for the first page. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for SocialTap to answer. Default: `60`. |
+
+## SocialTap Comments
+
+This component lists one page of the comments on a post or video.
+
+It has two outputs:
+
+* **Comments**: a [`Table`](/data-types#table) with one row per comment. The columns include `id`, `text`, `author`, `published_at`, `parent_id`, and `metrics` such as `like_count` and `reply_count`.
+* **Page Info**: a [`Data`](/data-types#json) object with the `next_cursor` for the next page and `has_more`.
+
+### SocialTap Comments parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| SocialTap API Key (`api_key`) | SecretString | Input parameter. Your SocialTap API key. |
+| Platform (`platform`) | Dropdown | Input parameter. The platform the post is on, such as `tiktok`, `instagram`, `youtube`, or `reddit`. |
+| Post URL (`url`) | String | Input parameter. A link to the post or video, as people share it. |
+| Cursor (`cursor`) | String | Input parameter. The `next_cursor` from a previous run, to read the next page. Leave empty for the first page. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for SocialTap to answer. Default: `60`. |
+
+## SocialTap Transcript
+
+This component gets the transcript of a video or podcast episode from its link.
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the full transcript, and the data also has the `language`, `source`, `segments` with start and end times, and `available_languages`.
+
+When a video has no captions, SocialTap transcribes its audio, which takes longer.
+The component's **Timeout** default of 120 seconds allows for this.
+
+### SocialTap Transcript parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| SocialTap API Key (`api_key`) | SecretString | Input parameter. Your SocialTap API key. |
+| Platform (`platform`) | Dropdown | Input parameter. The platform the video or episode is on, such as `youtube`, `tiktok`, `instagram`, or `spotify`. |
+| URL (`url`) | String | Input parameter. A link to the video or episode, as people share it. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for SocialTap to answer. Default: `120`. |
+
+## SocialTap Search Posts
+
+This component searches one platform's posts for words or a phrase.
+
+It has two outputs:
+
+* **Posts**: a [`Table`](/data-types#table) with one row per post found, with the same columns as **SocialTap Posts**.
+* **Page Info**: a [`Data`](/data-types#json) object with the `next_cursor` for the next page and `has_more`.
+
+### SocialTap Search Posts parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| SocialTap API Key (`api_key`) | SecretString | Input parameter. Your SocialTap API key. |
+| Platform (`platform`) | Dropdown | Input parameter. The platform to search, such as `tiktok`, `instagram`, `youtube`, or `reddit`. |
+| Search Query (`query`) | String | Input parameter. Words or a phrase to search the platform's posts for. |
+| Cursor (`cursor`) | String | Input parameter. The `next_cursor` from a previous run, to read the next page. Leave empty for the first page. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for SocialTap to answer. Default: `60`. |
+
+## See also
+
+* [**Web Search** component](/web-search)
+* [**Apify** bundle](./bundles-apify)

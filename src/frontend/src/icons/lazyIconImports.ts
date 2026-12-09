@@ -502,6 +502,8 @@ export const lazyIconsMapping = {
     })),
   Slides: () =>
     import("@/icons/Slides").then((mod) => ({ default: mod.SlidesIcon })),
+  SocialTap: () =>
+    import("@/icons/SocialTap").then((mod) => ({ default: mod.SocialTapIcon })),
   Spider: () =>
     import("@/icons/Spider").then((mod) => ({ default: mod.SpiderIcon })),
   Streamlit: () =>
