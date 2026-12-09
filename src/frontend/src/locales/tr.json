@@ -555,6 +555,7 @@
   "sidebar.projectCreateError": "Proje oluşturulamadı.",
   "sidebar.downloadError": "Proje indirilirken bir hata oluştu.",
   "sidebar.renameError": "Proje yeniden adlandırılırken bir hata oluştu.",
+  "sidebar.projectNameAlreadyExists": "Bu proje adı zaten var",
   "sidebar.emptyMessage": "Bir proje veya Flow oluşturarak başlayın",
   "sidebar.bundles.reload.action": "Yeniden yükle",
   "sidebar.bundles.reload.overflowAria": "{{bundle}} işlemlerini aç",
