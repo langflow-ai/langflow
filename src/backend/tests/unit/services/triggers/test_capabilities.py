@@ -140,12 +140,16 @@ def test_every_state_maps_to_one_stable_reason(state, last_error, expected) -> N
     assert trigger_reason(_row(state, last_error=last_error)) is expected
 
 
-def test_whatsapp_waiting_for_manual_resume_is_not_a_pending_subscription() -> None:
-    row = _row("pending", kind="whatsapp.event", public_id="saved-before-resume")
+@pytest.mark.parametrize("kind", ["whatsapp.event", "whatsapp.message.failed"])
+def test_whatsapp_waiting_for_manual_resume_is_not_a_pending_subscription(kind) -> None:
+    """Every WhatsApp trigger shares the receiver, so the rule follows the provider, not one kind."""
+    row = _row("pending", kind=kind, provider="whatsapp", public_id="saved-before-resume")
     caps = trigger_capabilities(row, caller=FULL)
     assert caps.reason is R.READY_TO_RESUME
     assert A.RESUME in caps.allowed_actions
-    assert trigger_reason(_row("pending", kind="whatsapp.event", last_error="invalid sender")) is R.CONFIG_INVALID
+    assert (
+        trigger_reason(_row("pending", kind=kind, provider="whatsapp", last_error="invalid sender")) is R.CONFIG_INVALID
+    )
     row.signing_secret_encrypted = "encrypted-activation-proof"  # noqa: S105  # pragma: allowlist secret
     assert trigger_reason(row) is R.PENDING
 
