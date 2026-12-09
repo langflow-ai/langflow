@@ -120,8 +120,8 @@ async def connection(owner_id, *, allow=True):
         )
 
 
-async def reconcile(flow_id, owner_id, *, include_delivery=True, allowed_senders=None):
-    fields = dict(CONFIG)
+async def reconcile(flow_id, owner_id, *, include_delivery=True, allowed_senders=None, **overrides):
+    fields = {**CONFIG, **overrides}
     if allowed_senders is not None:
         fields["allowed_senders"] = allowed_senders
     if include_delivery:
@@ -444,35 +444,147 @@ async def test_sender_filter_records_deduplicated_skipped_event_without_dispatch
     assert fake_background_service.submits == []
 
 
-async def test_refused_receiver_persists_an_error_instead_of_pending(installed, trigger_owner, owned_flow):
-    created = await connection(trigger_owner)
-    trigger = await reconcile(owned_flow, trigger_owner)
+async def new_flow(owner_id):
     async with session_scope() as session:
-        row = await session.get(Trigger, trigger.id)
-        await TriggerService().enable_and_activate(session, row=row)
-        other = Trigger(
-            flow_id=owned_flow,
-            user_id=trigger_owner,
-            node_id="other-whatsapp-source",
-            provider="whatsapp",
-            kind="whatsapp.event",
-            name="Other receiver",
-            config=dict(row.config),
-            connection_id=created.id,
-            state="pending",
-        )
-        session.add(other)
+        flow = Flow(name=f"whatsapp-flow-{uuid4().hex[:6]}", user_id=owner_id, data={"nodes": [], "edges": []})
+        session.add(flow)
         await session.flush()
-        other_id = other.id
+        return flow.id
+
+
+async def new_owner():
     async with session_scope() as session:
-        other = await session.get(Trigger, other_id)
+        user = User(username=f"whatsapp-other-{uuid4().hex}", password="not-a-login", is_active=True)  # noqa: S106
+        session.add(user)
+        await session.flush()
+        return user.id
+
+
+async def enabled(trigger_id):
+    async with session_scope() as session:
+        row = await session.get(Trigger, trigger_id)
+        await TriggerService().enable_and_activate(session, row=row)
+        assert row.state == "active", row.last_error
+        return row
+
+
+def signed_post(client, public_id, body_payload):
+    body = json.dumps(body_payload).encode()
+    signature = "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+    return client.post(
+        f"/api/v1/triggers/ingress/whatsapp/{public_id}", content=body, headers={"X-Hub-Signature-256": signature}
+    )
+
+
+async def events_of(trigger_id):
+    async with session_scope() as session:
+        rows = (await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == trigger_id))).all()
+        return sorted((event.payload["version"], event.state) for event in rows)
+
+
+async def test_refused_receiver_persists_an_error_instead_of_pending(installed, trigger_owner, owned_flow):
+    """The receiver is shared by one owner's triggers only. Another owner's trigger is refused."""
+    trigger = await reconcile(owned_flow, trigger_owner)
+    await connection(trigger_owner)
+    await enabled(trigger.id)
+    stranger = await new_owner()
+    await connection(stranger)
+    other = await reconcile(await new_flow(stranger), stranger)
+    async with session_scope() as session:
+        row = await session.get(Trigger, other.id)
         with pytest.raises(SourceConfigurationError, match="already has a receiver"):
-            await TriggerService().enable_and_activate(session, row=other)
+            await TriggerService().enable_and_activate(session, row=row)
     async with session_scope() as session:
-        other = await session.get(Trigger, other_id)
+        other = await session.get(Trigger, other.id)
         assert other.state == "error"
         assert "already has a receiver" in other.last_error
         assert installed["callback"].endswith(trigger.public_id)
+
+
+async def test_saved_triggers_in_three_flows_share_one_receiver_until_the_last_leaves(
+    installed, trigger_owner, owned_flow, client
+):
+    """Saved combined triggers keep their behavior, and a second one can now be enabled."""
+    from langflow.api.utils.flow_utils import cascade_delete_flow
+    from langflow.services.database.models.trigger.model import TriggerSubscription
+
+    await connection(trigger_owner)
+    flows = [owned_flow, await new_flow(trigger_owner), await new_flow(trigger_owner)]
+    holder, statuses, filtered = [
+        await enabled((await reconcile(flow_id, trigger_owner, **overrides)).id)
+        for flow_id, overrides in zip(
+            flows, [{}, {"receive_messages": False}, {"allowed_senders": ["15550000000"]}], strict=True
+        )
+    ]
+    # Meta was asked to install one override, for the trigger that claimed the receiver.
+    assert [request.method for request in installed["requests"]].count("POST") == 1
+    assert installed["callback"] == f"https://langflow.example/api/v1/triggers/ingress/whatsapp/{holder.public_id}"
+
+    batch = payload(statuses=[STATUS])
+    for _ in range(2):
+        assert (await signed_post(client, holder.public_id, batch)).status_code == 200
+    # Meta posts only to the receiver's address. A member's own address is not one.
+    assert (await signed_post(client, statuses.public_id, batch)).status_code == 404
+    delivered = ("delivered:1792700001", "pending")
+    assert await events_of(holder.id) == [delivered, ("message", "pending")]
+    assert await events_of(statuses.id) == [delivered]
+    assert await events_of(filtered.id) == [("delivered:1792700001", "skipped"), ("message", "skipped")]
+
+    # Pausing a member leaves the receiver with its holder.
+    async with session_scope() as session:
+        await TriggerService().disable(session, row=await session.get(Trigger, statuses.id))
+    later = {**STATUS, "id": "wamid.later", "status": "read"}
+    assert (await signed_post(client, holder.public_id, payload(messages=[], statuses=[later]))).status_code == 200
+    assert len(await events_of(holder.id)) == 3
+    assert await events_of(statuses.id) == [delivered]
+
+    # Deleting the holder's flow hands the receiver on. Meta is not called.
+    installed["requests"].clear()
+    async with session_scope() as session:
+        assert await cascade_delete_flow(session, holder.flow_id)
+    assert installed["requests"] == []
+    async with session_scope() as session:
+        row = (await session.exec(select(TriggerSubscription).where(TriggerSubscription.state != "expired"))).one()
+        assert row.trigger_id == filtered.id
+        assert not (await session.exec(select(TriggerCleanup))).all()
+    assert (await signed_post(client, holder.public_id, payload(messages=[], statuses=[later]))).status_code == 200
+    assert len(await events_of(filtered.id)) == 3
+
+    # The last member leaving queues cleanup of the override, as one trigger did before.
+    async with session_scope() as session:
+        assert await cascade_delete_flow(session, filtered.flow_id)
+        assert not (await session.exec(select(TriggerSubscription).where(TriggerSubscription.state != "expired"))).all()
+        task = (await session.exec(select(TriggerCleanup))).one()
+        assert task.provider_state["callback_url"] == installed["callback"]
+    assert (await signed_post(client, holder.public_id, batch)).status_code == 404
+    assert await run_cleanup_pass() == 1
+    assert installed["callback"] is None
+
+
+async def test_every_member_reports_the_receiver_address_meta_posts_to(
+    installed, active_user, logged_in_headers, client
+):
+    from langflow.api.utils.flow_utils import cascade_delete_flow
+
+    await connection(active_user.id)
+    first, second = [await reconcile(await new_flow(active_user.id), active_user.id) for _ in range(2)]
+    first, second = await enabled(first.id), await enabled(second.id)
+    assert second.public_id != first.public_id
+
+    async def reported(trigger):
+        response = await client.get(f"api/v1/triggers/{trigger.id}/ingress", headers=logged_in_headers)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["has_signing_secret"] is True
+        return body["public_id"], body["ingress_url"]
+
+    expected = (first.public_id, installed["callback"])
+    assert await reported(first) == expected
+    assert await reported(second) == expected
+    # The address stays the same after the receiver moves to another member.
+    async with session_scope() as session:
+        assert await cascade_delete_flow(session, first.flow_id)
+    assert await reported(second) == expected
 
 
 @pytest.mark.parametrize("invalid", ["callback", "phone", "owner", "background", "active", "leased"])

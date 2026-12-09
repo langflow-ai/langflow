@@ -1,4 +1,4 @@
-"""Raw signature, pure challenge, filtering and canonical retry identity."""
+"""Raw signature, pure challenge, filtering, per-kind routing and canonical retry identity."""
 
 import copy
 import hashlib
@@ -8,7 +8,15 @@ import json
 import pytest
 from langflow.services.triggers.ingress.verifiers import IngressRejected, IngressRequest, IngressSecrets, state_digest
 from langflow.services.triggers.providers.whatsapp.config import normalize_config
-from langflow.services.triggers.providers.whatsapp.events import MAX_ITEMS, verify, verify_get
+from langflow.services.triggers.providers.whatsapp.events import (
+    MAX_ITEMS,
+    STATUS_KINDS,
+    parse_batch,
+    read_challenge,
+    route,
+    verify,
+    verify_challenge,
+)
 from langflow.services.triggers.source_items import validate_source_items
 
 SECRET = "a" * 32
@@ -196,7 +204,7 @@ def test_secrets_and_unknown_raw_fields_never_enter_canonical_payload():
     assert "private_token" not in encoded
 
 
-def test_pure_challenge_has_no_event_or_lifecycle_payload():
+def test_pure_challenge_echoes_only_the_numeric_challenge():
     value = IngressRequest(
         provider="whatsapp",
         method="GET",
@@ -204,11 +212,10 @@ def test_pure_challenge_has_no_event_or_lifecycle_payload():
         headers={},
         query={"hub.mode": "subscribe", "hub.verify_token": "synthetic-challenge-token", "hub.challenge": "12345"},
     )
-    result = verify_get(value, secrets(), tolerance_s=0)
-    assert result.handshake == "12345"
-    assert not result.payload
-    assert result.source_items is None
-    assert not result.lifecycle
+    assert read_challenge(value) == ("synthetic-challenge-token", "12345")
+    assert verify_challenge(value, state_digest("synthetic-challenge-token")) == "12345"
+    with pytest.raises(IngressRejected):
+        verify_challenge(value, None)
 
 
 @pytest.mark.parametrize(
@@ -223,10 +230,9 @@ def test_challenge_requires_proof_and_bounded_numeric_echo(change):
         **change,
     }
     with pytest.raises(IngressRejected):
-        verify_get(
+        verify_challenge(
             IngressRequest(provider="whatsapp", method="GET", body=b"", headers={}, query=query),
-            secrets(),
-            tolerance_s=0,
+            state_digest("synthetic-challenge-token"),
         )
 
 
@@ -243,3 +249,138 @@ def test_challenge_requires_proof_and_bounded_numeric_echo(change):
 def test_config_rejects_unsupported_transport_targets_and_cross_provider(config):
     with pytest.raises(ValueError, match=r".+"):
         normalize_config("whatsapp.event", {**CONFIG, **config})
+
+
+def mixed_batch():
+    statuses = [
+        {
+            **STATUS,
+            "id": f"wamid.{status}",
+            "status": status,
+            **({"errors": [{"code": 131026}]} if status == "failed" else {}),
+        }
+        for status in ("sent", "delivered", "read", "failed", "deleted")
+    ]
+    return parse_batch(request(payload(statuses=statuses)), app_secret=SECRET, waba_id="222", phone_id="333")
+
+
+def routed(kind, config, batch):
+    return [item for item in (route(kind, config, entry) for entry in batch) if item is not None]
+
+
+def test_batch_is_parsed_once_without_any_trigger_settings():
+    batch = mixed_batch()
+    assert [(item.event, item.status) for item in batch] == [
+        ("message", None),
+        ("status", "sent"),
+        ("status", "delivered"),
+        ("status", "read"),
+        ("status", "failed"),
+        ("status", "deleted"),
+    ]
+    assert batch[0].data["text"] == "Hello"
+    assert batch[4].data["delivery_error_code"] == 131026
+
+
+INBOUND = ("wamid.inbound", "message", None, True)
+OTHER = ("wamid.other", "message", None, True)
+DELIVERED = ("wamid.outbound", "delivered:1792700001", None, False)
+FAILED = ("wamid.failed", "failed:1792700001", None, False)
+FILTERED = "sender_not_allowed"
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        (CONFIG, [INBOUND, OTHER, DELIVERED, FAILED]),
+        ({**CONFIG, "receive_statuses": False}, [INBOUND, OTHER]),
+        ({**CONFIG, "receive_messages": False}, [DELIVERED, FAILED]),
+        (
+            {**CONFIG, "allowed_senders": ["15550000000"]},
+            [
+                (*INBOUND[:2], FILTERED, False),
+                OTHER,
+                (*DELIVERED[:2], FILTERED, False),
+                (*FAILED[:2], FILTERED, False),
+            ],
+        ),
+        ({"connection": CONFIG["connection"]}, [INBOUND, OTHER]),
+    ],
+    ids=["both", "messages", "statuses", "allow-list", "defaults"],
+)
+def test_combined_trigger_keeps_the_items_it_received_before_receivers_were_shared(config, expected):
+    """Recorded from the single-trigger verifier this routing replaced, on one mixed batch."""
+    body = request(
+        payload(
+            messages=[
+                MESSAGE,
+                {**MESSAGE, "id": "wamid.image", "type": "image"},
+                {**MESSAGE, "id": "wamid.other", "from": "15550000000"},
+            ],
+            statuses=[
+                STATUS,
+                {**STATUS, "id": "wamid.failed", "status": "failed", "errors": [{"code": 131047}]},
+                {**STATUS, "id": "wamid.unknown", "status": "unknown"},
+            ],
+        )
+    )
+    batch = parse_batch(body, app_secret=SECRET, waba_id="222", phone_id="333")
+    items = routed("whatsapp.event", config, batch)
+    validate_source_items(items, provider="whatsapp")
+    assert [
+        (item["id"], item["version"], item.get("skip_reason"), "text" in item["data"]) for item in items
+    ] == expected
+    assert tuple(items) == verify(body, secrets(config), tolerance_s=0).source_items
+
+
+def test_received_trigger_takes_only_inbound_messages():
+    (item,) = routed("whatsapp.message.received", {"connection": CONFIG["connection"]}, mixed_batch())
+    assert item["data"]["event"] == "message"
+    assert item["data"]["text"] == "Hello"
+    assert item["version"] == "message"
+
+
+@pytest.mark.parametrize(("kind", "status"), sorted(STATUS_KINDS.items()))
+def test_status_triggers_take_only_their_delivery_status(kind, status):
+    (item,) = routed(kind, {"connection": CONFIG["connection"]}, mixed_batch())
+    validate_source_items([item], provider="whatsapp")
+    assert item["data"]["status"] == status
+    assert item["version"] == f"{status}:{STATUS['timestamp']}"
+    assert item["session_key"] == "whatsapp:222:333:15551234567"
+    if status == "failed":
+        assert item["data"]["delivery_error_code"] == 131026
+
+
+@pytest.mark.parametrize("kind", ["whatsapp.event", "whatsapp.message.received", *STATUS_KINDS])
+def test_every_kind_applies_the_allow_list_to_the_customer_number(kind):
+    config = {**CONFIG, "allowed_senders": ["15550000000"]}
+    items = routed(kind, config, mixed_batch())
+    assert items
+    assert all(item["skip_reason"] == "sender_not_allowed" for item in items)
+    assert all("text" not in item["data"] for item in items)
+    assert not any(
+        "skip_reason" in item for item in routed(kind, {**config, "allowed_senders": ["15551234567"]}, mixed_batch())
+    )
+
+
+def test_unknown_kind_routes_nothing():
+    assert routed("whatsapp.message.typing", CONFIG, mixed_batch()) == []
+
+
+def test_routing_does_not_share_payloads_between_triggers():
+    batch = mixed_batch()
+    filtered = routed("whatsapp.message.received", {"allowed_senders": ["15550000000"]}, batch)
+    kept = routed("whatsapp.message.received", {}, batch)
+    assert "text" not in filtered[0]["data"]
+    assert kept[0]["data"]["text"] == "Hello"
+    assert batch[0].data["text"] == "Hello"
+
+
+def test_parse_batch_keeps_the_batch_limits():
+    with pytest.raises(IngressRejected):
+        parse_batch(
+            request(payload(messages=[MESSAGE] * (MAX_ITEMS + 1))), app_secret=SECRET, waba_id="222", phone_id="333"
+        )
+    with pytest.raises(IngressRejected):
+        parse_batch(request(), app_secret=None, waba_id="222", phone_id="333")
+    assert parse_batch(request(), app_secret=SECRET, waba_id=None, phone_id="333") == ()
