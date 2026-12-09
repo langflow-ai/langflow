@@ -27,16 +27,43 @@ jest.mock("@/stores/alertStore", () => ({
   ) => selector({ setErrorData: setErrorDataMock }),
 }));
 
+const fileSizeValidatorRouteMock = jest.fn();
+
 jest.mock("@/shared/hooks/use-file-size-validator", () => ({
   __esModule: true,
-  default: () => ({
-    validateFileSize: validateFileSizeMock,
-  }),
+  default: (isPublic?: boolean) => {
+    fileSizeValidatorRouteMock(isPublic);
+    return { validateFileSize: validateFileSizeMock };
+  },
 }));
 
 jest.mock("@/utils/file-validation", () => ({
   isAllowedChatAttachmentFile: (file: File) =>
     isAllowedChatAttachmentFileMock(file),
+}));
+
+let onSharedPlayground = false;
+let signedInUserId: string | undefined;
+const FLOW_OWNER_ID = "owner-1";
+
+jest.mock("@/stores/flowStore", () => ({
+  __esModule: true,
+  default: (selector: (state: { playgroundPage: boolean }) => unknown) =>
+    selector({ playgroundPage: onSharedPlayground }),
+}));
+
+jest.mock("@/stores/flowsManagerStore", () => ({
+  __esModule: true,
+  default: (
+    selector: (state: { currentFlow: { user_id: string } }) => unknown,
+  ) => selector({ currentFlow: { user_id: FLOW_OWNER_ID } }),
+}));
+
+jest.mock("@/stores/authStore", () => ({
+  __esModule: true,
+  default: (
+    selector: (state: { userData: { id: string } | null }) => unknown,
+  ) => selector({ userData: signedInUserId ? { id: signedInUserId } : null }),
 }));
 
 let enableFilesOnPlayground = true;
@@ -71,6 +98,9 @@ describe("useChatFileUpload", () => {
 
     isAllowedChatAttachmentFileMock.mockReturnValue(true);
     enableFilesOnPlayground = true;
+    onSharedPlayground = false;
+    signedInUserId = undefined;
+    fileSizeValidatorRouteMock.mockReset();
   });
 
   it("happy path: uploads and updates files state", async () => {
@@ -371,4 +401,36 @@ describe("useChatFileUpload", () => {
     expect(mutateMock).not.toHaveBeenCalled();
     expect(setErrorDataMock).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["the editor, as the owner", false, FLOW_OWNER_ID, false],
+    ["the shareable playground, signed out", true, undefined, true],
+    ["the shareable playground, as another user", true, "user-2", true],
+    ["the shareable playground, as the owner", true, FLOW_OWNER_ID, false],
+  ])(
+    "on %s, uploads through the public route: %p %p %p",
+    (_where, sharedPlayground, userId, isPublic) => {
+      onSharedPlayground = sharedPlayground;
+      signedInUserId = userId;
+
+      const { result } = renderHook(() => {
+        const [, setFiles] = useState<FilePreviewType[]>([]);
+        return useChatFileUpload({ currentFlowId: "flow123", setFiles });
+      });
+
+      act(() => {
+        result.current.handleFiles(
+          makeFileList(
+            new File(["notes"], "notes.txt", { type: "text/plain" }),
+          ),
+        );
+      });
+
+      expect(fileSizeValidatorRouteMock).toHaveBeenLastCalledWith(isPublic);
+      expect(mutateMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "flow123", isPublic }),
+        expect.anything(),
+      );
+    },
+  );
 });

@@ -53,7 +53,7 @@ def test_stopping_sibling_output_does_not_protect_branch_through_feedback_cycle(
     graph.add_component_edge("body", ("out", "input_value"), "feedback")
     graph.add_component_edge("feedback", ("out", "feedback"), "source")
     graph.add_component_edge("source", ("done", "input_value"), "done")
-    graph.prepare()
+    graph.initialize()
 
     graph.mark_branch("source", VertexStates.INACTIVE, output_name="done")
 

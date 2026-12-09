@@ -238,7 +238,7 @@ def apply_tweaks(
             template_data[tweak_name]["value"] = value
         elif field_type == "mcp":
             # MCP fields expect dict values to be set directly
-            template_data[tweak_name]["value"] = tweak_value
+            template_data[tweak_name]["value"] = _mark_mcp_server_tweak(field, tweak_value)
         elif field_type == "dict" and isinstance(tweak_value, dict):
             # Dict fields: set the dict directly as the value.
             # If the tweak is wrapped in {"value": <actual>}, unwrap it
@@ -288,6 +288,21 @@ def _literal_table_rows(field: dict, value: Any) -> Any:
         else row
         for row in value
     ]
+
+
+def _mark_mcp_server_tweak(field: dict, value: Any) -> Any:
+    """Mark an MCP server that a tweak supplied, so the component can tell it from the flow's own.
+
+    An approved deploy activates variables for the server stored in the flow. A tweak can
+    replace that server with any URL and headers, so the MCP component keeps deployment
+    variables away from a marked value. The marker is always written here, which stops a
+    caller from sending it as false.
+    """
+    if field.get("type") != "mcp" or not isinstance(value, dict):
+        return value
+    from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
+
+    return {**value, MCP_SERVER_SET_BY_TWEAK: True}
 
 
 def _refused_tweak_reasons(
@@ -522,7 +537,7 @@ def apply_tweaks_on_vertex(
         if tweak_name in refused:
             continue
 
-        applied = _literal_table_rows(field, tweak_value)
+        applied = _mark_mcp_server_tweak(field, _literal_table_rows(field, tweak_value))
         accepted[tweak_name] = applied
         if field.get("type") in {"dict", "NestedDict"}:
             continue
