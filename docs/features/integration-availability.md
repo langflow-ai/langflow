@@ -136,9 +136,18 @@ The row's tooltip and its accessible description say:
 
 The hint appears only when all of these are true:
 
-- The component has a required `connection_ref` field that names a provider.
+- The component has a `connection_ref` field that names a provider, and either
+  the field is required or the component is a trigger.
 - The provider is in `available`.
 - The caller has no connection for that provider.
+
+Provider triggers, such as Slack: On Message, declare their `connection_ref`
+field as optional so the downstream flow can run by hand. A trigger still can't
+be armed without a connection, so the sidebar counts the field on any component
+that carries `metadata.trigger_kind`. An optional field on any other component
+doesn't count, because pasted credentials can satisfy it. Core triggers, such
+as Inbound Webhook and Schedule, have no `connection_ref` field and get no
+hint.
 
 An unknown provider, or a catalog that hasn't answered yet, gets no hint. The
 client doesn't guess.

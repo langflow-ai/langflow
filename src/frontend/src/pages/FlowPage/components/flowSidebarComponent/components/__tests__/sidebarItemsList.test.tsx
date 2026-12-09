@@ -332,9 +332,14 @@ describe("SidebarItemsList", () => {
           item={{ name: "slack", icon: "Slack" }}
           dataFilter={{
             slack: {
+              // The shape every provider trigger ships: an optional field, so
+              // the flow can run by hand, on a node stamped with its kind.
               SlackOnMessage: slackItem({
                 display_name: "Slack: On Message",
                 metadata: { trigger_kind: "slack.message" },
+                template: {
+                  connection: { ...slackConnection, required: false },
+                },
               }),
             },
           }}

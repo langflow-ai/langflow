@@ -2,13 +2,24 @@ import type { AvailableIntegrationProvider } from "@/controllers/API/queries/con
 import type { APIClassType } from "@/types/api";
 import { getConnectionHint } from "../get-connection-hint";
 
-const component = (template: Record<string, unknown>): APIClassType =>
+const component = (
+  template: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+): APIClassType =>
   ({
     display_name: "Send Message",
     description: "",
     documentation: "",
     template,
+    ...extra,
   }) as unknown as APIClassType;
+
+// The server stamps every trigger, core or provider, with its kind.
+const trigger = (template: Record<string, unknown>): APIClassType =>
+  component(template, {
+    display_name: "On Message",
+    metadata: { trigger_kind: "slack.message" },
+  });
 
 const connectionField = (
   provider: string,
@@ -53,11 +64,53 @@ describe("getConnectionHint", () => {
     ).toBeNull();
   });
 
-  it("ignores an optional connection field, which pasted credentials can satisfy", () => {
+  it("ignores an optional connection field on a non-trigger, which pasted credentials can satisfy", () => {
     expect(
       getConnectionHint(
         component({ connection: connectionField("google", false) }),
         availability(["google", "Google", 0]),
+      ),
+    ).toBeNull();
+  });
+
+  it("asks a trigger for a connection even though its field is optional", () => {
+    // Provider triggers keep the field optional so the flow can run by hand,
+    // but they cannot be armed until a connection is chosen.
+    expect(
+      getConnectionHint(
+        trigger({ connection: connectionField("slack", false) }),
+        availability(["slack", "Slack", 0]),
+      ),
+    ).toEqual({
+      kind: "needs_connection",
+      providerId: "slack",
+      providerName: "Slack",
+    });
+  });
+
+  it("says nothing to a trigger once the builder has a connection", () => {
+    expect(
+      getConnectionHint(
+        trigger({ connection: connectionField("slack", false) }),
+        availability(["slack", "Slack", 2]),
+      ),
+    ).toBeNull();
+  });
+
+  it("gives a core trigger with no connection field no hint", () => {
+    expect(
+      getConnectionHint(
+        trigger({ cron: { type: "str", required: true } }),
+        availability(["slack", "Slack", 0]),
+      ),
+    ).toBeNull();
+  });
+
+  it("does not guess for a trigger whose provider is unknown to the catalog", () => {
+    expect(
+      getConnectionHint(
+        trigger({ connection: connectionField("jira", false) }),
+        availability(["slack", "Slack", 0]),
       ),
     ).toBeNull();
   });
