@@ -1882,9 +1882,15 @@ class AuthService(BaseAuthService):
                 return fernet.decrypt(encrypted_api_key).decode()
             except Exception as secondary_exception:  # noqa: BLE001
                 # Decryption failed completely - log at the default ERROR level and return empty string
+                from langflow.services.auth import keyring
+
+                tried_ids = [keyring.secret_key_id(key) for key in keyring.secret_keys(self.settings)]
                 logger.error(
-                    "API key decryption failed after retry. This may indicate a corrupted key or "
-                    "SECRET_KEY mismatch. Primary error: %r, Secondary error: %r",
+                    "API key decryption failed after retry: no configured key opened the value "
+                    "(tried %d key(s) with IDs %s). This may indicate a corrupted value or a missing "
+                    "fallback key. Primary error: %r, Secondary error: %r",
+                    len(tried_ids),
+                    ", ".join(tried_ids),
                     primary_exception,
                     secondary_exception,
                 )

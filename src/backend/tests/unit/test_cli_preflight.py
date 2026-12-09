@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
@@ -33,6 +34,7 @@ from langflow.cli.preflight import (
 )
 from langflow.services.storage.service import StorageReadiness
 from lfx.services.settings.groups.server import ServerSettings
+from pydantic import SecretStr
 
 
 class _StubSettings:
@@ -57,8 +59,11 @@ class _StubSettings:
 
 
 class _StubService:
-    def __init__(self, **overrides):
+    def __init__(self, *, secret_key="", secret_key_fallbacks="", **overrides):
         self.settings = _StubSettings(**overrides)
+        self.auth_settings = SimpleNamespace(
+            SECRET_KEY=SecretStr(secret_key), SECRET_KEY_FALLBACKS=SecretStr(secret_key_fallbacks)
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -127,6 +132,19 @@ async def test_secret_key_env_supplied_but_unusable_fails(monkeypatch, secret_ke
     assert result.status == "fail"
     assert "Fernet key must be 32 url-safe base64-encoded bytes" in result.detail
     assert "Fernet.generate_key()" in result.remediation
+
+
+async def test_probe_secret_key_fails_on_unusable_fallback(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    bad_fallback = "x" * 40
+    active = Fernet.generate_key().decode()
+    monkeypatch.setenv("LANGFLOW_SECRET_KEY", active)
+    service = _StubService(secret_key=active, secret_key_fallbacks=bad_fallback)
+    result = await probe_secret_key(service)
+    assert result.status == "fail"
+    assert "fallback 1" in result.detail
+    assert bad_fallback not in result.detail
 
 
 async def test_secret_key_file_only_fails(monkeypatch, tmp_path):

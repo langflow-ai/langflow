@@ -84,9 +84,37 @@ class TestDecryptApiKey:
         entry = captured_logs.entries[0]
         assert entry["log_level"] == "error"
         assert "API key decryption failed" in entry["event"]
-        assert "SECRET_KEY mismatch" in entry["event"]
+        assert "no configured key" in entry["event"]
         log_output = repr(captured_logs.entries)
         for secret in (original_value, encrypted_value, token, encryption_key, decryption_key):
+            assert secret not in log_output
+
+    def test_wrong_key_log_names_tried_key_ids(self, langflow_auth_service, monkeypatch):
+        """The failure log names every tried key by ID and never prints a key."""
+        from langflow.services.auth.keyring import secret_key_id
+
+        active_key = Fernet.generate_key().decode()
+        fallback_key = Fernet.generate_key().decode()
+        other_key = Fernet.generate_key().decode()
+        auth_settings = langflow_auth_service.settings.auth_settings
+        auth_settings.SECRET_KEY = SecretStr(other_key)
+        token = encrypt_api_key("my-secret-api-key-12345")
+        auth_settings.SECRET_KEY = SecretStr(active_key)
+        auth_settings.SECRET_KEY_FALLBACKS = SecretStr(fallback_key)
+
+        captured_logs = LogCapture()
+        error_logger = wrap_logger(
+            logging.getLogger(__name__),
+            processors=[captured_logs],
+            wrapper_class=make_filtering_bound_logger(logging.ERROR),
+        )
+        monkeypatch.setattr("langflow.services.auth.service.logger", error_logger)
+
+        assert decrypt_api_key(token) == ""
+        log_output = repr(captured_logs.entries)
+        assert secret_key_id(active_key) in log_output
+        assert secret_key_id(fallback_key) in log_output
+        for secret in (active_key, fallback_key, other_key):
             assert secret not in log_output
 
     def test_decrypt_empty_string(self):

@@ -287,6 +287,17 @@ async def probe_secret_key(settings_service: SettingsService) -> CheckResult:
                 "Set LANGFLOW_SECRET_KEY to a URL-safe base64-encoded 32-byte key, such as the output of "
                 "Fernet.generate_key(), and use the same value in every replica.",
             )
+        from langflow.services.auth import keyring
+
+        try:
+            keyring.validate(settings_service)
+        except keyring.KeyringError as exc:
+            return CheckResult(
+                "fail",
+                str(exc),
+                "Fix LANGFLOW_SECRET_KEY_FALLBACKS: list only usable keys, separated by commas, and remove "
+                "any entry that is the same as LANGFLOW_SECRET_KEY.",
+            )
         return CheckResult("ok", "operator-supplied (LANGFLOW_SECRET_KEY)")
 
     config_dir = settings_service.settings.config_dir
