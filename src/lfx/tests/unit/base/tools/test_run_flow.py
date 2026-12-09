@@ -89,7 +89,7 @@ def test_process_tweaks_on_graph_filters_undeclared_and_protected_fields():
 
 
 async def test_cached_child_graph_uses_current_parent_request_variables():
-    """Components in the sub-flow resolve variables from their own graph's context."""
+    """Run Flow hands run_flow the current parent's request variables, which decides if the child gets them."""
     run_flow_module = _load_run_flow_module()
 
     class _RunFlow(run_flow_module.RunFlowBaseComponent):
@@ -111,7 +111,7 @@ async def test_cached_child_graph_uses_current_parent_request_variables():
     seen = []
 
     async def _run_flow(**kwargs):
-        seen.append(kwargs["graph"].context.get("request_variables"))
+        seen.append(kwargs["request_variables"])
         return []
 
     with patch.object(run_flow_module, "run_flow", _run_flow):
@@ -119,5 +119,26 @@ async def test_cached_child_graph_uses_current_parent_request_variables():
             component._vertex = MagicMock(graph=Graph(flow_id="parent", context=parent_context))
             await component._run_flow_with_cached_graph(user_id="user")
 
-    # The child graph is cached, so a later run must not see an earlier request's variables.
+    # A later run must not hand over an earlier request's variables.
     assert seen == [{"REGION": "west"}, None]
+    # Only run_flow may write them, once it knows who owns the child.
+    assert "request_variables" not in child.context
+
+
+async def test_standalone_run_flow_does_not_forward_request_variables():
+    """Without a flow store lfx cannot tell who owns the child, so it keeps the variables out."""
+    from lfx.helpers.flow import run_flow
+
+    child = MagicMock(spec=Graph)
+    child.context = {}
+    child.vertices = []
+    seen = []
+
+    async def _arun(*_args, **_kwargs):
+        seen.append(dict(child.context))
+        return []
+
+    child.arun = _arun
+    await run_flow(graph=child, user_id="user", output_type="any", request_variables={"REGION": "west"})
+
+    assert seen == [{}]

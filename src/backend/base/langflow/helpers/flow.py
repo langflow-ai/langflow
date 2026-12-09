@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import keyword
 import re
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -401,6 +402,34 @@ async def find_flow(flow_name: str, user_id: str) -> str | None:
         return flow.id if flow else None
 
 
+def _forward_request_variables(
+    graph: Graph,
+    target_flow: Flow,
+    *,
+    user_id: str,
+    request_variables: Mapping[str, str] | None,
+) -> None:
+    """Give a nested target the calling run's request variables when the caller owns it.
+
+    The run endpoints check request variables only against the flow a request names
+    (``_reject_shared_secret_variable_overrides``), never against a flow that flow runs.
+    An owner may override any variable in their own flow, so the target receives them
+    only when the caller owns it. Another caller's variables could redirect a hidden
+    credential in the target that no check has seen, so they stay with the parent.
+    The caller's own transport credentials (``x-api-key``, ``authorization``) never
+    reach a nested flow. The target keeps the rest of its context, and the forwarded
+    values are added to any request variables it already carries.
+    """
+    if not isinstance(request_variables, Mapping) or not request_variables:
+        return
+    if target_flow.user_id is None or str(target_flow.user_id) != str(user_id):
+        return
+    from langflow.api.utils.core import without_auth_header_variables
+
+    if forwarded := without_auth_header_variables(request_variables):
+        graph.context["request_variables"] = {**(graph.context.get("request_variables") or {}), **forwarded}
+
+
 async def run_flow(
     inputs: dict | list[dict] | None = None,
     tweaks: dict | None = None,
@@ -412,12 +441,16 @@ async def run_flow(
     session_id: str | None = None,
     graph: Graph | None = None,
     execution_principal: ExecutionPrincipal | None = None,
+    request_variables: Mapping[str, str] | None = None,
 ) -> list[RunOutputs]:
     """Run a target flow as a sub-flow or flow-as-tool.
 
     ``execution_principal`` is the calling graph's identity. A sub-flow runs inside
     its parent's execution, so it inherits that principal verbatim rather than
     minting one: the child is not a new entry point and has no family of its own.
+
+    ``request_variables`` are the calling run's. The target reads them only when the
+    caller owns it; see ``_forward_request_variables``.
     """
     if user_id is None:
         msg = "Session is invalid"
@@ -449,6 +482,7 @@ async def run_flow(
         graph.user_id = str(user_id)
         if execution_principal is not None:
             graph.execution_principal = execution_principal
+        _forward_request_variables(graph, target_flow, user_id=user_id, request_variables=request_variables)
 
         if inputs is None:
             inputs = []

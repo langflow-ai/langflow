@@ -605,16 +605,14 @@ class RunFlowBaseComponent(Component):
             # identity. Bind that context only when executing it, so its messages
             # have the same owner and persistence policy as the parent run.
             parent_graph = getattr(getattr(self, "_vertex", None), "graph", None)
+            request_variables = None
             if parent_graph is not None:
                 graph.end_user_id = getattr(parent_graph, "end_user_id", None)
                 graph.persist_messages = getattr(parent_graph, "persist_messages", True)
-                # Components read request-scoped variables from their own graph,
-                # and this cached graph must not keep an earlier request's values.
-                request_variables = getattr(parent_graph, "context", {}).get("request_variables")
-                if request_variables is not None:
-                    graph.context["request_variables"] = request_variables
-                else:
-                    getattr(graph, "context", {}).pop("request_variables", None)
+                # Only the parent's request variables go to the child, and run_flow
+                # decides whether the child may read them: it holds the freshly
+                # authorized child flow, so it knows whether the caller owns it.
+                request_variables = (getattr(parent_graph, "context", None) or {}).get("request_variables")
 
             if tweaks := self._build_flow_tweak_data():
                 from lfx.processing.process import process_tweaks_on_graph
@@ -639,6 +637,7 @@ class RunFlowBaseComponent(Component):
                 # loaded child graph carries the fail-closed ``unknown()``, which
                 # would deny every connection inside a Run Flow node.
                 execution_principal=getattr(self.graph, "execution_principal", None),
+                request_variables=request_variables,
             )
 
         except Exception as exc:
