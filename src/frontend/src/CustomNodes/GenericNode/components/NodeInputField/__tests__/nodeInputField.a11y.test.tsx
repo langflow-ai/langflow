@@ -1,10 +1,13 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ReactFlowProvider } from "@xyflow/react";
+import { useFieldMappingStore } from "@/stores/fieldMappingStore";
 import type { NodeDataType } from "@/types/flow";
 import {
   mappedEdge,
   sourceNode,
   TARGET_ID,
+  targetHandleFor,
   targetNode,
 } from "@/utils/__tests__/field-mapping-fixtures";
 import { axe } from "@/utils/a11y-test";
@@ -84,6 +87,7 @@ const mockFlowStoreState: Record<string, unknown> = {
   setFilterComponent: jest.fn(),
   setFilterEdge: jest.fn(),
   onConnect: jest.fn(),
+  getNode: jest.fn(),
   nodes: [],
 };
 
@@ -201,5 +205,95 @@ describe("NodeInputField", () => {
     } finally {
       Object.assign(mockFlowStoreState, { edges: [], nodes: [] });
     }
+  });
+
+  describe("a field without a handle", () => {
+    const renderField = (
+      fieldName: "retries" | "recipient" | "api_key",
+      props: Record<string, unknown> = {},
+    ) => {
+      const target = targetNode();
+      const title =
+        fieldName === "retries"
+          ? "Retries"
+          : fieldName === "recipient"
+            ? "Recipient"
+            : "API key";
+      return render(
+        <ReactFlowProvider>
+          <NodeInputField
+            {...baseProps}
+            id={targetHandleFor(fieldName)}
+            data={target.data}
+            name={fieldName}
+            title={title}
+            type={target.data.node!.template[fieldName].type}
+            required={false}
+            displayHandle={false}
+            {...props}
+          />
+        </ReactFlowProvider>,
+      );
+    };
+
+    beforeEach(() => {
+      Object.assign(mockFlowStoreState, {
+        nodes: [sourceNode(), targetNode()],
+        flowPool: {},
+      });
+      useFieldMappingStore.setState({ request: null });
+    });
+
+    afterEach(() => {
+      Object.assign(mockFlowStoreState, {
+        edges: [],
+        nodes: [],
+        currentFlow: { id: "flow-1", name: "My Flow", locked: false },
+      });
+    });
+
+    it("offers to map a field into it", async () => {
+      const user = userEvent.setup();
+      const { container } = renderField("retries");
+
+      const action = screen.getByRole("button", {
+        name: "Map a field into Retries",
+      });
+      await user.click(action);
+
+      expect(useFieldMappingStore.getState().request).toEqual({
+        mode: "field",
+        nodeId: TARGET_ID,
+        fieldName: "retries",
+      });
+      expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it("shows the path chip instead once a field is mapped", () => {
+      Object.assign(mockFlowStoreState, { edges: [mappedEdge("recipient")] });
+      renderField("recipient", { displayHandle: true });
+
+      expect(
+        screen.getByTestId("field-mapping-chip-recipient"),
+      ).toHaveTextContent("payload.data.from");
+      expect(screen.queryByTestId("field-mapping-map-recipient")).toBeNull();
+    });
+
+    it("offers nothing on a field that has a handle or can't take a field", () => {
+      renderField("recipient", { displayHandle: true });
+      expect(screen.queryByTestId("field-mapping-map-recipient")).toBeNull();
+
+      renderField("api_key");
+      expect(screen.queryByTestId("field-mapping-map-api_key")).toBeNull();
+    });
+
+    it("offers nothing on a locked flow", () => {
+      Object.assign(mockFlowStoreState, {
+        currentFlow: { id: "flow-1", name: "My Flow", locked: true },
+      });
+      renderField("retries");
+
+      expect(screen.queryByTestId("field-mapping-map-retries")).toBeNull();
+    });
   });
 });
