@@ -228,6 +228,74 @@ def _make_project_data():
     }
 
 
+@pytest.mark.parametrize("node_type", ["MCPTools", "MCP"])
+def test_starter_refresh_preserves_mcp_tool_inputs(node_type):
+    """Refreshing core snapshots must not delete fields discovered from a remote MCP tool."""
+    current = {
+        "template": {
+            "_type": "Component",
+            "code": {"type": "code", "value": "latest_code"},
+            "mcp_server": {"value": {}},
+            "tool": {"value": "", "options": [], "show": False, "info": "Current tool help"},
+        },
+        "field_order": ["mcp_server", "tool"],
+        "metadata": {
+            "code_hash": "latest",
+            "module": "lfx.components.models_and_agents.mcp_component.MCPToolsComponent",
+        },
+        "outputs": [{"name": "response", "display_name": "Current response", "types": ["Table"], "selected": "Table"}],
+    }
+    saved_template = {
+        "_type": "Component",
+        "code": {"type": "code", "value": "old_code"},
+        "mcp_server": {"value": {"name": "specialist"}},
+        "tool": {"value": "echo", "options": ["echo"], "show": True, "info": "Old tool help"},
+        "message": {"type": "str", "input_types": ["Message"], "value": "Hello"},
+        "run_id": {"type": "str", "value": "saved-operation"},
+    }
+    data = {
+        "nodes": [
+            {
+                "id": "MCPTools-saved",
+                "data": {
+                    "type": node_type,
+                    "node": {
+                        "template": deepcopy(saved_template),
+                        "field_order": ["old_field_order"],
+                        "metadata": {"code_hash": "old"},
+                        "outputs": [
+                            {
+                                "name": "response",
+                                "display_name": "Old response",
+                                "types": ["Table"],
+                                "selected": "Table",
+                            }
+                        ],
+                        "tool_mode": False,
+                    },
+                },
+            }
+        ],
+        "edges": [{"source": "ChatInput-saved", "target": "MCPTools-saved", "targetHandle": "message"}],
+    }
+
+    refreshed = update_projects_components_with_latest_component_versions(
+        data, {"models_and_agents": {"MCPTools": current}}
+    )
+    node = refreshed["nodes"][0]["data"]["node"]
+
+    for name in ("mcp_server", "message", "run_id"):
+        assert node["template"][name] == saved_template[name]
+    assert node["template"]["tool"] == {**saved_template["tool"], "info": "Current tool help"}
+    assert node["template"]["code"] == current["template"]["code"]
+    assert node["field_order"] == current["field_order"]
+    assert node["outputs"] == current["outputs"]
+    assert node["metadata"]["code_hash"] == "latest"
+    assert node["metadata"]["module"] == current["metadata"]["module"]
+    assert refreshed["edges"] == data["edges"]
+    assert refreshed["edges"][0]["targetHandle"] in node["template"]
+
+
 def test_update_components_does_not_mutate_all_types_dict_via_code():
     """Verify that modifying the returned project data's template code does not mutate all_types_dict."""
     all_types_dict = _make_all_types_dict()
