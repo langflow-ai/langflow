@@ -49,6 +49,7 @@ from langflow.services.triggers.constants import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -207,6 +208,54 @@ async def _revoke_remote(session: AsyncSession, row: TriggerSubscription) -> Non
         await logger.aexception("Subscription %s could not be deleted at provider %s", row.id, row.provider)
 
 
+def _shares_receivers(provider: str | None) -> bool:
+    """Whether this provider's subscriptions can be shared by several triggers."""
+    from langflow.services.triggers.providers.registry import get_provider
+
+    extension = get_provider(provider or "")
+    return extension is not None and extension.release is not None
+
+
+async def release_subscription(session: AsyncSession, row: TriggerSubscription | None, *, trigger: Trigger) -> bool:
+    """Tell a sharing provider that ``trigger`` is leaving. True when ``row`` stays live.
+
+    A provider whose receiver serves several triggers keeps one subscription
+    row for all of them, held by one trigger at a time. Its ``release`` hook
+    decides what a leave means: hand the row to another member and keep it
+    live (``True``), or let the caller retire it as usual (``False``).
+
+    ``row`` is ``None`` when the leaving trigger holds no live row but may use
+    a receiver another trigger holds. The provider can then lock that receiver,
+    so concurrent leaves are serialized, and replace a holder that is no longer
+    live. Providers without the hook are unaffected: the answer is ``False``.
+    """
+    from langflow.services.triggers.providers.registry import get_provider
+
+    extension = get_provider((row.provider if row is not None else trigger.provider) or "")
+    if extension is None or extension.release is None:
+        return False
+    return await extension.release(session, row, trigger) is True
+
+
+async def retire_subscription(session: AsyncSession, row: TriggerSubscription, *, trigger: Trigger | None) -> bool:
+    """Retire one live subscription unless its provider hands it on. True when retired.
+
+    Pause, node removal, reconnect, deletion, and lost connections retire
+    subscriptions through here, so a receiver shared by several triggers is not
+    retired while another member still uses it. ``trigger`` is the trigger that
+    is leaving. A provider that decides inside ``release`` to retire a receiver
+    itself passes ``None``, which skips the release step.
+    """
+    if trigger is not None and await release_subscription(session, row, trigger=trigger):
+        return False
+    await _revoke_remote(session, row)
+    row.state = TriggerSubscriptionState.EXPIRED.value
+    row.renew_after = None
+    row.updated_at = _now()
+    session.add(row)
+    return True
+
+
 def renew_after_for(*, created_at: datetime, expires_at: datetime) -> datetime:
     """When a subscription with this lifetime should be renewed.
 
@@ -325,23 +374,49 @@ async def apply_lifecycle(session: AsyncSession, *, trigger_id: UUID, subscripti
     return False
 
 
+async def _sharing_trigger(
+    session: AsyncSession, *, trigger_id: UUID, rows: Sequence[TriggerSubscription]
+) -> Trigger | None:
+    """The leaving trigger when its provider shares receivers, else None.
+
+    A provider without a ``release`` hook never needs it, so a trigger that
+    holds rows only from such providers is not read again.
+    """
+    if rows:
+        if not any(_shares_receivers(row.provider) for row in rows):
+            return None
+        return await session.get(Trigger, trigger_id)
+    trigger = await session.get(Trigger, trigger_id)
+    return trigger if trigger is not None and _shares_receivers(trigger.provider) else None
+
+
 async def revoke_for_trigger(session: AsyncSession, *, trigger_id: UUID) -> int:
-    """Retire every subscription behind one trigger. Returns how many."""
+    """Retire every subscription behind one trigger. Returns how many.
+
+    Pause, node removal, reconnect, and deletion all come through here. A
+    provider that shares one receiver among several triggers is asked first,
+    through ``release``, so the leaving trigger cannot take the receiver away
+    from the others. A subscription it hands to another member stays live and
+    is not counted.
+    """
     statement = select(TriggerSubscription).where(
         TriggerSubscription.trigger_id == trigger_id,
         TriggerSubscription.state != TriggerSubscriptionState.EXPIRED.value,
     )
     rows = (await session.exec(statement)).all()
+    trigger = await _sharing_trigger(session, trigger_id=trigger_id, rows=rows)
+    retired = 0
     for row in rows:
-        await _revoke_remote(session, row)
-        row.state = TriggerSubscriptionState.EXPIRED.value
-        row.renew_after = None
-        row.updated_at = _now()
-        session.add(row)
+        retired += int(await retire_subscription(session, row, trigger=trigger))
+    if not rows and trigger is not None:
+        # The trigger holds no row of its own but may use a receiver another
+        # trigger holds. Its provider still hears about the leave.
+        await release_subscription(session, None, trigger=trigger)
     if rows:
         await session.flush()
-        await _audit_subscription(AUDIT_SUBSCRIPTION_REVOKE, trigger_id=trigger_id, count=len(rows), session=session)
-    return len(rows)
+    if retired:
+        await _audit_subscription(AUDIT_SUBSCRIPTION_REVOKE, trigger_id=trigger_id, count=retired, session=session)
+    return retired
 
 
 async def revoke_for_connection(session: AsyncSession, *, connection_id: UUID) -> int:
@@ -382,24 +457,25 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
             col(Connection.status).in_(sorted(_UNUSABLE_CONNECTION_STATUSES)),
         )
     )
+    rows = (await session.exec(statement)).all()
     retired = 0
-    for subscription, _connection in (await session.exec(statement)).all():
+    for subscription, _connection in rows:
+        # Read before a sharing provider can hand the receiver to another
+        # member: the trigger that lost its connection is the current holder.
+        trigger_id = subscription.trigger_id
+        trigger = await session.get(Trigger, trigger_id) if _shares_receivers(subscription.provider) else None
         # Best effort only: the credential this call would need is the one the
         # owner just revoked, so it will usually fail. The local row is retired
-        # regardless, which is what stops Langflow acting on it.
-        await _revoke_remote(session, subscription)
-        subscription.state = TriggerSubscriptionState.EXPIRED.value
-        subscription.renew_after = None
-        subscription.updated_at = _now()
-        session.add(subscription)
+        # regardless, which is what stops Langflow acting on it, unless another
+        # trigger sharing the receiver takes it over.
+        retired += int(await retire_subscription(session, subscription, trigger=trigger))
         await _set_trigger_state(
             session,
-            trigger_id=subscription.trigger_id,
+            trigger_id=trigger_id,
             state=TriggerState.NEEDS_RECONNECT.value,
             reason=_NEEDS_RECONNECT_REASON,
         )
-        retired += 1
-    if retired:
+    if rows:
         await session.flush()
     return retired
 

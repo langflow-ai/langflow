@@ -41,12 +41,21 @@ matches. Its ``url_verification`` arrives signed, so it is answered on the
 verified path - and, since it names no trigger, before a single trigger exists.
 It departs from step 2 above: nothing is refused before verification (see
 ``receive_slack_app_delivery``).
+
+A provider can also share one callback address among several triggers, when
+it accepts only one address per account. Such a provider supplies a
+``shared_ingress`` hook, and every delivery for it takes the shared branch
+(``_receive_shared_delivery``) instead of resolving one trigger by public id.
+That branch follows the Slack app route: read a bounded body, let the provider
+verify before any database read, charge a per-receiver budget only for a
+delivery that verified, append to every member trigger in one commit, and
+acknowledge after the commit. Every refusal is still the same ``404``.
 """
 
 from __future__ import annotations
 
 import hashlib
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Path, Request, Response, status
@@ -59,6 +68,7 @@ from langflow.services.deps import get_settings_service
 from langflow.services.rate_limit.service import check_rate_limit
 from langflow.services.triggers.constants import INGRESS_PROVIDERS, PROVIDER_SLACK
 from langflow.services.triggers.ingress import intake
+from langflow.services.triggers.ingress import shared as shared_ingress
 from langflow.services.triggers.ingress.verifiers import (
     REASON_BAD_PAYLOAD,
     REASON_BODY_TOO_LARGE,
@@ -78,6 +88,11 @@ from langflow.services.triggers.ingress.verifiers import (
 from langflow.services.triggers.providers.slack import ingress as slack_ingress
 from langflow.services.triggers.providers.slack.events import SlackControl, normalize
 
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
 router = APIRouter(prefix="/triggers/ingress", tags=["Triggers"])
 _MAX_PROVIDER_RESPONSE_BYTES = 4096
 
@@ -89,6 +104,7 @@ _SCOPE_INGRESS_UNKNOWN = "trigger_ingress_unknown"
 _SCOPE_INGRESS_HANDSHAKE = "trigger_ingress_handshake"
 _SCOPE_SLACK_APP = "trigger_ingress_slack_app"
 _SCOPE_SLACK_TEAM = "trigger_ingress_slack_team"
+_SCOPE_SHARED_RECEIVER = "trigger_ingress_shared_receiver"
 
 #: The one answer every rejection gets.
 _NOT_FOUND = {"detail": "Not found"}
@@ -190,7 +206,9 @@ async def receive_provider_delivery(
     from langflow.services.triggers.providers.registry import get_provider
 
     extension = get_provider(provider)
-    if request.method == "GET" and (extension is None or extension.verify_get is None):
+    if request.method == "GET" and (
+        extension is None or (extension.verify_get is None and extension.shared_ingress is None)
+    ):
         return _reject()
     if not settings.trigger_ingress_enabled or (
         provider not in INGRESS_PROVIDERS and (extension is None or extension.verify is None)
@@ -232,6 +250,13 @@ async def receive_provider_delivery(
             accepted=True, provider=provider, public_id=public_id, target=None, reason=REASON_HANDSHAKE
         )
         return PlainTextResponse(content=handshake, media_type="text/plain")
+
+    if extension is not None and extension.shared_ingress is not None:
+        # The provider shares one callback address among several triggers, so
+        # the public id names a receiver, not the trigger to deliver to.
+        return await _receive_shared_delivery(
+            request, session, provider=provider, public_id=public_id, hook=extension.shared_ingress
+        )
 
     target = await intake.resolve_target(session, provider=provider, public_id=public_id)
 
@@ -415,6 +440,164 @@ async def receive_provider_delivery(
         content=verified.response_body,
         media_type=verified.response_media_type if verified.response_body is not None else None,
         status_code=verified.response_status,
+    )
+
+
+async def _refuse_shared_request(request: Request, *, provider: str, public_id: str, reason: str) -> None:
+    """Audit a shared-receiver request refused before it verified, while this client's probing budget lasts."""
+    settings = get_settings_service().settings
+    if _unknown_budget_spent(request, settings.trigger_ingress_unknown_rate_limit_per_minute):
+        return
+    await shared_ingress.audit_delivery(accepted=False, provider=provider, public_id=public_id, reason=reason)
+
+
+def _valid_shared_delivery(delivery: object, *, method: str) -> bool:
+    """Hold a provider's answer to the same bounds as a per-trigger ``Verified``."""
+    if not isinstance(delivery, shared_ingress.SharedDelivery) or not shared_ingress.valid_receiver(delivery.receiver):
+        return False
+    if delivery.handshake is not None:
+        # A handshake proves the address and nothing else, so it carries no
+        # routes, on GET or on POST.
+        return (
+            delivery.routes is None
+            and _bounded_provider_text(delivery.handshake)
+            and delivery.handshake_media_type in {"application/json", "text/plain"}
+        )
+    return (
+        method != "GET"
+        and callable(delivery.routes)
+        and isinstance(delivery.response_status, int)
+        and delivery.response_status in {200, 202, 204}
+        and delivery.response_media_type in {"application/json", "text/plain"}
+        and _bounded_provider_text(delivery.response_body)
+        and not (delivery.response_status == status.HTTP_204_NO_CONTENT and delivery.response_body is not None)
+    )
+
+
+async def _receive_shared_delivery(
+    request: Request,
+    session: AsyncSession,
+    *,
+    provider: str,
+    public_id: str,
+    hook: Callable[[AsyncSession, IngressRequest, str], Awaitable[shared_ingress.SharedDelivery | None]],
+) -> Response:
+    """Accept one delivery to a receiver several triggers share, and fan it out.
+
+    The order matches the Slack app route, for the same reasons:
+
+    1. Read a bounded body. Nothing is refused before verification, because a
+       budget charged first would be keyed on the client address, and behind a
+       proxy that address is shared with the provider.
+    2. The provider's hook verifies the delivery before it reads the database,
+       then finds the receiver the public id names. A refusal, an unknown
+       address, or a hook failure all answer the same ``404``, and their audit
+       rows spend only this client's probing budget.
+    3. Charge the receiver's own budget, only for a delivery that verified.
+    4. Answer a handshake, or list the members and append each one's items.
+       A member that changed while the delivery was in flight is skipped.
+    5. Commit once, then audit and acknowledge. A storage failure rolls back
+       every member and answers ``404``, so the provider retries and the
+       per-member dedupe keys collapse the repeat.
+    """
+    settings = get_settings_service().settings
+    body = await _bounded_body(request, settings.trigger_ingress_max_body_bytes)
+    if body is None:
+        await _refuse_shared_request(request, provider=provider, public_id=public_id, reason=REASON_BODY_TOO_LARGE)
+        return _reject()
+
+    reason: str | None = None
+    delivery: object = None
+    try:
+        delivery = await hook(
+            session,
+            IngressRequest(
+                provider=provider, body=body, headers=request.headers, query=request.query_params, method=request.method
+            ),
+            public_id,
+        )
+    except IngressRejected as rejection:
+        reason = rejection.reason
+    except Exception as exc:  # noqa: BLE001 - a hook failure must look like every other refusal
+        await logger.awarning("Shared %s ingress hook failed (%s)", provider, type(exc).__name__)
+        reason = REASON_VERIFIER_ERROR
+    else:
+        if delivery is None:
+            reason = shared_ingress.REASON_UNKNOWN_RECEIVER
+        elif not _valid_shared_delivery(delivery, method=request.method):
+            reason = REASON_VERIFIER_ERROR
+    if reason is not None or not isinstance(delivery, shared_ingress.SharedDelivery):
+        # The hook is meant to read only. Rolling back keeps anything it did
+        # write from being committed with this refusal.
+        await session.rollback()
+        await _refuse_shared_request(
+            request, provider=provider, public_id=public_id, reason=reason or REASON_VERIFIER_ERROR
+        )
+        return _reject()
+
+    receiver = delivery.receiver
+    if not _within_budget(
+        request,
+        scope=_SCOPE_SHARED_RECEIVER,
+        key=f"{provider}:{receiver}",
+        limit_per_minute=settings.trigger_ingress_rate_limit_per_minute,
+    ):
+        await session.rollback()
+        await shared_ingress.audit_delivery(
+            accepted=False, provider=provider, public_id=public_id, receiver=receiver, reason=REASON_RATE_LIMITED
+        )
+        return _reject()
+
+    if delivery.handshake is not None:
+        await session.rollback()
+        await shared_ingress.audit_delivery(
+            accepted=True, provider=provider, public_id=public_id, receiver=receiver, reason=REASON_HANDSHAKE
+        )
+        return PlainTextResponse(content=delivery.handshake, media_type=delivery.handshake_media_type)
+
+    routes_for = delivery.routes
+    if routes_for is None:  # pragma: no cover - _valid_shared_delivery requires routes here
+        return _reject()
+    try:
+        routes = list(await routes_for(session))
+        shared_ingress.validate_routes(routes, provider=provider)
+    except Exception as exc:  # noqa: BLE001 - a routing failure must look like every other refusal
+        await session.rollback()
+        await logger.awarning("Shared %s ingress routing failed (%s)", provider, type(exc).__name__)
+        await shared_ingress.audit_delivery(
+            accepted=False,
+            provider=provider,
+            public_id=public_id,
+            receiver=receiver,
+            reason=REASON_BAD_PAYLOAD if isinstance(exc, ValueError) else REASON_VERIFIER_ERROR,
+        )
+        return _reject()
+
+    try:
+        fanout = await shared_ingress.fan_out(session, provider=provider, routes=routes)
+        # One commit for every member, and the acknowledgment only after it.
+        # Committing before the audit also matters on SQLite, where a durable
+        # audit cannot commit past this request's open write.
+        await session.commit()
+    except Exception as exc:  # noqa: BLE001 - a storage failure is retried by the provider, never half-applied
+        await session.rollback()
+        await logger.awarning("Shared %s delivery could not be stored (%s)", provider, type(exc).__name__)
+        await shared_ingress.audit_delivery(
+            accepted=False,
+            provider=provider,
+            public_id=public_id,
+            receiver=receiver,
+            reason=shared_ingress.REASON_STORAGE_FAILED,
+        )
+        return _reject()
+    await shared_ingress.audit_delivery(
+        accepted=True, provider=provider, public_id=public_id, receiver=receiver, fanout=fanout
+    )
+    # 2xx for a redelivery too. An error would teach the provider to retry.
+    return Response(
+        content=delivery.response_body,
+        media_type=delivery.response_media_type if delivery.response_body is not None else None,
+        status_code=delivery.response_status,
     )
 
 

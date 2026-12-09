@@ -127,6 +127,82 @@ using the existing `ListenerAdapter` and `ListenerContext` contracts. Polling
 change-feed collectors can use `poll_mechanism` and the shared polling adapter.
 All listener sources retain per-connection ownership leases.
 
+## Shared receivers
+
+Some providers accept only one callback address per account, while several
+triggers can listen to that account. A provider shares one receiver among
+those triggers with two optional hooks, `shared_ingress` and `release`.
+Providers without them keep the per-trigger behavior described above. The code
+lives in `services/triggers/ingress/shared.py`, the shared branch of
+`api/v1/trigger_ingress.py`, and `services/triggers/subscriptions.py`.
+
+### Deliveries
+
+When a provider supplies `shared_ingress(session, request, public_id)`, every
+delivery to `/api/v1/triggers/ingress/{provider}/{public_id}` goes to that hook
+instead of resolving one trigger by public ID. The route reads the bounded body
+first and passes it in `request`, an `IngressRequest`. The hook must verify the
+delivery before it reads the database, then find the receiver that the public
+ID names. It returns one of the following:
+
+- `SharedDelivery(receiver=..., handshake=...)` for a verification handshake.
+  A GET must return a handshake, and a handshake carries no routes.
+- `SharedDelivery(receiver=..., routes=...)` for an event. The route awaits
+  `routes(session)` after it charges the receiver's rate-limit budget. The
+  callback returns one `SharedRoute` per member trigger, with that member's
+  canonical items and the configuration the provider read.
+- `None` when no receiver uses that address.
+
+To refuse a delivery, raise `IngressRejected`. A refusal, an unknown address, a
+malformed `SharedDelivery`, and a hook exception all answer the same `404`.
+Their audit rows spend only the client's probing budget, as on the Slack app
+route. `receiver` is the receiver's stable, nonsecret key. It names the
+per-receiver budget, which uses `trigger_ingress_rate_limit_per_minute` and is
+charged only for deliveries that verified, handshakes included.
+
+The route validates every route before it writes anything. Items must follow
+the canonical item contract and name the same provider. A route can write only
+to a trigger of the same provider that is armed on its kind's push mechanism.
+Each member's items go through `append_and_advance` with that member's expected
+configuration. A member whose configuration or state changed after the
+provider read it is skipped, and the other members still receive the delivery.
+The route commits once for every member, then audits and acknowledges with
+`response_body`, `response_media_type`, and `response_status`. Those fields
+have the same bounds as `Verified`. A storage failure rolls back every member
+and answers `404`, so the provider retries, and the canonical dedupe keys
+collapse the repeat for each member.
+
+Members do not get their own savepoints. On SQLite, a savepoint opened before
+the transaction's first write starts the transaction itself, and releasing it
+commits. An early member would then be durable even when a later member failed.
+
+The audit row uses `trigger_ingress:{provider}` as its object. Its details hold
+the receiver, the public ID, the matched, created, and skipped counts, and up
+to 20 matched and skipped trigger IDs.
+
+### Leaving a shared receiver
+
+`release(session, subscription, trigger)` runs before a leaving trigger's
+subscription is retired. Every retirement path calls it: pause, node removal,
+reconnect, flow and user deletion, connection revocation, the sweep of
+connections that became unusable, and the compensation that runs when a pause
+races provisioning. Return `True` when another member took the subscription
+over. The row then stays live, no cleanup intent is queued, and the
+subscription revoke audit does not count it. Return `False` to retire the row as
+before: queue remote cleanup and mark it `expired`. Keep this hook limited to
+database work.
+
+When the leaving trigger holds no live row of its own, `release` runs once with
+`subscription=None`. Use that call to lock the shared receiver row, so
+concurrent leaves are serialized, and to replace a holder that is no longer
+live. To retire the receiver from inside `release`, call
+`retire_subscription(session, row, trigger=None)`. Passing `None` skips the
+release step.
+
+Deleting several members at once calls `release` for each one in turn. A
+holder can hand the receiver to a member that leaves next, and the last member
+to leave retires it.
+
 ## Connection authentication
 
 An installed provider's `validate_manual_credential(payload, context=...)` must

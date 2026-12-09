@@ -1,0 +1,643 @@
+"""Shared receivers: one provider callback address used by several triggers.
+
+A synthetic provider opts in to ``shared_ingress`` and ``release``. These tests
+drive the real ingress route, ledger, and subscription lifecycle against it and
+pin what the core promises before any real provider adopts the hooks:
+
+* a verified delivery reaches every matching member in one commit, and every
+  refusal still looks like every other refusal;
+* a member that changed while a delivery was in flight is skipped without
+  failing the others;
+* a leaving trigger cannot take a shared receiver away from the others, on any
+  path that retires subscriptions.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from langflow.services.database.models.connection.model import Connection
+from langflow.services.database.models.trigger.model import Trigger, TriggerCleanup, TriggerEvent, TriggerSubscription
+from langflow.services.deps import get_settings_service, session_scope
+from langflow.services.triggers import source_delivery, source_runtime, subscriptions
+from langflow.services.triggers.ingress import intake
+from langflow.services.triggers.ingress import shared as shared_ingress
+from langflow.services.triggers.ingress.shared import SharedDelivery, SharedRoute
+from langflow.services.triggers.ingress.verifiers import IngressRejected
+from langflow.services.triggers.providers import registry
+from langflow.services.triggers.service import TriggerService
+from sqlmodel import col, select
+
+if TYPE_CHECKING:
+    from httpx import AsyncClient
+
+pytestmark = pytest.mark.no_blockbuster
+
+SECRET = "shared-receiver-secret"  # noqa: S105 - test fixture  # pragma: allowlist secret
+MECHANISM = "pilot.webhook"
+NOT_FOUND = {"detail": "Not found"}
+BAD_SIGNATURE = "bad_signature"
+
+
+def _sign(body: bytes) -> str:
+    return hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+
+
+def _item(body: dict, *, provider: str = "pilot", **overrides) -> dict:
+    item = {
+        "provider": provider,
+        "resource": "account",
+        "id": body["id"],
+        "version": "1",
+        "data": {"topic": body["topic"], "text": body.get("text", "")},
+    }
+    item.update(overrides)
+    return item
+
+
+@pytest.fixture
+def shared(monkeypatch, client):  # noqa: ARG001 - the app must exist before the provider is installed
+    """Install a provider whose one receiver serves every ``pilot.item`` trigger.
+
+    Members are chosen the way a real provider would: every active or pending
+    trigger on the provider, routed by its ``topic``. ``state`` lets a test
+    replace the routing or the release answer.
+    """
+    receiver = f"account:{uuid4().hex[:12]}"
+    public_id = uuid4().hex
+    state = SimpleNamespace(
+        hook_bodies=[],
+        released=[],
+        release_result=True,
+        provisioned=[],
+        pause_during_provision=False,
+        routes=None,
+        delivery=None,
+    )
+
+    async def members(session) -> list[Trigger]:
+        statement = (
+            select(Trigger)
+            .where(Trigger.provider == "pilot", col(Trigger.state).in_(["active", "pending"]))
+            .order_by(col(Trigger.id))
+        )
+        return list((await session.exec(statement)).all())
+
+    async def shared_ingress_hook(session, request, address):  # noqa: ARG001 - verification needs no database
+        state.hook_bodies.append(request.body)
+        if request.method == "GET":
+            if not hmac.compare_digest(request.query.get("proof", ""), SECRET):
+                raise IngressRejected(BAD_SIGNATURE)
+            if address != public_id:
+                return None
+            return SharedDelivery(receiver=receiver, handshake=request.query.get("challenge", ""))
+        if not hmac.compare_digest(_sign(request.body), request.header("x-pilot-signature") or ""):
+            raise IngressRejected(BAD_SIGNATURE)
+        if address != public_id:
+            return None
+        if state.delivery is not None:
+            return state.delivery
+        body = json.loads(request.body)
+
+        async def routes(session):
+            if state.routes is not None:
+                return await state.routes(session, body)
+            return [
+                SharedRoute(
+                    trigger_id=member.id,
+                    items=(_item(body),) if (member.config or {}).get("topic") == body["topic"] else (),
+                    expected_config=dict(member.config or {}),
+                )
+                for member in await members(session)
+            ]
+
+        return SharedDelivery(
+            receiver=receiver, routes=routes, response_status=200, response_media_type="text/plain", response_body=""
+        )
+
+    async def release(session, row, trigger):  # noqa: ARG001
+        state.released.append((row.id if row is not None else None, trigger.id))
+        return state.release_result
+
+    async def provision(session, trigger):
+        state.provisioned.append(trigger.id)
+        row = await subscriptions.upsert_subscription(
+            session,
+            trigger_id=trigger.id,
+            connection_id=trigger.connection_id,
+            provider="pilot",
+            provider_subscription_id=receiver,
+            client_state_digest=None,
+            expires_at=None,
+        )
+        if state.pause_during_provision:
+            # Another request paused the trigger while the remote call ran.
+            trigger.state = "paused"
+            session.add(trigger)
+            await session.flush()
+        return row
+
+    def verify(_request, _secrets, *, tolerance_s):  # noqa: ARG001
+        raise IngressRejected(BAD_SIGNATURE)
+
+    provider = registry.TriggerProvider(
+        provider_id="pilot",
+        bundle="pilot",
+        normalize_config=lambda _kind, raw: dict(raw),
+        kinds=(
+            registry.TriggerKind(
+                kind="pilot.item",
+                component="PilotOnItemTriggerComponent",
+                display_name="Pilot On Item",
+                config_fields=("connection", "topic", "delivery_mode"),
+                push_mechanism=MECHANISM,
+                identity="service",
+            ),
+        ),
+        verify=verify,
+        provision=provision,
+        shared_ingress=shared_ingress_hook,
+        release=release,
+    )
+    monkeypatch.setattr(registry, "all_providers", lambda: (provider,))
+    audit = AsyncMock(wraps=shared_ingress.audit_delivery)
+    monkeypatch.setattr(shared_ingress, "audit_delivery", audit)
+    return SimpleNamespace(
+        provider=provider,
+        receiver=receiver,
+        public_id=public_id,
+        url=f"/api/v1/triggers/ingress/pilot/{public_id}",
+        state=state,
+        audit=audit,
+    )
+
+
+@pytest.fixture
+def member(make_trigger):
+    async def _make(topic: str = "orders", **overrides):
+        fields = {
+            "kind": "pilot.item",
+            "provider": "pilot",
+            "config": {"mechanism_id": MECHANISM, "topic": topic},
+        }
+        fields.update(overrides)
+        return await make_trigger(**fields)
+
+    return _make
+
+
+async def _deliver(client: AsyncClient, url: str, payload: dict, *, signature: str | None = None):
+    body = json.dumps(payload).encode()
+    return await client.post(url, content=body, headers={"x-pilot-signature": signature or _sign(body)})
+
+
+async def _events(trigger_id) -> list[TriggerEvent]:
+    async with session_scope() as session:
+        return list((await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == trigger_id))).all())
+
+
+def _reasons(audit: AsyncMock) -> list[str | None]:
+    return [call.kwargs.get("reason") for call in audit.await_args_list]
+
+
+# --------------------------------------------------------------------------- #
+# Fan-out
+# --------------------------------------------------------------------------- #
+
+
+async def test_one_verified_delivery_reaches_every_matching_member_once(client, shared, member) -> None:
+    first = await member("orders")
+    second = await member("orders")
+    other = await member("refunds")
+
+    payload = {"id": "item-1", "topic": "orders", "text": "hello"}
+    for _ in range(2):
+        response = await _deliver(client, shared.url, payload)
+        assert response.status_code == 200, response.text
+        assert response.text == ""
+
+    assert len(await _events(first)) == len(await _events(second)) == 1
+    assert await _events(other) == []
+    accepted = [call.kwargs for call in shared.audit.await_args_list if call.kwargs["accepted"]]
+    assert [(set(call["fanout"].matched), call["fanout"].created) for call in accepted] == [
+        ({first, second}, 2),
+        # The redelivery still matches; the per-member dedupe keys collapse it.
+        ({first, second}, 0),
+    ]
+    assert {call["receiver"] for call in accepted} == {shared.receiver}
+
+
+async def test_the_shared_branch_never_resolves_a_trigger_by_public_id(client, shared, member, monkeypatch) -> None:
+    """The provider verifies first; the core never looks a trigger up for it."""
+
+    async def resolve_target(*_args, **_kwargs):
+        pytest.fail("A shared delivery resolved a trigger by public id")
+
+    monkeypatch.setattr(intake, "resolve_target", resolve_target)
+    trigger_id = await member()
+    payload = {"id": "item-2", "topic": "orders"}
+
+    response = await _deliver(client, shared.url, payload)
+
+    assert response.status_code == 200, response.text
+    assert shared.state.hook_bodies == [json.dumps(payload).encode()]
+    assert len(await _events(trigger_id)) == 1
+
+
+async def test_a_member_that_changed_mid_delivery_is_skipped_without_failing_the_others(client, shared, member) -> None:
+    kept = await member()
+    reconfigured = await member()
+    paused = await member(state="paused")
+
+    async def routes(session, body):  # noqa: ARG001
+        return [
+            SharedRoute(
+                trigger_id=kept, items=(_item(body),), expected_config={"mechanism_id": MECHANISM, "topic": "orders"}
+            ),
+            # Read under an older filter than the one now stored.
+            SharedRoute(
+                trigger_id=reconfigured,
+                items=(_item(body),),
+                expected_config={"mechanism_id": MECHANISM, "topic": "old"},
+            ),
+            # Chosen before a pause that committed first.
+            SharedRoute(
+                trigger_id=paused, items=(_item(body),), expected_config={"mechanism_id": MECHANISM, "topic": "orders"}
+            ),
+        ]
+
+    shared.state.routes = routes
+    response = await _deliver(client, shared.url, {"id": "item-3", "topic": "orders"})
+
+    assert response.status_code == 200, response.text
+    assert len(await _events(kept)) == 1
+    assert await _events(reconfigured) == []
+    assert await _events(paused) == []
+    fanout = shared.audit.await_args_list[-1].kwargs["fanout"]
+    assert fanout.matched == (kept,)
+    assert set(fanout.skipped) == {reconfigured, paused}
+
+
+async def test_a_route_cannot_write_to_a_trigger_outside_the_providers_push_mechanism(
+    client, shared, member, make_trigger
+) -> None:
+    allowed = await member()
+    schedule = await make_trigger(kind="schedule", config={})
+    polling = await member(config={"mechanism_id": "pilot.poll", "topic": "orders"})
+
+    async def routes(session, body):  # noqa: ARG001
+        return [
+            SharedRoute(trigger_id=trigger_id, items=(_item(body),), expected_config=config)
+            for trigger_id, config in (
+                (allowed, {"mechanism_id": MECHANISM, "topic": "orders"}),
+                (schedule, {}),
+                (polling, {"mechanism_id": "pilot.poll", "topic": "orders"}),
+            )
+        ]
+
+    shared.state.routes = routes
+    response = await _deliver(client, shared.url, {"id": "item-4", "topic": "orders"})
+
+    assert response.status_code == 200, response.text
+    assert len(await _events(allowed)) == 1
+    assert await _events(schedule) == []
+    assert await _events(polling) == []
+    assert set(shared.audit.await_args_list[-1].kwargs["fanout"].skipped) == {schedule, polling}
+
+
+async def test_an_invalid_route_rejects_the_whole_delivery_before_any_write(client, shared, member) -> None:
+    valid = await member()
+    broken = await member()
+
+    async def routes(session, body):  # noqa: ARG001
+        return [
+            SharedRoute(
+                trigger_id=valid, items=(_item(body),), expected_config={"mechanism_id": MECHANISM, "topic": "orders"}
+            ),
+            SharedRoute(
+                trigger_id=broken,
+                items=(_item(body, provider="other"),),
+                expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+            ),
+        ]
+
+    shared.state.routes = routes
+    response = await _deliver(client, shared.url, {"id": "item-5", "topic": "orders"})
+
+    assert response.status_code == 404
+    assert response.json() == NOT_FOUND
+    assert await _events(valid) == []
+    assert _reasons(shared.audit)[-1] == "bad_payload"
+
+
+async def test_a_storage_failure_rolls_back_every_member_and_lets_the_provider_retry(
+    client, shared, member, monkeypatch
+) -> None:
+    first = await member()
+    second = await member()
+    real = source_delivery.append_and_advance
+    calls = 0
+
+    async def flaky(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            msg = "disk full"
+            raise OSError(msg)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(source_delivery, "append_and_advance", flaky)
+    payload = {"id": "item-6", "topic": "orders"}
+
+    failed = await _deliver(client, shared.url, payload)
+    assert failed.status_code == 404
+    assert failed.json() == NOT_FOUND
+    assert await _events(first) == []
+    assert await _events(second) == []
+    assert _reasons(shared.audit)[-1] == shared_ingress.REASON_STORAGE_FAILED
+
+    retried = await _deliver(client, shared.url, payload)
+    assert retried.status_code == 200, retried.text
+    assert len(await _events(first)) == len(await _events(second)) == 1
+
+
+async def test_the_acknowledgment_and_audit_follow_the_commit(client, shared, member, monkeypatch) -> None:
+    trigger_id = await member()
+    seen_at_audit: list[int] = []
+    real = shared.audit
+
+    async def audit(**kwargs):
+        if kwargs["accepted"]:
+            seen_at_audit.append(len(await _events(trigger_id)))
+        await real(**kwargs)
+
+    monkeypatch.setattr(shared_ingress, "audit_delivery", audit)
+
+    response = await _deliver(client, shared.url, {"id": "item-7", "topic": "orders"})
+
+    assert response.status_code == 200, response.text
+    assert seen_at_audit == [1]
+
+
+# --------------------------------------------------------------------------- #
+# Refusals
+# --------------------------------------------------------------------------- #
+
+
+async def test_every_shared_refusal_looks_like_every_other_refusal(client, shared, member) -> None:
+    trigger_id = await member()
+    payload = {"id": "item-8", "topic": "orders"}
+    body = json.dumps(payload).encode()
+
+    unknown_provider = await client.post(f"/api/v1/triggers/ingress/dropbox/{uuid4().hex}", content=body)
+    bad_signature = await _deliver(client, shared.url, payload, signature="0" * 64)
+    unknown_receiver = await _deliver(client, f"/api/v1/triggers/ingress/pilot/{uuid4().hex}", payload)
+    shared.state.delivery = SharedDelivery(receiver="not a receiver", routes=AsyncMock(return_value=[]))
+    malformed = await _deliver(client, shared.url, payload)
+    shared.state.delivery = SharedDelivery(
+        receiver=shared.receiver, handshake="mixed", routes=AsyncMock(return_value=[])
+    )
+    mixed = await _deliver(client, shared.url, payload)
+    responses = [unknown_provider, bad_signature, unknown_receiver, malformed, mixed]
+
+    assert {response.status_code for response in responses} == {404}
+    assert all(response.json() == NOT_FOUND for response in responses)
+    assert await _events(trigger_id) == []
+    assert _reasons(shared.audit) == [
+        "bad_signature",
+        shared_ingress.REASON_UNKNOWN_RECEIVER,
+        "verifier_error",
+        "verifier_error",
+    ]
+
+
+async def test_a_failing_hook_is_an_audited_404(client, shared, member, monkeypatch) -> None:
+    trigger_id = await member()
+
+    async def broken(*_args):
+        msg = "provider bug"
+        raise KeyError(msg)
+
+    monkeypatch.setattr(registry, "all_providers", lambda: (replace(shared.provider, shared_ingress=broken),))
+
+    response = await _deliver(client, shared.url, {"id": "item-9", "topic": "orders"})
+
+    assert response.status_code == 404
+    assert response.json() == NOT_FOUND
+    assert await _events(trigger_id) == []
+    assert _reasons(shared.audit) == ["verifier_error"]
+
+
+async def test_an_oversized_body_is_refused_before_the_provider_sees_it(client, shared, member, monkeypatch) -> None:
+    trigger_id = await member()
+    monkeypatch.setattr(get_settings_service().settings, "trigger_ingress_max_body_bytes", 64)
+
+    response = await _deliver(client, shared.url, {"id": "item-10", "topic": "orders", "text": "x" * 200})
+
+    assert response.status_code == 404
+    assert shared.state.hook_bodies == []
+    assert await _events(trigger_id) == []
+    assert _reasons(shared.audit) == ["body_too_large"]
+
+
+async def test_the_receiver_budget_is_charged_only_after_verification(client, shared, member, monkeypatch) -> None:
+    """Unsigned requests cannot exhaust the budget the provider's real deliveries need."""
+    settings = get_settings_service().settings
+    monkeypatch.setattr(settings, "trigger_ingress_rate_limit_per_minute", 1)
+    monkeypatch.setattr(settings, "trigger_ingress_unknown_rate_limit_per_minute", 1)
+    trigger_id = await member()
+
+    probes = [
+        await _deliver(client, shared.url, {"id": f"probe-{index}", "topic": "orders"}, signature="0" * 64)
+        for index in range(3)
+    ]
+    accepted = await _deliver(client, shared.url, {"id": "item-11", "topic": "orders"})
+    limited = await _deliver(client, shared.url, {"id": "item-12", "topic": "orders"})
+
+    assert {probe.status_code for probe in probes} == {404}
+    assert accepted.status_code == 200, accepted.text
+    assert limited.status_code == 404
+    assert limited.json() == NOT_FOUND
+    assert [event.payload["data"]["topic"] for event in await _events(trigger_id)] == ["orders"]
+    # The probes' audit rows stopped with the probing budget; the refusal of a
+    # verified delivery is always recorded.
+    assert _reasons(shared.audit).count("bad_signature") == 1
+    assert _reasons(shared.audit)[-1] == "rate_limited"
+
+
+async def test_a_get_handshake_proves_the_address_and_writes_nothing(client, shared, member) -> None:
+    trigger_id = await member()
+
+    accepted = await client.get(shared.url, params={"proof": SECRET, "challenge": "12345"})
+    bad_proof = await client.get(shared.url, params={"proof": "wrong", "challenge": "12345"})
+    unknown = await client.get(f"/api/v1/triggers/ingress/pilot/{uuid4().hex}", params={"proof": SECRET})
+
+    assert accepted.status_code == 200
+    assert accepted.text == "12345"
+    assert accepted.headers["content-type"].startswith("text/plain")
+    assert bad_proof.status_code == unknown.status_code == 404
+    assert bad_proof.json() == unknown.json() == NOT_FOUND
+    assert await _events(trigger_id) == []
+    assert _reasons(shared.audit) == ["handshake", "bad_signature", shared_ingress.REASON_UNKNOWN_RECEIVER]
+
+
+async def test_a_get_cannot_carry_routes(client, shared, member) -> None:
+    trigger_id = await member()
+    routes = AsyncMock(return_value=[])
+
+    async def hook(session, request, address):  # noqa: ARG001
+        return SharedDelivery(receiver=shared.receiver, routes=routes)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(registry, "all_providers", lambda: (replace(shared.provider, shared_ingress=hook),))
+        response = await client.get(shared.url, params={"proof": SECRET})
+
+    assert response.status_code == 404
+    routes.assert_not_awaited()
+    assert await _events(trigger_id) == []
+    assert _reasons(shared.audit) == ["verifier_error"]
+
+
+# --------------------------------------------------------------------------- #
+# Leaving a shared receiver
+# --------------------------------------------------------------------------- #
+
+
+async def _receiver_row(shared, *, holder, connection_id=None, state: str = "active") -> TriggerSubscription:
+    async with session_scope() as session:
+        row = TriggerSubscription(
+            trigger_id=holder,
+            connection_id=connection_id,
+            provider="pilot",
+            provider_subscription_id=shared.receiver,
+            state=state,
+        )
+        session.add(row)
+        await session.flush()
+        await session.refresh(row)
+        return row
+
+
+async def _cleanups() -> list[TriggerCleanup]:
+    async with session_scope() as session:
+        return list((await session.exec(select(TriggerCleanup).where(TriggerCleanup.provider == "pilot"))).all())
+
+
+async def test_pausing_the_holder_hands_the_receiver_on_instead_of_retiring_it(shared, member) -> None:
+    holder = await member()
+    await member()
+    row = await _receiver_row(shared, holder=holder)
+
+    async with session_scope() as session:
+        trigger = await session.get(Trigger, holder)
+        await TriggerService().disable(session, row=trigger)
+
+    async with session_scope() as session:
+        assert (await session.get(TriggerSubscription, row.id)).state == "active"
+        assert (await session.get(Trigger, holder)).state == "paused"
+    assert shared.state.released == [(row.id, holder)]
+    assert await _cleanups() == []
+
+
+async def test_the_last_member_leaving_retires_the_receiver_with_one_cleanup(shared, member) -> None:
+    holder = await member()
+    row = await _receiver_row(shared, holder=holder)
+    shared.state.release_result = False
+
+    async with session_scope() as session:
+        assert await subscriptions.revoke_for_trigger(session, trigger_id=holder) == 1
+
+    async with session_scope() as session:
+        retired = await session.get(TriggerSubscription, row.id)
+        assert retired.state == "expired"
+        assert retired.renew_after is None
+    assert shared.state.released == [(row.id, holder)]
+    assert [cleanup.id for cleanup in await _cleanups()] == [row.id]
+
+
+async def test_a_member_that_holds_no_row_still_tells_its_provider_it_left(shared, member) -> None:
+    holder = await member()
+    leaving = await member()
+    row = await _receiver_row(shared, holder=holder)
+
+    async with session_scope() as session:
+        assert await subscriptions.revoke_for_trigger(session, trigger_id=leaving) == 0
+
+    assert shared.state.released == [(None, leaving)]
+    async with session_scope() as session:
+        assert (await session.get(TriggerSubscription, row.id)).state == "active"
+    assert await _cleanups() == []
+
+
+async def test_a_provider_without_release_keeps_the_existing_retirement(shared, member, monkeypatch) -> None:
+    monkeypatch.setattr(registry, "all_providers", lambda: (replace(shared.provider, release=None),))
+    holder = await member()
+    row = await _receiver_row(shared, holder=holder)
+
+    async with session_scope() as session:
+        assert await subscriptions.revoke_for_trigger(session, trigger_id=holder) == 1
+
+    async with session_scope() as session:
+        assert (await session.get(TriggerSubscription, row.id)).state == "expired"
+    assert shared.state.released == []
+    assert [cleanup.id for cleanup in await _cleanups()] == [row.id]
+
+
+async def test_losing_the_holders_connection_hands_the_receiver_on(shared, member, trigger_owner) -> None:
+    async with session_scope() as session:
+        connection = Connection(
+            provider_key="pilot",
+            name=f"pilot_{uuid4().hex[:6]}",
+            display_name="Pilot",
+            ownership_mode="user",
+            owner_id=trigger_owner,
+            status="revoked",
+            allow_non_interactive=True,
+        )
+        session.add(connection)
+        await session.flush()
+        connection_id = connection.id
+    holder = await member(connection_id=connection_id)
+    await member()
+    row = await _receiver_row(shared, holder=holder, connection_id=connection_id)
+
+    async with session_scope() as session:
+        assert await subscriptions.revoke_unusable_connections(session) == 0
+
+    async with session_scope() as session:
+        assert (await session.get(TriggerSubscription, row.id)).state == "active"
+        assert (await session.get(Trigger, holder)).state == "needs_reconnect"
+    assert shared.state.released == [(row.id, holder)]
+    assert await _cleanups() == []
+
+
+@pytest.mark.parametrize("shares", [True, False], ids=["released", "no-release-hook"])
+async def test_a_pause_during_provisioning_goes_through_release(shared, member, monkeypatch, shares) -> None:
+    if not shares:
+        monkeypatch.setattr(registry, "all_providers", lambda: (replace(shared.provider, release=None),))
+    trigger_id = await member()
+    shared.state.pause_during_provision = True
+
+    await source_runtime.ensure_subscription(trigger_id)
+
+    assert shared.state.provisioned == [trigger_id]
+    async with session_scope() as session:
+        row = (
+            await session.exec(select(TriggerSubscription).where(TriggerSubscription.trigger_id == trigger_id))
+        ).one()
+    if shares:
+        assert shared.state.released == [(row.id, trigger_id)]
+        assert row.state == "active"
+        assert await _cleanups() == []
+    else:
+        assert shared.state.released == []
+        assert row.state == "expired"
+        assert [cleanup.id for cleanup in await _cleanups()] == [row.id]

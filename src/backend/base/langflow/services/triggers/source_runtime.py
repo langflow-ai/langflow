@@ -145,9 +145,12 @@ async def ensure_subscription(trigger_id: UUID) -> None:
             await session.refresh(row)
             if row.config != expected or row.state not in {"active", "pending"}:
                 # Preserve compensation even if a pause raced the remote create.
+                # A receiver shared with other triggers is handed to one of
+                # them instead, through the same release step a pause takes.
                 from langflow.services.triggers.source_cleanup import enqueue_cleanup
+                from langflow.services.triggers.subscriptions import release_subscription
 
-                if subscription is not None:
+                if subscription is not None and not await release_subscription(session, subscription, trigger=row):
                     await enqueue_cleanup(session, subscription)
                     subscription.state = "expired"
                     subscription.renew_after = None
