@@ -7,6 +7,7 @@ tool / raw_cause / recommendation for the frontend "Error details" expander.
 
 import json
 
+import pytest
 from langflow.agentic.helpers.error_handling import (
     ERROR_PATTERNS,
     MAX_RAW_CAUSE_LENGTH,
@@ -119,6 +120,40 @@ class TestRecommendationCoverage:
         assert (
             extract_friendly_error("rate limit exceeded") == "Rate limit exceeded. Please wait a moment and try again."
         )
+
+
+class TestOutOfCredit:
+    @pytest.mark.parametrize(
+        "error",
+        [
+            # OpenAI answers an empty credit balance with a 429, the same status as a rate limit.
+            "Error code: 429 - {'error': {'message': 'You have no credits remaining. Add credits to continue "
+            "using the API at https://platform.openai.com/settings/organization/billing/.', "
+            "'type': 'insufficient_quota', 'param': None, 'code': 'credit_balance_exhausted'}}",
+            "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': 'Your "
+            "credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or "
+            "purchase credits.'}, 'request_id': 'req_example'}",
+            "Error code: 402 - {'error': {'message': 'Insufficient Balance', 'type': 'unknown_error', "
+            "'param': None, 'code': 'invalid_request_error'}}",
+        ],
+        ids=["openai", "anthropic", "deepseek"],
+    )
+    def test_an_account_out_of_credit_is_told_to_check_billing_not_to_wait(self, error):
+        assert (
+            extract_friendly_error(error)
+            == "Your provider account is out of credit. Please check your account billing."
+        )
+        assert get_error_recommendation(error) == "Add credit to your provider account, then try again."
+
+    def test_a_rate_limit_that_links_to_billing_is_still_a_rate_limit(self):
+        error = (
+            "Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` on "
+            "tokens per minute (TPM): Limit 6000, Used 5000, Requested 2000. Please try again in 10s. Need more "
+            "tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', "
+            "'type': 'tokens', 'code': 'rate_limit_exceeded'}}"
+        )
+
+        assert extract_friendly_error(error) == "Rate limit exceeded. Please wait a moment and try again."
 
 
 class TestFormatErrorEventCompatibility:
