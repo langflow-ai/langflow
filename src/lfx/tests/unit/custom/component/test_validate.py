@@ -12,6 +12,7 @@ from lfx.custom.validate import (
     extract_class_name,
     prepare_global_scope,
 )
+from pydantic import PydanticUserError, ValidationError
 
 
 @pytest.mark.asyncio
@@ -595,3 +596,63 @@ class Greeter(Component):
 
         assert extract_class_name.cache_info().misses == 2
         assert extract_class_name.cache_info().currsize == 0
+
+
+class TestSourceDefinedPydanticModels:
+    """Pydantic models in component source resolve annotations against the source's imports."""
+
+    SOURCE = dedent("""
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from lfx.custom import Component
+
+
+class ModuleSchema(BaseModel):
+    query: str
+    params: dict[str, Any] = Field(default_factory=dict)
+    child: "LaterSchema | None" = None
+
+
+class LaterSchema(BaseModel):
+    tags: list[Any] = Field(default_factory=list)
+
+
+class SchemaComponent(Component):
+    display_name = "Schema Component"
+
+    class NestedSchema(BaseModel):
+        params: dict[str, Any]
+
+    def build(self) -> str:
+        return "ok"
+    """)
+
+    @pytest.mark.parametrize("prefix", ["", "from __future__ import annotations\n"])
+    def test_should_validate_module_level_and_nested_models_when_they_use_imported_names(self, prefix):
+        component_class = create_class(prefix + self.SOURCE, "SchemaComponent")
+        module_schema = component_class.build.__globals__["ModuleSchema"]
+
+        instance = module_schema.model_validate({"query": "q", "params": {"a": 1}, "child": {"tags": [1, "x"]}})
+        nested = component_class.NestedSchema.model_validate({"params": {"b": [2]}})
+
+        assert instance.params == {"a": 1}
+        assert instance.child.tags == [1, "x"]
+        assert nested.params == {"b": [2]}
+
+    def test_should_reject_invalid_input_when_model_is_rebuilt(self):
+        component_class = create_class(self.SOURCE, "SchemaComponent")
+
+        with pytest.raises(ValidationError):
+            component_class.NestedSchema.model_validate({"params": "not-a-dict"})
+
+    def test_should_leave_only_the_broken_model_incomplete_when_an_annotation_is_undefined(self):
+        code = self.SOURCE.replace("params: dict[str, Any]\n\n    def", "params: MissingName\n\n    def")
+        component_class = create_class(code, "SchemaComponent")
+        module_schema = component_class.build.__globals__["ModuleSchema"]
+
+        assert module_schema.model_validate({"query": "q"}).params == {}
+        assert component_class.NestedSchema.__pydantic_complete__ is False
+        with pytest.raises(PydanticUserError, match="MissingName"):
+            component_class.NestedSchema.model_validate({"params": {}})
