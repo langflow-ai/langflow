@@ -4,14 +4,16 @@ One case per component, discovered the way the runtime loader does: the in-tree
 ``lfx.components`` walk (``deactivated/`` and shim packages excluded) plus every installed
 extension bundle. Each case (a) instantiates the component and builds its frontend node
 like the loader, (b) checks dropdown labels the code compares against, and (c) checks
-kwargs passed to imported third-party callables. Components whose optional dependencies
-are missing are skipped with the reason.
+kwargs passed to imported third-party callables. A second test loads each component from
+its source like a flow and checks the pydantic models that source defines are complete.
+Components whose optional dependencies are missing are skipped with the reason.
 """
 
 from __future__ import annotations
 
 import contextlib
 import importlib
+import inspect
 import pkgutil
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,6 +21,7 @@ from unittest import mock
 
 import lfx.components as components_pkg
 import pytest
+from lfx.custom.eval import eval_custom_component_code
 from lfx.custom.utils import create_component_template
 from lfx.extension.loader import _orchestrator as loader_orchestrator
 from lfx.extension.loader import load_inline_bundle, load_installed_extensions, load_lfx_bundles_extensions
@@ -29,6 +32,7 @@ from lfx.interface.components import (
 )
 
 from tests.unit.components.component_health_rules import (
+    find_incomplete_models,
     find_label_mismatches,
     find_missing_imports,
     find_rejected_component_kwargs,
@@ -41,6 +45,22 @@ if TYPE_CHECKING:
     from lfx.extension.loader import LoadResult
 
 _CATEGORY_INDEX = 2
+# Empty this once langflow-ai/langflow#16928 merges: strict xfail turns each fixed case into a failure.
+_UNFINISHED_MODEL_COMPONENTS = frozenset(
+    {
+        "lfx.components.tools.google_serper_api.GoogleSerperAPIComponent",
+        "lfx.components.tools.search_api.SearchAPIComponent",
+        "lfx.components.tools.serp_api.SerpAPIComponent",
+        "lfx.components.tools.yahoo_finance.YfinanceToolComponent",
+        "ext:glean:GleanSearchAPIComponent@official",
+        "ext:notion:NotionPageUpdate@official",
+        "ext:serpapi:SerpComponent@official",
+        "ext:yahoosearch:YfinanceComponent@official",
+    }
+)
+_UNFINISHED_MODEL_XFAIL = pytest.mark.xfail(
+    strict=True, reason="unfinished pydantic models in component code; fixed by langflow-ai/langflow#16928"
+)
 
 
 def _in_tree_cases() -> list:
@@ -133,6 +153,34 @@ def test_component_should_load_and_pass_static_checks(component, module_name):
         *find_rejected_component_kwargs(component),
         *find_missing_imports(component),
     ]
+
+    assert not problems, f"{module_name}:\n" + "\n".join(problems)
+
+
+_CODE_CASES = [
+    pytest.param(
+        *case.values,
+        id=case.id,
+        marks=[*case.marks, *([_UNFINISHED_MODEL_XFAIL] if case.id in _UNFINISHED_MODEL_COMPONENTS else [])],
+    )
+    for case in _CASES
+]
+
+
+@pytest.mark.parametrize(("component", "module_name"), _CODE_CASES)
+def test_component_should_define_complete_models_when_loaded_from_code(component, module_name):
+    if isinstance(component, Exception):
+        pytest.skip(f"{module_name} failed to import; the static-checks case reports it")
+    source = Path(inspect.getsourcefile(component)).read_text(encoding="utf-8")
+    try:
+        loaded = eval_custom_component_code(source, component.__name__)
+    except ValueError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, ImportError) and is_missing_dependency(cause):
+            pytest.skip(f"missing optional dependency: {cause}")
+        raise
+
+    problems = find_incomplete_models(loaded)
 
     assert not problems, f"{module_name}:\n" + "\n".join(problems)
 

@@ -181,7 +181,7 @@ A plain `MagicMock` accepts any arguments, so a test that mocks a library class 
 - Mock a third-party class or function only with `autospec=True` or `create_autospec(...)`, or use the real class and stub only network/I/O (for example `requests.adapters.HTTPAdapter.send`, `respx`).
 - A fix to a component needs a test that runs against the real library class.
 - The **strict-mock guard** (`lfx.testing.strict_mocks`, registered by `src/backend/tests/unit/components/conftest.py`, by `-p` in the `src/lfx` pytest config addopts, and for bundle tests by `make bundle_tests` and the cross-bundle CI job) enforces this in `src/backend/tests/unit/components`, `src/lfx/tests/unit/components` and `src/bundles/*/tests`. Calls to an unspecced mock of a third-party callable are checked against the real signature, and kwargs a pydantic model would silently drop fail the test.
-- The **component health test** instantiates every component that imports, builds its frontend node, and checks dropdown labels, kwargs to third-party callables, and method-level imports. Run it with `uv run pytest src/backend/tests/unit/components/test_component_health.py`, or a single component with `-k <ComponentClass>`.
+- The **component health test** instantiates every component that imports, builds its frontend node, and checks dropdown labels, kwargs to third-party callables, and method-level imports. It also loads each component from its source the way a flow does and fails on pydantic models that source leaves not fully defined. Run it with `uv run pytest src/backend/tests/unit/components/test_component_health.py`, or a single component with `-k <ComponentClass>`.
 
 ## Frontend Development
 

@@ -7,6 +7,8 @@
   to its real signature (or pydantic fields/aliases).
 - Imports: names a component imports inside its methods must exist in the installed library
   (scrapegraph-py 2.0 removed ``Client``; langchain-astradb 1.0 removed ``AstraDBGraphVectorStore``).
+- Models: pydantic models a component's source defines must be complete once the component is
+  loaded from code like a flow; Google Serper's ``Any`` annotation left its schema unfinished.
 """
 
 from __future__ import annotations
@@ -19,9 +21,11 @@ import importlib.util
 import inspect
 import sys
 from pathlib import Path
+from types import FunctionType
 from typing import Any
 
 from lfx.testing.call_signatures import find_rejected_kwargs, is_third_party
+from pydantic import BaseModel
 
 _SELF_NAMES = frozenset({"self", "cls"})
 _MAPPING_GET = "get"
@@ -311,3 +315,24 @@ def find_missing_imports(component_cls: type) -> list[str]:
             if (problem := _missing_import(module_name, attribute))
         )
     return problems
+
+
+def find_incomplete_models(component_cls: type) -> list[str]:
+    """Pydantic models defined by the component's own source (top level or nested) that are not fully defined."""
+    # Methods compiled from the source share its globals; that is where its module-level models live.
+    namespace = next((f.__globals__ for f in vars(component_cls).values() if isinstance(f, FunctionType)), {})
+    pending = [component_cls, *namespace.values()]
+    seen: set[int] = set()
+    problems = []
+    while pending:
+        value = pending.pop()
+        if not isinstance(value, type) or id(value) in seen or value.__module__ != component_cls.__module__:
+            continue
+        seen.add(id(value))
+        pending.extend(vars(value).values())
+        if issubclass(value, BaseModel) and not value.__pydantic_complete__:
+            problems.append(
+                f"{component_cls.__name__}: pydantic model {value.__qualname__} is not fully defined "
+                "when loaded from code and will fail on first validation"
+            )
+    return sorted(problems)

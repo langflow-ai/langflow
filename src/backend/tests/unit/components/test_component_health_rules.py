@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import pytest
 from lfx.io import DropdownInput, MultiselectInput, StrInput
+from pydantic import BaseModel
 
 from tests.unit.components.component_health_rules import (
+    find_incomplete_models,
     find_label_mismatches,
     find_missing_imports,
     find_rejected_component_kwargs,
@@ -290,3 +292,57 @@ def test_is_missing_dependency_should_treat_namespace_parent_as_absent_distribut
     )
 
     assert is_missing_dependency(error) is True
+
+
+class ForeignUnfinishedModel(BaseModel):
+    value: NotDefinedAnywhere  # noqa: F821  # deliberately unresolved: an incomplete model from another module
+
+
+PROBE_SOURCE = """
+from pydantic import BaseModel
+
+class Finished(BaseModel):
+    value: int
+
+class Unfinished(BaseModel):
+    value: "Missing"
+
+class Probe:
+    class NestedFinished(BaseModel):
+        value: int
+
+    class NestedUnfinished(BaseModel):
+        value: "Missing"
+
+    def run(self):
+        return Finished
+"""
+
+
+def _load_probe(source: str) -> type:
+    namespace = {"__name__": "_health_probe", "ForeignUnfinishedModel": ForeignUnfinishedModel}
+    exec(source, namespace)  # noqa: S102  # a module-less load, like a component loaded from code
+    return namespace["Probe"]
+
+
+def test_model_check_should_flag_unfinished_models_at_top_level_and_nested_but_not_imported_ones():
+    assert not ForeignUnfinishedModel.__pydantic_complete__
+
+    assert find_incomplete_models(_load_probe(PROBE_SOURCE)) == [
+        "Probe: pydantic model Probe.NestedUnfinished is not fully defined "
+        "when loaded from code and will fail on first validation",
+        "Probe: pydantic model Unfinished is not fully defined when loaded from code and will fail on first validation",
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from pydantic import BaseModel\nclass Done(BaseModel):\n    value: int\n"
+        "class Probe:\n    def run(self): pass\n",
+        "class Probe:\n    pass\n",
+    ],
+    ids=["complete-models", "no-methods-no-models"],
+)
+def test_model_check_should_return_nothing_when_source_models_are_complete(source):
+    assert find_incomplete_models(_load_probe(source)) == []
