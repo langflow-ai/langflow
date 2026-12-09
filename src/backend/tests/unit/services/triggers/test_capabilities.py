@@ -384,25 +384,91 @@ def test_an_open_capture_swaps_listen_for_stop_listening() -> None:
 @pytest.mark.parametrize(
     ("row", "reason"),
     [
-        pytest.param(_slack("pending"), R.PENDING, id="pending"),
-        pytest.param(_slack("paused"), R.PAUSED, id="paused"),
+        pytest.param(_slack("pending", last_error="bad channel"), R.CONFIG_INVALID, id="config-invalid"),
         pytest.param(_slack("paused", admin_paused_at=datetime.now(timezone.utc)), R.PAUSED_BY_ADMIN, id="admin"),
         pytest.param(_slack("paused", last_error=NODE_REMOVED_ERROR), R.NODE_REMOVED, id="node-removed"),
         pytest.param(_slack("needs_reconnect", last_error="token revoked"), R.NEEDS_RECONNECT, id="reconnect"),
+        pytest.param(_slack("error", last_error="boom"), R.ERROR, id="error"),
+        pytest.param(_slack("expired"), R.EXPIRED, id="expired"),
         pytest.param(_slack("dead"), R.DEAD, id="dead"),
     ],
 )
-def test_a_trigger_that_is_not_on_blocks_listen_with_its_state_reason(row, reason) -> None:
-    """Observe mode only watches delivery, so a trigger that is not on has nothing to watch."""
+def test_a_trigger_that_needs_a_fix_first_blocks_listen_with_its_state_reason(row, reason) -> None:
+    """Only a state the owner chose can be armed for a sample; any other needs its own fix first."""
     caps = trigger_capabilities(row, caller=FULL)
 
     assert caps.blocked_actions[A.LISTEN] is reason
 
 
 def test_a_state_reason_outranks_a_reader_on_listen() -> None:
+    caps = trigger_capabilities(_slack("paused", admin_paused_at=datetime.now(timezone.utc)), caller=READER)
+
+    assert caps.blocked_actions[A.LISTEN] is R.PAUSED_BY_ADMIN
+
+
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        pytest.param(_slack("pending"), R.PENDING, id="pending"),
+        pytest.param(_slack("paused"), R.PAUSED, id="paused"),
+        pytest.param(
+            _slack("paused", last_error=SOURCE_SETTINGS_CHANGED_ERROR), R.SOURCE_SETTINGS_CHANGED, id="settings-changed"
+        ),
+        pytest.param(_row("pending", kind="whatsapp.event", provider="whatsapp"), R.READY_TO_RESUME, id="ready"),
+    ],
+)
+def test_a_trigger_its_owner_left_off_offers_a_sample_only_listen(row, reason) -> None:
+    """Listening arms it for the window only, so the state keeps its own reason until then."""
+    caps = trigger_capabilities(row, caller=FULL)
+
+    assert caps.reason is reason
+    assert A.LISTEN in caps.allowed_actions
+    assert A.RESUME in caps.allowed_actions
+
+
+def test_a_sample_only_listen_needs_flow_write() -> None:
     caps = trigger_capabilities(_slack("paused"), caller=READER)
 
-    assert caps.blocked_actions[A.LISTEN] is R.PAUSED
+    assert caps.blocked_actions[A.LISTEN] is R.INSUFFICIENT_PERMISSION
+
+
+def test_a_sample_only_listen_is_blocked_by_whatever_blocks_a_resume() -> None:
+    """Arming for a sample takes the enable path, so a canvas that cannot resume cannot listen either."""
+    caps = trigger_capabilities(_slack("paused"), caller=FULL, resume_block=R.MULTIPLE_TRIGGERS)
+
+    assert caps.blocked_actions[A.LISTEN] is R.MULTIPLE_TRIGGERS
+    assert caps.blocked_actions[A.RESUME] is R.MULTIPLE_TRIGGERS
+
+
+def test_a_sample_only_listen_needs_a_running_listener_when_only_one_feeds_the_trigger() -> None:
+    caps = trigger_capabilities(_slack("paused"), caller=FULL, listener_unavailable=True)
+
+    assert caps.reason is R.PAUSED
+    assert caps.blocked_actions[A.LISTEN] is R.LISTENER_UNAVAILABLE
+
+
+def test_a_trigger_on_only_for_a_sample_says_so_and_offers_turning_it_on() -> None:
+    """It is not on for the owner: resume turns it on for real, and pause is not offered."""
+    caps = trigger_capabilities(_slack("active"), caller=FULL, sample_armed=True, capture_open=True)
+
+    assert caps.reason is R.LISTENING_FOR_SAMPLE
+    assert caps.allowed_actions == (A.RESUME, A.TEST, A.STOP_LISTENING, A.REPLAY, A.DELETE)
+    assert A.PAUSE not in caps.blocked_actions
+
+
+def test_a_trigger_on_only_for_a_sample_after_its_window_ended_offers_listening_again() -> None:
+    caps = trigger_capabilities(_slack("active"), caller=FULL, sample_armed=True)
+
+    assert caps.reason is R.LISTENING_FOR_SAMPLE
+    assert A.LISTEN in caps.allowed_actions
+    assert A.RESUME in caps.allowed_actions
+
+
+def test_listening_for_a_sample_outranks_every_other_reason_on_an_active_row() -> None:
+    row = _slack("active", last_error="earlier failure")
+
+    assert trigger_reason(row, listener_unavailable=True, sample_armed=True) is R.LISTENING_FOR_SAMPLE
+    assert trigger_reason(_slack("paused"), sample_armed=True) is R.PAUSED
 
 
 def test_listening_needs_flow_write_not_execute() -> None:

@@ -202,8 +202,8 @@ async def test_a_failed_audit_leaves_no_window_open(
             "listen_unsupported",
             id="schedule",
         ),
-        pytest.param({"state": "pending"}, "pending", id="pending"),
-        pytest.param({"state": "paused"}, "paused", id="paused"),
+        pytest.param({"state": "pending", "last_error": "bad"}, "config_invalid", id="config-invalid"),
+        pytest.param({"state": "needs_reconnect"}, "needs_reconnect", id="needs-reconnect"),
         pytest.param({"state": "dead"}, "dead", id="dead"),
         pytest.param(
             {"state": "paused", "admin_paused_at": datetime.now(timezone.utc)}, "paused_by_admin", id="paused-by-admin"
@@ -221,6 +221,144 @@ async def test_a_trigger_that_cannot_listen_says_why(
     assert refused.json()["detail"]["code"] == code
     assert refused.json()["detail"]["message"]
     assert await _audits(trigger_id) == []
+
+
+async def _audit_details(trigger_id: UUID, action: str) -> dict:
+    async with session_scope() as session:
+        rows = (await session.exec(select(AuthzAuditLog).where(AuthzAuditLog.resource_id == trigger_id))).all()
+        return next(row.details for row in rows if row.action == action)
+
+
+async def test_listening_on_a_paused_trigger_arms_it_until_canceled(
+    client: AsyncClient, logged_in_headers: dict[str, str], active_user
+) -> None:
+    trigger_id = await _trigger(await _flow(active_user.id), active_user.id, state="paused")
+    url = f"api/v1/triggers/{trigger_id}"
+
+    before = (await client.get(url, headers=logged_in_headers)).json()
+    assert before["reason"] == "paused"
+    assert "listen" in before["allowed_actions"]
+
+    started = await client.post(f"{url}/capture", headers=logged_in_headers)
+    assert started.status_code == 201, started.text
+    assert started.json()["mode"] == "sample_only"
+
+    armed = (await client.get(url, headers=logged_in_headers)).json()
+    assert armed["state"] == "active"
+    assert armed["reason"] == "listening_for_sample"
+    assert "resume" in armed["allowed_actions"]
+    assert "stop_listening" in armed["allowed_actions"]
+    assert "pause" not in armed["allowed_actions"]
+    assert "pause" not in armed["blocked_actions"]
+    details = await _audit_details(trigger_id, "trigger:listen_start")
+    assert details["mode"] == "sample_only"
+    assert details["restore_state"] == "paused"
+
+    assert (await client.delete(f"{url}/capture", headers=logged_in_headers)).status_code == 204
+
+    restored = (await client.get(url, headers=logged_in_headers)).json()
+    assert restored["state"] == "paused"
+    assert restored["reason"] == "paused"
+    assert "listen" in restored["allowed_actions"]
+    assert restored["capture"]["state"] == "canceled"
+    assert await _audits(trigger_id) == ["trigger:listen_cancel", "trigger:listen_start"]
+
+
+async def test_canceling_after_the_window_ended_still_puts_the_trigger_back(
+    client: AsyncClient, logged_in_headers: dict[str, str], active_user
+) -> None:
+    """Stop listening is idempotent, and it also disarms a window that ended before the maintenance pass ran."""
+    trigger_id = await _trigger(await _flow(active_user.id), active_user.id, state="pending")
+    url = f"api/v1/triggers/{trigger_id}"
+    started = (await client.post(f"{url}/capture", headers=logged_in_headers)).json()
+    async with session_scope() as session:
+        await session.exec(
+            update(TriggerCapture)
+            .where(TriggerCapture.id == UUID(started["id"]))
+            .values(state="captured", ended_at=datetime.now(timezone.utc))
+        )
+    assert (await client.get(url, headers=logged_in_headers)).json()["reason"] == "listening_for_sample"
+
+    assert (await client.delete(f"{url}/capture", headers=logged_in_headers)).status_code == 204
+
+    assert (await client.get(url, headers=logged_in_headers)).json()["state"] == "pending"
+    # Nothing was canceled, so only the start is audited.
+    assert await _audits(trigger_id) == ["trigger:listen_start"]
+
+
+async def test_turning_on_a_trigger_listening_for_a_sample_keeps_the_window(
+    client: AsyncClient, logged_in_headers: dict[str, str], active_user
+) -> None:
+    trigger_id = await _trigger(await _flow(active_user.id), active_user.id, state="paused")
+    url = f"api/v1/triggers/{trigger_id}"
+    assert (await client.post(f"{url}/capture", headers=logged_in_headers)).status_code == 201
+
+    enabled = await client.post(f"{url}/enable", headers=logged_in_headers)
+    assert enabled.status_code == 200, enabled.text
+
+    read = enabled.json()
+    assert read["state"] == "active"
+    assert read["reason"] is None
+    assert read["capture"]["state"] == "listening"
+    assert read["capture"]["mode"] == "observe"
+    assert "pause" in read["allowed_actions"]
+    assert (await client.delete(f"{url}/capture", headers=logged_in_headers)).status_code == 204
+    assert (await client.get(url, headers=logged_in_headers)).json()["state"] == "active"
+
+
+async def test_a_policy_denial_refuses_listening_as_it_refuses_enable(
+    client: AsyncClient, logged_in_headers: dict[str, str], active_user, monkeypatch
+) -> None:
+    from langflow.services.triggers import policy
+
+    async def deny(context, *args, **kwargs):  # noqa: ARG001
+        if context.purpose is policy.TriggerPolicyPurpose.ENABLE:
+            raise policy.TriggerPolicyError
+
+    monkeypatch.setattr(policy, "require_trigger_allowed", deny)
+    trigger_id = await _trigger(await _flow(active_user.id), active_user.id, state="paused")
+
+    refused = await client.post(f"api/v1/triggers/{trigger_id}/capture", headers=logged_in_headers)
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"]
+    async with session_scope() as session:
+        assert (await session.get(Trigger, trigger_id)).state == "paused"
+        assert (
+            await session.exec(select(TriggerCapture).where(TriggerCapture.trigger_id == trigger_id))
+        ).first() is None
+    assert "trigger:listen_start" not in await _audits(trigger_id)
+
+
+async def test_a_subscription_that_fails_after_arming_returns_the_trigger(
+    client: AsyncClient, logged_in_headers: dict[str, str], active_user, monkeypatch
+) -> None:
+    """A push source subscribes after the commit; when that fails, the owner's state comes back."""
+    from langflow.services.triggers.service import TriggerService
+
+    async def fail_to_subscribe(self, session, *, row):  # noqa: ARG001
+        await session.commit()
+        async with session_scope() as other:
+            stored = await other.get(Trigger, row.id)
+            stored.state = "error"
+            stored.last_error = "Source activation failed: the provider refused the subscription."
+            other.add(stored)
+        msg = "Source activation failed: the provider refused the subscription."
+        raise ValueError(msg)
+
+    monkeypatch.setattr(TriggerService, "activate_push_source", fail_to_subscribe)
+    trigger_id = await _trigger(await _flow(active_user.id), active_user.id, state="paused")
+    url = f"api/v1/triggers/{trigger_id}"
+
+    refused = await client.post(f"{url}/capture", headers=logged_in_headers)
+
+    assert refused.status_code == 409, refused.text
+    assert "refused the subscription" in refused.json()["detail"]["message"]
+    read = (await client.get(url, headers=logged_in_headers)).json()
+    assert read["state"] == "paused"
+    assert read["last_error"] is None
+    assert read["capture"]["state"] == "failed"
+    assert read["capture"]["end_reason"] == "error"
 
 
 async def test_a_listener_trigger_with_no_listener_cannot_listen(

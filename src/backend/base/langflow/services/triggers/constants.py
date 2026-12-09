@@ -80,6 +80,10 @@ LISTENER_FAKE_MECHANISM = "selftest.tick"
 #: emits synthetic ticks. The listen capability is absent for them.
 CAPTURE_UNSUPPORTED_KINDS = frozenset({"schedule", LISTENER_FAKE_KIND})
 
+#: Ledger ``error`` of an event that arrived while a builder listened on a
+#: trigger that was not on. The event is ``skipped``: kept to inspect, never run.
+SAMPLE_ONLY_EVENT_ERROR = "sample_only"
+
 #: Trigger kinds TRG-4 owns. ``inbound_webhook`` is the generic signed endpoint
 #: a third-party system posts to; provider kinds arrive with TRG-5 and TRG-6 and
 #: name their transport through ``config.mechanism_id``.

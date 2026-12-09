@@ -361,6 +361,11 @@ class TriggerService(Service):
             ),
             service=self,
         )
+        # Turning on a trigger a builder armed only to listen for a sample makes
+        # it the owner's: its window stops holding it and later events run.
+        from langflow.services.triggers.capture import promote_to_observe
+
+        await promote_to_observe(session, trigger_id=row.id)
         flow = await self._validate_saved_canvas(session, row.flow_id)
         # Arming a trigger whose node is gone runs a flow with no trigger in it,
         # so every event fails. Removing a node pauses its trigger, so only a

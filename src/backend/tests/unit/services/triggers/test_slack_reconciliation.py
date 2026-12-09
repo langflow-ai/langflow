@@ -423,6 +423,49 @@ async def test_enabling_arms_a_ready_slack_trigger(trigger_owner, owned_flow) ->
     assert enabled.state == TriggerState.ACTIVE.value
 
 
+async def test_listening_for_a_sample_arms_a_saved_slack_trigger_until_it_is_disarmed(
+    trigger_owner, owned_flow
+) -> None:
+    """The enable path arms it for the window, and disarming puts it back where the save left it."""
+    from langflow.services.triggers import capture
+
+    connection_id = await fx.make_oauth_connection(trigger_owner)
+    row = await _save(owned_flow, trigger_owner, _node(connection=f"slack/{await _connection_name(connection_id)}"))
+    assert row.state == TriggerState.PENDING.value
+
+    async with session_scope() as session:
+        started, _ = await capture.start_capture(session, trigger_id=row.id, user_id=trigger_owner, timeout_s=600)
+    assert started.mode == "sample_only"
+    async with session_scope() as session:
+        assert (await session.get(Trigger, row.id)).state == TriggerState.ACTIVE.value
+        assert await capture.cancel_capture(session, trigger_id=row.id) is not None
+        assert await capture.disarm_trigger(session, trigger_id=row.id) is True
+
+    async with session_scope() as session:
+        assert (await session.get(Trigger, row.id)).state == TriggerState.PENDING.value
+
+
+async def test_a_slack_trigger_that_could_not_run_cannot_listen_for_a_sample(trigger_owner, owned_flow) -> None:
+    """Arming for a sample refuses exactly what enabling refuses, and leaves the trigger as saved."""
+    from langflow.services.triggers import capture
+    from langflow.services.triggers.error_codes import TriggerErrorCode
+
+    connection_id = await fx.make_oauth_connection(trigger_owner)
+    row = await _save(owned_flow, trigger_owner, _node(connection=f"slack/{await _connection_name(connection_id)}"))
+    async with session_scope() as session:
+        connection = await session.get(Connection, connection_id)
+        connection.allow_non_interactive = False
+        session.add(connection)
+
+    with pytest.raises(ValueError, match="Allow background runs") as refused:
+        async with session_scope() as session:
+            await capture.start_capture(session, trigger_id=row.id, user_id=trigger_owner, timeout_s=600)
+
+    assert refusal_detail(refused.value)["code"] == TriggerErrorCode.BACKGROUND_RUNS_NOT_ALLOWED.value
+    async with session_scope() as session:
+        assert (await session.get(Trigger, row.id)).state == TriggerState.PENDING.value
+
+
 @pytest.mark.parametrize(
     ("setup", "fragment", "code"),
     [
