@@ -79,6 +79,14 @@ def binding_problems(exc: ValidationError) -> str:
 OUTPUT_KEYS = ("flow_id", "node_id", "output_name")
 
 
+def binding_entries(flow_bindings: dict, field_name: str) -> list[dict]:
+    """The bindings ``flow_bindings`` holds for ``field_name``: a multi-flow slot's list, or a single slot's one."""
+    current = flow_bindings.get(field_name)
+    if not current:
+        return []
+    return list(current) if isinstance(current, list) else [current]
+
+
 def bind_flow_output(
     flow_bindings: dict,
     field_name: str,
@@ -104,13 +112,7 @@ def bind_flow_output(
     many = slot.cardinality is Cardinality.MULTI
     options = options or None  # Some MCP clients send {} for an unset object.
     binding = {key: value for key, value in candidate.items() if key in model.model_fields}
-    current = flow_bindings.get(field_name)
-    if not current:
-        entries = []
-    elif many:
-        entries = list(current)
-    else:
-        entries = [current]
+    entries = binding_entries(flow_bindings, field_name)
     new = binding if options is None else {**options, **binding}
     identity = () if options is None else model.identity_fields
 

@@ -226,6 +226,10 @@ wire it in like any other node.
 The user's current flow context is provided at the start of their message \
 in a [Current flow on canvas: ...] block. Read it carefully.
 
+When that block names a Slot, the flow is a harness slot flow. It runs inside its harness \
+and must end in the slot's output. The harness passes in the model and the inputs, so do not \
+add a model of its own unless the slot asks for one.
+
 **`propose_plan` is OPTIONAL, not a gate.** Default to acting: for a clear,
 specified request — even a multi-step one ("create a component that does X,
 build a flow with it and run it") — go DIRECTLY through search → describe →
