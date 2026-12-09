@@ -561,6 +561,36 @@ async def test_saved_triggers_in_three_flows_share_one_receiver_until_the_last_l
     assert installed["callback"] is None
 
 
+async def test_a_saved_trigger_that_was_never_enabled_neither_receives_nor_inherits_the_receiver(
+    installed, trigger_owner, owned_flow, client
+):
+    """Saving a flow never arms its trigger, even while another trigger holds the receiver."""
+    from langflow.services.database.models.trigger.model import TriggerSubscription
+
+    await connection(trigger_owner)
+    holder = await enabled((await reconcile(owned_flow, trigger_owner)).id)
+    draft = await reconcile(await new_flow(trigger_owner), trigger_owner)
+    assert draft.state == "pending"
+    assert draft.signing_secret_encrypted is None
+    assert draft.config["mechanism_id"] == "whatsapp.webhook"
+
+    assert (await signed_post(client, holder.public_id, payload(statuses=[STATUS]))).status_code == 200
+    assert await events_of(draft.id) == []
+    assert len(await events_of(holder.id)) == 2
+
+    # Pausing the only enabled trigger retires the receiver. The draft does not inherit it.
+    async with session_scope() as session:
+        await TriggerService().disable(session, row=await session.get(Trigger, holder.id))
+    async with session_scope() as session:
+        assert not (await session.exec(select(TriggerSubscription).where(TriggerSubscription.state != "expired"))).all()
+        assert (await session.exec(select(TriggerCleanup))).one()
+        assert (await session.get(Trigger, draft.id)).state == "pending"
+    assert (await signed_post(client, holder.public_id, payload(statuses=[STATUS]))).status_code == 404
+    assert await run_cleanup_pass() == 1
+    assert installed["callback"] is None
+    assert await events_of(draft.id) == []
+
+
 async def test_every_member_reports_the_receiver_address_meta_posts_to(
     installed, active_user, logged_in_headers, client
 ):

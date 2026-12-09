@@ -12,9 +12,11 @@ Meta accepts one callback override per app and WABA. Langflow keeps one
   receivers were shared have none. The holder's signing secret stands in for
   them until a handoff copies its digest onto the row.
 
-Members are not stored. Each delivery, join, and leave reads them: the live
+Members are not stored. Each delivery, join, and leave reads them: the enabled
 WhatsApp triggers on the webhook mechanism that share the holder's owner and
 whose own connection is still usable for this server's app, WABA, and phone.
+Saving a flow creates a ``pending`` trigger, so ``pending`` alone does not
+make a member (see :func:`enabled`).
 
 This module holds the two hooks the core calls for a shared receiver:
 :func:`shared_ingress` for every delivery, and :func:`release` before a leaving
@@ -52,9 +54,22 @@ if TYPE_CHECKING:
 
     from langflow.services.triggers.ingress.verifiers import IngressRequest
 
-#: Trigger states that receive deliveries and can hold the receiver.
+#: Trigger states a member can be in. :func:`enabled` decides membership.
 LIVE_STATES = frozenset({"active", "pending"})
 MECHANISM = "whatsapp.webhook"
+
+
+def enabled(trigger: Trigger) -> bool:
+    """Whether the owner enabled ``trigger``, so it may receive and hold the receiver.
+
+    An ``active`` trigger is enabled. A ``pending`` one is only while an enable
+    is in progress: enabling mints its signing secret before it commits
+    ``pending``, and a failed step records ``last_error``. Saving a flow also
+    creates a ``pending`` trigger, with no secret, and a save never arms one.
+    """
+    if trigger.state == "active":
+        return True
+    return trigger.state == "pending" and bool(trigger.signing_secret_encrypted) and not trigger.last_error
 
 
 def receiver_key(config: Settings) -> str:
@@ -146,7 +161,7 @@ async def members(
     exclude: UUID | None = None,
     refresh: bool = False,
 ) -> list[Trigger]:
-    """Live member triggers of one owner, oldest first.
+    """Enabled member triggers of one owner, oldest first.
 
     ``refresh`` rereads rows already loaded in the session. A leave reads them
     after it locks the receiver, so it sees a concurrent pause that committed
@@ -169,7 +184,7 @@ async def members(
         trigger
         for trigger, connection in rows
         if trigger.id != exclude
-        and trigger.state in LIVE_STATES
+        and enabled(trigger)
         and (trigger.config or {}).get("mechanism_id") == MECHANISM
         and usable_connection(connection, trigger, config)
     ]
@@ -274,8 +289,8 @@ async def release(session: AsyncSession, subscription: TriggerSubscription | Non
     concurrent leaves never hand the receiver to each other.
 
     * The holder leaving hands the receiver to the oldest other member.
-    * A member leaving changes nothing while a live holder remains. When the
-      holder is no longer live, the receiver goes to another member.
+    * A member leaving changes nothing while an enabled holder remains. When
+      the holder is no longer enabled, the receiver goes to another member.
     * When no member remains, the receiver is retired: its remote override is
       reset or queued for cleanup. A holder's own row is retired by the core,
       after this returns ``False``.
@@ -299,8 +314,8 @@ async def release(session: AsyncSession, subscription: TriggerSubscription | Non
     if holder is not None and holder.user_id != trigger.user_id:
         # Another owner's receiver. This trigger was never one of its members.
         return False
-    if row.trigger_id != trigger.id and holder is not None and holder.state in LIVE_STATES:
-        # Another live member holds the receiver, so this leave changes nothing.
+    if row.trigger_id != trigger.id and holder is not None and enabled(holder):
+        # Another enabled member holds the receiver, so this leave changes nothing.
         return subscription is not None
     heirs = await members(session, config, user_id=trigger.user_id, exclude=trigger.id, refresh=True)
     if not heirs:

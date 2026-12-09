@@ -442,6 +442,17 @@ async def test_holder_leaving_hands_the_live_receiver_to_the_oldest_member(datab
         holder = await saved_trigger(session)
         row = await installed_receiver(session, monkeypatch, holder)
         address = row.provider_state["callback_url"]
+        # Older than every member, but none of them may inherit the receiver.
+        other_mechanism = await saved_trigger(session, owner=holder.user_id)
+        other_mechanism.config = {**other_mechanism.config, "mechanism_id": "whatsapp.poll"}
+        draft = await saved_trigger(session, owner=holder.user_id, state="pending")
+        draft.signing_secret_encrypted = None
+        refused = await saved_trigger(session, owner=holder.user_id, state="pending")
+        refused.last_error = "Source settings changed during activation. Enable the trigger to retry."
+        for decoy in (other_mechanism, draft, refused):
+            decoy.created_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        session.add_all([other_mechanism, draft, refused])
+        await session.flush()
         first = await saved_trigger(session, owner=holder.user_id)
         second = await saved_trigger(session, owner=holder.user_id)
         assert await receiver.release(session, None, first) is False
@@ -567,14 +578,23 @@ async def test_one_delivery_is_routed_to_every_member_by_its_own_kind_and_settin
         paused = await saved_trigger(session, owner=owner, state="paused")
         revoked = await saved_trigger(session, owner=owner)
         (await session.get(Connection, revoked.connection_id)).status = "revoked"
+        # Saved, never enabled: no signing secret.
+        draft = await saved_trigger(session, owner=owner, state="pending")
+        draft.signing_secret_encrypted = None
+        # An enable that recorded why it stopped.
+        refused = await saved_trigger(session, owner=owner, state="pending")
+        refused.last_error = "Source settings changed during activation. Enable the trigger to retry."
+        # An enable still in progress.
+        enabling = await saved_trigger(session, owner=owner, state="pending")
         stranger = await saved_trigger(session)
+        session.add_all([draft, refused])
         await session.flush()
         request = signed(payload(statuses=[STATUS]))
         for public_id in (paused.public_id, statuses.public_id, stranger.public_id, "unknown-receiver"):
             assert await receiver.shared_ingress(session, request, public_id) is None
         delivery = await receiver.shared_ingress(session, request, holder.public_id)
         routes = {route.trigger_id: route for route in await delivery.routes(session)}
-        assert set(routes) == {holder.id, statuses.id, filtered.id}
+        assert set(routes) == {holder.id, statuses.id, filtered.id, enabling.id}
         assert [item["version"] for item in routes[holder.id].items] == ["message", "delivered:1792700001"]
         assert [item["version"] for item in routes[statuses.id].items] == ["delivered:1792700001"]
         assert {item.get("skip_reason") for item in routes[filtered.id].items} == {"sender_not_allowed"}

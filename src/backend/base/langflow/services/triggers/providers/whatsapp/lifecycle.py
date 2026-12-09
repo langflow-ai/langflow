@@ -26,6 +26,7 @@ from langflow.services.triggers.ingress.verifiers import state_digest
 from langflow.services.triggers.providers.whatsapp.receiver import (
     LIVE_STATES,
     callback_url,
+    enabled,
     for_server,
     hand_off,
     receiver,
@@ -156,7 +157,7 @@ async def _join(
     """Let ``trigger`` use a receiver that is already claimed.
 
     A trigger of another owner is refused. A receiver whose setup failed,
-    because its holder is no longer live, is taken over here rather than when
+    because its holder is no longer enabled, is taken over here rather than when
     the override is installed. Meta checks the verify token against the
     committed row while it installs, so the new holder's token must be
     committed before that call.
@@ -177,7 +178,7 @@ async def _join(
     holder = await session.get(Trigger, row.trigger_id)
     if holder is None or holder.user_id != trigger.user_id:
         raise SourceConfigurationError(OTHER_OWNER)
-    if row.state != "active" and holder.state not in LIVE_STATES and usable_connection(connection, trigger, config):
+    if row.state != "active" and not enabled(holder) and usable_connection(connection, trigger, config):
         await hand_off(session, row, heir=trigger, holder=holder)
         row.client_state_digest = token_digest(trigger)
         session.add(row)
