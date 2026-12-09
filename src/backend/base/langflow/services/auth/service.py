@@ -54,6 +54,7 @@ from langflow.services.auth.external import (
     resolve_external_identity,
     set_current_external_access_context,
 )
+from langflow.services.auth.keyring import sign_jwt, verify_jwt
 from langflow.services.auth.refresh_tokens import create_refresh_session, refresh_session_id, register_refresh_session
 from langflow.services.auth.user_admission import admit_user_creation
 from langflow.services.creation_hooks import (
@@ -534,13 +535,13 @@ class AuthService(BaseAuthService):
         from langflow.services.auth.utils import ACCESS_TOKEN_TYPE, get_jwt_verification_key
 
         settings_service = self.settings
-        algorithm = settings_service.auth_settings.ALGORITHM
-        verification_key = get_jwt_verification_key(settings_service)
+        # A missing active key must keep raising JWTKeyError here, outside the handlers below.
+        get_jwt_verification_key(settings_service)
 
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                payload = jwt.decode(token, verification_key, algorithms=[algorithm])
+                payload = verify_jwt(settings_service, token)
             user_id: UUID = payload.get("sub")  # type: ignore[assignment]
             token_type: str = payload.get("type")  # type: ignore[assignment]
 
@@ -1522,7 +1523,6 @@ class AuthService(BaseAuthService):
         return self.settings.auth_settings.pwd_context.hash(password)
 
     def create_token(self, data: dict, expires_delta: timedelta):
-        from langflow.services.auth.utils import get_jwt_signing_key
         from langflow.services.database.models.api_key.policy import ensure_api_key_management_allowed
 
         ensure_api_key_management_allowed()
@@ -1531,13 +1531,7 @@ class AuthService(BaseAuthService):
         expire = datetime.now(timezone.utc) + expires_delta
         to_encode["exp"] = expire
 
-        signing_key = get_jwt_signing_key(settings_service)
-
-        return jwt.encode(
-            to_encode,
-            signing_key,
-            algorithm=settings_service.auth_settings.ALGORITHM,
-        )
+        return sign_jwt(settings_service, to_encode)
 
     async def create_super_user(
         self,
@@ -1710,16 +1704,15 @@ class AuthService(BaseAuthService):
 
         settings_service = self.settings
 
-        algorithm = settings_service.auth_settings.ALGORITHM
-        verification_key = get_jwt_verification_key(settings_service)
+        # A missing active key must keep raising JWTKeyError here, outside the handlers below.
+        get_jwt_verification_key(settings_service)
 
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                payload = jwt.decode(
+                payload = verify_jwt(
+                    settings_service,
                     refresh_token,
-                    verification_key,
-                    algorithms=[algorithm],
                     options={"require": ["exp", "sub"]},
                 )
             user_id: UUID = payload.get("sub")  # type: ignore[assignment]

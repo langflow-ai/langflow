@@ -136,6 +136,10 @@ def get_jwt_verification_key(settings_service: SettingsService) -> str:
 
     For asymmetric algorithms (RS256, RS512): returns public key
     For symmetric algorithms (HS256): returns secret key
+
+    This returns the active key only. To verify Langflow's own tokens, use
+    ``langflow.services.auth.keyring.verify_jwt``, which also accepts keys named
+    in ``SECRET_KEY_FALLBACKS`` and ``PUBLIC_KEY_FALLBACKS``.
     """
     algorithm = settings_service.auth_settings.ALGORITHM
 
@@ -158,6 +162,9 @@ def get_jwt_signing_key(settings_service: SettingsService) -> str:
 
     For asymmetric algorithms (RS256, RS512): returns private key
     For symmetric algorithms (HS256): returns secret key
+
+    This returns the active key only. To sign Langflow's own tokens, use
+    ``langflow.services.auth.keyring.sign_jwt``, which also sets the ``kid`` header.
     """
     algorithm = settings_service.auth_settings.ALGORITHM
 
