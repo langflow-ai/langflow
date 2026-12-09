@@ -277,6 +277,11 @@
       "url": "https://github.com/facebook/facebook-python-business-sdk/blob/main/facebook_business/adobjects/whatsappbusinessaccount.py",
       "title": "Meta template listing status and language filters",
       "verified_on": "2026-11-08"
+    },
+    {
+      "url": "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/status",
+      "title": "Meta status messages webhook values",
+      "verified_on": "2026-12-09"
     }
   ],
   "transport_limitations": [
@@ -287,6 +292,7 @@
     "Template discovery reads approved names, languages and positional body parameter counts through the configured connection. Custom names and languages remain available for dynamic flows.",
     "The combined trigger receives messages by default. Its delivery-status runs require explicit opt-in and separate routing before a reply action. Each event-specific trigger receives one message or status type.",
     "One delivery starts a separate flow for each matching trigger. A combined trigger that receives messages and a message trigger both run for the same inbound message.",
+    "The Cloud API does not currently report deleted statuses. A customer's deleted message arrives as an unsupported message type that no trigger receives, so the deleted-status trigger may never run.",
     "Contract tests use synthetic HTTP responses. Live tenant acceptance is unverified."
   ],
   "evidence_paths": [
