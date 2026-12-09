@@ -72,7 +72,7 @@ def test_build_warns_without_substituting_saved_model(model_name):
     assert "2026-12-11" in logger.warning.call_args.args[0]
 
 
-@pytest.mark.parametrize("model_name", RETIRING_MODELS)
+@pytest.mark.parametrize("model_name", RETIRING_MODELS + tuple(f"{name}-2025-08-07" for name in RETIRING_MODELS))
 def test_model_not_found_explains_retirement(model_name):
     component = OpenAIModelComponent(model_name=model_name)
     error = NotFoundError(
