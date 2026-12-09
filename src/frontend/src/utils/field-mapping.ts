@@ -260,19 +260,44 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 /**
- * A recorded output the way the engine reads it. Build outputs already hold
- * `Data.data` or table rows; an empty `Data` is recorded whole, so its `data`
- * is unwrapped here too.
+ * A `Data` recorded whole: an empty output, or one nested inside another
+ * value. All three of its model fields must be there, so a payload that only
+ * happens to have `data` and `text_key` keys is read as it is.
+ */
+const isRecordedData = (
+  value: unknown,
+): value is { data: Record<string, unknown> } =>
+  isPlainObject(value) &&
+  isPlainObject(value.data) &&
+  typeof value.text_key === "string" &&
+  Object.hasOwn(value, "default_value") &&
+  (value.default_value === null || typeof value.default_value === "string");
+
+/**
+ * One recorded value the way the engine reads it. Build outputs already hold
+ * `Data.data` or table rows, but a `Data` recorded whole is unwrapped to its
+ * `data` here. Matches `normalize_structured_value`.
  */
 export function normalizeSampleValue(value: unknown): unknown {
-  if (
-    isPlainObject(value) &&
-    isPlainObject(value.data) &&
-    typeof value.text_key === "string"
-  ) {
-    return value.data;
+  return isRecordedData(value) ? value.data : value;
+}
+
+/**
+ * A recorded output with every `Data` in it unwrapped, so the fields the
+ * picker shows are the ones a run reads.
+ */
+function normalizeSampleDeep(value: unknown): unknown {
+  const normalized = normalizeSampleValue(value);
+  if (Array.isArray(normalized)) return normalized.map(normalizeSampleDeep);
+  if (isPlainObject(normalized)) {
+    return Object.fromEntries(
+      Object.entries(normalized).map(([key, item]) => [
+        key,
+        normalizeSampleDeep(item),
+      ]),
+    );
   }
-  return value;
+  return normalized;
 }
 
 export type FieldLookup =
@@ -287,7 +312,8 @@ export type FieldLookup =
 
 /**
  * Reads `path` from a value. A text segment reads an object key and a number
- * reads a list item; anything else is missing. Matches `lookup_field`.
+ * reads a list item; anything else is missing. A recorded `Data` is unwrapped
+ * at every step. Matches `lookup_field`.
  */
 export function lookupFieldPath(value: unknown, path: FieldPath): FieldLookup {
   let current = normalizeSampleValue(value);
@@ -298,7 +324,7 @@ export function lookupFieldPath(value: unknown, path: FieldPath): FieldLookup {
       isPlainObject(current) &&
       Object.hasOwn(current, segment)
     ) {
-      current = current[segment];
+      current = normalizeSampleValue(current[segment]);
       continue;
     }
     if (
@@ -307,7 +333,7 @@ export function lookupFieldPath(value: unknown, path: FieldPath): FieldLookup {
       segment >= -current.length &&
       segment < current.length
     ) {
-      current = current.at(segment);
+      current = normalizeSampleValue(current.at(segment));
       continue;
     }
     return {
@@ -608,7 +634,7 @@ export function getLatestOutputSample(
     | { type?: string; message?: unknown }
     | undefined;
   if (!output || output.type === "error") return undefined;
-  const value = normalizeSampleValue(output.message);
+  const value = normalizeSampleDeep(output.message);
   if (value === null || typeof value !== "object") return undefined;
   return { value };
 }

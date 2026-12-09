@@ -256,7 +256,8 @@ and the target component.
   unavailable for a field that loads a global variable.
 
 The picker reads the sample from the flow's build results. The flow never
-stores it.
+stores it. A `Data` nested inside the output shows as its fields, because a run
+reads it that way.
 
 ### Seeing and changing a mapping
 

@@ -212,6 +212,8 @@ describe("reading a value", () => {
         "0": "zero key",
       },
       items: [{ id: "first" }, { id: "last" }],
+      // A Data nested in the output is recorded with its model fields.
+      nested: { text_key: "text", data: { inner: "value" }, default_value: "" },
       empty: null,
     },
   };
@@ -224,6 +226,7 @@ describe("reading a value", () => {
     [["payload", "items", 0, "id"], "first"],
     [["payload", "items", -1, "id"], "last"],
     [["payload", "items", -2, "id"], "first"],
+    [["payload", "nested", "inner"], "value"],
     [["payload", "empty"], null],
   ] as [FieldPath, unknown][])("reads %j", (path, expected) => {
     expect(lookupFieldPath(EVENT, path)).toEqual({
@@ -270,6 +273,36 @@ describe("reading a value", () => {
     expect(lookupFieldPath(recorded, ["a"])).toEqual({ found: true, value: 1 });
     expect(normalizeSampleValue({ data: { a: 1 } })).toEqual({
       data: { a: 1 },
+    });
+  });
+
+  it("reads a nested Data the way a run does", () => {
+    expect(lookupFieldPath(EVENT, ["payload", "nested"])).toEqual({
+      found: true,
+      value: { inner: "value" },
+    });
+    expect(
+      lookupFieldPath(EVENT, ["payload", "nested", "data", "inner"]),
+    ).toMatchObject({
+      found: false,
+      stoppedAt: ["payload", "nested"],
+      segment: "data",
+    });
+    expect(
+      lookupFieldPath(
+        [{ text_key: "text", data: { id: 7 }, default_value: null }],
+        [0, "id"],
+      ),
+    ).toEqual({ found: true, value: 7 });
+  });
+
+  it("reads a payload that only looks like a Data as it is", () => {
+    const payload = { data: { from: "+15551234" }, text_key: "body" };
+
+    expect(normalizeSampleValue(payload)).toBe(payload);
+    expect(lookupFieldPath({ payload }, ["payload", "data", "from"])).toEqual({
+      found: true,
+      value: "+15551234",
     });
   });
 });
@@ -641,7 +674,7 @@ describe("samples", () => {
   it("unwraps an empty Data and skips errors and scalars", () => {
     expect(
       getLatestOutputSample(
-        flowPoolWith({ text_key: "text", data: { a: 1 } }),
+        flowPoolWith({ text_key: "text", data: { a: 1 }, default_value: "" }),
         SOURCE_ID,
         "output_data",
       ),
@@ -662,6 +695,25 @@ describe("samples", () => {
     expect(
       getLatestOutputSample(flowPoolWith(SAMPLE_EVENT), SOURCE_ID, "other"),
     ).toBeUndefined();
+  });
+
+  it("shows a Data nested anywhere in the output as its fields", () => {
+    const recorded = (data: Record<string, unknown>) => ({
+      text_key: "text",
+      data,
+      default_value: "",
+    });
+
+    expect(
+      getLatestOutputSample(
+        flowPoolWith({
+          inner: recorded({ x: 1 }),
+          rows: [recorded({ id: 2 }), { id: 3 }],
+        }),
+        SOURCE_ID,
+        "output_data",
+      ),
+    ).toEqual({ value: { inner: { x: 1 }, rows: [{ id: 2 }, { id: 3 }] } });
   });
 
   it("checks a mapping against the sample", () => {
