@@ -124,6 +124,27 @@ def connect(
     return edge
 
 
+def connect_loop_feedback(graph: Graph, source_id: str, output_name: str, loop_id: str) -> dict[str, Any]:
+    """Feed a loop body's result back into the Loop's ``item`` output, the way the canvas stores it."""
+    source = graph.get_vertex(source_id)
+    component = source.custom_component
+    edge: dict[str, Any] = {
+        "source": source_id,
+        "target": loop_id,
+        "data": {
+            "sourceHandle": {
+                "dataType": component.name or type(component).__name__,
+                "id": source_id,
+                "name": output_name,
+                "output_types": source.get_output(output_name).types,
+            },
+            "targetHandle": {"name": "item", "id": loop_id, "output_types": ["Data", "Message"], "type": "other"},
+        },
+    }
+    graph._edges.append(edge)
+    return edge
+
+
 async def run(graph: Graph) -> dict[str, Any]:
     """Run the graph and return what the recorder received."""
     async for _ in graph.async_start():

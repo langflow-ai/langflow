@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from lfx.components.flow_controls.loop import LoopComponent
 from lfx.components.input_output import ChatOutput, TextOutputComponent
 from lfx.components.processing.parser import ParserComponent
 from lfx.components.triggers.inbound_webhook_trigger import InboundWebhookTriggerComponent
@@ -20,7 +21,15 @@ from lfx.schema.message import Message
 from lfx.services.cache.utils import CacheMiss
 
 sys.path.insert(0, str(Path(__file__).parent / "edge"))
-from _field_mapping_components import EventSource, connect, mapped_graph, mapping, run
+from _field_mapping_components import (
+    EventSource,
+    Recorder,
+    connect,
+    connect_loop_feedback,
+    mapped_graph,
+    mapping,
+    run,
+)
 
 EVENT = {
     "payload": {
@@ -90,6 +99,27 @@ async def test_a_handle_that_takes_several_kinds_gets_the_kind_that_fits_the_val
     assert graph.get_vertex("rows").results["parsed_text"].text == "a\nb"
     assert graph.get_vertex("profile").results["parsed_text"].text == "c"
     assert graph.get_vertex("chat").results["message"].text == "hello"
+
+
+async def test_mappings_into_and_out_of_a_loop_read_each_runs_value():
+    """A mapped list feeds a Loop one row per item, and a mapped field reads the Loop's collected results."""
+    event = {"payload": {"items": [{"n": "a"}, {"n": "b"}, {"n": "c"}]}}
+    graph = Graph()
+    graph.add_component(EventSource(_id="source", event=json.dumps(event)), "source")
+    graph.add_component(LoopComponent(_id="loop"), "loop")
+    graph.add_component(ParserComponent(_id="body", pattern="item {n}"), "body")
+    graph.add_component(Recorder(_id="recorder"), "recorder")
+    connect(graph, "source", "event_data", "loop", "data", mapping("payload", "items"))
+    connect(graph, "loop", "item", "body", "input_data", None)
+    connect_loop_feedback(graph, "body", "parsed_text", "loop")
+    connect(graph, "loop", "done", "recorder", "text", mapping(-1, "text"))
+    connect(graph, "loop", "done", "recorder", "table", None)
+    graph.prepare()
+
+    received = await run(graph)
+
+    assert received["text"] == "item c"
+    assert received["table"]["text"].tolist() == ["item a", "item b", "item c"]
 
 
 async def test_whole_output_edges_still_pass_the_whole_value():

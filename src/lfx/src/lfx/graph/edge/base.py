@@ -9,6 +9,7 @@ from lfx.graph.edge.field_mapping import (
     field_label,
     is_structured_output,
     mapping_fallback_problem,
+    mapping_loop_problem,
     mapping_target_problem,
     parse_field_mapping,
 )
@@ -166,9 +167,15 @@ class Edge:
             # Only a ComponentVertex reads results per edge, which is where the mapping is applied.
             self._raise_unmappable(source, target, f"{source.display_name} is a legacy component")
         output = self._mapped_source_output(source)
+        output_label = (output or {}).get("display_name") or self.source_handle.name
+        # An edge into or out of a component in a loop is a CycleEdge, but its value is
+        # still read through _get_result, so only the two edges a loop hands over itself
+        # are refused.
+        loop_problem = mapping_loop_problem(output, self._target_handle, output_label=output_label)
+        if loop_problem:
+            self._raise_unmappable(source, target, loop_problem)
         output_types = output.get("types") if output else self.source_handle.output_types
         if not is_structured_output(output_types):
-            output_label = (output or {}).get("display_name") or self.source_handle.name
             self._raise_unmappable(
                 source, target, f"its {output_label} output is not JSON or a Table, so it has no fields to map"
             )
@@ -371,10 +378,6 @@ class Edge:
 class CycleEdge(Edge):
     def __init__(self, source: Vertex, target: Vertex, raw_edge: EdgeData):
         super().__init__(source, target, raw_edge)
-        if self.field_mapping is not None:
-            # honor() hands the target the source's whole built object, so a
-            # mapping could not be applied on this kind of edge.
-            self._raise_unmappable(source, target, "field mappings are not supported on connections in a loop")
         self.is_fulfilled = False  # Whether the contract has been fulfilled.
         self.result: Any = None
         self.is_cycle = True

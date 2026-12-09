@@ -5,13 +5,14 @@ import sys
 from pathlib import Path
 
 import pytest
+from lfx.components.flow_controls.loop import LoopComponent
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.edge.field_mapping import FieldMapping
 from lfx.graph.graph.base import Graph
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _field_mapping_components import RECORDED_FIELDS, connect, mapped_graph, mapping
+from _field_mapping_components import RECORDED_FIELDS, connect, connect_loop_feedback, mapped_graph, mapping
 
 
 @pytest.mark.skip("Temporarilty disabled")
@@ -142,12 +143,47 @@ class TestMappedEdgeValidation:
         with pytest.raises(ValueError, match="the connection uses a legacy format"):
             Edge(graph.get_vertex("source"), graph.get_vertex("recorder"), edge)
 
-    def test_cycle_edges_refuse_mappings(self):
-        with pytest.raises(ValueError, match="not supported on connections in a loop"):
-            _build("event_data", "count", mapping("payload", "count"), edge_class=CycleEdge)
+    def test_cycle_edges_keep_their_mapping(self):
+        """An edge into or out of a component in a loop still reads its value through the mapping."""
+        edge = _build("event_data", "count", mapping("payload", "count"), edge_class=CycleEdge)
+
+        assert edge.is_cycle
+        assert edge.field_mapping == FieldMapping(path=("payload", "count"))
 
     def test_cycle_edges_without_a_mapping_are_unchanged(self):
         assert _build("event_data", "data", None, edge_class=CycleEdge).is_cycle
+
+    @staticmethod
+    def _loop_graph() -> Graph:
+        graph = mapped_graph({}, [], prepare=False)
+        graph.add_component(LoopComponent(_id="loop"), "loop")
+        return graph
+
+    def test_loop_item_output_refuses_mappings(self):
+        graph = self._loop_graph()
+        edge = connect(graph, "loop", "item", "recorder", "data", mapping("text"))
+
+        with pytest.raises(ValueError, match="feeds a loop body") as excinfo:
+            Edge(graph.get_vertex("loop"), graph.get_vertex("recorder"), edge)
+
+        assert str(excinfo.value) == (
+            "Cannot map a field from Loop into Data on Recorder: the Item output feeds a loop body, "
+            "which receives each item directly, so a mapping there would be skipped."
+        )
+
+    def test_loop_feedback_refuses_mappings(self):
+        graph = self._loop_graph()
+        edge = connect_loop_feedback(graph, "source", "event_data", "loop")
+        edge["data"]["fieldMapping"] = mapping("payload")
+
+        with pytest.raises(ValueError, match="feeds a result back into a loop, which collects it directly"):
+            CycleEdge(graph.get_vertex("source"), graph.get_vertex("loop"), edge)
+
+    def test_other_loop_outputs_accept_mappings(self):
+        graph = self._loop_graph()
+        edge = connect(graph, "loop", "done", "recorder", "text", mapping(0, "text"))
+
+        assert Edge(graph.get_vertex("loop"), graph.get_vertex("recorder"), edge).field_mapping is not None
 
 
 class TestMappedEdgeIdentity:

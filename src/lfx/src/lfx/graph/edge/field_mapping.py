@@ -265,6 +265,35 @@ def mapping_target_problem(field: Mapping[str, Any] | None, *, node_tool_mode: b
     return reason
 
 
+def mapping_loop_problem(
+    output: Mapping[str, Any] | None, target_handle: Mapping[str, Any] | str | None, *, output_label: str
+) -> str | None:
+    """Why a loop would skip a mapping on this edge, or None.
+
+    A Loop hands each item to its loop body, and collects each result from the
+    body, without reading those two edges, so a mapping on them would never run.
+    Every other edge into or out of a component in a loop resolves its mapping
+    like any edge, in ``ComponentVertex._get_result``.
+
+    Args:
+        output: The source output's metadata, as in ``vertex.outputs``.
+        target_handle: The edge's stored target handle. A loop feedback edge
+            names the loop's output (``name``) instead of an input field.
+        output_label: The output's name for the message.
+    """
+    if isinstance(target_handle, Mapping) and "name" in target_handle:
+        return (
+            "the connection feeds a result back into a loop, which collects it directly, "
+            "so a mapping there would be skipped"
+        )
+    if isinstance(output, Mapping) and output.get("allows_loop"):
+        return (
+            f"the {output_label} output feeds a loop body, which receives each item directly, "
+            "so a mapping there would be skipped"
+        )
+    return None
+
+
 def mapping_fallback_problem(field: Mapping[str, Any] | None, mapping: FieldMapping) -> str | None:
     """Why ``mapping`` can't fall back to this field's saved value, or None when it can.
 

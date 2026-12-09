@@ -85,7 +85,19 @@ The engine also refuses a mapping on:
 
 - An edge in the legacy `baseClasses` handle format.
 - A source that isn't a `Component`. Only component vertices resolve mappings.
-- An edge inside a loop (a cycle edge).
+- An edge out of a Loop's **Item** output, or any output with `allows_loop`.
+  The Loop hands each item to the loop body itself, so the mapping would be
+  skipped.
+- A loop feedback edge, which carries the loop body's result back into the
+  Loop's **Item** output. The Loop collects that result itself.
+- A mapping with `"onMissing": "default"` into a field whose saved value is a
+  global variable. See [Reading the field](#reading-the-field).
+
+Other edges into or out of a component in a loop can carry a mapping. The graph
+marks every edge that touches a loop as a cycle edge, but the engine still reads
+those values through `ComponentVertex._get_result`, which applies the mapping.
+For example, `payload.items` can feed a Loop's **Inputs**, and `[-1, "text"]`
+can read the last result from its **Done** output.
 
 Each refusal names both components, the field, and the reason. For example:
 
