@@ -14,6 +14,7 @@ import {
 } from "../helpers/trigger-presentation";
 import {
   deliveryErrorOf,
+  inspectRunBlockedKeyOf,
   lineageOf,
   openRunBlockedKeyOf,
 } from "./event-helpers";
@@ -56,6 +57,7 @@ export function TriggerEventDetail({
         ? t(blockedReasonKey(replay.blockedReason))
         : undefined;
   const openRunBlockedKey = openRunBlockedKeyOf(event);
+  const inspectRunBlockedKey = inspectRunBlockedKeyOf(event);
   const { parent, replays } = lineageOf(event, events);
   const when = (row: TriggerEventRead) => {
     const at = parseServerTime(row.created_at);
@@ -117,7 +119,7 @@ export function TriggerEventDetail({
               variant="outline"
               size="sm"
               blockedReason={
-                openRunBlockedKey ? t(openRunBlockedKey) : undefined
+                inspectRunBlockedKey ? t(inspectRunBlockedKey) : undefined
               }
               tooltip={t("triggers.events.inspectRunHint")}
               onClick={() => onInspectRun(event)}

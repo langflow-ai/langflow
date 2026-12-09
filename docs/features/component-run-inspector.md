@@ -461,8 +461,12 @@ run. The button shows only when `ENABLE_INSPECTION_PANEL` is on.
 
 A trigger run is recorded under the event's job ID, so the link uses
 `job_id` as the run ID. The button stays focusable but inert, with the same
-reason as **Open flow**, when the event has not started a run yet. The reason
-comes from `openRunBlockedKeyOf`.
+reason as **Open flow**, when the event has not started a run yet. It also
+waits while the event's run is in progress (`claimed` or `dispatched`) and
+says so, because the run's record is written only when the run ends. Until
+then the **Run data** tab would report the run as finished but not saved. The
+drawer polls its events, so the button turns on when the run ends. The reason
+comes from `inspectRunBlockedKeyOf`.
 
 The link closes the drawer, then navigates:
 

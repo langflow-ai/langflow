@@ -474,6 +474,42 @@ describe("TriggerEventsDrawer", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  it("waits for a running event's run to end before Inspect on canvas opens it", async () => {
+    mockEvents = [
+      makeEvent({ id: "running", state: "dispatched", job_id: RUN_ID }),
+    ];
+    const onOpenChange = jest.fn();
+    const { rerender } = open(InSettings, onOpenChange);
+    const inspect = screen.getByTestId("trigger-event-inspect-run");
+
+    expect(inspect).toHaveAttribute("aria-disabled", "true");
+    expect(inspect).toHaveAccessibleDescription(
+      "This run is still in progress.",
+    );
+    // Open flow still opens the dialog that says the run is in progress.
+    expect(screen.getByTestId("trigger-event-open-run")).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    await userEvent.click(inspect);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    // The drawer polls its events, so the button turns on when the run ends.
+    mockEvents = [
+      makeEvent({ id: "running", state: "completed", job_id: RUN_ID }),
+    ];
+    rerender(
+      <TriggerEventsDrawer
+        trigger={makeTrigger()}
+        onOpenChange={onOpenChange}
+      />,
+    );
+    const ready = screen.getByTestId("trigger-event-inspect-run");
+    expect(ready).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(ready);
+    expect(mockNavigate).toHaveBeenCalledWith(`/flow/flow-1?run=${RUN_ID}`);
+  });
+
   it("shows lineage from a replay back to its original", async () => {
     mockEvents = [makeEvent({ id: "r", replay_of_event_id: "failed" }), failed];
     open();
