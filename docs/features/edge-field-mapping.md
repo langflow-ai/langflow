@@ -7,14 +7,15 @@ the **To** field of a messaging component.
 The feature lands in steps:
 
 1. The run-time contract in `lfx`: the stored format, edge validation, value
-   resolution during a run, and `lfx validate` checks. This step is described
-   below. No canvas control creates a mapping yet, so flows with mappings are
-   written as JSON.
+   resolution during a run, and `lfx validate` checks.
 2. Canvas support for inputs that have a handle: a field picker on connect, a
-   path chip, and an edge label.
+   path chip, and an edge label. See
+   [Mapping a field on the canvas](#mapping-a-field-on-the-canvas).
 3. Canvas support for text, number, and true or false fields that have no
    handle.
 4. More sample sources for the picker.
+
+Steps 1 and 2 are described below.
 
 ## Stored format
 
@@ -206,6 +207,89 @@ its displayed results are. Before quoting it, the engine masks every secret the
 source component tracks, such as its password inputs, and then shortens the
 text. A secret in the value appears as `**********`.
 
+## Mapping a field on the canvas
+
+The canvas follows the rules in
+[Which connections can carry a mapping](#which-connections-can-carry-a-mapping).
+`src/frontend/src/utils/field-mapping.ts` mirrors the engine's eligibility,
+path, and conversion rules, and its tests mirror the engine's case tables. When
+the engine rules change, change both.
+
+### Connecting
+
+Drag from a structured output to an input handle:
+
+- When the output's types already match the input, the edge passes the whole
+  output, as before. No picker opens.
+- When the types don't match but the input can take a mapped value, the canvas
+  accepts the drop and opens the field picker. The edge is added only when you
+  choose a field. **Cancel** adds nothing.
+- Otherwise the canvas refuses the connection, as before.
+
+Moving the target end of a mapped edge to another input keeps its mapping when
+that input can take a mapped value. Moving its source end to another output
+drops the mapping, because the path belongs to the old output. If the new
+connection then needs a field, the picker opens and the old edge is removed.
+
+### The field picker
+
+The picker is a dialog that names the output, the source component, the input,
+and the target component.
+
+- **Latest output** shows the source's most recent canvas output as a tree,
+  three levels open. Select a row with the mouse or the keyboard to fill the
+  path. The whole output can't be selected. When the source hasn't run, the
+  picker says so, and you type a path instead.
+- **Field path** takes the same notation that messages use, such as
+  `payload.items[0].id`, `headers["x-id"]`, or `items[-1]`. The picker explains
+  a path it can't read, a list item written as `.0` instead of `[0]`, or a path
+  longer than 32 parts.
+- **List items** appears for each list index in the path. Change the number, or
+  select **Last item** to store `-1`.
+- The preview shows the value in the latest output and what a run would pass to
+  the input. It warns when the latest output lacks the field, when the value
+  can't become the input's kind, and when an object or list reaches a text
+  input as JSON text. Warnings never block saving, because the next run's value
+  may differ.
+- **If the field is missing** sets `onMissing`. **Use this field's value** is
+  unavailable for a field that loads a global variable.
+
+The picker reads the sample from the flow's build results. The flow never
+stores it.
+
+### Seeing and changing a mapping
+
+- A path chip, such as **Webhook · Data · payload.data.from**, appears on the
+  mapped input on the component and in the inspection panel. Select it to edit
+  the mapping. The chip shows a warning icon, with the reason in its tooltip
+  and accessible name, when the latest output lacks the field or holds a value
+  the input can't take.
+- A label at the middle of a mapped edge shows the path. A path longer than 24
+  characters shows its last two parts, such as `…[0].phone`. The tooltip shows
+  the full path. Select the label to edit the mapping.
+- The edge's context menu offers **Edit field** on a mapped edge and **Use
+  whole output** when the edge could pass the whole output. On an edge that
+  passes a whole output into an input that can take one field, it offers **Map
+  a field**.
+- The edge's accessible name says which field it passes, such as "Edge from
+  Webhook to Send SMS, passing payload.data.from".
+- The edit dialog has **Save**, **Use whole output** when the types match, and
+  **Remove connection**. Each change can be undone.
+
+On a locked flow or a read-only shared flow, the chip and label stay visible
+but can't be selected, and the context menu offers only **Delete**.
+
+### Copying and comparing flows
+
+Copying and pasting components keeps the mapping of each copied edge. Grouping
+components keeps the mapping of each edge it reconnects.
+
+The dialog that compares two versions of a flow lists a changed mapping on an
+edge that both versions have, such as "Webhook to Send SMS link now passes
+payload.items[0].to instead of payload.data.from." A mapping added or removed
+reads as passing "the whole output". Choosing the change takes that version of
+the edge.
+
 ## Saving, caching, and resuming
 
 - `Edge.__eq__` and the edge hash include the mapping, so two edges between the
@@ -248,6 +332,10 @@ connection as having invalid handles.
 - One path per edge. Paths can't use wildcards or collect values from every
   item of a list.
 - Mappings into dropdowns are not supported.
+- The canvas maps only into inputs that have a handle. Text, number, and true
+  or false fields without a handle come in step 3.
+- The picker's sample is the source's latest canvas output. A trigger that
+  hasn't run on the canvas offers no sample, so you type the path.
 - The Python API (`component.set(...)`) can't create a mapping.
 - Output shapes are not declared, so renaming a key in a component's output
   breaks mappings only at run time.
