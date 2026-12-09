@@ -54,8 +54,9 @@ STOPPED = (
     ModelSelectionUncertainError,
     PermissionError,
 )
-# What the inspection view knows today, plus the selector's one new reason.
-KNOWN_REASONS = {
+# Mirrors REASONS in src/frontend/src/components/core/decisionInspection/decision-evidence.ts, which shows any
+# other reason as no reason. Update both together.
+FRONTEND_REASONS = {
     "accepted",
     "below_minimum_probability",
     "tied_top_probability",
@@ -63,8 +64,9 @@ KNOWN_REASONS = {
     "evaluation_error",
     "configuration_error",
     "permission_denied",
-    "only_eligible_candidate",
 }
+# Reasons only the LLM Selector produces. The frontend must add these to REASONS before it can show them.
+SELECTOR_ONLY_REASONS = {"only_eligible_candidate"}
 
 
 class Scenario(NamedTuple):
@@ -215,7 +217,7 @@ class TestLLMSelectorEvidenceFixtures:
             FIXTURES.write_text(json.dumps(produced, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         assert produced == _saved()
 
-    def test_the_inspection_view_recognizes_every_fixture(self):
+    def test_every_fixture_has_the_router_evidence_shape(self):
         fixtures = _saved()
         # decision-evidence.ts reads router evidence by its kind, an options list, and an error_action key.
         for name, evidence in fixtures.items():
@@ -223,7 +225,12 @@ class TestLLMSelectorEvidenceFixtures:
             assert isinstance(evidence["options"], list), name
             assert "error_action" in evidence, name
             assert evidence["producer"] == "llm_selector", name
-            assert evidence["reason"] in KNOWN_REASONS, name
+            assert evidence["reason"] in FRONTEND_REASONS | SELECTOR_ONLY_REASONS, name
+
+    def test_only_the_selector_only_reasons_are_new_to_the_inspection_view(self):
+        reasons = {evidence["reason"] for evidence in _saved().values()}
+        # The frontend shows every other fixture's reason today; these show as no reason until it adds them.
+        assert reasons - FRONTEND_REASONS == SELECTOR_ONLY_REASONS
 
     def test_every_fixture_holds_every_key(self):
         fixtures = _saved()

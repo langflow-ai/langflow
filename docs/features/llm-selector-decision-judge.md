@@ -210,7 +210,7 @@ All fixtures use a threshold of 0.6 and the same two candidates, `LanguageModelC
 UPDATE_DECISION_FIXTURES=1 uv run pytest src/backend/tests/unit/components/llm_operations/test_llm_selector_evidence_fixtures.py
 ```
 
-The same test checks that the inspection view recognizes every fixture: each has `kind`, an `options` list, and `error_action`, and its `reason` is a known reason or `only_eligible_candidate`.
+The same test checks that every fixture has the shape the inspection view reads as router evidence: `kind`, an `options` list, and `error_action`. It also checks that every reason is one the frontend's `REASONS` list in `decision-evidence.ts` already holds, except `only_eligible_candidate`, which the frontend must still add. The test keeps its own copy of that list, so update both together.
 
 ## Outputs
 
