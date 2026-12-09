@@ -1,4 +1,7 @@
 import pytest
+
+pytest.importorskip("lfx_bundles")
+
 from lfx_bundles.gnani.evon import GnaniEvonComponent
 
 from tests.base import ComponentTestBaseWithoutClient
