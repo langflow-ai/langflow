@@ -1,5 +1,6 @@
 from langflow.services.database.models.trigger.model import (
     Trigger,
+    TriggerCapture,
     TriggerCleanup,
     TriggerEvent,
     TriggerLease,
@@ -10,6 +11,11 @@ from langflow.services.database.models.trigger.model import (
 )
 from langflow.services.database.models.trigger.schemas import (
     TriggerBindingTarget,
+    TriggerCaptureDetail,
+    TriggerCaptureMode,
+    TriggerCaptureRead,
+    TriggerCaptureStart,
+    TriggerCaptureState,
     TriggerCatchupPolicy,
     TriggerCreate,
     TriggerEventRead,
@@ -27,6 +33,12 @@ from langflow.services.database.models.trigger.schemas import (
 __all__ = [
     "Trigger",
     "TriggerBindingTarget",
+    "TriggerCapture",
+    "TriggerCaptureDetail",
+    "TriggerCaptureMode",
+    "TriggerCaptureRead",
+    "TriggerCaptureStart",
+    "TriggerCaptureState",
     "TriggerCatchupPolicy",
     "TriggerCleanup",
     "TriggerCreate",

@@ -46,10 +46,17 @@ from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.jobs.model import Job
 from langflow.services.database.models.trigger.model import Trigger, TriggerCleanup, TriggerEvent
-from langflow.services.database.models.trigger.schemas import TriggerEventRead, TriggerRead, TriggerReason, TriggerState
+from langflow.services.database.models.trigger.schemas import (
+    TriggerCaptureState,
+    TriggerEventRead,
+    TriggerRead,
+    TriggerReason,
+    TriggerState,
+)
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_settings_service
 from langflow.services.triggers.capabilities import NO_ACCESS, TriggerCaller, trigger_capabilities
+from langflow.services.triggers.capture import latest_captures, latest_samples, present_capture
 from langflow.services.triggers.connection_recovery import as_utc, connection_failure
 from langflow.services.triggers.error_codes import CodedTriggerError, last_error_code
 from langflow.services.triggers.ownership import is_owned_by
@@ -146,6 +153,10 @@ async def present(
     )
     resume_blocks = await _canvas_resume_blocks(session, rows)
     unheard = await _without_a_listener(session, rows)
+    # One query each for the page's newest captures and samples, never one per trigger.
+    trigger_ids = [row.id for row, _flow, _owner in rows]
+    captures = await latest_captures(session, trigger_ids)
+    samples = await latest_samples(session, trigger_ids)
     cleanup_errors: dict[UUID, str] = {}
     if rows:
         failures = (
@@ -174,12 +185,15 @@ async def present(
             if row.state == TriggerState.NEEDS_RECONNECT.value
             else None
         )
+        capture = captures.get(row.id)
+        capture_read = present_capture(capture) if capture is not None else None
         caps = trigger_capabilities(
             row,
             caller=replace(caller, owns_connection=owns),
             recovery_reason=recovery_reason,
             resume_block=resume_blocks.get(flow.id),
             listener_unavailable=row.id in unheard,
+            capture_open=capture_read is not None and capture_read.state is TriggerCaptureState.LISTENING,
         )
         responses.append(
             TriggerRead.model_validate(row).model_copy(
@@ -191,6 +205,8 @@ async def present(
                     "blocked_actions": dict(caps.blocked_actions),
                     "flow_name": flow.name if with_flow_name else None,
                     "owner_username": owner_username,
+                    "capture": capture_read,
+                    "sample_event_id": samples.get(row.id),
                 }
             )
         )

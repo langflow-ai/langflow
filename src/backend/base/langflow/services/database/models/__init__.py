@@ -51,6 +51,7 @@ from .traces.model import SpanTable, TraceTable
 from .transactions import TransactionTable
 from .trigger import (
     Trigger,
+    TriggerCapture,
     TriggerCleanup,
     TriggerEvent,
     TriggerLease,
@@ -133,6 +134,7 @@ __all__ = [
     "TraceTable",
     "TransactionTable",
     "Trigger",
+    "TriggerCapture",
     "TriggerCleanup",
     "TriggerEvent",
     "TriggerLease",

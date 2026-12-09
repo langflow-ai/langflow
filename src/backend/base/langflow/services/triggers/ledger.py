@@ -21,9 +21,15 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, delete, select
 
-from langflow.services.database.models.trigger.model import Trigger, TriggerEvent, TriggerRenewalObservation
+from langflow.services.database.models.trigger.model import (
+    Trigger,
+    TriggerCapture,
+    TriggerEvent,
+    TriggerRenewalObservation,
+)
 from langflow.services.database.models.trigger.schemas import (
     TERMINAL_EVENT_STATES,
+    TriggerCaptureState,
     TriggerEventFilter,
     TriggerEventState,
 )
@@ -298,9 +304,19 @@ async def purge_events(
 
     Only terminal rows are purged: a pending or in-flight row is work that has
     not happened yet, however old it looks. Returns the number of rows removed.
+
+    Ended captures go on the same schedule, counted from when they ended. A
+    captured event is never newer than its capture's end, so a sample's ledger
+    row never outlives the capture that points at it. An open capture is kept.
     """
     cutoff = (now or _now()) - timedelta(days=retention_days)
     await session.exec(delete(TriggerRenewalObservation).where(TriggerRenewalObservation.observed_at < cutoff))
+    await session.exec(
+        delete(TriggerCapture).where(
+            col(TriggerCapture.state) != TriggerCaptureState.LISTENING.value,
+            col(TriggerCapture.ended_at) < cutoff,
+        )
+    )
     statement = delete(TriggerEvent).where(
         col(TriggerEvent.state).in_(sorted(TERMINAL_EVENT_STATES)),
         col(TriggerEvent.created_at) < cutoff,

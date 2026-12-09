@@ -497,6 +497,28 @@ async def _record_dispatched(
         trigger.last_error = None
     session.add_all([event, trigger])
     await session.flush()
+    await _fill_open_capture(session, trigger=trigger, event=event)
+
+
+async def _fill_open_capture(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> None:
+    """Record ``event`` as the sample of a builder's open listening window, if it is the first.
+
+    Every dispatched event passes here, including one recovered after a crash,
+    so the sample and the run it started commit in one transaction. The capture
+    is a convenience for the builder: a failure here is logged and must never
+    undo the dispatch accounting around it.
+    """
+    from langflow.services.triggers.capture import claim_dispatched_event, is_real_delivery
+
+    if not is_real_delivery(event):
+        return
+    try:
+        async with session.begin_nested():
+            await claim_dispatched_event(session, trigger=trigger, event=event)
+    except Exception as exc:  # noqa: BLE001 - the run is already submitted and must stay accounted for
+        await logger.awarning(
+            "Trigger %s could not record event %s as a sample: %s", trigger.id, event.id, type(exc).__name__
+        )
 
 
 async def _recover_submitted_job(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> bool:
@@ -1034,6 +1056,8 @@ class TriggerDispatcher:
                 return 0
 
         async def maintain():
+            # First and cheap, so a slow source scan never delays a capture's end.
+            await self._end_stale_captures()
             await self._maybe_renew_subscriptions(run_renewal_pass)
             await run_once(owner=self._source_owner, source_hints=True)
             scanned = await reconcile_push_sources()
@@ -1056,6 +1080,15 @@ class TriggerDispatcher:
                 await asyncio.wait_for(
                     self._stopping.wait(), timeout=get_settings_service().settings.trigger_dispatcher_poll_interval_s
                 )
+
+    async def _end_stale_captures(self) -> None:
+        """End the listening windows that timed out or whose trigger stopped receiving events."""
+        from langflow.services.triggers.capture import end_stale_captures
+
+        try:
+            await end_stale_captures()
+        except Exception as exc:  # noqa: BLE001 - a capture must not stall source maintenance
+            await logger.aerror("Ending stale trigger captures failed: %s", type(exc).__name__)
 
     async def _maybe_renew_subscriptions(self, run_renewal_pass: Callable[..., Awaitable[int]]) -> None:
         """Keep provider subscriptions alive, on their own slower cadence.

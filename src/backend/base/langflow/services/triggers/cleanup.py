@@ -8,6 +8,7 @@ from sqlmodel import col, delete
 
 from langflow.services.database.models.trigger.model import (
     Trigger,
+    TriggerCapture,
     TriggerEvent,
     TriggerRenewalObservation,
     TriggerSourceVersion,
@@ -24,9 +25,10 @@ if TYPE_CHECKING:
 async def delete_triggers(session: AsyncSession, *, trigger_ids: Sequence[UUID]) -> None:
     """Delete triggers and their children within the caller's transaction.
 
-    SQLite does not enable foreign-key cascades by default. Remove payloads and
-    subscriptions explicitly before their triggers so deletion works on both
-    SQLite and PostgreSQL. Connection-level listener leases are independent.
+    SQLite does not enable foreign-key cascades by default. Remove payloads,
+    captures, and subscriptions explicitly before their triggers so deletion
+    works on both SQLite and PostgreSQL. Captures go before the ledger rows they
+    point at. Connection-level listener leases are independent.
     """
     if not trigger_ids:
         return
@@ -39,5 +41,6 @@ async def delete_triggers(session: AsyncSession, *, trigger_ids: Sequence[UUID])
     )
     await session.exec(delete(TriggerSubscription).where(col(TriggerSubscription.trigger_id).in_(trigger_ids)))
     await session.exec(delete(TriggerSourceVersion).where(col(TriggerSourceVersion.trigger_id).in_(trigger_ids)))
+    await session.exec(delete(TriggerCapture).where(col(TriggerCapture.trigger_id).in_(trigger_ids)))
     await session.exec(delete(TriggerEvent).where(col(TriggerEvent.trigger_id).in_(trigger_ids)))
     await session.exec(delete(Trigger).where(col(Trigger.id).in_(trigger_ids)))
