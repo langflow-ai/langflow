@@ -94,6 +94,8 @@ export function useAssistantChat(
   canUseModelRef.current = options.canUseModel ?? (() => true);
   // After a set_flow, buffer subsequent events (mixed-run defense); reset per send.
   const proposalPendingRef = useRef<boolean>(false);
+  // Applied harness settings cards; a turn that sees this move took its restore point before the save.
+  const settingsSavesRef = useRef(0);
   // Last dismissed-not-reset plan markdown, re-injected as context by next send.
   const dismissedPlanMarkdownRef = useRef<string | null>(null);
   const [isRefiningPlan, setIsRefiningPlan] = useState<boolean>(false);
@@ -257,6 +259,7 @@ export function useAssistantChat(
       }
       setIsProcessing(true);
       proposalPendingRef.current = false;
+      const settingsSavesAtSend = settingsSavesRef.current;
 
       // Re-inject the dismissed plan once — the LLM has no server-side
       // history, and a turn that never replans must not resend a stale plan.
@@ -521,7 +524,10 @@ export function useAssistantChat(
                   typeof event.data.duration_seconds === "number"
                     ? event.data.duration_seconds * 1000
                     : undefined,
-                restoreVersionId: event.data.restore_version_id,
+                restoreVersionId:
+                  settingsSavesRef.current === settingsSavesAtSend
+                    ? event.data.restore_version_id
+                    : undefined,
                 // Silent model failures the turn recovered from — shown as an (i)
                 // so a background swap/retry is never invisible to the user.
                 notices: event.data.notices,
@@ -637,6 +643,16 @@ export function useAssistantChat(
       const actions = (msg?.flowActions ?? []).map((a) =>
         a.id === actionId ? { ...a, status } : a,
       );
+      // An applied settings card saved the project, which rewrote the flow after every restore
+      // point taken so far. Restoring one would put the flow back while the project kept the
+      // new settings.
+      const resolved = msg?.flowActions?.find((a) => a.id === actionId);
+      if (status === "applied" && resolved?.type === "edit_project_config") {
+        settingsSavesRef.current += 1;
+        setMessages((prev) =>
+          prev.map((m) => ({ ...m, restoreVersionId: undefined })),
+        );
+      }
       if (actions.length === 0) return;
       const stillPending = actions.some((a) => a.status === "pending");
       const anyApplied = actions.some((a) => a.status === "applied");
