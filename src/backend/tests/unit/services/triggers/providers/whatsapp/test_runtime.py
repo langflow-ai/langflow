@@ -591,6 +591,37 @@ async def test_a_saved_trigger_that_was_never_enabled_neither_receives_nor_inher
     assert await events_of(draft.id) == []
 
 
+@pytest.mark.usefixtures("installed")
+async def test_an_interrupted_member_activation_asks_for_a_retry(trigger_owner, owned_flow, client):
+    """A member owns no subscription row, so its signing secret marks the enable that never finished."""
+    await connection(trigger_owner)
+    holder = await enabled((await reconcile(owned_flow, trigger_owner)).id)
+    member = await reconcile(await new_flow(trigger_owner), trigger_owner)
+    draft = await reconcile(await new_flow(trigger_owner), trigger_owner)
+    async with session_scope() as session:
+        # The enable commits ``pending``, and activation never runs.
+        await TriggerService().enable(session, row=await session.get(Trigger, member.id))
+    stale = datetime.now(timezone.utc) - timedelta(hours=2)
+    async with session_scope() as session:
+        for identifier in (holder.id, member.id, draft.id):
+            row = await session.get(Trigger, identifier)
+            row.updated_at = stale
+            session.add(row)
+
+    await source_runtime.mark_interrupted_activations()
+
+    async with session_scope() as session:
+        member = await session.get(Trigger, member.id)
+        assert member.state == "error"
+        assert member.last_error == "Source activation was interrupted. Enable the trigger to retry."
+        draft = await session.get(Trigger, draft.id)
+        assert (draft.state, draft.last_error) == ("pending", None)
+        assert (await session.get(Trigger, holder.id)).state == "active"
+    assert (await signed_post(client, holder.public_id, payload(statuses=[STATUS]))).status_code == 200
+    assert await events_of(member.id) == []
+    assert len(await events_of(holder.id)) == 2
+
+
 async def test_every_member_reports_the_receiver_address_meta_posts_to(
     installed, active_user, logged_in_headers, client
 ):
