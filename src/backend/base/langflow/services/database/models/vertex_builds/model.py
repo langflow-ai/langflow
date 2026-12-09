@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, field_serializer, field_validator
-from sqlalchemy import Text
+from sqlalchemy import Index, Text
 from sqlmodel import JSON, Column, Field, SQLModel
 
 from langflow.serialization.serialization import get_max_items_length, get_max_text_length, serialize
@@ -68,6 +68,15 @@ class VertexBuildBase(SQLModel):
 
 class VertexBuildTable(VertexBuildBase, table=True):  # type: ignore[call-arg]
     __tablename__ = "vertex_build"
+    __table_args__ = (
+        # The telemetry writer's ``_run_retention_pass`` is the main caller: it reads a
+        # flow's vertex ids and trims each vertex's builds. ``log_vertex_build`` runs the
+        # same per-vertex trim as the fallback when the writer is not up. The index narrows
+        # each query to one flow (and one vertex for the trim), and ``timestamp`` last lets
+        # the trim read one vertex's builds in timestamp order. It does not remove the flow
+        # read's final sort.
+        Index("ix_vertex_build_flow_id_id_timestamp", "flow_id", "id", "timestamp"),
+    )
     build_id: UUID | None = Field(default_factory=uuid4, primary_key=True)
 
 
