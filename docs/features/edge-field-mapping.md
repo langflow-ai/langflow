@@ -222,9 +222,19 @@ text. A secret in the value appears as `**********`.
 
 At level 3, `lfx validate` checks each mapped edge instead of comparing output
 and input type names. A mapped edge never produces a type mismatch warning. It
-produces an error when the mapping is malformed or uses a newer version, the
-source output isn't JSON or a Table, or the target field can't receive a mapped
-value.
+produces an error for each refusal the engine makes when it builds the edge:
+
+- The mapping is malformed or uses a newer version.
+- The edge uses legacy `baseClasses` handles, or the source's template `_type`
+  isn't `Component`.
+- The edge leaves an output with `allows_loop`, or feeds a result back into a
+  loop.
+- The source output isn't JSON or a Table.
+- The target field can't receive a mapped value.
+- The mapping falls back to a field whose saved value is a global variable.
+
+The validator reads only the flow file, so it can't report problems that
+depend on a run's values, such as a missing field or a value of the wrong kind.
 
 ## Compatibility
 

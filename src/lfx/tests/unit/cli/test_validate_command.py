@@ -7,6 +7,7 @@ so the registry never needs to be loaded.
 
 from __future__ import annotations
 
+import copy
 import json
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
@@ -360,18 +361,37 @@ class TestFieldMappingEdges:
         },
     }
 
-    def _validate(self, tmp_path, *, field_name="to_number", output_name="trigger_event", field_mapping=None):
+    def _validate(
+        self,
+        tmp_path,
+        *,
+        field_name="to_number",
+        output_name="trigger_event",
+        field_mapping=None,
+        source=None,
+        source_handle=None,
+        target_handle=None,
+    ):
         edge = {
             "source": "trigger",
             "target": "sms",
             "data": {
-                "sourceHandle": {"name": output_name, "output_types": ["JSON"]},
-                "targetHandle": {"type": "int", "fieldName": field_name},
+                "sourceHandle": {"name": output_name, "output_types": ["JSON"], **(source_handle or {})},
+                "targetHandle": target_handle or {"type": "int", "fieldName": field_name},
                 "fieldMapping": field_mapping or {"version": 1, "path": ["payload", "data", "from"]},
             },
         }
-        flow = {**_MINIMAL_VALID, "data": {"nodes": [self._SOURCE, self._TARGET], "edges": [edge]}}
+        nodes = [source or self._SOURCE, self._TARGET]
+        flow = {**_MINIMAL_VALID, "data": {"nodes": nodes, "edges": [edge]}}
         return validate_flow_file(_write_flow(tmp_path, "flow.json", flow), level=3, skip_components=True)
+
+    def _source(self, *, template=None, outputs=None):
+        source = copy.deepcopy(self._SOURCE)
+        if template is not None:
+            source["data"]["node"]["template"] = template
+        if outputs is not None:
+            source["data"]["node"]["outputs"] = outputs
+        return source
 
     @pytest.mark.parametrize("field_name", ["to_number", "retries", "sender"])
     def test_valid_mapping_is_not_a_type_mismatch(self, tmp_path, field_name):
@@ -395,6 +415,8 @@ class TestFieldMappingEdges:
                 {"field_name": "sender", "field_mapping": {"version": 1, "path": ["a"], "onMissing": "default"}},
                 "sender: its saved value is a global variable, and a mapping can't fall back to a global variable.",
             ),
+            ({"source_handle": {"baseClasses": ["Data"]}}, "the connection uses a legacy format."),
+            ({"target_handle": {"name": "item", "output_types": ["Data"]}}, "feeds a result back into a loop"),
         ],
     )
     def test_invalid_mapping_is_an_error(self, tmp_path, kwargs, problem):
@@ -404,6 +426,26 @@ class TestFieldMappingEdges:
         assert len(messages) == 1
         assert messages[0].startswith("Invalid field mapping on edge from 'Inbound Webhook' -> 'Send SMS': ")
         assert problem in messages[0]
+
+    def test_legacy_component_source_is_an_error(self, tmp_path):
+        result = self._validate(tmp_path, source=self._source(template={"_type": "CustomComponent"}))
+
+        assert [i.message for i in result.errors] == [
+            "Invalid field mapping on edge from 'Inbound Webhook' -> 'Send SMS': Inbound Webhook is a legacy component."
+        ]
+
+    def test_component_source_is_accepted(self, tmp_path):
+        assert self._validate(tmp_path, source=self._source(template={"_type": "Component"})).ok
+
+    def test_loop_item_output_is_an_error(self, tmp_path):
+        source = self._source(outputs=[{"name": "trigger_event", "types": ["Data"], "allows_loop": True}])
+
+        result = self._validate(tmp_path, source=source)
+
+        assert len(result.errors) == 1
+        assert "the trigger_event output feeds a loop body, which receives each item directly" in (
+            result.errors[0].message
+        )
 
 
 class TestRequiredInputs:
