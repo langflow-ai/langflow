@@ -1784,6 +1784,9 @@ async def init_mcp_servers():
     """Initialize MCP servers for all projects."""
     try:
         settings_service = get_settings_service()
+        if settings_service is None:
+            msg = "Settings service is not available"
+            raise RuntimeError(msg)
 
         async with session_scope() as session:
             projects = (await session.exec(select(Folder))).all()
@@ -1805,32 +1808,47 @@ async def init_mcp_servers():
                     )
                     reconciled_mcp_server = False
 
-                    async with session.begin_nested():
-                        if persist_reason is not None and target_auth_settings is not None:
-                            project.auth_settings = encrypt_auth_settings(target_auth_settings)
-                            session.add(project)
-                            await session.flush()
+                    try:
+                        async with session.begin_nested():
+                            if persist_reason is not None and target_auth_settings is not None:
+                                project.auth_settings = encrypt_auth_settings(target_auth_settings)
+                                session.add(project)
+                                await session.flush()
 
-                        should_reconcile_project_server = (
-                            target_auth_settings is not None
-                            and target_auth_settings.get("auth_type") in {"apikey", "none"}
-                            and settings_service.settings.add_projects_to_mcp_servers
-                            and project.user_id is not None
+                            should_reconcile_project_server = (
+                                target_auth_settings is not None
+                                and target_auth_settings.get("auth_type") in {"apikey", "none"}
+                                and settings_service.settings.add_projects_to_mcp_servers
+                                and project.user_id is not None
+                            )
+                            if should_reconcile_project_server:
+                                from langflow.api.v1.projects_mcp_helpers import register_mcp_servers_for_project
+
+                                if project_user is not None:
+                                    reconciled_mcp_server = await register_mcp_servers_for_project(
+                                        project,
+                                        target_auth_settings,
+                                        project_user,
+                                        session,
+                                        raise_on_error=True,
+                                        # This savepoint owns the transaction; a commit inside
+                                        # would close it and break every later statement.
+                                        owns_transaction=False,
+                                    )
+                    except ApiKeyIssuanceDeniedError as denial:
+                        # A policy refused the owner an API key, as for a deployer account. That
+                        # is a decision, not a failure, and it repeats on every start. The
+                        # savepoint dropped the auth change, so the project keeps its stored auth
+                        # and only the server registration is skipped. Use project_id: the
+                        # rollback expired the project's attributes.
+                        await logger.adebug(
+                            "Skipped MCP server registration for project %s: %s",
+                            project_id,
+                            denial,
                         )
-                        if should_reconcile_project_server:
-                            from langflow.api.v1.projects_mcp_helpers import register_mcp_servers_for_project
-
-                            if project_user is not None:
-                                reconciled_mcp_server = await register_mcp_servers_for_project(
-                                    project,
-                                    target_auth_settings,
-                                    project_user,
-                                    session,
-                                    raise_on_error=True,
-                                    # This savepoint owns the transaction; a commit inside
-                                    # would close it and break every later statement.
-                                    owns_transaction=False,
-                                )
+                        get_project_sse(project_id)
+                        get_project_mcp_server(project_id)
+                        continue
 
                     if persist_reason == "auto_enable_apikey":
                         await logger.ainfo(
