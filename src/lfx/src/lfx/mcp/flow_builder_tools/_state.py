@@ -227,6 +227,19 @@ def _ensure_working_flow() -> dict:
     return flow
 
 
+def replace_working_graph(flow: dict) -> None:
+    """Make ``flow`` the working flow as the canvas does on set_flow: its nodes and edges, the old flow-level data.
+
+    Flow-level data keys such as ``harness_contract`` survive. Mutates the working-flow dict in place, since a
+    ContextVar ``.set()`` rebind is invisible to sibling tool contexts (run_flow would see the old flow).
+    """
+    working = _ensure_working_flow()
+    graph = flow["data"]
+    data = {**graph, **working.get("data", {}), "nodes": graph["nodes"], "edges": graph.get("edges", [])}
+    working.clear()
+    working.update({**flow, "data": data})
+
+
 def _find_node(flow: dict, component_id: str) -> dict | None:
     """Find a node in the flow by component ID."""
     for node in flow.get("data", {}).get("nodes", []):

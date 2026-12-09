@@ -4,8 +4,9 @@ import pytest
 from lfx.graph.graph.base import Graph
 from lfx.projects.baselines import build_slot_baseline
 from lfx.projects.bindings import FlowBinding, flow_revision, instruction_outputs
-from lfx.projects.flow_slots import binding_outputs
-from lfx.projects.registry import get_project_type, get_slot
+from lfx.projects.builtin_slots import HARNESS_BINDING_SLOTS
+from lfx.projects.flow_slots import HarnessContract, binding_outputs, harness_contract
+from lfx.projects.registry import all_slots, get_project_type, get_slot
 
 
 @pytest.mark.parametrize(
@@ -84,3 +85,39 @@ def test_loop_baseline_is_the_packaged_loop_as_blocks_and_binds_through_the_harn
             flow_id="loop", node_id=output["node_id"], output_name="last_message", revision=flow_revision(data)
         ),
     )
+
+
+@pytest.mark.parametrize("slot", [slot for slot in all_slots() if slot.default_flow_ref], ids=lambda slot: slot.name)
+def test_every_baseline_meets_its_slot_contract(slot):
+    outputs, reason = slot.check_outputs(slot.build_baseline()["data"])
+    assert outputs
+    assert reason is None
+
+
+def test_a_slot_flow_without_its_terminal_output_fails_with_the_slot_hint():
+    data = build_slot_baseline("builtin:compaction")["data"]
+    data["nodes"] = [node for node in data["nodes"] if node["data"]["type"] == "CompactionInput"]
+    data["edges"] = []
+    assert get_slot("Compactor").check_outputs(data) == ([], get_slot("Compactor").validation_hint)
+
+
+@pytest.mark.parametrize("field_name", ["system_prompt", "hooks", "context_strategy", "compaction", "tool_policy"])
+def test_a_baseline_stamp_names_its_slot_and_field(field_name):
+    slot = HARNESS_BINDING_SLOTS[field_name]
+    assert harness_contract(slot.build_baseline()["data"]) == HarnessContract(slot, field_name)
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        None,
+        "Compactor",
+        {"slot": "Compactor"},
+        {"slot": "Compactor", "field_name": ""},
+        {"slot": "Compactor", "field_name": ["compaction"]},
+        {"slot": "NotASlot", "field_name": "compaction"},
+        {"slot": ["Compactor"], "field_name": "compaction"},
+    ],
+)
+def test_a_stamp_without_a_registered_slot_or_a_field_is_no_stamp(stamp):
+    assert harness_contract({"nodes": [], "edges": [], "harness_contract": stamp}) is None

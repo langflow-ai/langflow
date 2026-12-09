@@ -20,7 +20,7 @@ from lfx.io import MessageTextInput, Output
 from lfx.log.logger import logger
 from lfx.schema import Data
 
-from ._state import _emit, _ensure_working_flow, emit_tool_start
+from ._state import _emit, emit_tool_start, replace_working_graph
 
 _DESCRIPTION_PREVIEW_CHARS = 140
 
@@ -156,11 +156,8 @@ class UseTemplate(Component):
             "description": template.get("description", ""),
             "data": flow_data,
         }
-        # Same proposal gate as build_flow: mutate the working flow in place (a
-        # ContextVar rebind is invisible to sibling tools), then emit set_flow.
-        working = _ensure_working_flow()
-        working.clear()
-        working.update(flow)
+        # Same proposal gate as build_flow: swap the working graph, then emit set_flow.
+        replace_working_graph(flow)
         _emit("set_flow", flow=flow)
 
         node_types = _node_types(flow)

@@ -91,21 +91,31 @@ def loop_structural_caveat(issues: list[str]) -> str:
     )
 
 
-async def verify_loop_structure(
+def slot_contract_caveat(slot: str, issues: list[str]) -> str:
+    """Honest, specific caveat for a harness slot flow that still misses its contract."""
+    detail = _redact("; ".join(issues))
+    return (
+        f"This flow fills the {slot} slot of an agent harness, so I checked it against the slot's contract "
+        f"instead of running it, and it looks incomplete: {detail}"
+    )
+
+
+async def verify_structure(
     *,
     flow: dict,
     validate_fn: Callable[[dict], list[str]],
     fix_fn: Callable[[str], Awaitable[dict | None]],
+    caveat_fn: Callable[[list[str]], str],
     max_attempts: int = MAX_FLOW_VERIFICATION_ATTEMPTS,
 ) -> FlowVerificationResult:
-    """Validate a cyclic flow's structure (no execution), retrying fixable gaps.
+    """Check a flow that cannot be run here with ``validate_fn``, retrying fixable gaps.
 
-    A loop can't be run to completion safely, so instead of executing it we
-    check its wiring. On failure the agent is asked to repair the exact
-    missing connections and the flow is re-validated, bounded by
-    ``max_attempts`` fix turns. A structurally sound loop is delivered as
-    ready; one still incomplete after the cap is delivered with an explicit
-    "incomplete — connect X" caveat, never as a confident success.
+    A cyclic loop may hang, and a harness slot flow needs its harness, so
+    instead of executing the flow we check it. On failure the agent is asked
+    to repair the exact issues and the flow is re-checked, bounded by
+    ``max_attempts`` fix turns. A sound flow is delivered as ready; one still
+    incomplete after the cap is delivered with ``caveat_fn``'s caveat, never
+    as a confident success.
     """
     current = flow
     issues = validate_fn(current)
@@ -124,7 +134,7 @@ async def verify_loop_structure(
 
     if not issues:
         return FlowVerificationResult(FlowVerificationStatus.PASSED, attempt, None, current)
-    return FlowVerificationResult(FlowVerificationStatus.NEEDS_CAVEAT, attempt, loop_structural_caveat(issues), current)
+    return FlowVerificationResult(FlowVerificationStatus.NEEDS_CAVEAT, attempt, caveat_fn(issues), current)
 
 
 def _flow_fingerprint(flow: dict) -> str:

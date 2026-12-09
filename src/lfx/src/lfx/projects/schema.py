@@ -67,6 +67,14 @@ class SlotDefinition:
     origin_key: str = ""
     origin_binding_key: str = "binding"
 
+    @property
+    def label(self) -> str:
+        return self.binding_label or self.name
+
+    @property
+    def hint(self) -> str:
+        return self.validation_hint or "Configure required inputs and connect a compatible terminal output."
+
     def binding_contract(self):
         """Return the binding model, output discovery and validator. Load code only on use."""
         msg = "This field does not yet support flow bindings."
@@ -75,6 +83,15 @@ class SlotDefinition:
     def binding_outputs(self, data: dict) -> list[dict]:
         _, discover, _ = self.binding_contract()
         return discover(data)
+
+    def check_outputs(self, data: dict) -> tuple[list[dict], str | None]:
+        """The graph's binding outputs and None, or no outputs and why. Never runs component code."""
+        try:
+            outputs = self.binding_outputs(data)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            # Saved code and arbitrary payload content must never leak through parser exceptions.
+            return [], self.hint
+        return (outputs, None) if outputs else ([], self.hint)
 
     def validate_binding(self, data: dict, binding: FlowBinding) -> None:
         model, _, validate = self.binding_contract()

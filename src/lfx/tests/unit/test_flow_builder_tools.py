@@ -400,6 +400,23 @@ class TestBuildFlowFromSpec:
         assert get_working_flow() is bound, "build_flow rebound the ContextVar instead of mutating in place"
         assert len(bound["data"]["nodes"]) == 2, bound["data"]["nodes"]
 
+    def test_build_replaces_the_graph_and_keeps_the_slot_flow_stamp(self):
+        # The canvas swaps only nodes and edges on set_flow. The working flow must too, or a headless run saves
+        # the slot flow without its harness_contract and the delivery gate no longer knows the slot.
+        contract = {"slot": "Compactor", "field_name": "compaction"}
+        reset_working_flow()
+        init_working_flow({"name": "X", "data": {"nodes": [], "edges": [], "harness_contract": contract}}, "fid")
+
+        comp = BuildFlowFromSpec()
+        comp.set(spec="name: Test\nnodes:\n  A: ChatInput\n  B: ChatOutput\nedges:\n  A.message -> B.input_value")
+        result = comp.build_flow()
+        assert "built successfully" in result.data["text"], result.data
+
+        data = get_working_flow()["data"]
+        assert data["harness_contract"] == contract
+        assert [node["data"]["type"] for node in data["nodes"]] == ["ChatInput", "ChatOutput"]
+        assert len(data["edges"]) == 1
+
     def test_single_node_spec_is_not_rejected_as_orphan(self):
         # Bug: a legitimate 1-component spec (no edges possible) was
         # rejected by the orphan guard, dead-ending the agent into an

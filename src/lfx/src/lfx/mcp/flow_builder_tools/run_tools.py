@@ -27,6 +27,7 @@ from ._state import (
     emit_tool_start,
     get_working_flow,
     isolate_flow_run_context,
+    replace_working_graph,
 )
 
 
@@ -188,11 +189,7 @@ class BuildFlowFromSpec(Component):
                 f"Flow '{result['name']}' built successfully "
                 f"({result['node_count']} nodes, {result['edge_count']} edges)."
             )
-            # Mutate the working-flow dict in place: a ContextVar `.set()` rebind is
-            # invisible to sibling tool contexts (run_flow would see the old flow).
-            working = _ensure_working_flow()
-            working.clear()
-            working.update(result["flow"])
+            replace_working_graph(result["flow"])
             _emit("set_flow", flow=result["flow"])
         return Data(data=result)
 

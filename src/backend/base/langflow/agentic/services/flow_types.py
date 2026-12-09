@@ -91,6 +91,19 @@ Fix the flow so it runs end to end: correct the wiring, the component choice, th
 or add the missing model on the Agent. Then rebuild the flow with the build tool. Do not just \
 describe the fix — actually apply it."""
 
+# Fed back to the agent when a harness slot flow misses its slot's contract. A slot flow is checked, not
+# run, because it takes its model and inputs from the harness and a run outside the harness fails.
+SLOT_FLOW_RETRY_TEMPLATE = """This flow fills the {slot} slot of an agent harness and must end in a {output} \
+output. It was checked against the slot's contract instead of being run, and it does not meet it yet:
+
+{error}
+
+The harness passes in the model and the inputs, so do not add a model of your own unless the slot asks \
+for one. Fix the flow, then rebuild it with the build tool. Do not just describe the fix, apply it.
+
+If the user explicitly asked for this flow to stay incomplete, leave it exactly as it is and change \
+nothing. Their instruction wins, and they will be told the flow is incomplete."""
+
 EXECUTION_RETRY_TEMPLATE = """The previous attempt to generate a component failed during flow execution.
 
 ERROR:
