@@ -8,7 +8,12 @@ import type {
   Viewport,
 } from "@xyflow/react";
 import type { SaveFlowOptions } from "@/hooks/flows/use-save-flow";
-import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
+import type {
+  AllNodeType,
+  EdgeFieldMapping,
+  EdgeType,
+  FlowType,
+} from "@/types/flow";
 import type { Message } from "@/types/messages";
 import type { BuildStatus, EventDeliveryType } from "../../../constants/enums";
 import type { LogsLogType, VertexBuildTypeAPI } from "../../api";
@@ -214,7 +219,12 @@ export type FlowStoreType = {
   getFilterComponent: string;
   rightClickedNodeId: string | null;
   setRightClickedNodeId: (nodeId: string | null) => void;
-  onConnect: (connection: Connection) => void;
+  /**
+   * Adds an edge for the connection. A connection that can pass only one
+   * field of its output opens the field picker instead, unless the mapping
+   * to store is given.
+   */
+  onConnect: (connection: Connection, fieldMapping?: EdgeFieldMapping) => void;
   unselectAll: () => void;
   playgroundPage: boolean;
   setPlaygroundPage: (playgroundPage: boolean) => void;

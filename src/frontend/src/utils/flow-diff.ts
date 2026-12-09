@@ -1,6 +1,7 @@
 import i18n from "@/i18n";
 import type { APITemplateType, InputFieldType } from "@/types/api";
 import type { AllNodeType, EdgeType } from "@/types/flow";
+import { formatFieldPath, readFieldMapping } from "@/utils/field-mapping";
 
 /**
  * Describing a graph difference in words people can act on.
@@ -170,6 +171,15 @@ const edgeEndpoints = (
   target: changeOwnerName(nodes.get(edge.target)),
 });
 
+/** The mapped path an edge passes, or words for the whole output. */
+const mappingPathText = (edge: EdgeType): string => {
+  if (edge.data?.fieldMapping === undefined) {
+    return i18n.t("multiEdit.change.wholeOutput");
+  }
+  const mapping = readFieldMapping(edge.data.fieldMapping);
+  return mapping ? formatFieldPath(mapping.path) : EMPTY_VALUE;
+};
+
 const movedOnCanvas = (base: AllNodeType, next: AllNodeType): boolean =>
   Math.round(base.position?.x ?? 0) !== Math.round(next.position?.x ?? 0) ||
   Math.round(base.position?.y ?? 0) !== Math.round(next.position?.y ?? 0);
@@ -307,6 +317,39 @@ export const diffGraphs = (base: Graph, next: Graph): FlowChange[] => {
         key: "multiEdit.change.edgeAdded",
         params: { source, target },
       },
+    });
+  }
+
+  // A changed field mapping keeps the edge id, so it is neither added nor
+  // removed. Without its own entry the dialog could not offer it at all.
+  for (const [id, edge] of nextEdges) {
+    const previous = baseEdges.get(id);
+    if (!previous) continue;
+    const before = renderValue(previous.data?.fieldMapping);
+    const after = renderValue(edge.data?.fieldMapping);
+    if (before === after) continue;
+    const { source, target } = edgeEndpoints(edge, allNodes);
+    const beforePath = mappingPathText(previous);
+    const afterPath = mappingPathText(edge);
+    changes.push({
+      id: `edge:${id}:fieldMapping`,
+      targetKey: `edge:${id}`,
+      targetKind: "edge",
+      targetId: id,
+      badge: "modified",
+      label: `${source} → ${target}`,
+      owner: `${source} → ${target}`,
+      sentence:
+        beforePath !== afterPath
+          ? {
+              key: "multiEdit.change.edgeMappingShort",
+              params: { source, target, before: beforePath, after: afterPath },
+            }
+          : {
+              key: "multiEdit.change.edgeMappingLong",
+              params: { source, target },
+            },
+      detail: { before, after },
     });
   }
 

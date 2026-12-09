@@ -4,6 +4,8 @@ import NodeInputInfo from "@/CustomNodes/GenericNode/components/NodeInputInfo";
 import useHandleOnNewValue from "@/CustomNodes/hooks/use-handle-new-value";
 import IconComponent from "@/components/common/genericIconComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
+import MappedFieldChip from "@/components/core/fieldMapping/MappedFieldChip";
+import { findMappedEdge } from "@/components/core/fieldMapping/resolve-field-mapping";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/constants/constants";
 import { isFieldTweakable } from "@/modals/apiModal/utils/api-exposure-rules";
@@ -53,6 +55,13 @@ export default function InspectionPanelParameterRow({
             edge.targetHandle &&
             scapeJSONParse(edge.targetHandle)?.fieldName === name,
         ),
+      [data.id, name],
+    ),
+  );
+
+  const hasFieldMapping = useFlowStore(
+    useCallback(
+      (state) => findMappedEdge(state.edges, data.id, name) !== undefined,
       [data.id, name],
     ),
   );
@@ -137,6 +146,9 @@ export default function InspectionPanelParameterRow({
         <span className="truncate text-xs text-muted-foreground">
           {previewLabel}: {defaultText}
         </span>
+        {hasFieldMapping && (
+          <MappedFieldChip nodeId={data.id} fieldName={name} />
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <ShadTooltip

@@ -27,6 +27,8 @@ import {
   MAX_ZOOM,
   MIN_ZOOM,
 } from "@/components/core/canvasControlsComponent/fit-view-options";
+import FieldMappingDialog from "@/components/core/fieldMapping/FieldMappingDialog";
+import { fieldMappingAfterReconnect } from "@/components/core/fieldMapping/resolve-field-mapping";
 import { FlowBuilderWelcomeMount } from "@/components/core/flowBuilderWelcome/flow-builder-welcome-mount";
 import {
   ConflictBanner,
@@ -57,6 +59,7 @@ import { nodeColorsName } from "@/utils/styleUtils";
 import { isSupportedNodeTypes } from "@/utils/utils";
 import ExportModal from "../../../../modals/exportModal";
 import useAlertStore from "../../../../stores/alertStore";
+import { useFieldMappingStore } from "../../../../stores/fieldMappingStore";
 import useFlowStore from "../../../../stores/flowStore";
 import useFlowsManagerStore from "../../../../stores/flowsManagerStore";
 import { useShortcutsStore } from "../../../../stores/shortcuts";
@@ -70,6 +73,7 @@ import type {
   NoteNodeType,
 } from "../../../../types/flow";
 import {
+  connectionNeedsFieldMapping,
   generateFlow,
   generateNodeFromFlow,
   getNodeId,
@@ -214,6 +218,9 @@ export default function Page({
     (state) => state.setLastCopiedSelection,
   );
   const onConnect = useFlowStore((state) => state.onConnect);
+  const openFieldMapping = useFieldMappingStore(
+    (state) => state.openFieldMapping,
+  );
   const setRightClickedNodeId = useFlowStore(
     (state) => state.setRightClickedNodeId,
   );
@@ -614,6 +621,12 @@ export default function Page({
   const onConnectMod = useCallback(
     (params: Connection) => {
       if (effectiveLocked) return;
+      // A connection that needs a field only opens the picker here. The
+      // picker takes the undo snapshot when it adds the edge.
+      if (connectionNeedsFieldMapping(params)) {
+        onConnect(params);
+        return;
+      }
       takeSnapshot();
       onConnect(params);
       track("New Component Connection Added");
@@ -826,15 +839,27 @@ export default function Page({
   const onEdgeUpdate = useCallback(
     (oldEdge: EdgeType, newConnection: Connection) => {
       if (isValidConnection(newConnection, nodes, edges)) {
+        const mapping = fieldMappingAfterReconnect(
+          oldEdge,
+          newConnection,
+          useFlowStore.getState().nodes,
+        );
+        if (mapping.needsPicker) {
+          // The new input can take only one field. The old edge is removed
+          // when the drag ends, and the picker adds the new one.
+          openFieldMapping({ mode: "create", connection: newConnection });
+          return;
+        }
         edgeUpdateSuccessful.current = true;
         oldEdge.data = {
           targetHandle: scapeJSONParse(newConnection.targetHandle!),
           sourceHandle: scapeJSONParse(newConnection.sourceHandle!),
+          ...(mapping.fieldMapping && { fieldMapping: mapping.fieldMapping }),
         };
         setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
       }
     },
-    [setEdges],
+    [setEdges, openFieldMapping],
   );
 
   const onEdgeUpdateEnd = useCallback((_, edge: Edge): void => {
@@ -1133,6 +1158,7 @@ export default function Page({
               {helperLineEnabled && <HelperLines helperLines={helperLines} />}
             </ReactFlow>
             <FlowBuildingComponent />
+            <FieldMappingDialog />
             {bannerVisible && (
               <div
                 className={`pointer-events-none absolute inset-0 z-50 ${bannerExiting ? "agent-badge-exit" : "agent-badge-enter"}`}

@@ -64,6 +64,7 @@ import type {
   updateEdgesHandleIdsType,
 } from "../types/utils/reactflowUtils";
 import { canMigrateChatOutputInput } from "./chat-output-migration";
+import { canMapConnection } from "./field-mapping";
 import {
   cleanMcpConfig,
   type MCPServerValue,
@@ -455,6 +456,86 @@ export function unselectAllNodesEdges(nodes: Node[], edges: Edge[]) {
   });
 }
 
+/**
+ * Whether the output's types fit the input, so the edge can pass the whole
+ * output. Loop feedback targets compare against the loop's output types.
+ */
+export function handleTypesMatch(
+  sourceHandleObject: sourceHandleType,
+  targetHandleObject: targetHandleType,
+): boolean {
+  // Check if target is an loop input (loop component)
+  const isLoopInput = !!targetHandleObject.output_types;
+
+  // For loop inputs, check if source types match any of the configured target output_types
+  // (which already includes original type + loop_types from the output configuration)
+  // Backward compatibility: old flows may have Data/DataFrame types that need to match JSON/Table
+  const loopInputTypeCheck =
+    isLoopInput &&
+    (typesAreCompatible(
+      sourceHandleObject.output_types,
+      targetHandleObject.output_types || [],
+    ) ||
+      typeIsCompatibleWith(
+        sourceHandleObject.dataType,
+        targetHandleObject.output_types || [],
+      ));
+  return Boolean(
+    typeIsCompatibleWith(
+      sourceHandleObject.dataType,
+      targetHandleObject.inputTypes || [],
+    ) ||
+      loopInputTypeCheck ||
+      (targetHandleObject.output_types &&
+        !loopInputTypeCheck &&
+        (typeIsCompatibleWith(
+          sourceHandleObject.dataType,
+          targetHandleObject.output_types || [],
+        ) ||
+          typesAreCompatible(
+            sourceHandleObject.output_types,
+            targetHandleObject.output_types || [],
+          ))) ||
+      typesAreCompatible(
+        sourceHandleObject.output_types,
+        targetHandleObject.inputTypes || [],
+      ) ||
+      typeIsCompatibleWith(sourceHandleObject.dataType, [
+        targetHandleObject.type,
+      ]) ||
+      sourceHandleObject.output_types.some((t) =>
+        typeIsCompatibleWith(t, [targetHandleObject.type]),
+      ),
+  );
+}
+
+/**
+ * True when a connection is allowed only as a field mapping: the output is
+ * structured, the input can take a mapped value, and their types don't match.
+ * Such a connection must not become an edge until a field is chosen.
+ */
+export function connectionNeedsFieldMapping(
+  connection: Connection,
+  nodes?: AllNodeType[],
+): boolean {
+  const { sourceHandle, targetHandle } = connection;
+  if (!sourceHandle || !targetHandle) return false;
+  try {
+    const sourceHandleObject: sourceHandleType = scapeJSONParse(sourceHandle);
+    const targetHandleObject: targetHandleType = scapeJSONParse(targetHandle);
+    return (
+      !handleTypesMatch(sourceHandleObject, targetHandleObject) &&
+      canMapConnection(
+        sourceHandleObject,
+        targetHandleObject,
+        nodes || useFlowStore.getState().nodes,
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isValidConnection(
   connection: Connection,
   nodes?: AllNodeType[],
@@ -497,48 +578,11 @@ export function isValidConnection(
     return null;
   };
 
-  // Check if target is an loop input (loop component)
-  const isLoopInput = !!targetHandleObject.output_types;
-
-  // For loop inputs, check if source types match any of the configured target output_types
-  // (which already includes original type + loop_types from the output configuration)
-  // Backward compatibility: old flows may have Data/DataFrame types that need to match JSON/Table
-  const loopInputTypeCheck =
-    isLoopInput &&
-    (typesAreCompatible(
-      sourceHandleObject.output_types,
-      targetHandleObject.output_types || [],
-    ) ||
-      typeIsCompatibleWith(
-        sourceHandleObject.dataType,
-        targetHandleObject.output_types || [],
-      ));
+  // A structured output may also feed an input whose types don't match, by
+  // passing one field of it. The edge then needs a field mapping.
   if (
-    typeIsCompatibleWith(
-      sourceHandleObject.dataType,
-      targetHandleObject.inputTypes || [],
-    ) ||
-    loopInputTypeCheck ||
-    (targetHandleObject.output_types &&
-      !loopInputTypeCheck &&
-      (typeIsCompatibleWith(
-        sourceHandleObject.dataType,
-        targetHandleObject.output_types || [],
-      ) ||
-        typesAreCompatible(
-          sourceHandleObject.output_types,
-          targetHandleObject.output_types || [],
-        ))) ||
-    typesAreCompatible(
-      sourceHandleObject.output_types,
-      targetHandleObject.inputTypes || [],
-    ) ||
-    typeIsCompatibleWith(sourceHandleObject.dataType, [
-      targetHandleObject.type,
-    ]) ||
-    sourceHandleObject.output_types.some((t) =>
-      typeIsCompatibleWith(t, [targetHandleObject.type]),
-    )
+    handleTypesMatch(sourceHandleObject, targetHandleObject) ||
+    canMapConnection(sourceHandleObject, targetHandleObject, nodesArray)
   ) {
     const targetNode = nodesArray.find((node) => node.id === target!);
     const targetNodeDataNode = targetNode?.data?.node;
@@ -1614,6 +1658,8 @@ export function reconnectEdges(
     }
     if (newSourceHandle && newTargetHandle) {
       edge.data = {
+        // Keep the rest of the edge's data, such as its field mapping.
+        ...edge.data,
         sourceHandle: newSourceHandle,
         targetHandle: newTargetHandle,
       };
