@@ -374,6 +374,11 @@ def test_fetch_sorts_alphabetically():
         ("http://localhost:8000/v1", "http://localhost:8000/v1/models"),
         ("http://localhost:8000/", "http://localhost:8000/v1/models"),
         ("https://api.groq.com/openai/v1", "https://api.groq.com/openai/v1/models"),
+        ("https://api.sarvam.ai/v2", "https://api.sarvam.ai/v2/models"),
+        ("https://api.sarvam.ai/v2/", "https://api.sarvam.ai/v2/models"),
+        # A host named like a version is still a bare host.
+        ("http://v2", "http://v2/v1/models"),
+        ("http://v2:8000/", "http://v2:8000/v1/models"),
     ],
 )
 def test_fetch_models_url_normalization(base_url, expected):

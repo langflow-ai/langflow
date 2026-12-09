@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from lfx.base.embeddings.embeddings_class import EmbeddingsWithModels
 from lfx.base.models.model_utils import (
@@ -49,6 +50,18 @@ def _env_if_allowed(key: str) -> str | None:
     return os.environ.get(key)
 
 
+def _has_api_version_suffix(url: str) -> bool:
+    """Return True when the URL's last path segment is an API version such as v1 or v2.
+
+    Only the path is inspected, so a bare host named like a version (``http://v2``)
+    still counts as having no version.
+    """
+    last = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
+    if not last:
+        return False
+    return last[0] in "vV" and last[1:].isdigit()
+
+
 def _apply_registered_provider_connection(provider: str, user_id: UUID | str | None, kwargs: dict[str, Any]) -> None:
     """Apply a bundle-registered provider's non-secret connection variables to ``kwargs``.
 
@@ -89,7 +102,10 @@ def _apply_registered_provider_connection(provider: str, user_id: UUID | str | N
             if isinstance(base_url_suffix, str) and base_url_suffix:
                 normalized_suffix = f"/{base_url_suffix.strip('/')}"
                 value = value.rstrip("/")
-                if not value.endswith(normalized_suffix):
+                # An explicit version in the base URL (e.g. /v2) wins over a version
+                # suffix (e.g. /v1); a non-version suffix (e.g. /openai) is still appended.
+                keeps_explicit_version = _has_api_version_suffix(normalized_suffix) and _has_api_version_suffix(value)
+                if not value.endswith(normalized_suffix) and not keeps_explicit_version:
                     value = f"{value}{normalized_suffix}"
         kwargs[langchain_param] = value
     if default_headers:
