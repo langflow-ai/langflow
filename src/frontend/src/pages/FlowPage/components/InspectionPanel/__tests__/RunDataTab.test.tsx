@@ -349,6 +349,51 @@ describe("RunDataTab", () => {
     );
   });
 
+  it("shows the error section with a Redacted badge when the error text is masked", async () => {
+    setRecord(
+      RUN_A,
+      "Parser-ab12c",
+      1,
+      recorded(RUN_A, "Parser-ab12c", [
+        build({
+          status: "error",
+          error: { value: null, annotations: [{ path: [], kind: "redacted" }] },
+        }),
+      ]),
+    );
+
+    renderTab();
+
+    const error = await screen.findByTestId("run-data-error-text");
+    expect(error).toHaveTextContent("Redacted");
+    expect(error.querySelector("pre")).toBeNull();
+  });
+
+  it("shows a shortened error with a Truncated badge and the original length", async () => {
+    setRecord(
+      RUN_A,
+      "Parser-ab12c",
+      1,
+      recorded(RUN_A, "Parser-ab12c", [
+        build({
+          status: "error",
+          error: {
+            value: "ValueError: bad",
+            annotations: [
+              { path: [], kind: "truncated", original_length: 9000 },
+            ],
+          },
+        }),
+      ]),
+    );
+
+    renderTab();
+
+    const error = await screen.findByTestId("run-data-error-text");
+    expect(error).toHaveTextContent("9000");
+    expect(error).toHaveTextContent("ValueError: bad");
+  });
+
   it("shows a Redacted badge without the value and a Truncated badge with the length", async () => {
     setRecord(
       RUN_A,

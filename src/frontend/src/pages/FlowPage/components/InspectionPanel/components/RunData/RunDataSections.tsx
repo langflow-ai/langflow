@@ -150,6 +150,13 @@ export default function RunDataSections({
   const parsedAny = inputs.parsed.length > 0 || outputs.parsed.length > 0;
   const inputValue = showRawText ? execution.inputs.value : inputs.value;
   const outputValue = showRawText ? execution.outputs.value : outputs.value;
+  // A masked error comes back as null with a note at its root, so a failed
+  // build whose error text was withheld still shows the section.
+  const hasError =
+    execution.error.value != null ||
+    execution.error.annotations.some(
+      (annotation) => annotation.path.length === 0,
+    );
 
   const notRecorded = useMemo(
     () => fieldsNotRecorded(template, execution.inputs.value),
@@ -194,7 +201,7 @@ export default function RunDataSections({
         </div>
       )}
 
-      {execution.error.value != null && (
+      {hasError && (
         <Section
           title={t("inspectionPanel.runData.error")}
           testId={`${testIdPrefix}-error`}
