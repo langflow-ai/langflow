@@ -1,18 +1,6 @@
-// jsdom has no Request, which a data router builds for each navigation it lets through.
-import "whatwg-fetch";
-import { act, render, screen } from "@testing-library/react";
-import { useCallback } from "react";
-import {
-  type BlockerFunction,
-  createMemoryRouter,
-  RouterProvider,
-  useBlocker,
-  useSearchParams,
-} from "react-router-dom";
 import {
   changesOnlyPinnedRun,
   flowRunPath,
-  RUN_SEARCH_PARAM,
   searchWithPinnedRun,
 } from "../run-link";
 
@@ -85,79 +73,5 @@ describe("changesOnlyPinnedRun", () => {
     ],
   ])("is false when the navigation %s", (_name, current, next) => {
     expect(changesOnlyPinnedRun(current, next)).toBe(false);
-  });
-});
-
-/** The flow page's guard, as it is wired there, with unsaved changes. */
-function GuardedCanvas() {
-  const [params, setParams] = useSearchParams();
-  const shouldBlock = useCallback<BlockerFunction>(
-    ({ currentLocation, nextLocation }) =>
-      !changesOnlyPinnedRun(currentLocation, nextLocation),
-    [],
-  );
-  const blocker = useBlocker(shouldBlock);
-  return (
-    <>
-      <p data-testid="pinned">{params.get(RUN_SEARCH_PARAM) ?? "none"}</p>
-      <p data-testid="blocker">{blocker.state}</p>
-      <button
-        type="button"
-        onClick={() =>
-          setParams(
-            (previous) => {
-              const next = new URLSearchParams(previous);
-              next.set(RUN_SEARCH_PARAM, RUN_A);
-              return next;
-            },
-            { replace: true },
-          )
-        }
-      >
-        pin
-      </button>
-    </>
-  );
-}
-
-function renderGuardedCanvas() {
-  const router = createMemoryRouter(
-    [
-      { path: "/flow/:id", element: <GuardedCanvas /> },
-      { path: "/all", element: <p>Flows</p> },
-    ],
-    { initialEntries: ["/flow/f"] },
-  );
-  render(<RouterProvider router={router} />);
-  return router;
-}
-
-describe("the flow page's unsaved-changes guard", () => {
-  it("lets pinning a run through", async () => {
-    const router = renderGuardedCanvas();
-
-    await act(async () => screen.getByRole("button", { name: "pin" }).click());
-
-    expect(screen.getByTestId("pinned")).toHaveTextContent(RUN_A);
-    expect(screen.getByTestId("blocker")).toHaveTextContent("unblocked");
-    expect(router.state.location.search).toBe(`?run=${RUN_A}`);
-  });
-
-  it("lets a run link to the open flow through", async () => {
-    const router = renderGuardedCanvas();
-
-    await act(() => router.navigate({ search: `?run=${RUN_B}` }));
-
-    expect(screen.getByTestId("pinned")).toHaveTextContent(RUN_B);
-    expect(screen.getByTestId("blocker")).toHaveTextContent("unblocked");
-  });
-
-  it("still stops leaving the flow", async () => {
-    const router = renderGuardedCanvas();
-
-    await act(() => router.navigate("/all"));
-
-    expect(screen.getByTestId("blocker")).toHaveTextContent("blocked");
-    expect(router.state.location.pathname).toBe("/flow/f");
   });
 });

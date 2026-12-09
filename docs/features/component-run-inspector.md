@@ -496,7 +496,9 @@ build. Pinning or clearing a run changes only `?run=`, so the page lets it
 through: picking a run in the selector, clearing the pin, and the canvas link
 above neither ask to save nor stop a running build. `changesOnlyPinnedRun`
 decides this. A change to the path, the hash, or any other query parameter is
-still blocked.
+still blocked. The guard is `useFlowLeaveBlocker` in
+`src/frontend/src/pages/FlowPage/hooks/use-flow-leave-blocker.ts`, which the
+flow page calls, and its tests render that hook.
 
 ### Escape in Run data overlays
 
