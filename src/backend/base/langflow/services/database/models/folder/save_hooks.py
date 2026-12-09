@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from fastapi import HTTPException
 from lfx.log.logger import logger
@@ -147,6 +148,9 @@ async def write_with_hooks(session, project, definition, *, current_user, previo
                 result.restore_version_ids[str(row.id)] = version
             row.data = deepcopy(change.data)
             row.updated_at = datetime.now(timezone.utc)
+            # A graph write takes the writer's turn, so an editor open on the flow cannot save over it.
+            row.version_token = uuid4()
+            row.last_modified_by = current_user.id
             session.add(row)
             result.flows.append(row)
         normalized = deepcopy(prepared.config)
