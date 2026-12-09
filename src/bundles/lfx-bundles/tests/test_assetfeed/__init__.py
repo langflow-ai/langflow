@@ -1,0 +1,1 @@
+"""AssetFeed bundle tests."""
