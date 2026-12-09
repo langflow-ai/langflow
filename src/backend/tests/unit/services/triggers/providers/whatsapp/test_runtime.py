@@ -578,6 +578,9 @@ async def test_event_specific_triggers_share_the_receiver_with_a_saved_combined_
     installed, trigger_owner, owned_flow, client, fake_background_service
 ):
     """One signed batch reaches every trigger whose kind wants an item, and each one runs its own flow."""
+    from langflow.api.utils.flow_utils import cascade_delete_flow
+    from langflow.services.database.models.trigger.model import TriggerSubscription
+
     await connection(trigger_owner)
     flows = [owned_flow, await new_flow(trigger_owner), await new_flow(trigger_owner)]
     components = [LEGACY, "WhatsAppOnMessageReceivedTriggerComponent", "WhatsAppOnMessageFailedTriggerComponent"]
@@ -632,6 +635,30 @@ async def test_event_specific_triggers_share_the_receiver_with_a_saved_combined_
     assert [version for version, _state in await events_of(received.id)] == ["message"]
     assert len(await events_of(combined.id)) == 5
     assert [version for version, _state in await events_of(failed.id)] == ["failed:1792700001", "failed:1792700009"]
+
+    # Deleting the combined trigger's flow hands the receiver to the failed trigger.
+    # Meta is not called, and the callback address does not change.
+    installed["requests"].clear()
+    async with session_scope() as session:
+        assert await cascade_delete_flow(session, combined.flow_id)
+    assert installed["requests"] == []
+    async with session_scope() as session:
+        row = (await session.exec(select(TriggerSubscription).where(TriggerSubscription.state != "expired"))).one()
+        assert row.trigger_id == failed.id
+    third_failure = {**failure, "id": "wamid.failed-third", "timestamp": "1792700010"}
+    assert (await signed_post(client, combined.public_id, payload(statuses=[third_failure]))).status_code == 200
+    assert len(await events_of(failed.id)) == 3
+
+    # The last enabled trigger leaving queues cleanup of the override. The paused
+    # message trigger does not keep the receiver.
+    async with session_scope() as session:
+        assert await cascade_delete_flow(session, failed.flow_id)
+        assert not (await session.exec(select(TriggerSubscription).where(TriggerSubscription.state != "expired"))).all()
+        task = (await session.exec(select(TriggerCleanup))).one()
+        assert task.provider_state["callback_url"] == installed["callback"]
+    assert (await signed_post(client, combined.public_id, batch)).status_code == 404
+    assert await run_cleanup_pass() == 1
+    assert installed["callback"] is None
 
 
 async def test_a_saved_trigger_that_was_never_enabled_neither_receives_nor_inherits_the_receiver(
