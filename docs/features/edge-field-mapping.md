@@ -36,7 +36,7 @@ don't change. An edge without `fieldMapping` passes the whole output, as before.
 | --- | --- |
 | `version` | Format version. This engine reads only `1`. A higher version stops the flow with a message that asks you to update Langflow. Defaults to `1`. |
 | `path` | A list of segments. A string is an object key. A whole number is a list index, and a negative index counts from the end, so `-1` is the last item. 1 to 32 segments. |
-| `onMissing` | `"error"` (default) stops the run when the field is missing. `"default"` uses the input's saved value instead and adds a notice to the component's log. |
+| `onMissing` | `"error"` (default) stops the run when the field is missing. `"default"` uses the input's saved value instead and adds a notice to the component's log. `"default"` is refused when the saved value is a global variable. |
 
 The path is never parsed from dotted text, so a key such as `"a.b"` or
 `"first name"` is unambiguous, and the key `"0"` differs from the index `0`.
@@ -108,9 +108,17 @@ When a component is excluded by a conditional branch, its target receives its
 own saved value, unmapped.
 
 A mapped field never loads a global variable, even when the field is set to
-one. The edge supplies the value. With `"onMissing": "default"`, the fallback is
-the field's raw saved value, so a global variable name saved there is passed as
-text.
+one. The edge supplies the value. For the same reason, a mapping with
+`"onMissing": "default"` can't fall back to a field whose saved value is a
+global variable: the component would receive the variable's name as text. The
+engine refuses that edge when it builds the graph:
+
+```text
+Cannot map a field from Event Source into Text on Recorder: its saved value is a global variable, and a mapping can't fall back to a global variable. Choose to stop with an error when the field is missing.
+```
+
+A field set to load a global variable but with no variable selected can still
+fall back. Its saved value is empty.
 
 ## Converting the value
 

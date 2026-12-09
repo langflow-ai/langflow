@@ -354,6 +354,7 @@ class TestFieldMappingEdges:
                     "to_number": {"type": "str", "input_types": ["Message"]},
                     "retries": {"type": "int"},
                     "api_key": {"type": "str", "password": True},
+                    "sender": {"type": "str", "load_from_db": True, "value": "SENDER_NUMBER"},
                 },
             },
         },
@@ -372,7 +373,7 @@ class TestFieldMappingEdges:
         flow = {**_MINIMAL_VALID, "data": {"nodes": [self._SOURCE, self._TARGET], "edges": [edge]}}
         return validate_flow_file(_write_flow(tmp_path, "flow.json", flow), level=3, skip_components=True)
 
-    @pytest.mark.parametrize("field_name", ["to_number", "retries"])
+    @pytest.mark.parametrize("field_name", ["to_number", "retries", "sender"])
     def test_valid_mapping_is_not_a_type_mismatch(self, tmp_path, field_name):
         result = self._validate(tmp_path, field_name=field_name)
 
@@ -390,6 +391,10 @@ class TestFieldMappingEdges:
             ({"output_name": "summary"}, "the summary output is not JSON or a Table, so it has no fields to map."),
             ({"field_name": "api_key"}, "api_key cannot receive a mapped value: it is a secret field."),
             ({"field_name": "missing"}, "missing cannot receive a mapped value: it is not an input of that component."),
+            (
+                {"field_name": "sender", "field_mapping": {"version": 1, "path": ["a"], "onMissing": "default"}},
+                "sender: its saved value is a global variable, and a mapping can't fall back to a global variable.",
+            ),
         ],
     )
     def test_invalid_mapping_is_an_error(self, tmp_path, kwargs, problem):

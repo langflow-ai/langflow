@@ -8,6 +8,7 @@ from lfx.graph.edge.field_mapping import (
     FieldMappingError,
     field_label,
     is_structured_output,
+    mapping_fallback_problem,
     mapping_target_problem,
     parse_field_mapping,
 )
@@ -172,10 +173,10 @@ class Edge:
                 source, target, f"its {output_label} output is not JSON or a Table, so it has no fields to map"
             )
         node = target.data.get("node", {})
-        problem = mapping_target_problem(
-            node.get("template", {}).get(self.target_param),
-            node_tool_mode=bool(node.get("tool_mode")),
-        )
+        field = node.get("template", {}).get(self.target_param)
+        problem = mapping_target_problem(field, node_tool_mode=bool(node.get("tool_mode")))
+        if problem is None and self.field_mapping is not None:
+            problem = mapping_fallback_problem(field, self.field_mapping)
         if problem:
             self._raise_unmappable(source, target, problem)
         self.valid_handles = True

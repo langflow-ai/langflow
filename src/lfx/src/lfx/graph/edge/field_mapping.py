@@ -265,6 +265,22 @@ def mapping_target_problem(field: Mapping[str, Any] | None, *, node_tool_mode: b
     return reason
 
 
+def mapping_fallback_problem(field: Mapping[str, Any] | None, mapping: FieldMapping) -> str | None:
+    """Why ``mapping`` can't fall back to this field's saved value, or None when it can.
+
+    A field with an incoming edge never loads its global variable, so falling back
+    to a saved variable would hand the component the variable's name as text.
+    """
+    if mapping.on_missing != ON_MISSING_DEFAULT or not isinstance(field, Mapping):
+        return None
+    if field.get("load_from_db") and field.get("value"):
+        return (
+            "its saved value is a global variable, and a mapping can't fall back to a global variable. "
+            "Choose to stop with an error when the field is missing"
+        )
+    return None
+
+
 def field_label(template: Mapping[str, Any], field_name: str | None) -> str:
     """The display name of a template field, falling back to its name."""
     field = template.get(field_name) if field_name else None

@@ -280,21 +280,33 @@ class Uploader:
 class TestMappedEdgeIntoGlobalVariableField:
     """A mapped field takes its value from the edge, never from a global variable named in the field."""
 
-    def _graph(self, field_mapping):
+    def _graph(self, field_mapping, *, value="SENDER_NUMBER"):
         graph = mapped_graph({"payload": {"to": "+15551234"}}, [("event_data", "text", field_mapping)], prepare=False)
         field = graph.get_vertex("recorder").data["node"]["template"]["text"]
         field["load_from_db"] = True
-        field["value"] = "SENDER_NUMBER"
-        graph.prepare()
-        return graph.get_vertex("recorder")
+        field["value"] = value
+        return graph
 
     def test_mapped_field_is_not_loaded_from_the_database(self):
-        recorder = self._graph(mapping("payload", "to"))
+        graph = self._graph(mapping("payload", "to"))
+        graph.prepare()
+        recorder = graph.get_vertex("recorder")
 
         assert "text" not in recorder.load_from_db_fields
         assert isinstance(recorder.params["text"], Vertex)
 
-    def test_mapping_that_falls_back_still_does_not_load_the_variable(self):
-        recorder = self._graph(mapping("payload", "to", on_missing="default"))
+    def test_mapping_cannot_fall_back_to_a_global_variable(self):
+        """Falling back would pass the variable's name as text, so the edge is refused when built."""
+        graph = self._graph(mapping("payload", "to", on_missing="default"))
 
-        assert "text" not in recorder.load_from_db_fields
+        with pytest.raises(ValueError, match="its saved value is a global variable") as excinfo:
+            graph.prepare()
+
+        assert str(excinfo.value).startswith("Cannot map a field from Event Source into Text on Recorder:")
+        assert str(excinfo.value).endswith("Choose to stop with an error when the field is missing.")
+
+    def test_global_variable_field_with_no_variable_can_fall_back(self):
+        graph = self._graph(mapping("payload", "to", on_missing="default"), value="")
+        graph.prepare()
+
+        assert "text" not in graph.get_vertex("recorder").load_from_db_fields

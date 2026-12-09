@@ -168,13 +168,14 @@ def _field_mapping_problem(edge: dict[str, Any], src_node: dict[str, Any], tgt_n
     from lfx.graph.edge.field_mapping import (
         FieldMappingError,
         is_structured_output,
+        mapping_fallback_problem,
         mapping_target_problem,
         parse_field_mapping,
     )
 
     edge_data = edge.get("data", {})
     try:
-        parse_field_mapping(edge_data.get("fieldMapping"))
+        mapping = parse_field_mapping(edge_data.get("fieldMapping"))
     except FieldMappingError as exc:
         return f"the mapping is not valid: {exc}."
 
@@ -189,12 +190,13 @@ def _field_mapping_problem(edge: dict[str, Any], src_node: dict[str, Any], tgt_n
     tgt_handle: dict[str, Any] = edge_data.get("targetHandle", {}) or {}
     tgt_spec = tgt_node.get("data", {}).get("node", {})
     field_name = tgt_handle.get("fieldName")
-    problem = mapping_target_problem(
-        tgt_spec.get("template", {}).get(field_name),
-        node_tool_mode=bool(tgt_spec.get("tool_mode")),
-    )
+    field = tgt_spec.get("template", {}).get(field_name)
+    problem = mapping_target_problem(field, node_tool_mode=bool(tgt_spec.get("tool_mode")))
     if problem:
         return f"{field_name} cannot receive a mapped value: {problem}."
+    problem = mapping_fallback_problem(field, mapping)
+    if problem:
+        return f"{field_name}: {problem}."
     return None
 
 
