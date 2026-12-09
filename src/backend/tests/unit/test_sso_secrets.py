@@ -91,3 +91,33 @@ def test_sso_client_secret_rejects_empty_payload(payload_index):
     assert not is_sso_client_secret_envelope(malformed)
     with pytest.raises(SSOSecretError, match="Invalid base64url data"):
         decrypt_sso_client_secret(malformed, _settings())
+
+
+def _keyed_settings(active: str, fallbacks: str = ""):
+    return SimpleNamespace(
+        auth_settings=SimpleNamespace(SECRET_KEY=SecretStr(active), SECRET_KEY_FALLBACKS=SecretStr(fallbacks))
+    )
+
+
+def test_sso_secret_under_fallback_decrypts():
+    old_key, new_key = "o" * 40, "n" * 40
+    encrypted = encrypt_sso_client_secret(_PLAINTEXT, _keyed_settings(old_key))
+
+    assert decrypt_sso_client_secret(encrypted, _keyed_settings(new_key, old_key)) == _PLAINTEXT
+
+
+def test_sso_secret_encrypts_with_active_key():
+    old_key, new_key = "o" * 40, "n" * 40
+    settings = _keyed_settings(new_key, old_key)
+    encrypted = encrypt_sso_client_secret(_PLAINTEXT, settings)
+
+    assert decrypt_sso_client_secret(encrypted, _keyed_settings(new_key)) == _PLAINTEXT
+    with pytest.raises(SSOSecretError, match="LANGFLOW_SECRET_KEY"):
+        decrypt_sso_client_secret(encrypted, _keyed_settings(old_key))
+
+
+def test_sso_secret_unknown_key_raises_sso_secret_error():
+    encrypted = encrypt_sso_client_secret(_PLAINTEXT, _keyed_settings("o" * 40))
+
+    with pytest.raises(SSOSecretError, match="LANGFLOW_SECRET_KEY"):
+        decrypt_sso_client_secret(encrypted, _keyed_settings("n" * 40, "x" * 40))
