@@ -102,17 +102,16 @@ _LISTENING = TriggerCaptureState.LISTENING.value
 _OBSERVE = TriggerCaptureMode.OBSERVE.value
 _SAMPLE_ONLY = TriggerCaptureMode.SAMPLE_ONLY.value
 
-_TURN_ON = "Turn on the trigger to listen for an event."
+#: Pending, paused, and the canvas-change pause all listen in sample-only mode,
+#: so their reasons are never a refusal. ``ready_to_resume`` still is on a
+#: trigger waiting on a reconnect: only turning it on serves it again.
 _REFUSALS: dict[TriggerReason, str] = {
-    TriggerReason.PENDING: _TURN_ON,
-    TriggerReason.PAUSED: _TURN_ON,
-    TriggerReason.READY_TO_RESUME: _TURN_ON,
-    TriggerReason.SOURCE_SETTINGS_CHANGED: _TURN_ON,
+    TriggerReason.READY_TO_RESUME: "Turn on the trigger to listen for an event.",
     TriggerReason.PAUSED_BY_ADMIN: (
         "An administrator paused this trigger. It can't listen for an event until it's resumed."
     ),
     TriggerReason.NODE_REMOVED: "This trigger's component isn't on the canvas, so it can't listen for an event.",
-    TriggerReason.CONFIG_INVALID: "Fix the trigger's settings, then turn it on to listen for an event.",
+    TriggerReason.CONFIG_INVALID: "Fix the trigger's settings, then listen again.",
     TriggerReason.NEEDS_RECONNECT: "Reconnect the trigger's connection, then turn it on to listen for an event.",
     TriggerReason.CONSENT_REQUIRED: (
         "Allow background runs for the trigger's connection, then turn it on to listen for an event."
