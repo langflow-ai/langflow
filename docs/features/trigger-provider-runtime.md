@@ -206,6 +206,12 @@ live. To retire the receiver from inside `release`, call
 `retire_subscription(session, row, trigger=None)`. Passing `None` skips the
 release step.
 
+A trigger can leave without holding the row. The sweep of unusable connections
+therefore also finds active and pending triggers of sharing providers by their
+own connection. Each one leaves through the same step as a pause, so `release`
+runs for it, and it is set to `needs_reconnect`, as the holder is. Providers
+without `release` are not affected.
+
 Deleting triggers, whether one trigger, a flow's triggers, or a user's
 triggers, first moves every active or pending trigger in the batch to `paused`.
 A `release` hook that hands the receiver only to active or pending members

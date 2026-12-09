@@ -216,6 +216,13 @@ def _shares_receivers(provider: str | None) -> bool:
     return extension is not None and extension.release is not None
 
 
+def _sharing_providers() -> list[str]:
+    """Providers whose subscriptions can be shared by several triggers."""
+    from langflow.services.triggers.providers.registry import all_providers
+
+    return sorted(extension.provider_id for extension in all_providers() if extension.release is not None)
+
+
 async def release_subscription(session: AsyncSession, row: TriggerSubscription | None, *, trigger: Trigger) -> bool:
     """Tell a sharing provider that ``trigger`` is leaving. True when ``row`` stays live.
 
@@ -459,6 +466,10 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
     A revoked connection cannot be renewed and its deliveries can no longer be
     acted on, so the subscription is retired and the trigger says why - rather
     than the trigger sitting in ``active`` while nothing arrives.
+
+    A trigger that uses a receiver another trigger holds has no row of its own,
+    so the subscription join never reaches it. Those triggers are found by
+    their own connection instead, for providers that share receivers only.
     """
     statement = (
         select(TriggerSubscription, Connection)
@@ -488,6 +499,52 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
         )
     if rows:
         await session.flush()
+    retired += await _release_unusable_members(session)
+    return retired
+
+
+async def _release_unusable_members(session: AsyncSession) -> int:
+    """Release live triggers of sharing providers whose own connection is unusable.
+
+    Such a trigger fails the provider's membership checks, so it silently stops
+    receiving. It leaves the receiver the way a revoked connection makes it
+    leave in ``revoke_for_connection``, and says why.
+    """
+    from langflow.services.triggers.locking import lock_trigger
+
+    providers = _sharing_providers()
+    if not providers:
+        return 0
+    live = [TriggerState.ACTIVE.value, TriggerState.PENDING.value]
+    identifiers = (
+        await session.exec(
+            select(Trigger.id)
+            .join(Connection, col(Connection.id) == col(Trigger.connection_id))
+            .where(
+                col(Trigger.provider).in_(providers),
+                col(Trigger.state).in_(live),
+                col(Connection.status).in_(sorted(_UNUSABLE_CONNECTION_STATUSES)),
+            )
+            .order_by(col(Trigger.id))
+        )
+    ).all()
+    retired = 0
+    for identifier in identifiers:
+        row = await lock_trigger(session, identifier)
+        if row is None or row.state not in live or row.connection_id is None:
+            continue
+        # Decide from the locked row: a rebind that committed after the read
+        # above may already have given it a usable connection.
+        connection = await session.get(Connection, row.connection_id, populate_existing=True)
+        if connection is None or connection.status not in _UNUSABLE_CONNECTION_STATUSES:
+            continue
+        retired += await revoke_for_trigger(session, trigger_id=identifier)
+        await _set_trigger_state(
+            session,
+            trigger_id=identifier,
+            state=TriggerState.NEEDS_RECONNECT.value,
+            reason=_NEEDS_RECONNECT_REASON,
+        )
     return retired
 
 

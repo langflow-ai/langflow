@@ -770,6 +770,36 @@ async def test_losing_the_holders_connection_hands_the_receiver_on(shared, membe
     assert await _cleanups() == []
 
 
+async def test_a_member_that_lost_its_connection_is_released_and_told_to_reconnect(
+    shared, member, make_trigger, trigger_owner
+) -> None:
+    """The sweep reaches members that hold no row, not only the holder."""
+    revoked = await _connection(trigger_owner, status="revoked")
+    holder = await member()
+    stranded = await member(connection_id=revoked)
+    row = await _receiver_row(shared, holder=holder)
+    # A provider without shared receivers is left exactly as before.
+    unshared = await make_trigger(kind="schedule", provider="other", config={}, connection_id=revoked)
+
+    async with session_scope() as session:
+        assert await subscriptions.revoke_unusable_connections(session) == 0
+
+    async with session_scope() as session:
+        assert (await session.get(Trigger, stranded)).state == "needs_reconnect"
+        assert (await session.get(Trigger, holder)).state == "active"
+        assert (await session.get(Trigger, unshared)).state == "active"
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept.state == "active"
+        assert kept.trigger_id == holder
+    assert shared.state.released == [(None, stranded)]
+    assert await _cleanups() == []
+
+    async with session_scope() as session:
+        # A second sweep finds nothing left to do.
+        assert await subscriptions.revoke_unusable_connections(session) == 0
+    assert shared.state.released == [(None, stranded)]
+
+
 @pytest.mark.parametrize("shares", [True, False], ids=["released", "no-release-hook"])
 async def test_a_pause_during_provisioning_goes_through_release(shared, member, monkeypatch, shares) -> None:
     if not shares:
