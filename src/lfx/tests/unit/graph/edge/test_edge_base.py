@@ -143,6 +143,14 @@ class TestMappedEdgeValidation:
         with pytest.raises(ValueError, match="the connection uses a legacy format"):
             Edge(graph.get_vertex("source"), graph.get_vertex("recorder"), edge)
 
+    def test_legacy_component_source_refuses_mappings(self):
+        """Only a ComponentVertex reads results per edge, which is where the mapping is applied."""
+        graph, edge = _edge_data("event_data", "text", mapping("payload"))
+        graph.get_vertex("source").data["node"]["template"]["_type"] = "CustomComponent"
+
+        with pytest.raises(ValueError, match="Event Source is a legacy component"):
+            Edge(graph.get_vertex("source"), graph.get_vertex("recorder"), edge)
+
     def test_cycle_edges_keep_their_mapping(self):
         """An edge into or out of a component in a loop still reads its value through the mapping."""
         edge = _build("event_data", "count", mapping("payload", "count"), edge_class=CycleEdge)
