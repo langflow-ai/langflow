@@ -104,6 +104,8 @@ async def test_other_callers_do_not_get_the_stored_error(run_component):
     assert events[-1]["type"] == "RUN_ERROR"
     assert events[-1]["message"] == "Workflow execution failed."
     assert _chat_errors(events) == [("Workflow execution failed.", False)]
+    # Neither the chat mirror nor the non-fatal notice may carry the raw error.
+    assert "boom" not in json.dumps(events)
     assert "Traceback" not in json.dumps(events)
 
 

@@ -198,6 +198,89 @@ async def test_owner_error_event_keeps_the_blocked_model(monkeypatch):
     assert "gpt-4.1-mini" in sent[0]
 
 
+async def _send_component_error(component: Component) -> Message | None:
+    try:
+        msg = "/srv/app/secret.py: connection refused"
+        raise RuntimeError(msg)
+    except RuntimeError as e:
+        return await component.send_error(
+            exception=e,
+            session_id="test_session",
+            trace_name="test_trace",
+            source=Source(id="test_id", display_name="Chat Output", source="Chat Output"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_error_event_hides_details_from_a_caller_without_detailed_errors(monkeypatch):
+    """The stream gets the terminal event's generic sentence; the stored owner diagnostic keeps the detail."""
+    sent = _record_sent_messages(monkeypatch)
+    component = ComponentForTesting()
+    component.set_event_manager(create_default_event_manager(asyncio.Queue()))
+    component._vertex = MagicMock(graph=MagicMock(expose_error_details=False, flow_id=None), data=None)
+
+    stored = await _send_component_error(component)
+
+    assert len(sent) == 1
+    assert "Workflow execution failed." in sent[0]
+    assert "connection refused" not in sent[0]
+    assert "/srv/app/secret.py" not in sent[0]
+    assert "Traceback" not in sent[0]
+    assert stored is not None
+    assert "connection refused" in str(stored.text)
+
+
+@pytest.mark.asyncio
+async def test_error_event_keeps_details_for_a_caller_with_detailed_errors(monkeypatch):
+    sent = _record_sent_messages(monkeypatch)
+    component = ComponentForTesting()
+    component.set_event_manager(create_default_event_manager(asyncio.Queue()))
+    component._vertex = MagicMock(graph=MagicMock(expose_error_details=True, flow_id=None), data=None)
+
+    await _send_component_error(component)
+
+    assert len(sent) == 1
+    assert "connection refused" in sent[0]
+    assert "Traceback" in sent[0]
+
+
+@pytest.mark.asyncio
+async def test_redacted_error_event_keeps_its_id_on_an_ephemeral_run():
+    """A run that stores no messages still gives the event an id, as send_message does."""
+    from lfx.memory.flow_context import reset_messages_persist, set_messages_persist
+
+    sent: list = []
+    event_manager = create_default_event_manager(asyncio.Queue())
+    event_manager.register_event("on_error", "error", callback=lambda manager, event_type, data: sent.append(data))  # noqa: ARG005
+    component = ComponentForTesting()
+    component.set_event_manager(event_manager)
+    component._vertex = MagicMock(graph=MagicMock(expose_error_details=False, flow_id=None), data=None)
+
+    token = set_messages_persist(False)
+    try:
+        await _send_component_error(component)
+    finally:
+        reset_messages_persist(token)
+
+    assert len(sent) == 1
+    assert sent[0]["text"].strip() == "Workflow execution failed."
+    assert sent[0].get("id")
+
+
+@pytest.mark.asyncio
+async def test_error_event_without_a_caller_policy_is_unchanged(monkeypatch):
+    """Runtimes that never set a caller policy, such as lfx serve, keep the full error."""
+    sent = _record_sent_messages(monkeypatch)
+    component = ComponentForTesting()
+    component.set_event_manager(create_default_event_manager(asyncio.Queue()))
+
+    await _send_component_error(component)
+
+    assert len(sent) == 1
+    assert "connection refused" in sent[0]
+    assert "Traceback" in sent[0]
+
+
 @pytest.mark.asyncio
 async def test_component_build_results():
     """Test that build_results correctly generates output results and artifacts for defined outputs.

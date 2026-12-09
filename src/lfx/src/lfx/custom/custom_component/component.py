@@ -2730,15 +2730,35 @@ class Component(CustomComponent):
             source=source,
             context_note=context_note,
         )
+        # The API sets the caller's error policy on the graph: True for the flow's
+        # owner, False for anyone else (a public visitor, a signed-in non-owner, a
+        # delegated caller). A runtime that never sets it, such as lfx serve, keeps
+        # the full error for every failure except the typed ones below.
+        expose_error_details = getattr(getattr(self, "graph", None), "expose_error_details", None)
         client_error = None
-        if self._event_manager is not None and not getattr(getattr(self, "graph", None), "expose_error_details", False):
+        untyped_error = False
+        if self._event_manager is not None and not expose_error_details:
             client_error = _delegated_client_error(exception)
+            if client_error is None and expose_error_details is False:
+                # The same sentence the build's terminal error event sends this caller.
+                client_error = RuntimeError(_SAFE_WORKFLOW_ERROR_MESSAGE)
+                untyped_error = True
         if client_error is not None:
             # Keep the durable owner diagnostic, but never send its policy keys,
-            # connection handles, blocked model or traceback to delegated/public consumers.
+            # connection handles, blocked model, raw error or traceback to
+            # delegated/public consumers.
             if self._should_skip_message(error_message):
                 return None
             self._ensure_message_required_fields(error_message)
+            # An untyped error used to go through send_message, so its event keeps
+            # what send_message gave it: an in-memory ID on an ephemeral run, and the
+            # stored message's error flag. A stored error has error=False, which a v2
+            # stream reads as a non-fatal notice and keeps out of a non-owner's chat.
+            # Only the content changes.
+            from lfx.memory.flow_context import should_persist_messages
+
+            if untyped_error and not should_persist_messages() and not error_message.has_id():
+                error_message.id = nanoid.generate()
             stored_message = await self._store_message(error_message)
             self._stored_message_id = stored_message.get_id()
             client_message = ErrorMessage(
@@ -2749,6 +2769,8 @@ class Component(CustomComponent):
                 source=source,
                 include_traceback=False,
             )
+            if untyped_error:
+                client_message.error = stored_message.error
             await self._send_message_event(client_message, id_=self._stored_message_id)
             self.status = stored_message
             return stored_message
@@ -2846,6 +2868,10 @@ class Component(CustomComponent):
             str: The formatted error message with component display name.
         """
         return f"[Component: {self.display_name or self.__class__.__name__}] {message}"
+
+
+# Mirrors ``SAFE_WORKFLOW_ERROR_MESSAGE`` in ``langflow.api.utils.execution_errors``.
+_SAFE_WORKFLOW_ERROR_MESSAGE = "Workflow execution failed."
 
 
 def _delegated_client_error(exception: BaseException) -> BaseException | None:

@@ -124,6 +124,107 @@ async def test_anonymous_public_policy_error_stream_hides_policy_key_and_traceba
     assert "/lfx/" not in events.text
 
 
+# What Chat Output raises when nothing is connected to it.
+_RAW_COMPONENT_ERROR = "Input data cannot be None"
+
+
+async def _create_public_flow_with_failing_component(client, json_memory_chatbot_no_llm, headers) -> str:
+    """A public flow whose lone Chat Output has nothing connected, so its build fails."""
+    flow_data = json.loads(json_memory_chatbot_no_llm)
+    flow_data["data"]["nodes"] = [node for node in flow_data["data"]["nodes"] if node["data"]["type"] == "ChatOutput"]
+    flow_data["data"]["edges"] = []
+    flow_data["access_type"] = "PUBLIC"
+    created = await client.post("api/v1/flows/", json=flow_data, headers=headers)
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+def _component_error_events(events_text: str) -> list[dict]:
+    """The error events the failing component sends itself, not the build's terminal error."""
+    payloads = [json.loads(line) for line in events_text.splitlines() if line.strip()]
+    return [
+        payload["data"]
+        for payload in payloads
+        if payload.get("event") == "error" and ((payload["data"].get("properties") or {}).get("source") or {}).get("id")
+    ]
+
+
+def _error_details(error: dict) -> dict:
+    """The error content of an error event, wherever its block sits."""
+    return next(
+        content
+        for block in error["content_blocks"]
+        for content in block.get("contents") or []
+        if content.get("type") == "error"
+    )
+
+
+def _assert_component_error_is_redacted(events_text: str) -> None:
+    errors = _component_error_events(events_text)
+    assert errors, events_text
+    for error in errors:
+        # The same sentence the terminal error event gives a caller without detailed errors.
+        assert error["text"].strip() == "Workflow execution failed."
+        details = _error_details(error)
+        assert details["traceback"] == ""
+        assert "Workflow execution failed." in details["reason"]
+    assert _RAW_COMPONENT_ERROR not in events_text
+    assert "Traceback" not in events_text
+    assert "/lfx/" not in events_text
+
+
+@pytest.mark.no_blockbuster
+async def test_anonymous_public_component_error_stream_hides_traceback(
+    client, json_memory_chatbot_no_llm, logged_in_headers
+):
+    flow_id = await _create_public_flow_with_failing_component(client, json_memory_chatbot_no_llm, logged_in_headers)
+    client.cookies.clear()
+    client.cookies.set("client_id", str(uuid4()))
+
+    response = await client.post(f"api/v1/build_public_tmp/{flow_id}/flow", json={})
+    assert response.status_code == 200, response.text
+    events = await client.get(f"api/v1/build_public_tmp/{response.json()['job_id']}/events")
+    assert events.status_code == 200, events.text
+
+    _assert_component_error_is_redacted(events.text)
+
+
+@pytest.mark.no_blockbuster
+async def test_logged_in_non_owner_component_error_stream_hides_traceback(
+    client, json_memory_chatbot_no_llm, logged_in_headers, user_two
+):
+    flow_id = await _create_public_flow_with_failing_component(client, json_memory_chatbot_no_llm, logged_in_headers)
+    login = await client.post(
+        "api/v1/login",
+        data={"username": user_two.username, "password": "hashed_password"},  # pragma: allowlist secret
+    )
+    assert login.status_code == 200, login.text
+    visitor_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    # A public flow stays buildable by any signed-in user through the ordinary build route.
+    response = await client.post(f"api/v1/build/{flow_id}/flow", json={}, headers=visitor_headers)
+    assert response.status_code == 200, response.text
+    events = await client.get(f"api/v1/build/{response.json()['job_id']}/events", headers=visitor_headers)
+    assert events.status_code == 200, events.text
+
+    _assert_component_error_is_redacted(events.text)
+
+
+@pytest.mark.no_blockbuster
+async def test_owner_component_error_stream_keeps_traceback(client, json_memory_chatbot_no_llm, logged_in_headers):
+    flow_id = await _create_public_flow_with_failing_component(client, json_memory_chatbot_no_llm, logged_in_headers)
+
+    response = await client.post(f"api/v1/build/{flow_id}/flow", json={}, headers=logged_in_headers)
+    assert response.status_code == 200, response.text
+    events = await client.get(f"api/v1/build/{response.json()['job_id']}/events", headers=logged_in_headers)
+    assert events.status_code == 200, events.text
+
+    errors = _component_error_events(events.text)
+    assert errors, events.text
+    assert all(_RAW_COMPONENT_ERROR in error["text"] for error in errors)
+    assert all("Traceback" in _error_details(error)["traceback"] for error in errors)
+
+
 def test_shared_vertex_event_hides_restored_credential_params() -> None:
     """The raw V1 end_vertex payload must not echo the owner key used at runtime."""
     from langflow.api.build import _vertex_build_data_for_event
