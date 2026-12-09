@@ -1,7 +1,12 @@
 import { useCallback } from "react";
 import { useLocation, useParams } from "react-router-dom";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
-import { flowRunPath, searchWithPinnedRun } from "@/pages/FlowPage/run-link";
+import {
+  flowRunPath,
+  RUN_SEARCH_PARAM,
+  searchWithPinnedRun,
+} from "@/pages/FlowPage/run-link";
+import { showRunDataPanel } from "@/pages/FlowPage/show-run-data";
 
 /**
  * Opens a run in the canvas run inspector: the flow page with the run pinned
@@ -20,10 +25,15 @@ export function useInspectRunOnCanvas(): (
 
   return useCallback(
     (flowId: string, runId: string) => {
-      if (flowId === currentFlowId) {
-        navigate({ search: searchWithPinnedRun(search, runId) });
-      } else {
+      if (flowId !== currentFlowId) {
         navigate(flowRunPath(flowId, runId));
+      } else if (new URLSearchParams(search).get(RUN_SEARCH_PARAM) === runId) {
+        // The run is pinned already, so the link would not change the URL and
+        // the `?run=` sync would not show the panel. Show it here. Navigating
+        // to the same address would also trip the flow page's leave guard.
+        showRunDataPanel();
+      } else {
+        navigate({ search: searchWithPinnedRun(search, runId) });
       }
     },
     [currentFlowId, navigate, search],

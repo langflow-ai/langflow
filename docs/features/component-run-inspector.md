@@ -474,6 +474,10 @@ The link closes the drawer, then navigates:
   flow, it opens `/flow/<flow ID>?run=<job ID>`.
 - From the trigger's own canvas, it changes only the query string. The folder
   route and any other query parameters stay, and the canvas does not reload.
+- From the trigger's own canvas with that run already pinned, it does not
+  navigate. The address would not change, so the `?run=` sync would not react,
+  and the flow page's leave guard would treat the navigation as leaving. The
+  button calls `showRunDataPanel` instead, the helper the sync also uses.
 
 Either way the `?run=` link pins the run, selects the **Run data** tab, and
 shows the inspection panel, as described in
