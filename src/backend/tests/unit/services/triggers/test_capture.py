@@ -262,6 +262,40 @@ async def test_cancel_ends_the_window_once(make_trigger) -> None:
     assert restarted.id != started.id
 
 
+async def test_a_writer_holding_a_stale_read_cannot_end_a_window_again(make_trigger) -> None:
+    """The guard on ``state = 'listening'`` is what keeps one end per window.
+
+    Every other test here re-reads the window before writing, and that read
+    already finds nothing to end. This writer read the window while it was open
+    and writes after a cancel ended it, as a dispatcher does when the builder
+    cancels between its lookup and its update. Its update must change nothing.
+    """
+    trigger_id = await make_trigger(**WEBHOOK)
+    started, _ = await _start(trigger_id)
+    event_id = await _append(trigger_id, "delivery")
+    async with session_scope() as session:
+        stale = await capture.open_capture(session, trigger_id)
+    assert stale is not None
+
+    async with session_scope() as session:
+        assert await capture.cancel_capture(session, trigger_id=trigger_id) is not None
+    async with session_scope() as session:
+        ended_twice = await capture._finish(
+            session,
+            stale,
+            state=TriggerCaptureState.CAPTURED,
+            end_reason=None,
+            ended_at=datetime.now(timezone.utc),
+            event_id=event_id,
+        )
+
+    assert ended_twice is False
+    ended = await _capture(started.id)
+    assert ended.state == TriggerCaptureState.CANCELED.value
+    assert ended.end_reason == capture.END_REASON_CANCELED
+    assert ended.event_id is None
+
+
 async def test_canceling_an_expired_window_records_a_timeout(make_trigger) -> None:
     trigger_id = await make_trigger(**WEBHOOK)
     started, _ = await _start(trigger_id)
