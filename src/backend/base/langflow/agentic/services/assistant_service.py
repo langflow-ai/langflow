@@ -568,9 +568,10 @@ def _reconcile_flow_updates(
     auto_apply_flow: bool,
     saw_set_flow: bool,
     saw_run: bool,
+    saw_save: bool,
     last_set_flow: dict | None,
     set_flow_applied: bool,
-) -> tuple[list[dict], bool, bool, bool, dict | None, bool]:
+) -> tuple[list[dict], bool, bool, bool, bool, dict | None, bool]:
     """Decide which flow_update events to emit, applying the build+run rule.
 
     A ``flow_ran`` event means the agent ACTUALLY executed the flow this
@@ -590,7 +591,9 @@ def _reconcile_flow_updates(
     - ``set_flow_applied`` guards against ever emitting it twice.
 
     ``flow_ran`` is an internal signal and is never forwarded to the
-    frontend (it has no canvas reducer).
+    frontend (it has no canvas reducer). Neither is ``project_saved``, which
+    a project tool emits when it saves the project config: the canvas did
+    not change, but the turn acted.
 
     Args:
         updates: The freshly drained event batch.
@@ -598,25 +601,27 @@ def _reconcile_flow_updates(
             (compound, or a prior ``flow_ran`` this turn).
         saw_set_flow: Whether a ``set_flow`` was seen this turn.
         saw_run: Whether a ``flow_ran`` was seen this turn.
+        saw_save: Whether a ``project_saved`` was seen this turn.
         last_set_flow: The most recent ``set_flow`` update dict (for late
             re-application), or ``None``.
         set_flow_applied: Whether a ``set_flow`` was already emitted with
             ``auto_apply`` (so it is never duplicated).
 
     Returns:
-        ``(events_to_emit, auto_apply_flow, saw_set_flow, saw_run,
+        ``(events_to_emit, auto_apply_flow, saw_set_flow, saw_run, saw_save,
         last_set_flow, set_flow_applied)`` — the events to forward and the
         carried state for the next batch.
     """
     if any(u.get("action") == "flow_ran" for u in updates):
         saw_run = True
         auto_apply_flow = True
+    saw_save = saw_save or any(u.get("action") == "project_saved" for u in updates)
 
     events: list[dict] = []
     for update in updates:
         action = update.get("action")
-        if action == "flow_ran":
-            continue  # internal-only signal; the canvas has no reducer for it
+        if action in ("flow_ran", "project_saved"):
+            continue  # internal-only signals; the canvas has no reducer for them
         if action == "set_flow":
             saw_set_flow = True
             last_set_flow = update
@@ -633,7 +638,7 @@ def _reconcile_flow_updates(
         events.append(reapply)
         set_flow_applied = True
 
-    return events, auto_apply_flow, saw_set_flow, saw_run, last_set_flow, set_flow_applied
+    return events, auto_apply_flow, saw_set_flow, saw_run, saw_save, last_set_flow, set_flow_applied
 
 
 async def execute_flow_with_validation_streaming(
@@ -1095,6 +1100,8 @@ async def execute_flow_with_validation_streaming(
             # agent ran the flow this turn (`flow_ran`) → the built flow
             # MUST land on the canvas, never inferred from prompt wording.
             saw_run = False
+            # A project tool saved the project config this turn (`project_saved`): the turn acted off the canvas.
+            saw_save = False
             last_set_flow: dict | None = None
             set_flow_applied = False
             swap_requested = True
@@ -1111,6 +1118,7 @@ async def execute_flow_with_validation_streaming(
                 has_flow_updates = False
                 saw_set_flow = False
                 saw_run = False
+                saw_save = False
                 last_set_flow = None
                 set_flow_applied = False
                 # aclosing guarantees the async generator is closed on every exit path
@@ -1141,6 +1149,7 @@ async def execute_flow_with_validation_streaming(
                                     auto_apply_flow,
                                     saw_set_flow,
                                     saw_run,
+                                    saw_save,
                                     last_set_flow,
                                     set_flow_applied,
                                 ) = _reconcile_flow_updates(
@@ -1148,6 +1157,7 @@ async def execute_flow_with_validation_streaming(
                                     auto_apply_flow=auto_apply_flow,
                                     saw_set_flow=saw_set_flow,
                                     saw_run=saw_run,
+                                    saw_save=saw_save,
                                     last_set_flow=last_set_flow,
                                     set_flow_applied=set_flow_applied,
                                 )
@@ -1309,6 +1319,7 @@ async def execute_flow_with_validation_streaming(
                         auto_apply_flow,
                         saw_set_flow,
                         saw_run,
+                        saw_save,
                         last_set_flow,
                         set_flow_applied,
                     ) = _reconcile_flow_updates(
@@ -1316,6 +1327,7 @@ async def execute_flow_with_validation_streaming(
                         auto_apply_flow=auto_apply_flow,
                         saw_set_flow=saw_set_flow,
                         saw_run=saw_run,
+                        saw_save=saw_save,
                         last_set_flow=last_set_flow,
                         set_flow_applied=set_flow_applied,
                     )
@@ -1379,6 +1391,7 @@ async def execute_flow_with_validation_streaming(
                 auto_apply_flow,
                 saw_set_flow,
                 saw_run,
+                saw_save,
                 last_set_flow,
                 set_flow_applied,
             ) = _reconcile_flow_updates(
@@ -1386,6 +1399,7 @@ async def execute_flow_with_validation_streaming(
                 auto_apply_flow=auto_apply_flow,
                 saw_set_flow=saw_set_flow,
                 saw_run=saw_run,
+                saw_save=saw_save,
                 last_set_flow=last_set_flow,
                 set_flow_applied=set_flow_applied,
             )
@@ -1503,8 +1517,8 @@ async def execute_flow_with_validation_streaming(
             # actually call its tools; if it still does nothing after the
             # retries, surface an explicit error instead of a misleading "done".
             # Q&A (question) and read-only manage_files are excluded — a
-            # text-only answer is legitimate there.
-            if is_flow_request and not has_flow_updates:
+            # text-only answer is legitimate there. A project save is an action too.
+            if is_flow_request and not has_flow_updates and not saw_save:
                 # Re-prompting a ≤13B open-weights model is predictably futile
                 # (zero native tool calls under this prompt) — fail fast.
                 if is_probably_small_model(model_name) or attempt >= total_attempts - 1:

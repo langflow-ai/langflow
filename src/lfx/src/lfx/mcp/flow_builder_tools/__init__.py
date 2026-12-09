@@ -18,6 +18,8 @@ responsibility-scoped submodules.
                        (orchestration + run helpers)
   - ``template_tools`` — ListTemplates / UseTemplate (starter projects,
                        proposed via the same ``set_flow`` gate)
+  - ``project_tools``: ListSlots / BindSlots / UpdateProjectConfig (the
+                       open flow's project, saved on the server)
 
 Importing from ``lfx.mcp.flow_builder_tools`` keeps the original public
 surface — every prior caller's ``from lfx.mcp.flow_builder_tools import X``
@@ -54,6 +56,7 @@ from .mutate_tools import (
     ConnectComponents,
     RemoveComponent,
 )
+from .project_tools import BindSlots, ListSlots, UpdateProjectConfig
 from .read_tools import (
     DescribeComponentType,
     DescribeFlowIO,
@@ -70,6 +73,7 @@ from .template_tools import ListTemplates, UseTemplate
 
 __all__ = [
     "AddComponent",
+    "BindSlots",
     "BuildFlowFromSpec",
     "ConfigureComponent",
     "ConnectComponents",
@@ -77,12 +81,14 @@ __all__ = [
     "DescribeFlowIO",
     "GenerateComponent",
     "GetFieldValue",
+    "ListSlots",
     "ListTemplates",
     "ProposeFieldEdit",
     "ProposePlan",
     "RemoveComponent",
     "RunFlow",
     "SearchComponentTypes",
+    "UpdateProjectConfig",
     "UseTemplate",
     "drain_flow_events",
     "emit_tool_start",

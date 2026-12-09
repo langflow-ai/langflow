@@ -269,8 +269,13 @@ async def run_assistant_and_persist(
             # whatever a person saved in the meantime and told nobody -- measured:
             # a human saved, the run finished, and the human's edit was simply
             # gone. Refusing instead turns silent loss into something the caller
-            # can see and re-run.
-            claimed = await claim_version_token(session, flow, reviewed_version_token)
+            # can see and re-run. A project tool that rewrote this flow during
+            # the run loaded the saved graph into the working flow along with
+            # its new token, so the run claims that token instead.
+            synced_token = working_snapshot.get("version_token") if working_snapshot else None
+            claimed = await claim_version_token(
+                session, flow, UUID(synced_token) if synced_token else reviewed_version_token
+            )
         flow_data = working_snapshot["data"] if working_snapshot else canvas.data
         # Headless MCP has no UI to apply an edit_field review proposal, so apply
         # each to the working flow here or the text edit is dropped (Bug #13641).

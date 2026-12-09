@@ -10,6 +10,7 @@ from lfx.components.models_and_agents import AgentComponent
 from lfx.graph import Graph
 from lfx.mcp.flow_builder_tools import (
     AddComponent,
+    BindSlots,
     BuildFlowFromSpec,
     ConfigureComponent,
     ConnectComponents,
@@ -17,12 +18,14 @@ from lfx.mcp.flow_builder_tools import (
     DescribeFlowIO,
     GenerateComponent,
     GetFieldValue,
+    ListSlots,
     ListTemplates,
     ProposeFieldEdit,
     ProposePlan,
     RemoveComponent,
     RunFlow,
     SearchComponentTypes,
+    UpdateProjectConfig,
     UseTemplate,
 )
 
@@ -229,6 +232,10 @@ in a [Current flow on canvas: ...] block. Read it carefully.
 When that block names a Slot, the flow is a harness slot flow. It runs inside its harness \
 and must end in the slot's output. The harness passes in the model and the inputs, so do not \
 add a model of its own unless the slot asks for one.
+
+In a harness project, change the Agent's Instructions, model, tools and runtime controls with \
+`update_project_config`, not by editing the Agent on the canvas. Once a slot flow meets its slot's \
+contract and is saved, bind it with `bind_slots`; `list_slots` shows the slots and what each one binds.
 
 **`propose_plan` is OPTIONAL, not a gate.** Default to acting: for a clear,
 specified request — even a multi-step one ("create a component that does X,
@@ -548,6 +555,9 @@ async def build_toolkit() -> list:
         RunFlow(),
         ListTemplates(),
         UseTemplate(),
+        ListSlots(),
+        BindSlots(),
+        UpdateProjectConfig(),
     ]
     tools: list = []
     for component in canvas_components:

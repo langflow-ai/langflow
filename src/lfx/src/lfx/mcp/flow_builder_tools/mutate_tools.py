@@ -81,7 +81,7 @@ class AddComponent(Component):
         flow = _ensure_working_flow()
         try:
             provider_id = _registry_component_provider_id(registry, self.component_type)
-            _require_allowed_model_providers({provider_id} if provider_id else set())
+            _require_allowed_model_providers({provider_id} if provider_id else set(), user_id=_current_policy_user_id())
             result = fb_add_component(flow, self.component_type, registry)
             layout_flow(flow)
             _emit("add_component", node=flow["data"]["nodes"][-1])
@@ -400,12 +400,40 @@ def _filter_registry_by_model_provider_policy(registry: dict[str, dict]) -> dict
     }
 
 
-def _require_allowed_model_providers(providers: set[str]) -> None:
+def require_allowed_model_values(template: dict, values: dict, *, user_id: str | None) -> None:
+    """Refuse ``values`` for ``template``'s model fields unless ``user_id``'s CONFIGURE policy allows their providers.
+
+    Each model value other than None must read as a list of models that each name a provider, so no value skips the
+    check. Raises ``ValueError`` for a value that does not, and ``ModelProviderPolicyError`` for a provider the policy
+    hides.
+    """
+    for name, field in template.items():
+        if values.get(name) is None or not isinstance(field, dict) or field.get("type") != "model":
+            continue
+        entries = fb_coerce_model_value(values[name])
+        readable = (
+            isinstance(entries, list)
+            and entries
+            and all(
+                isinstance(entry, dict) and isinstance(entry.get("provider"), str) and entry["provider"].strip()
+                for entry in entries
+            )
+        )
+        if not readable:
+            msg = (
+                f"{name} takes a list of models that each name a provider, "
+                'such as [{"name": "gpt-4o", "provider": "OpenAI"}].'
+            )
+            raise ValueError(msg)
+    _require_allowed_model_providers(_model_providers_in_template(template, values), user_id=user_id)
+
+
+def _require_allowed_model_providers(providers: set[str], *, user_id: str | None) -> None:
     """Require CONFIGURE policy before model values reach configuration or catalogs."""
     if not providers:
         return
     policy = resolve_model_provider_policy(
-        user_id=_current_policy_user_id(),
+        user_id=user_id,
         providers=[*get_registry_snapshot().provider_ids, *providers],
         purpose=ModelProviderPolicyPurpose.CONFIGURE,
     )
@@ -415,7 +443,9 @@ def _require_allowed_model_providers(providers: set[str]) -> None:
 
 def _check_configure_params(flow: dict, component_id: str, params: dict) -> None:
     """Refuse params that configure_component's alternate paths must not apply or propose."""
-    _require_allowed_model_providers(_model_providers_in_params(flow, component_id, params))
+    _require_allowed_model_providers(
+        _model_providers_in_params(flow, component_id, params), user_id=_current_policy_user_id()
+    )
     reject_harness_binding_inputs(component_id, params)
     node = _find_node(flow, component_id)
     if node and node["data"].get("type") == "SmartRouter":
@@ -621,7 +651,7 @@ def _mirror_model_value_into_options(flow: dict, component_id: str, params: dict
 
 def _resolve_default_model_name(provider: str, model_type: str | None = None) -> str | None:
     """Return the provider's catalog default model name of the field's kind, or None if unknown."""
-    _require_allowed_model_providers({provider})
+    _require_allowed_model_providers({provider}, user_id=_current_policy_user_id())
 
     from lfx.base.models.unified_models import get_unified_models_detailed
 

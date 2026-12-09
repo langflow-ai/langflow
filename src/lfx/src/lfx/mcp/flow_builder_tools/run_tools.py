@@ -132,6 +132,7 @@ class BuildFlowFromSpec(Component):
         # the spec by their class name.
         registry = _load_registry_user_aware()
         from .mutate_tools import (
+            _current_policy_user_id,
             _model_providers_in_flow,
             _model_providers_in_flow_spec,
             _require_allowed_model_providers,
@@ -147,7 +148,7 @@ class BuildFlowFromSpec(Component):
         else:
             configured_providers = _model_providers_in_flow_spec(self.spec, registry)
         try:
-            _require_allowed_model_providers(configured_providers)
+            _require_allowed_model_providers(configured_providers, user_id=_current_policy_user_id())
         except ModelProviderPolicyError as exc:
             logger.warning("build_flow blocked by model-provider policy: %s", exc)
             return Data(data={"error": str(exc), "text": str(exc)})
@@ -168,7 +169,9 @@ class BuildFlowFromSpec(Component):
             result["text"] = error_msg
         elif "flow" in result:
             try:
-                _require_allowed_model_providers(_model_providers_in_flow(result["flow"], registry))
+                _require_allowed_model_providers(
+                    _model_providers_in_flow(result["flow"], registry), user_id=_current_policy_user_id()
+                )
             except ModelProviderPolicyError as exc:
                 logger.warning("built flow blocked by model-provider policy: %s", exc)
                 return Data(data={"error": str(exc), "text": str(exc)})

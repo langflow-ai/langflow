@@ -230,13 +230,13 @@ def _ensure_working_flow() -> dict:
 def replace_working_graph(flow: dict) -> None:
     """Make ``flow`` the working flow as the canvas does on set_flow: its nodes and edges, the old flow-level data.
 
-    Flow-level data keys such as ``harness_contract`` survive. Mutates the working-flow dict in place, since a
-    ContextVar ``.set()`` rebind is invisible to sibling tool contexts (run_flow would see the old flow).
+    Flow-level data keys such as ``harness_contract`` survive, and so do the top-level keys ``flow`` does not set,
+    such as the flow's ``name`` and the ``version_token`` a project save hands over. Mutates the working-flow dict in
+    place, since a ContextVar ``.set()`` rebind is invisible to sibling tool contexts (run_flow would see the old flow).
     """
     working = _ensure_working_flow()
     graph = flow["data"]
     data = {**graph, **working.get("data", {}), "nodes": graph["nodes"], "edges": graph.get("edges", [])}
-    working.clear()
     working.update({**flow, "data": data})
 
 

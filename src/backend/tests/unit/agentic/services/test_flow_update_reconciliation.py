@@ -30,6 +30,7 @@ def _reconcile(updates, **state):
         "auto_apply_flow": False,
         "saw_set_flow": False,
         "saw_run": False,
+        "saw_save": False,
         "last_set_flow": None,
         "set_flow_applied": False,
     }
@@ -46,7 +47,7 @@ class TestSameBatchBuildAndRun:
     """set_flow and flow_ran drained together → set_flow auto-applies."""
 
     def test_set_flow_then_flow_ran_same_batch_auto_applies(self):
-        events, auto_apply, saw_set_flow, saw_run, _last, applied = _reconcile([dict(SET_FLOW), dict(FLOW_RAN)])
+        events, auto_apply, saw_set_flow, saw_run, _save, _last, applied = _reconcile([dict(SET_FLOW), dict(FLOW_RAN)])
         set_flow_events = [e for e in events if e.get("action") == "set_flow"]
         assert len(set_flow_events) == 1
         assert set_flow_events[0]["auto_apply"] is True
@@ -75,14 +76,14 @@ class TestLateRunReconciliation:
 
     def test_set_flow_proposed_then_run_in_later_batch_reemits_with_auto_apply(self):
         # Batch 1: build only (no run known yet) → proposal, NOT applied.
-        ev1, auto1, saw_sf1, saw_run1, last1, applied1 = _reconcile([dict(SET_FLOW)])
+        ev1, auto1, saw_sf1, saw_run1, _save1, last1, applied1 = _reconcile([dict(SET_FLOW)])
         assert ev1[0].get("auto_apply") is not True, "no run yet → must be a proposal"
         assert applied1 is False
         assert saw_sf1 is True
 
         # Batch 2: the agent ran it. Must re-emit the remembered set_flow
         # with auto_apply so the canvas ends in the reported state.
-        ev2, _auto2, _saw_sf2, saw_run2, _last2, applied2 = _reconcile(
+        ev2, _auto2, _saw_sf2, saw_run2, _save2, _last2, applied2 = _reconcile(
             [dict(FLOW_RAN)],
             auto_apply_flow=auto1,
             saw_set_flow=saw_sf1,
@@ -97,8 +98,8 @@ class TestLateRunReconciliation:
         assert applied2 is True
 
     def test_late_reconciliation_is_idempotent_across_batches(self):
-        _ev1, a1, s1, r1, l1, ap1 = _reconcile([dict(SET_FLOW)])
-        _ev2, a2, s2, r2, l2, ap2 = _reconcile(
+        _ev1, a1, s1, r1, _save1, l1, ap1 = _reconcile([dict(SET_FLOW)])
+        _ev2, a2, s2, r2, _save2, l2, ap2 = _reconcile(
             [dict(FLOW_RAN)],
             auto_apply_flow=a1,
             saw_set_flow=s1,
@@ -124,7 +125,7 @@ class TestNoRegression:
     """The fix is strictly additive — existing behaviour is untouched."""
 
     def test_build_only_no_run_stays_a_proposal(self):
-        events, auto_apply, _saw_set_flow, saw_run, _l, applied = _reconcile([dict(SET_FLOW)])
+        events, auto_apply, _saw_set_flow, saw_run, _save, _l, applied = _reconcile([dict(SET_FLOW)])
         assert events[0].get("auto_apply") is not True
         assert auto_apply is False
         assert saw_run is False
@@ -144,14 +145,14 @@ class TestNoRegression:
         assert len([e for e in events if e.get("action") == "set_flow"]) == 1
 
     def test_incremental_edits_pass_through_untouched(self):
-        events, _a, saw_set_flow, _r, _l, _ap = _reconcile([dict(ADD)])
+        events, _a, saw_set_flow, _r, _save, _l, _ap = _reconcile([dict(ADD)])
         assert events == [ADD]
         assert saw_set_flow is False
 
     def test_incremental_edits_plus_run_no_spurious_set_flow(self):
         # Run after incremental edits (no set_flow) must NOT synthesize a
         # set_flow re-emit (nothing remembered to apply).
-        events, _a, saw_set_flow, saw_run, _l, _ap = _reconcile([dict(ADD), dict(FLOW_RAN)])
+        events, _a, saw_set_flow, saw_run, _save, _l, _ap = _reconcile([dict(ADD), dict(FLOW_RAN)])
         assert events == [ADD]
         assert saw_set_flow is False
         assert saw_run is True
@@ -160,7 +161,7 @@ class TestNoRegression:
         # Pure "run the existing flow" — no canvas mutation at all. The
         # caller relies on an empty event list to keep has_flow_updates
         # unchanged so the run-only path is not rerouted (regression).
-        events, _a, saw_set_flow, saw_run, _l, _ap = _reconcile([dict(FLOW_RAN)])
+        events, _a, saw_set_flow, saw_run, _save, _l, _ap = _reconcile([dict(FLOW_RAN)])
         assert events == []
         assert saw_set_flow is False
         assert saw_run is True
