@@ -1,10 +1,16 @@
 """Tests for parameter handler table load_from_db functionality."""
 
+import sys
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from lfx.graph.vertex.base import Vertex
 from lfx.graph.vertex.param_handler import ParameterHandler
 from lfx.schema.table import Column
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "edge"))
+from _field_mapping_components import mapped_graph, mapping
 
 
 class TestParameterHandlerTableLoadFromDb:
@@ -269,3 +275,26 @@ class Uploader:
 
     def test_invalid_source_has_no_names(self):
         assert ParameterHandler._file_input_names_from_code("def broken(:\n") == frozenset()
+
+
+class TestMappedEdgeIntoGlobalVariableField:
+    """A mapped field takes its value from the edge, never from a global variable named in the field."""
+
+    def _graph(self, field_mapping):
+        graph = mapped_graph({"payload": {"to": "+15551234"}}, [("event_data", "text", field_mapping)], prepare=False)
+        field = graph.get_vertex("recorder").data["node"]["template"]["text"]
+        field["load_from_db"] = True
+        field["value"] = "SENDER_NUMBER"
+        graph.prepare()
+        return graph.get_vertex("recorder")
+
+    def test_mapped_field_is_not_loaded_from_the_database(self):
+        recorder = self._graph(mapping("payload", "to"))
+
+        assert "text" not in recorder.load_from_db_fields
+        assert isinstance(recorder.params["text"], Vertex)
+
+    def test_mapping_that_falls_back_still_does_not_load_the_variable(self):
+        recorder = self._graph(mapping("payload", "to", on_missing="default"))
+
+        assert "text" not in recorder.load_from_db_fields

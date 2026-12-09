@@ -125,6 +125,25 @@ def _check_edge_type_compatibility(flow: dict[str, Any], result: ValidationResul
             continue
 
         output_types: list[str] = src_handle.get("output_types", [])
+        if edge.get("data", {}).get("fieldMapping") is not None:
+            # A mapped edge converts one field of the output for the input, so the
+            # type names are not expected to match. Check the mapping instead.
+            problem = _field_mapping_problem(edge, src_node, tgt_node)
+            if problem:
+                result.issues.append(
+                    _make_issue(
+                        level=_LEVEL_EDGE_TYPES,
+                        severity="error",
+                        node_id=tgt_id,
+                        node_name=_node_display_name(tgt_node),
+                        message=(
+                            f"Invalid field mapping on edge from "
+                            f"'{_node_display_name(src_node)}' -> '{_node_display_name(tgt_node)}': {problem}"
+                        ),
+                    )
+                )
+            continue
+
         src_type: str | None = output_types[0] if output_types else None
         tgt_type: str | None = tgt_handle.get("type")
 
@@ -142,6 +161,41 @@ def _check_edge_type_compatibility(flow: dict[str, Any], result: ValidationResul
                     ),
                 )
             )
+
+
+def _field_mapping_problem(edge: dict[str, Any], src_node: dict[str, Any], tgt_node: dict[str, Any]) -> str | None:
+    """Why an edge's ``fieldMapping`` cannot run, or None. Mirrors the checks in ``Edge``."""
+    from lfx.graph.edge.field_mapping import (
+        FieldMappingError,
+        is_structured_output,
+        mapping_target_problem,
+        parse_field_mapping,
+    )
+
+    edge_data = edge.get("data", {})
+    try:
+        parse_field_mapping(edge_data.get("fieldMapping"))
+    except FieldMappingError as exc:
+        return f"the mapping is not valid: {exc}."
+
+    src_handle: dict[str, Any] = edge_data.get("sourceHandle", {}) or {}
+    output_name = src_handle.get("name")
+    outputs = src_node.get("data", {}).get("node", {}).get("outputs", []) or []
+    output = next((o for o in outputs if isinstance(o, dict) and o.get("name") == output_name), None)
+    output_types = output.get("types") if output else src_handle.get("output_types")
+    if not is_structured_output(output_types):
+        return f"the {output_name or 'source'} output is not JSON or a Table, so it has no fields to map."
+
+    tgt_handle: dict[str, Any] = edge_data.get("targetHandle", {}) or {}
+    tgt_spec = tgt_node.get("data", {}).get("node", {})
+    field_name = tgt_handle.get("fieldName")
+    problem = mapping_target_problem(
+        tgt_spec.get("template", {}).get(field_name),
+        node_tool_mode=bool(tgt_spec.get("tool_mode")),
+    )
+    if problem:
+        return f"{field_name} cannot receive a mapped value: {problem}."
+    return None
 
 
 # ---------------------------------------------------------------------------

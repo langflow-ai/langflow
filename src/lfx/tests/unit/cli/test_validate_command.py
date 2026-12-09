@@ -325,6 +325,82 @@ class TestEdgeTypeCheck:
         assert type_warnings
 
 
+class TestFieldMappingEdges:
+    """An edge with ``fieldMapping`` passes one field of a JSON or Table output into an input."""
+
+    _SOURCE = {
+        "id": "trigger",
+        "data": {
+            "id": "trigger",
+            "type": "InboundWebhookTrigger",
+            "node": {
+                "display_name": "Inbound Webhook",
+                "template": {},
+                "outputs": [
+                    {"name": "trigger_event", "types": ["JSON"]},
+                    {"name": "summary", "types": ["Message"]},
+                ],
+            },
+        },
+    }
+    _TARGET = {
+        "id": "sms",
+        "data": {
+            "id": "sms",
+            "type": "SendSMS",
+            "node": {
+                "display_name": "Send SMS",
+                "template": {
+                    "to_number": {"type": "str", "input_types": ["Message"]},
+                    "retries": {"type": "int"},
+                    "api_key": {"type": "str", "password": True},
+                },
+            },
+        },
+    }
+
+    def _validate(self, tmp_path, *, field_name="to_number", output_name="trigger_event", field_mapping=None):
+        edge = {
+            "source": "trigger",
+            "target": "sms",
+            "data": {
+                "sourceHandle": {"name": output_name, "output_types": ["JSON"]},
+                "targetHandle": {"type": "int", "fieldName": field_name},
+                "fieldMapping": field_mapping or {"version": 1, "path": ["payload", "data", "from"]},
+            },
+        }
+        flow = {**_MINIMAL_VALID, "data": {"nodes": [self._SOURCE, self._TARGET], "edges": [edge]}}
+        return validate_flow_file(_write_flow(tmp_path, "flow.json", flow), level=3, skip_components=True)
+
+    @pytest.mark.parametrize("field_name", ["to_number", "retries"])
+    def test_valid_mapping_is_not_a_type_mismatch(self, tmp_path, field_name):
+        result = self._validate(tmp_path, field_name=field_name)
+
+        assert result.ok
+        assert not [i for i in result.warnings if "type mismatch" in i.message.lower()]
+
+    @pytest.mark.parametrize(
+        ("kwargs", "problem"),
+        [
+            ({"field_mapping": {"version": 1, "path": []}}, "the mapping is not valid: path is empty."),
+            (
+                {"field_mapping": {"version": 2, "path": ["a"]}},
+                "the mapping is not valid: it uses field mapping version 2",
+            ),
+            ({"output_name": "summary"}, "the summary output is not JSON or a Table, so it has no fields to map."),
+            ({"field_name": "api_key"}, "api_key cannot receive a mapped value: it is a secret field."),
+            ({"field_name": "missing"}, "missing cannot receive a mapped value: it is not an input of that component."),
+        ],
+    )
+    def test_invalid_mapping_is_an_error(self, tmp_path, kwargs, problem):
+        result = self._validate(tmp_path, **kwargs)
+
+        messages = [i.message for i in result.errors]
+        assert len(messages) == 1
+        assert messages[0].startswith("Invalid field mapping on edge from 'Inbound Webhook' -> 'Send SMS': ")
+        assert problem in messages[0]
+
+
 class TestRequiredInputs:
     def _node_with_required_field(self, has_value: bool) -> dict:  # noqa: FBT001
         return {

@@ -1,7 +1,16 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
+from lfx.graph.edge.field_mapping import (
+    FIELD_MAPPING_KEY,
+    FieldMapping,
+    FieldMappingError,
+    field_label,
+    is_structured_output,
+    mapping_target_problem,
+    parse_field_mapping,
+)
 from lfx.graph.edge.schema import EdgeData, LoopTargetHandleDict, SourceHandle, TargetHandle, TargetHandleDict
 from lfx.log.logger import logger
 from lfx.schema.schema import INPUT_FIELD_NAME
@@ -50,6 +59,7 @@ class Edge:
         self._target_handle: TargetHandleDict | str | None = None
         self._data = edge.copy()
         self.is_cycle = False
+        self.field_mapping: FieldMapping | None = None
         if data := edge.get("data", {}):
             self._source_handle = data.get("sourceHandle", {})
             self._target_handle = cast("TargetHandleDict", data.get("targetHandle", {}))
@@ -60,6 +70,10 @@ class Edge:
                         self.target_handle: TargetHandle = TargetHandle.from_loop_target_handle(
                             cast("LoopTargetHandleDict", self._target_handle)
                         )
+                    elif data.get(FIELD_MAPPING_KEY) is not None and self._target_handle.get("inputTypes", []) is None:
+                        # A mapped field may be a plain text, number, or true/false input,
+                        # which declares no input types of its own.
+                        self.target_handle = TargetHandle.model_validate({**self._target_handle, "inputTypes": []})
                     else:
                         self.target_handle = TargetHandle(**self._target_handle)
                 except Exception as e:
@@ -83,6 +97,7 @@ class Edge:
                 msg = "Target handle is not a dictionary"
                 raise ValueError(msg)
             self.target_param = self.target_handle.field_name
+            self.field_mapping = self._parse_field_mapping(data.get(FIELD_MAPPING_KEY), source, target)
             # validate handles
             self.validate_handles(source, target)
         else:
@@ -105,11 +120,65 @@ class Edge:
     def to_data(self):
         return self._data
 
+    def _field_label(self, target) -> str:
+        return field_label(target.data.get("node", {}).get("template", {}), self.target_param)
+
+    def _parse_field_mapping(self, raw, source, target) -> FieldMapping | None:
+        if raw is None:
+            return None
+        try:
+            return parse_field_mapping(raw)
+        except FieldMappingError as e:
+            msg = (
+                f"The field mapping on the connection from {source.display_name} into "
+                f"{self._field_label(target)} on {target.display_name} is not valid: {e}."
+            )
+            raise ValueError(msg) from e
+
     def validate_handles(self, source, target) -> None:
         if isinstance(self._source_handle, str) or self.source_handle.base_classes:
+            if self.field_mapping is not None:
+                self._raise_unmappable(source, target, "the connection uses a legacy format")
             self._legacy_validate_handles(source, target)
+        elif self.field_mapping is not None:
+            self._validate_mapped_handles(source, target)
         else:
             self._validate_handles(source, target)
+
+    def _raise_unmappable(self, source, target, reason: str) -> NoReturn:
+        msg = (
+            f"Cannot map a field from {source.display_name} into {self._field_label(target)} "
+            f"on {target.display_name}: {reason}."
+        )
+        raise ValueError(msg)
+
+    def _mapped_source_output(self, source) -> dict | None:
+        return next((output for output in source.outputs if output.get("name") == self.source_handle.name), None)
+
+    def _validate_mapped_handles(self, source, target) -> None:
+        """Check a mapped edge by what can be mapped, not by matching type names.
+
+        A mapping reads one field out of a JSON or Table output and converts it for
+        the input, so a JSON output may feed a text, number, or true/false input.
+        """
+        if source.data.get("node", {}).get("template", {}).get("_type") != "Component":
+            # Only a ComponentVertex reads results per edge, which is where the mapping is applied.
+            self._raise_unmappable(source, target, f"{source.display_name} is a legacy component")
+        output = self._mapped_source_output(source)
+        output_types = output.get("types") if output else self.source_handle.output_types
+        if not is_structured_output(output_types):
+            output_label = (output or {}).get("display_name") or self.source_handle.name
+            self._raise_unmappable(
+                source, target, f"its {output_label} output is not JSON or a Table, so it has no fields to map"
+            )
+        node = target.data.get("node", {})
+        problem = mapping_target_problem(
+            node.get("template", {}).get(self.target_param),
+            node_tool_mode=bool(node.get("tool_mode")),
+        )
+        if problem:
+            self._raise_unmappable(source, target, problem)
+        self.valid_handles = True
 
     def _validate_handles(self, source, target) -> None:
         if self.target_handle.input_types is None:
@@ -175,14 +244,25 @@ class Edge:
         self.source_types = state.get("source_types")
         self.target_reqs = state.get("target_reqs")
         self.matched_type = state.get("matched_type")
+        self.field_mapping = state.get("field_mapping")
 
     def validate_edge(self, source, target) -> None:
         # If the self.source_handle has base_classes, then we are using the legacy
         # way of defining the source and target handles
         if isinstance(self._source_handle, str) or self.source_handle.base_classes:
             self._legacy_validate_edge(source, target)
+        elif self.field_mapping is not None:
+            self._validate_mapped_edge(source)
         else:
             self._validate_edge(source, target)
+
+    def _validate_mapped_edge(self, source) -> None:
+        # _validate_mapped_handles has already checked both ends. Record the
+        # structured type that carries the mapped field.
+        self.source_types = [output for output in source.outputs if output["name"] == self.source_handle.name]
+        output_types = [t for output in self.source_types for t in output["types"]] or self.source_handle.output_types
+        self.valid = True
+        self.matched_type = next((t for t in output_types if is_structured_output([t])), None)
 
     def _validate_edge(self, source, target) -> None:
         # Validate that the outputs of the source node are valid inputs
@@ -264,7 +344,10 @@ class Edge:
         if (hasattr(self, "source_handle") and self.source_handle) and (
             hasattr(self, "target_handle") and self.target_handle
         ):
-            return f"{self.source_id} -[{self.source_handle.name}->{self.target_handle.field_name}]-> {self.target_id}"
+            source_name = self.source_handle.name
+            if (mapping := getattr(self, "field_mapping", None)) is not None:
+                source_name = f"{source_name}:{mapping.display_path}"
+            return f"{self.source_id} -[{source_name}->{self.target_handle.field_name}]-> {self.target_id}"
         return f"{self.source_id} -[{self.target_param}]-> {self.target_id}"
 
     def __hash__(self) -> int:
@@ -277,6 +360,7 @@ class Edge:
             self._source_handle == other._source_handle
             and self._target_handle == other._target_handle
             and self.target_param == other.target_param
+            and getattr(self, "field_mapping", None) == getattr(other, "field_mapping", None)
         )
 
     def __str__(self) -> str:
@@ -286,6 +370,10 @@ class Edge:
 class CycleEdge(Edge):
     def __init__(self, source: Vertex, target: Vertex, raw_edge: EdgeData):
         super().__init__(source, target, raw_edge)
+        if self.field_mapping is not None:
+            # honor() hands the target the source's whole built object, so a
+            # mapping could not be applied on this kind of edge.
+            self._raise_unmappable(source, target, "field mappings are not supported on connections in a loop")
         self.is_fulfilled = False  # Whether the contract has been fulfilled.
         self.result: Any = None
         self.is_cycle = True
