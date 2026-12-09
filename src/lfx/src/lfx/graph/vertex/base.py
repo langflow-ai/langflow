@@ -819,6 +819,27 @@ class Vertex:
         if isinstance(self.params[key], list):
             self.params[key].extend(result)
 
+    def _component_span_attributes(self) -> dict[str, str]:
+        """The identifiers a ``component.execute`` span carries, leaving out any that are missing.
+
+        The type is the node's catalog type, such as ``CalculatorComponent``. ``vertex_type`` is
+        the dispatch type instead, and for a component with a Tool output it is often the generic
+        ``Component``, which would put every tool component in one spanmetrics group. It is only
+        the fallback.
+
+        Everything is read with getattr so a partly built vertex still builds. The span never
+        turns a component's own result or error into an AttributeError of its own.
+        """
+        data = getattr(self, "data", None)
+        component_type = data.get("type") if isinstance(data, dict) else None
+        if not component_type:
+            component_type = getattr(self, "vertex_type", None)
+        return {
+            key: str(value)
+            for key, value in (("component.type", component_type), ("component.id", getattr(self, "id", None)))
+            if value
+        }
+
     @contextlib.contextmanager
     def _component_execution_span(self) -> Generator[None]:
         """One application span per component execution, for the operator's APM.
@@ -853,20 +874,10 @@ class Vertex:
             if flow_span is not None and flow_span.get_span_context().is_valid
             else None
         )
-        # Read with getattr so a partly built vertex still builds. The span never turns a
-        # component's own result or error into an AttributeError of its own.
-        attributes = {
-            key: str(value)
-            for key, value in (
-                ("component.type", getattr(self, "vertex_type", None)),
-                ("component.id", getattr(self, "id", None)),
-            )
-            if value is not None
-        }
         span = otel_trace.get_tracer(APPLICATION_TRACER_NAME).start_span(
             COMPONENT_EXECUTION_SPAN_NAME,
             context=context,
-            attributes=attributes,
+            attributes=self._component_span_attributes(),
         )
         status = "ok"
         try:

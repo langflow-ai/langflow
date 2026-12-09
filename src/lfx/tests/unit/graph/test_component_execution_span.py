@@ -242,6 +242,40 @@ def test_a_failing_component_reports_its_error_type_only():
     assert "payload that must not be exported" not in json.dumps(result["spans"])
 
 
+def _bare_vertex(**attrs):
+    from lfx.graph.vertex.base import Vertex
+
+    vertex = Vertex.__new__(Vertex)
+    for name, value in attrs.items():
+        setattr(vertex, name, value)
+    return vertex
+
+
+def test_the_type_is_the_catalog_type_not_the_dispatch_type():
+    """A component with a Tool output dispatches as the generic ``Component``.
+
+    Labeling the span with that would put every tool component in one spanmetrics group.
+    """
+    vertex = _bare_vertex(id="Calculator-1", data={"type": "CalculatorComponent"}, vertex_type="Component")
+
+    assert vertex._component_span_attributes() == {
+        "component.type": "CalculatorComponent",
+        "component.id": "Calculator-1",
+    }
+
+
+def test_the_dispatch_type_is_the_fallback():
+    vertex = _bare_vertex(id="node-1", data={}, vertex_type="ChatInput")
+
+    assert vertex._component_span_attributes() == {"component.type": "ChatInput", "component.id": "node-1"}
+
+
+def test_a_partly_built_vertex_still_gets_attributes_it_has():
+    """The span must not turn a build into an AttributeError of its own."""
+    assert _bare_vertex(id="node-1")._component_span_attributes() == {"component.id": "node-1"}
+    assert _bare_vertex()._component_span_attributes() == {}
+
+
 @pytest.mark.parametrize("off", ["false", "0", "no", "off", " FALSE "])
 def test_component_spans_can_be_turned_off(off):
     """Paired with the flow span, which must still export.
