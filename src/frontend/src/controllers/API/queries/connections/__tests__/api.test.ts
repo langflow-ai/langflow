@@ -28,6 +28,10 @@ it("sends a manual token replacement to the existing connection", async () => {
 });
 
 describe("listIntegrations", () => {
+  beforeEach(() => {
+    jest.mocked(api.get).mockReset();
+  });
+
   it("preserves deployment context so the Slack token method can be offered", async () => {
     jest.mocked(api.get).mockResolvedValue({
       data: { providers: [], deployment_context: "self_managed" },
@@ -35,7 +39,53 @@ describe("listIntegrations", () => {
 
     await expect(listIntegrations()).resolves.toEqual({
       providers: [],
+      restricted_providers: [],
       deployment_context: "self_managed",
     });
+    expect(api.get).toHaveBeenCalledWith("/api/v1/integrations");
+  });
+
+  it("keeps the providers an administrator turned off", async () => {
+    const jira = {
+      provider_id: "jira",
+      display_name: "Jira Cloud",
+      icon: "Jira",
+      reason: "organization_policy",
+    };
+    jest.mocked(api.get).mockResolvedValue({
+      data: { providers: [], restricted_providers: [jira] },
+    });
+
+    await expect(listIntegrations()).resolves.toMatchObject({
+      restricted_providers: [jira],
+    });
+  });
+
+  it("reads an older server without the restricted list as none", async () => {
+    jest.mocked(api.get).mockResolvedValue({ data: { providers: [] } });
+
+    await expect(listIntegrations()).resolves.toMatchObject({
+      restricted_providers: [],
+    });
+  });
+
+  it("sends the flow scope so a scoped plugin ceiling answers for that flow", async () => {
+    jest.mocked(api.get).mockResolvedValue({ data: { providers: [] } });
+
+    await listIntegrations({ provider: "slack", flowId: "flow-1" });
+
+    expect(api.get).toHaveBeenCalledWith(
+      "/api/v1/integrations?provider=slack&flow_id=flow-1",
+    );
+  });
+
+  it("sends the project scope when there is no flow", async () => {
+    jest.mocked(api.get).mockResolvedValue({ data: { providers: [] } });
+
+    await listIntegrations({ projectId: "project-1" });
+
+    expect(api.get).toHaveBeenCalledWith(
+      "/api/v1/integrations?project_id=project-1",
+    );
   });
 });

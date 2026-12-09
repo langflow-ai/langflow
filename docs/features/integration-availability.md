@@ -105,6 +105,88 @@ existing `403` or build failure.
 
 ## Clients
 
-The builder sidebar and the connection field on the canvas read this list in
-follow-up changes. They share one flow-scoped `/api/v1/integrations` query so
-the per-user metadata read limit (60 a minute by default) isn't spent per node.
+### One shared read
+
+The builder sidebar reads `/api/v1/integrations` once per open flow. The
+`useIntegrationAvailability` hook in
+`src/frontend/src/controllers/API/queries/connections/` sends the flow's
+`flow_id`, so a ceiling scoped to a workspace or project gives the same answer
+as the palette. The hook returns two things:
+
+- `available`: a map of approved providers, keyed by provider ID, with each
+  provider's display name, icon, and the caller's connection count.
+- `restricted`: the `restricted_providers` list as the server sent it.
+
+The query key includes the scope, so two flows never share an answer. Every
+caller in the same flow shares one cache entry. The entry stays fresh for 30
+seconds and isn't refetched on window focus, so the per-user metadata read
+limit (60 a minute by default) isn't spent per row or per node. Creating or
+deleting a connection invalidates every `connections` query, this one included.
+
+The sidebar skips the read when the `ENABLE_INTEGRATIONS` flag is off or no
+flow is open. An older server that omits `restricted_providers` reads as an
+empty list.
+
+### Needs a connection
+
+A sidebar row for a component that needs a connection shows a **Plug** icon.
+The row's tooltip and its accessible description say:
+
+> Needs a Slack connection. Add one from the component after you place it.
+
+The hint appears only when all of these are true:
+
+- The component has a required `connection_ref` field that names a provider.
+- The provider is in `available`.
+- The caller has no connection for that provider.
+
+An unknown provider, or a catalog that hasn't answered yet, gets no hint. The
+client doesn't guess.
+
+The hint never disables the row. The builder can still drag, click, or press
+Enter to add the component, then add a connection from its field.
+
+### Precedence on a row
+
+A row shows one reason. The first that applies wins:
+
+1. A catalog policy block.
+2. A placement constraint, such as a second Chat Input. This includes a pending
+   or denied write permission.
+3. The connection hint.
+
+A trigger component keeps its lightning icon as its only trigger marker. The
+**Plug** icon, when shown, follows it.
+
+### Turned off by your organization
+
+The Bundles section ends with a group named **Turned off by your
+organization**. It lists each entry in `restricted`, with the provider's icon,
+display name, and a lock. Each entry's tooltip and accessible description say:
+
+> Your organization has turned off Jira Cloud. Contact your administrator.
+
+An entry can be focused but can't be dragged or added. The group shows the
+provider level only, as the API does. It never names actions or the ceiling.
+
+Search matches an entry by display name or provider ID, ignoring case and
+spaces. A search that matches only turned-off providers shows the group instead
+of the "No components found" message, and opens it. A port or component filter
+hides the group, because turned-off providers have no handles to match.
+
+### Accessibility
+
+The row tooltip hangs off the outer row, which isn't focusable. So the
+focusable row and each turned-off entry carry `aria-describedby`, which points
+to a visually hidden copy of the reason. A row that can't be added also carries
+`aria-disabled="true"`. A row with no reason carries neither.
+
+### Strings
+
+The copy lives under `sidebar.integration.*` in all nine catalogs:
+
+- `needsConnection`
+- `restricted`
+- `restrictedGroup`
+
+The connection field on the canvas uses the same hook in a follow-up change.

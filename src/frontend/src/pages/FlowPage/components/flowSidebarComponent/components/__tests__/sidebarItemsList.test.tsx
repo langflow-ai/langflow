@@ -38,6 +38,21 @@ jest.mock("@/stores/utilityStore", () => ({
   useUtilityStore: jest.fn((selector) => selector({ blockedComponentTypes })),
 }));
 
+type MockAvailableProvider = {
+  providerId: string;
+  displayName: string;
+  icon: string | null;
+  connectionCount: number;
+};
+let availableProviders = new Map<string, MockAvailableProvider>();
+
+jest.mock("../../hooks/useSidebarIntegrationAvailability", () => ({
+  useSidebarIntegrationAvailability: () => ({
+    available: availableProviders,
+    restricted: [],
+  }),
+}));
+
 jest.mock("@/utils/componentConstraints", () => ({
   placementKeysOf: jest.fn((type: string) => [type]),
   getPresentComponentTypes: jest.fn(
@@ -88,6 +103,7 @@ jest.mock("../sidebarDraggableComponent", () => ({
     legacy,
     disabled,
     disabledTooltip,
+    connectionHint,
   }: {
     sectionName?: string;
     apiClass?: unknown;
@@ -103,9 +119,11 @@ jest.mock("../sidebarDraggableComponent", () => ({
     legacy?: boolean;
     disabled?: boolean;
     disabledTooltip?: string;
+    connectionHint?: string;
   }) => (
     <div
       data-testid={`draggable-${itemName}`}
+      data-connection-hint={connectionHint}
       data-section-name={sectionName}
       data-icon={icon}
       data-color={color}
@@ -196,6 +214,161 @@ describe("SidebarItemsList", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     blockedComponentTypes = new Set<string>();
+    availableProviders = new Map();
+  });
+
+  describe("Connection hint", () => {
+    const SLACK_HINT =
+      "Needs a Slack connection. Add one from the component after you place it.";
+
+    const slackConnection = {
+      type: "connection_ref",
+      required: true,
+      provider: "slack",
+      show: true,
+    };
+
+    const slackItem = (overrides: Record<string, unknown> = {}) => ({
+      display_name: "Slack: Send Message",
+      icon: "Slack",
+      error: false,
+      official: true,
+      beta: false,
+      legacy: false,
+      template: { connection: slackConnection },
+      ...overrides,
+    });
+
+    const withSlack = (connectionCount: number) => {
+      availableProviders = new Map([
+        [
+          "slack",
+          {
+            providerId: "slack",
+            displayName: "Slack",
+            icon: "Slack",
+            connectionCount,
+          },
+        ],
+      ]);
+    };
+
+    it("notes on an enabled row that the component needs a connection", () => {
+      withSlack(0);
+
+      render(
+        <SidebarItemsList
+          {...defaultProps}
+          item={{ name: "slack", icon: "Slack" }}
+          dataFilter={{ slack: { SlackSendMessage: slackItem() } }}
+        />,
+      );
+
+      const row = screen.getByTestId("draggable-SlackSendMessage");
+      expect(row).toHaveAttribute("data-connection-hint", SLACK_HINT);
+      // Discoverable and addable without a connection: the hint never
+      // disables the row.
+      expect(row).toHaveAttribute("data-disabled", "false");
+      expect(row).toHaveAttribute("data-disabled-tooltip", "");
+    });
+
+    it("drops the hint once the builder has a connection", () => {
+      withSlack(1);
+
+      render(
+        <SidebarItemsList
+          {...defaultProps}
+          item={{ name: "slack", icon: "Slack" }}
+          dataFilter={{ slack: { SlackSendMessage: slackItem() } }}
+        />,
+      );
+
+      expect(
+        screen.getByTestId("draggable-SlackSendMessage"),
+      ).not.toHaveAttribute("data-connection-hint");
+    });
+
+    it("shows no hint while the catalog has not answered", () => {
+      render(
+        <SidebarItemsList
+          {...defaultProps}
+          item={{ name: "slack", icon: "Slack" }}
+          dataFilter={{ slack: { SlackSendMessage: slackItem() } }}
+        />,
+      );
+
+      const row = screen.getByTestId("draggable-SlackSendMessage");
+      expect(row).not.toHaveAttribute("data-connection-hint");
+      expect(row).toHaveAttribute("data-disabled", "false");
+    });
+
+    it("lets a catalog block outrank the hint", () => {
+      withSlack(0);
+      blockedComponentTypes = new Set(["SlackSendMessage"]);
+
+      render(
+        <SidebarItemsList
+          {...defaultProps}
+          item={{ name: "slack", icon: "Slack" }}
+          dataFilter={{ slack: { SlackSendMessage: slackItem() } }}
+        />,
+      );
+
+      const row = screen.getByTestId("draggable-SlackSendMessage");
+      expect(row).toHaveAttribute("data-disabled", "true");
+      expect(row).toHaveAttribute(
+        "data-disabled-tooltip",
+        "Blocked by your organization's catalog policy",
+      );
+      expect(row).not.toHaveAttribute("data-connection-hint");
+    });
+
+    it("keeps the hint on an addable trigger row", () => {
+      withSlack(0);
+
+      render(
+        <SidebarItemsList
+          {...defaultProps}
+          item={{ name: "slack", icon: "Slack" }}
+          dataFilter={{
+            slack: {
+              SlackOnMessage: slackItem({
+                display_name: "Slack: On Message",
+                metadata: { trigger_kind: "slack.message" },
+              }),
+            },
+          }}
+        />,
+      );
+
+      const row = screen.getByTestId("draggable-SlackOnMessage");
+      expect(row).toHaveAttribute("data-connection-hint", SLACK_HINT);
+      expect(row).toHaveAttribute("data-disabled", "false");
+    });
+
+    it("lets a placement constraint outrank the hint", () => {
+      // Chat Input is already on the canvas (see the flow store mock).
+      withSlack(0);
+
+      render(
+        <SidebarItemsList
+          {...defaultProps}
+          dataFilter={{
+            TestCategory: {
+              ChatInput: slackItem({ display_name: "Chat Input" }),
+            },
+          }}
+        />,
+      );
+
+      const row = screen.getByTestId("draggable-ChatInput");
+      expect(row).toHaveAttribute("data-disabled", "true");
+      expect(row).toHaveAttribute(
+        "data-disabled-tooltip",
+        "Chat Input already added",
+      );
+      expect(row).not.toHaveAttribute("data-connection-hint");
+    });
   });
 
   describe("Catalog policy", () => {

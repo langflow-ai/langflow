@@ -34,6 +34,7 @@ import { CategoryGroup } from "./components/categoryGroup";
 import NoResultsMessage from "./components/emptySearchComponent";
 import FlowVersionSidebarContent from "./components/FlowVersionSidebarContent";
 import McpSidebarGroup from "./components/McpSidebarGroup";
+import { RESTRICTED_INTEGRATIONS_GROUP } from "./components/RestrictedIntegrationsGroup";
 import MemoizedSidebarGroup from "./components/sidebarBundles";
 import SidebarMenuButtons from "./components/sidebarFooterButtons";
 import { SidebarHeaderComponent } from "./components/sidebarHeader";
@@ -47,6 +48,7 @@ import { useDebouncedSearch } from "./hooks/useDebouncedSearch";
 import { useSegmentedSidebarPanel } from "./hooks/useSegmentedSidebarPanel";
 import { useSidebarFilters } from "./hooks/useSidebarFilters";
 import { useSidebarHotkeys } from "./hooks/useSidebarHotkeys";
+import { useSidebarRestrictedProviders } from "./hooks/useSidebarRestrictedProviders";
 import {
   MCP_COMPONENT_CATEGORY,
   type SidebarSearchItem,
@@ -250,6 +252,17 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     showLegacy,
   });
 
+  // Integrations an administrator turned off never reach the palette. Listing
+  // them, and matching them to a search, tells the builder why one is missing.
+  const restrictedProviders = useSidebarRestrictedProviders({
+    search: debouncedSearch,
+    isFilteringByPort:
+      filterType !== undefined ||
+      getFilterComponent !== "" ||
+      getFilterEdge.length > 0,
+  });
+  const hasRestrictedProviders = restrictedProviders.length > 0;
+
   const isCatalogPolicyEmpty = useMemo(
     () =>
       catalogGovernanceEnabled &&
@@ -296,6 +309,9 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
       const newOpenCategories = Object.keys(finalFilteredData).filter(
         (cat) => Object.keys(finalFilteredData[cat]).length > 0,
       );
+      if (debouncedSearch !== "" && hasRestrictedProviders) {
+        newOpenCategories.push(RESTRICTED_INTEGRATIONS_GROUP);
+      }
       setOpenCategories(newOpenCategories);
     }
   }, [
@@ -305,6 +321,7 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     getFilterEdge,
     setFilterComponent,
     getFilterComponent,
+    hasRestrictedProviders,
   ]);
 
   useEffect(() => {
@@ -369,8 +386,13 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     hasSearchInput,
     hasCoreComponents,
     hasMcpComponents,
-    hasBundleItems,
+    // The turned-off integrations are listed at the end of Bundles.
+    hasBundleItems: hasBundleItems || hasRestrictedProviders,
   });
+  // A search that matches only a turned-off integration still has something
+  // to say: which integration, and that an administrator turned it off.
+  const hasSidebarResults =
+    hasResults || (hasSearchInput && hasRestrictedProviders);
   const showVersions =
     ENABLE_NEW_SIDEBAR && activeSection === "versions" && sidebarOpen;
 
@@ -502,7 +524,7 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
                   </div>
                 ) : (
                   <>
-                    {hasResults ? (
+                    {hasSidebarResults ? (
                       <>
                         {showComponents && !isMcpTabActive && (
                           <CategoryGroup
@@ -560,6 +582,7 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
                             }
                             showConfig={showConfig}
                             setShowConfig={setShowConfig}
+                            restrictedProviders={restrictedProviders}
                           />
                         )}
                         {showDiscoverMore && (

@@ -9,7 +9,12 @@ import {
 import { ENABLE_NEW_SIDEBAR } from "@/customization/feature-flags";
 import type { SidebarGroupProps } from "../types";
 import { BundleItem } from "./bundleItems";
+import { RestrictedIntegrationsGroup } from "./RestrictedIntegrationsGroup";
 import { SearchConfigTrigger } from "./searchConfigTrigger";
+
+const NO_RESTRICTED_PROVIDERS: NonNullable<
+  SidebarGroupProps["restrictedProviders"]
+> = [];
 
 export const MemoizedSidebarGroup = memo(
   ({
@@ -26,6 +31,7 @@ export const MemoizedSidebarGroup = memo(
     showSearchConfigTrigger,
     showConfig,
     setShowConfig,
+    restrictedProviders = NO_RESTRICTED_PROVIDERS,
   }: SidebarGroupProps) => {
     const { t } = useTranslation();
     const sortedBundles = useMemo(() => {
@@ -68,6 +74,12 @@ export const MemoizedSidebarGroup = memo(
                 handleKeyDownInput={handleKeyDownInput}
               />
             ))}
+            <RestrictedIntegrationsGroup
+              providers={restrictedProviders}
+              openCategories={openCategories}
+              setOpenCategories={setOpenCategories}
+              handleKeyDownInput={handleKeyDownInput}
+            />
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
