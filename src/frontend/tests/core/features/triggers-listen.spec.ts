@@ -1,0 +1,122 @@
+import { expect, test } from "../../fixtures";
+import { placeWebhookTrigger } from "../../utils/trigger-canvas";
+import { installTriggerMocks } from "../../utils/trigger-mocks";
+
+const TRIGGER_ID = "trg-listen-e2e";
+
+test.describe("Listen for a test event", () => {
+  test(
+    "user listens, a real event arrives, and the drawer opens on it",
+    { tag: ["@release", "@workspace", "@api"] },
+    async ({ page }) => {
+      const server = await installTriggerMocks(page);
+      const node = await placeWebhookTrigger(page, server, {
+        triggerId: TRIGGER_ID,
+        flowName: "Partner intake",
+      });
+
+      const listen = node.getByTestId("trigger-listen");
+      await expect(listen).toHaveAttribute("data-state", "idle", {
+        timeout: 10_000,
+      });
+      await node.getByTestId("trigger-listen-start").click();
+      expect(server.writes).toContain(`POST /triggers/${TRIGGER_ID}/capture`);
+
+      // The next poll shows the open window: a status, a countdown, and Stop.
+      await expect(listen).toHaveAttribute("data-state", "listening");
+      await expect(node.getByTestId("trigger-listen-status")).toContainText(
+        "Listening for an event…",
+      );
+      await expect(node.getByRole("timer")).toContainText(/Stops in \d+:\d\d/);
+      await expect(node.getByTestId("trigger-listen-stop")).toBeVisible();
+      await expect(node.getByTestId("trigger-node-badge")).toContainText(
+        "Listening",
+      );
+
+      // A real event lands; this tab started listening, so the drawer opens
+      // on it.
+      const event = server.deliver(TRIGGER_ID, { order_id: "ord-42" });
+      const drawer = page.getByTestId("trigger-events-drawer");
+      await expect(drawer).toBeVisible({ timeout: 10_000 });
+      const row = drawer.getByTestId(`trigger-event-${event.id}`);
+      await expect(row).toHaveAttribute("aria-current", "true");
+      await expect(row.getByTestId("trigger-event-sample")).toBeVisible();
+      const payload = drawer.getByTestId("trigger-event-payload");
+      await expect(
+        payload.getByText("order_id", { exact: true }),
+      ).toBeVisible();
+      await expect(payload.getByText("ord-42")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(drawer).toBeHidden();
+
+      await expect(listen).toHaveAttribute("data-state", "captured");
+      await expect(node.getByTestId("trigger-listen-status")).toContainText(
+        "Captured an event from Webhook.",
+      );
+
+      // View sample reopens the same event.
+      await node.getByTestId("trigger-listen-view-sample").click();
+      await expect(drawer).toBeVisible();
+      await expect(
+        drawer.getByTestId(`trigger-event-${event.id}`),
+      ).toHaveAttribute("aria-current", "true");
+    },
+  );
+
+  test(
+    "user stops listening, and a window that runs out says what to check",
+    { tag: ["@release", "@workspace", "@api"] },
+    async ({ page }) => {
+      const server = await installTriggerMocks(page);
+      const node = await placeWebhookTrigger(page, server, {
+        triggerId: TRIGGER_ID,
+        flowName: "Partner intake",
+      });
+      const listen = node.getByTestId("trigger-listen");
+      const status = node.getByTestId("trigger-listen-status");
+
+      await node.getByTestId("trigger-listen-start").click();
+      await expect(listen).toHaveAttribute("data-state", "listening", {
+        timeout: 10_000,
+      });
+      await node.getByTestId("trigger-listen-stop").click();
+      expect(server.writes).toContain(`DELETE /triggers/${TRIGGER_ID}/capture`);
+      await expect(listen).toHaveAttribute("data-state", "canceled");
+      await expect(status).toContainText("Stopped listening.");
+
+      await node.getByTestId("trigger-listen-start").click();
+      await expect(listen).toHaveAttribute("data-state", "listening");
+      server.expireCapture(TRIGGER_ID);
+      await expect(listen).toHaveAttribute("data-state", "timed_out");
+      await expect(status).toContainText(
+        "No event arrived in 10 minutes. Check that Webhook is sending events to this trigger, then listen again.",
+      );
+      await expect(node.getByRole("timer")).toHaveCount(0);
+    },
+  );
+
+  test(
+    "a paused trigger keeps Listen focusable and says why it is blocked",
+    { tag: ["@release", "@workspace"] },
+    async ({ page }) => {
+      const server = await installTriggerMocks(page);
+      const node = await placeWebhookTrigger(page, server, {
+        triggerId: TRIGGER_ID,
+        flowName: "Partner intake",
+        state: "paused",
+      });
+
+      const start = node.getByTestId("trigger-listen-start");
+      await expect(start).toHaveAttribute("aria-disabled", "true", {
+        timeout: 10_000,
+      });
+      await expect(start).toHaveAccessibleDescription(
+        "Resume the trigger first.",
+      );
+      await start.click({ force: true });
+      expect(server.writes).not.toContain(
+        `POST /triggers/${TRIGGER_ID}/capture`,
+      );
+    },
+  );
+});

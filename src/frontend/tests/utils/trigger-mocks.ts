@@ -37,8 +37,31 @@ export type MockTrigger = {
   last_fired_at: string | null;
   last_error: string | null;
   admin_paused_at: string | null;
+  /** The real event a capture last caught, kept as the trigger's sample. */
+  sample_event_id: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type MockCaptureState =
+  | "listening"
+  | "captured"
+  | "canceled"
+  | "timed_out"
+  | "failed";
+
+/** One listening window, as `TriggerCaptureRead` reports it. */
+export type MockCapture = {
+  id: string;
+  trigger_id: string;
+  mode: "observe" | "sample_only";
+  state: MockCaptureState;
+  started_at: string | null;
+  expires_at: string;
+  ended_at: string | null;
+  event_id: string | null;
+  end_reason: string | null;
+  started_by_user_id: string | null;
 };
 
 export type MockTriggerEvent = {
@@ -97,12 +120,18 @@ const ACTION_ORDER = [
   "pause",
   "resume",
   "test",
+  "listen",
+  "stop_listening",
   "reconnect",
   "replay",
   "delete",
   "rotate_secret",
 ] as const;
 type Action = (typeof ACTION_ORDER)[number];
+/** `CAPTURE_UNSUPPORTED_KINDS`: kinds that never receive a provider event. */
+const CAPTURE_UNSUPPORTED_KINDS = new Set(["schedule", "listener_selftest"]);
+/** `CAPTURE_DEFAULT_TIMEOUT_S`. */
+const CAPTURE_DEFAULT_TIMEOUT_S = 600;
 
 const NOW = "2026-10-16T09:00:00Z";
 const MOCK_SIGNING_SECRET = "whsec_e2e_mock_signing_secret"; // pragma: allowlist secret
@@ -129,7 +158,7 @@ function reasonOf(row: MockTrigger): string | null {
 }
 
 /** Port of `trigger_capabilities` for an owner with write and execute access. */
-function capabilitiesOf(row: MockTrigger) {
+function capabilitiesOf(row: MockTrigger, captureOpen = false) {
   const reason = reasonOf(row);
   const runBlock = RETIRING_STATES.has(row.state) ? reason : null;
   const decisions = new Map<Action, string | null>();
@@ -140,6 +169,12 @@ function capabilitiesOf(row: MockTrigger) {
     decisions.set("resume", row.state === "dead" ? "dead" : null);
   }
   decisions.set("test", runBlock);
+  if (!CAPTURE_UNSUPPORTED_KINDS.has(row.kind)) {
+    // `_listen_block`: a capture observes ordinary delivery, so the trigger
+    // must be on. Stop stays available whatever the state.
+    if (captureOpen) decisions.set("stop_listening", null);
+    else decisions.set("listen", row.state === "active" ? null : reason);
+  }
   if (row.connection_id || CONNECTION_PROVIDERS.has(row.provider ?? "")) {
     decisions.set(
       "reconnect",
@@ -181,6 +216,7 @@ export function buildMockTrigger(
     last_fired_at: null,
     last_error: null,
     admin_paused_at: null,
+    sample_event_id: null,
     created_at: NOW,
     updated_at: NOW,
     ...overrides,
@@ -228,7 +264,19 @@ export type TriggerMockServer = {
   writes: string[];
   /** Body of every bulk request, dry runs included. */
   bulkBodies: Record<string, unknown>[];
+  /** Every listening window, newest first. */
+  captures: MockCapture[];
   upsert: (trigger: MockTrigger) => void;
+  /**
+   * A real event from the provider, the way a listener or the ingress route
+   * records one. An open capture on the trigger catches it as the sample.
+   */
+  deliver: (
+    triggerId: string,
+    payload: Record<string, unknown>,
+  ) => MockTriggerEvent;
+  /** Moves the open capture's expiry into the past, as if the window ran out. */
+  expireCapture: (triggerId: string) => void;
 };
 
 export async function installTriggerMocks(
@@ -243,7 +291,28 @@ export async function installTriggerMocks(
     ),
     writes: [],
     bulkBodies: [],
+    captures: [],
     upsert: (trigger) => server.triggers.set(trigger.id, trigger),
+    deliver: (triggerId, payload) => {
+      const row = server.triggers.get(triggerId);
+      if (!row) throw new Error(`No mock trigger ${triggerId}`);
+      const event = addEvent(row, { payload });
+      const open = openCaptureOf(row.id);
+      if (open) {
+        Object.assign(open, {
+          state: "captured",
+          event_id: event.id,
+          ended_at: new Date().toISOString(),
+          end_reason: null,
+        });
+        row.sample_event_id = event.id;
+      }
+      return event;
+    },
+    expireCapture: (triggerId) => {
+      const open = openCaptureOf(triggerId);
+      if (open) open.expires_at = new Date(Date.now() - 1000).toISOString();
+    },
   };
   const secrets = new Set<string>();
   const subscribing = new Map<string, number>();
@@ -251,6 +320,27 @@ export async function installTriggerMocks(
   const nextId = (prefix: string) => `${prefix}-${++sequence}`;
   const stamp = () =>
     new Date(Date.UTC(2026, 9, 16, 9, 0, sequence)).toISOString();
+
+  // Capture windows run on the browser's clock, so its countdown is real.
+  const newestCaptureOf = (triggerId: string) =>
+    server.captures.find((capture) => capture.trigger_id === triggerId);
+  /** `present_capture`: an open window past its expiry reads as timed out. */
+  const presentCapture = (capture: MockCapture): MockCapture =>
+    capture.state === "listening" &&
+    Date.parse(capture.expires_at) <= Date.now()
+      ? {
+          ...capture,
+          state: "timed_out",
+          ended_at: capture.expires_at,
+          end_reason: "timed_out",
+        }
+      : capture;
+  const openCaptureOf = (triggerId: string) => {
+    const newest = newestCaptureOf(triggerId);
+    return newest && presentCapture(newest).state === "listening"
+      ? newest
+      : undefined;
+  };
 
   const read = (row: MockTrigger) => ({
     ...row,
@@ -264,7 +354,11 @@ export async function installTriggerMocks(
     flow_version_id: null,
     session_policy: "per_event",
     concurrency_limit: 1,
-    ...capabilitiesOf(row),
+    capture: (() => {
+      const newest = newestCaptureOf(row.id);
+      return newest ? presentCapture(newest) : null;
+    })(),
+    ...capabilitiesOf(row, openCaptureOf(row.id) !== undefined),
   });
 
   const settleSubscription = (row: MockTrigger) => {
@@ -482,6 +576,76 @@ export async function installTriggerMocks(
           payload: { test: true, source: row.kind },
         });
         await route.fulfill({ json: event });
+        return;
+      }
+      if (sub === "events" && segments[2] && method === "GET") {
+        const event = server.events.find(
+          (candidate) =>
+            candidate.trigger_id === row.id &&
+            candidate.id === decodeURIComponent(segments[2]),
+        );
+        await route.fulfill(
+          event
+            ? { json: event }
+            : { status: 404, json: { detail: "Event not found" } },
+        );
+        return;
+      }
+      if (sub === "capture" && method === "POST") {
+        const { reason, blocked_actions } = capabilitiesOf(
+          row,
+          openCaptureOf(row.id) !== undefined,
+        );
+        const open = openCaptureOf(row.id);
+        if (open) {
+          await route.fulfill({ status: 200, json: presentCapture(open) });
+          return;
+        }
+        const refusal = CAPTURE_UNSUPPORTED_KINDS.has(row.kind)
+          ? "listen_unsupported"
+          : (blocked_actions.listen ?? null);
+        if (refusal) {
+          await route.fulfill({
+            status: 409,
+            json: {
+              detail: {
+                code: refusal,
+                message: `Cannot listen: ${reason ?? refusal}.`,
+              },
+            },
+          });
+          return;
+        }
+        const body = (request.postDataJSON() ?? {}) as { timeout_s?: number };
+        const started = Date.now();
+        const capture: MockCapture = {
+          id: nextId("cap"),
+          trigger_id: row.id,
+          mode: "observe",
+          state: "listening",
+          started_at: new Date(started).toISOString(),
+          expires_at: new Date(
+            started + (body.timeout_s ?? CAPTURE_DEFAULT_TIMEOUT_S) * 1000,
+          ).toISOString(),
+          ended_at: null,
+          event_id: null,
+          end_reason: null,
+          started_by_user_id: row.user_id,
+        };
+        server.captures.unshift(capture);
+        await route.fulfill({ status: 201, json: capture });
+        return;
+      }
+      if (sub === "capture" && method === "DELETE") {
+        const open = openCaptureOf(row.id);
+        if (open) {
+          Object.assign(open, {
+            state: "canceled",
+            ended_at: new Date().toISOString(),
+            end_reason: "canceled",
+          });
+        }
+        await route.fulfill({ status: 204, body: "" });
         return;
       }
       if (sub === "events" && method === "GET") {
