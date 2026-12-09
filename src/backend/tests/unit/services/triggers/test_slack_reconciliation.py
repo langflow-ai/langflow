@@ -445,6 +445,46 @@ async def test_listening_for_a_sample_arms_a_saved_slack_trigger_until_it_is_dis
         assert (await session.get(Trigger, row.id)).state == TriggerState.PENDING.value
 
 
+async def test_a_save_that_breaks_and_fixes_a_slack_trigger_listening_for_a_sample_never_turns_it_on(
+    trigger_owner, owned_flow
+) -> None:
+    """A save heals ``error`` back to ``active`` because only an owner arms a trigger. A sample window did not.
+
+    The broken save takes the armed trigger out of service and ends the window.
+    The disarm returns it to ``pending`` with the reason, so the fixing save
+    clears the reason and leaves it off, as it does for any pending trigger.
+    """
+    from langflow.services.triggers import capture
+
+    await fx.make_oauth_connection(trigger_owner, name="workspace")
+    node = _node(connection="slack/workspace")
+    row = await _save(owned_flow, trigger_owner, node)
+    async with session_scope() as session:
+        started, _ = await capture.start_capture(session, trigger_id=row.id, user_id=trigger_owner, timeout_s=600)
+    assert started.restore_state == TriggerState.PENDING.value
+    async with session_scope() as session:
+        assert (await session.get(Trigger, row.id)).state == TriggerState.ACTIVE.value
+        connection = (await session.exec(select(Connection).where(Connection.name == "workspace"))).one()
+        await session.delete(connection)
+
+    broken = await _save(owned_flow, trigger_owner, node)
+    assert broken.state == TriggerState.ERROR.value
+    assert await capture.end_stale_captures() == 1
+    assert await capture.disarm_ended_captures() == 1
+
+    async with session_scope() as session:
+        disarmed = await session.get(Trigger, row.id)
+        shown = await present_one(session, await session.get(User, trigger_owner), disarmed)
+    assert shown.state == TriggerState.PENDING.value
+    assert "no Slack connection named" in shown.last_error
+    assert shown.reason == "config_invalid"
+
+    await fx.make_oauth_connection(trigger_owner, name="workspace")
+    fixed = await _save(owned_flow, trigger_owner, node)
+    assert fixed.state == TriggerState.PENDING.value
+    assert fixed.last_error is None
+
+
 async def test_a_slack_trigger_that_could_not_run_cannot_listen_for_a_sample(trigger_owner, owned_flow) -> None:
     """Arming for a sample refuses exactly what enabling refuses, and leaves the trigger as saved."""
     from langflow.services.triggers import capture

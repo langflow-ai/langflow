@@ -353,20 +353,40 @@ async def test_a_trigger_an_administrator_paused_while_listening_stays_paused_by
     assert row.admin_paused_at is not None
 
 
+@pytest.mark.parametrize(
+    ("stopped", "reason"),
+    [
+        (TriggerState.ERROR.value, TriggerReason.ERROR.value),
+        (TriggerState.NEEDS_RECONNECT.value, TriggerReason.NEEDS_RECONNECT.value),
+    ],
+)
+@pytest.mark.parametrize("state", [TriggerState.PAUSED.value, TriggerState.PENDING.value])
 @pytest.mark.usefixtures("canvas")
-async def test_a_trigger_that_stopped_with_an_error_keeps_it(make_trigger) -> None:
-    trigger_id = await make_trigger(**WEBHOOK, state=TriggerState.PAUSED.value)
+async def test_a_trigger_the_system_stopped_while_listening_goes_back_and_keeps_why(
+    make_trigger, state, stopped, reason
+) -> None:
+    """Only the window's own ``active`` can reach these states, and left there the trigger would read as armed.
+
+    A save would heal ``error`` back to ``active``, and an operator's bulk pause
+    and resume would arm either one, though the owner never turned it on.
+    """
+    trigger_id = await make_trigger(**WEBHOOK, state=state)
     started, _ = await _start(trigger_id)
     async with session_scope() as session:
         row = await session.get(Trigger, trigger_id)
-        row.state = TriggerState.NEEDS_RECONNECT.value
+        row.state = stopped
+        row.last_error = "The provider stopped accepting this connection."
         session.add(row)
 
-    await capture.end_stale_captures()
-    assert await capture.disarm_ended_captures() == 0
+    assert await capture.end_stale_captures() == 1
+    assert await capture.disarm_ended_captures() == 1
 
-    assert (await _capture(started.id)).end_reason == TriggerReason.NEEDS_RECONNECT.value
-    assert (await _trigger(trigger_id)).state == TriggerState.NEEDS_RECONNECT.value
+    window = await _capture(started.id)
+    assert window.end_reason == reason
+    assert window.disarmed_at is not None
+    row = await _trigger(trigger_id)
+    assert row.state == state
+    assert row.last_error == "The provider stopped accepting this connection."
 
 
 @pytest.mark.usefixtures("canvas")

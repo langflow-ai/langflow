@@ -29,11 +29,12 @@ A trigger its owner left ``pending`` or ``paused`` can listen too, in
   reserves no run quota. The first one becomes the sample.
 * **Disarmed when the window ends.** :func:`disarm_capture` retires the
   trigger's provider subscriptions through ``revoke_for_trigger``, the same path
-  ``/disable`` uses, and returns the trigger to the state it had before. It does
-  so only while the window still owns the trigger: a trigger its owner or an
-  operator paused, or that stopped with an error, is left as it is. Any event
-  still queued from the window is skipped, and the dispatcher skips one that
-  was already claimed.
+  ``/disable`` uses, and returns the trigger to the state it had before. That
+  includes a trigger the system took out of service while the window held it
+  (``error``, ``needs_reconnect``), which keeps its error as the reason. A
+  trigger its owner or an operator paused is left as it is. Any event still
+  queued from the window is skipped, and the dispatcher skips one that was
+  already claimed.
 * **The owner can take over.** Turning the trigger on for real while it listens
   (:func:`promote_to_observe`, called from ``enable``) turns the window into an
   ``observe`` window, and later events run as usual.
@@ -318,6 +319,25 @@ def _held_on_by_window(row: Trigger) -> bool:
     if row.state == TriggerState.ACTIVE.value:
         return True
     return row.state == TriggerState.PENDING.value and not row.last_error
+
+
+#: Armed states the system moves a trigger to after it was armed, when it takes
+#: it out of service: no owner or operator decision puts a trigger there.
+_STOPPED_STATES = frozenset({TriggerState.ERROR.value, TriggerState.NEEDS_RECONNECT.value})
+
+
+def _disarm_restores(row: Trigger) -> bool:
+    """Whether disarming a window that armed ``row`` puts it back in the state it had before.
+
+    True while the window still holds it on, and after the system stopped it
+    there (``error`` or ``needs_reconnect``). Left alone, a stopped trigger
+    its owner never turned on could run unattended later: a canvas save heals
+    ``error`` back to ``active``, and an operator's bulk pause and resume arm
+    every armed state. A pause by the owner or an operator, and a ``pending``
+    row that carries a configuration error, are decisions a window never
+    overrides.
+    """
+    return _held_on_by_window(row) or row.state in _STOPPED_STATES
 
 
 def _can_still_capture(window: TriggerCapture, row: Trigger) -> bool:
@@ -679,17 +699,22 @@ async def _retire(session: AsyncSession, window: TriggerCapture, *, until: datet
     await session.refresh(window)
 
 
-async def _restore(session: AsyncSession, row: Trigger, window: TriggerCapture, *, now: datetime) -> None:
+async def _restore(
+    session: AsyncSession, row: Trigger, window: TriggerCapture, *, now: datetime, keep_error: bool = False
+) -> None:
     """Put ``row`` back in the state ``window`` armed it from.
 
     Retires its provider subscriptions through ``revoke_for_trigger``, the path
     ``/disable`` takes, so provider cleanup runs in the next cleanup pass.
+    With ``keep_error``, the trigger keeps the error that stopped it, as a
+    pending or paused trigger keeps a configuration error a save gives it.
     """
     from langflow.services.triggers.subscriptions import revoke_for_trigger
 
     await revoke_for_trigger(session, trigger_id=row.id)
     row.state = window.restore_state or TriggerState.PAUSED.value
-    row.last_error = None
+    if not keep_error:
+        row.last_error = None
     row.updated_at = now
     session.add(row)
     await session.flush()
@@ -707,10 +732,12 @@ async def _lock_window(session: AsyncSession, capture_id: UUID) -> tuple[Trigger
 async def disarm_capture(session: AsyncSession, *, capture_id: UUID) -> bool:
     """Return the trigger an ended sample-only window armed to the state it had before.
 
-    Only a trigger the window still holds on is changed: one its owner or an
-    operator paused, or that stopped with an error, keeps its state. Either way
-    the window is marked disarmed and what is still queued from it is skipped.
-    Returns whether this call restored the trigger's state.
+    A trigger the window still holds on is restored, and so is one the system
+    stopped while the window held it (``error``, ``needs_reconnect``), which
+    keeps its error as the reason. One its owner or an operator paused keeps
+    its state. Either way the window is marked disarmed and what is still
+    queued from it is skipped. Returns whether this call restored the
+    trigger's state.
 
     The trigger's write lock serializes this with a concurrent enable, which
     would hand the window over to the owner instead.
@@ -719,9 +746,9 @@ async def disarm_capture(session: AsyncSession, *, capture_id: UUID) -> bool:
     if row is None or window is None or not _holds_trigger(window) or window.state == _LISTENING:
         return False
     now = _now()
-    restored = _held_on_by_window(row)
+    restored = _disarm_restores(row)
     if restored:
-        await _restore(session, row, window, now=now)
+        await _restore(session, row, window, now=now, keep_error=row.state in _STOPPED_STATES)
     await _retire(session, window, until=now)
     return restored
 
