@@ -24,6 +24,11 @@ class TestSanitizeUrlForDisplay:
         assert sanitize_url_for_display("postgresql://user:hunter2@/app?host=/cloudsql/p:r:i") == "postgresql:///app"
         assert sanitize_url_for_display("redis://:hunter2@/0") == "redis:///0"
 
+    def test_should_keep_the_port_when_the_host_is_empty(self):
+        url = "postgresql://user:hunter2@:5433/app?host=/cloudsql/p:r:i"
+
+        assert sanitize_url_for_display(url) == "postgresql://:5433/app"
+
 
 class TestRedactUrlsInText:
     def test_should_redact_a_url_embedded_in_a_sentence(self):

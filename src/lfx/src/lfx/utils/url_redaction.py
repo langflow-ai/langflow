@@ -63,7 +63,8 @@ def sanitize_url_for_display(url: str) -> str:
             return url
         # A socket DSN such as postgresql://user:pw@/db?host=/cloudsql/x names no host,
         # but its userinfo and query are as sensitive as anywhere else.
-        return f"{parsed.scheme}://{parsed.path}"
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"{parsed.scheme}://{port}{parsed.path}"
     host = f"{parsed.hostname}:{parsed.port}" if parsed.port else parsed.hostname
     return f"{parsed.scheme}://{host}{parsed.path}"
 
