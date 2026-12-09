@@ -140,11 +140,26 @@ export default function ConnectionRefComponent({
   // list that loaded can say so; while it loads, or after it failed, a missing
   // match means nothing.
   const isDangling = Boolean(selectedHandle) && isSuccess && !selected;
+  // A connection the builder creates belongs to the builder, and only a
+  // superuser can share one with the instance. When the field needs the flow
+  // owner's connection on someone else's flow, or an instance connection from
+  // a builder who cannot share one, a new connection could never fill it.
+  const newConnectionCanFill =
+    !(
+      ownershipMode === "user" &&
+      Boolean(flowOwnerId) &&
+      flowOwnerId !== currentUserId
+    ) && !(ownershipMode === "instance" && !isSuperuser);
   // The popover's Add connection is one open away; an empty field offers it
-  // directly. Only once the list loaded: while it loads, or after it failed,
-  // the builder may already have a connection that fits.
+  // directly when a new connection would fit. Only once the list loaded:
+  // while it loads, or after it failed, the builder may already have a
+  // connection that fits.
   const showInlineAdd =
-    !disabled && canCreate && isSuccess && !options.some((o) => o.usable);
+    !disabled &&
+    canCreate &&
+    newConnectionCanFill &&
+    isSuccess &&
+    !options.some((o) => o.usable);
 
   const openDialog = (opener: HTMLElement | null) => {
     dialogOpenerRef.current = opener;
