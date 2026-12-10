@@ -4,14 +4,21 @@ from uuid import UUID
 from langchain_core.agents import AgentAction, AgentFinish
 from langchain_core.callbacks.base import AsyncCallbackHandler
 
+from lfx.base.agents.events import hide_tool_errors
 from lfx.schema.log import LogFunctionType
 
 
 class AgentAsyncHandler(AsyncCallbackHandler):
     """Async callback handler that can be used to handle callbacks from langchain."""
 
-    def __init__(self, log_function: LogFunctionType | None = None):
+    def __init__(self, log_function: LogFunctionType | None = None, *, expose_error_details: bool | None = None):
         self.log_function = log_function
+        # The caller's error policy, ``Graph.expose_error_details``. These logs reach the same
+        # caller as the agent's messages, so a failed tool's own error follows the same policy.
+        self.expose_error_details = expose_error_details
+
+    def _visible(self, value: Any) -> Any:
+        return hide_tool_errors(value) if self.expose_error_details is False else value
 
     async def on_chain_start(
         self,
@@ -30,7 +37,7 @@ class AgentAsyncHandler(AsyncCallbackHandler):
             {
                 "type": "chain_start",
                 "serialized": serialized,
-                "inputs": inputs,
+                "inputs": self._visible(inputs),
                 "run_id": run_id,
                 "parent_run_id": parent_run_id,
                 "tags": tags,
@@ -75,7 +82,7 @@ class AgentAsyncHandler(AsyncCallbackHandler):
         self.log_function(
             {
                 "type": "tool_end",
-                "output": output,
+                "output": self._visible(output),
                 "run_id": run_id,
                 "parent_run_id": parent_run_id,
                 **kwargs,
