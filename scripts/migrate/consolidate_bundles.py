@@ -50,7 +50,7 @@ MIGRATION_RELEASE = "1.11.0"
 # ``PROVIDER_DEPS`` so re-running the script keeps their extras managed, but the
 # move + migration-discovery steps are skipped for them.
 PRE_CONSOLIDATED_PROVIDERS: frozenset[str] = frozenset(
-    {"figranium", "keenable", "mrscraper", "olostep", "socialscrape"}
+    {"figranium", "gnani", "keenable", "mrscraper", "olostep", "socialscrape"}
 )
 
 # Shared spec for providers whose components go through langchain_community
@@ -119,6 +119,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     # All ride the langchain-openai wrapper; the openai SDK is declared only
     # where a component imports it directly (otherwise wrapper-transitive).
     "aiml": ["langchain-openai>=1.1.6", "openai>=1.68.2,<3.0.0"],
+    "gnani": ["langchain-openai>=1.1.6"],
     # "azure" graduated to the standalone lfx-azure bundle so Azure AI
     # Foundry is available in every default Langflow install.
     "cometapi": ["langchain-openai>=1.1.6", "requests>=2.32.0"],
