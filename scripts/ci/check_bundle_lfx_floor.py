@@ -8,8 +8,9 @@ its ``lfx>=X`` floor and still pass, while a fresh install resolves the bundle w
         nothing when the line has no final release yet.
     python check_bundle_lfx_floor.py import-check <bundle_dir>
         Run with the interpreter that has the bundle and that lfx installed: import every module of
-        the bundle and fail on any import error. Only the metapackage, whose provider SDKs are
-        extras, may skip a module for a missing third-party SDK.
+        the bundle and fail on any import error. A module may be skipped only for a missing
+        third-party module that an extra provides: any one for the metapackage, whose provider SDKs
+        are all extras, and the ones named in the extras for another bundle.
 """
 
 from __future__ import annotations
@@ -76,23 +77,49 @@ def published_lfx_versions() -> list[str]:
     return [release for release, files in releases.items() if any(not file.get("yanked") for file in files)]
 
 
-def bundle_packages(pyproject: Path) -> tuple[list[str], bool]:
-    """Return the packages a bundle registers, and whether its provider SDKs are optional extras.
+def _extra_modules(project: dict) -> frozenset[str]:
+    """Return the top-level modules only the extras provide, named after their distributions."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
 
-    Only the metapackage registers ``lfx.bundles``, and only it leaves provider SDKs to extras.
+    installed = {canonicalize_name(project["name"])}
+    installed |= {canonicalize_name(Requirement(dependency).name) for dependency in project.get("dependencies", [])}
+    names = (
+        canonicalize_name(Requirement(dependency).name)
+        for dependencies in project.get("optional-dependencies", {}).values()
+        for dependency in dependencies
+    )
+    return frozenset(name.replace("-", "_") for name in names if name not in installed)
+
+
+def bundle_packages(pyproject: Path) -> tuple[list[str], frozenset[str] | None]:
+    """Return the packages a bundle registers, and the third-party modules a plain install may lack.
+
+    Only the metapackage registers ``lfx.bundles``. It leaves every provider SDK to extras, so it may
+    lack any third-party module (None). Another bundle may lack only the modules its extras provide.
     """
-    entry_points = _project(pyproject).get("entry-points", {})
+    project = _project(pyproject)
+    entry_points = project.get("entry-points", {})
     metapackage = not entry_points.get("langflow.extensions") and bool(entry_points.get("lfx.bundles"))
     values = entry_points.get("lfx.bundles" if metapackage else "langflow.extensions", {}).values()
-    return sorted({value.split(":", 1)[0] for value in values}), metapackage
+    packages = sorted({value.split(":", 1)[0] for value in values})
+    if not packages:
+        msg = f"{pyproject}: registers no package under langflow.extensions or lfx.bundles"
+        raise SystemExit(msg)
+    return packages, None if metapackage else _extra_modules(project)
 
 
-def _is_missing_optional_sdk(error: BaseException, packages: Iterable[str]) -> bool:
+def _is_missing_optional_sdk(error: BaseException, packages: Iterable[str], optional: frozenset[str] | None) -> bool:
     """Tell a provider SDK the install left out from an lfx gap or a module missing from the bundle."""
     if not isinstance(error, ModuleNotFoundError) or not error.name:
         return False
-    owned = {"lfx", *(package.split(".")[0] for package in packages)}
-    return error.name.split(".")[0] not in owned
+    top_level = error.name.split(".")[0]
+    if top_level in {"lfx", *(package.split(".")[0] for package in packages)}:
+        return False
+    if optional is None:
+        return True
+    # A missing submodule means the extra is installed but older, which a fresh install would hit too.
+    return error.name == top_level and top_level in optional
 
 
 def _module_names(package_name: str) -> list[str]:
@@ -101,13 +128,16 @@ def _module_names(package_name: str) -> list[str]:
     return [package_name, *(info.name for info in walked)]
 
 
-def import_failures(packages: list[str], *, optional_sdks: bool) -> tuple[list[str], list[str]]:
-    """Import every module of the packages; return the failures and the modules skipped for a missing SDK."""
+def import_failures(packages: list[str], *, optional: frozenset[str] | None) -> tuple[list[str], list[str]]:
+    """Import every module of the packages; return the failures and the modules skipped for a missing SDK.
+
+    ``optional`` names the third-party modules the install may lack; None means any of them.
+    """
     failures: list[str] = []
     skipped: list[str] = []
 
     def record(name: str, error: Exception) -> None:
-        target = skipped if optional_sdks and _is_missing_optional_sdk(error, packages) else failures
+        target = skipped if _is_missing_optional_sdk(error, packages, optional) else failures
         target.append(f"{name}: {type(error).__name__}: {error}")
 
     for package_name in packages:
@@ -135,8 +165,8 @@ def _floor(bundle_dir: Path) -> int:
 
 
 def _import_check(bundle_dir: Path) -> int:
-    packages, optional_sdks = bundle_packages(bundle_dir / "pyproject.toml")
-    failures, skipped = import_failures(packages, optional_sdks=optional_sdks)
+    packages, optional = bundle_packages(bundle_dir / "pyproject.toml")
+    failures, skipped = import_failures(packages, optional=optional)
     print(f"lfx {installed_version('lfx')}: checked {', '.join(packages)}")
     for line in skipped:
         print(f"  skipped, optional SDK not installed: {line}")
