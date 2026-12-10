@@ -344,6 +344,16 @@ def test_usage_is_none_when_no_provider_reports_it(transport):
     assert run("TypeSafe").usage is None
 
 
+def test_usage_leaves_out_an_answer_that_was_discarded(transport):
+    # The answer is rejected, so the tokens it reported are dropped with it, as the docs say.
+    transport.replies = dict.fromkeys(QUESTIONS.values(), answer("TypeSafe", 0.1, usage={"input_tokens": 100}))
+    transport.replies[QUESTIONS["PII"]] = answer("TypeSafe", 1.2, usage={"input_tokens": 7})
+    result = run("TypeSafe")
+    assert result.outcomes["PII"].status == "failed"
+    assert result.outcomes["PII"].error.category == "invalid_response"
+    assert result.usage == Usage(input_tokens=200, output_tokens=None, total_tokens=200)
+
+
 def _boolean(probability=None, *, refused=False):
     if refused:
         return DecisionResult(kind="boolean", provider="OpenAI", model="gpt-6-luna", status="refusal")

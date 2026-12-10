@@ -48,7 +48,7 @@ Pass `stop_on`, a predicate that takes the check name and its outcome, to end a 
 - Stop at the first `failed` or `refused` check, when one incomplete check already decides the result.
 - Stop at the first check answered at or above a threshold, when one violation already decides the result.
 
-A configuration error (`DecisionConfigurationError`) or a permission error (`PermissionError`, which includes a model provider policy denial) always stops the run and is raised, because the next request would use the same model and key. To keep what a stopped run did, pass an empty `outcomes` dict. Before the error is raised, the stopping check is recorded as `failed` with the category `configuration_error` or `permission_denied`, and every later check as `not_requested`. `CheckRun(outcomes=outcomes).usage` then still counts the tokens of the requests already billed.
+A configuration error (`DecisionConfigurationError`) or a permission error (`PermissionError`, which includes a model provider policy denial) always stops the run and is raised, because the next request would use the same model and key. To keep what a stopped run did, pass an empty `outcomes` dict. Before the error is raised, the stopping check is recorded as `failed` with the category `configuration_error` or `permission_denied`, and every later check as `not_requested`. `CheckRun(outcomes=outcomes).usage` then still counts the tokens of the earlier checks that were answered or refused.
 
 ## Grouping
 
@@ -58,7 +58,7 @@ Every check is its own request for every provider. `CheckRun.grouping` records t
 
 ## Token usage
 
-`CheckRun.usage` sums each token count across every request, refusals included, because a refusal is billed too. A count that no request reported stays `None`. The run doesn't use `accumulate_usage`, which keeps the largest value per field. That fits the chunks of one streamed reply, but it would undercount several separate requests.
+`CheckRun.usage` sums each token count across the checks that were answered or refused. Refusals count because a refusal is billed too. A `failed` check adds nothing, even when the provider billed the request and reported usage, because the answer is discarded with its usage. A count that no kept answer reported stays `None`. The run doesn't use `accumulate_usage`, which keeps the largest value per field. That fits the chunks of one streamed reply, but it would undercount several separate requests.
 
 ## Concurrency
 

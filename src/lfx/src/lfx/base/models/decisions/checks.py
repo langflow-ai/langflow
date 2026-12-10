@@ -112,7 +112,10 @@ class CheckRun(BaseModel):
     @computed_field
     @property
     def usage(self) -> Usage | None:
-        """The tokens every request used, refusals included, or None when no provider reported any."""
+        """The tokens of every answered or refused check, or None when none of them reported any.
+
+        A failed check adds nothing: its answer, and the usage it reported, were discarded.
+        """
         return _summed_usage(
             decision_token_usage(outcome.result) for outcome in self.outcomes.values() if outcome.result is not None
         )
