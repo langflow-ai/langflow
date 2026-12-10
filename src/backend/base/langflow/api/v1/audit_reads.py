@@ -116,7 +116,7 @@ class AuditReadQuery:
 #: Authentication, not filtering: ``APIKeyQuery`` reads this from the query string.
 _AUTH_PARAMS = frozenset({"x-api-key"})
 
-#: Query keys the ``flatten_query_string_lists`` middleware must hand over whole.
+#: Query keys the ``FlattenQueryStringMiddleware`` middleware must hand over whole.
 #: Identity filters and free-text searches can contain commas and are never lists.
 VERBATIM_QUERY_PARAMS = frozenset({"q", *_TEXT_LIMITS})
 
