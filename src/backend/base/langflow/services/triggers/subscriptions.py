@@ -208,7 +208,7 @@ async def _revoke_remote(session: AsyncSession, row: TriggerSubscription) -> Non
         await logger.aexception("Subscription %s could not be deleted at provider %s", row.id, row.provider)
 
 
-def _shares_receivers(provider: str | None) -> bool:
+def shares_receivers(provider: str | None) -> bool:
     """Whether this provider's subscriptions can be shared by several triggers."""
     from langflow.services.triggers.providers.registry import get_provider
 
@@ -401,11 +401,11 @@ async def _sharing_trigger(
     holds rows only from such providers is not read again.
     """
     if rows:
-        if not any(_shares_receivers(row.provider) for row in rows):
+        if not any(shares_receivers(row.provider) for row in rows):
             return None
         return await session.get(Trigger, trigger_id)
     trigger = await session.get(Trigger, trigger_id)
-    return trigger if trigger is not None and _shares_receivers(trigger.provider) else None
+    return trigger if trigger is not None and shares_receivers(trigger.provider) else None
 
 
 async def revoke_for_trigger(session: AsyncSession, *, trigger_id: UUID) -> int:
@@ -488,7 +488,7 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
     )
     rows = (await session.exec(statement)).all()
     members = await _unusable_member_ids(session)
-    leaving = {subscription.trigger_id for subscription, _ in rows if _shares_receivers(subscription.provider)}
+    leaving = {subscription.trigger_id for subscription, _ in rows if shares_receivers(subscription.provider)}
     for trigger_id in sorted(leaving | set(members)):
         await lock_trigger(session, trigger_id)
     retired = 0
@@ -496,7 +496,7 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
         # Read before a sharing provider can hand the receiver to another
         # member: the trigger that lost its connection is the current holder.
         trigger_id = subscription.trigger_id
-        trigger = await session.get(Trigger, trigger_id) if _shares_receivers(subscription.provider) else None
+        trigger = await session.get(Trigger, trigger_id) if shares_receivers(subscription.provider) else None
         # Best effort only: the credential this call would need is the one the
         # owner just revoked, so it will usually fail. The local row is retired
         # regardless, which is what stops Langflow acting on it, unless another

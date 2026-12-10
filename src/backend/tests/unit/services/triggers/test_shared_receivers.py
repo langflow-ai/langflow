@@ -1109,3 +1109,47 @@ async def test_a_failing_release_in_the_sweep_does_not_stop_renewals(
         # Nothing the failed sweep wrote was kept, so the next sweep retries the member.
         assert (await session.get(TriggerSubscription, row.id)).state == "active"
         assert (await session.get(Trigger, holder)).state == "active"
+
+
+async def test_a_pause_during_provisioning_leaves_another_triggers_receiver_alone(shared, member) -> None:
+    """The provider answered with a receiver another member holds. That member did not leave."""
+    holder = await member()
+    trigger_id = await member()
+    await member()
+    row = await _receiver_row(shared, holder=holder)
+    shared.state.pause_during_provision = True
+
+    await source_runtime.ensure_subscription(trigger_id)
+
+    # Only the leave of the paused trigger is reported, without a row it never held.
+    assert shared.state.released == [(None, trigger_id)]
+    async with session_scope() as session:
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept.state == "active"
+        assert kept.trigger_id == holder
+    assert await _cleanups() == []
+
+
+async def test_a_release_that_fails_after_a_raced_pause_still_queues_cleanup(shared, member, monkeypatch) -> None:
+    """A failed handoff must not roll back the only record of what provisioning created remotely."""
+    trigger_id = await member()
+    await member()
+    shared.state.pause_during_provision = True
+
+    async def failing_release(session, subscription, trigger):  # noqa: ARG001
+        msg = "synthetic release failure"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(registry, "all_providers", lambda: (replace(shared.provider, release=failing_release),))
+
+    await source_runtime.ensure_subscription(trigger_id)
+
+    async with session_scope() as session:
+        row = (
+            await session.exec(
+                select(TriggerSubscription).where(TriggerSubscription.provider_subscription_id == shared.receiver)
+            )
+        ).one()
+    assert row.trigger_id == trigger_id
+    assert row.state == "expired"
+    assert [cleanup.id for cleanup in await _cleanups()] == [row.id]
