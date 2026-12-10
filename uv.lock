@@ -9858,7 +9858,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-whatsapp"
-version = "0.1.2"
+version = "0.2.0"
 source = { editable = "src/bundles/whatsapp" }
 dependencies = [
     { name = "httpx" },

@@ -3700,6 +3700,7 @@
   "triggers.events.whatsapp.delivered": "已送达",
   "triggers.events.whatsapp.read": "已读",
   "triggers.events.whatsapp.failed": "送达失败",
+  "triggers.events.whatsapp.deleted": "已删除",
   "triggers.events.whatsapp.status": "消息状态",
   "triggers.events.state.skipped": "已跳过",
   "triggers.events.filters.skipped": "已跳过",

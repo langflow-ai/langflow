@@ -3700,6 +3700,7 @@
   "triggers.events.whatsapp.delivered": "전달됨",
   "triggers.events.whatsapp.read": "읽음",
   "triggers.events.whatsapp.failed": "전달 실패",
+  "triggers.events.whatsapp.deleted": "삭제됨",
   "triggers.events.whatsapp.status": "메시지 상태",
   "triggers.events.state.skipped": "건너뜀",
   "triggers.events.filters.skipped": "건너뜀",

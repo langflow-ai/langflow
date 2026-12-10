@@ -258,9 +258,9 @@
       "providers": [
         "lfx-whatsapp"
       ],
-      "requested": ">=0.1.2,<1.0.0",
-      "requirement": "lfx-whatsapp==0.1.2",
-      "resolved_version": "0.1.2"
+      "requested": ">=0.2.0,<1.0.0",
+      "requirement": "lfx-whatsapp==0.2.0",
+      "resolved_version": "0.2.0"
     }
   ],
   "image_families": [
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:d1efa66e6cc54ea0",
+  "profile_digest": "sha256:44e19d2042ac7855",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
