@@ -53,6 +53,7 @@ import {
 import {
   buildPositionDictionary,
   cleanEdges,
+  connectionNeedsFieldMapping,
   getConnectedSubgraph,
   getHandleId,
   getNodeId,
@@ -67,6 +68,7 @@ import { getInputsAndOutputs } from "../utils/storeUtils";
 import useAlertStore from "./alertStore";
 import useAuthStore from "./authStore";
 import { useDarkStore } from "./darkStore";
+import { useFieldMappingStore } from "./fieldMappingStore";
 import useFlowConflictStore from "./flowConflictStore";
 import useFlowsManagerStore from "./flowsManagerStore";
 import { useTweaksStore } from "./tweaksStore";
@@ -809,6 +811,8 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       targetHandleObject.id = target;
 
       edge.data = {
+        // Keep the rest of the edge's data, such as its field mapping.
+        ...edge.data,
         sourceHandle: sourceHandleObject,
         targetHandle: targetHandleObject,
       };
@@ -877,11 +881,20 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
   setRightClickedNodeId: (nodeId) => {
     set({ rightClickedNodeId: nodeId });
   },
-  onConnect: (connection) => {
+  onConnect: (connection, fieldMapping) => {
     const _dark = useDarkStore.getState().dark;
 
     // const inputTypes = INPUT_TYPES;
     // const outputTypes = OUTPUT_TYPES;
+
+    // A connection that can carry only one field of its output waits for the
+    // field picker. Canceling the picker adds no edge.
+    if (!fieldMapping && connectionNeedsFieldMapping(connection, get().nodes)) {
+      useFieldMappingStore
+        .getState()
+        .openFieldMapping({ mode: "create", connection });
+      return;
+    }
 
     let newEdges: EdgeType[] = [];
     get().setEdges((oldEdges) => {
@@ -891,6 +904,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
           data: {
             targetHandle: scapeJSONParse(connection.targetHandle!),
             sourceHandle: scapeJSONParse(connection.sourceHandle!),
+            ...(fieldMapping && { fieldMapping }),
           },
         },
         oldEdges,

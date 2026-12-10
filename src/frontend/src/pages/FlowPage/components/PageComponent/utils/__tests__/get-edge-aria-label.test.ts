@@ -4,6 +4,8 @@ import { getEdgeAriaLabel } from "../get-edge-aria-label";
 const t = (key: string, options?: Record<string, unknown>) => {
   const translations: Record<string, string> = {
     "edge.ariaLabel": "Edge from {{source}} to {{target}}",
+    "edge.ariaLabelMapped":
+      "Edge from {{source}} to {{target}}, passing {{path}}",
   };
   const raw = translations[key] ?? key;
   if (!options) return raw;
@@ -46,5 +48,33 @@ describe("getEdgeAriaLabel", () => {
     const getNode = (id: string) => nodes[id];
 
     expect(getEdgeAriaLabel(baseEdge, getNode, t)).toBe("Edge from n1 to n2");
+  });
+
+  it("names the field a mapped edge passes", () => {
+    const nodes: Record<string, AllNodeType> = {
+      n1: makeNode("n1", "Webhook"),
+      n2: makeNode("n2", "Send SMS"),
+    };
+    const getNode = (id: string) => nodes[id];
+    const edge = {
+      ...baseEdge,
+      data: {
+        fieldMapping: { version: 1, path: ["payload", "items", 0, "from"] },
+      },
+    } as EdgeType;
+
+    expect(getEdgeAriaLabel(edge, getNode, t)).toBe(
+      "Edge from Webhook to Send SMS, passing payload.items[0].from",
+    );
+  });
+
+  it("ignores a mapping it can't read", () => {
+    const getNode = () => undefined;
+    const edge = {
+      ...baseEdge,
+      data: { fieldMapping: { version: 2, path: ["a"] } },
+    } as unknown as EdgeType;
+
+    expect(getEdgeAriaLabel(edge, getNode, t)).toBe("Edge from n1 to n2");
   });
 });

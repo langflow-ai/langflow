@@ -1,11 +1,9 @@
 import {
   type Connection,
-  type Edge,
   type NodeChange,
   type OnNodeDrag,
   type OnSelectionChangeParams,
   ReactFlow,
-  reconnectEdge,
   type SelectionDragHandler,
 } from "@xyflow/react";
 import _, { cloneDeep } from "lodash";
@@ -27,6 +25,7 @@ import {
   MAX_ZOOM,
   MIN_ZOOM,
 } from "@/components/core/canvasControlsComponent/fit-view-options";
+import FieldMappingDialog from "@/components/core/fieldMapping/FieldMappingDialog";
 import { FlowBuilderWelcomeMount } from "@/components/core/flowBuilderWelcome/flow-builder-welcome-mount";
 import {
   ConflictBanner,
@@ -70,11 +69,10 @@ import type {
   NoteNodeType,
 } from "../../../../types/flow";
 import {
+  connectionNeedsFieldMapping,
   generateFlow,
   generateNodeFromFlow,
   getNodeId,
-  isValidConnection,
-  scapeJSONParse,
   updateIds,
   validateSelection,
 } from "../../../../utils/reactflowUtils";
@@ -91,6 +89,7 @@ import {
   getSnapPosition,
   type HelperLinesState,
 } from "./helpers/helper-lines";
+import { useEdgeReconnect } from "./hooks/use-edge-reconnect";
 import { useFitViewWhenMeasured } from "./hooks/use-fit-view-when-measured";
 import { useKeyboardMovePersistence } from "./hooks/use-keyboard-move-persistence";
 import { useCanvasDragSelectFix } from "./hooks/useCanvasDragSelectFix";
@@ -200,7 +199,6 @@ export default function Page({
   const onNodesChange = useFlowStore((state) => state.onNodesChange);
   const onEdgesChange = useFlowStore((state) => state.onEdgesChange);
   const setNodes = useFlowStore((state) => state.setNodes);
-  const setEdges = useFlowStore((state) => state.setEdges);
   const deleteNode = useFlowStore((state) => state.deleteNode);
   const deleteEdge = useFlowStore((state) => state.deleteEdge);
   const undo = useFlowsManagerStore((state) => state.undo);
@@ -221,7 +219,6 @@ export default function Page({
   const updateCurrentFlow = useFlowStore((state) => state.updateCurrentFlow);
   const [selectionMenuVisible, setSelectionMenuVisible] = useState(false);
   const [openExportModal, setOpenExportModal] = useState(false);
-  const edgeUpdateSuccessful = useRef(true);
 
   const isLocked = useFlowStore(
     useShallow((state) => state.currentFlow?.locked),
@@ -614,6 +611,12 @@ export default function Page({
   const onConnectMod = useCallback(
     (params: Connection) => {
       if (effectiveLocked) return;
+      // A connection that needs a field only opens the picker here. The
+      // picker takes the undo snapshot when it adds the edge.
+      if (connectionNeedsFieldMapping(params)) {
+        onConnect(params);
+        return;
+      }
       takeSnapshot();
       onConnect(params);
       track("New Component Connection Added");
@@ -819,30 +822,7 @@ export default function Page({
     [effectiveLocked, takeSnapshot, addComponent],
   );
 
-  const onEdgeUpdateStart = useCallback(() => {
-    edgeUpdateSuccessful.current = false;
-  }, []);
-
-  const onEdgeUpdate = useCallback(
-    (oldEdge: EdgeType, newConnection: Connection) => {
-      if (isValidConnection(newConnection, nodes, edges)) {
-        edgeUpdateSuccessful.current = true;
-        oldEdge.data = {
-          targetHandle: scapeJSONParse(newConnection.targetHandle!),
-          sourceHandle: scapeJSONParse(newConnection.sourceHandle!),
-        };
-        setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
-      }
-    },
-    [setEdges],
-  );
-
-  const onEdgeUpdateEnd = useCallback((_, edge: Edge): void => {
-    if (!edgeUpdateSuccessful.current) {
-      setEdges((eds) => eds.filter((edg) => edg.id !== edge.id));
-    }
-    edgeUpdateSuccessful.current = true;
-  }, []);
+  const { onReconnectStart, onReconnect, onReconnectEnd } = useEdgeReconnect();
 
   const [selectionEnded, setSelectionEnded] = useState(true);
 
@@ -1058,15 +1038,15 @@ export default function Page({
               onInit={setReactFlowInstance}
               nodeTypes={nodeTypes}
               onReconnect={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdate
+                effectiveLocked || isPreviewActive ? undefined : onReconnect
               }
               onReconnectStart={
                 effectiveLocked || isPreviewActive
                   ? undefined
-                  : onEdgeUpdateStart
+                  : onReconnectStart
               }
               onReconnectEnd={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdateEnd
+                effectiveLocked || isPreviewActive ? undefined : onReconnectEnd
               }
               onNodeDrag={
                 isPreviewActive || effectiveLocked ? undefined : onNodeDrag
@@ -1133,6 +1113,7 @@ export default function Page({
               {helperLineEnabled && <HelperLines helperLines={helperLines} />}
             </ReactFlow>
             <FlowBuildingComponent />
+            <FieldMappingDialog />
             {bannerVisible && (
               <div
                 className={`pointer-events-none absolute inset-0 z-50 ${bannerExiting ? "agent-badge-exit" : "agent-badge-enter"}`}

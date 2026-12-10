@@ -791,3 +791,106 @@ describe("a component is never labelled by its id", () => {
     expect(label).toBeTruthy();
   });
 });
+
+describe("a changed field mapping", () => {
+  const nodes = [node("a", "Webhook"), node("b", "Send SMS")];
+  const mappedEdge = (fieldMapping?: unknown): EdgeType =>
+    ({
+      id: "e1",
+      source: "a",
+      target: "b",
+      data: {
+        sourceHandle: { id: "a" },
+        targetHandle: { id: "b", fieldName: "to" },
+        ...(fieldMapping !== undefined && { fieldMapping }),
+      },
+    }) as unknown as EdgeType;
+  const from = { version: 1, path: ["payload", "data", "from"] };
+  const to = { version: 1, path: ["payload", "items", 0, "to"] };
+
+  it("reports the new path on the same edge", () => {
+    const changes = diffGraphs(
+      graph(nodes, [mappedEdge(from)]),
+      graph(nodes, [mappedEdge(to)]),
+    );
+
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({
+      id: "edge:e1:fieldMapping",
+      targetKey: "edge:e1",
+      targetKind: "edge",
+      targetId: "e1",
+      badge: "modified",
+      label: "Webhook → Send SMS",
+      sentence: {
+        key: "multiEdit.change.edgeMappingShort",
+        params: {
+          source: "Webhook",
+          target: "Send SMS",
+          before: "payload.data.from",
+          after: "payload.items[0].to",
+        },
+      },
+    });
+    expect(changes[0].detail?.after).toContain("payload");
+  });
+
+  it("names the whole output when a mapping is added or removed", () => {
+    const [added] = diffGraphs(
+      graph(nodes, [mappedEdge()]),
+      graph(nodes, [mappedEdge(from)]),
+    );
+    const [removed] = diffGraphs(
+      graph(nodes, [mappedEdge(from)]),
+      graph(nodes, [mappedEdge()]),
+    );
+
+    expect(added.sentence.params).toMatchObject({
+      before: "the whole output",
+      after: "payload.data.from",
+    });
+    expect(removed.sentence.params).toMatchObject({
+      before: "payload.data.from",
+      after: "the whole output",
+    });
+  });
+
+  it("uses the long form when only the missing-field choice changed", () => {
+    const [change] = diffGraphs(
+      graph(nodes, [mappedEdge({ ...from, onMissing: "error" })]),
+      graph(nodes, [mappedEdge({ ...from, onMissing: "default" })]),
+    );
+
+    expect(change.sentence).toEqual({
+      key: "multiEdit.change.edgeMappingLong",
+      params: { source: "Webhook", target: "Send SMS" },
+    });
+    expect(change.detail?.after).toContain("default");
+  });
+
+  it("reports nothing when the mapping is the same", () => {
+    expect(
+      diffGraphs(
+        graph(nodes, [mappedEdge(from)]),
+        graph(nodes, [mappedEdge(from)]),
+      ),
+    ).toEqual([]);
+  });
+
+  it("adopts their mapping when the change is selected", () => {
+    const mine = graph(nodes, [mappedEdge(from)]);
+    const theirs = graph(nodes, [mappedEdge(to)]);
+    const changes = diffGraphs(mine, theirs);
+
+    const kept = applySelectedChanges(mine, theirs, changes, new Set());
+    const adopted = applySelectedChanges(
+      mine,
+      theirs,
+      changes,
+      new Set(changes.map((change) => change.id)),
+    );
+
+    expect(kept.edges[0].data?.fieldMapping).toEqual(from);
+    expect(adopted.edges[0].data?.fieldMapping).toEqual(to);
+  });
+});
