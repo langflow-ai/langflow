@@ -1,0 +1,260 @@
+---
+title: Rotate keys without downtime
+slug: /rotate-keys
+---
+
+Langflow encrypts stored secrets, such as credential global variables, Langflow API keys, and SSO client secrets, with [`LANGFLOW_SECRET_KEY`](../Develop/api-keys-and-authentication.mdx#langflow-secret-key).
+It signs session tokens with the same key, or with [`LANGFLOW_PRIVATE_KEY`](../Develop/api-keys-and-authentication.mdx#configure-jwt-token-signing) when `LANGFLOW_ALGORITHM` is `RS256` or `RS512`.
+
+You can replace either key while Langflow keeps serving requests.
+Each step is a configuration change that you roll out to every Langflow process with a rolling restart.
+Stored credentials stay readable throughout, and in a scheduled rotation, users stay signed in.
+
+Use this procedure for a scheduled rotation or when a key might have leaked.
+To replace the secret key with every process stopped instead, use [`langflow secrets rotate`](../Develop/configuration-cli.mdx#langflow-secrets-rotate).
+
+## How rotation works
+
+Each process has one _active_ key and any number of _fallback_ keys:
+
+* The active key encrypts new values and signs new tokens.
+* Fallback keys only decrypt stored values and verify tokens.
+  They never encrypt or sign.
+
+You list fallback keys in two environment variables:
+
+| Variable | Format | Purpose |
+|----------|--------|---------|
+| `LANGFLOW_SECRET_KEY_FALLBACKS` | Comma-separated secret keys. Empty by default. | Decrypt stored values, and verify HS256 tokens and internal maintenance requests. |
+| `LANGFLOW_PUBLIC_KEY_FALLBACKS` | One or more PEM public keys, one after another. Empty by default. | Verify RS256 and RS512 tokens. Ignored, with a warning, when `LANGFLOW_ALGORITHM` is `HS256`. |
+
+A rotation adds the new key as a fallback, makes it the active key, moves stored values to it with [`langflow secrets reencrypt`](../Develop/configuration-cli.mdx#langflow-secrets-reencrypt), and then removes the old key.
+At every step, a process with the previous configuration and a process with the next configuration can read what the other writes and accept the other's tokens.
+
+Langflow reads fallback keys from the environment or the settings `.env` file only.
+It never writes them to `LANGFLOW_CONFIG_DIR`.
+A key that contains a comma can't be listed as a fallback.
+Keys generated with `secrets.token_urlsafe` or `Fernet.generate_key` never contain commas.
+
+### Key IDs
+
+The rotation commands identify keys by a short ID instead of the key itself.
+Key IDs aren't secret.
+They appear in logs, in token headers, and in command output.
+
+Each process logs its key IDs once at startup, in a line like the following:
+
+```text
+Secret keyring: active key ID 1a2b3c4d5e6f7a8b; fallback key IDs: 9c8d7e6f5a4b3c2d
+```
+
+With `RS256` or `RS512`, the same line also lists the active RSA key ID and the RSA public fallback key IDs.
+Use these lines to confirm that every process runs the configuration you expect.
+
+To print the ID of a secret key before you deploy it, put the key in an environment variable and run [`langflow secrets key-id`](../Develop/configuration-cli.mdx#langflow-secrets-key-id):
+
+```bash
+langflow secrets key-id --key-env NEW_SECRET_KEY
+```
+
+The command prints JSON such as `{"key_id": "9c8d7e6f5a4b3c2d"}`.
+
+## Prerequisites
+
+Before you start a rotation, make sure of the following:
+
+* Every API process, background worker, and trigger listener reads its keys from its environment or from the same settings source.
+  No process can depend on a `secret_key` or `private_key.pem` file in a `LANGFLOW_CONFIG_DIR` that another process wrote.
+* Every process runs a Langflow version that supports fallback keys.
+  Don't downgrade during a rotation.
+* You have a shell that can reach the Langflow database.
+  The `langflow secrets` commands read keys from the environment variables that their options name, and they read a synchronous SQLite or PostgreSQL URL from `LANGFLOW_MIGRATION_TARGET_URL` by default.
+  Set the same key values in that shell that the Langflow processes use.
+
+To generate a new secret key, see [`LANGFLOW_SECRET_KEY`](../Develop/api-keys-and-authentication.mdx#langflow-secret-key).
+
+## Rotate the secret key on a schedule
+
+In the following steps, `OLD` is the current secret key and `NEW` is the replacement.
+`OLD_ID` and `NEW_ID` are their key IDs.
+
+1. **Stage the new key.**
+   Keep `LANGFLOW_SECRET_KEY` set to the old key, and add the new key as a fallback:
+
+   ```bash
+   LANGFLOW_SECRET_KEY=OLD
+   LANGFLOW_SECRET_KEY_FALLBACKS=NEW
+   ```
+
+   Roll this out to every process.
+   Afterward, every process can read values and verify tokens made with the new key, though nothing makes them yet.
+
+2. **Switch to the new key.**
+   Make the new key active and keep the old key as a fallback:
+
+   ```bash
+   LANGFLOW_SECRET_KEY=NEW
+   LANGFLOW_SECRET_KEY_FALLBACKS=OLD
+   ```
+
+   Roll this out to every process.
+   During the rollout, processes on either configuration read what the other writes and accept the other's tokens.
+
+3. **Re-encrypt stored values.**
+   After the rollout finishes, set the same two variables in your shell and run the following command:
+
+   ```bash
+   langflow secrets reencrypt --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID
+   ```
+
+   Langflow keeps serving while the command runs.
+   The command exits with `0` when no stored value is still encrypted with the old key.
+   If it exits with `1`, run it again.
+
+4. **Retire the old key.**
+   Wait for the refresh-token lifetime to pass after the switch, so that active sessions refresh onto the new key.
+   The lifetime is `LANGFLOW_REFRESH_TOKEN_EXPIRE_SECONDS`, 7 days by default.
+
+   Right before you remove the old key, confirm that no stored value still needs it:
+
+   ```bash
+   langflow secrets audit --require-active --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID
+   ```
+
+   If the command exits with `0`, remove `LANGFLOW_SECRET_KEY_FALLBACKS` and roll this out to every process.
+   If it exits with `1`, run `langflow secrets reencrypt` again first.
+
+   After the rollout, run `langflow secrets audit` without options once more.
+   This catches a value that a process wrote back with the old key during the rollout.
+
+5. **Keep the old key until the last audit passes.**
+   Store the retired key as carefully as before until the final `langflow secrets audit` passes.
+   A value written late with the old key can only be opened with that key.
+
+Don't skip the stage step.
+It lets a process that still runs the old configuration read what an updated process writes during the switch.
+Without it, those reads fail until the switch rollout finishes.
+The stage step also makes it safe to roll back the switch.
+
+The `--require-active` audit checks stored values only.
+The wait for token refresh is a timer that you keep from the switch step.
+
+## Rotate the RSA private key on a schedule
+
+When `LANGFLOW_ALGORITHM` is `RS256` or `RS512`, rotate `LANGFLOW_PRIVATE_KEY` with the same steps, using `LANGFLOW_PUBLIC_KEY_FALLBACKS` instead of the secret key fallbacks.
+The private key signs tokens but doesn't encrypt stored values, so there is no re-encrypt step.
+
+1. **Stage the new public key.**
+   Keep the current private key, and add the new public key as a fallback:
+
+   ```bash
+   LANGFLOW_PUBLIC_KEY_FALLBACKS="-----BEGIN PUBLIC KEY-----
+   ...new public key...
+   -----END PUBLIC KEY-----"
+   ```
+
+   Roll this out to every process.
+   If an outside service verifies Langflow tokens, give it the new public key now.
+
+2. **Switch to the new private key.**
+   Set `LANGFLOW_PRIVATE_KEY` to the new private key, set `LANGFLOW_PUBLIC_KEY` to the new public key or leave it unset, and set `LANGFLOW_PUBLIC_KEY_FALLBACKS` to the old public key.
+   Roll this out to every process.
+
+3. **Retire the old public key.**
+   After the refresh-token lifetime passes, remove `LANGFLOW_PUBLIC_KEY_FALLBACKS` and roll this out to every process.
+   Remove the old public key from any outside service at the same time.
+
+To list more than one public key in `LANGFLOW_PUBLIC_KEY_FALLBACKS`, put the PEM blocks one after another.
+With `RS256` or `RS512`, Langflow refuses to start if the variable holds anything other than complete PEM public keys.
+
+You can rotate the RSA private key and the secret key at the same time.
+
+## Respond to a leaked secret key
+
+If `LANGFLOW_SECRET_KEY` might have leaked, end every session first, and then rotate the key without waiting for token refresh.
+
+1. **Sign everyone out.**
+   Run the following command:
+
+   ```bash
+   langflow secrets sign-out-all
+   ```
+
+   Every session on every process ends at once, without a restart, and every user must sign in again.
+   Langflow API keys keep working.
+   A token forged with the leaked key now fails unless it carries the user's new session version.
+
+2. **Stage the new key**, as in [Rotate the secret key on a schedule](#rotate-the-secret-key-on-a-schedule).
+3. **Switch to the new key**, as in the scheduled rotation.
+4. **Re-encrypt stored values**, as in the scheduled rotation.
+5. **Retire the old key** as soon as the following command exits with `0`.
+   Don't wait for the refresh-token lifetime.
+
+   ```bash
+   langflow secrets audit --require-active --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID
+   ```
+
+   After the rollout, run `langflow secrets audit` once more.
+
+6. **Keep the old key until the last audit passes**, as in the scheduled rotation.
+7. **Revoke the secrets that Langflow issued**, if the database or a backup might also be exposed.
+   Anyone with the old key and a copy of the database can decrypt every user's Langflow API keys, trigger signing secrets, and MCP project API keys, and those keep working after the rotation.
+   [Revoke and reissue them](../Develop/api-keys-and-authentication.mdx#revoke-an-api-key) with the existing tools.
+8. **Rotate the provider credentials** that are stored in Langflow, at each provider, for the same reason.
+
+:::warning
+Until you remove the leaked key, a token forged with it still works if it carries a user's current session version.
+That value isn't secret: every token that Langflow issues to the user contains it in readable form.
+Retire the leaked key as soon as the audit passes.
+:::
+
+## Respond to a leaked RSA private key
+
+If `LANGFLOW_PRIVATE_KEY` might have leaked, do the following:
+
+1. Run `langflow secrets sign-out-all`.
+2. Stage the new public key in `LANGFLOW_PUBLIC_KEY_FALLBACKS`, as in [Rotate the RSA private key on a schedule](#rotate-the-rsa-private-key-on-a-schedule).
+3. Switch to the new private key, and don't list the old public key as a fallback.
+   Update any outside service that verifies Langflow tokens at the same time.
+
+## Troubleshoot a rotation
+
+### A process refuses to start
+
+Langflow checks fallback keys at startup and refuses to start if one is invalid.
+The error names the variable and the position of the entry.
+Common causes:
+
+* A secret key fallback isn't a usable key.
+* A fallback is the same as the active key.
+* `LANGFLOW_PUBLIC_KEY_FALLBACKS` contains text outside complete PEM public keys, or a public key that matches the active one.
+
+### `reencrypt` or `audit --require-active` refuses to run
+
+The commands refuse to read the database when the keys in your shell don't match what you expect:
+
+* The active key ID doesn't match `--expect-active-key-id`.
+  Check that your shell has the switch configuration.
+* The fallback key IDs don't match the `--expect-fallback-key-id` values exactly.
+  The error lists the expected and the actual IDs.
+* No fallback key is set.
+  Without one, every value under the old key would look unreadable and the check would pass.
+
+### The audit lists unreadable values
+
+An unreadable value is one that no configured key can decrypt.
+The report lists its table, column, and row ID, never the value.
+Unreadable values don't change the exit code of `langflow secrets reencrypt` or `langflow secrets audit --require-active`, because removing a fallback key can't make them less readable.
+A value that no key could decrypt before the rotation stays unreadable after it.
+The plain `langflow secrets audit` reports unreadable values with a nonzero exit code.
+
+### Instance migration doesn't start the copy
+
+[Instance migration](./instance-migration.mdx) refuses to copy the database while any stored value is still encrypted with a fallback key.
+Run `langflow secrets reencrypt`, and then copy again.
+
+## See also
+
+* [`langflow secrets` commands](../Develop/configuration-cli.mdx#langflow-secrets-audit)
+* [Authentication environment variables](../Develop/api-keys-and-authentication.mdx#authentication-environment-variables)
+* [Security](./security.mdx)

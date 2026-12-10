@@ -13,7 +13,7 @@ Complete these before you start the listener. It uses the same database and cred
 
 1. Start or upgrade the Langflow API against this database first. If the trigger tables are missing, the listener exits and tells you to start the API.
 2. Use the API's `LANGFLOW_DATABASE_URL`. Use PostgreSQL when more than one API or listener process will run. A single container can use SQLite.
-3. Use the API's `LANGFLOW_SECRET_KEY`. A different key cannot read connection credentials.
+3. Use the API's `LANGFLOW_SECRET_KEY`, and its `LANGFLOW_SECRET_KEY_FALLBACKS` during a [key rotation](./rotate-keys.mdx). A different key cannot read connection credentials.
 4. If any connection was authorized with OAuth, set `LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS` to the same value as the API. The listener refreshes tokens itself. Without the registrations, every refresh fails.
 
 ## Choose how to run listeners
@@ -126,7 +126,7 @@ Listeners do not run the flow. The API does. The listener only records the event
 Start or upgrade the API against this database, then start the listener again.
 
 **A trigger says the listener cannot read the connection.**
-The listener's `LANGFLOW_SECRET_KEY` or `LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS` does not match the API. Set both to the API's values and restart the listener. Armed triggers resume on their own.
+The listener's `LANGFLOW_SECRET_KEY`, `LANGFLOW_SECRET_KEY_FALLBACKS`, or `LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS` does not match the API. Set them to the API's values and restart the listener. Armed triggers resume on their own.
 
 **A trigger shows "needs reconnect."**
 Read the reason shown on the trigger. If **Allow background runs** is off, choose **Reconnect** on the trigger, then **Allow and resume** in the consent dialog. Only the connection owner can grant this permission. Langflow then tries to activate the trigger and reports any remaining error.
