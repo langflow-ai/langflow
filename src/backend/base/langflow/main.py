@@ -54,7 +54,13 @@ from langflow.initial_setup.setup import (
     sync_flows_from_fs,
 )
 from langflow.middleware import ContentSizeLimitMiddleware
-from langflow.plugin_routes import load_plugin_routes, plugin_lifespan_hooks
+from langflow.plugin_routes import (
+    PluginLifespanHook,
+    load_plugin_routes,
+    plugin_lifespan_hooks,
+    run_plugin_shutdown_hooks,
+    run_plugin_startup_hooks,
+)
 from langflow.services.audit.attribution import AuditRequestContextMiddleware
 from langflow.services.audit.represented import AuditIdentityError, UntrustedAuditIdentityError
 from langflow.services.creation_hooks import ERROR_CODE_HEADER
@@ -114,22 +120,23 @@ _enterprise_lifespan_hooks: dict[str, list[Callable[[], Awaitable[None]]]] = {
 }
 
 
-async def _run_enterprise_lifespan_hooks(
-    phase: str, plugin_hooks: Iterable[Callable[[], Awaitable[None]]] = ()
-) -> None:
+async def _run_enterprise_lifespan_hooks(phase: str, plugin_hooks: Iterable[PluginLifespanHook] = ()) -> None:
     """Run registered enterprise lifecycle hooks and the plugins' ``on_event`` handlers.
 
-    Plugin handlers start after the enterprise hooks and shut down before them. Failures are
-    isolated between hooks.
+    Plugin handlers start after the enterprise hooks and shut down before them. Enterprise hook
+    failures are isolated between hooks; plugin handlers follow ``run_plugin_startup_hooks`` and
+    ``run_plugin_shutdown_hooks``.
     """
-    enterprise_hooks = _enterprise_lifespan_hooks.get(phase, [])
-    ordered = [*plugin_hooks, *enterprise_hooks] if phase == "shutdown" else [*enterprise_hooks, *plugin_hooks]
-    for hook in ordered:
+    if phase == "shutdown":
+        await run_plugin_shutdown_hooks(plugin_hooks)
+    for hook in list(_enterprise_lifespan_hooks.get(phase, [])):
         try:
             await hook()
         except Exception as e:  # noqa: BLE001
             hook_name = getattr(hook, "__name__", getattr(hook, "__qualname__", type(hook).__name__))
-            await logger.awarning(f"Enterprise lifespan {phase} hook {hook_name} failed: {e}", exc_info=True)
+            await logger.awarning(f"Enterprise lifespan {phase} hook {hook_name} failed: {e}")
+    if phase == "startup":
+        await run_plugin_startup_hooks(plugin_hooks)
 
 
 async def log_exception_to_telemetry(exc: Exception, context: str) -> None:
@@ -272,8 +279,8 @@ def get_lifespan(*, fix_migration=False, version=None):
         # early failure (e.g. an unresolvable LANGFLOW_DATABASE_URL) is masked by a
         # secondary error during cleanup. See issue #13634.
         temp_dirs: list = []
-        # As in FastAPI, plugin shutdown handlers run only once startup reached their startup handlers.
-        plugin_shutdown_hooks: list = []
+        # As in FastAPI, plugin shutdown handlers run only once every plugin startup handler ran.
+        plugin_startup_finished = False
 
         try:
             start_time = asyncio.get_event_loop().time()
@@ -786,7 +793,7 @@ def get_lifespan(*, fix_migration=False, version=None):
             # Enterprise startup hooks run last: every service they may touch
             # is initialized by this point.
             await _run_enterprise_lifespan_hooks("startup", plugin_lifespan_hooks(_app, "startup"))
-            plugin_shutdown_hooks = plugin_lifespan_hooks(_app, "shutdown")
+            plugin_startup_finished = True
 
             yield
         except asyncio.CancelledError:
@@ -852,7 +859,10 @@ def get_lifespan(*, fix_migration=False, version=None):
             # still flush through live services. Also reached when startup
             # failed before the hooks ran — enterprise stop() paths must (and
             # do) tolerate never having started.
-            await _run_enterprise_lifespan_hooks("shutdown", plugin_shutdown_hooks)
+            # Read now, not at startup, so a handler a plugin registered while Langflow ran is included.
+            await _run_enterprise_lifespan_hooks(
+                "shutdown", plugin_lifespan_hooks(_app, "shutdown") if plugin_startup_finished else []
+            )
             from langflow.services.knowledge_base_storage.coordinator import stop_upgrade
 
             try:

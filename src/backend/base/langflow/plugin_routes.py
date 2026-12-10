@@ -4,10 +4,12 @@ Plugins register via the ``langflow.plugins`` entry-point group. They receive
 a wrapper so they cannot overwrite or shadow existing Langflow routes.
 """
 
+import asyncio
 import functools
 import inspect
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import suppress
+from dataclasses import dataclass
 from importlib.metadata import entry_points
 from typing import Any
 
@@ -17,6 +19,16 @@ from lfx.log.logger import logger
 
 LIFESPAN_EVENTS = ("startup", "shutdown")
 LifespanHook = Callable[[], Awaitable[None]]
+PLUGIN_SHUTDOWN_TIMEOUT_SECONDS = 5.0
+
+
+@dataclass(frozen=True, eq=False)
+class PluginLifespanHook:
+    """One ``on_event`` handler, with the plugin that registered it for log and error messages."""
+
+    plugin: str
+    name: str
+    run: LifespanHook
 
 
 def _iter_route_keys(routes: Iterable[Any], prefix: str = "") -> Iterator[tuple[str, str]]:
@@ -69,6 +81,10 @@ class RouteConflictError(ValueError):
     """
 
 
+class PluginStartupError(RuntimeError):
+    """A plugin's startup handler raised; as in FastAPI, Langflow does not start."""
+
+
 class _PluginAppWrapper:
     """Wrapper around the real FastAPI app that only allows adding routes.
 
@@ -79,7 +95,8 @@ class _PluginAppWrapper:
     def __init__(self, app: FastAPI, reserved: set[tuple[str, str]]) -> None:
         self._app = app
         self._reserved = set(reserved)
-        self._lifespan_hooks: list[tuple[str, LifespanHook]] = []
+        self._lifespan_hooks: list[tuple[str, PluginLifespanHook]] = []
+        self._plugin_name: str | None = None
 
     def _check_and_reserve(self, path: str, methods: set[str]) -> None:
         for method in methods:
@@ -130,12 +147,18 @@ class _PluginAppWrapper:
 
         FastAPI skips ``on_event`` handlers on an app with its own lifespan, as Langflow's is. The
         lifespan runs these with the enterprise hooks: startup handlers after them, once services
-        are up; shutdown handlers before them, while services are live. Like those hooks they are
-        best-effort: a handler that raises is logged and does not stop Langflow.
+        are up; shutdown handlers before them, while services are live. As in FastAPI, a startup
+        handler that raises stops Langflow from starting. A shutdown handler that raises or runs
+        longer than ``PLUGIN_SHUTDOWN_TIMEOUT_SECONDS`` is logged, and shutdown goes on; the limit
+        applies while the handler awaits, since blocking code on the event loop cannot be interrupted.
         """
 
         def register(func: Callable[[], Any]) -> Callable[[], Any]:
-            hook = _as_lifespan_hook(func)
+            hook = PluginLifespanHook(
+                plugin=self._plugin_name or getattr(func, "__module__", None) or "unknown",
+                name=getattr(func, "__name__", type(func).__name__),
+                run=_as_lifespan_hook(func),
+            )
             _app_lifespan_hooks(self._app)[event_type].append(hook)
             self._lifespan_hooks.append((event_type, hook))
             return func
@@ -155,7 +178,7 @@ class _PluginAppWrapper:
         return self._app.add_api_route(path, endpoint, **kwargs)
 
 
-def _app_lifespan_hooks(app: FastAPI) -> dict[str, list[LifespanHook]]:
+def _app_lifespan_hooks(app: FastAPI) -> dict[str, list[PluginLifespanHook]]:
     hooks = getattr(app.state, "plugin_lifespan_hooks", None)
     if hooks is None:
         hooks = {event_type: [] for event_type in LIFESPAN_EVENTS}
@@ -163,7 +186,7 @@ def _app_lifespan_hooks(app: FastAPI) -> dict[str, list[LifespanHook]]:
     return hooks
 
 
-def plugin_lifespan_hooks(app: FastAPI, event_type: str) -> list[LifespanHook]:
+def plugin_lifespan_hooks(app: FastAPI, event_type: str) -> list[PluginLifespanHook]:
     """Return the ``on_event`` handlers plugins registered on this app for one event type."""
     return list(getattr(app.state, "plugin_lifespan_hooks", {}).get(event_type, []))
 
@@ -188,6 +211,59 @@ def _as_lifespan_hook(func: Callable[[], Any]) -> LifespanHook:
             func()
 
     return hook
+
+
+async def run_plugin_startup_hooks(hooks: Iterable[PluginLifespanHook]) -> None:
+    """Run plugin startup handlers in order; the first one that raises stops Langflow from starting.
+
+    FastAPI does not start an app whose startup handler raises, and a plugin whose setup failed,
+    an authentication plugin in particular, must not serve requests.
+    """
+    for hook in hooks:
+        try:
+            await hook.run()
+        except Exception as e:
+            # Only the exception type: startup errors reach telemetry, and plugin error text can
+            # carry endpoints or credentials. The chained cause keeps the text in the local log.
+            msg = f"Plugin {hook.plugin} startup handler {hook.name} failed with {type(e).__name__}"
+            raise PluginStartupError(msg) from e
+
+
+def _consume_outcome(task: asyncio.Task) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+async def run_plugin_shutdown_hooks(hooks: Iterable[PluginLifespanHook]) -> None:
+    """Run plugin shutdown handlers in order, waiting at most ``PLUGIN_SHUTDOWN_TIMEOUT_SECONDS`` for each.
+
+    A handler that raises or times out is logged and the next one runs, so service teardown is
+    not held up. The limit applies while a handler awaits: blocking code, in a sync handler or
+    an async one, holds the event loop, and nothing on the loop can interrupt it.
+    """
+    for hook in hooks:
+        task = asyncio.ensure_future(hook.run())
+        try:
+            done, _ = await asyncio.wait({task}, timeout=PLUGIN_SHUTDOWN_TIMEOUT_SECONDS)
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+        if not done:
+            # Cancelled but not awaited: a handler that suppresses cancellation must not hold up
+            # shutdown, so it is left to finish on its own while teardown goes on.
+            task.cancel()
+            task.add_done_callback(_consume_outcome)
+            await logger.awarning(
+                f"Plugin {hook.plugin} shutdown handler {hook.name} timed out after "
+                f"{PLUGIN_SHUTDOWN_TIMEOUT_SECONDS} seconds"
+            )
+            continue
+        if task.cancelled():
+            await logger.awarning(f"Plugin {hook.plugin} shutdown handler {hook.name} was cancelled")
+            continue
+        error = task.exception()
+        if error is not None:
+            await logger.awarning(f"Plugin {hook.plugin} shutdown handler {hook.name} failed: {error}", exc_info=error)
 
 
 def _snapshot_registration(app: FastAPI, wrapper: _PluginAppWrapper) -> tuple[int, set[tuple[str, str]], int]:
@@ -272,6 +348,7 @@ def load_plugin_routes(app: FastAPI) -> None:
         # Registration is all-or-nothing, so both messages below can state
         # plainly that the plugin contributed nothing.
         snapshot = _snapshot_registration(app, wrapper)
+        wrapper._plugin_name = ep.name  # noqa: SLF001
         try:
             plugin_register(wrapper)
             logger.info(f"Loaded plugin: {ep.name}")
@@ -296,3 +373,5 @@ def load_plugin_routes(app: FastAPI) -> None:
                 rolled_back,
                 exc_info=True,
             )
+        finally:
+            wrapper._plugin_name = None  # noqa: SLF001
