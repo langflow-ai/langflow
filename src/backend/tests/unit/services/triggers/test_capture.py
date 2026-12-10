@@ -240,6 +240,27 @@ async def test_a_trigger_that_left_active_does_not_fill_its_window(make_trigger)
     assert (await _capture(started.id)).state == TriggerCaptureState.LISTENING.value
 
 
+async def test_a_trigger_paused_after_the_dispatcher_read_it_does_not_fill_its_window(make_trigger) -> None:
+    """The dispatcher reads the trigger before it submits the run; a pause can commit while it waits.
+
+    The claim goes by the state the database holds when it writes, not the
+    dispatcher's earlier read, and leaves the window for maintenance to end.
+    """
+    trigger_id = await make_trigger(**WEBHOOK)
+    started, _ = await _start(trigger_id)
+    event_id = await _append(trigger_id, "submitted-before-the-pause")
+    async with session_scope() as session:
+        read_before_submit = await session.get(Trigger, trigger_id)
+    assert read_before_submit.state == TriggerState.ACTIVE.value
+    await _set_trigger(trigger_id, state=TriggerState.PAUSED.value)
+
+    async with session_scope() as session:
+        event = await session.get(TriggerEvent, event_id)
+        assert await capture.claim_dispatched_event(session, trigger=read_before_submit, event=event) is False
+
+    assert (await _capture(started.id)).state == TriggerCaptureState.LISTENING.value
+
+
 async def test_cancel_ends_the_window_once(make_trigger) -> None:
     trigger_id = await make_trigger(**WEBHOOK)
     started, _ = await _start(trigger_id)

@@ -401,9 +401,18 @@ async def fill_window(session: AsyncSession, window: TriggerCapture, *, trigger:
     # Reads already report a window past its expiry as timed out; never revive it.
     if expires_at is None or now >= expires_at:
         return False
+    # ``trigger`` is the dispatcher's read from before it submitted the run, and
+    # a pause can commit while the submit runs. Go by the state stored now.
+    if await _stored_state(session, trigger.id) != TriggerState.ACTIVE.value:
+        return False
     return await _finish(
         session, window, state=TriggerCaptureState.CAPTURED, end_reason=None, ended_at=now, event_id=event.id
     )
+
+
+async def _stored_state(session: AsyncSession, trigger_id: UUID) -> str | None:
+    """The trigger's state as the database holds it, bypassing any copy the session already loaded."""
+    return (await session.exec(select(Trigger.state).where(col(Trigger.id) == trigger_id))).first()
 
 
 async def end_stale_captures(*, limit: int = 100) -> int:
