@@ -277,3 +277,98 @@ def test_a_failing_sync_run_reaches_the_caller_and_the_span(mode: str, expected_
     assert len(flow_spans) == 1, result["spans"]
     assert flow_spans[0]["status"] == "error", flow_spans[0]
     assert flow_spans[0]["error_type"] == expected_error_type, flow_spans[0]
+
+
+WARNING_PROBE = """
+import asyncio, json, sys
+
+MODE, PROVIDER = sys.argv[1], sys.argv[2]
+
+if PROVIDER == "sdk":
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    trace.set_tracer_provider(TracerProvider())
+
+from lfx.components.input_output import ChatInput, ChatOutput
+from lfx.graph import Graph
+from lfx.graph.graph import base as graph_base
+
+warnings = []
+
+
+class Recorder:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def warning(self, msg, *args, **kwargs):
+        warnings.append(str(msg))
+
+
+graph_base.logger = Recorder(graph_base.logger)
+
+
+async def main():
+    chat_input = ChatInput(_id="chat-input")
+    chat_input.set(input_value="hello")
+    chat_output = ChatOutput(_id="chat-output")
+    chat_output.set(input_value=chat_input.message_response)
+    graph = Graph(chat_input, chat_output, flow_id="11111111-1111-1111-1111-111111111111")
+    if MODE == "caller_opens":
+        with graph.flow_execution_span():
+            async for _ in graph.async_start(open_flow_span=False):
+                pass
+    else:
+        async for _ in graph.async_start(open_flow_span=False):
+            pass
+    print("PROBE_RESULT " + json.dumps({"warnings": warnings}))
+
+
+asyncio.run(main())
+"""
+
+
+def run_warning_probe(mode: str, provider: str) -> list[str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
+    with tempfile.TemporaryDirectory() as tmp:
+        probe_path = Path(tmp) / "probe.py"
+        probe_path.write_text(WARNING_PROBE, encoding="utf-8")
+        completed = subprocess.run(  # noqa: S603
+            [sys.executable, str(probe_path), mode, provider],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    assert completed.returncode == 0, completed.stderr
+    line = next(ln for ln in completed.stdout.splitlines() if ln.startswith("PROBE_RESULT "))
+    warnings = json.loads(line.removeprefix("PROBE_RESULT "))["warnings"]
+    return [w for w in warnings if "no span is current" in w]
+
+
+@pytest.mark.parametrize(
+    ("mode", "provider", "expect_warning"),
+    [
+        # The opentelemetry API imports but nothing installed a provider: what a bare
+        # ``pip install lfx`` gets once FastAPI 0.166 pulls in opentelemetry-api. No span can
+        # record, so there is nothing for the caller to have got wrong.
+        ("caller_opens", "none", False),
+        ("nobody_opens", "none", False),
+        # With a provider installed the guard still does its job.
+        ("caller_opens", "sdk", False),
+        ("nobody_opens", "sdk", True),
+    ],
+)
+def test_the_deferred_span_warning_needs_a_tracer_provider(mode: str, provider: str, *, expect_warning: bool):
+    """Importing opentelemetry is not the same as tracing being on.
+
+    Before the fix, ``lfx run`` logged "no span is current" on every run in an install that had
+    the API but no provider, even though it had opened the flow span itself.
+    """
+    warnings = run_warning_probe(mode, provider)
+
+    assert bool(warnings) is expect_warning, warnings

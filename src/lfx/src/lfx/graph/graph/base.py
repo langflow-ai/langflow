@@ -61,11 +61,24 @@ try:
     from opentelemetry.context import Context as OtelContext
 except ImportError:
     # lfx does not depend on opentelemetry. Under langflow it is installed and the application
-    # span is emitted; under bare lfx this stays None and the span code path is a no-op.
+    # span is emitted; under bare lfx this stays None and the span code path is a no-op. The
+    # import succeeding is not enough to mean tracing is on: other packages pull in the API
+    # alone (FastAPI 0.166 does), see _tracer_provider_installed.
     otel_trace = None
     OtelContext = None
 
 FLOW_EXECUTION_SPAN_NAME = "flow.execute"
+
+
+def _tracer_provider_installed() -> bool:
+    """Whether anything has installed a tracer provider that could record the flow span.
+
+    The API can be present without the SDK, or with the SDK and nothing configured. Until a
+    provider is installed the global one is the API's proxy (or an explicit no-op), every span
+    it hands out is non-recording, and "no span is recording" says nothing about the caller.
+    """
+    provider = otel_trace.get_tracer_provider()
+    return not isinstance(provider, (otel_trace.ProxyTracerProvider, otel_trace.NoOpTracerProvider))
 
 
 class FlowSpanScope:
@@ -528,7 +541,7 @@ class Graph:
             with self.flow_execution_span(make_current=False):
                 yield
             return
-        if otel_trace is not None and not otel_trace.get_current_span().is_recording():
+        if otel_trace is not None and _tracer_provider_installed() and not otel_trace.get_current_span().is_recording():
             logger.warning(
                 "async_start was told the caller owns the flow span, but no span is current, "
                 "so this run will not be recorded. The caller should open "
