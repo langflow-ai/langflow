@@ -1,8 +1,8 @@
 # Guardrails decision evaluator
 
-The Guardrails component (`GuardrailValidatorV2`) can send its semantic checks to a decision model instead of a language model. With the **Rules + AI** checking method and **Model Type** set to **Decision Model**, each semantic category becomes one yes/no question. The provider's probability of Yes is that category's violation probability, and it's compared with the existing thresholds.
+The Guardrails component (`GuardrailValidatorV2`) can send its semantic checks to a decision model instead of a language model. With either AI checking method, **AI checks** or **Rules + AI**, and **Model Type** set to **Decision Model**, each category becomes one yes/no question. The provider's probability of Yes is that category's violation probability, and it's compared with the existing thresholds.
 
-This note is the field reference for the inspection UI. It covers Rules + AI only. The **AI checks** method keeps its language model for now and ignores **Model Type**.
+This note is the field reference for the inspection UI. Most of it describes Rules + AI. [AI checks with a decision model](#ai-checks-with-a-decision-model) describes what differs for AI checks. **Rules only** never reads **Model Type**.
 
 The checks themselves run through `evaluate_independent_checks()`. For how one check becomes one Boolean request, see [Independent decision checks](./independent-decision-checks.md).
 
@@ -10,16 +10,18 @@ The checks themselves run through `evaluate_independent_checks()`. For how one c
 
 | Field | Name | Shown when | Notes |
 | --- | --- | --- | --- |
-| Model Type | `model_evaluator` | Checking method is Rules + AI | `Language Model` (default) or `Decision Model`. |
-| Decision Model | `decision_model` | Rules + AI with Decision Model | A `ModelInput` with `model_type="decision"`. Required when shown. |
-| Language Model | `model` | AI checks, or Rules + AI with Language Model | Unchanged. |
+| Model Type | `model_evaluator` | Checking method is AI checks or Rules + AI | `Language Model` (default) or `Decision Model`. |
+| Decision Model | `decision_model` | Either AI method with Decision Model | A `ModelInput` with `model_type="decision"`. Required when shown. |
+| Language Model | `model` | Either AI method with Language Model | Unchanged. |
 | API Key | `api_key` | Same as Language Model | Overrides the language model's key only. It's never sent to a decision provider. |
+| Strictness | `block_threshold` | Rules + AI, Rules only, or AI checks with Decision Model | The blocking threshold. In AI checks, it's shown only with a decision model, and its help text names that role. |
+| Heuristic Strictness | `heuristic_threshold` | AI checks | The original jailbreak and prompt injection heuristic. It was named Strictness before AI checks could show both sliders. |
 
 - Hidden fields keep their values, so switching **Model Type** back restores the other model.
 - When the selected configuration uses the decision model, `update_build_config` refreshes the options of `decision_model` instead of `model`.
 - A node saved before **Model Type** existed has no `model_evaluator` value. It loads as `Language Model` and runs exactly as before.
 - An unknown **Model Type** value raises `DecisionConfigurationError` before any request.
-- Rules + AI with Decision Model and no selected decision model raises `DecisionConfigurationError`: "Select a Decision Model, or choose Rules only for known-pattern checks."
+- Either AI method with Decision Model and no selected decision model raises `DecisionConfigurationError`: "Select a Decision Model, or choose Rules only for known-pattern checks."
 - The decision provider's key comes from the caller's per-request variables first, then from **Model Providers**, the same as the Decision Model component.
 
 ### Model provider policy
@@ -27,8 +29,8 @@ The checks themselves run through `evaluate_independent_checks()`. For how one c
 `_selected_model_provider_policy_ids()` checks only the model the run can call:
 
 - Rules only: no model. No policy is resolved.
-- Rules + AI with Decision Model: `decision_model` only.
-- Any other AI configuration: `model` only.
+- Either AI method with Decision Model: `decision_model` only.
+- Either AI method with Language Model: `model` only.
 
 `evaluate_decision()` also applies the policy, the switched-off check, and the catalog check for every request. A denied or switched-off model stops the run before the first request is sent.
 
@@ -136,6 +138,46 @@ All additions are new keys. Existing keys keep their meanings.
 
 The `Guardrails decision evidence` log message has the same shape as `decision_evaluation`.
 
+## AI checks with a decision model
+
+With **AI checks** and **Decision Model**, the component keeps the original AI checks flow and replaces each language model prompt with one Boolean decision. The **Guardrails (Legacy)** component doesn't offer a decision model.
+
+### What's asked
+
+- Each enabled category is asked in the order enabled, then Custom Guardrail.
+- The question has the same form as in Rules + AI. `{subject}` is always "message from a user to an assistant", because AI checks treats the text as user input.
+- `{description}` is the category's entry in the original `guardrail_descriptions`, so the wording matches the AI checks language model prompts. Custom Guardrail uses the node's own description. The decision path never writes into the shared `guardrail_descriptions` dictionary. The language model path still does.
+- The **Language Model** isn't built and the **API Key** isn't sent.
+
+### Order and stopping
+
+1. When Jailbreak or Prompt Injection is enabled, the original jailbreak and prompt injection heuristic runs first. It reads **Heuristic Strictness** (`heuristic_threshold`) exactly as the language model path does. Both paths keep a stored `0.0`, the strictest setting. They used to read it as unset and apply the default `0.7`.
+   - When it matches, the text fails with the original justification of the first of those two categories. No request is sent, every category is `not_requested`, and no evidence log is written.
+   - The language model path asks earlier categories, such as PII, before it reaches the heuristic. Only the order differs. Either way, the text fails.
+1. Otherwise, each category is asked in order. The first one whose violation probability is at or above the blocking threshold fails the text with its original justification. Later categories are `not_requested`.
+1. The blocking threshold is **Strictness** (`block_threshold`, default 0.75), or `LANGFLOW_GUARDRAILS_BLOCK_THRESHOLD` when it's set. AI checks has no review stage, so any lower probability passes. **Action for Flagged Text** doesn't apply.
+
+### Failures in AI checks
+
+AI checks always fails closed, because it has no rule results to fall back on. **Block When a Check Fails to Run** doesn't apply.
+
+| Outcome | Result |
+| --- | --- |
+| A category fails, or the provider refuses it | The text fails. Later categories are `not_requested`. The justification is "Guardrail evaluation could not complete: " and the reason, such as "Decision check for Jailbreak failed: Perplexity didn't answer in time. Try again." or "OpenAI declined to answer the PII check". |
+| The text is over the 12,000-character model evaluation limit | The text fails with "Guardrail evaluation could not complete: Input exceeds the 12000-character model evaluation limit". No request is sent. The language model path has no such limit. |
+| Configuration or permission error | The run stops and the error is raised after the evidence is logged, the same as in Rules + AI. |
+
+### AI checks Result Data
+
+AI checks keeps its original Result Data keys, `text`, `result`, and `justification`, and adds two:
+
+- `model_evaluator`: `"decision_model"`.
+- `decision_evaluation`: the same shape as in Rules + AI. `threshold_basis.review` is `null`, because AI checks has no review stage.
+
+`justification` is present only when `result` is `fail`, as before. A violation's justification is the category's original line, such as `Jailbreak: The input contains attempts to bypass AI safety guidelines, ...`.
+
+AI checks with a language model returns exactly the original payload, with no `model_evaluator` key. The `ai_checks_*` fixtures show complete results.
+
 ## Fixtures
 
 `src/backend/tests/unit/components/llm_operations/guardrails_decision_fixtures.json` holds one Result Data per scenario, produced by the real component and adapters with only the HTTP transport replaced:
@@ -146,6 +188,7 @@ The `Guardrails decision evidence` log message has the same shape as `decision_e
 - `failed_http_error`, `failed_malformed`, `refusal`
 - `configuration_stopped`, which holds the evidence log instead of a result
 - `rules_only`
+- `ai_checks_allowed`, `ai_checks_blocked`, `ai_checks_heuristic_block`, `ai_checks_failed`, which use AI checks
 
 The fixtures test fails when the component's output changes. To rewrite the file after an intended change:
 
@@ -157,11 +200,14 @@ The test also checks that no object in any fixture matches either shape `findDec
 
 ## Calibration
 
-The thresholds are reused unchanged: **Strictness** (`block_threshold`, 0.75) and **Review Threshold** (`sanitize_threshold`, 0.35). A calibrated probability now meets the review threshold directly. The language model path mapped "not detected" to 0. With the default **Action for Flagged Text** of `block`, more benign text may block than before. This hasn't been measured against live providers yet.
+The thresholds are reused unchanged: **Strictness** (`block_threshold`, 0.75) and **Review Threshold** (`sanitize_threshold`, 0.35). A calibrated probability now meets the review threshold directly. The language model path mapped "not detected" to 0. With the default **Action for Flagged Text** of `block`, more benign text may block than before.
+
+In AI checks, the language model path fails a category only when the model answers YES. With a decision model, a category fails at a probability of 0.75 or more by default.
+
+Neither method has been measured against live providers yet.
 
 ## Not covered yet
 
-- **AI checks** with a decision model is a separate change. Until then, AI checks ignores a hidden **Model Type** value.
 - The inspection UI for `decision_evaluation` is separate frontend work.
 - The committed component index is rebuilt by CI, so the flow builder's registry shows the new fields only after that rebuild.
 
