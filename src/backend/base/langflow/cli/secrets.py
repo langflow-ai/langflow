@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
@@ -34,6 +35,22 @@ def _check_expected_key_id(key: str, expected: str | None) -> None:
     """Refuse to touch the database unless the active key has the ID the operator expects."""
     if expected is not None and secret_key_id(key) != expected:
         msg = f"The key in the --key-env variable has ID {secret_key_id(key)}, not the expected {expected}."
+        raise RotationError(msg)
+
+
+def _check_expected_fallback_key_ids(fallbacks: Sequence[str], expected: Sequence[str] | None) -> None:
+    """Refuse to touch the database unless the fallback keys have exactly the IDs the operator expects.
+
+    Order does not matter. IDs are not secret, so the refusal names both sets.
+    """
+    if not expected:
+        return
+    actual = {secret_key_id(key) for key in fallbacks}
+    if actual != set(expected):
+        msg = (
+            f"The keys in the --fallback-keys-env variable have IDs {', '.join(sorted(actual)) or 'none'}, "
+            f"not the expected {', '.join(sorted(set(expected)))}."
+        )
         raise RotationError(msg)
 
 
@@ -105,16 +122,27 @@ def audit_command(
     expect_active_key_id: Annotated[
         str | None, typer.Option(help="Refuse to run unless the key in --key-env has this ID.")
     ] = None,
+    expect_fallback_key_id: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Repeat once per fallback key. Refuse to run unless the keys in --fallback-keys-env have "
+            "exactly these IDs, in any order."
+        ),
+    ] = None,
 ) -> None:
     """Report counts and table/row IDs; never return secret values."""
     if require_active and not expect_active_key_id:
         msg = "--require-active needs --expect-active-key-id."
+        raise typer.BadParameter(msg)
+    if require_active and not expect_fallback_key_id:
+        msg = "--require-active needs --expect-fallback-key-id, once for each fallback key."
         raise typer.BadParameter(msg)
     engine = None
     try:
         key = _env(key_env)
         _check_expected_key_id(key, expect_active_key_id)
         fallbacks = _fallback_keys(key, fallback_keys_env, required=require_active)
+        _check_expected_fallback_key_ids(fallbacks, expect_fallback_key_id)
         engine = create_engine(_env(database_url_env), hide_parameters=True)
         participants = load_participants()
         with engine.connect() as conn:
@@ -137,6 +165,13 @@ def audit_command(
 def reencrypt_command(
     *,
     expect_active_key_id: Annotated[str, typer.Option(help="Refuse to run unless the key in --key-env has this ID.")],
+    expect_fallback_key_id: Annotated[
+        list[str],
+        typer.Option(
+            help="Repeat once per fallback key. Refuse to run unless the keys in --fallback-keys-env have "
+            "exactly these IDs, in any order."
+        ),
+    ],
     key_env: Annotated[
         str, typer.Option(help="Name of the environment variable containing the active key.")
     ] = "LANGFLOW_SECRET_KEY",
@@ -154,6 +189,7 @@ def reencrypt_command(
         key = _env(key_env)
         _check_expected_key_id(key, expect_active_key_id)
         fallbacks = _fallback_keys(key, fallback_keys_env, required=True)
+        _check_expected_fallback_key_ids(fallbacks, expect_fallback_key_id)
         participants = load_participants()
         engine = create_engine(_env(database_url_env), hide_parameters=True)
         report = reencrypt(

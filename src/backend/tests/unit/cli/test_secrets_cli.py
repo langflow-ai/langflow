@@ -75,6 +75,8 @@ def test_require_active_exits_1_while_values_under_fallback(database, keys, monk
         "--require-active",
         "--expect-active-key-id",
         secret_key_id(new),
+        "--expect-fallback-key-id",
+        secret_key_id(old),
         active=1,
         fallbacks=(0,),
     )
@@ -88,7 +90,7 @@ def test_require_active_exits_1_while_values_under_fallback(database, keys, monk
 
 
 def test_require_active_exits_0_with_only_unreadable_values(database, keys, monkeypatch):
-    _, new, stranger = keys
+    old, new, stranger = keys
     database(new, stranger)
     result = run(
         monkeypatch,
@@ -96,6 +98,8 @@ def test_require_active_exits_0_with_only_unreadable_values(database, keys, monk
         "--require-active",
         "--expect-active-key-id",
         secret_key_id(new),
+        "--expect-fallback-key-id",
+        secret_key_id(old),
         active=1,
         fallbacks=(0,),
     )
@@ -114,6 +118,8 @@ def test_require_active_refuses_mismatched_key_id(tmp_path, keys, monkeypatch):
         keys,
         "--require-active",
         "--expect-active-key-id",
+        secret_key_id(old),
+        "--expect-fallback-key-id",
         secret_key_id(old),
         active=1,
         fallbacks=(0,),
@@ -136,8 +142,9 @@ def test_expected_key_id_is_checked_without_require_active(database, keys, monke
 
 def test_require_active_requires_expected_key_id(database, keys, monkeypatch):
     database(keys[1])
-    result = run(monkeypatch, keys, "--require-active", active=1)
+    result = run(monkeypatch, keys, "--require-active", "--expect-fallback-key-id", secret_key_id(keys[0]), active=1)
     assert result.exit_code == 2, result.output
+    assert "--expect-active-key-id" in result.output
 
 
 def test_plain_audit_still_exits_1_on_unreadable(database, keys, monkeypatch):
@@ -219,8 +226,11 @@ def stored_values():
         engine.dispose()
 
 
-def reencrypt(monkeypatch, keys, *args, active=1, fallbacks=(0,)):
-    return run(monkeypatch, keys, *args, active=active, fallbacks=fallbacks, command="reencrypt")
+def reencrypt(monkeypatch, keys, *args, active=1, fallbacks=(0,), expect_fallbacks=None):
+    """Run ``reencrypt``, expecting the IDs of the configured fallbacks unless ``expect_fallbacks`` names others."""
+    expected = fallbacks if expect_fallbacks is None else expect_fallbacks
+    expect_args = [arg for index in expected for arg in ("--expect-fallback-key-id", secret_key_id(keys[index]))]
+    return run(monkeypatch, keys, *args, *expect_args, active=active, fallbacks=fallbacks, command="reencrypt")
 
 
 def test_reencrypt_refuses_mismatched_key_id(database, keys, monkeypatch):
@@ -376,6 +386,8 @@ def test_gate_commands_refuse_without_fallback_keys(
             *command,
             "--expect-active-key-id",
             secret_key_id(new),
+            "--expect-fallback-key-id",
+            secret_key_id(old),
             "--key-env",
             "TEST_AUDIT_KEY",
             "--database-url-env",
@@ -397,7 +409,9 @@ def test_gate_commands_refuse_without_fallback_keys(
 
 def test_reencrypt_checks_key_id_before_fallback_keys(database, keys, monkeypatch, engine_calls):
     database(keys[0])
-    result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[0]), fallbacks=())
+    result = reencrypt(
+        monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[0]), fallbacks=(), expect_fallbacks=(0,)
+    )
     assert result.exit_code == 1, result.output
     assert secret_key_id(keys[1]) in json.loads(result.output)["error"]
     assert engine_calls == []
@@ -409,6 +423,146 @@ def test_plain_audit_still_runs_without_fallback_keys(database, keys, monkeypatc
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["encrypted"] == 1
     assert len(engine_calls) == 1
+
+
+@pytest.fixture
+def participant_loads(monkeypatch):
+    """Record each time a command loads participants; a fallback ID refusal must come before the first."""
+    loads = []
+
+    def load():
+        loads.append(True)
+        return ()
+
+    monkeypatch.setattr("langflow.cli.secrets.load_participants", load)
+    return loads
+
+
+def gate(monkeypatch, keys, command, *expected, fallbacks=(0,)):
+    """Run a gate command (``reencrypt`` or ``audit --require-active``) with key 1 active and these expected IDs."""
+    args = [arg for index in expected for arg in ("--expect-fallback-key-id", secret_key_id(keys[index]))]
+    extra = ("--require-active",) if command == "audit" else ()
+    return run(
+        monkeypatch,
+        keys,
+        *extra,
+        "--expect-active-key-id",
+        secret_key_id(keys[1]),
+        *args,
+        active=1,
+        fallbacks=fallbacks,
+        command=command,
+    )
+
+
+@pytest.mark.parametrize("command", ["reencrypt", "audit"])
+def test_gate_runs_when_fallback_key_ids_match(database, keys, monkeypatch, command):
+    database(keys[1], keys[0])
+    result = gate(monkeypatch, keys, command, 0)
+    assert result.exit_code == (0 if command == "reencrypt" else 1), result.output
+    assert "error" not in json.loads(result.output)
+
+
+@pytest.mark.parametrize("command", ["reencrypt", "audit"])
+def test_gate_accepts_fallback_key_ids_in_any_order(database, keys, monkeypatch, command):
+    database(keys[1])
+    result = gate(monkeypatch, keys, command, 2, 0, fallbacks=(0, 2))
+    assert result.exit_code == 0, result.output
+    assert "error" not in json.loads(result.output)
+
+
+@pytest.mark.parametrize("command", ["reencrypt", "audit"])
+@pytest.mark.parametrize(
+    ("fallbacks", "expected"),
+    [((0,), (2,)), ((0, 2), (0,)), ((0,), (0, 2))],
+    ids=["mismatched", "configured-key-not-expected", "expected-key-not-configured"],
+)
+def test_gate_refuses_fallback_key_ids_that_differ(
+    database, keys, monkeypatch, engine_calls, participant_loads, command, fallbacks, expected
+):
+    """A fallback list that differs from the expected one, even by one key, is refused before any database access."""
+    database(keys[0], keys[2])
+    before = stored_values()
+
+    result = gate(monkeypatch, keys, command, *expected, fallbacks=fallbacks)
+
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.output)["error"]
+    for index in {*fallbacks, *expected}:
+        assert secret_key_id(keys[index]) in error
+    assert "--fallback-keys-env" in error
+    assert engine_calls == []
+    assert participant_loads == []
+    assert stored_values() == before
+    for key in keys:
+        assert key not in result.output
+
+
+@pytest.mark.parametrize("command", ["reencrypt", "audit"])
+def test_gate_requires_expected_fallback_key_id(database, keys, monkeypatch, engine_calls, command):
+    database(keys[0])
+    result = gate(monkeypatch, keys, command)
+    assert result.exit_code == 2, result.output
+    assert "--expect-fallback-key-id" in result.output
+    assert engine_calls == []
+
+
+@pytest.mark.parametrize("command", ["reencrypt", "audit"])
+def test_gate_checks_active_key_id_before_fallback_key_ids(database, keys, monkeypatch, engine_calls, command):
+    database(keys[0])
+    extra = ("--require-active",) if command == "audit" else ()
+    result = run(
+        monkeypatch,
+        keys,
+        *extra,
+        "--expect-active-key-id",
+        secret_key_id(keys[2]),
+        "--expect-fallback-key-id",
+        secret_key_id(keys[2]),
+        active=1,
+        fallbacks=(0,),
+        command=command,
+    )
+    assert result.exit_code == 1, result.output
+    assert secret_key_id(keys[1]) in json.loads(result.output)["error"]
+    assert engine_calls == []
+
+
+def test_gate_checks_fallback_keys_are_usable_before_their_ids(database, keys, monkeypatch, engine_calls):
+    database(keys[0])
+    result = run(
+        monkeypatch,
+        keys,
+        "--expect-active-key-id",
+        secret_key_id(keys[0]),
+        "--expect-fallback-key-id",
+        secret_key_id(keys[2]),
+        active=0,
+        fallbacks=(1, 0),
+        command="reencrypt",
+    )
+    assert result.exit_code == 1, result.output
+    assert "fallback 2" in json.loads(result.output)["error"]
+    assert engine_calls == []
+
+
+def test_plain_audit_runs_without_expected_fallback_key_ids(database, keys, monkeypatch):
+    database(keys[1], keys[0])
+    result = run(monkeypatch, keys, active=1, fallbacks=(0,))
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["under_fallback"] == 1
+
+
+@pytest.mark.parametrize(("expected", "exit_code"), [(0, 0), (2, 1)], ids=["matching", "mismatched"])
+def test_plain_audit_checks_expected_fallback_key_ids_when_given(database, keys, monkeypatch, expected, exit_code):
+    database(keys[1], keys[0])
+    result = run(monkeypatch, keys, "--expect-fallback-key-id", secret_key_id(keys[expected]), active=1, fallbacks=(0,))
+    assert result.exit_code == exit_code, result.output
+    payload = json.loads(result.output)
+    if exit_code:
+        assert secret_key_id(keys[2]) in payload["error"]
+    else:
+        assert payload["under_fallback"] == 1
 
 
 def test_sign_out_all_prints_count_and_sets_new_versions(tmp_path, monkeypatch):
