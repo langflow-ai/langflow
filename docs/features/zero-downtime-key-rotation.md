@@ -1,7 +1,7 @@
 # Zero-downtime key rotation
 
 Design for rotating Langflow's encryption key and token-signing key while Langflow keeps serving.
-Status: design, not yet implemented.
+Status: implemented in `feat/zero-downtime-key-rotation`; user-facing docs pending.
 
 ## Intent
 
