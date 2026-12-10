@@ -282,8 +282,11 @@ class LCAgentComponent(Component):
             on_token_callback = cast("OnTokenFunctionType", self._event_manager.on_token)
 
         token_usage_handler = TokenUsageCallbackHandler()
+        # A failed tool's own error reaches only callers allowed to see it, in the agent's
+        # messages and in its logs alike.
+        expose_error_details = getattr(getattr(self, "graph", None), "expose_error_details", None)
         callbacks = [
-            AgentAsyncHandler(self.log),
+            AgentAsyncHandler(self.log, expose_error_details=expose_error_details),
             token_usage_handler,
             *self._get_shared_callbacks(),
         ]
@@ -302,6 +305,7 @@ class LCAgentComponent(Component):
                     agent_message,
                     cast("SendMessageFunctionType", self.send_message),
                     on_token_callback,
+                    expose_error_details=expose_error_details,
                 )
         except ExceptionWithMessageError as e:
             # Only delete message from database if it has an ID (was stored)
