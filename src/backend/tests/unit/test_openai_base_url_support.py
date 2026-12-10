@@ -308,10 +308,13 @@ class TestBaseUrlNormalizationParity:
 
     def test_validation_normalizes_base_url_like_runtime(self):
         chat_openai = MagicMock()
+        clients = {"http_client": httpx.Client(), "http_async_client": httpx.AsyncClient()}
         with (
             patch("langchain_openai.ChatOpenAI", chat_openai),
             patch("lfx.utils.util.transform_localhost_url", return_value=self.TRANSFORMED),
-            patch("lfx.base.models.unified_models.credentials.validate_connector_url_for_ssrf") as validate_url,
+            patch(
+                "lfx.base.models.unified_models.credentials.ssrf_protected_openai_clients_for_url", return_value=clients
+            ) as protect_clients,
         ):
             validate_model_provider_key(
                 "OpenAI",
@@ -319,7 +322,10 @@ class TestBaseUrlNormalizationParity:
                 model_name="gpt-oss:20b",
             )
 
-        validate_url.assert_called_once_with(self.TRANSFORMED)
+        protect_clients.assert_called_once_with(self.TRANSFORMED)
+        for name, client in clients.items():
+            assert chat_openai.call_args.kwargs[name] is client
+            assert client.is_closed
         assert chat_openai.call_args.kwargs.get("base_url") == self.TRANSFORMED
 
     def test_get_llm_normalizes_base_url(self):

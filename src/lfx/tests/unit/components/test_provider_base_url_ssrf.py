@@ -123,7 +123,7 @@ def test_get_watsonx_llm_models_blocks_metadata_without_request():
     """WatsonX model discovery (returns-defaults-on-block) must not hit a blocked host."""
     from lfx.base.models import model_utils
 
-    with ssrf_enabled(), patch.object(model_utils.requests, "get") as mock_get:
+    with ssrf_enabled(), patch("httpx.Client.get") as mock_get:
         result = model_utils.get_watsonx_llm_models(base_url=METADATA_URL, default_models=["fallback-llm"])
         assert mock_get.call_count == 0  # request never issued to the blocked host
         assert result == ["fallback-llm"]  # falls back instead
@@ -132,7 +132,7 @@ def test_get_watsonx_llm_models_blocks_metadata_without_request():
 def test_get_watsonx_embedding_models_blocks_metadata_without_request():
     from lfx.base.models import model_utils
 
-    with ssrf_enabled(), patch.object(model_utils.requests, "get") as mock_get:
+    with ssrf_enabled(), patch("httpx.Client.get") as mock_get:
         result = model_utils.get_watsonx_embedding_models(base_url=METADATA_URL, default_models=["fallback-emb"])
         assert mock_get.call_count == 0
         assert result == ["fallback-emb"]
