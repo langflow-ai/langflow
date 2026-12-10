@@ -19,7 +19,7 @@ from lfx.log.logger import logger
 from sqlalchemy import and_, func, not_, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import col, delete, select
+from sqlmodel import col, delete, select, update
 
 from langflow.services.database.models.trigger.model import (
     Trigger,
@@ -305,9 +305,12 @@ async def purge_events(
     Only terminal rows are purged: a pending or in-flight row is work that has
     not happened yet, however old it looks. Returns the number of rows removed.
 
-    Ended captures go on the same schedule, counted from when they ended. A
-    captured event is never newer than its capture's end, so a sample's ledger
-    row never outlives the capture that points at it. An open capture is kept.
+    Ended captures go with the same cutoff, counted from when they ended. An
+    open capture is kept. The two conditions are independent: a capture can
+    outlive its sample, and a sample that is not yet terminal outlives its
+    capture. A capture whose sample is purged keeps its other fields and loses
+    its ``event_id`` here, because SQLite does not enforce the foreign key's
+    ``ON DELETE SET NULL``.
     """
     cutoff = (now or _now()) - timedelta(days=retention_days)
     await session.exec(delete(TriggerRenewalObservation).where(TriggerRenewalObservation.observed_at < cutoff))
@@ -317,9 +320,16 @@ async def purge_events(
             col(TriggerCapture.ended_at) < cutoff,
         )
     )
-    statement = delete(TriggerEvent).where(
+    purged = and_(
         col(TriggerEvent.state).in_(sorted(TERMINAL_EVENT_STATES)),
         col(TriggerEvent.created_at) < cutoff,
     )
+    await session.exec(
+        update(TriggerCapture)
+        .where(col(TriggerCapture.event_id).in_(select(TriggerEvent.id).where(purged)))
+        .values(event_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    statement = delete(TriggerEvent).where(purged)
     result = await session.exec(statement)  # type: ignore[call-overload]
     return int(result.rowcount or 0)

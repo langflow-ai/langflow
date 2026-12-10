@@ -500,6 +500,34 @@ async def test_a_sample_whose_ledger_row_is_gone_is_not_reported(make_trigger, f
         assert await capture.latest_samples(session, [trigger_id]) == {}
 
 
+async def test_purging_a_sample_clears_the_capture_that_kept_it(make_trigger, fake_background_service) -> None:  # noqa: ARG001
+    """A capture outlives an older sample when it ended inside the retention window.
+
+    SQLite does not enforce ``ON DELETE SET NULL``, so the purge clears the
+    reference itself. Otherwise ``GET /capture`` would offer an id that the
+    event route answers with 404.
+    """
+    trigger_id = await make_trigger(**WEBHOOK)
+    started, _ = await _start(trigger_id)
+    event_id = await _append(trigger_id, "delivery")
+    assert await dispatcher.run_once(owner="capture") == 1
+    assert (await _capture(started.id)).event_id == event_id
+    now = datetime.now(timezone.utc)
+    async with session_scope() as session:
+        await session.exec(
+            update(TriggerEvent)
+            .where(TriggerEvent.id == event_id)
+            .values(state=TriggerEventState.COMPLETED.value, created_at=now - timedelta(days=31))
+        )
+
+    async with session_scope() as session:
+        assert await ledger.purge_events(session, retention_days=30, now=now) == 1
+
+    kept = await _capture(started.id)
+    assert kept.state == TriggerCaptureState.CAPTURED.value
+    assert kept.event_id is None
+
+
 async def test_purge_keeps_open_and_recent_captures(make_trigger) -> None:
     trigger_id = await make_trigger(**WEBHOOK)
     ended, _ = await _start(trigger_id)

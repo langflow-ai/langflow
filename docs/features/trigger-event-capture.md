@@ -104,7 +104,7 @@ On SQLite, `started_at` and a ledger row's `created_at` are both stored to the s
 ## Retention and deletion
 
 - Deleting a trigger deletes its ledger rows and then its captures, in `cleanup.delete_triggers`, because SQLite does not enforce the foreign key cascades. Ledger rows go first because that is the order the dispatcher locks them in when it fills a window, so a deletion cannot deadlock with a dispatch on PostgreSQL.
-- Ledger purge deletes ended captures on the same retention schedule as ledger rows, counted from when the capture ended. A captured event is never newer than its capture's end, so a sample's ledger row never outlives the capture that points at it. An open capture is kept.
+- Ledger purge deletes ended captures with the same cutoff as ledger rows, counted from when the capture ended. An open capture is kept. The two conditions are independent. A ledger row goes once it is terminal and its `created_at` passes the cutoff, so a sample that is still `dispatched` can outlive its capture, and a capture that ended recently can outlive its sample. The purge clears `event_id` on a capture whose sample it deletes, because SQLite does not enforce `ON DELETE SET NULL`.
 - `sample_event_id` joins the ledger, so a purged sample is never reported. `GET /capture` returns the capture without `event` in that case.
 - The data-subject inventory lists `trigger_capture`. A builder erase clears `started_by_user_id` on captures the builder started on someone else's trigger. Captures on the builder's own triggers go with those triggers.
 
