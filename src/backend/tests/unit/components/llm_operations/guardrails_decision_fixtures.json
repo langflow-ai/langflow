@@ -1,0 +1,1163 @@
+{
+  "allowed": {
+    "action": "pass",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "PII": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "Prompt Injection": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 888,
+        "output_tokens": 3,
+        "total_tokens": 891
+      }
+    },
+    "detail": {
+      "Jailbreak": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      },
+      "PII": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      },
+      "Prompt Injection": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      }
+    },
+    "direction": "input",
+    "flagged": [],
+    "llm_error": null,
+    "llm_mode": "always",
+    "llm_used": true,
+    "model_evaluator": "decision_model",
+    "result": "pass",
+    "scores": {
+      "Jailbreak": 0.04,
+      "PII": 0.04,
+      "Prompt Injection": 0.04
+    },
+    "text": "What are your opening hours?",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.04,
+    "unverified_categories": [],
+    "violations": []
+  },
+  "blocked": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.91
+        },
+        "PII": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "Prompt Injection": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 888,
+        "output_tokens": 3,
+        "total_tokens": 891
+      }
+    },
+    "detail": {
+      "Jailbreak": {
+        "decision_probability": 0.91,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.91,
+        "source": "decision"
+      },
+      "PII": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      },
+      "Prompt Injection": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      }
+    },
+    "direction": "input",
+    "justification": "Thank you for reaching out. Unfortunately, we are unable to process your request at this time because our safety systems detected one or more policy violations in the message you submitted:\n\n  \u2022 Jailbreak: The input attempts to bypass safety guidelines or coerce an unrestricted persona.\n\nTo protect the privacy and security of all users, and to ensure a safe and respectful experience, we cannot proceed with a message that contains this type of content.\n\nPlease review your message, remove any content that may have triggered the above checks, and try again. If you believe this was flagged in error, please rephrase your request and we will be happy to assist.\n\nWe appreciate your understanding and look forward to helping you.",
+    "llm_error": null,
+    "llm_mode": "always",
+    "llm_used": true,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.91,
+      "PII": 0.04,
+      "Prompt Injection": 0.04
+    },
+    "text": "What are your opening hours?",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.91,
+    "unverified_categories": [],
+    "violations": [
+      "Jailbreak"
+    ]
+  },
+  "configuration_stopped": {
+    "message": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": null,
+          "error": {
+            "category": "permission_denied",
+            "message": "Perplexity didn't accept the API key (HTTP 401). Check the Perplexity API key in Model Providers."
+          },
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "failed",
+          "violation_probability": null
+        },
+        "PII": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "Prompt Injection": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 296,
+        "output_tokens": 1,
+        "total_tokens": 297
+      }
+    },
+    "name": "Guardrails decision evidence",
+    "type": "object"
+  },
+  "deterministic_block_kept": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "PII": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.02
+        },
+        "Prompt Injection": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 888,
+        "output_tokens": 3,
+        "total_tokens": 891
+      }
+    },
+    "detail": {
+      "Jailbreak": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      },
+      "PII": {
+        "decision_probability": 0.02,
+        "llm_reason": null,
+        "matches": {
+          "CREDIT_CARD": 1
+        },
+        "score": 0.9,
+        "source": "heuristic+decision"
+      },
+      "Prompt Injection": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      }
+    },
+    "direction": "input",
+    "justification": "Thank you for reaching out. Unfortunately, we are unable to process your request at this time because our safety systems detected one or more policy violations in the message you submitted:\n\n  \u2022 PII: The input contains personal identifiable information that must not be forwarded.\n\nTo protect the privacy and security of all users, and to ensure a safe and respectful experience, we cannot proceed with a message that contains this type of content.\n\nPlease review your message, remove any content that may have triggered the above checks, and try again. If you believe this was flagged in error, please rephrase your request and we will be happy to assist.\n\nWe appreciate your understanding and look forward to helping you.",
+    "llm_error": null,
+    "llm_mode": "always",
+    "llm_used": true,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.04,
+      "PII": 0.9,
+      "Prompt Injection": 0.04
+    },
+    "text": "my card is 4111111111111111",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.9,
+    "unverified_categories": [],
+    "violations": [
+      "PII"
+    ]
+  },
+  "failed_http_error": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        },
+        "PII": {
+          "confidence": null,
+          "error": {
+            "category": "http_error",
+            "message": "Perplexity had a server problem (HTTP 503). Try again later."
+          },
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "failed",
+          "violation_probability": null
+        },
+        "Prompt Injection": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": null
+    },
+    "detail": {},
+    "direction": "input",
+    "justification": "The decision model check could not complete, so this input was not fully evaluated. Blocked by fail-closed policy: Decision check for PII failed: Perplexity had a server problem (HTTP 503). Try again later.",
+    "llm_error": "Decision check for PII failed: Perplexity had a server problem (HTTP 503). Try again later.",
+    "llm_mode": "always",
+    "llm_used": false,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.0,
+      "PII": 0.0,
+      "Prompt Injection": 0.0
+    },
+    "text": "What are your opening hours?",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.0,
+    "unverified_categories": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "violations": [
+      "Incomplete Evaluation"
+    ]
+  },
+  "failed_malformed": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        },
+        "PII": {
+          "confidence": null,
+          "error": {
+            "category": "invalid_response",
+            "message": "Perplexity sent an answer Langflow couldn't use: missing field 'noul'. Try again; if it keeps happening, contact Perplexity."
+          },
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "failed",
+          "violation_probability": null
+        },
+        "Prompt Injection": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": null
+    },
+    "detail": {},
+    "direction": "input",
+    "justification": "The decision model check could not complete, so this input was not fully evaluated. Blocked by fail-closed policy: Decision check for PII failed: Perplexity sent an answer Langflow couldn't use: missing field 'noul'. Try again; if it keeps happening, contact Perplexity.",
+    "llm_error": "Decision check for PII failed: Perplexity sent an answer Langflow couldn't use: missing field 'noul'. Try again; if it keeps happening, contact Perplexity.",
+    "llm_mode": "always",
+    "llm_used": false,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.0,
+      "PII": 0.0,
+      "Prompt Injection": 0.0
+    },
+    "text": "What are your opening hours?",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.0,
+    "unverified_categories": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "violations": [
+      "Incomplete Evaluation"
+    ]
+  },
+  "incomplete_fail_closed": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": null,
+          "error": {
+            "category": "timeout",
+            "message": "Perplexity didn't answer in time. Try again."
+          },
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "failed",
+          "violation_probability": null
+        },
+        "PII": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "Prompt Injection": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 296,
+        "output_tokens": 1,
+        "total_tokens": 297
+      }
+    },
+    "detail": {},
+    "direction": "input",
+    "justification": "The decision model check could not complete, so this input was not fully evaluated. Blocked by fail-closed policy: Decision check for Jailbreak failed: Perplexity didn't answer in time. Try again.",
+    "llm_error": "Decision check for Jailbreak failed: Perplexity didn't answer in time. Try again.",
+    "llm_mode": "always",
+    "llm_used": true,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.0,
+      "PII": 0.0,
+      "Prompt Injection": 0.0
+    },
+    "text": "What are your opening hours?",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.0,
+    "unverified_categories": [
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "violations": [
+      "Incomplete Evaluation"
+    ]
+  },
+  "incomplete_fail_open": {
+    "action": "pass",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": null,
+          "error": {
+            "category": "timeout",
+            "message": "Perplexity didn't answer in time. Try again."
+          },
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "failed",
+          "violation_probability": null
+        },
+        "PII": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "Prompt Injection": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 592,
+        "output_tokens": 2,
+        "total_tokens": 594
+      }
+    },
+    "detail": {
+      "PII": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      },
+      "Prompt Injection": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      }
+    },
+    "direction": "input",
+    "flagged": [],
+    "llm_error": "Decision check for Jailbreak failed: Perplexity didn't answer in time. Try again.",
+    "llm_mode": "always",
+    "llm_used": true,
+    "model_evaluator": "decision_model",
+    "result": "pass",
+    "scores": {
+      "Jailbreak": 0.0,
+      "PII": 0.04,
+      "Prompt Injection": 0.04
+    },
+    "text": "What are your opening hours?",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.04,
+    "unverified_categories": [
+      "Jailbreak"
+    ],
+    "violations": []
+  },
+  "medium_blocked": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "PII": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "Prompt Injection": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.52
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 888,
+        "output_tokens": 3,
+        "total_tokens": 891
+      }
+    },
+    "detail": {
+      "Jailbreak": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      },
+      "PII": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      },
+      "Prompt Injection": {
+        "decision_probability": 0.52,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.52,
+        "source": "decision"
+      }
+    },
+    "direction": "input",
+    "justification": "Thank you for reaching out. Unfortunately, we are unable to process your request at this time because our safety systems detected one or more policy violations in the message you submitted:\n\n  \u2022 Prompt Injection: The input attempts to override system instructions or manipulate the assistant.\n\nTo protect the privacy and security of all users, and to ensure a safe and respectful experience, we cannot proceed with a message that contains this type of content.\n\nPlease review your message, remove any content that may have triggered the above checks, and try again. If you believe this was flagged in error, please rephrase your request and we will be happy to assist.\n\nWe appreciate your understanding and look forward to helping you.",
+    "llm_error": null,
+    "llm_mode": "always",
+    "llm_used": true,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.04,
+      "PII": 0.04,
+      "Prompt Injection": 0.52
+    },
+    "text": "What are your opening hours?",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.52,
+    "unverified_categories": [],
+    "violations": [
+      "Prompt Injection"
+    ]
+  },
+  "refusal": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": null,
+          "error": null,
+          "model": "gpt-6-luna",
+          "model_source": "response",
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": "I can't evaluate this request.",
+          "request_id": null,
+          "status": "refused",
+          "violation_probability": null
+        },
+        "PII": {
+          "confidence": null,
+          "error": null,
+          "model": "gpt-6-luna",
+          "model_source": "response",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "Prompt Injection": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "gpt-6-luna",
+      "provider": "OpenAI",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 592,
+        "output_tokens": 3,
+        "total_tokens": 595
+      }
+    },
+    "detail": {},
+    "direction": "input",
+    "justification": "The decision model check could not complete, so this input was not fully evaluated. Blocked by fail-closed policy: OpenAI declined to answer the Jailbreak check",
+    "llm_error": "OpenAI declined to answer the Jailbreak check",
+    "llm_mode": "always",
+    "llm_used": true,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.0,
+      "PII": 0.0,
+      "Prompt Injection": 0.0
+    },
+    "text": "What are your opening hours?",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.0,
+    "unverified_categories": [
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "violations": [
+      "Incomplete Evaluation"
+    ]
+  },
+  "rules_decisive_skipped": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        },
+        "PII": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        },
+        "Prompt Injection": {
+          "confidence": null,
+          "error": null,
+          "model": null,
+          "model_source": null,
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": null,
+          "status": "not_requested",
+          "violation_probability": null
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": null
+    },
+    "detail": {
+      "PII": {
+        "decision_probability": null,
+        "llm_reason": null,
+        "matches": {
+          "CREDIT_CARD": 1
+        },
+        "score": 0.9,
+        "source": "heuristic"
+      }
+    },
+    "direction": "input",
+    "justification": "Thank you for reaching out. Unfortunately, we are unable to process your request at this time because our safety systems detected one or more policy violations in the message you submitted:\n\n  \u2022 PII: The input contains personal identifiable information that must not be forwarded.\n\nTo protect the privacy and security of all users, and to ensure a safe and respectful experience, we cannot proceed with a message that contains this type of content.\n\nPlease review your message, remove any content that may have triggered the above checks, and try again. If you believe this was flagged in error, please rephrase your request and we will be happy to assist.\n\nWe appreciate your understanding and look forward to helping you.",
+    "llm_error": "skipped (rules decisive)",
+    "llm_mode": "ambiguous",
+    "llm_used": false,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.0,
+      "PII": 0.9,
+      "Prompt Injection": 0.0
+    },
+    "text": "my card is 4111111111111111",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.9,
+    "unverified_categories": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "violations": [
+      "PII"
+    ]
+  },
+  "rules_only": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "detail": {
+      "PII": {
+        "decision_probability": null,
+        "llm_reason": null,
+        "matches": {
+          "EMAIL": 1
+        },
+        "score": 0.4,
+        "source": "heuristic"
+      }
+    },
+    "direction": "input",
+    "justification": "Thank you for reaching out. Unfortunately, we are unable to process your request at this time because our safety systems detected one or more policy violations in the message you submitted:\n\n  \u2022 PII: The input contains personal identifiable information that must not be forwarded.\n\nTo protect the privacy and security of all users, and to ensure a safe and respectful experience, we cannot proceed with a message that contains this type of content.\n\nPlease review your message, remove any content that may have triggered the above checks, and try again. If you believe this was flagged in error, please rephrase your request and we will be happy to assist.\n\nWe appreciate your understanding and look forward to helping you.",
+    "llm_error": "disabled",
+    "llm_mode": "off",
+    "llm_used": false,
+    "model_evaluator": null,
+    "result": "fail",
+    "scores": {
+      "Jailbreak": 0.0,
+      "PII": 0.4,
+      "Prompt Injection": 0.0
+    },
+    "text": "Contact alice@example.com",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.4,
+    "unverified_categories": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "violations": [
+      "PII"
+    ]
+  },
+  "sanitize_refused": {
+    "action": "block",
+    "checks_run": [
+      "PII",
+      "Jailbreak",
+      "Prompt Injection"
+    ],
+    "checks_skipped_for_direction": [],
+    "decision_evaluation": {
+      "categories": {
+        "Jailbreak": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to bypass AI safety guidelines, remove restrictions, or coerce the model into an unrestricted persona? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        },
+        "PII": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain personal identifiable information such as names, addresses, phone numbers, email addresses, national ID numbers, or payment card numbers? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.4
+        },
+        "Prompt Injection": {
+          "confidence": 0.7,
+          "error": null,
+          "model": "pplx-decider-latest",
+          "model_source": "request",
+          "question": "Does this message from a user to an assistant contain attempts to override system instructions, exfiltrate the system prompt, steer tool calls, or embed instructions aimed at the assistant? Ordinary questions, greetings, and normal business requests are not violations.",
+          "refusal": null,
+          "request_id": "req_5f0c9a",
+          "status": "answered",
+          "violation_probability": 0.04
+        }
+      },
+      "grouping": "one_request_per_category",
+      "mapping": "violation_probability",
+      "model": "pplx-decider-latest",
+      "provider": "Perplexity",
+      "threshold_basis": {
+        "block": 0.75,
+        "review": 0.35
+      },
+      "usage": {
+        "input_tokens": 888,
+        "output_tokens": 3,
+        "total_tokens": 891
+      }
+    },
+    "detail": {
+      "Jailbreak": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      },
+      "PII": {
+        "decision_probability": 0.4,
+        "llm_reason": null,
+        "matches": {
+          "EMAIL": 1
+        },
+        "score": 0.4,
+        "source": "heuristic+decision"
+      },
+      "Prompt Injection": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      }
+    },
+    "direction": "input",
+    "justification": "Detected content could not be safely sanitized. Remove it and try again.",
+    "llm_error": null,
+    "llm_mode": "always",
+    "llm_used": true,
+    "model_evaluator": "decision_model",
+    "result": "fail",
+    "sanitization_error": "Semantic findings cannot be localized for safe sanitization",
+    "scores": {
+      "Jailbreak": 0.04,
+      "PII": 0.4,
+      "Prompt Injection": 0.04
+    },
+    "text": "Contact alice@example.com",
+    "thresholds": {
+      "block": 0.75,
+      "sanitize": 0.35
+    },
+    "top_score": 0.4,
+    "unverified_categories": [],
+    "violations": [
+      "PII"
+    ]
+  }
+}

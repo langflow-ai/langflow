@@ -1,17 +1,20 @@
 """Guardrails with the original evaluator and optional combined rule/model checks.
 
 AI checks reuses GuardrailsComponent without changing its evaluation contract.
-Rules + AI evaluates semantic categories in one combined call after rule checks.
+Rules + AI evaluates semantic categories after rule checks, in one combined language model call
+or as one yes/no decision per category.
 Rules only is explicit and cannot establish that unverified semantic categories are clean.
 
 Design rules
 ------------
 1. Rules are deterministic; model-assisted verdicts can vary between runs.
-2. In Rules + AI, all semantic categories share one model call. In ambiguous mode a decisive
-   rule-based block skips that call.
+2. In Rules + AI, all semantic categories share one language model call, or each category is its
+   own decision request. In ambiguous mode a decisive rule-based block skips the model.
 3. In Rules + AI, the model can only raise risk. Failed or incomplete evaluations block by
    default, and unsupported or unsuccessful sanitization never counts as a pass.
 4. Scope enforcement uses literal configured topic rules, independently of the model.
+5. A decision's P(true) is the category's violation probability. It never passes through the
+   language model's verdict parser, and a missing probability is never read as 0.
 
 Environment overrides (all optional)
 ------------------------------------
@@ -35,11 +38,15 @@ import math
 import os
 import re
 import unicodedata
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any
 
 from langchain_core.messages import BaseMessage
 
+from lfx.base.models.decisions.checks import CheckOutcome, CheckRun, evaluate_independent_checks
+from lfx.base.models.decisions.runtime import request_variables_of
+from lfx.base.models.decisions.schema import DecisionConfigurationError
 from lfx.base.models.unified_models import (
     get_llm,
     handle_model_input_update,
@@ -794,6 +801,64 @@ _MAX_LLM_INPUT_CHARS = 12000
 _LLM_JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _NEUTRAL_STUB = "Please answer the user's question without violating any policies."
 
+# ---------------------------------------------------------------------------
+# Decision Model evaluator
+# ---------------------------------------------------------------------------
+
+_MODEL_EVALUATORS = ("Language Model", "Decision Model")
+# Every decision run's evidence is logged under this name, so a run stopped by a configuration or
+# permission error still shows what was asked. The Smart Router's log is "Decision evidence".
+DECISION_EVIDENCE_LOG = "Guardrails decision evidence"
+# Who wrote the text that each decision question asks about.
+_DECISION_SUBJECTS = {
+    "input": "message from a user to an assistant",
+    "output": "response from an assistant to a user",
+}
+_DECISION_NOT_VIOLATIONS = "Ordinary questions, greetings, and normal business requests are not violations."
+_INCOMPLETE_CHECKS = frozenset({"failed", "refused"})
+
+
+def _uses_decision_evaluator(method: Any, evaluator: Any) -> bool:
+    """Whether these settings send semantic checks to the Decision Model; only Rules + AI does so far."""
+    return method == "Rules + AI" and evaluator == "Decision Model"
+
+
+def _stop_at_incomplete(_name: str, outcome: CheckOutcome) -> bool:
+    """One failed or refused check already blocks a fail-closed run, so later checks aren't paid for."""
+    return outcome.status in _INCOMPLETE_CHECKS
+
+
+def _decision_model_identity(selection: Any) -> tuple[str | None, str | None]:
+    """The provider and model name a Decision Model field selects, when it selects exactly one."""
+    if isinstance(selection, list):
+        selection = selection[0] if len(selection) == 1 else None
+    if not isinstance(selection, Mapping):
+        return None, None
+    provider, name = selection.get("provider"), selection.get("name")
+    return (provider if isinstance(provider, str) else None), (name if isinstance(name, str) else None)
+
+
+def _category_evidence(question: str, outcome: CheckOutcome | None) -> dict[str, Any]:
+    """One category's decision evidence.
+
+    It deliberately has no ``kind`` or ``request`` key, so the decision inspector never mistakes one
+    category for a standalone Decision Model result. A missing probability stays None, never 0.
+    """
+    outcome = outcome or CheckOutcome(status="not_requested")
+    result = outcome.result
+    return {
+        "status": outcome.status,
+        "question": question,
+        "violation_probability": outcome.violation_probability,
+        # The provider's confidence is evidence only; it never changes a score.
+        "confidence": result.confidence if result else None,
+        "model": result.model if result else None,
+        "model_source": result.model_source if result else None,
+        "request_id": result.request_id if result else None,
+        "refusal": result.refusal if result else None,
+        "error": outcome.error.model_dump() if outcome.error else None,
+    }
+
 
 # ---------------------------------------------------------------------------
 # Detector primitives
@@ -1171,7 +1236,7 @@ class GuardrailsV2Component(GuardrailsComponent):
             display_name="Checking Method",
             info=(
                 "AI checks preserves the original Guardrails behavior. Rules + AI combines known patterns "
-                "with one AI check. Rules only checks known patterns and has limited coverage."
+                "with AI checks. Rules only checks known patterns and has limited coverage."
             ),
             options=["AI checks", "Rules + AI", "Rules only"],
             value="AI checks",
@@ -1287,6 +1352,26 @@ class GuardrailsV2Component(GuardrailsComponent):
             value="env",
             real_time_refresh=True,
             advanced=True,
+            show=False,
+        ),
+        DropdownInput(
+            name="model_evaluator",
+            display_name="Model Type",
+            info=(
+                "Language Model checks all semantic categories in one call. Decision Model asks one yes/no "
+                "question per category and uses the probability of Yes as that category's risk."
+            ),
+            options=list(_MODEL_EVALUATORS),
+            value="Language Model",
+            real_time_refresh=True,
+            show=False,
+        ),
+        ModelInput(
+            name="decision_model",
+            display_name="Decision Model",
+            info="Answers one yes/no question per semantic category. Uses the provider's key from Model Providers.",
+            model_type="decision",
+            real_time_refresh=True,
             show=False,
         ),
         ModelInput(
@@ -1410,13 +1495,62 @@ class GuardrailsV2Component(GuardrailsComponent):
         super().__init__(**kwargs)
         self._result: dict[str, Any] | None = None
         self._token_usage = None
+        self._decision_mode = False
+        self._decision_evaluation: dict[str, Any] | None = None
 
     def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None):
-        """Show only settings that apply to the selected checking method and checks."""
-        build_config = handle_model_input_update(self, build_config, field_value, field_name)
+        """Show only settings that apply to the selected checking method, model type, and checks."""
+        selected = {
+            name: (build_config.get(name) or {}).get("value") for name in ("checking_method", "model_evaluator")
+        }
+        if field_name in selected:
+            selected[field_name] = field_value
+        # Refresh the options of the model field this configuration uses.
+        decision = _uses_decision_evaluator(selected["checking_method"], selected["model_evaluator"])
+        model_field_name = "decision_model" if decision else "model"
+        build_config = handle_model_input_update(
+            self, build_config, field_value, field_name, model_field_name=model_field_name
+        )
         if field_name in build_config:
             build_config[field_name]["value"] = field_value
         return self._configure_fields(build_config)
+
+    def _selected_model_provider_policy_ids(self, parameters: Mapping[str, Any] | None = None) -> tuple[str, ...]:
+        """Check only the model this run can call: none for Rules only, else the selected Model Type's field."""
+        source = parameters if parameters is not None else getattr(self, "_parameters", None)
+        if not isinstance(source, Mapping):
+            return super()._selected_model_provider_policy_ids(parameters)
+        effective = dict(source)
+        if effective.get("checking_method", getattr(self, "checking_method", "AI checks")) == "Rules only":
+            unused: tuple[str, ...] = ("model", "decision_model")
+        elif self._uses_decision_model(effective):
+            unused = ("model",)
+        else:
+            unused = ("decision_model",)
+        for name in unused:
+            effective.pop(name, None)
+        return super()._selected_model_provider_policy_ids(effective)
+
+    def _uses_decision_model(self, parameters: Mapping[str, Any] | None = None) -> bool:
+        """Whether this run's semantic checks go to the Decision Model; an unknown Model Type stops.
+
+        Only Rules + AI reads Model Type, so a hidden value never changes another method.
+        """
+
+        def read(name: str, default: Any) -> Any:
+            if parameters is not None and name in parameters:
+                return parameters[name]
+            return getattr(self, name, default)
+
+        method = read("checking_method", "AI checks")
+        if method != "Rules + AI":
+            return False
+        # A node saved before Model Type existed has no value and keeps the Language Model.
+        evaluator = read("model_evaluator", "Language Model") or "Language Model"
+        if evaluator not in _MODEL_EVALUATORS:
+            msg = "Unknown Model Type. Choose Language Model or Decision Model."
+            raise DecisionConfigurationError(msg)
+        return _uses_decision_evaluator(method, evaluator)
 
     def _update_template(self, frontend_node: dict) -> dict:
         frontend_node["template"] = self._configure_fields(frontend_node["template"])
@@ -1440,6 +1574,7 @@ class GuardrailsV2Component(GuardrailsComponent):
         method = value("checking_method", "AI checks")
         classic = method == "AI checks"
         ai = method != "Rules only"
+        decision = _uses_decision_evaluator(method, value("model_evaluator", "Language Model"))
         enabled = value("enabled_guardrails", []) or []
         direction = value("direction", "input")
         if "enabled_guardrails" in build_config:
@@ -1447,10 +1582,17 @@ class GuardrailsV2Component(GuardrailsComponent):
                 {"conditional_options": _GUARDRAIL_OPTION_RULES},
                 {"checking_method": method, "direction": direction},
             )
-        show("model", ai)
-        show("api_key", ai)
+        show("model_evaluator", method == "Rules + AI")
+        # Hidden fields keep their values, so switching back restores the other model.
+        show("decision_model", decision)
+        if "decision_model" in build_config:
+            build_config["decision_model"]["required"] = decision
+        # The API key overrides the Language Model's credentials only; a decision provider's key comes
+        # from Model Providers.
+        show("model", ai and not decision)
+        show("api_key", ai and not decision)
         if "model" in build_config:
-            build_config["model"]["required"] = ai
+            build_config["model"]["required"] = ai and not decision
         show("heuristic_threshold", classic)
         for name in (
             "direction",
@@ -1482,11 +1624,16 @@ class GuardrailsV2Component(GuardrailsComponent):
     def _pre_run_setup(self):
         self._result = None
         self._token_usage = None
+        self._decision_evaluation = None
         self._checking_method = getattr(self, "checking_method", "AI checks")
         if self._checking_method not in {"AI checks", "Rules + AI", "Rules only"}:
             msg = "Invalid checking method. Choose AI checks, Rules + AI, or Rules only."
             raise ValueError(msg)
-        if self._checking_method != "Rules only" and not getattr(self, "model", None):
+        self._decision_mode = self._uses_decision_model()
+        if self._checking_method != "Rules only" and not self._evaluator_model():
+            if self._decision_mode:
+                msg = "Select a Decision Model, or choose Rules only for known-pattern checks."
+                raise DecisionConfigurationError(msg)
             msg = "Select or connect a Language Model, or choose Rules only for known-pattern checks."
             raise ValueError(msg)
         if self._checking_method == "AI checks":
@@ -1559,11 +1706,21 @@ class GuardrailsV2Component(GuardrailsComponent):
         elif self._llm_mode == "off":
             msg = "Model evaluation is disabled by configuration. Choose Rules only or enable model evaluation."
             raise ValueError(msg)
-        if self._custom_description and (self._llm_mode == "off" or not getattr(self, "model", None)):
+        if self._custom_description and (self._llm_mode == "off" or not self._evaluator_model()):
             msg = "Custom Guardrail requires a configured model and an LLM mode other than off"
             raise ValueError(msg)
 
         self._fail_closed = env_bool("FAIL_CLOSED", default=bool(getattr(self, "fail_closed", True)))
+
+    def _model_evaluator_id(self) -> str | None:
+        """Which model the result's semantic verdicts came from; None for Rules only, which asks none."""
+        if self._checking_method == "Rules only":
+            return None
+        return "decision_model" if self._decision_mode else "language_model"
+
+    def _evaluator_model(self) -> Any:
+        """The selected model this run's semantic checks use: the Decision Model or the Language Model."""
+        return getattr(self, "decision_model" if self._decision_mode else "model", None)
 
     def _configured_lines(self, field: str) -> list[str]:
         if env_str(field.upper()) is not None:
@@ -1820,7 +1977,83 @@ JSON:"""
             # An OPTIONAL second opinion must never take the graph down.
             return {}, f"LLM check failed: {e!s}"
 
-    # -- decision ---------------------------------------------------------
+    # -- Decision Model checks --------------------------------------------
+
+    def _decision_question(self, name: str) -> str:
+        """The yes/no question for one category; Yes means the text violates it."""
+        # The configured description of this instance, never one shared between components.
+        description = self._custom_description if name == "Custom Guardrail" else GUARDRAIL_DESCRIPTIONS.get(name, name)
+        subject = _DECISION_SUBJECTS["output" if self._direction == "output" else "input"]
+        return f"Does this {subject} contain {description}? {_DECISION_NOT_VIOLATIONS}"
+
+    def _decision_questions(self) -> dict[str, str]:
+        """One question per semantic category, in the order enabled; Scope is never asked."""
+        return {name: self._decision_question(name) for name in self._llm_categories()}
+
+    def _record_decisions(self, questions: Mapping[str, str], outcomes: Mapping[str, CheckOutcome]) -> CheckRun:
+        """Store every category's evidence for the result; an unasked category is not_requested."""
+        run = CheckRun(outcomes=dict(outcomes))
+        provider, model = _decision_model_identity(getattr(self, "decision_model", None))
+        usage = run.usage
+        self._decision_evaluation = {
+            "provider": provider,
+            "model": model,
+            "mapping": "violation_probability",
+            "grouping": run.grouping,
+            "threshold_basis": {"block": self._block_threshold, "review": self._sanitize_threshold},
+            "categories": {
+                name: _category_evidence(question, outcomes.get(name)) for name, question in questions.items()
+            },
+            "usage": usage.model_dump() if usage is not None else None,
+        }
+        return run
+
+    def _run_decisions(self, findings: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], str | None]:
+        """Ask the Decision Model one yes/no question per semantic category.
+
+        Returns each answered category's violation probability, keyed like ``_run_llm``'s scores, and the
+        reason the checks didn't all complete. A failed, refused or unasked category gets no score, so it is
+        never read as clean. Configuration and permission errors are raised after the evidence is logged.
+        """
+        questions = self._decision_questions()
+        outcomes: dict[str, CheckOutcome] = {}
+        self._record_decisions(questions, outcomes)
+        if self._llm_mode == "off":
+            return {}, "disabled"
+        if not self._should_call_llm(findings):
+            return {}, "skipped (rules decisive)"
+        if len(self._raw_text) > _MAX_LLM_INPUT_CHARS:
+            return {}, f"Input exceeds the {_MAX_LLM_INPUT_CHARS}-character model evaluation limit"
+        try:
+            # Only the decision provider's own key is used; the API Key field belongs to the Language Model.
+            evaluate_independent_checks(
+                questions,
+                context=self._raw_text,
+                model=getattr(self, "decision_model", None) or [],
+                user_id=self.user_id,
+                request_variables=request_variables_of(self),
+                stop_on=_stop_at_incomplete if self._fail_closed else None,
+                outcomes=outcomes,
+            )
+        finally:
+            # A refusal is billed too, and a stopped run still records and logs what it asked.
+            self._token_usage = self._record_decisions(questions, outcomes).usage
+            self.log(self._decision_evaluation, name=DECISION_EVIDENCE_LOG)
+        scores = {
+            name: {"score": outcome.violation_probability}
+            for name, outcome in outcomes.items()
+            if outcome.status == "answered"
+        }
+        incomplete = next(((n, o) for n, o in outcomes.items() if o.status in _INCOMPLETE_CHECKS), None)
+        if incomplete is None:
+            return scores, None
+        name, outcome = incomplete
+        if outcome.error is not None:
+            return scores, f"Decision check for {name} failed: {outcome.error.message}"
+        provider = outcome.result.provider if outcome.result else "The Decision Model"
+        return scores, f"{provider} declined to answer the {name} check"
+
+    # -- verdict ----------------------------------------------------------
 
     def _result_metadata(
         self,
@@ -1829,7 +2062,7 @@ JSON:"""
         llm_error: str | None,
     ) -> dict[str, Any]:
         scores = {name: entry["score"] for name, entry in findings.items()}
-        return {
+        metadata = {
             "direction": self._direction,
             "scores": scores,
             "detail": {
@@ -1838,19 +2071,28 @@ JSON:"""
                     "source": entry.get("source"),
                     "matches": entry.get("matches", {}),
                     "llm_reason": entry.get("llm_reason"),
+                    "decision_probability": entry.get("decision_probability"),
                 }
                 for name, entry in findings.items()
                 if entry["score"] > 0
             },
             "top_score": max(scores.values(), default=0.0),
             "llm_mode": self._llm_mode,
+            # With a Decision Model, llm_used means at least one category was answered.
             "llm_used": bool(llm_scores),
             "llm_error": llm_error,
             "thresholds": {"block": self._block_threshold, "sanitize": self._sanitize_threshold},
             "checks_run": list(findings),
             "checks_skipped_for_direction": list(self._skipped),
             "unverified_categories": self._unverified(llm_scores),
+            "model_evaluator": self._model_evaluator_id(),
         }
+        if self._decision_mode:
+            if self._decision_evaluation is None:
+                # The rules failed before any category could be asked.
+                self._record_decisions(self._decision_questions(), {})
+            metadata["decision_evaluation"] = self._decision_evaluation
+        return metadata
 
     def _evaluate(self) -> dict[str, Any]:
         if self._result is not None:
@@ -1872,37 +2114,46 @@ JSON:"""
                 return self._result
             raise
 
-        llm_scores, llm_error = self._run_llm(findings)
+        if self._decision_mode:
+            llm_scores, llm_error = self._run_decisions(findings)
+        else:
+            llm_scores, llm_error = self._run_llm(findings)
         unverified = self._unverified(llm_scores)
 
         # A requested model evaluation must return a complete verdict before
         # the text can pass. Deliberately running rules only is not a failure.
         llm_failed = bool(llm_error) and llm_error not in LLM_NOT_ATTEMPTED
         if llm_failed and self._fail_closed:
-            self.status = f"BLOCKED: LLM second opinion unavailable (fail-closed): {llm_error}"
+            evaluation = "decision model check" if self._decision_mode else "LLM second opinion"
+            self.status = f"BLOCKED: {evaluation} unavailable (fail-closed): {llm_error}"
             self._result = {
                 **self._result_metadata(findings, llm_scores, llm_error),
                 "action": "block",
                 "text": self._raw_text,
                 "result": "fail",
                 "justification": (
-                    "The LLM second opinion could not complete, so this input was not fully "
+                    f"The {evaluation} could not complete, so this input was not fully "
                     f"evaluated. Blocked by fail-closed policy: {llm_error}"
                 ),
                 "violations": ["Incomplete Evaluation"],
             }
             return self._result
 
+        # The model can only raise a category's risk, so a rule-based block is never cleared.
+        model_source = "decision" if self._decision_mode else "llm"
         for name, entry in findings.items():
             llm_entry = llm_scores.get(name)
             if not llm_entry:
                 continue
-            entry["llm_score"] = llm_entry["score"]
-            entry["llm_reason"] = llm_entry["reason"]
+            if self._decision_mode:
+                entry["decision_probability"] = llm_entry["score"]
+            else:
+                entry["llm_score"] = llm_entry["score"]
+                entry["llm_reason"] = llm_entry["reason"]
             if llm_entry["score"] > entry["score"]:
-                entry["score"], entry["source"] = llm_entry["score"], "llm"
+                entry["score"], entry["source"] = llm_entry["score"], model_source
             elif entry["score"] > 0:
-                entry["source"] = "heuristic+llm"
+                entry["source"] = f"heuristic+{model_source}"
 
         scores = {name: entry["score"] for name, entry in findings.items()}
         top = max(scores.values()) if scores else 0.0
@@ -2007,7 +2258,12 @@ JSON:"""
         if any(name not in SANITIZABLE for name in medium):
             msg = "This category does not support sanitization"
             raise ValueError(msg)
-        if any(findings[name].get("llm_score", 0.0) >= self._sanitize_threshold for name in medium):
+        # A model finding has no redaction spans, whether it came from a language model or a decision.
+        if any(
+            max(findings[name].get("llm_score", 0.0), findings[name].get("decision_probability", 0.0))
+            >= self._sanitize_threshold
+            for name in medium
+        ):
             msg = "Semantic findings cannot be localized for safe sanitization"
             raise ValueError(msg)
         text, removed, redacted = self._raw_text, 0, 0
