@@ -272,6 +272,33 @@ describe("ModelInputComponent — saved model that lfx flags deprecated", () => 
     ).not.toBeInTheDocument();
   });
 
+  it("keeps a legacy JSON-in-name saved deprecated model selected and marked", () => {
+    const handleOnNewValue = jest.fn();
+    // A doubly-encoded value from the Assistant flow_update pipeline: the
+    // model list sits in `name` and the outer provider is "Unknown".
+    const legacySaved: ModelOption = {
+      name: JSON.stringify([savedModel("gpt-3.5-turbo")]),
+      icon: "Bot",
+      provider: "Unknown",
+      metadata: {},
+    };
+
+    renderPicker({
+      ...baseProps,
+      value: [legacySaved],
+      options: [savedModel(SUPPORTED_MODEL)],
+      handleOnNewValue,
+    });
+
+    expect(handleOnNewValue).not.toHaveBeenCalled();
+    const trigger = screen.getByRole("combobox");
+    expect(trigger).toHaveTextContent("gpt-3.5-turbo");
+    expect(trigger).not.toHaveTextContent(SUPPORTED_MODEL);
+    expect(
+      screen.getByTestId(`${baseProps.id}-deprecated`),
+    ).toBeInTheDocument();
+  });
+
   it("shows no deprecation marker or notice for a supported model", () => {
     const saved = savedModel(SUPPORTED_MODEL);
     renderPicker({ ...baseProps, value: [saved], options: [saved] });

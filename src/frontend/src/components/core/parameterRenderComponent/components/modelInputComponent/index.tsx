@@ -65,6 +65,7 @@ import {
 } from "./helpers/deprecated-models";
 import { deriveSelectedModel } from "./helpers/derive-selected-model";
 import { matchesModelIdentity } from "./helpers/model-option-identity";
+import { recoverModelOption } from "./helpers/recover-model-option";
 import { useAutoSelectModel } from "./hooks/useAutoSelectModel";
 import { useModelConnectionLogic } from "./hooks/useModelConnectionLogic";
 import { useRefreshAfterProviderClose } from "./hooks/useRefreshAfterProviderClose";
@@ -280,7 +281,9 @@ export default function ModelInputComponent({
       enabledModels: enabledModelsForType,
       providers: providersData,
       modelType,
-      savedValue: value?.[0],
+      // The identity the deprecation check reads, so a legacy JSON-in-name
+      // value is grouped as the model it names.
+      savedValue: recoverModelOption(value?.[0]),
       modelFilters,
       providerStatusIsReliable,
       savedModelIsDeprecated,
