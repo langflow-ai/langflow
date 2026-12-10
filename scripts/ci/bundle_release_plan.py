@@ -438,18 +438,20 @@ def check_plan_against_index(
 def ensure_unpublished_bundles_fit_lfx_line(
     lfx_version: str, client: IndexClient, *, base_dir: Path = BASE_DIR
 ) -> None:
-    """Fail before a nightly publishes a stable bundle version into another lfx line's bundle minor."""
+    """Validate published reuse and new bundle versions against the nightly's lfx line."""
     errors: list[str] = []
     for bundle in _discover_bundles(base_dir).values():
-        if client.get_release(bundle.name, bundle.version) is not None:
-            continue
         try:
-            lfx_range = _requirement_parts(bundle.lfx_requirement)[1]
-            _ensure_new_version_fits_lfx_line(bundle.name, bundle.version, lfx_range, lfx_version, client)
+            release = client.get_release(bundle.name, bundle.version)
+            if release is None:
+                lfx_range = _requirement_parts(bundle.lfx_requirement)[1]
+                _ensure_new_version_fits_lfx_line(bundle.name, bundle.version, lfx_range, lfx_version, client)
+            else:
+                _ensure_reusable_for_lfx_line(bundle.name, bundle.version, release, lfx_version)
         except PlanError as exc:
             errors.append(str(exc))
     if errors:
-        raise PlanError("Unpublished bundle versions conflict with another lfx line:\n" + "\n".join(errors))
+        raise PlanError("Bundle versions conflict with the nightly lfx line:\n" + "\n".join(errors))
 
 
 def bump_version(version: str, bump: str = "patch", prerelease: str | None = None) -> str:
@@ -769,6 +771,22 @@ def _replace_bundle_floor(content: str, bundle_name: str, version: str) -> str:
             f"{bundle_name} {version}: could not update a bounded >= dependency in pyproject.toml; add one explicitly"
         )
     return updated
+
+
+def prepare_lfx_bundle_extras(*, base_dir: Path = BASE_DIR) -> None:
+    """Allow preview bundles only when building a preview LFX wheel."""
+    manifest = base_dir / "src" / "lfx" / "pyproject.toml"
+    content = manifest.read_text(encoding="utf-8")
+    project = tomllib.loads(content)["project"]
+    if parse_version(project["version"])[3] == 0:
+        return
+
+    for extra in ("toolguard", "bundles"):
+        (requirement,) = project["optional-dependencies"][extra]
+        name, specifier = _requirement_parts(requirement)
+        floor = specifier.removeprefix(">=").split(",", 1)[0]
+        content = _replace_bundle_floor(content, name, restamp_version(floor, ".dev0"))
+    manifest.write_text(content, encoding="utf-8")
 
 
 def _toml_string_spans(content: str) -> Iterable[tuple[int, int]]:
@@ -1401,6 +1419,8 @@ def build_parser() -> argparse.ArgumentParser:
     restamp.add_argument("--lfx-version", required=True)
     restamp.add_argument("--output", type=Path)
 
+    subparsers.add_parser("prepare-lfx-extras", help="adjust bundle requirements for a preview LFX wheel")
+
     artifacts = subparsers.add_parser("artifacts", help="dry-run a content-aware public-index artifact plan")
     artifacts.add_argument("wheels", nargs="+")
     artifacts.add_argument("--output", type=Path)
@@ -1449,6 +1469,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 PyPIClient(),
             )
             _write_json(_version_payload(version_plan), args.output)
+            return 0
+
+        if args.command == "prepare-lfx-extras":
+            prepare_lfx_bundle_extras()
             return 0
 
         paths = _glob_wheels(args.wheels)

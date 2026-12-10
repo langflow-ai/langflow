@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timezone
 from uuid import uuid4
 
 import pytest
@@ -132,6 +133,46 @@ async def test_background_status_returns_output(client, created_api_key, bg_flow
     assert body["outputs"], f"completed background status carried no outputs: {body}"
 
 
+async def test_status_created_timestamp_is_stable_across_polls(client, created_api_key, bg_flow):
+    """created_timestamp is the job's creation time, identical on every poll (BUG-08).
+
+    Before the fix the response models stamped created_timestamp with a now() default
+    on each poll, so a client could not compute a job's age or spot a stuck job. Polls
+    the active (object="job") and completed (object="response") shapes and asserts one
+    value throughout, equal to the Job row's created_timestamp.
+    """
+    from uuid import UUID
+
+    from langflow.services.database.models.jobs.model import Job
+
+    submit = await client.post("api/v2/workflows", json=_body(bg_flow), headers=_headers(created_api_key))
+    assert submit.status_code == 200, submit.text
+    job_id = submit.json()["job_id"]
+
+    seen: set[str] = set()
+    completed = False
+    for _ in range(40):
+        status = await client.get("api/v2/workflows", params={"job_id": job_id}, headers=_headers(created_api_key))
+        assert status.status_code == 200, status.text
+        seen.add(status.json()["created_timestamp"])
+        if status.json()["status"] == "completed":
+            if completed:  # one extra poll after completion to prove it stays put
+                break
+            completed = True
+        await asyncio.sleep(0.25)
+
+    assert completed, "job never completed"
+    assert len(seen) == 1, f"created_timestamp changed across polls: {seen}"
+
+    async with session_scope() as session:
+        row = await session.get(Job, UUID(job_id))
+    # SQLite returns the stored UTC value without tzinfo; the API must still say it is UTC.
+    created = row.created_timestamp
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    assert seen.pop() == created.isoformat()
+
+
 async def test_background_status_from_job_table_with_vertex_builds_off(client, created_api_key, bg_flow, monkeypatch):
     """With vertex_build storage OFF, GET status must still carry the full output.
 
@@ -232,6 +273,25 @@ async def test_background_agui_populates_job_result_outputs(client, created_api_
     status_body = status.json()
     assert status_body["status"] == "completed"
     assert status_body["outputs"], f"agui GET status carried no outputs: {status_body}"
+
+    replay = await client.get(f"api/v2/workflows/{job_id}/events", headers=_headers(created_api_key))
+    assert replay.status_code == 200, replay.text
+    events = [json.loads(line[6:]) for line in replay.text.splitlines() if line.startswith("data: ")]
+    content = [event for event in events if event["type"] == "TEXT_MESSAGE_CONTENT"]
+    assert content, replay.text
+    assert "hi" in "".join(event["delta"] for event in content)
+    event_ids = [line[4:] for line in replay.text.splitlines() if line.startswith("id: ")]
+    assert [int(event_id) for event_id in event_ids] == list(range(1, len(events) + 1))
+
+    start_index = next(index for index, event in enumerate(events) if event["type"] == "TEXT_MESSAGE_START")
+    continuation = await client.get(
+        f"api/v2/workflows/{job_id}/events",
+        headers={**_headers(created_api_key), "Last-Event-ID": event_ids[start_index]},
+    )
+    assert continuation.status_code == 200, continuation.text
+    resumed_events = [json.loads(line[6:]) for line in continuation.text.splitlines() if line.startswith("data: ")]
+    assert resumed_events == events[start_index + 1 :]
+    assert resumed_events[0]["type"] == "TEXT_MESSAGE_CONTENT"
 
 
 async def test_stop_does_not_overwrite_completed_job(client, created_api_key, bg_flow):

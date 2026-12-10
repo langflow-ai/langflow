@@ -10,10 +10,10 @@ on:
   workflow_call:
     inputs:
       python-versions:
-        description: "(Optional) Python versions to test"
+        description: "Supported application Python versions (3.11-3.14)"
         required: false
         type: string
-        default: "['3.10', '3.11', '3.12', '3.13', '3.14']"
+        default: "['3.11', '3.12', '3.13', '3.14']"
       ref:
         description: "(Optional) ref to checkout"
         required: false
@@ -27,13 +27,10 @@ jobs:
     name: Run Integration Tests
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       max-parallel: 1 # Currently, we can only run at a time for collection-per-db-constraints
       matrix:
-        python-version:
-          - "3.13"
-          - "3.12"
-          - "3.11"
-          - "3.10"
+        python-version: ${{ fromJson(inputs.python-versions || '["3.11", "3.12", "3.13", "3.14"]') }}
     env:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ASTRA_DB_API_ENDPOINT: ${{ secrets.ASTRA_DB_API_ENDPOINT }}
@@ -51,6 +48,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
           python-version: ${{ matrix.python-version }}
           prune-cache: false
+
       - name: Run integration tests with api keys
         timeout-minutes: 20
         run: |

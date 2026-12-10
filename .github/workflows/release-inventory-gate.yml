@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - name: Check out release contract
         uses: actions/checkout@v7
@@ -186,7 +186,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         profile: [python-default, python-full]
     steps:
       - name: Check out release contract
@@ -311,6 +311,76 @@ jobs:
         with:
           name: inventory-${{ matrix.profile }}-py${{ matrix.python-version }}
           path: inventory-reports/*.json
+          if-no-files-found: warn
+
+  python-metadata-exclusion:
+    name: Python 3.15 metadata exclusion / ${{ matrix.distribution }}
+    if: ${{ inputs.base-artifact-name != '' || inputs.main-artifact-name != '' }}
+    runs-on: ubuntu-latest
+    # This required packaging contract runs on supported Python and verifies that
+    # pip rejects 3.15. Independent experimental runtime coverage lives elsewhere.
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [langflow-base, langflow]
+    env:
+      CANDIDATE_ARTIFACT: ${{ matrix.distribution == 'langflow-base' && inputs.base-artifact-name || matrix.distribution == 'langflow' && inputs.main-artifact-name || '' }}
+    steps:
+      - name: Check out metadata exclusion contract
+        if: env.CANDIDATE_ARTIFACT != ''
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - name: Set up supported Python
+        if: env.CANDIDATE_ARTIFACT != ''
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install metadata validator dependency
+        if: env.CANDIDATE_ARTIFACT != ''
+        run: python -m pip install --disable-pip-version-check packaging
+
+      - name: Download candidate wheel
+        if: env.CANDIDATE_ARTIFACT != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.CANDIDATE_ARTIFACT }}
+          path: candidate-dist
+
+      - name: Require exact metadata and expected Python 3.15 rejection
+        id: exclusion
+        if: env.CANDIDATE_ARTIFACT != ''
+        env:
+          DISTRIBUTION: ${{ matrix.distribution }}
+        run: |
+          python scripts/ci/check_python_exclusion.py \
+            --wheel-dir candidate-dist \
+            --distribution "$DISTRIBUTION" \
+            --output "metadata-reports/$DISTRIBUTION.json"
+
+      - name: Report metadata exclusion outcome
+        if: always()
+        env:
+          DISTRIBUTION: ${{ matrix.distribution }}
+          EXCLUSION_OUTCOME: ${{ steps.exclusion.outcome }}
+        run: |
+          {
+            echo "### Python 3.15 metadata exclusion / $DISTRIBUTION"
+            echo "Contract step outcome: $EXCLUSION_OUTCOME."
+            echo "Success requires the candidate range >=3.11,<3.15 and pip's exact Python-version rejection."
+            echo "Unexpected acceptance, missing artifacts and unrelated resolver errors fail the contract."
+            echo "An unrequested distribution skips its contract. No Python 3.15 application runtime was tested."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload metadata exclusion evidence
+        if: always() && env.CANDIDATE_ARTIFACT != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: metadata-exclusion-${{ matrix.distribution }}
+          path: metadata-reports/*.json
           if-no-files-found: warn
 
   image-inventory:
