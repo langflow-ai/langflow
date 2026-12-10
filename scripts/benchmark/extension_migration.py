@@ -9,12 +9,13 @@ from time import perf_counter
 from unittest.mock import patch
 
 import lfx.utils.component_aliases as ca
-from lfx.extension.migration.rewrite import migrate_flow_payload
+from lfx.extension.migration.loader import load_migration_table
+from lfx.extension.migration.rewrite import _known_current_types_from_index, migrate_flow_payload
 from lfx.interface.components import component_cache
 
 
 def main():
-    # Build a simulated component registry with 30 categories and 200 components
+    # Build a simulated registry with 30 categories and 210 components.
     simulated_registry = {
         f"category_{cat}": {
             f"Component_{cat}_{comp}": {
@@ -29,9 +30,8 @@ def main():
     # Total simulated components = 210
     total_components = sum(len(c) for c in simulated_registry.values())
 
-    component_cache.all_types_dict = copy.deepcopy(simulated_registry)
+    component_cache.all_types_dict = simulated_registry
     component_cache.all_types_ready = True
-    component_cache.known_type_aliases = None
 
     payload = {
         "data": {
@@ -58,35 +58,39 @@ def main():
         call_count += 1
         return orig_fn(*args, **kwargs)
 
-    # 1. Cold run: caches aliases
-    with patch.object(ca, "get_component_type_aliases", side_effect=count_alias_calls):
-        cold_start = perf_counter()
-        migrate_flow_payload(copy.deepcopy(payload))
-        cold_duration = perf_counter() - cold_start
-        cold_calls = call_count
+    load_migration_table()
+    _known_current_types_from_index()
 
-    # 2. Warm runs: should make 0 alias computation calls
-    warm_durations = []
-    warm_calls_total = 0
-    with patch.object(ca, "get_component_type_aliases", side_effect=count_alias_calls):
+    def measure():
+        nonlocal call_count
+        sample = copy.deepcopy(payload)
+        call_count = 0
+        start = perf_counter()
+        migrate_flow_payload(sample)
+        return (perf_counter() - start) * 1000, call_count
+
+    cold_samples = []
+    warm_samples = []
+    with patch.object(ca, "get_component_type_aliases", new=count_alias_calls):
         for _ in range(15):
-            call_count = 0
-            start = perf_counter()
-            migrate_flow_payload(copy.deepcopy(payload))
-            warm_durations.append(perf_counter() - start)
-            warm_calls_total += call_count
-
-    if warm_calls_total != 0:
-        msg = f"Expected 0 alias computation calls on warm migration, got {warm_calls_total}"
-        raise AssertionError(msg)
+            component_cache.known_type_aliases = None
+            cold_duration, cold_calls = measure()
+            warm_duration, warm_calls = measure()
+            if cold_calls != total_components or warm_calls != 0:
+                msg = f"Unexpected alias call counts (cold={cold_calls}, warm={warm_calls})"
+                raise AssertionError(msg)
+            cold_samples.append(cold_duration)
+            warm_samples.append(warm_duration)
 
     print(
         f"registry_components={total_components} "
-        f"cold_alias_calls={cold_calls} "
-        f"warm_alias_calls={warm_calls_total} "
-        f"cold_ms={cold_duration * 1000:.3f} "
-        f"warm_median_ms={median(warm_durations) * 1000:.3f}"
+        f"cold_alias_calls={total_components} "
+        f"warm_alias_calls=0 "
+        f"cold_median_ms={median(cold_samples):.3f} "
+        f"warm_median_ms={median(warm_samples):.3f}"
     )
+    print(f"cold_samples_ms={[round(sample, 3) for sample in cold_samples]}")
+    print(f"warm_samples_ms={[round(sample, 3) for sample in warm_samples]}")
 
 
 if __name__ == "__main__":

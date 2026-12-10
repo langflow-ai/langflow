@@ -26,7 +26,6 @@ can emit one ``flow-migrated`` event per flow per session.
 
 from __future__ import annotations
 
-import contextlib
 import difflib
 import sys
 from collections.abc import Collection, Mapping
@@ -190,58 +189,32 @@ def _known_current_types_from_index() -> frozenset[str]:
     return frozenset(_component_type_aliases(registry))
 
 
-def _known_current_types_from_cache() -> frozenset[str] | set[str]:
+def _known_current_types_from_cache() -> frozenset[str]:
     """Return aliases from the live component cache if it is already loaded."""
     components_module = sys.modules.get("lfx.interface.components")
     if components_module is None:
-        return set()
+        return frozenset()
 
     component_cache = getattr(components_module, "component_cache", None)
     if component_cache is None:
-        return set()
+        return frozenset()
 
-    get_aliases = getattr(component_cache, "get_known_type_aliases", None)
-    if callable(get_aliases):
-        aliases = get_aliases()
-        if aliases is not None:
-            return aliases
-
-    cached = getattr(component_cache, "known_type_aliases", None)
-    if cached is not None:
-        return cached
-
-    all_types_dict = getattr(component_cache, "all_types_dict", None)
-    if not isinstance(all_types_dict, Mapping):
-        return set()
-
-    known: set[str] = set()
-    components = all_types_dict.get("components")
-    categories = components if isinstance(components, Mapping) else all_types_dict
-    for category_components in categories.values():
-        if isinstance(category_components, Mapping):
-            known.update(_component_type_aliases(category_components))
-    frozen_known = frozenset(known)
-
-    state_lock = getattr(component_cache, "state_lock", None)
-    lock_ctx = (
-        state_lock if hasattr(state_lock, "__enter__") and hasattr(state_lock, "__exit__") else contextlib.nullcontext()
-    )
-    with contextlib.suppress(Exception), lock_ctx:
-        current_registry = getattr(component_cache, "all_types_dict", None)
-        if current_registry is all_types_dict:
-            component_cache.known_type_aliases = frozen_known
-            return frozen_known
-
-        # Registry replaced concurrently; return fresh aliases if available
-        fresh_getter = getattr(component_cache, "get_known_type_aliases", None)
-        if callable(fresh_getter):
-            fresh_aliases = fresh_getter()
-            if fresh_aliases is not None:
-                return fresh_aliases
-        fresh_cached = getattr(component_cache, "known_type_aliases", None)
-        if fresh_cached is not None:
-            return fresh_cached
-    return frozen_known
+    with component_cache.state_lock:
+        all_types_dict = component_cache.all_types_dict
+        if all_types_dict is None or (not all_types_dict and not component_cache.all_types_ready):
+            component_cache.known_type_aliases = None
+            return frozenset()
+        cached = component_cache.known_type_aliases
+        if cached is None or cached[0] is not all_types_dict:
+            known: set[str] = set()
+            components = all_types_dict.get("components")
+            categories = components if isinstance(components, Mapping) else all_types_dict
+            for category_components in categories.values():
+                if isinstance(category_components, Mapping):
+                    known.update(_component_type_aliases(category_components))
+            cached = (all_types_dict, frozenset(known))
+            component_cache.known_type_aliases = cached
+        return cached[1]
 
 
 def _known_current_types() -> frozenset[str]:

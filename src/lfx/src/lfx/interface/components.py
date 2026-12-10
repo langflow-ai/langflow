@@ -8,7 +8,6 @@ import os
 import pkgutil
 import threading
 import time
-from collections.abc import Mapping
 from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
@@ -87,7 +86,7 @@ class ComponentCache:
         self.component_identity_index: ComponentIdentityIndex | None = None
         # Cached known component types and aliases derived from the live registry.
         # Derived lazily on first read; invalidated on registry replacement or lazy hydration.
-        self.known_type_aliases: frozenset[str] | None = None
+        self.known_type_aliases: tuple[dict[str, Any], frozenset[str]] | None = None
         # The upgrade lookup belongs to an exact published registry object.
         # Reloads publish a replacement, so readers rebuild lazily on identity change.
         self.upgrade_registry: tuple[dict[str, Any], dict[str, dict]] | None = None
@@ -106,32 +105,6 @@ class ComponentCache:
         # Reloads that complete while initial discovery is in flight are folded
         # into the local registry before its one atomic publication.
         self.pending_bundle_updates: dict[str, dict[str, Any]] = {}
-
-    def get_known_type_aliases(self) -> frozenset[str] | None:
-        """Return cached component type names and aliases derived from the live registry."""
-        with self.state_lock:
-            if self.known_type_aliases is not None:
-                return self.known_type_aliases
-            all_types_dict = self.all_types_dict
-            if all_types_dict is None or (not all_types_dict and not self.all_types_ready):
-                return None
-
-            from lfx.utils.component_aliases import get_component_type_aliases
-
-            known: set[str] = set()
-            components = all_types_dict.get("components")
-            categories = components if isinstance(components, Mapping) else all_types_dict
-            for category_components in categories.values():
-                if isinstance(category_components, Mapping):
-                    for component_name, component_data in category_components.items():
-                        if not isinstance(component_name, str) or not component_name:
-                            continue
-                        metadata = component_data if isinstance(component_data, Mapping) else None
-                        known.update(get_component_type_aliases(component_name, metadata))
-
-            frozen = frozenset(known)
-            self.known_type_aliases = frozen
-            return frozen
 
 
 # Singleton instance
