@@ -5,7 +5,7 @@ description = "Confluence Cloud page actions and bounded latest-state polling tr
 readme = "README.md"
 requires-python = ">=3.10,<3.16"
 license = { text = "MIT" }
-dependencies = ["lfx>=1.14.0.dev0,<2.0.0", "httpx>=0.27,<1"]
+dependencies = ["lfx>=1.15.0.dev0,<2.0.0", "httpx>=0.27,<1"]
 
 [project.entry-points."langflow.extensions"]
 lfx-confluence = "lfx_confluence"

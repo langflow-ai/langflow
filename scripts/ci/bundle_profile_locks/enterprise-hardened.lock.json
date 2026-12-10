@@ -1,15 +1,15 @@
 {
   "application": {
     "distribution": "langflow",
-    "requested": ">=1.14.0,<1.15.0",
-    "requirement": "langflow==1.14.0",
-    "resolved_version": "1.14.0"
+    "requested": ">=1.15.0,<1.16.0",
+    "requirement": "langflow==1.15.0",
+    "resolved_version": "1.15.0"
   },
   "bundle_api": {
     "distribution": "lfx",
-    "requested": ">=1.14.0.dev0,<1.15.0",
-    "requirement": "lfx==1.14.0",
-    "resolved_version": "1.14.0"
+    "requested": ">=1.15.0.dev0,<1.16.0",
+    "requirement": "lfx==1.15.0",
+    "resolved_version": "1.15.0"
   },
   "bundles": [
     {
@@ -208,9 +208,9 @@
       "providers": [
         "lfx-servicenow"
       ],
-      "requested": ">=0.1.1,<1.0.0",
-      "requirement": "lfx-servicenow==0.1.1",
-      "resolved_version": "0.1.1"
+      "requested": ">=0.2.0,<1.0.0",
+      "requirement": "lfx-servicenow==0.2.0",
+      "resolved_version": "0.2.0"
     },
     {
       "distribution": "lfx-slack",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:59ccbf3e3a3f8e4b",
+  "profile_digest": "sha256:d1efa66e6cc54ea0",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",

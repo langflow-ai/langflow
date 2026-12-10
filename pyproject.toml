@@ -1,6 +1,6 @@
 [project]
 name = "langflow"
-version = "1.14.0"
+version = "1.15.0"
 description = "A Python package with a built-in web application"
 requires-python = ">=3.11,<3.15"
 license = "MIT"
@@ -17,7 +17,7 @@ maintainers = [
 ]
 # Define your main dependencies here
 dependencies = [
-    "langflow-base==1.14.0",
+    "langflow-base==1.15.0",
     "oauthlib>=4.0.1,<5.0.0",  # CVE-2026-49264, CVE-2026-49265, CVE-2026-49272
     # langflow-extensions:bundle-deps-start
     # Release coordination: langflow declares BOUNDED ranges (>=A,<B) for every
@@ -50,7 +50,7 @@ dependencies = [
     "lfx-salesforce>=0.1.0,<1.0.0",
     "lfx-confluence>=0.1.1,<1.0.0",
     "lfx-discord>=0.1.0,<1.0.0",
-    "lfx-servicenow>=0.1.1,<1.0.0",
+    "lfx-servicenow>=0.2.0,<1.0.0",
     "lfx-telegram>=0.1.1,<1.0.0",
     "lfx-github>=0.1.2,<1.0.0",
     "lfx-whatsapp>=0.1.2,<1.0.0",
@@ -212,7 +212,7 @@ Documentation = "https://docs.langflow.org"
 
 [project.optional-dependencies]
 bundles = [
-    "lfx-bundles[all-no-torch]>=1.3.19,<2.0",
+    "lfx-bundles[all-no-torch]>=1.3.18,<2.0",
     "lfx-arxiv>=0.2.1,<1.0.0",
     "lfx-confluent>=0.3.2,<1.0.0",
     "lfx-duckduckgo>=0.3.0,<1.0.0",
@@ -239,7 +239,7 @@ docling-image-description = [
 ]
 
 audio = [
-    "langflow-base[audio]==1.14.0",
+    "langflow-base[audio]==1.15.0",
 ]
 
 # Opt-in microVM sandbox backend for code-execution components
@@ -247,7 +247,7 @@ audio = [
 # and QEMU 8+ on the host; on older Pythons the extra installs nothing and the
 # backend fails closed at use time.
 sandbox = [
-    "langflow-base[sandbox]==1.14.0",
+    "langflow-base[sandbox]==1.15.0",
 ]
 
 
@@ -271,15 +271,15 @@ nv-ingest = [
 ]
 
 postgresql = [
-    "langflow-base[postgresql]==1.14.0",
+    "langflow-base[postgresql]==1.15.0",
 ]
 
 pgvector = [
-    "langflow-base[pgvector]==1.14.0",
+    "langflow-base[pgvector]==1.15.0",
 ]
 
 opensearch = [
-    "langflow-base[opensearch]==1.14.0",
+    "langflow-base[opensearch]==1.15.0",
 ]
 
 [tool.uv]
