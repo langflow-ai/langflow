@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,6 +16,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { track } from "@/customization/utils/analytics";
 import {
   type FieldMappingRequest,
@@ -16,7 +25,11 @@ import {
 } from "@/stores/fieldMappingStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import type { FieldMappingOnMissing } from "@/types/flow";
+import type {
+  AllNodeType,
+  EdgeType,
+  FieldMappingOnMissing,
+} from "@/types/flow";
 import {
   createFieldMapping,
   type FieldPath,
@@ -27,16 +40,24 @@ import {
 } from "@/utils/field-mapping";
 import FieldMappingPicker from "./FieldMappingPicker";
 import {
+  type FieldMappingSource,
+  listFieldMappingSources,
   type ResolvedFieldMapping,
+  resolveConnectionFieldMapping,
   resolveFieldMappingRequest,
+  resolveFieldMappingTarget,
 } from "./resolve-field-mapping";
 
 const NONE: never[] = [];
 
+type FieldRequest = Extract<FieldMappingRequest, { mode: "field" }>;
+type ConnectionRequest = Exclude<FieldMappingRequest, FieldRequest>;
+
 /**
  * The field picker for one connection or edge, opened by a drop that needs a
- * field, the path chip on an input, or an edge's label and menu. One instance
- * is mounted on the canvas and follows `useFieldMappingStore`.
+ * field, the path chip on an input, an edge's label and menu, or the "Map a
+ * field" action on a field without a handle. One instance is mounted on the
+ * canvas and follows `useFieldMappingStore`.
  */
 export default function FieldMappingDialog() {
   const request = useFieldMappingStore((state) => state.request);
@@ -53,14 +74,23 @@ export default function FieldMappingDialog() {
     () => resolveFieldMappingRequest(request, nodes, edges),
     [request, nodes, edges],
   );
+  const fieldTarget = useMemo(
+    () =>
+      request?.mode === "field"
+        ? resolveFieldMappingTarget(nodes, request.nodeId, request.fieldName)
+        : null,
+    [request, nodes],
+  );
+  const isResolved =
+    request?.mode === "field" ? fieldTarget !== null : resolved !== null;
 
   // The edge or field went away while the picker was open, for example by
   // undo or a collaborator's change. Nothing is left to map.
   useEffect(() => {
-    if (request && !resolved) closeFieldMapping();
-  }, [request, resolved, closeFieldMapping]);
+    if (request && !isResolved) closeFieldMapping();
+  }, [request, isResolved, closeFieldMapping]);
 
-  const open = request !== null && resolved !== null;
+  const open = request !== null && isResolved;
   return (
     <Dialog
       open={open}
@@ -68,20 +98,159 @@ export default function FieldMappingDialog() {
         if (!next) closeFieldMapping();
       }}
     >
-      {open && (
-        <FieldMappingDialogContent
-          // A new request starts a fresh draft.
-          key={
-            request.mode === "create"
-              ? `create:${request.connection.source}:${request.connection.sourceHandle}:${request.connection.target}:${request.connection.targetHandle}`
-              : `edit:${request.edgeId}`
-          }
-          request={request}
-          resolved={resolved}
-          onClose={closeFieldMapping}
-        />
-      )}
+      {open &&
+        (request.mode === "field"
+          ? fieldTarget && (
+              <FieldSourceDialogContent
+                // A new request starts a fresh draft.
+                key={`field:${request.nodeId}:${request.fieldName}`}
+                request={request}
+                target={fieldTarget}
+                nodes={nodes}
+                edges={edges}
+                onClose={closeFieldMapping}
+              />
+            )
+          : resolved && (
+              <FieldMappingDialogContent
+                // A new request starts a fresh draft.
+                key={
+                  request.mode === "create"
+                    ? `create:${request.connection.source}:${request.connection.sourceHandle}:${request.connection.target}:${request.connection.targetHandle}`
+                    : `edit:${request.edgeId}`
+                }
+                request={request}
+                resolved={resolved}
+                onClose={closeFieldMapping}
+              />
+            ))}
     </Dialog>
+  );
+}
+
+/**
+ * The picker for a field without a handle: choose the output to read from,
+ * then the field. Saving adds the mapped edge, and the field shows a handle
+ * for as long as the edge exists.
+ */
+function FieldSourceDialogContent({
+  request,
+  target,
+  nodes,
+  edges,
+  onClose,
+}: {
+  request: FieldRequest;
+  target: { targetName: string; fieldLabel: string };
+  nodes: AllNodeType[];
+  edges: EdgeType[];
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const sources = useMemo(
+    () =>
+      listFieldMappingSources(nodes, edges, request.nodeId, request.fieldName),
+    [nodes, edges, request.nodeId, request.fieldName],
+  );
+  const [sourceKey, setSourceKey] = useState(() => sources[0]?.key);
+  const source =
+    sources.find((candidate) => candidate.key === sourceKey) ?? sources[0];
+  const connectionRequest = useMemo<ConnectionRequest | null>(
+    () => (source ? { mode: "create", connection: source.connection } : null),
+    [source],
+  );
+  const resolved = useMemo(
+    () =>
+      source ? resolveConnectionFieldMapping(source.connection, nodes) : null,
+    [source, nodes],
+  );
+
+  if (!connectionRequest || !resolved || !source) {
+    return (
+      <DialogContent className="max-w-xl" data-testid="field-mapping-dialog">
+        <DialogHeader>
+          <DialogTitle>{t("fieldMapping.dialog.createTitle")}</DialogTitle>
+          <DialogDescription data-testid="field-mapping-no-source">
+            {t("fieldMapping.source.none", {
+              field: target.fieldLabel,
+              target: target.targetName,
+            })}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            data-testid="field-mapping-cancel"
+          >
+            {t("fieldMapping.action.close")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    );
+  }
+
+  return (
+    <FieldMappingDialogContent
+      request={connectionRequest}
+      resolved={resolved}
+      onClose={onClose}
+      sourcePicker={
+        <FieldSourcePicker
+          sources={sources}
+          value={source.key}
+          onChange={setSourceKey}
+        />
+      }
+    />
+  );
+}
+
+/** The outputs a field without a handle can read from. */
+function FieldSourcePicker({
+  sources,
+  value,
+  onChange,
+}: {
+  sources: FieldMappingSource[];
+  value: string;
+  onChange: (key: string) => void;
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend id={`${id}-legend`} className="mb-2 text-sm font-medium">
+        {t("fieldMapping.source.label")}
+      </legend>
+      <RadioGroup
+        value={value}
+        onValueChange={onChange}
+        aria-labelledby={`${id}-legend`}
+        className="gap-2"
+        data-testid="field-mapping-sources"
+      >
+        {sources.map((source, index) => (
+          <div key={source.key} className="flex min-w-0 items-center gap-2">
+            <RadioGroupItem
+              value={source.key}
+              id={`${id}-source-${index}`}
+              data-testid={`field-mapping-source-${source.connection.source}`}
+            />
+            <Label
+              htmlFor={`${id}-source-${index}`}
+              className="truncate font-normal"
+            >
+              {t("fieldMapping.source.option", {
+                source: source.sourceName,
+                output: source.outputLabel,
+              })}
+            </Label>
+          </div>
+        ))}
+      </RadioGroup>
+    </fieldset>
   );
 }
 
@@ -89,10 +258,13 @@ function FieldMappingDialogContent({
   request,
   resolved,
   onClose,
+  sourcePicker,
 }: {
-  request: FieldMappingRequest;
+  request: ConnectionRequest;
   resolved: ResolvedFieldMapping;
   onClose: () => void;
+  /** Shown above the field picker when the output is chosen here too. */
+  sourcePicker?: ReactNode;
 }) {
   const { t } = useTranslation();
   const flowPool = useFlowStore((state) => state.flowPool);
@@ -213,7 +385,8 @@ function FieldMappingDialogContent({
           if (canSave) save();
         }}
       >
-        <div className="max-h-[60vh] min-w-0 overflow-y-auto pr-1">
+        <div className="flex max-h-[60vh] min-w-0 flex-col gap-4 overflow-y-auto pr-1">
+          {sourcePicker}
           <FieldMappingPicker
             sourceName={resolved.sourceName}
             outputLabel={resolved.outputLabel}

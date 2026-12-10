@@ -9,10 +9,13 @@ import { create } from "zustand";
  *   dragged here, `replaceEdgeId` names that edge. It stays as it was until
  *   the picker saves, which removes it and adds the mapped edge in one step.
  * - `edit`: an existing edge, mapped or able to be.
+ * - `field`: a text, number, or true or false field that has no handle. The
+ *   picker asks which output to read from too, then adds the mapped edge.
  */
 export type FieldMappingRequest =
   | { mode: "create"; connection: Connection; replaceEdgeId?: string }
-  | { mode: "edit"; edgeId: string };
+  | { mode: "edit"; edgeId: string }
+  | { mode: "field"; nodeId: string; fieldName: string };
 
 type FieldMappingStoreType = {
   request: FieldMappingRequest | null;

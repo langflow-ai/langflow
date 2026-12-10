@@ -316,4 +316,65 @@ describe("Primary Input Identification", () => {
       expect(result.primaryInputFieldName).toBe("second");
     });
   });
+  describe("field mapping edges", () => {
+    const mappingEdge = (
+      fieldName: string,
+      template: Pick<FindPrimaryInputTemplate, "type" | "input_types">,
+      fieldMapping?: unknown,
+    ): Edge => ({
+      ...createMockEdge(nodeId, fieldName, template),
+      data: {
+        targetHandle: {
+          fieldName,
+          id: nodeId,
+          inputTypes: template.input_types,
+          type: template.type,
+        },
+        ...(fieldMapping !== undefined && { fieldMapping }),
+      },
+    });
+
+    it("shows a handle on a plain field that a mapping edge targets", () => {
+      const templates = {
+        recipient: { type: "str" },
+        retries: { type: "int" },
+      };
+      const edges = [
+        mappingEdge("recipient", templates.recipient, {
+          version: 1,
+          path: ["payload", "from"],
+        }),
+      ];
+
+      const result = findPrimaryInput(
+        ["recipient", "retries"],
+        templates,
+        false,
+        nodeId,
+        edges,
+      );
+
+      expect(result.displayHandleMap.get("recipient")).toBe(true);
+      expect(result.displayHandleMap.get("retries")).toBe(false);
+      expect(result.primaryInputFieldName).toBe("recipient");
+    });
+
+    it("ignores edges without a mapping and edges into other nodes", () => {
+      const templates = { recipient: { type: "str" } };
+      const intoOtherNode = {
+        ...mappingEdge("recipient", templates.recipient, {
+          version: 1,
+          path: ["a"],
+        }),
+        target: "other-node",
+      };
+
+      const result = findPrimaryInput(["recipient"], templates, false, nodeId, [
+        mappingEdge("recipient", templates.recipient),
+        intoOtherNode,
+      ]);
+
+      expect(result.displayHandleMap.get("recipient")).toBe(false);
+    });
+  });
 });
