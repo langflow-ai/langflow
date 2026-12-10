@@ -56,7 +56,7 @@ The design fails, even if rotation completes, if any of these happen:
   - JWTs: signed in `AuthService.create_token`, verified in `AuthService._authenticate_with_token`, `AuthService.create_refresh_token`, and `refresh_tokens.revoke_refresh_token`. All three get their key from `get_jwt_verification_key`.
   - Maintenance-task headers: an HMAC built and checked by `_signature` in `services/task/maintenance.py`.
 - `_authenticate_with_token` maps PyJWT's `ExpiredSignatureError` to `TokenExpiredError` and any other `InvalidTokenError` to `AuthInvalidTokenError`. The external-auth fallback in `get_current_user` relies on those two. `create_refresh_token` and `revoke_refresh_token` also catch `InvalidTokenError`. New verification code must raise only PyJWT exceptions.
-- Native tokens carry a `session_version` claim that must equal `user.session_version`. That column is `NULL` until the user changes their password, and a token with no claim compares as `None == None`. So today a token forged with a leaked HS256 key, with no `session_version` claim, passes for most users.
+- Native tokens carry a `session_version` claim that must equal `user.session_version`. A token with no claim compares as `None == None`. Before this change the column stayed `NULL` until the user changed their password, so a token forged with a leaked HS256 key, with no `session_version` claim, passed for most users. Now a new user gets a random value when the row is created. A row created earlier keeps `NULL` until the user changes their password or an operator runs `sign-out-all`, and a forged token with no claim still passes for that user until then.
 - API keys are found by an unkeyed SHA-256 hash (`api_key/crud.py:hash_api_key`). Legacy keys that have no stored hash still authenticate by decrypting `apikey.api_key`, which the re-encryption covers.
 - The settings validator writes an environment-supplied `LANGFLOW_SECRET_KEY` into `CONFIG_DIR/secret_key`, and RSA keys into `CONFIG_DIR/private_key.pem`. A process that shares `CONFIG_DIR` but gets no key from its environment picks up whatever another process last wrote.
 - `ensure_fernet_key` lives in `langflow` (`services/auth/utils.py`). `AuthSettings` lives in `lfx` and can't import it.
@@ -93,7 +93,7 @@ Both new settings go in `AuthSettings` (`src/lfx/src/lfx/services/settings/auth.
 
 Declare `SECRET_KEY_FALLBACKS` as a `SecretStr` and `PUBLIC_KEY_FALLBACKS` as a `str`, and split them in the keyring. Don't use a `list[str]` type, because of how `pydantic-settings` parses lists.
 
-Validation runs when the keyring is first built during startup, in `langflow`, because it needs `ensure_fernet_key`. The process refuses to start on any error:
+Validation runs when the keyring is first built during startup, in `langflow`, because it needs `ensure_fernet_key`. Both startup paths run it: the API's service setup and the trigger listener's boot. The process refuses to start on any error:
 
 - Empty entries in the comma-separated list are ignored, so a trailing comma is harmless.
 - Each secret fallback must build a Fernet key through `ensure_fernet_key`.
@@ -101,7 +101,7 @@ Validation runs when the keyring is first built during startup, in `langflow`, b
 - Each public-key fallback must parse as an RSA public key. One equal to the active public key is an error.
 - When `LANGFLOW_ALGORITHM` is HS256 and `LANGFLOW_PUBLIC_KEY_FALLBACKS` is set, log a warning and ignore it.
 
-`cli/preflight.py` runs the same validation.
+`cli/preflight.py` runs the same validation. Its fix hint names the variable that failed, `LANGFLOW_SECRET_KEY_FALLBACKS` or `LANGFLOW_PUBLIC_KEY_FALLBACKS`, or both when the error doesn't say.
 
 Fallback keys come from the environment (or the settings `.env` file) only. They are never written to `CONFIG_DIR`, unlike the active key.
 
@@ -135,7 +135,7 @@ Existing functions keep their signatures and delegate:
 
 - `get_fernet` returns `encryptor(settings)`.
 - `get_fernet_for_decryption` returns `decryptor(settings)`.
-- `get_jwt_signing_key` and `get_jwt_verification_key` keep returning the active key's material. Nothing in Langflow will call them after this change. Add a docstring note that code verifying through them accepts only the active key, and should call `verify_jwt` instead.
+- `get_jwt_signing_key` and `get_jwt_verification_key` keep returning the active key's material only. Langflow calls them only through the keyring (`sign_jwt` and `verify_jwt`) and for the check that the active key is configured before a token is verified. Add a docstring note that code verifying through them accepts only the active key, and should call `verify_jwt` instead.
 - `sso_secret.encrypt_sso_client_secret` encrypts with the active derived key. `decrypt_sso_client_secret` tries each derived key in order and raises `SSOSecretError` only if none opens the envelope.
 - `maintenance._signature` signs with the active key. `verified_task_caller` accepts a signature made with any key in the verification list, compared in constant time.
 - `decrypt_api_key`, when no key opens a value, logs how many keys were tried and their key IDs instead of the current "SECRET_KEY mismatch" wording. It still returns an empty string.
@@ -163,7 +163,7 @@ The keyring functions are the supported way to sign and verify Langflow's own to
 langflow secrets sign-out-all [--database-url-env LANGFLOW_MIGRATION_TARGET_URL]
 ```
 
-It sets `user.session_version` to a fresh `secrets.token_urlsafe(32)` for every user, in one transaction. It is the same change a password change makes for one user. Every process checks `session_version` against the database on each request, so every access and refresh token stops working at once, on every process, with no restart. A token forged with a leaked key now needs that user's new random value, which only someone who can read the new database contents has.
+It sets `user.session_version` to a fresh `secrets.token_urlsafe(32)` for every user, in one transaction. It is the same change a password change makes for one user. Every process checks `session_version` against the database on each request, so every access and refresh token stops working at once, on every process, with no restart. A token forged with a leaked key now needs that user's new random value. The security notes say who can still learn it.
 
 It prints the number of users it updated and nothing else. API keys are not affected.
 
@@ -174,6 +174,7 @@ This is a new subcommand, not a mode of `rotate`. The two share no required opti
 ```bash
 langflow secrets reencrypt \
   --expect-active-key-id <id> \
+  --expect-fallback-key-id <id> [--expect-fallback-key-id <id> ...] \
   [--key-env LANGFLOW_SECRET_KEY] \
   [--fallback-keys-env LANGFLOW_SECRET_KEY_FALLBACKS] \
   [--database-url-env LANGFLOW_MIGRATION_TARGET_URL] \
@@ -181,7 +182,9 @@ langflow secrets reencrypt \
 ```
 
 - `--expect-active-key-id` is required. The command refuses to run unless the key in `--key-env` has that ID. This guards against running it from an environment still on the stage configuration, which would move every value back under the old key.
+- `--expect-fallback-key-id` is required, once for each fallback key. The command refuses to run unless the IDs of the keys in `--fallback-keys-env` are exactly the IDs given, in any order. This guards against running it with a fallback list that differs from the one the processes run with, such as one missing the old key. The refusal names the expected and the actual IDs. IDs are not secret.
 - The command refuses to run when the variable that `--fallback-keys-env` names is unset or lists no key, because every value under the old key would then look unreadable, and the run would exit 0 with those values still under the old key.
+- These checks run in this order, before the command reads or writes the database: the active key ID, then the presence and validity of the fallback keys, then the fallback key IDs, then the participants.
 - Key material comes only from named environment variables, as in the existing `secrets` commands.
 
 Running it before every process has the switch configuration is harmless. After the stage step, every process can read values under the new key. It just leaves the job unfinished, and the audit before retirement catches that.
@@ -190,14 +193,14 @@ What it does:
 
 1. Load participants. Refuse to run if any installed participant does not declare `supports_online_reencrypt = True`. Add that attribute to the `RotationParticipant` protocol and read it with `getattr(..., False)`, so existing participants are refused until they opt in. The offline `preflight` and `prepare` hooks are not called. Old values stay readable throughout, so there is no external state to invalidate.
 2. Walk every location in the inventory the offline command uses (`LOCATIONS` plus participant locations). Reuse the existing selectors and JSON-path handling.
-3. Process each table in batches ordered by primary key, each batch in its own short transaction. Read each row's primary key and its value as text (`CAST(column AS TEXT)` for JSON and JSONB columns). For each value, find which key opens it:
+3. Process each table in batches ordered by primary key. Read each batch outside any write transaction, and write each changed row in its own short transaction. Read each row's primary key and its value as text (`CAST(column AS TEXT)` for JSON and JSONB columns). For each value, find which key opens it:
    - Active key: leave it.
    - A fallback: encrypt it with the active key, then write it with `UPDATE ... WHERE pk = :id AND CAST(column AS TEXT) = :as_read`. If no row matches, an app process changed it in the meantime. Count a miss and move on.
    - No key: leave it, and record a finding with the table, column, and row ID only, as the audit does today.
 4. Repeat whole passes until a pass changes nothing and misses nothing, up to three passes. Another pass is also needed when an app process reads a JSON value, changes one field, and writes the whole value back with another field still under the old key.
 5. Run the audit described below and print its report. Exit 0 when no value remains under a fallback key, and 1 otherwise. Unreadable values are listed in the report but don't change the exit code: removing a fallback can't make them less readable.
 
-No locks are held across rows, and an app write is never overwritten. Running two copies at once is safe: one copy's update simply misses where the other already wrote.
+No locks are held across rows, and an app write is never overwritten. Running two copies at once is safe: one copy's update simply misses where the other already wrote. A run that fails partway keeps every row it already wrote, and running it again is safe; its error message says so.
 
 The command never prints key material or values, and it sanitizes driver and plugin errors the way the offline command does. It writes no `secret_rotation` receipt. Nothing reads receipts, and an online run can't promise what an offline receipt promises, because writers keep running afterward.
 
@@ -205,10 +208,11 @@ The command never prints key material or values, and it sanitizes driver and plu
 
 Extend `langflow secrets audit`:
 
-- New option `--fallback-keys-env`, default `LANGFLOW_SECRET_KEY_FALLBACKS`. When the variable is unset or empty, the audit behaves exactly as today.
+- New option `--fallback-keys-env`, default `LANGFLOW_SECRET_KEY_FALLBACKS`. Without `--require-active`, when the variable is unset or empty, the audit behaves exactly as today. With `--require-active`, it refuses to run, as described below.
 - The report adds `active_key_id`; `by_key`, a map from key ID to the number of values that key opens; and `under_fallback`, the total opened by fallback keys.
 - New flag `--require-active` changes the exit rule: exit 1 when `under_fallback` is greater than zero, and 0 otherwise, whether or not some values are unreadable. Unreadable values are still listed. This is the gate before a fallback key is removed. It refuses to run when the variable that `--fallback-keys-env` names is unset or lists no key, because values under the old key would then count as unreadable and the gate would pass.
-- `--require-active` requires `--expect-active-key-id`, with the same refusal as `reencrypt`.
+- `--require-active` requires `--expect-active-key-id` and `--expect-fallback-key-id`, with the same refusals as `reencrypt`. Without either option, the command exits with a usage error (exit code 2).
+- Without `--require-active`, both options are optional. When given, they are still checked, with the same refusals.
 - Without `--require-active`, any unreadable value still makes it exit 1, as today.
 
 `services/secrets/crypto.py` gets `decrypt_with_keys(encrypted, keys) -> tuple[str, int]`, returning the plaintext and the index of the key that opened it, plus an SSO equivalent. `_scan` uses them.
@@ -228,12 +232,15 @@ Each step is one configuration change applied to every API, worker, and listener
 - Every process gets its keys from its environment (or the same settings source), so no process depends on a `CONFIG_DIR/secret_key` or `private_key.pem` file another process wrote.
 - Every process runs a Langflow version with fallback support. Don't downgrade during a rotation.
 
+**Key IDs.** The commands below name keys by ID (`<new id>`, `<old id>`). Read the IDs from each process's startup INFO line, which names its active key ID and its fallback key IDs, or print one with `langflow secrets key-id --key-env NAME`, where `NAME` is the environment variable that holds the key.
+
 **Scheduled rotation of `LANGFLOW_SECRET_KEY`:**
 
 1. **Stage.** Generate the new key. Set `LANGFLOW_SECRET_KEY_FALLBACKS=<new>` and keep `LANGFLOW_SECRET_KEY=<old>`. After this rollout, every process can read values and verify tokens made with the new key, though nothing makes them yet.
 2. **Switch.** Set `LANGFLOW_SECRET_KEY=<new>` and `LANGFLOW_SECRET_KEY_FALLBACKS=<old>`. During this rollout, processes on either configuration read what the other writes and accept the other's tokens.
-3. **Re-encrypt.** After the switch rollout finishes, run `langflow secrets reencrypt --expect-active-key-id <new id>`.
-4. **Retire.** Wait out the refresh-token lifetime (`LANGFLOW_REFRESH_TOKEN_EXPIRE_SECONDS`, 7 days by default) so active sessions have refreshed onto the new key. Right before the change, run `langflow secrets audit --require-active --expect-active-key-id <new id>`. If it passes, remove `LANGFLOW_SECRET_KEY_FALLBACKS`. After the rollout, run `langflow secrets audit` once more to catch an old value written back late.
+3. **Re-encrypt.** After the switch rollout finishes, run `langflow secrets reencrypt --expect-active-key-id <new id> --expect-fallback-key-id <old id>`.
+4. **Retire.** Wait out the refresh-token lifetime (`LANGFLOW_REFRESH_TOKEN_EXPIRE_SECONDS`, 7 days by default) so active sessions have refreshed onto the new key. Right before the change, run `langflow secrets audit --require-active --expect-active-key-id <new id> --expect-fallback-key-id <old id>`. If it passes, remove `LANGFLOW_SECRET_KEY_FALLBACKS`. After the rollout, run `langflow secrets audit` once more to catch an old value written back late.
+5. **Keep the old key until the last audit passes.** Keep the retired key on hand, stored as carefully as before, until the plain `langflow secrets audit` after retirement passes. A value written back late under the old key opens only with that key.
 
 The audit gate covers stored values only. The token wait is a timer the operator keeps from the switch.
 
@@ -243,13 +250,14 @@ Step 1 lets a process still on the old configuration read what an updated proces
 
 **Leak response for `LANGFLOW_SECRET_KEY`:**
 
-1. **Sign everyone out.** Run `langflow secrets sign-out-all`. Every session ends at once, and forged tokens fail.
+1. **Sign everyone out.** Run `langflow secrets sign-out-all`. Every session ends at once, and a token forged without the user's new `session_version` fails.
 2. **Stage** as above.
 3. **Switch** as above.
 4. **Re-encrypt** as above.
-5. **Retire** as soon as `langflow secrets audit --require-active --expect-active-key-id <new id>` passes. There is no waiting period.
-6. **Revoke what Langflow issued, if the database or a backup may also be exposed.** Anyone with the old key and such a copy can decrypt every user's Langflow API keys (`apikey.api_key`), trigger signing secrets, and MCP project API keys (`folder.auth_settings`), and those keep working after rotation. Revoke and reissue them with the existing per-key tools.
-7. **Rotate provider credentials** stored in Langflow, at each provider, for the same reason.
+5. **Retire** as soon as `langflow secrets audit --require-active --expect-active-key-id <new id> --expect-fallback-key-id <old id>` passes. There is no waiting period. After the rollout, run `langflow secrets audit` once more, as above.
+6. **Keep the old key until the last audit passes**, as above.
+7. **Revoke what Langflow issued, if the database or a backup may also be exposed.** Anyone with the old key and such a copy can decrypt every user's Langflow API keys (`apikey.api_key`), trigger signing secrets, and MCP project API keys (`folder.auth_settings`), and those keep working after rotation. Revoke and reissue them with the existing per-key tools.
+8. **Rotate provider credentials** stored in Langflow, at each provider, for the same reason.
 
 **Leak response for `LANGFLOW_PRIVATE_KEY`:** sign everyone out, stage the new public key, then switch to the new private key without listing the old public key as a fallback. Update outside verifiers at the switch.
 
@@ -257,13 +265,16 @@ Step 1 lets a process still on the old configuration read what an updated proces
 
 - The stored ciphertext format.
 - The offline `langflow secrets audit` (without fallbacks) and `langflow secrets rotate`, the `secret_rotation` table, and the legacy `scripts/migrate_secret_key.py`.
+- The offline audit's exit codes and the rest of its output. One count changes: it now counts every readable value, even in a row that also holds an unreadable one.
 - API key authentication.
 - Tokens issued before this change. They have no `kid` and verify by trying keys.
 
 ### Security notes
 
 - Fallback keys are as sensitive as the active key. Store and pass them the same way.
-- A fallback key keeps verifying tokens until it is removed. In a scheduled rotation that is the point. In a leak response, `sign-out-all` makes it harmless: a forged token also needs the user's new `session_version`.
+- A fallback key keeps verifying tokens until it is removed. In a scheduled rotation that is the point. In a leak response, the leaked key keeps verifying tokens until retirement, so `sign-out-all` narrows what a forger can do but does not end it:
+  - After `sign-out-all`, every user has a new random `session_version`, and every user created later gets one when the row is created. A token forged with the leaked key and no `session_version` claim fails for every user.
+  - A forged token that carries a user's current `session_version` still works until the leaked key is removed. That value is not secret: every access and refresh token Langflow issues to the user carries it in readable form, and anyone who can read the database can see it. Retire the leaked key as soon as the audit allows.
 - Removing a fallback key while values remain under it makes those values unreadable. The `--require-active` audit is the guard. Run it right before removal, and the plain audit once after.
 - A fallback key never encrypts or signs. Tests enforce this.
 
@@ -272,13 +283,15 @@ Step 1 lets a process still on the old configuration read what an updated proces
 The builder should cover at least:
 
 - Keyring: encryption uses only the active key. Decryption opens values under the active key, under each fallback, and under the legacy short-key derivation of each. A value under an unknown key fails.
-- Settings validation for each rule above, at startup and in `cli/preflight.py`.
+- Settings validation for each rule above, at startup and in `cli/preflight.py`. Both startup paths, the API and the trigger listener, refuse to start when the check fails. The preflight hint names the variable that failed.
 - Tokens: with and without `kid`; signed by a fallback and accepted; unknown `kid` raises `InvalidSignatureError` and falls through to external auth; non-string `kid` raises `DecodeError`; an expired token signed by a fallback reports expiry; RS256 with public-key fallbacks; refreshing a fallback-signed token returns tokens with the active `kid`; the RSA `kid` matches the RFC 7638 thumbprint.
-- SSO secret and maintenance signature under a fallback key.
+- SSO secret and maintenance signature under a fallback key. `decrypt_api_key` opens a value whose key is configured only as a fallback. Maintenance headers are signed with the active key.
 - `sign-out-all`: existing access and refresh tokens fail afterward; a token forged without `session_version` fails; API keys still work.
+- New users: every new row has a random `session_version`, whether created through the users API or at setup; a token forged without the claim fails for a new user without `sign-out-all`; login, refresh, and `whoami` still work; no response includes the value.
 - `secrets key-id` output matches the startup log line.
-- `secrets audit`: `active_key_id`, `by_key`, `under_fallback`, `--require-active` exit codes with and without unreadable values, the `--expect-active-key-id` refusal, and unchanged output without fallbacks.
-- `secrets reencrypt` on PostgreSQL and SQLite: values move to the active key; running it twice changes nothing; unreadable values are reported and left alone; a participant without `supports_online_reencrypt` stops the run; the key-ID refusal; a concurrent app write causes a miss, not an overwrite; a stale write-back of an old value is fixed by the next pass.
+- `secrets audit`: `active_key_id`, `by_key`, `under_fallback`, `--require-active` exit codes with and without unreadable values, the `--expect-active-key-id` and `--expect-fallback-key-id` refusals, the usage error when `--require-active` lacks either, and unchanged output without fallbacks.
+- `secrets reencrypt` on PostgreSQL and SQLite: values move to the active key; running it twice changes nothing; unreadable values are reported and left alone; a participant without `supports_online_reencrypt` stops the run; the active and fallback key-ID refusals, including fallback IDs given in any order; a concurrent app write causes a miss, not an overwrite; a stale write-back of an old value is fixed by the next pass; a run that fails partway keeps the rows it already wrote, and a second run finishes the job.
+- `secrets audit` and `secrets reencrypt` on a SQLite database holding the app's `user` table, with its expression index, raise no SQLAlchemy warning.
 - Migration preflight: a value under a fallback fails the target-key check.
 - A rolling-rotation test: two settings objects standing in for a process before and after each step, sharing one database. At every step, each can read every value and verify every token the other produced.
 
