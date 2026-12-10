@@ -433,6 +433,8 @@ async def end_stale_captures(*, limit: int = 100) -> int:
                     TriggerCapture.state == _LISTENING,
                     TriggerCapture.mode == TriggerCaptureMode.OBSERVE.value,
                     Trigger.state != TriggerState.ACTIVE.value,
+                    # An expired window the pass above had no room for times out on the next pass.
+                    col(TriggerCapture.expires_at) > now,
                 )
                 .limit(limit)
             )

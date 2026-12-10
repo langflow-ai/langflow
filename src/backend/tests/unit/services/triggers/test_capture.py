@@ -356,6 +356,29 @@ async def test_maintenance_ends_expired_windows_and_windows_whose_trigger_stoppe
     assert (await _capture(kept.id)).state == TriggerCaptureState.LISTENING.value
 
 
+async def test_an_expired_window_past_the_pass_limit_still_times_out(make_trigger) -> None:
+    """An expired window the timeout pass had no room for waits for the next pass.
+
+    The stopped-trigger pass would otherwise record it as ``failed``, although
+    reads already show it as ``timed_out``.
+    """
+    first = await make_trigger(**WEBHOOK)
+    second = await make_trigger(**{**WEBHOOK, "node_id": "WebhookTrigger-def34"})
+    windows = [(await _start(first))[0], (await _start(second))[0]]
+    for window in windows:
+        await _set_capture(window.id, expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+    await _set_trigger(first, state=TriggerState.PAUSED.value)
+    await _set_trigger(second, state=TriggerState.PAUSED.value)
+
+    assert await capture.end_stale_captures(limit=1) == 1
+    assert await capture.end_stale_captures(limit=1) == 1
+
+    for window in windows:
+        ended = await _capture(window.id)
+        assert ended.state == TriggerCaptureState.TIMED_OUT.value
+        assert ended.end_reason == capture.END_REASON_TIMED_OUT
+
+
 async def test_the_source_maintenance_pass_ends_stale_windows(make_trigger) -> None:
     trigger_id = await make_trigger(**WEBHOOK)
     started, _ = await _start(trigger_id)
