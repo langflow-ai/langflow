@@ -1004,3 +1004,42 @@ async def test_deleting_a_holder_whose_provider_kept_the_row_still_queues_cleanu
     async with session_scope() as session:
         assert await session.get(TriggerSubscription, row.id) is None
     assert [intent.id for intent in await _cleanups()] == [row.id]
+
+
+async def test_deleting_a_batch_locks_every_member_in_id_order_before_any_leaves(shared, member, monkeypatch) -> None:
+    """Paused members are locked too, in the order deliveries lock members, before any release runs.
+
+    A concurrent enable then waits for the delete instead of making a batch
+    member eligible to inherit the receiver, and a delivery that locks members
+    in id order cannot deadlock with the deletion.
+    """
+    from langflow.services.triggers import locking
+
+    holder = await member()
+    paused = await member(state="paused")
+    other = await member()
+    row = await _receiver_row(shared, holder=holder)
+    events: list[tuple[str, object]] = []
+    real_lock = locking.lock_trigger
+    real_release = shared.provider.release
+
+    async def lock_spy(session, trigger_id):
+        events.append(("lock", trigger_id))
+        return await real_lock(session, trigger_id)
+
+    async def release_spy(session, subscription, trigger):
+        events.append(("release", trigger.id))
+        return await real_release(session, subscription, trigger)
+
+    monkeypatch.setattr(locking, "lock_trigger", lock_spy)
+    monkeypatch.setattr(registry, "all_providers", lambda: (replace(shared.provider, release=release_spy),))
+    batch = [other, holder, paused]
+
+    async with session_scope() as session:
+        await cleanup.delete_triggers(session, trigger_ids=batch)
+
+    first_release = next(index for index, (kind, _) in enumerate(events) if kind == "release")
+    assert events[:first_release] == [("lock", trigger_id) for trigger_id in sorted(batch)]
+    async with session_scope() as session:
+        assert await session.get(TriggerSubscription, row.id) is None
+    assert [intent.id for intent in await _cleanups()] == [row.id]

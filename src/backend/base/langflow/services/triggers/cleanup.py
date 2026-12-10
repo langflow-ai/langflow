@@ -36,11 +36,20 @@ async def delete_triggers(session: AsyncSession, *, trigger_ids: Sequence[UUID])
     receiver it is about to lose. Any live subscription still held by the batch
     afterwards is retired the way a pause retires it, never deleted outright,
     so its remote callback is reset or queued for cleanup.
+
+    Every trigger in the batch is locked first, in trigger id order, whatever
+    its state and whatever order the caller listed it in. Paused members are
+    locked too, so a concurrent enable waits for the delete instead of making a
+    batch member eligible to inherit a receiver. The order matches the one a
+    shared delivery locks members in, so the two cannot deadlock.
     """
     if not trigger_ids:
         return
+    from langflow.services.triggers.locking import lock_trigger
     from langflow.services.triggers.subscriptions import retire_subscription, revoke_for_trigger
 
+    for trigger_id in sorted(set(trigger_ids)):
+        await lock_trigger(session, trigger_id)
     await session.exec(
         update(Trigger)
         .where(
