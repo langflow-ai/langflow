@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import type { RestrictedIntegrationProviderRead } from "@/controllers/API/queries/connections/types";
 import type { APIClassType, APIDataType } from "@/types/api";
 
 export interface NodeColors {
@@ -58,6 +59,8 @@ export interface SidebarGroupProps {
   showSearchConfigTrigger: boolean;
   showConfig: boolean;
   setShowConfig: (show: boolean) => void;
+  /** Integrations an administrator turned off, already matched to the search. */
+  restrictedProviders?: readonly RestrictedIntegrationProviderRead[];
 }
 
 export interface BundleItemProps {

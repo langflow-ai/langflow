@@ -1,29 +1,38 @@
 import { render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoizedSidebarGroup } from "../sidebarBundles";
+
+type MockSlotProps = { children?: ReactNode; className?: string };
 
 // Mock the UI components
 jest.mock("@/components/ui/sidebar", () => ({
-  SidebarGroup: ({ children, className }: any) => (
+  SidebarGroup: ({ children, className }: MockSlotProps) => (
     <div data-testid="sidebar-group" className={className}>
       {children}
     </div>
   ),
-  SidebarGroupContent: ({ children }: any) => (
+  SidebarGroupContent: ({ children }: MockSlotProps) => (
     <div data-testid="sidebar-group-content">{children}</div>
   ),
-  SidebarGroupLabel: ({ children, className }: any) => (
+  SidebarGroupLabel: ({ children, className }: MockSlotProps) => (
     <div data-testid="sidebar-group-label" className={className}>
       {children}
     </div>
   ),
-  SidebarMenu: ({ children }: any) => (
+  SidebarMenu: ({ children }: MockSlotProps) => (
     <div data-testid="sidebar-menu">{children}</div>
   ),
 }));
 
 // Mock the BundleItem component
 jest.mock("../bundleItems", () => ({
-  BundleItem: ({ item, openCategories }: any) => (
+  BundleItem: ({
+    item,
+    openCategories,
+  }: {
+    item: { name: string; display_name: string };
+    openCategories: string[];
+  }) => (
     <div data-testid={`bundle-item-${item.name}`}>
       Bundle Item: {item.display_name} - Open:{" "}
       {openCategories.includes(item.name).toString()}
@@ -31,9 +40,33 @@ jest.mock("../bundleItems", () => ({
   ),
 }));
 
+jest.mock("../RestrictedIntegrationsGroup", () => ({
+  RestrictedIntegrationsGroup: ({
+    providers,
+    openCategories,
+  }: {
+    providers: Array<{ display_name: string }>;
+    openCategories: string[];
+  }) =>
+    providers.length > 0 ? (
+      <div
+        data-testid="restricted-integrations-group"
+        data-open-categories={openCategories.join(",")}
+      >
+        {providers.map((provider) => provider.display_name).join(",")}
+      </div>
+    ) : null,
+}));
+
 // Mock the SearchConfigTrigger component
 jest.mock("../searchConfigTrigger", () => ({
-  SearchConfigTrigger: ({ showConfig, setShowConfig }: any) => (
+  SearchConfigTrigger: ({
+    showConfig,
+    setShowConfig,
+  }: {
+    showConfig: boolean;
+    setShowConfig: (show: boolean) => void;
+  }) => (
     <button
       data-testid="search-config-trigger"
       onClick={() => setShowConfig(!showConfig)}
@@ -104,6 +137,42 @@ describe("MemoizedSidebarGroup (SidebarBundles)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSetShowConfig.mockClear();
+  });
+
+  describe("Turned-off integrations", () => {
+    const JIRA = {
+      provider_id: "jira",
+      display_name: "Jira Cloud",
+      icon: "Jira",
+      reason: "organization_policy" as const,
+    };
+
+    it("lists them after every bundle", () => {
+      render(
+        <MemoizedSidebarGroup
+          {...defaultProps}
+          openCategories={["bundle1"]}
+          restrictedProviders={[JIRA]}
+        />,
+      );
+
+      const group = screen.getByTestId("restricted-integrations-group");
+      expect(group).toHaveTextContent("Jira Cloud");
+      expect(group).toHaveAttribute("data-open-categories", "bundle1");
+      expect(
+        screen
+          .getByTestId("bundle-item-bundle3")
+          .compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("shows nothing extra when no integration is turned off", () => {
+      render(<MemoizedSidebarGroup {...defaultProps} />);
+
+      expect(
+        screen.queryByTestId("restricted-integrations-group"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("Basic Rendering", () => {
@@ -573,10 +642,10 @@ describe("MemoizedSidebarGroup (SidebarBundles)", () => {
     it("should handle missing callback functions gracefully", () => {
       const propsWithoutCallbacks = {
         ...defaultProps,
-        setOpenCategories: undefined as any,
-        onDragStart: undefined as any,
-        sensitiveSort: undefined as any,
-        handleKeyDownInput: undefined as any,
+        setOpenCategories: undefined as unknown as jest.Mock,
+        onDragStart: undefined as unknown as jest.Mock,
+        sensitiveSort: undefined as unknown as jest.Mock,
+        handleKeyDownInput: undefined as unknown as jest.Mock,
       };
 
       expect(() => {

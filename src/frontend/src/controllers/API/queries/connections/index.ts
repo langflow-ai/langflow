@@ -8,3 +8,4 @@ export * from "./keys";
 export * from "./types";
 export * from "./use-connections";
 export * from "./use-get-connections";
+export * from "./use-integration-availability";

@@ -33,12 +33,14 @@ test.describe("Schedule trigger lifecycle", () => {
       await expect(enabled).toHaveAttribute("aria-checked", "false");
 
       // One trigger per flow: the other trigger is unavailable in the palette.
+      // Every unavailable row also keeps a screen-reader copy of its reason,
+      // so read the reason from the tooltip the hover opens.
       await searchPalette(page, "webhook");
       await page.getByTestId("triggers_inbound webhook_draggable").hover();
       await expect(
-        page.getByText(
-          "This flow already has a trigger. A flow has one trigger.",
-        ),
+        page.getByRole("tooltip").filter({
+          hasText: "This flow already has a trigger. A flow has one trigger.",
+        }),
       ).toBeVisible();
 
       // Enable

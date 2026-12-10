@@ -1,3 +1,8 @@
+import {
+  type ProviderScopeParams,
+  providerScopeQueryKey,
+} from "../../helpers/provider-scope";
+
 /**
  * Query keys for connections and the integration catalog.
  *
@@ -9,12 +14,21 @@ export const connectionsKeys = {
   list: (provider?: string) =>
     [...connectionsKeys.all, "list", provider ?? "*"] as const,
   one: (id: string) => [...connectionsKeys.all, "one", id] as const,
-  integrations: (provider?: string, includeBlocked?: boolean) =>
+  // An unscoped read keeps its original key, so a cache entry another
+  // distribution reads or seeds by this shape still matches.
+  integrations: (
+    provider?: string,
+    includeBlocked?: boolean,
+    scope?: ProviderScopeParams,
+  ) =>
     [
       ...connectionsKeys.all,
       "integrations",
       provider ?? "*",
       includeBlocked ? "with-blocked" : "visible",
+      ...(scope?.flowId || scope?.projectId
+        ? providerScopeQueryKey(scope)
+        : []),
     ] as const,
   effectivePolicy: () =>
     [...connectionsKeys.all, "policy", "effective"] as const,
