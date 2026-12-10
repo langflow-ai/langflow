@@ -36,7 +36,7 @@ from langflow.services.triggers.ingress.shared import SharedDelivery, SharedRout
 from langflow.services.triggers.ingress.verifiers import IngressRejected
 from langflow.services.triggers.providers import registry
 from langflow.services.triggers.service import TriggerService
-from sqlmodel import col, select
+from sqlmodel import col, delete, select, update
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -133,6 +133,7 @@ def shared(monkeypatch, client):  # noqa: ARG001 - the app must exist before the
                     trigger_id=member.id,
                     items=(_item(body),) if (member.config or {}).get("topic") == body["topic"] else (),
                     expected_config=dict(member.config or {}),
+                    expected_connection_id=member.connection_id,
                 )
                 for member in await members(session)
             ]
@@ -298,17 +299,24 @@ async def test_a_member_that_changed_mid_delivery_is_skipped_without_failing_the
     async def routes(session, body):  # noqa: ARG001
         return [
             SharedRoute(
-                trigger_id=kept, items=(_item(body),), expected_config={"mechanism_id": MECHANISM, "topic": "orders"}
+                trigger_id=kept,
+                items=(_item(body),),
+                expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+                expected_connection_id=None,
             ),
             # Read under an older filter than the one now stored.
             SharedRoute(
                 trigger_id=reconfigured,
                 items=(_item(body),),
                 expected_config={"mechanism_id": MECHANISM, "topic": "old"},
+                expected_connection_id=None,
             ),
             # Chosen before a pause that committed first.
             SharedRoute(
-                trigger_id=paused, items=(_item(body),), expected_config={"mechanism_id": MECHANISM, "topic": "orders"}
+                trigger_id=paused,
+                items=(_item(body),),
+                expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+                expected_connection_id=None,
             ),
         ]
 
@@ -324,6 +332,90 @@ async def test_a_member_that_changed_mid_delivery_is_skipped_without_failing_the
     assert set(fanout.skipped) == {reconfigured, paused}
 
 
+@pytest.mark.parametrize(
+    ("read_with", "stored"),
+    [
+        pytest.param("first", "second", id="rebound"),
+        pytest.param(None, "first", id="bound-after-read"),
+        pytest.param("first", None, id="unbound-after-read"),
+    ],
+)
+async def test_a_member_whose_connection_changed_mid_delivery_is_skipped(
+    client, shared, member, trigger_owner, read_with, stored
+) -> None:
+    """Items chosen for one connection never reach a member now bound to another, even with the same config."""
+    connections = {
+        "first": await _connection(trigger_owner, status="ready"),
+        "second": await _connection(trigger_owner, status="ready"),
+        None: None,
+    }
+    kept = await member()
+    rebound = await member(connection_id=connections[read_with])
+
+    async def routes(session, body):
+        listed = [
+            SharedRoute(
+                trigger_id=trigger_id,
+                items=(_item(body),),
+                expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+                expected_connection_id=connection_id,
+            )
+            for trigger_id, connection_id in ((kept, None), (rebound, connections[read_with]))
+        ]
+        # The owner rebinds the member after the provider read it. The session
+        # still holds the row it read, as it would after another transaction's commit.
+        await session.exec(
+            update(Trigger)
+            .where(col(Trigger.id) == rebound)
+            .values(connection_id=connections[stored])
+            .execution_options(synchronize_session=False)
+        )
+        return listed
+
+    shared.state.routes = routes
+    response = await _deliver(client, shared.url, {"id": "item-3c", "topic": "orders"})
+
+    assert response.status_code == 200, response.text
+    assert len(await _events(kept)) == 1
+    assert await _events(rebound) == []
+    fanout = shared.audit.await_args_list[-1].kwargs["fanout"]
+    assert fanout.matched == (kept,)
+    assert fanout.skipped == (rebound,)
+
+
+async def test_a_member_deleted_mid_delivery_is_reported_skipped_not_matched(client, shared, member) -> None:
+    kept = await member()
+    deleted = await member()
+    loaded = []
+
+    async def routes(session, body):
+        listed = [
+            SharedRoute(
+                trigger_id=trigger_id,
+                items=(_item(body),),
+                expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+                expected_connection_id=None,
+            )
+            for trigger_id in (kept, deleted)
+        ]
+        # The member is loaded, then deleted, as by a deletion that commits
+        # after the provider listed it. The session still holds the row.
+        loaded.append(await session.get(Trigger, deleted))
+        await session.exec(
+            delete(Trigger).where(col(Trigger.id) == deleted).execution_options(synchronize_session=False)
+        )
+        return listed
+
+    shared.state.routes = routes
+    response = await _deliver(client, shared.url, {"id": "item-3d", "topic": "orders"})
+
+    assert response.status_code == 200, response.text
+    assert len(await _events(kept)) == 1
+    fanout = shared.audit.await_args_list[-1].kwargs["fanout"]
+    assert fanout.matched == (kept,)
+    assert fanout.skipped == (deleted,)
+
+
 async def test_a_route_cannot_write_to_a_trigger_outside_the_providers_push_mechanism(
     client, shared, member, make_trigger
 ) -> None:
@@ -333,7 +425,9 @@ async def test_a_route_cannot_write_to_a_trigger_outside_the_providers_push_mech
 
     async def routes(session, body):  # noqa: ARG001
         return [
-            SharedRoute(trigger_id=trigger_id, items=(_item(body),), expected_config=config)
+            SharedRoute(
+                trigger_id=trigger_id, items=(_item(body),), expected_config=config, expected_connection_id=None
+            )
             for trigger_id, config in (
                 (allowed, {"mechanism_id": MECHANISM, "topic": "orders"}),
                 (schedule, {}),
@@ -358,12 +452,16 @@ async def test_an_invalid_route_rejects_the_whole_delivery_before_any_write(clie
     async def routes(session, body):  # noqa: ARG001
         return [
             SharedRoute(
-                trigger_id=valid, items=(_item(body),), expected_config={"mechanism_id": MECHANISM, "topic": "orders"}
+                trigger_id=valid,
+                items=(_item(body),),
+                expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+                expected_connection_id=None,
             ),
             SharedRoute(
                 trigger_id=broken,
                 items=(_item(body, provider="other"),),
                 expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+                expected_connection_id=None,
             ),
         ]
 
@@ -624,6 +722,7 @@ async def test_members_are_locked_in_trigger_id_order(client, shared, member, mo
                 trigger_id=trigger_id,
                 items=(_item(body),),
                 expected_config={"mechanism_id": MECHANISM, "topic": "orders"},
+                expected_connection_id=None,
             )
             for trigger_id in sorted(trigger_ids, reverse=True)
         ]

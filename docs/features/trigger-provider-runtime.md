@@ -150,7 +150,7 @@ ID names. It returns one of the following:
 - `SharedDelivery(receiver=..., routes=...)` for an event. The route awaits
   `routes(session)` after it charges the receiver's rate-limit budget. The
   callback returns one `SharedRoute` per member trigger, with that member's
-  canonical items and the configuration the provider read.
+  canonical items and the configuration and connection ID the provider read.
 - `None` when no receiver uses that address.
 
 To refuse a delivery, raise `IngressRejected`. A refusal, an unknown address, a
@@ -163,9 +163,12 @@ charged only for deliveries that verified, handshakes included.
 The route validates every route before it writes anything. Items must follow
 the canonical item contract and name the same provider. A route can write only
 to a trigger of the same provider that is armed on its kind's push mechanism.
-Each member's items go through `append_and_advance` with that member's expected
-configuration. A member whose configuration or state changed after the
-provider read it is skipped, and the other members still receive the delivery.
+The route locks each member's row before it checks the member, then appends its
+items through `append_and_advance` with that member's expected configuration.
+A member that was deleted, or whose configuration, connection, or state changed
+after the provider read it, is skipped, and the other members still receive the
+delivery. The connection check also compares a `None` connection ID, so a member
+rebound to another account under the same connection handle is skipped too.
 The route commits once for every member, then audits and acknowledges with
 `response_body`, `response_media_type`, and `response_status`. Those fields
 have the same bounds as `Verified`. A storage failure rolls back every member

@@ -30,18 +30,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from lfx.log.logger import logger
 
-from langflow.services.database.models.trigger.model import Trigger
 from langflow.services.triggers.constants import AUDIT_INGRESS_ACCEPT, AUDIT_INGRESS_REJECT
 from langflow.services.triggers.source_items import validate_source_items
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
-    from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from langflow.services.database.models.trigger.model import Trigger
 
 #: Audit reasons specific to shared receivers. The shared ones (bad signature,
 #: body too large, rate limited) come from the verifiers.
@@ -62,15 +63,20 @@ _AUDITED_TRIGGER_IDS = 20
 class SharedRoute:
     """The canonical items one member trigger receives from a shared delivery.
 
-    ``expected_config`` is the member's configuration as the provider read it
-    when it chose ``items``. The append is refused when the stored
-    configuration or state differs once the member's row is locked, so items
-    chosen under an old filter never reach a trigger whose filter changed.
+    ``expected_config`` and ``expected_connection_id`` are the member's
+    configuration and connection as the provider read them when it chose
+    ``items``. ``None`` is a member read without a connection, and it is
+    compared like any other value. The append is refused when the stored
+    configuration, connection, or state differs once the member's row is
+    locked. Items chosen under an old filter never reach a trigger whose filter
+    changed, and items chosen for one account never reach a trigger rebound to
+    another account under the same connection handle.
     """
 
     trigger_id: UUID
     items: tuple[dict[str, Any], ...]
     expected_config: dict[str, Any]
+    expected_connection_id: UUID | None
 
 
 @dataclass(frozen=True)
@@ -105,8 +111,8 @@ class SharedFanOut:
     matched: tuple[UUID, ...]
     created: int
     #: Members whose row no longer matched the route when it was locked: a
-    #: paused or removed trigger, a changed configuration, or a trigger that
-    #: does not belong to this provider's push mechanism.
+    #: paused or removed trigger, a changed configuration or connection, or a
+    #: trigger that does not belong to this provider's push mechanism.
     skipped: tuple[UUID, ...]
 
 
@@ -122,9 +128,13 @@ def validate_routes(routes: Sequence[SharedRoute], *, provider: str) -> None:
     """
     seen: set[UUID] = set()
     for route in routes:
-        if not isinstance(route, SharedRoute) or not isinstance(route.expected_config, dict):
+        if (
+            not isinstance(route, SharedRoute)
+            or not isinstance(route.expected_config, dict)
+            or not (route.expected_connection_id is None or isinstance(route.expected_connection_id, UUID))
+        ):
             msg = "A shared delivery returned an invalid route."
-            raise ValueError(msg)  # noqa: TRY004 - the route maps every ValueError to one refusal
+            raise ValueError(msg)
         if route.trigger_id in seen:
             msg = "A shared delivery routed one trigger twice."
             raise ValueError(msg)
@@ -132,8 +142,8 @@ def validate_routes(routes: Sequence[SharedRoute], *, provider: str) -> None:
         validate_source_items(route.items, provider=provider)
 
 
-async def _is_member(session: AsyncSession, *, provider: str, trigger_id: UUID) -> bool:
-    """Whether a route may write to this trigger at all.
+def _is_member(row: Trigger | None, *, provider: str) -> bool:
+    """Whether a route may write to this locked trigger at all.
 
     The provider chose the members, but a delivery verified for one provider
     must never write to another provider's trigger, or to one of its own
@@ -142,7 +152,6 @@ async def _is_member(session: AsyncSession, *, provider: str, trigger_id: UUID) 
     """
     from langflow.services.triggers.providers.registry import get_provider
 
-    row = await session.get(Trigger, trigger_id)
     extension = get_provider(provider)
     if row is None or extension is None or row.provider != provider:
         return False
@@ -168,7 +177,11 @@ async def fan_out(session: AsyncSession, *, provider: str, routes: Sequence[Shar
 
     Members are locked in trigger id order, whatever order the provider listed
     them in, so two deliveries to one receiver cannot deadlock on each other.
+    Each member is checked on its locked row, so a member deleted or rebound
+    after the provider read it is skipped, and a live member whose items were
+    all duplicates still counts as matched.
     """
+    from langflow.services.triggers.locking import lock_trigger
     from langflow.services.triggers.source_delivery import append_and_advance
 
     matched: list[UUID] = []
@@ -177,7 +190,8 @@ async def fan_out(session: AsyncSession, *, provider: str, routes: Sequence[Shar
     for route in sorted(routes, key=lambda route: route.trigger_id):
         if not route.items:
             continue
-        if not await _is_member(session, provider=provider, trigger_id=route.trigger_id):
+        row = await lock_trigger(session, route.trigger_id)
+        if row is None or not _is_member(row, provider=provider) or row.connection_id != route.expected_connection_id:
             skipped.append(route.trigger_id)
             continue
         try:
