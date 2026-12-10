@@ -7,6 +7,7 @@ conditional UPDATE. A mock would test neither.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -481,9 +482,13 @@ async def test_with_no_window_open_the_hook_adds_one_read(make_trigger, fake_bac
     async def dispatch_one(dedupe_key: str, hook) -> list[str]:
         await _append(trigger_id, dedupe_key)
         statements: list[str] = []
+        this_dispatch = asyncio.current_task()
 
         def record(_connection, _cursor, statement, _parameters, _context, _many):
-            statements.append(statement.lstrip().upper())
+            # Other tasks share the engine, such as the app's background writers.
+            # Count only what this dispatch runs.
+            if asyncio.current_task() is this_dispatch:
+                statements.append(statement.lstrip().upper())
 
         monkeypatch.setattr(dispatcher, "_fill_open_capture", hook)
         sa_event.listen(engine, "before_cursor_execute", record)
