@@ -291,6 +291,7 @@ describe("ModelInputComponent", () => {
         {
           flowId: "flow-one",
           purpose: "use",
+          includeDeprecated: true,
         },
         {
           enabled: true,
@@ -309,7 +310,7 @@ describe("ModelInputComponent", () => {
       renderWithQueryClient(<ModelInputComponent {...defaultProps} />);
 
       expect(useGetModelProviders).toHaveBeenCalledWith(
-        { flowId: "", purpose: "use" },
+        { flowId: "", purpose: "use", includeDeprecated: true },
         { enabled: false },
       );
       expect(useGetEnabledModels).toHaveBeenCalledWith({
@@ -329,7 +330,7 @@ describe("ModelInputComponent", () => {
       );
 
       expect(useGetModelProviders).toHaveBeenCalledWith(
-        { purpose: "use" },
+        { purpose: "use", includeDeprecated: true },
         { enabled: true },
       );
       expect(useGetEnabledModels).toHaveBeenCalledWith({
@@ -348,7 +349,7 @@ describe("ModelInputComponent", () => {
       );
 
       expect(useGetModelProviders).toHaveBeenCalledWith(
-        { flowId: "", purpose: "use" },
+        { flowId: "", purpose: "use", includeDeprecated: true },
         { enabled: false },
       );
       expect(useGetEnabledModels).toHaveBeenCalledWith({
@@ -369,7 +370,7 @@ describe("ModelInputComponent", () => {
       );
 
       expect(useGetModelProviders).toHaveBeenCalledWith(
-        { flowId: undefined, purpose: "use" },
+        { flowId: undefined, purpose: "use", includeDeprecated: true },
         { enabled: false },
       );
       expect(useGetEnabledModels).toHaveBeenCalledWith({
@@ -394,6 +395,7 @@ describe("ModelInputComponent", () => {
           flowId: "flow-one",
           projectId: "project-one",
           purpose: "use",
+          includeDeprecated: true,
         },
         { enabled: false },
       );

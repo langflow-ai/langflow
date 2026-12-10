@@ -18,6 +18,11 @@ export interface BuildGroupedOptionsParams {
    * dropped for being disconnected.
    */
   providerStatusIsReliable: boolean;
+  /**
+   * Whether the catalog flags the saved model deprecated. `providers` has no
+   * deprecated rows, so this is the only way such a model can be listed.
+   */
+  savedModelIsDeprecated?: boolean;
 }
 
 function passesModelFilters(
@@ -51,6 +56,7 @@ export function buildGroupedOptions({
   savedValue,
   modelFilters,
   providerStatusIsReliable,
+  savedModelIsDeprecated = false,
 }: BuildGroupedOptionsParams): Record<string, ModelOption[]> {
   const grouped: Record<string, ModelOption[]> = {};
   const seen = new Set<string>();
@@ -162,9 +168,11 @@ export function buildGroupedOptions({
   }
 
   // Keeps an Assistant-applied registry model selectable while it is missing
-  // from enabled_models; a disconnected provider must inject nothing. Never
-  // for a decision field: its saved model is only listed when switched on, and
-  // the trigger names it, marked switched off, without offering it.
+  // from enabled_models, and keeps a saved deprecated model listed, marked
+  // deprecated, so it is never replaced; a disconnected provider must inject
+  // nothing. Never for a decision field: its saved model is only listed when
+  // switched on, and the trigger names it, marked switched off, without
+  // offering it.
   const savedKey = savedValue?.name
     ? `${canonicalProviderName(savedValue.provider || "Unknown")}::${savedValue.name}`
     : null;
@@ -197,19 +205,21 @@ export function buildGroupedOptions({
     !!savedKey &&
     !seen.has(savedKey) &&
     savedProviderConfigured &&
-    savedInRegistry;
+    (savedInRegistry || savedModelIsDeprecated);
   if (shouldInjectSaved && savedValue) {
     const providerName = savedValue.provider || "Unknown";
+    // A deprecated model cannot be turned on, so it has nothing to configure.
+    const { not_enabled_locally: _notEnabledLocally, ...savedMetadata } =
+      savedValue.metadata ?? {};
     grouped[providerName] = grouped[providerName] ?? [];
     grouped[providerName].push({
       ...(savedValue.id && { id: savedValue.id }),
       name: savedValue.name,
       icon: savedValue.icon || "Bot",
       provider: providerName,
-      metadata: {
-        ...(savedValue.metadata ?? {}),
-        not_enabled_locally: true,
-      },
+      metadata: savedModelIsDeprecated
+        ? { ...savedMetadata, deprecated: true }
+        : { ...savedMetadata, not_enabled_locally: true },
     } as ModelOption);
   }
 
