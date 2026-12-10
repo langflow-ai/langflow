@@ -175,7 +175,7 @@ async def stop_agentic_streamable_http_manager() -> None:
     await _streamable_http.stop()
 
 
-streamable_http_route_config = {
+streamable_http_route_config: dict[str, Any] = {
     "methods": ["GET", "POST", "DELETE"],
     "response_class": ResponseNoOp,
 }
