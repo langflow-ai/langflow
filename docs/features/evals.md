@@ -437,9 +437,11 @@ An issue stops that node from switching. It does not stop the flow from running 
 |---|---|
 | `else_not_connected` | Include Else Output is off, or Else feeds nothing, in the pinned version. Decision Model mode stops without a connected Else, and Evals never adds an edge. The user connects Else in the canvas, then picks Latest or the new version. |
 | `decision_kind_changes_outputs` | The router's saved Decision Type is Boolean or Score. Those types replace the routes with other outputs, so the router's edges would no longer match. Only a router that was set to one of those types in Decision Model mode and then switched back to Language Model mode has this. |
+| `decision_mode_unsupported` | The pinned node's saved template lacks a field the switch sets, or its Routing Mode has no Decision Model option. Saved flows embed their component code (ADR-003), so a router saved before Decision Model mode existed would ignore the switched fields and route with its Language Model while the variant reports a decision model. The check reads the saved template, which the embedded code produced when the flow was saved. The user updates the component in the canvas, then picks Latest or the new version. |
+| `choice_settings_invalid` | The saved routes or question fail a check that Choice runs before it calls a model: fewer than two routes, a route without a Route Name, two routes with the same name, an empty Decision Question, or a route's own Minimum Probability outside 0 to 1. Language Model mode runs with these settings, so only the switch is stopped. The switch runs the router's own checks on the saved values, through a module-level function the component also calls, as with `_show_fields`. |
 | `already_decision` | Returned only when a run starts. The node already runs in its decision mode, so its decision picker is under `model_pickers` and a model override compares decision models. |
 
-**Start.** Every variant's switches are checked at the first start, alongside `require_models` (ADR-005). A switch for a node missing from the pinned version, for a node whose component has no registered switch, or for a node with an issue is 422 before anything is spent.
+**Start.** Every variant's switches are checked at the first start, alongside `require_models` (ADR-005). A switch for a node missing from the pinned version, for a node whose component has no registered switch, or for a node with an issue is 422 before anything is spent. The issues include `decision_mode_unsupported` and `choice_settings_invalid`, so a pinned router whose code predates Decision Model mode, or whose saved routes Choice would refuse, stops here and not after an earlier variant has spent.
 
 **Applying it.** One `apply_run_changes(flow_data, *, model_overrides, decision_switches)` copies the pinned data once, applies the switches through the registry, then applies the model overrides. It replaces `apply_model_overrides` at its five call sites, two in `run_service.py` and one each in `runner.py`, `estimate.py` and `api/v1/evaluations.py`. The estimate's history match (`_ran_flow`) applies a past run's switches too, so a switched run never lends its usage to the Language Model version.
 
@@ -472,7 +474,7 @@ def decision_switch_for(node: dict) -> DecisionSwitchSpec | None: ...
 def active_model_field(node: dict) -> str: ...  # "model" for a component without a switch
 ```
 
-At first the Smart Router registers the only entry, for Choice. Guardrails and the LLM Selector register their own entries when their decision modes land, with no Evals change. Each entry names its own fields and issue codes, so the registry assumes nothing about the router. The module adds code to `lfx` but changes no `lfx` behavior. `lfx run` and `lfx serve` never call it, and a test checks that the moved `_show_fields` sets the same fields as before.
+At first the Smart Router registers the only entry, for Choice. Guardrails and the LLM Selector register their own entries when their decision modes land, with no Evals change. Each entry names its own fields and issue codes, so the registry assumes nothing about the router. The module adds code to `lfx` but changes no `lfx` behavior. `lfx run` and `lfx serve` never call it, and tests check that the moved `_show_fields` sets the same fields as before and the moved Choice checks raise the same errors.
 
 **Not in this proposal:**
 
@@ -490,7 +492,7 @@ At first the Smart Router registers the only entry, for Choice. Guardrails and t
 **Questions for the owner:**
 
 1. Scope. Do you agree to widen a variant from model overrides to model overrides plus decision switches? Or do you prefer option A, or no change until the metrics design?
-2. API. Are `DecisionSwitch`, `ModelVariant.decision_switches`, `ModelChoices.decision_switches`, `FlowCheckReport.decision_switches` and the three issue codes named and shaped the way you want? Should switch issues stay on their entry, as proposed, or join `warnings`?
+2. API. Are `DecisionSwitch`, `ModelVariant.decision_switches`, `ModelChoices.decision_switches`, `FlowCheckReport.decision_switches` and the five issue codes named and shaped the way you want? Should switch issues stay on their entry, as proposed, or join `warnings`?
 3. Stored shape. Is a parallel `config.comparison.decision_switches` acceptable? The alternative turns `variants` into a list of variant objects, which every reader would then have to accept in both shapes.
 4. Call sites. Should one `apply_run_changes` replace `apply_model_overrides` at its five call sites, or should the two steps stay separate?
 5. Registry. Is it acceptable for Evals to import the switch registry from `lfx`, given the invariant that nothing in `lfx` changes behavior?
