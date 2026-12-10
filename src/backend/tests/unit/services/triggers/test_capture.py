@@ -535,6 +535,46 @@ async def test_deleting_a_trigger_deletes_its_captures(make_trigger, fake_backgr
         assert await session.get(Trigger, trigger_id) is None
 
 
+async def test_deleting_a_trigger_removes_its_ledger_rows_before_its_captures(
+    make_trigger,
+    fake_background_service,  # noqa: ARG001
+) -> None:
+    """Deletion locks rows in the dispatcher's order: the event, then the window.
+
+    A dispatch holds its event's row lock when it fills the open window. A
+    deletion that locked the window first and then waited on that event would
+    deadlock with it on PostgreSQL, and the database would abort one of them.
+    """
+    from langflow.services.deps import get_db_service
+    from sqlalchemy import event as sa_event
+
+    trigger_id = await make_trigger(**WEBHOOK)
+    await _start(trigger_id)
+    await _append(trigger_id, "delivery")
+    assert await dispatcher.run_once(owner="capture") == 1
+    reopened, _ = await _start(trigger_id)
+    engine = get_db_service().engine.sync_engine
+    deletes: list[str] = []
+    this_task = asyncio.current_task()
+
+    def record(_connection, _cursor, statement, _parameters, _context, _many):
+        text = statement.lstrip().upper()
+        if asyncio.current_task() is this_task and text.startswith("DELETE FROM"):
+            deletes.append(text.split()[2].strip('"'))
+
+    sa_event.listen(engine, "before_cursor_execute", record)
+    try:
+        async with session_scope() as session:
+            await delete_triggers(session, trigger_ids=[trigger_id])
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", record)
+
+    assert deletes.index("TRIGGER_EVENT") < deletes.index("TRIGGER_CAPTURE") < deletes.index("TRIGGER")
+    async with session_scope() as session:
+        assert await session.get(TriggerCapture, reopened.id) is None
+        assert (await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == trigger_id))).first() is None
+
+
 async def test_a_failing_claim_never_undoes_the_dispatch(make_trigger, fake_background_service, monkeypatch) -> None:
     """The claim's savepoint rolls back its own write and keeps the dispatch accounting."""
     trigger_id = await make_trigger(**WEBHOOK)
