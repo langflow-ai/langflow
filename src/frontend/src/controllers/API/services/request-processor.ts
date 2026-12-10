@@ -79,9 +79,11 @@ const queryRetry = makeRetry(5);
 const retryDelay = (attemptIndex: number) =>
   Math.min(1000 * 2 ** attemptIndex, MAX_RETRY_DELAY_MS);
 
-function useInfiniteRequest<TPage, TData = InfiniteData<TPage>>(
-  options: UseInfiniteQueryOptions<TPage, Error, TData, QueryKey, number>,
-) {
+function useInfiniteRequest<
+  TPage,
+  TData = InfiniteData<TPage>,
+  TPageParam = number,
+>(options: UseInfiniteQueryOptions<TPage, Error, TData, QueryKey, TPageParam>) {
   return useInfiniteQuery({ retry: queryRetry, retryDelay, ...options });
 }
 

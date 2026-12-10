@@ -118,6 +118,10 @@ function GenericNode({
   );
   const currentFlowId = useFlowStore((state) => state.currentFlow?.id);
   const isReadOnly = useIsFlowReadOnly(currentFlowId);
+  // A locked flow can still be selected to inspect its run data, but not changed.
+  const isFlowLocked = useFlowStore(
+    (state) => state.currentFlow?.locked ?? false,
+  );
 
   const blockedComponentTypes = useUtilityStore(
     (state) => state.blockedComponentTypes,
@@ -294,10 +298,10 @@ function GenericNode({
   );
 
   const handleUpdateCodeWShortcut = useCallback(() => {
-    if (isOutdated && !isRetired && selected) {
+    if (isOutdated && !isRetired && selected && !isFlowLocked) {
       void handleUpdateCode().catch(() => undefined);
     }
-  }, [isOutdated, isRetired, selected, handleUpdateCode]);
+  }, [isOutdated, isRetired, selected, isFlowLocked, handleUpdateCode]);
 
   const update = useShortcutsStore((state) => state.update);
   useHotkeys(update, handleUpdateCodeWShortcut, { preventDefault: true });
@@ -502,7 +506,7 @@ function GenericNode({
     const isRightClicked = rightClickedNodeId === data.id;
     const isSelectedSingle = selected && selectedNodesCount === 1;
     const shouldShowToolbar =
-      !isReadOnly && (isSelectedSingle || isRightClicked);
+      !isReadOnly && !isFlowLocked && (isSelectedSingle || isRightClicked);
 
     return shouldShowToolbar ? (
       <>
@@ -597,6 +601,7 @@ function GenericNode({
     selectedNodesCount,
     rightClickedNodeId,
     isReadOnly,
+    isFlowLocked,
   ]);
   useEffect(() => {
     if (hiddenOutputs && hiddenOutputs.length === 0) {

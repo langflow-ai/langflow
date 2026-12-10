@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type React from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import InspectionPanelHeader from "../components/InspectionPanelHeader";
 
@@ -21,10 +22,12 @@ jest.mock("@/utils/utils", () => ({
   cn: (...classes: string[]) => classes.filter(Boolean).join(" "),
 }));
 
-const renderWithProviders = () =>
+const renderWithProviders = (
+  props: React.ComponentProps<typeof InspectionPanelHeader> = {},
+) =>
   render(
     <TooltipProvider>
-      <InspectionPanelHeader />
+      <InspectionPanelHeader {...props} />
     </TooltipProvider>,
   );
 
@@ -46,6 +49,17 @@ describe("InspectionPanelHeader", () => {
 
     expect(screen.getByTestId("panel-subtitle")).toHaveTextContent(
       "Adjust component parameter visibility and define API inputs.",
+    );
+  });
+
+  it("describes the Run data tab when it is active", () => {
+    renderWithProviders({ tab: "runData" });
+
+    expect(screen.getByTestId("panel-title")).toHaveTextContent(
+      "Component Run Data",
+    );
+    expect(screen.getByTestId("panel-subtitle")).toHaveTextContent(
+      "See what this component received and returned in a run.",
     );
   });
 

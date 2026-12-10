@@ -14,6 +14,7 @@ import { runFlowAGUI } from "@/controllers/API/agui/run-flow-bridge";
 import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import { useMessagesStore } from "@/stores/messagesStore";
+import { useRunInspectionStore } from "@/stores/runInspectionStore";
 import type { Message } from "@/types/messages";
 
 beforeAll(() => {
@@ -323,6 +324,55 @@ describe("runFlowAGUI end-to-end", () => {
         "Workflow execution failed.",
         "This shared playground can't use the flow owner's credentials or knowledge bases. If the flow needs them, ask its owner.",
       ]);
+    } finally {
+      fetchSpy.mockRestore();
+      useFlowStore.setState({ playgroundPage: false });
+    }
+  });
+
+  it("tells the run inspector which run a canvas run started", async () => {
+    useRunInspectionStore.setState({ flowId: "flow-1", liveRun: null });
+    const events = [
+      { type: "RUN_STARTED", threadId: "thread-1", runId: "run-7" },
+      { type: "RUN_FINISHED", threadId: "thread-1", runId: "run-7" },
+    ];
+    const fetchSpy = jest
+      .spyOn(global as { fetch: typeof fetch }, "fetch")
+      .mockImplementation((async () =>
+        sseResponse(events)) as unknown as typeof fetch);
+
+    try {
+      await runFlowAGUI({
+        flowId: "flow-1",
+        message: "hello",
+        usePublicEndpoint: false,
+      });
+
+      expect(useRunInspectionStore.getState().liveRun).toEqual({
+        runId: "run-7",
+        settledAt: null,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("leaves the run inspector alone for a shared-playground run", async () => {
+    useRunInspectionStore.setState({ flowId: "flow-1", liveRun: null });
+    const events = [
+      { type: "RUN_STARTED", threadId: "thread-1", runId: "run-8" },
+      { type: "RUN_FINISHED", threadId: "thread-1", runId: "run-8" },
+    ];
+    useFlowStore.setState({ playgroundPage: true });
+    const fetchSpy = jest
+      .spyOn(global as { fetch: typeof fetch }, "fetch")
+      .mockImplementation((async () =>
+        sseResponse(events)) as unknown as typeof fetch);
+
+    try {
+      await runFlowAGUI({ flowId: "flow-1", message: "hello" });
+
+      expect(useRunInspectionStore.getState().liveRun).toBeNull();
     } finally {
       fetchSpy.mockRestore();
       useFlowStore.setState({ playgroundPage: false });
