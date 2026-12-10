@@ -30,7 +30,7 @@ Before starting, prepare the following:
 - If the source instance uses PostgreSQL and has local knowledge bases, set `PGVECTOR_CONNECTION_STRING` on the source instance to that database, and then restart Langflow before you start the migration. Enabling the extension alone leaves the knowledge base test and copy blocked with `pgvector_env_missing`.
 - Create an [S3-compatible bucket and access keys](/concepts-file-management#configure-file-storage) if the source instance has locally stored files.
 - Locate the source instance's [`LANGFLOW_SECRET_KEY`](/api-keys-and-authentication#langflow-secret-key).
-- If you're in the middle of a [key rotation](./rotate-keys.mdx), run `langflow secrets reencrypt` until it exits with `0`. The database copy doesn't start while any stored value is still encrypted with a fallback key.
+- If you're in the middle of a [key rotation](./rotate-keys.mdx), finish its re-encrypt step first. Run `langflow secrets reencrypt --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID`, with the key IDs of the new and old keys, until it exits with `0`. The database copy doesn't start while any stored value is still encrypted with a fallback key.
 - Choose storage outside the source instance for [backups](/database-migrations#upgrade-langflow-safely).
 - Schedule a maintenance window during which Langflow can pause changes.
 

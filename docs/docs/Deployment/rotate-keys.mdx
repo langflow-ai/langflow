@@ -112,8 +112,10 @@ In the following steps, `OLD` is the current secret key and `NEW` is the replace
    If it exits with `1`, run it again.
 
 4. **Retire the old key.**
-   Wait for the refresh-token lifetime to pass after the switch, so that active sessions refresh onto the new key.
-   The lifetime is `LANGFLOW_REFRESH_TOKEN_EXPIRE_SECONDS`, 7 days by default.
+   After the last process switches, wait for the longer of the two token lifetimes to pass.
+   Then every token signed with the old key has expired, and active sessions have refreshed onto the new key.
+   The lifetimes are `LANGFLOW_ACCESS_TOKEN_EXPIRE_SECONDS`, 1 hour by default, and `LANGFLOW_REFRESH_TOKEN_EXPIRE_SECONDS`, 7 days by default.
+   If you changed either value recently, wait for the longest value that any process has used.
 
    Right before you remove the old key, confirm that no stored value still needs it:
 
@@ -122,7 +124,7 @@ In the following steps, `OLD` is the current secret key and `NEW` is the replace
    ```
 
    If the command exits with `0`, remove `LANGFLOW_SECRET_KEY_FALLBACKS` and roll this out to every process.
-   If it exits with `1`, run `langflow secrets reencrypt` again first.
+   If it exits with `1`, run the `reencrypt` command from step 3 again first.
 
    After the rollout, run `langflow secrets audit` without options once more.
    This catches a value that a process wrote back with the old key during the rollout.
@@ -161,7 +163,7 @@ The private key signs tokens but doesn't encrypt stored values, so there is no r
    Roll this out to every process.
 
 3. **Retire the old public key.**
-   After the refresh-token lifetime passes, remove `LANGFLOW_PUBLIC_KEY_FALLBACKS` and roll this out to every process.
+   After the same wait as in the secret-key rotation, remove `LANGFLOW_PUBLIC_KEY_FALLBACKS` and roll this out to every process.
    Remove the old public key from any outside service at the same time.
 
 To list more than one public key in `LANGFLOW_PUBLIC_KEY_FALLBACKS`, put the PEM blocks one after another.
@@ -188,7 +190,7 @@ If `LANGFLOW_SECRET_KEY` might have leaked, end every session first, and then ro
 3. **Switch to the new key**, as in the scheduled rotation.
 4. **Re-encrypt stored values**, as in the scheduled rotation.
 5. **Retire the old key** as soon as the following command exits with `0`.
-   Don't wait for the refresh-token lifetime.
+   Don't wait for the token lifetimes.
 
    ```bash
    langflow secrets audit --require-active --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID
@@ -251,7 +253,7 @@ The plain `langflow secrets audit` reports unreadable values with a nonzero exit
 ### Instance migration doesn't start the copy
 
 [Instance migration](./instance-migration.mdx) refuses to copy the database while any stored value is still encrypted with a fallback key.
-Run `langflow secrets reencrypt`, and then copy again.
+Run the `langflow secrets reencrypt` command from the [scheduled rotation](#rotate-the-secret-key-on-a-schedule) with the key IDs of your rotation until it exits with `0`, and then copy again.
 
 ## See also
 

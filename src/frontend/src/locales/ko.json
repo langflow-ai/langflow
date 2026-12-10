@@ -825,7 +825,7 @@
   "settings.migration.error.dbCountMismatch": "새 인스턴스의 데이터베이스에 이 인스턴스와 더 이상 맞지 않는 이전 복사본이 있습니다. 같은 데이터베이스에 다시 복사해도 해결되지 않습니다. '{{step}}' 단계에서 비어 있는 새 데이터베이스를 저장한 뒤 다시 복사하세요.",
   "settings.migration.error.orphansNoRule": "일부 행이 삭제된 항목을 가리키고 있어 안전하게 제외할 수 없습니다. 마이그레이션 기록을 다운로드하고 지원팀에 문의하세요.",
   "settings.migration.error.valueRejected": "일부 값은 PostgreSQL에 저장할 수 없습니다. 마이그레이션 기록을 다운로드하고 지원팀에 문의하세요.",
-  "settings.migration.error.valuesUnderFallbackKey": "Some stored secrets still use an old key. Run 'langflow secrets reencrypt' to move them to the current key, then copy again.",
+  "settings.migration.error.valuesUnderFallbackKey": "Some stored secrets still use an old key. Run 'langflow secrets reencrypt' with --expect-active-key-id and --expect-fallback-key-id set to the new and old key IDs, then copy again.",
   "settings.migration.error.fallbackCheckFailed": "This instance couldn't check its stored secrets against its old keys, so the copy didn't start. Try again. If it keeps failing, download the migration record.",
   "settings.migration.copy.body": "테스트 실행은 무엇이 복사될지만 알려 주고 아무것도 복사하지 않습니다. 다시 복사하면 이미 있는 것은 건너뜁니다.",
   "settings.migration.copy.testRun": "테스트 실행",
