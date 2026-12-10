@@ -243,6 +243,8 @@ READS = frozenset(
         "/api/v1/monitor/messages/sessions",
         "/api/v1/monitor/messages/shared",
         "/api/v1/monitor/messages/shared/sessions",
+        "/api/v1/monitor/runs",
+        "/api/v1/monitor/runs/{run_id}/components/{component_id}",
         "/api/v1/monitor/traces",
         "/api/v1/monitor/traces/{trace_id}",
         "/api/v1/monitor/transactions",
