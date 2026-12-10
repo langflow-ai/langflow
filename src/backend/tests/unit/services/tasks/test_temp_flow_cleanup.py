@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime
 from datetime import timezone
 from uuid import uuid4
@@ -10,8 +11,11 @@ from langflow.services.database.models.message.model import MessageTable
 from langflow.services.deps import get_settings_service, get_storage_service, session_scope
 from langflow.services.task.temp_flow_cleanup import (
     CleanupWorker,
+    VisitorUploadCleanupWorker,
     cleanup_orphaned_records,
+    visitor_upload_cleanup_worker,
 )
+from lfx.utils.file_path_security import flow_storage_scope
 
 
 @pytest.mark.usefixtures("client")
@@ -147,3 +151,36 @@ async def test_cleanup_worker_run_with_exception(mocker):
     mock_logger.adebug.assert_any_call("Started database cleanup worker")
     mock_logger.adebug.assert_any_call("Stopping database cleanup worker...")
     mock_logger.adebug.assert_any_call("Database cleanup worker stopped")
+
+
+@pytest.mark.usefixtures("client")
+async def test_the_visitor_upload_worker_removes_an_expired_visitor_upload_only():
+    flow_id = uuid4()
+    async with session_scope() as session:
+        session.add(
+            FlowTable(id=flow_id, name="Shared Flow", data="null", updated_at=datetime.datetime.now(timezone.utc))
+        )
+        await session.commit()
+    folder = flow_storage_scope(flow_id)
+    expired_visitor = f"2020-01-01_00-00-00_{uuid4().hex}_notes.txt"
+    old_owner = "2020-01-01_00-00-00_notes.txt"
+    storage_service = get_storage_service()
+    await storage_service.save_file(folder, expired_visitor, b"visitor notes")
+    await storage_service.save_file(folder, old_owner, b"owner notes")
+
+    worker = VisitorUploadCleanupWorker()
+    await worker.start()
+    try:
+        for _ in range(50):
+            if expired_visitor not in await storage_service.list_files(folder):
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        await worker.stop()
+
+    assert set(await storage_service.list_files(folder)) == {old_owner}
+
+
+@pytest.mark.usefixtures("client")
+async def test_the_server_starts_the_visitor_upload_worker():
+    assert visitor_upload_cleanup_worker._task is not None
