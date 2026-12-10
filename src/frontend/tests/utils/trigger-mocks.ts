@@ -68,7 +68,14 @@ export type MockTriggerEvent = {
   id: string;
   trigger_id: string;
   dedupe_key: string;
-  state: "pending" | "claimed" | "dispatched" | "completed" | "failed" | "dead";
+  state:
+    | "pending"
+    | "claimed"
+    | "dispatched"
+    | "completed"
+    | "skipped"
+    | "failed"
+    | "dead";
   attempt: number;
   available_at: string | null;
   payload: Record<string, unknown>;
@@ -132,13 +139,28 @@ type Action = (typeof ACTION_ORDER)[number];
 const CAPTURE_UNSUPPORTED_KINDS = new Set(["schedule", "listener_selftest"]);
 /** `CAPTURE_DEFAULT_TIMEOUT_S`. */
 const CAPTURE_DEFAULT_TIMEOUT_S = 600;
+/** `_SAMPLE_ONLY_STATES` and `_SAMPLE_ONLY_REASONS`: what a sample-only window can arm. */
+const SAMPLE_ONLY_STATES = new Set<MockTriggerState>(["pending", "paused"]);
+const SAMPLE_ONLY_REASONS = new Set([
+  "pending",
+  "ready_to_resume",
+  "paused",
+  "source_settings_changed",
+]);
+/** `SAMPLE_ONLY_EVENT_ERROR`: an event kept as a sample, never run. */
+const SAMPLE_ONLY_EVENT_ERROR = "sample_only";
 
 const NOW = "2026-10-16T09:00:00Z";
 const MOCK_SIGNING_SECRET = "whsec_e2e_mock_signing_secret"; // pragma: allowlist secret
 
-function reasonOf(row: MockTrigger): string | null {
+/**
+ * `trigger_reason`. `sampleArmed` is whether a sample-only window holds the
+ * row on, which outranks every other reason for an active row.
+ */
+function reasonOf(row: MockTrigger, sampleArmed = false): string | null {
   switch (row.state) {
     case "active":
+      if (sampleArmed) return "listening_for_sample";
       return row.last_error ? "degraded" : null;
     case "pending":
       return row.last_error ? "config_invalid" : "pending";
@@ -157,23 +179,47 @@ function reasonOf(row: MockTrigger): string | null {
   }
 }
 
-/** Port of `trigger_capabilities` for an owner with write and execute access. */
-function capabilitiesOf(row: MockTrigger, captureOpen = false) {
-  const reason = reasonOf(row);
+/** `can_listen_for_sample`: a trigger its owner left off can listen without running. */
+function canListenForSample(row: MockTrigger, reason: string | null) {
+  return (
+    SAMPLE_ONLY_STATES.has(row.state) && SAMPLE_ONLY_REASONS.has(reason ?? "")
+  );
+}
+
+/**
+ * Port of `trigger_capabilities` for an owner with write and execute access.
+ * The listener and canvas checks are left out: the specs run neither.
+ */
+function capabilitiesOf(
+  row: MockTrigger,
+  captureOpen = false,
+  sampleArmed = false,
+) {
+  const reason = reasonOf(row, sampleArmed);
   const runBlock = RETIRING_STATES.has(row.state) ? reason : null;
+  // On only for a sample: turning it on is a resume, and it is stopped by
+  // stopping the window rather than by a pause.
+  const sampling = reason === "listening_for_sample";
   const decisions = new Map<Action, string | null>();
-  if (row.state !== "paused" && row.state !== "dead") {
+  if (row.state !== "paused" && row.state !== "dead" && !sampling) {
     decisions.set("pause", null);
   }
-  if (row.state !== "active") {
+  if (row.state !== "active" || sampling) {
     decisions.set("resume", row.state === "dead" ? "dead" : null);
   }
   decisions.set("test", runBlock);
   if (!CAPTURE_UNSUPPORTED_KINDS.has(row.kind)) {
-    // `_listen_block`: a capture observes ordinary delivery, so the trigger
-    // must be on. Stop stays available whatever the state.
+    // `_listen_block`: a trigger that is on is observed; one its owner left
+    // pending or paused is armed for a sample-only window. Stop stays
+    // available whatever the state.
     if (captureOpen) decisions.set("stop_listening", null);
-    else decisions.set("listen", row.state === "active" ? null : reason);
+    else
+      decisions.set(
+        "listen",
+        row.state === "active" || canListenForSample(row, reason)
+          ? null
+          : (reason ?? "error"),
+      );
   }
   if (row.connection_id || CONNECTION_PROVIDERS.has(row.provider ?? "")) {
     decisions.set(
@@ -300,7 +346,19 @@ export async function installTriggerMocks(
     deliver: (triggerId, payload) => {
       const row = server.triggers.get(triggerId);
       if (!row) throw new Error(`No mock trigger ${triggerId}`);
-      const event = addEvent(row, { payload });
+      // On only for a sample: the dispatcher keeps the event and never runs it.
+      const event = addEvent(
+        row,
+        holds.has(row.id)
+          ? {
+              payload,
+              state: "skipped",
+              error: SAMPLE_ONLY_EVENT_ERROR,
+              session_id: null,
+              job_id: null,
+            }
+          : { payload },
+      );
       const open = openCaptureOf(row.id);
       if (open) {
         Object.assign(open, {
@@ -310,6 +368,7 @@ export async function installTriggerMocks(
           end_reason: null,
         });
         row.sample_event_id = event.id;
+        disarm(row);
       }
       return event;
     },
@@ -326,6 +385,11 @@ export async function installTriggerMocks(
   };
   const secrets = new Set<string>();
   const subscribing = new Map<string, number>();
+  /**
+   * Triggers a sample-only window holds on, mapped to the state it returns
+   * them to (`restore_state` on a window not yet disarmed).
+   */
+  const holds = new Map<string, MockTriggerState>();
   let sequence = 0;
   const nextId = (prefix: string) => `${prefix}-${++sequence}`;
   const stamp = () =>
@@ -351,6 +415,34 @@ export async function installTriggerMocks(
       ? newest
       : undefined;
   };
+  /** `holds_for_sample`: the row is on only because a window armed it. */
+  const sampleArmed = (row: MockTrigger) =>
+    row.state === "active" && holds.has(row.id);
+  /**
+   * `disarm_capture`: once no window listens, put the trigger back. The
+   * server does this at its next maintenance tick or on Stop listening; the
+   * fake does it as the window ends, or on the next read after a timeout.
+   */
+  const disarm = (row: MockTrigger) => {
+    const restore = holds.get(row.id);
+    if (restore === undefined || openCaptureOf(row.id)) return;
+    holds.delete(row.id);
+    if (row.state === "active") {
+      row.state = restore;
+      row.last_error = null;
+      row.updated_at = stamp();
+    }
+  };
+  /** `_finish` with `failed`, for a window its trigger can no longer serve. */
+  const failOpenCapture = (row: MockTrigger, endReason: string) => {
+    const open = openCaptureOf(row.id);
+    if (!open) return;
+    Object.assign(open, {
+      state: "failed",
+      ended_at: new Date().toISOString(),
+      end_reason: endReason,
+    });
+  };
 
   const read = (row: MockTrigger) => ({
     ...row,
@@ -368,7 +460,11 @@ export async function installTriggerMocks(
       const newest = newestCaptureOf(row.id);
       return newest ? presentCapture(newest) : null;
     })(),
-    ...capabilitiesOf(row, openCaptureOf(row.id) !== undefined),
+    ...capabilitiesOf(
+      row,
+      openCaptureOf(row.id) !== undefined,
+      sampleArmed(row),
+    ),
   });
 
   const settleSubscription = (row: MockTrigger) => {
@@ -471,6 +567,7 @@ export async function installTriggerMocks(
             (!state || row.state === state),
         );
         rows.forEach(settleSubscription);
+        rows.forEach(disarm);
         const operator = url.searchParams.get("scope") === "all";
         const limit = Number(url.searchParams.get("limit") ?? 50);
         const offset = Number(url.searchParams.get("offset") ?? 0);
@@ -506,6 +603,13 @@ export async function installTriggerMocks(
         );
         if (!body.dry_run) {
           for (const row of changed) {
+            if (action === "pause" && holds.has(row.id)) {
+              // `release_sample_hold`: on only for a sample, so the window
+              // ends and the owner's own state comes back, unmarked.
+              failOpenCapture(row, "paused_by_admin");
+              disarm(row);
+              continue;
+            }
             row.state = action === "pause" ? "paused" : "active";
             row.admin_paused_at = action === "pause" ? stamp() : null;
             row.updated_at = stamp();
@@ -539,6 +643,7 @@ export async function installTriggerMocks(
 
       if (!sub && method === "GET") {
         settleSubscription(row);
+        disarm(row);
         const body = read(row);
         // The single-trigger route has no list-only fields.
         delete (body as Partial<typeof body>).flow_name;
@@ -552,6 +657,11 @@ export async function installTriggerMocks(
         return;
       }
       if (sub === "enable" && method === "POST") {
+        // `promote_to_observe`: turning it on makes it the owner's, and an
+        // open sample-only window keeps listening as an observe window.
+        holds.delete(row.id);
+        const sampleWindow = openCaptureOf(row.id);
+        if (sampleWindow?.mode === "sample_only") sampleWindow.mode = "observe";
         const connection = row.connection_id
           ? server.connections.get(row.connection_id)
           : undefined;
@@ -574,6 +684,10 @@ export async function installTriggerMocks(
         return;
       }
       if (sub === "disable" && method === "POST") {
+        // The owner's pause outranks a window: it ends, and the disarm that
+        // follows leaves the trigger paused.
+        failOpenCapture(row, "paused");
+        holds.delete(row.id);
         row.state = "paused";
         subscribing.delete(row.id);
         row.updated_at = stamp();
@@ -605,6 +719,7 @@ export async function installTriggerMocks(
         const { reason, blocked_actions } = capabilitiesOf(
           row,
           openCaptureOf(row.id) !== undefined,
+          sampleArmed(row),
         );
         const open = openCaptureOf(row.id);
         if (open) {
@@ -627,11 +742,19 @@ export async function installTriggerMocks(
           return;
         }
         const body = (request.postDataJSON() ?? {}) as { timeout_s?: number };
+        // A trigger that is on is observed. One its owner left off is armed
+        // for the window, and one an earlier window still holds stays held.
+        const sampleOnly = row.state !== "active" || holds.has(row.id);
+        if (row.state !== "active") {
+          holds.set(row.id, row.state);
+          row.state = "active";
+          row.updated_at = stamp();
+        }
         const started = Date.now();
         const capture: MockCapture = {
           id: nextId("cap"),
           trigger_id: row.id,
-          mode: "observe",
+          mode: sampleOnly ? "sample_only" : "observe",
           state: "listening",
           started_at: new Date(started).toISOString(),
           expires_at: new Date(
@@ -655,6 +778,8 @@ export async function installTriggerMocks(
             end_reason: "canceled",
           });
         }
+        // Stop listening disarms right away, not at the next tick.
+        disarm(row);
         await route.fulfill({ status: 204, body: "" });
         return;
       }

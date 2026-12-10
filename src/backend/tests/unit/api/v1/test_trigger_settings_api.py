@@ -206,8 +206,9 @@ async def test_every_trigger_read_carries_server_allowed_actions(
     assert paused.status_code == 200, paused.text
     body = paused.json()
     assert body["reason"] == "paused"
-    assert body["allowed_actions"] == ["resume", "delete", "rotate_secret"]
-    assert body["blocked_actions"] == {"test": "paused", "listen": "paused", "replay": "paused"}
+    # Listening on a trigger its owner paused arms it for a sample-only window.
+    assert body["allowed_actions"] == ["resume", "listen", "delete", "rotate_secret"]
+    assert body["blocked_actions"] == {"test": "paused", "replay": "paused"}
 
 
 @pytest.mark.parametrize(

@@ -243,6 +243,55 @@ describe("TriggerNodeControls", () => {
     expect(mockStartCapture).toHaveBeenCalledWith("trg-1");
   });
 
+  it("offers Listen on a paused trigger and leaves Enabled off", async () => {
+    mockTrigger = makeTrigger({
+      state: "paused",
+      reason: "paused",
+      allowed_actions: ["resume", "test", "listen", "delete"],
+    });
+    mockConnections = [connection(true)];
+    mockStartCapture.mockResolvedValue({ id: "cap-1" });
+    render(<TriggerNodeControls nodeId="n1" />);
+
+    expect(screen.getByRole("switch", { name: "Enabled" })).not.toBeChecked();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Listen for test event" }),
+    );
+    expect(mockStartCapture).toHaveBeenCalledWith("trg-1");
+  });
+
+  it("keeps Enabled off while a trigger is on only for a sample, and turning it on enables it", async () => {
+    mockTrigger = makeTrigger({
+      state: "active",
+      reason: "listening_for_sample",
+      allowed_actions: ["resume", "test", "stop_listening", "delete"],
+      capture: {
+        id: "cap-1",
+        trigger_id: "trg-1",
+        mode: "sample_only",
+        state: "listening",
+        started_at: new Date(Date.now() - 60_000).toISOString(),
+        expires_at: new Date(Date.now() + 540_000).toISOString(),
+        ended_at: null,
+        event_id: null,
+        end_reason: null,
+        started_by_user_id: null,
+      },
+    });
+    mockConnections = [connection(true)];
+    mockEnable.mockResolvedValue({});
+    render(<TriggerNodeControls nodeId="n1" />);
+    const enabled = screen.getByRole("switch", { name: "Enabled" });
+
+    expect(enabled).not.toBeChecked();
+    expect(screen.getByTestId("trigger-listen-status")).toHaveTextContent(
+      "The flow won't run. The event is kept as a sample.",
+    );
+    await userEvent.click(enabled);
+    expect(mockEnable).toHaveBeenCalledWith("trg-1");
+    expect(mockDisable).not.toHaveBeenCalled();
+  });
+
   it("has no Listen control for a trigger that cannot listen", () => {
     mockTrigger = makeTrigger({
       connection_id: null,

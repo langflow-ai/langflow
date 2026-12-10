@@ -98,7 +98,71 @@ test.describe("Listen for a test event", () => {
   );
 
   test(
-    "a paused trigger keeps Listen focusable and says why it is blocked",
+    "user listens on a paused trigger, the event is kept, and the trigger goes back",
+    { tag: ["@release", "@workspace", "@api"] },
+    async ({ page }) => {
+      const server = await installTriggerMocks(page);
+      const node = await placeWebhookTrigger(page, server, {
+        triggerId: TRIGGER_ID,
+        flowName: "Partner intake",
+        state: "paused",
+      });
+      const listen = node.getByTestId("trigger-listen");
+      const status = node.getByTestId("trigger-listen-status");
+      const enabled = node.getByTestId("trigger-node-enabled");
+
+      // Paused by its owner, the trigger can still listen: it is armed for
+      // the window only, and the switch keeps saying it is off.
+      await expect(listen).toHaveAttribute("data-state", "idle", {
+        timeout: 10_000,
+      });
+      await expect(enabled).not.toBeChecked();
+      await node.getByTestId("trigger-listen-start").click();
+      await expect(listen).toHaveAttribute("data-state", "listening");
+      expect(server.writes).toContain(`POST /triggers/${TRIGGER_ID}/capture`);
+      expect(server.captures[0]?.mode).toBe("sample_only");
+      await expect(status).toContainText(
+        "The flow won't run. The event is kept as a sample.",
+      );
+      await expect(enabled).not.toBeChecked();
+
+      // The event is kept without running the flow, and the drawer opens on it.
+      const event = server.deliver(TRIGGER_ID, { order_id: "ord-7" });
+      expect(event.state).toBe("skipped");
+      expect(event.job_id).toBeNull();
+      const drawer = page.getByTestId("trigger-events-drawer");
+      await expect(drawer).toBeVisible({ timeout: 10_000 });
+      await expect(
+        drawer.getByTestId(`trigger-event-${event.id}`),
+      ).toHaveAttribute("aria-current", "true");
+      await expect(
+        drawer.getByTestId("trigger-event-payload").getByText("ord-7"),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(drawer).toBeHidden();
+      await expect(listen).toHaveAttribute("data-state", "captured");
+      await expect(status).toContainText(
+        "Saved as a sample. The flow didn't run.",
+      );
+      await expect
+        .poll(() => server.triggers.get(TRIGGER_ID)?.state)
+        .toBe("paused");
+
+      // Stopping a second window puts the trigger back right away.
+      await node.getByTestId("trigger-listen-start").click();
+      await expect(listen).toHaveAttribute("data-state", "listening");
+      expect(server.triggers.get(TRIGGER_ID)?.state).toBe("active");
+      await node.getByTestId("trigger-listen-stop").click();
+      await expect(listen).toHaveAttribute("data-state", "canceled");
+      await expect
+        .poll(() => server.triggers.get(TRIGGER_ID)?.state)
+        .toBe("paused");
+      await expect(enabled).not.toBeChecked();
+    },
+  );
+
+  test(
+    "an admin-paused trigger keeps Listen focusable and says why it is blocked",
     { tag: ["@release", "@workspace"] },
     async ({ page }) => {
       const server = await installTriggerMocks(page);
@@ -106,6 +170,7 @@ test.describe("Listen for a test event", () => {
         triggerId: TRIGGER_ID,
         flowName: "Partner intake",
         state: "paused",
+        admin_paused_at: "2026-10-16T09:00:00Z",
       });
 
       const start = node.getByTestId("trigger-listen-start");

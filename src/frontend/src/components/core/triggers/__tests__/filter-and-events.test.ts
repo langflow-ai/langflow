@@ -154,6 +154,15 @@ describe("isTriggerEnabled", () => {
   it("is off for paused even when an enable was requested", () => {
     expect(isTriggerEnabled({ state: "paused" }, true)).toBe(false);
   });
+
+  it("is off for a trigger on only for a sample until the user turns it on", () => {
+    const sampling = {
+      state: "active",
+      reason: "listening_for_sample",
+    } as const;
+    expect(isTriggerEnabled(sampling, false)).toBe(false);
+    expect(isTriggerEnabled(sampling, true)).toBe(true);
+  });
 });
 
 describe("formatRelativeTime", () => {

@@ -41,6 +41,7 @@ from langflow.api.utils.migration_pause import async_writing, writes_paused
 from langflow.services.database.models.trigger.model import Trigger, TriggerEvent, TriggerSubscription
 from langflow.services.database.models.trigger.schemas import (
     IN_FLIGHT_EVENT_STATES,
+    TriggerCaptureMode,
     TriggerEventState,
     TriggerState,
 )
@@ -53,6 +54,7 @@ from langflow.services.triggers.constants import (
     DISPATCHER_LEASE_NAME,
     FAMILY_TRIGGER_LISTENER,
     PINNED_TRIGGER_CANVAS,
+    SAMPLE_ONLY_EVENT_ERROR,
     TRIGGER_EVENT_FIELD,
 )
 from langflow.services.triggers.correlation import derive_session_id
@@ -68,6 +70,9 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from langflow.services.database.models.trigger.model import TriggerCapture
+    from langflow.services.triggers.capture import DispatchWindows
 
 #: Trigger states whose events are executed. A paused, expired, or dead trigger
 #: is one the owner (or the system) took out of service, so its queued events are
@@ -483,8 +488,19 @@ def build_submit_request(
 
 
 async def _record_dispatched(
-    session: AsyncSession, *, trigger: Trigger, event: TriggerEvent, job_id: UUID, session_id: str
+    session: AsyncSession,
+    *,
+    trigger: Trigger,
+    event: TriggerEvent,
+    job_id: UUID,
+    session_id: str,
+    windows: DispatchWindows | None = None,
 ) -> None:
+    """Account for a submitted run, and make it the sample of an open ``observe`` window.
+
+    ``windows`` is what :func:`dispatch_event` already read for ``event``. A
+    caller without it, such as crash recovery, has it read here.
+    """
     event.job_id = job_id
     event.session_id = session_id
     event.state = TriggerEventState.DISPATCHED.value
@@ -497,39 +513,69 @@ async def _record_dispatched(
         trigger.last_error = None
     session.add_all([event, trigger])
     await session.flush()
-    await _fill_open_capture(session, trigger=trigger, event=event)
+    if windows is None:
+        windows = await _capture_windows(session, trigger=trigger, event=event)
+    await _fill_open_capture(session, trigger=trigger, event=event, window=windows.listening)
 
 
-async def _fill_open_capture(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> None:
-    """Record ``event`` as the sample of a builder's open listening window, if it is the first.
+async def _capture_windows(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> DispatchWindows:
+    """The capture windows that decide what happens to ``event``: one indexed read, none for a test or replay.
+
+    Like the fence and the dispatch accounting after the submit, the read runs
+    without a savepoint, and with no window open it is the only statement
+    capture adds to a dispatch. That is the common case, so it skips the
+    savepoint's two extra round trips. If the read fails on PostgreSQL, the
+    transaction fails as it would for any of those statements, and the event is
+    claimed again after its lease runs out.
+    """
+    from langflow.services.triggers.capture import NO_WINDOWS, dispatch_windows, is_test_or_replay
+
+    if is_test_or_replay(event):
+        return NO_WINDOWS
+    return await dispatch_windows(session, trigger_id=trigger.id, created_at=event.created_at)
+
+
+async def _fill_open_capture(
+    session: AsyncSession,
+    *,
+    trigger: Trigger,
+    event: TriggerEvent,
+    window: TriggerCapture | None,
+    mode: TriggerCaptureMode = TriggerCaptureMode.OBSERVE,
+) -> None:
+    """Record ``event`` as the sample of a builder's open listening ``window``, if it is the first.
 
     Every dispatched event passes here, including one recovered after a crash,
-    so the sample and the run it started commit in one transaction. The capture
+    so the sample and the run it started commit in one transaction. An event
+    kept without running on a sample-only window passes here too. The capture
     is a convenience for the builder: a failed claim is logged and must never
-    undo the dispatch accounting around it, so the claim's write runs in a
-    savepoint.
-
-    The lookup before it is one indexed read. Like the fence and the dispatch
-    accounting after the submit, it runs without a savepoint, and with no window
-    open it is the only statement this adds. That is the common case, so it
-    skips the savepoint's two extra round trips. If the read fails on
-    PostgreSQL, the transaction fails as it would for any of those statements,
-    and the lease sweep attaches the submitted job later.
+    undo the accounting around it, so the claim's write runs in a savepoint,
+    and only when a window is open.
     """
-    from langflow.services.triggers.capture import fill_window, is_real_delivery, open_capture
+    from langflow.services.triggers.capture import fill_window, is_real_delivery
 
-    if not is_real_delivery(event):
+    if window is None or not is_real_delivery(event):
         return
     try:
-        window = await open_capture(session, trigger.id)
-        if window is None:
-            return
         async with session.begin_nested():
-            await fill_window(session, window, trigger=trigger, event=event)
-    except Exception as exc:  # noqa: BLE001 - the run is already submitted and must stay accounted for
+            await fill_window(session, window, trigger=trigger, event=event, mode=mode)
+    except Exception as exc:  # noqa: BLE001 - the event is already accounted for and must stay so
         await logger.awarning(
             "Trigger %s could not record event %s as a sample: %s", trigger.id, event.id, type(exc).__name__
         )
+
+
+async def _keep_as_sample(
+    session: AsyncSession, *, trigger: Trigger, event: TriggerEvent, window: TriggerCapture | None
+) -> None:
+    """Record ``event`` as skipped, never run, because a builder listened for a sample on a trigger that was not on.
+
+    With ``window`` still listening, the first such event becomes its sample.
+    Nothing is submitted and no run quota is reserved.
+    """
+    await _fence_event(session, event)
+    await _terminalize(session, event=event, state=TriggerEventState.SKIPPED, error=SAMPLE_ONLY_EVENT_ERROR)
+    await _fill_open_capture(session, trigger=trigger, event=event, window=window, mode=TriggerCaptureMode.SAMPLE_ONLY)
 
 
 async def _recover_submitted_job(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> bool:
@@ -608,6 +654,13 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
     family = family or family_for(trigger)
 
     if await _recover_submitted_job(session, trigger=trigger, event=event):
+        return
+
+    windows = await _capture_windows(session, trigger=trigger, event=event)
+    if windows.sample is not None and not windows.sampling(trigger):
+        # It arrived while a builder listened on a trigger that was not on, and
+        # that window has ended or no longer holds the trigger: keep, never run.
+        await _keep_as_sample(session, trigger=trigger, event=event, window=None)
         return
 
     if trigger.kind in source_kinds() and trigger.state in {
@@ -783,6 +836,13 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
         await logger.awarning("Trigger %s cannot run unattended. Connection failure %s", trigger.id, error)
         return
 
+    if windows.sample is not None:
+        # The trigger is on only for a sample. The event passed the same filters
+        # a run would, so it is the event the builder waited for, but it never
+        # runs and never reserves a run quota.
+        await _keep_as_sample(session, trigger=trigger, event=event, window=windows.sample)
+        return
+
     try:
         # A failed database lookup must leave the outer transaction able to schedule a retry.
         async with session.begin_nested():
@@ -841,7 +901,9 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
         return
 
     await _fence_event(session, event)
-    await _record_dispatched(session, trigger=trigger, event=event, job_id=job_id, session_id=session_id)
+    await _record_dispatched(
+        session, trigger=trigger, event=event, job_id=job_id, session_id=session_id, windows=windows
+    )
 
 
 async def _defer_unavailable_provider(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> None:
@@ -1093,13 +1155,21 @@ class TriggerDispatcher:
                 )
 
     async def _end_stale_captures(self) -> None:
-        """End the listening windows that timed out or whose trigger stopped receiving events."""
-        from langflow.services.triggers.capture import end_stale_captures
+        """End the listening windows that can no longer capture, then disarm what ended sample windows held on.
+
+        Disarming enqueues provider cleanup, which the cleanup pass at the end
+        of the same maintenance tick carries out.
+        """
+        from langflow.services.triggers.capture import disarm_ended_captures, end_stale_captures
 
         try:
             await end_stale_captures()
         except Exception as exc:  # noqa: BLE001 - a capture must not stall source maintenance
             await logger.aerror("Ending stale trigger captures failed: %s", type(exc).__name__)
+        try:
+            await disarm_ended_captures()
+        except Exception as exc:  # noqa: BLE001 - a capture must not stall source maintenance
+            await logger.aerror("Disarming ended trigger captures failed: %s", type(exc).__name__)
 
     async def _maybe_renew_subscriptions(self, run_renewal_pass: Callable[..., Awaitable[int]]) -> None:
         """Keep provider subscriptions alive, on their own slower cadence.

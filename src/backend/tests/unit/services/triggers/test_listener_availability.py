@@ -21,7 +21,7 @@ from langflow.api.v1.triggers_helpers import present, present_one
 from langflow.services.database.models.connection.model import Connection
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.trigger.model import Trigger, TriggerLease
-from langflow.services.database.models.trigger.schemas import TriggerReason
+from langflow.services.database.models.trigger.schemas import TriggerAction, TriggerReason
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_settings_service, session_scope
 from langflow.services.triggers.constants import (
@@ -293,10 +293,12 @@ async def test_a_trigger_the_api_serves_never_carries_the_reason(
 async def test_a_trigger_that_is_not_armed_keeps_its_own_reason(
     trigger_owner, make_connected_trigger, replica_probes, state, expected
 ) -> None:
+    """Listening would arm it for a sample, which no listener could fill, so the page asks once."""
     shown = await _shown(await make_connected_trigger(state=state, **SLACK_SOCKET), trigger_owner)
 
     assert shown.reason is expected
-    assert replica_probes == []
+    assert shown.blocked_actions[TriggerAction.LISTEN] is TriggerReason.LISTENER_UNAVAILABLE
+    assert replica_probes == [1]
 
 
 @pytest.mark.usefixtures("listeners_mode")
