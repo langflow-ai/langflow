@@ -42,7 +42,14 @@ _MAX_LOGGED_KID_LENGTH = 64
 
 
 class KeyringError(ValueError):
-    """The configured keys are unusable. Messages never contain key material."""
+    """The configured keys are unusable. Messages never contain key material.
+
+    ``setting`` names the environment variable at fault, when it is known.
+    """
+
+    def __init__(self, message: str, *, setting: str | None = None) -> None:
+        super().__init__(message)
+        self.setting = setting
 
 
 def parse_secret_fallbacks(raw: str) -> tuple[str, ...]:
@@ -185,7 +192,7 @@ def check_secret_fallbacks(active: str, fallbacks: Sequence[str]) -> None:
     for position, key in enumerate(fallbacks, start=1):
         if key == active:
             msg = f"LANGFLOW_SECRET_KEY_FALLBACKS entry (fallback {position}) is the same as LANGFLOW_SECRET_KEY."
-            raise KeyringError(msg)
+            raise KeyringError(msg, setting="LANGFLOW_SECRET_KEY_FALLBACKS")
         try:
             Fernet(ensure_fernet_key(key))
         except ValueError as exc:
@@ -193,7 +200,7 @@ def check_secret_fallbacks(active: str, fallbacks: Sequence[str]) -> None:
                 f"LANGFLOW_SECRET_KEY_FALLBACKS entry (fallback {position}) is not a usable key: "
                 "it must be a URL-safe base64-encoded 32-byte key."
             )
-            raise KeyringError(msg) from exc
+            raise KeyringError(msg, setting="LANGFLOW_SECRET_KEY_FALLBACKS") from exc
 
 
 def validate(settings_service: SettingsService) -> None:
@@ -219,7 +226,7 @@ def _validate_public_key_fallbacks(settings_service: SettingsService) -> None:
             "(for example a file path, a truncated key, or mismatched BEGIN and END lines). "
             "Set it to concatenated PEM public keys only."
         )
-        raise KeyringError(msg)
+        raise KeyringError(msg, setting="LANGFLOW_PUBLIC_KEY_FALLBACKS")
     active_id = rsa_key_id(auth_settings.PUBLIC_KEY) if auth_settings.PUBLIC_KEY else None
     for position, pem in enumerate(public_key_fallbacks(settings_service), start=1):
         try:
@@ -229,10 +236,10 @@ def _validate_public_key_fallbacks(settings_service: SettingsService) -> None:
                 f"LANGFLOW_PUBLIC_KEY_FALLBACKS entry (fallback {position}) is not a usable key: "
                 "it must be a PEM-encoded RSA public key."
             )
-            raise KeyringError(msg) from exc
+            raise KeyringError(msg, setting="LANGFLOW_PUBLIC_KEY_FALLBACKS") from exc
         if fallback_id == active_id:
             msg = f"LANGFLOW_PUBLIC_KEY_FALLBACKS entry (fallback {position}) is the same as the active public key."
-            raise KeyringError(msg)
+            raise KeyringError(msg, setting="LANGFLOW_PUBLIC_KEY_FALLBACKS")
 
 
 def check_and_log(settings_service: SettingsService) -> None:

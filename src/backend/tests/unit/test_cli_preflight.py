@@ -59,10 +59,14 @@ class _StubSettings:
 
 
 class _StubService:
-    def __init__(self, *, secret_key="", secret_key_fallbacks="", **overrides):
+    def __init__(self, *, secret_key="", secret_key_fallbacks="", public_key_fallbacks="", algorithm=None, **overrides):
         self.settings = _StubSettings(**overrides)
         self.auth_settings = SimpleNamespace(
-            SECRET_KEY=SecretStr(secret_key), SECRET_KEY_FALLBACKS=SecretStr(secret_key_fallbacks)
+            SECRET_KEY=SecretStr(secret_key),
+            SECRET_KEY_FALLBACKS=SecretStr(secret_key_fallbacks),
+            PUBLIC_KEY="",
+            PUBLIC_KEY_FALLBACKS=public_key_fallbacks,
+            ALGORITHM=algorithm,
         )
 
 
@@ -145,6 +149,41 @@ async def test_probe_secret_key_fails_on_unusable_fallback(monkeypatch):
     assert result.status == "fail"
     assert "fallback 1" in result.detail
     assert bad_fallback not in result.detail
+    assert "LANGFLOW_SECRET_KEY_FALLBACKS" in result.remediation
+    assert "LANGFLOW_PUBLIC_KEY_FALLBACKS" not in result.remediation
+
+
+async def test_probe_secret_key_names_the_public_key_fallbacks_when_they_fail(monkeypatch):
+    from cryptography.fernet import Fernet
+    from lfx.services.settings.auth import JWTAlgorithm
+
+    active = Fernet.generate_key().decode()
+    monkeypatch.setenv("LANGFLOW_SECRET_KEY", active)
+    service = _StubService(
+        secret_key=active, public_key_fallbacks="/etc/keys/old-public.pem", algorithm=JWTAlgorithm.RS256
+    )
+    result = await probe_secret_key(service)
+    assert result.status == "fail"
+    assert "LANGFLOW_PUBLIC_KEY_FALLBACKS" in result.detail
+    assert "LANGFLOW_PUBLIC_KEY_FALLBACKS" in result.remediation
+    assert "LANGFLOW_SECRET_KEY_FALLBACKS" not in result.remediation
+
+
+async def test_probe_secret_key_names_both_fallback_variables_when_it_cannot_tell(monkeypatch):
+    from cryptography.fernet import Fernet
+    from langflow.services.auth import keyring
+
+    def refuse(_settings_service):
+        msg = "A configured fallback key is not usable."
+        raise keyring.KeyringError(msg)
+
+    active = Fernet.generate_key().decode()
+    monkeypatch.setenv("LANGFLOW_SECRET_KEY", active)
+    monkeypatch.setattr(keyring, "validate", refuse)
+    result = await probe_secret_key(_StubService(secret_key=active))
+    assert result.status == "fail"
+    assert "LANGFLOW_SECRET_KEY_FALLBACKS" in result.remediation
+    assert "LANGFLOW_PUBLIC_KEY_FALLBACKS" in result.remediation
 
 
 async def test_secret_key_file_only_fails(monkeypatch, tmp_path):
