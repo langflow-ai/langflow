@@ -3,7 +3,8 @@
 import os
 from datetime import timedelta
 
-from langflow.services.deps import get_auth_service
+from langflow.services.database.models.user.model import User
+from langflow.services.deps import get_auth_service, session_scope
 from langflow.services.secrets.sessions import sign_out_all
 from sqlalchemy import create_engine, text
 
@@ -59,6 +60,11 @@ async def test_existing_token_rejected_after_sign_out_all(client, active_user):
 
 
 async def test_token_forged_without_session_version_rejected_after_sign_out_all(client, active_user):
+    # A user created before new users got a session version still holds NULL, so the forged token matches it.
+    async with session_scope() as session:
+        legacy = await session.get(User, active_user.id)
+        legacy.session_version = None
+        session.add(legacy)
     forged = get_auth_service().create_token({"sub": str(active_user.id), "type": "access"}, timedelta(minutes=5))
     headers = {"Authorization": f"Bearer {forged}"}
     assert (await client.get("api/v1/users/whoami", headers=headers)).status_code == 200

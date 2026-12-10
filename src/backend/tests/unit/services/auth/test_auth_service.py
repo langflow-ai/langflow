@@ -76,8 +76,10 @@ def _dummy_user(user_id: UUID, *, active: bool = True) -> User:
 async def test_get_current_user_from_access_token_returns_active_user(auth_service: AuthService):
     user_id = uuid4()
     db = AsyncMock()
-    token = auth_service.create_token({"sub": str(user_id), "type": "access"}, timedelta(minutes=5))
     fake_user = _dummy_user(user_id)
+    token = auth_service.create_token(
+        {"sub": str(user_id), "type": "access", "session_version": fake_user.session_version}, timedelta(minutes=5)
+    )
 
     with patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=fake_user)) as mock_get_user:
         result = await auth_service.get_current_user_from_access_token(token, db)
@@ -119,8 +121,11 @@ async def test_get_current_user_from_access_token_rejects_malformed_token(auth_s
 async def test_get_current_user_from_access_token_requires_active_user(auth_service: AuthService):
     user_id = uuid4()
     db = AsyncMock()
-    token = auth_service.create_token({"sub": str(user_id), "type": "access"}, timedelta(minutes=5))
     inactive_user = _dummy_user(user_id, active=False)
+    token = auth_service.create_token(
+        {"sub": str(user_id), "type": "access", "session_version": inactive_user.session_version},
+        timedelta(minutes=5),
+    )
 
     with (
         patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=inactive_user)),
@@ -805,11 +810,12 @@ def test_create_user_api_key(auth_service: AuthService):
     assert claims["type"] == "api_key"
 
 
-def _login_session_db():
-    """Async execution returns a synchronous SQLAlchemy result."""
+def _login_session_db(user: User | None = None):
+    """Async execution returns a synchronous SQLAlchemy result; the login reads ``user`` (a new one by default)."""
+    user = user or _dummy_user(uuid4())
     db = AsyncMock()
     db.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: "registered-session")
-    db.exec.return_value = SimpleNamespace(first=lambda: _dummy_user(uuid4()))
+    db.exec.return_value = SimpleNamespace(first=lambda: user)
     return db
 
 
@@ -851,9 +857,9 @@ async def test_create_user_tokens_updates_last_login(auth_service: AuthService):
 async def test_create_refresh_token_valid(auth_service: AuthService):
     """Test creating new tokens from a valid refresh token."""
     user_id = uuid4()
-    db = _login_session_db()
-    refresh_token = (await auth_service.create_user_tokens(user_id, db))["refresh_token"]
     fake_user = _dummy_user(user_id)
+    db = _login_session_db(fake_user)
+    refresh_token = (await auth_service.create_user_tokens(user_id, db))["refresh_token"]
 
     with (
         patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=fake_user)),
@@ -3818,14 +3824,15 @@ def _rotated_service(auth_settings: AuthSettings, tmp_path) -> AuthService:
 @pytest.mark.anyio
 async def test_access_token_signed_by_fallback_authenticates(auth_service: AuthService, auth_settings, tmp_path):
     user_id = uuid4()
-    old_token = auth_service.create_token({"sub": str(user_id), "type": "access"}, timedelta(minutes=5))
+    fake_user = _dummy_user(user_id)
+    claims = {"sub": str(user_id), "type": "access", "session_version": fake_user.session_version}
+    old_token = auth_service.create_token(claims, timedelta(minutes=5))
     legacy_token = jwt.encode(
-        {"sub": str(user_id), "type": "access", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+        {**claims, "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
         auth_settings.SECRET_KEY.get_secret_value(),
         algorithm="HS256",
     )
     rotated = _rotated_service(auth_settings, tmp_path)
-    fake_user = _dummy_user(user_id)
 
     with patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=fake_user)):
         assert await rotated.get_current_user_from_access_token(old_token, AsyncMock()) is fake_user
@@ -3842,7 +3849,8 @@ async def test_refresh_of_fallback_token_returns_active_kid(auth_service: AuthSe
     from langflow.services.auth.keyring import secret_key_id
 
     user_id = uuid4()
-    db = _login_session_db()
+    fake_user = _dummy_user(user_id)
+    db = _login_session_db(fake_user)
     old_refresh = (await auth_service.create_user_tokens(user_id, db))["refresh_token"]
     rotated = _rotated_service(auth_settings, tmp_path)
     active_id = secret_key_id(rotated.settings.auth_settings.SECRET_KEY.get_secret_value())
@@ -3850,7 +3858,7 @@ async def test_refresh_of_fallback_token_returns_active_kid(auth_service: AuthSe
     assert jwt.get_unverified_header(old_refresh)["kid"] == old_id
 
     with (
-        patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=_dummy_user(user_id))),
+        patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=fake_user)),
         patch("langflow.services.auth.service.register_refresh_session", new=AsyncMock(return_value=True)),
     ):
         result = await rotated.create_refresh_token(old_refresh, db)
