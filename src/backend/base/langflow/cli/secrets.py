@@ -13,6 +13,7 @@ from langflow.services.auth.keyring import KeyringError, check_secret_fallbacks,
 from langflow.services.secrets.crypto import receipt_fingerprint
 from langflow.services.secrets.online import reencrypt
 from langflow.services.secrets.rotation import AuditReport, RotationError, audit, load_participants, rotate
+from langflow.services.secrets.sessions import sign_out_all
 
 secrets_app = typer.Typer(
     no_args_is_help=True,
@@ -173,6 +174,27 @@ def reencrypt_command(
         raise
     except Exception:  # noqa: BLE001 - sanitize driver and plugin errors that can contain secrets
         _failure(RotationError("Secret re-encryption failed. Check the database configuration and schema."))
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+
+@secrets_app.command("sign-out-all")
+def sign_out_all_command(
+    *,
+    database_url_env: Annotated[
+        str, typer.Option(help="Name of the environment variable containing a synchronous database URL.")
+    ] = "LANGFLOW_MIGRATION_TARGET_URL",
+) -> None:
+    """End every native session at once: give each user a new session version. API keys are not affected."""
+    engine = None
+    try:
+        engine = create_engine(_env(database_url_env), hide_parameters=True)
+        typer.echo(json.dumps({"users_signed_out": sign_out_all(engine)}))
+    except RotationError as exc:
+        _failure(exc)
+    except Exception:  # noqa: BLE001 - sanitize driver errors that can contain secrets
+        _failure(RotationError("Sign-out failed. Check the database configuration and schema."))
     finally:
         if engine is not None:
             engine.dispose()

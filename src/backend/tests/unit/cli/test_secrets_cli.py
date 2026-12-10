@@ -409,3 +409,33 @@ def test_plain_audit_still_runs_without_fallback_keys(database, keys, monkeypatc
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["encrypted"] == 1
     assert len(engine_calls) == 1
+
+
+def test_sign_out_all_prints_count_and_sets_new_versions(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'users.db'}"
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text('CREATE TABLE "user" (id TEXT PRIMARY KEY, session_version VARCHAR(64))'))
+        conn.execute(text("INSERT INTO \"user\" VALUES ('a', NULL), ('b', 'old')"))
+    monkeypatch.setenv("TEST_AUDIT_DATABASE", url)
+
+    result = CliRunner().invoke(secrets_app, ["sign-out-all", "--database-url-env", "TEST_AUDIT_DATABASE"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == '{"users_signed_out": 2}'
+    with engine.connect() as conn:
+        versions = [row[0] for row in conn.execute(text('SELECT session_version FROM "user"'))]
+    engine.dispose()
+    assert len(set(versions)) == 2
+    assert all(version not in (None, "old") and version not in result.output for version in versions)
+
+
+def test_sign_out_all_sanitizes_unexpected_errors(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'empty.db'}"  # no user table, so the update fails inside the driver
+    monkeypatch.setenv("TEST_AUDIT_DATABASE", url)
+
+    result = CliRunner().invoke(secrets_app, ["sign-out-all", "--database-url-env", "TEST_AUDIT_DATABASE"])
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "Sign-out failed. Check the database configuration and schema."}
+    assert "empty.db" not in result.output
