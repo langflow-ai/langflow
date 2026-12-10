@@ -159,20 +159,17 @@ describe("canvas connection creation with the real component palette", () => {
 
   afterEach(() => client.clear());
 
-  async function openDialog(user: ReturnType<typeof userEvent.setup>) {
+  function renderCanvas() {
     const onChange = jest.fn();
     render(
       <QueryClientProvider client={client}>
         <Canvas onChange={onChange} />
       </QueryClientProvider>,
     );
-    await user.click(await screen.findByRole("combobox"));
-    expect(
-      await screen.findByText("No telegram connections yet."),
-    ).toBeVisible();
-    const add = screen.getByRole("button", { name: "Add connection" });
-    await waitFor(() => expect(add).toBeEnabled());
-    await user.click(add);
+    return { onChange };
+  }
+
+  async function expectTelegramDialog() {
     const dialog = await screen.findByRole("dialog", {
       name: "Add connection",
     });
@@ -180,8 +177,54 @@ describe("canvas connection creation with the real component palette", () => {
       "Telegram",
     );
     expect(screen.queryByText("Loading canvas...")).not.toBeInTheDocument();
+  }
+
+  async function openDialog(user: ReturnType<typeof userEvent.setup>) {
+    const { onChange } = renderCanvas();
+    await user.click(await screen.findByRole("combobox"));
+    expect(
+      await screen.findByText("No Telegram connections yet."),
+    ).toBeVisible();
+    const add = screen.getByTestId("add-connection-telegram-picker");
+    await waitFor(() => expect(add).toBeEnabled());
+    await user.click(add);
+    await expectTelegramDialog();
     return { onChange };
   }
+
+  it("reads provider availability for the flow on the canvas", async () => {
+    renderCanvas();
+
+    expect(
+      await screen.findByTestId("add-connection-inline-telegram-picker"),
+    ).toBeVisible();
+    expect(mockApiGet).toHaveBeenCalledWith(
+      expect.stringMatching(/\/integrations\?flow_id=telegram-flow$/),
+    );
+  });
+
+  it("opens the real dialog from the empty field's Add connection", async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderCanvas();
+
+    await user.click(
+      await screen.findByTestId("add-connection-inline-telegram-picker"),
+    );
+    await expectTelegramDialog();
+    await user.type(screen.getByTestId("connection-name"), "new");
+    await user.type(
+      screen.getByTestId("connection-token"),
+      "example-provider-token",
+    );
+    await user.click(screen.getByTestId("connection-continue"));
+    await user.click(await screen.findByTestId("connection-done"));
+
+    expect(onChange).toHaveBeenCalledWith({ value: "telegram/new" });
+    expect(
+      screen.queryByTestId("add-connection-inline-telegram-picker"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Flow canvas" })).toBeVisible();
+  });
 
   it("keeps an empty Telegram picker usable when creation is canceled", async () => {
     const user = userEvent.setup();
@@ -191,7 +234,7 @@ describe("canvas connection creation with the real component palette", () => {
 
     expect(screen.getByRole("region", { name: "Flow canvas" })).toBeVisible();
     expect(screen.getByRole("combobox")).toHaveTextContent(
-      "Select a telegram connection",
+      "Select a Telegram connection",
     );
     expect(onChange).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus());

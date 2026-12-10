@@ -3049,6 +3049,7 @@
   "connections.picker.emptyProvider": "{{provider}} の接続はまだありません。",
   "connections.picker.empty": "接続はまだありません。",
   "connections.picker.providerUnavailable": "この連携は利用できません。使用できるプロバイダーとアクションは管理者が設定します。",
+  "connections.picker.providerRestricted": "{{provider}} は組織によって無効にされています。管理者にお問い合わせください。",
   "connections.picker.providersLoadFailed": "連携の利用可否を読み込めませんでした。更新してもう一度お試しください。",
   "connections.picker.createdUnavailable": "接続は作成されましたが、このコンポーネントでは使用できません。",
   "connections.picker.requires": "必要なスコープ: {{scopes}}",

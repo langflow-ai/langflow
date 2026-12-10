@@ -4,6 +4,7 @@ const Icon = (props) => (
     viewBox="0 0 40.343 42"
     width="20px"
     height="20px"
+    {...props}
   >
     <g data-name="Слой 2">
       <path

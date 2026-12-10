@@ -3049,6 +3049,7 @@
   "connections.picker.emptyProvider": "Ainda não há conexões de {{provider}}.",
   "connections.picker.empty": "Ainda não há conexões.",
   "connections.picker.providerUnavailable": "Esta integração não está disponível. Um administrador controla quais provedores e ações podem ser usados.",
+  "connections.picker.providerRestricted": "Sua organização desativou {{provider}}. Entre em contato com o administrador.",
   "connections.picker.providersLoadFailed": "Não foi possível carregar a disponibilidade da integração. Atualize para tentar novamente.",
   "connections.picker.createdUnavailable": "A conexão foi criada, mas não pode ser usada por este componente.",
   "connections.picker.requires": "Requer {{scopes}}",

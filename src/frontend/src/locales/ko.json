@@ -3048,6 +3048,7 @@
   "connections.picker.emptyProvider": "아직 {{provider}} 연결이 없습니다.",
   "connections.picker.empty": "아직 연결이 없습니다.",
   "connections.picker.providerUnavailable": "이 통합을 사용할 수 없습니다. 관리자가 사용할 수 있는 공급자와 작업을 설정합니다.",
+  "connections.picker.providerRestricted": "조직에서 {{provider}} 통합을 사용 중지했습니다. 관리자에게 문의하세요.",
   "connections.picker.providersLoadFailed": "통합 사용 가능 여부를 불러올 수 없습니다. 새로 고침하여 다시 시도하세요.",
   "connections.picker.createdUnavailable": "연결이 생성되었지만 이 컴포넌트에서는 사용할 수 없습니다.",
   "connections.picker.requires": "필요한 권한 범위: {{scopes}}",

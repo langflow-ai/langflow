@@ -3048,6 +3048,7 @@
   "connections.picker.emptyProvider": "尚无 {{provider}} 连接。",
   "connections.picker.empty": "尚无连接。",
   "connections.picker.providerUnavailable": "此集成不可用。管理员控制可使用的提供商和操作。",
+  "connections.picker.providerRestricted": "您的组织已关闭 {{provider}}。请联系管理员。",
   "connections.picker.providersLoadFailed": "无法加载集成可用性。请刷新后重试。",
   "connections.picker.createdUnavailable": "连接已创建，但此组件无法使用该连接。",
   "connections.picker.requires": "需要 {{scopes}}",
