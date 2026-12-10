@@ -79,7 +79,8 @@ at that path.
 `selectedPath` marks one row as selected (`aria-pressed` on its button and a
 highlighted row). When the tree mounts, the ancestors of the selected path start
 expanded and enough children are shown to reveal it, so a picker reopened on a
-saved path shows that path. Siblings stay collapsed.
+saved path shows that path. Siblings stay collapsed unless
+`defaultExpandDepth` opens their level.
 
 `defaultExpandDepth` sets how many levels start expanded. The default of 1
 opens only the root.
