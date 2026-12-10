@@ -17,14 +17,23 @@ This page describes the components that are available in the **Redis** bundle.
 ## Use a Redis-compatible server
 
 The Redis components connect with the standard Redis client, so they also work with Redis-compatible servers such as [Dragonfly](https://www.dragonflydb.io/).
-To start a local Dragonfly server, run its Docker image:
+The **Redis** vector store component also needs the `FT.CREATE` and `FT.SEARCH` commands with vector search support, which Dragonfly provides.
+A server that is only wire-compatible, without vector search, works for **Redis Chat Memory** but not for the vector store.
+
+To start a local Dragonfly server that only accepts connections from the host, bind the port to `127.0.0.1`:
 
 ```bash title="terminal"
-docker run -d --name dragonfly -p 6379:6379 docker.dragonflydb.io/dragonflydb/dragonfly
+docker run -d --name dragonfly -p 127.0.0.1:6379:6379 docker.dragonflydb.io/dragonflydb/dragonfly
 ```
 
+This example sets no password, so don't expose it beyond the host.
+For other deployments, require authentication with Dragonfly's `--requirepass` flag and include the password in the connection string.
+
 Then enter the Dragonfly host and port in the **Redis Chat Memory** component, or use a `redis://` connection string in the **Redis** vector store component.
-The vector store component uses the `FT.CREATE` and `FT.SEARCH` commands, which Dragonfly supports.
+
+If Langflow runs in Docker, `localhost` refers to the Langflow container, not to Dragonfly.
+Put both containers on a shared Docker network and use the Dragonfly container name as the host.
+Because that name resolves to a private address, add it to `LANGFLOW_SSRF_ALLOWED_HOSTS`, or Langflow rejects the connection.
 
 ## Redis Chat Memory
 

@@ -24,7 +24,7 @@ After the Redis job queue is configured, you can optionally follow [recommended 
 
 ## Prerequisites
 
-- **Redis 6 or later**, or a Redis-compatible server such as Dragonfly, reachable from all Langflow worker processes.
+- **Redis 6 or later**, or a Redis-compatible server such as Dragonfly (tested with 2.1.0), reachable from all Langflow worker processes.
 - All workers configured with the same `LANGFLOW_JOB_QUEUE_TYPE`. Mixed-mode deployments (some workers using `asyncio`, others using `redis`) are not supported.
 - A dedicated Redis database index for the job queue. The cache uses DB `0` by default; the job queue defaults to DB `1`. Using the same index for both will cause key collisions.
 
