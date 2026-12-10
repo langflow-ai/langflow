@@ -2188,12 +2188,9 @@ class _PooledSessionClient:
         return tools
 
     def _record_tool_retry_safety(self, tools: list[Any]) -> None:
-        mapping = {tool.name: _is_tool_retry_safe_from_metadata(tool) for tool in tools if getattr(tool, "name", None)}
-        existing = getattr(self, "_tool_retry_safe", None)
-        if isinstance(existing, dict):
-            existing.update(mapping)
-        else:
-            self._tool_retry_safe = mapping
+        self._tool_retry_safe = {
+            tool.name: _is_tool_retry_safe_from_metadata(tool) for tool in tools if getattr(tool, "name", None)
+        }
 
     def _is_tool_retry_safe(self, tool_name: str) -> bool:
         return bool(getattr(self, "_tool_retry_safe", {}).get(tool_name, False))
@@ -2205,6 +2202,8 @@ class _PooledSessionClient:
         try:
             async with asyncio.timeout(min(ping_timeout, get_session_validation_timeout())):
                 await session.send_ping()
+        except TimeoutError:
+            return session
         except Exception as exc:  # noqa: BLE001
             if _is_ping_unsupported_error(exc):
                 return session
@@ -2213,6 +2212,7 @@ class _PooledSessionClient:
                     f"Pooled MCP session for {self._TRANSPORT} failed liveness ping; replacing before call: {exc!r}"
                 )
                 await self._discard_dead_session(session)
+                self._tool_retry_safe = {}
                 return await self._get_or_create_session()
         return session
 
@@ -2488,23 +2488,30 @@ class MCPStdioClient(_PooledSessionClient):
                     await logger.aerror(msg)
                     raise ValueError(msg) from e
 
-                # Connection failures that ran out of retries or cannot be retried mark the client disconnected.
+                # Connection failures that ran out of retries or cannot be retried mark the client disconnected,
+                # except non-idempotent mid-call disconnects whose dead session was already discarded so later
+                # independent calls can reconnect on a fresh pooled session.
                 if (
                     isinstance(e, ConnectionError | OSError | ValueError)
                     or is_closed_resource_error
                     or is_mcp_connection_error
                 ):
                     msg = describe_mcp_tool_failure(tool_name, None, e)
-                    if (is_closed_resource_error or is_mcp_connection_error) and not self._is_tool_retry_safe(
-                        tool_name
-                    ):
-                        msg = f"{msg} (not retried for non-idempotent tool)"
+                    non_idempotent_bust = (
+                        is_closed_resource_error or is_mcp_connection_error
+                    ) and not self._is_tool_retry_safe(tool_name)
+                    if non_idempotent_bust:
+                        msg = (
+                            f"{msg} (not retried for non-idempotent tool; "
+                            "the tool may have already run - verify its effects before running it again)"
+                        )
                     await logger.aerror(msg)
                     # Clean up failed session from cache
                     if self._session_context and self._component_cache:
                         cache_key = f"mcp_session_stdio_{self._session_context}"
                         self._component_cache.delete(cache_key)
-                    self._connected = False
+                    if not non_idempotent_bust:
+                        self._connected = False
                     raise ValueError(msg) from e
                 # Re-raise unexpected errors
                 raise
@@ -2821,17 +2828,24 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                     await logger.aerror(msg)
                     raise ValueError(msg) from e
 
-                # Connection failures that ran out of retries or cannot be retried mark the client disconnected.
+                # Connection failures that ran out of retries or cannot be retried mark the client disconnected,
+                # except non-idempotent mid-call disconnects whose dead session was already discarded so later
+                # independent calls can reconnect on a fresh pooled session.
                 if isinstance(e, ConnectionError | OSError | ValueError) or bust_session:
                     msg = describe_mcp_tool_failure(tool_name, (self._connection_params or {}).get("url"), e)
-                    if bust_session and not self._is_tool_retry_safe(tool_name):
-                        msg = f"{msg} (not retried for non-idempotent tool)"
+                    non_idempotent_bust = bust_session and not self._is_tool_retry_safe(tool_name)
+                    if non_idempotent_bust:
+                        msg = (
+                            f"{msg} (not retried for non-idempotent tool; "
+                            "the tool may have already run - verify its effects before running it again)"
+                        )
                     await logger.aerror(msg)
                     # Clean up failed session from cache
                     if self._session_context and self._component_cache:
                         cache_key = f"mcp_session_http_{self._session_context}"
                         self._component_cache.delete(cache_key)
-                    self._connected = False
+                    if not non_idempotent_bust:
+                        self._connected = False
                     raise ValueError(msg) from e
                 # Re-raise unexpected errors
                 raise
