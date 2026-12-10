@@ -189,24 +189,32 @@ def _known_current_types_from_index() -> frozenset[str]:
     return frozenset(_component_type_aliases(registry))
 
 
-def _known_current_types_from_cache() -> set[str]:
+def _known_current_types_from_cache() -> frozenset[str]:
     """Return aliases from the live component cache if it is already loaded."""
     components_module = sys.modules.get("lfx.interface.components")
     if components_module is None:
-        return set()
+        return frozenset()
 
     component_cache = getattr(components_module, "component_cache", None)
-    all_types_dict = getattr(component_cache, "all_types_dict", None)
-    if not isinstance(all_types_dict, Mapping):
-        return set()
+    if component_cache is None:
+        return frozenset()
 
-    known: set[str] = set()
-    components = all_types_dict.get("components")
-    categories = components if isinstance(components, Mapping) else all_types_dict
-    for category_components in categories.values():
-        if isinstance(category_components, Mapping):
-            known.update(_component_type_aliases(category_components))
-    return known
+    with component_cache.state_lock:
+        all_types_dict = component_cache.all_types_dict
+        if all_types_dict is None or (not all_types_dict and not component_cache.all_types_ready):
+            component_cache.known_type_aliases = None
+            return frozenset()
+        cached = component_cache.known_type_aliases
+        if cached is None or cached[0] is not all_types_dict:
+            known: set[str] = set()
+            components = all_types_dict.get("components")
+            categories = components if isinstance(components, Mapping) else all_types_dict
+            for category_components in categories.values():
+                if isinstance(category_components, Mapping):
+                    known.update(_component_type_aliases(category_components))
+            cached = (all_types_dict, frozenset(known))
+            component_cache.known_type_aliases = cached
+        return cached[1]
 
 
 def _known_current_types() -> frozenset[str]:

@@ -85,6 +85,9 @@ class ComponentCache:
         # Collision-aware canonical registry identity lookup used by catalog
         # palette and runtime policy enforcement.
         self.component_identity_index: ComponentIdentityIndex | None = None
+        # Cached known component types and aliases derived from the live registry.
+        # Derived lazily on first read; invalidated on registry replacement or lazy hydration.
+        self.known_type_aliases: tuple[dict[str, Any], frozenset[str]] | None = None
         # The upgrade lookup belongs to an exact published registry object.
         # Reloads publish a replacement, so readers rebuild lazily on identity change.
         self.upgrade_registry: tuple[dict[str, Any], dict[str, dict]] | None = None
@@ -1343,6 +1346,7 @@ def _publish_bundle_cache(bundle: str, bundle_dict: dict[str, Any]) -> bool:
         component_cache.type_to_code = None
         component_cache.component_identity_index = None
         component_cache.upgrade_registry = None
+        component_cache.known_type_aliases = None
         return True
 
 
@@ -1569,6 +1573,7 @@ async def _initialize_component_cache(
                     cache.type_to_code = type_to_code
                     cache.component_identity_index = identity_index
                     cache.upgrade_registry = None
+                    cache.known_type_aliases = None
                     cache.initialization_future = None
                     cache.initialization_task = None
                     initialization_future.set_result(merged_types)
@@ -1631,6 +1636,7 @@ async def get_and_cache_all_types_dict(
             cache.type_to_code = None
             cache.component_identity_index = None
             cache.upgrade_registry = None
+            cache.known_type_aliases = None
             initialization_task = asyncio.create_task(
                 _initialize_component_cache(cache, settings_service, telemetry_service, initialization_future),
                 name="lfx-component-cache-initialization",
@@ -1814,6 +1820,7 @@ async def ensure_component_loaded(component_type: str, component_name: str, sett
                 registry[component_type][component_name] = full_component
                 registry[component_type][component_name].pop("lazy_loaded", None)
                 component_cache.upgrade_registry = None
+                component_cache.known_type_aliases = None
                 component_cache.fully_loaded_components[component_key] = True
             await logger.adebug(f"Component {component_type}:{component_name} fully loaded")
         else:

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import sys
+from concurrent.futures import Future, ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from lfx.extension.migration import rewrite
 from lfx.extension.migration.rewrite import migrate_flow_payload
 from lfx.extension.migration.schema import (
     AmbiguousBareName,
     MigrationEntry,
     MigrationTable,
 )
+from lfx.interface import components as components_module
 
 
 def _node(node_id: str, type_value: str) -> dict:
@@ -201,21 +204,11 @@ def test_bundled_index_alias_suppresses_current_component_noise() -> None:
 
 
 @pytest.mark.unit
-def test_loaded_component_cache_suppresses_current_component_noise(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loaded_component_cache_suppresses_current_component_noise(live_component_cache) -> None:
     payload = _payload(_node("CustomCurrent-1", "CustomCurrent"))
     table = MigrationTable(schema_version=1, entries=[])
-    fake_components_module = SimpleNamespace(
-        component_cache=SimpleNamespace(
-            all_types_dict={
-                "custom": {
-                    "CustomCurrent": {
-                        "display_name": "Custom Current",
-                    }
-                }
-            }
-        )
-    )
-    monkeypatch.setitem(sys.modules, "lfx.interface.components", fake_components_module)
+    live_component_cache.all_types_dict = {"custom": {"CustomCurrent": {"display_name": "Custom Current"}}}
+    live_component_cache.all_types_ready = True
 
     report = migrate_flow_payload(payload, table=table)
 
@@ -406,3 +399,175 @@ def test_idempotent_when_run_twice(table: MigrationTable) -> None:
     assert first.rewritten_count == 1
     assert second.rewritten_count == 0
     assert second.records[0].outcome == "already_canonical"
+
+
+@pytest.fixture
+def live_component_cache(monkeypatch: pytest.MonkeyPatch) -> components_module.ComponentCache:
+    cache = components_module.ComponentCache()
+    monkeypatch.setattr(components_module, "component_cache", cache)
+    return cache
+
+
+@pytest.mark.unit
+def test_loaded_component_cache_reuses_derived_aliases(live_component_cache) -> None:
+    cache = live_component_cache
+    cache.all_types_dict = {"custom": {"CustomCurrent": {"display_name": "Custom Current"}}}
+    cache.all_types_ready = True
+    payload = _payload(_node("CustomCurrent-1", "CustomCurrent"))
+    table = MigrationTable(schema_version=1, entries=[])
+
+    first = migrate_flow_payload(payload, table=table)
+    cached = cache.known_type_aliases
+    assert cached is not None
+    assert cached[0] is cache.all_types_dict
+    assert first.records[0].outcome == "known_current_component"
+
+    second = migrate_flow_payload(payload, table=table)
+    assert second.records[0].outcome == "known_current_component"
+    assert cache.known_type_aliases is cached
+
+
+@pytest.mark.unit
+def test_component_cache_aliases_follow_registry_identity(live_component_cache) -> None:
+    cache = live_component_cache
+    cache.all_types_ready = True
+    cache.all_types_dict = {"custom": {"OldComp": {}}}
+    assert rewrite._known_current_types_from_cache() == frozenset({"OldComp"})
+
+    cache.all_types_dict = {"custom": {"NewComp": {}}}
+    assert rewrite._known_current_types_from_cache() == frozenset({"NewComp"})
+
+    cache.all_types_dict = None
+    assert rewrite._known_current_types_from_cache() == frozenset()
+    assert cache.known_type_aliases is None
+
+
+@pytest.mark.unit
+def test_component_cache_invalidates_on_bundle_publication(live_component_cache) -> None:
+    cache = live_component_cache
+    cache.all_types_dict = {"initial": {"Comp1": {}}}
+    cache.all_types_ready = True
+    assert rewrite._known_current_types_from_cache() == frozenset({"Comp1"})
+
+    components_module._publish_bundle_cache("new_bundle", {"Comp2": {}})
+    assert cache.known_type_aliases is None
+    assert rewrite._known_current_types_from_cache() == frozenset({"Comp1", "Comp2"})
+
+
+@pytest.mark.unit
+async def test_component_cache_invalidates_on_lazy_hydration(
+    live_component_cache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = live_component_cache
+    registry = {"cat_lazy": {"LazyComp": {"display_name": "Lazy Component", "lazy_loaded": True}}}
+    cache.all_types_dict = registry
+    cache.all_types_ready = True
+    assert "HydratedAlias" not in rewrite._known_current_types_from_cache()
+
+    monkeypatch.setattr(
+        components_module,
+        "load_single_component",
+        AsyncMock(return_value={"display_name": "Lazy Component", "name": "HydratedAlias"}),
+    )
+    settings = SimpleNamespace(settings=SimpleNamespace(components_path=[]))
+    await components_module.ensure_component_loaded("cat_lazy", "LazyComp", settings)
+
+    assert cache.all_types_dict is registry
+    assert cache.known_type_aliases is None
+    assert "HydratedAlias" in rewrite._known_current_types_from_cache()
+
+
+@pytest.fixture
+def component_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(components_module, "_determine_loading_strategy", AsyncMock(return_value={}))
+    monkeypatch.setattr(components_module, "import_extension_components", AsyncMock(return_value={}))
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("component_discovery")
+async def test_component_cache_invalidates_on_initial_publication(
+    live_component_cache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = live_component_cache
+    cache.all_types_dict = {"custom": {"PartialComp": {}}}
+    assert rewrite._known_current_types_from_cache() == frozenset({"PartialComp"})
+    monkeypatch.setattr(
+        components_module,
+        "import_langflow_components",
+        AsyncMock(return_value={"components": {"custom": {"NewComp": {}}}}),
+    )
+    initialization_future = Future()
+    cache.initialization_future = initialization_future
+
+    await components_module._initialize_component_cache(cache, SimpleNamespace(), None, initialization_future)
+
+    assert initialization_future.result() is cache.all_types_dict
+    assert cache.all_types_ready
+    assert cache.known_type_aliases is None
+    assert rewrite._known_current_types_from_cache() == frozenset({"NewComp"})
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("component_discovery")
+async def test_component_cache_invalidates_on_reset(live_component_cache, monkeypatch: pytest.MonkeyPatch) -> None:
+    cache = live_component_cache
+    cache.all_types_dict = {"custom": {"PartialComp": {}}}
+    assert rewrite._known_current_types_from_cache() == frozenset({"PartialComp"})
+
+    async def load_builtins(*_args):
+        assert cache.all_types_dict is None
+        assert cache.known_type_aliases is None
+        return {"components": {"custom": {"NewComp": {}}}}
+
+    monkeypatch.setattr(components_module, "import_langflow_components", load_builtins)
+    await components_module.get_and_cache_all_types_dict(SimpleNamespace())
+    assert rewrite._known_current_types_from_cache() == frozenset({"NewComp"})
+
+
+@pytest.mark.unit
+def test_alias_derivation_holds_registry_lock(live_component_cache) -> None:
+    cache = live_component_cache
+
+    def try_registry_lock() -> bool:
+        if cache.state_lock.acquire(blocking=False):
+            cache.state_lock.release()
+            return True
+        return False
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+
+        class Registry(dict):
+            def values(self):
+                # Hydration takes this same lock. Probe it from a different thread
+                # while derivation is still traversing the registry.
+                assert not worker.submit(try_registry_lock).result(timeout=2)
+                return super().values()
+
+        cache.all_types_dict = Registry(custom={"Comp1": {}})
+        cache.all_types_ready = True
+        assert rewrite._known_current_types_from_cache() == frozenset({"Comp1"})
+
+
+@pytest.mark.unit
+def test_known_current_types_explicit_argument_bypasses_cache() -> None:
+    """An explicitly passed known_current_types is preserved and does not use component_cache."""
+    payload = _payload(_node("c1", "ExplicitCustom"))
+    table = MigrationTable(schema_version=1, entries=[])
+
+    report = migrate_flow_payload(payload, table=table, known_current_types=frozenset({"ExplicitCustom"}))
+    assert report.rewritten_count == 0
+    assert report.records[0].outcome == "known_current_component"
+
+
+@pytest.mark.unit
+def test_aliases_for_empty_registry(live_component_cache) -> None:
+    cache = live_component_cache
+    assert rewrite._known_current_types_from_cache() == frozenset()
+
+    cache.all_types_dict = {}
+    assert rewrite._known_current_types_from_cache() == frozenset()
+    assert cache.known_type_aliases is None
+
+    cache.all_types_ready = True
+    assert rewrite._known_current_types_from_cache() == frozenset()
+    assert cache.known_type_aliases == ({}, frozenset())
