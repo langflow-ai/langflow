@@ -45,12 +45,17 @@ async def test_existing_token_rejected_after_sign_out_all(client, active_user):
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}
     client.cookies.set("refresh_token_lf", tokens["refresh_token"])
     assert (await client.get("api/v1/users/whoami", headers=headers)).status_code == 200
+    # Positive control: a refresh works before sign-out. It issues a replacement token, which we keep.
+    refreshed = await client.post("api/v1/refresh")
+    assert refreshed.status_code == 200
+    replacement = refreshed.json()["refresh_token"]
 
     assert _sign_out_all() >= 1
 
     assert (await client.get("api/v1/users/whoami", headers=headers)).status_code == 401
-    client.cookies.set("refresh_token_lf", tokens["refresh_token"])
-    assert (await client.post("api/v1/refresh")).status_code == 401
+    for refresh_token in (tokens["refresh_token"], replacement):
+        client.cookies.set("refresh_token_lf", refresh_token)
+        assert (await client.post("api/v1/refresh")).status_code == 401
 
 
 async def test_token_forged_without_session_version_rejected_after_sign_out_all(client, active_user):
