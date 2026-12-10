@@ -1083,3 +1083,29 @@ async def test_the_unusable_connection_sweep_locks_every_leaving_member_before_a
         assert (await session.get(Trigger, holder)).state == "needs_reconnect"
         assert (await session.get(Trigger, stranded)).state == "needs_reconnect"
         assert (await session.get(Trigger, heir)).state == "active"
+
+
+async def test_a_failing_release_in_the_sweep_does_not_stop_renewals(
+    shared, member, trigger_owner, monkeypatch
+) -> None:
+    """The failed member stays eligible for the next sweep, and due subscriptions are still claimed."""
+    revoked = await _connection(trigger_owner, status="revoked")
+    holder = await member(connection_id=revoked)
+    await member()
+    row = await _receiver_row(shared, holder=holder, connection_id=revoked)
+
+    async def failing_release(session, subscription, trigger):  # noqa: ARG001
+        msg = "synthetic release failure"
+        raise RuntimeError(msg)
+
+    claim_due = AsyncMock(return_value=[])
+    monkeypatch.setattr(registry, "all_providers", lambda: (replace(shared.provider, release=failing_release),))
+    monkeypatch.setattr(subscriptions, "claim_due", claim_due)
+
+    assert await subscriptions._renew_claimed(owner="sweep-test") == 0
+
+    claim_due.assert_awaited_once()
+    async with session_scope() as session:
+        # Nothing the failed sweep wrote was kept, so the next sweep retries the member.
+        assert (await session.get(TriggerSubscription, row.id)).state == "active"
+        assert (await session.get(Trigger, holder)).state == "active"

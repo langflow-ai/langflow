@@ -852,8 +852,15 @@ async def run_renewal_pass(*, owner: str) -> int:
 
 async def _renew_claimed(*, owner: str) -> int:
     settings = get_settings_service().settings
+    # The sweep has its own transaction. A sharing provider's release hook
+    # that fails rolls back only the sweep, so the members it reached stay
+    # eligible for the next pass, and unrelated subscriptions are still renewed.
+    try:
+        async with session_scope() as session:
+            await revoke_unusable_connections(session)
+    except Exception as exc:  # noqa: BLE001 - one failing sweep must not stop every renewal
+        await logger.awarning("Retiring subscriptions on unusable connections failed (%s)", type(exc).__name__)
     async with session_scope() as session:
-        await revoke_unusable_connections(session)
         claimed = await claim_due(
             session,
             owner=owner,
