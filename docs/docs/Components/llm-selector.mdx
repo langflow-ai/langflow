@@ -13,7 +13,18 @@ import PartialDevModeWindows from '@site/docs/_partial-dev-mode-windows.mdx';
 Prior to Langflow 1.7, this component was called the **LLM Router**.
 :::
 
-The **LLM Selector** component routes requests to the most appropriate LLM based on [OpenRouter](https://openrouter.ai/docs/quickstart) model specifications.
+The **LLM Selector** component routes each request to the most appropriate model from a pool of connected language models, and returns the selected model's response.
+
+The **Judge Mode** parameter sets how the model is chosen:
+
+* **Language Model** (default): A judge LLM reads the models' [OpenRouter](https://openrouter.ai/docs/quickstart) specifications and replies with the number of the model to use. See [Language Model mode](#language-model-mode).
+* **Decision Model**: A [decision model](./decision-model.mdx) returns a probability for every connected model, and the selector uses the most likely model only when it is likely enough. Otherwise, the **Selection Failure Action** applies. See [Decision Model mode](#decision-model-mode).
+
+Use **Decision Model** mode when you need to know why a model was chosen, or when an unsure or failed choice should stop the run or use a model you picked, instead of quietly using the first model.
+
+LLM Selector components saved before **Judge Mode** existed keep using **Language Model** mode.
+
+## Language Model mode
 
 To use the component in a flow, you connect multiple language model components to the **LLM Selector** components.
 One model is the judge LLM that analyzes input messages to understand the evaluation context, selects the most appropriate model from the other attached LLMs, and then routes the input to the selected model.
@@ -25,19 +36,100 @@ The input and output components create a seamless chat interaction where you sen
 
 ![LLM Selector component](/img/component-llm-router.png)
 
+In this mode, if the judge LLM's reply can't be read as a model number, or names a model that isn't connected, the selector always uses the first connected model.
+**Fallback to First Model** doesn't change this.
+If the judge LLM or the selected model fails with an error, the selector uses the first connected model only when **Fallback to First Model** is enabled. Otherwise, the run stops.
+This is the behavior of earlier releases, kept so that saved flows run as before.
+
+## Decision Model mode
+
+In **Decision Model** mode, the selector asks a decision model which connected model should answer the input, and gets a probability for each model back.
+The question follows the **Optimization** preference, for example: "Which model should answer this input? Prefer a balance of quality, speed, and cost."
+The decision model reads the full input and each model's name. When **Use OpenRouter Specs** is enabled, it also reads a short summary of each model's OpenRouter specifications: context length, prices, and modalities.
+
+To select models with a decision model, do the following:
+
+1. Configure a decision model provider in **Model Providers**. See [Configure a decision model provider](./decision-model.mdx#configure-a-decision-model-provider).
+2. Connect two or more language model components to the **LLM Selector** component's **Language Models** input.
+3. In the **LLM Selector** component, set **Judge Mode** to **Decision Model**.
+The **Judge LLM** and **Fallback to First Model** fields are hidden in this mode.
+4. Select a **Decision Model**.
+5. Set **Minimum Probability**, from 0 to 1. The default is `0.5`, which means the most likely model must be at least as likely as all other models combined.
+6. Choose a **Selection Failure Action**:
+    * **Stop with error** (default): Stop the run when the decision model isn't sure enough, declines to choose, or fails.
+    * **Use fallback model**: Use the **Fallback Model** instead. Connect the **Fallback Model** input to the same model component output that is connected to **Language Models**.
+
+The decision model uses only its own provider's API key from **Model Providers**. A connected language model's key is never sent to the decision provider.
+
+### How the selector chooses a model
+
+Before it calls the decision model, the selector checks each connected model:
+
+* A component that sends something other than a language model to **Language Models** stops the run with an error that names the component.
+* A model component that didn't run, such as one on a branch that an **If-Else** component didn't take, is skipped and recorded as unavailable.
+* A model that a model provider policy blocks stops the run, even when a fallback model is set, so no billed request is made.
+* If only one model can run, the selector uses it without calling the decision model.
+
+Then the selector applies **Minimum Probability** to the decision model's answer:
+
+| Outcome | **Stop with error** | **Use fallback model** |
+|---------|---------------------|------------------------|
+| The most likely model is at or above **Minimum Probability** | The most likely model answers. | The most likely model answers. |
+| The most likely model is below **Minimum Probability** | The run stops. | The fallback model answers. |
+| Two or more models tie for most likely | The run stops. | The fallback model answers. |
+| The decision model declines to choose | The run stops. | The fallback model answers. |
+| The decision request times out, can't reach the provider, gets a server error, has too large an input, or gets an answer Langflow can't use | The run stops. | The fallback model answers. |
+| A missing or rejected API key, a switched-off or blocked decision model, or invalid settings | The run stops. | The run stops. |
+
+An answer Langflow can't use, such as one with a missing model or probabilities that don't add up to 1, never selects the first model.
+
+If the selected model fails to answer, the run stops with an error that names the model and says why it was chosen.
+The selector never retries with another model, including the fallback model.
+
+Each run that calls the decision model makes one request that the decision provider bills, including when the decision model declines to choose.
+A high **Minimum Probability** with **Stop with error** stops more runs.
+
+### Inspect a selection
+
+Each run records which model answered and why.
+Select the **LLM Selector** component and click <Icon name="TextSearch" aria-hidden="true" /> **Inspect output**.
+The **Decision** panel shows the decision model's provider and model, the probability of each model it rated, and the model that was selected.
+The same record is in the `decision` field of the **Selected Model Info** output, next to the message in the **Output** result, and in the component's logs as **Decision evidence**.
+
+| Field | Meaning |
+|-------|---------|
+| `reason` | Why this model answered, or why the run stopped: `accepted`, `below_minimum_probability`, `tied_top_probability`, `refusal`, `evaluation_error`, `configuration_error`, `permission_denied`, or `only_eligible_candidate`. |
+| `selection_source` | Who chose the model that answered: `decision` for the decision model, `fallback` for the **Fallback Model**, or `only_candidate` when only one model could run. Empty when the run stopped before a model was chosen. |
+| `activated_branch` | The ID of the model selected to answer. A model's ID is the ID of its component in the flow, such as `LanguageModelComponent-a1B2c`. Empty when the run stopped before a model was chosen. |
+| `top_outcome` | The most likely model, which **Minimum Probability** was checked against. Empty on a tie. |
+| `candidates` | Every connected model, with its provider, model name, and status: `eligible`, `unavailable`, `blocked`, or `invalid`. |
+| `result` | The decision model's answer: provider, model, the probability of each model, and token usage. See [Use the Decision Model component in a flow](./decision-model.mdx#use-the-decision-model-component-in-a-flow). |
+| `judgment` | How long the decision request took, in milliseconds, its token usage, and its error, if it failed. |
+| `generation` | Whether the selected model answered, how long it took, its token usage, and its error, if it failed. |
+| `error` | For an error, the stage where it happened (`eligibility`, `judgment`, or `generation`), its category, and its message. |
+| `options`, `minimum_probability`, `route_thresholds`, `error_action`, `fallback_candidate` | The models and settings the selection was made with. |
+
+The component's token usage adds the decision request's tokens to the selected model's tokens.
+
 ## LLM Selector parameters
 
 <PartialParams />
 
 | Name | Display Name | Info |
 |------|--------------|------|
-| `models` | **Language Models** | Input parameter. Connect [`LanguageModel`](/data-types#languagemodel) output from multiple [language model components](/components-models) to create a pool of models. The `judge_llm` selects models from this pool when routing requests. The first model you connect is the default model if there is a problem with model selection or routing. |
-| `input_value` | **Input** | Input parameter. The incoming query to be routed to the model selected by the judge LLM. |
-| `judge_llm` | **Judge LLM** | Input parameter. Connect `LanguageModel` output from _one_ **Language Model** component to serve as the judge LLM for request routing. |
-| `optimization` | **Optimization** | Input parameter. Set a preferred characteristic for model selection by the judge LLM. The options are `quality` (highest response quality), `speed` (fastest response time), `cost` (most cost-effective model), or `balanced` (equal weight for quality, speed, and cost). Default: `balanced` |
-| `use_openrouter_specs` | **Use OpenRouter Specs** | Input parameter. Whether to fetch model specifications from the OpenRouter API. If `false`, only the model name is provided to the judge LLM. Default: Enabled (`true`) |
-| `timeout` | **API Timeout** | Input parameter. Set a timeout duration in seconds for API requests made by the router. Default: `10` |
-| `fallback_to_first` | **Fallback to First Model** | Input parameter. Whether to use the first LLM in `models` as a backup if routing fails to reach the selected model. Default: Enabled (`true`) |
+| `models` | **Language Models** | Input parameter. Connect [`LanguageModel`](/data-types#languagemodel) output from multiple [language model components](/components-models) to create a pool of models. The selector chooses one model from this pool for each request. In **Language Model** mode, the first model you connect is the default model if there is a problem with model selection or routing. |
+| `input_value` | **Input** | Input parameter. The incoming query to be routed to the selected model. |
+| `judge_mode` | **Judge Mode** | Input parameter. **Language Model** or **Decision Model**. See [Language Model mode](#language-model-mode) and [Decision Model mode](#decision-model-mode). Default: **Language Model** |
+| `judge_llm` | **Judge LLM** | Input parameter. **Language Model** mode only. Connect `LanguageModel` output from _one_ **Language Model** component to serve as the judge LLM for request routing. Required in this mode. |
+| `decision_model` | **Decision Model** | Input parameter. **Decision Model** mode only. The decision model that rates each connected model. Only models enabled under **Decision Models** in **Model Providers** are listed. Required in this mode. |
+| `optimization` | **Optimization** | Input parameter. Set a preferred characteristic for model selection. The options are `quality` (highest response quality), `speed` (fastest response time), `cost` (most cost-effective model), or `balanced` (equal weight for quality, speed, and cost). In **Decision Model** mode, it sets the question the decision model answers. Default: `balanced` |
+| `minimum_probability` | **Minimum Probability** | Input parameter. **Decision Model** mode only. The probability, from 0 to 1, that the most likely model needs to be used. Inclusive: a probability of exactly 0.5 is used. A tie for most likely is never enough. A blank value stops the run with an error. Required in this mode. Default: `0.5` |
+| `selection_failure_action` | **Selection Failure Action** | Input parameter. **Decision Model** mode only. **Stop with error** or **Use fallback model**. Applies when the decision model isn't sure enough, ties, declines to choose, or fails. A missing or rejected key, a blocked model, invalid settings, and a selected model that fails to answer always stop the run. Default: **Stop with error** |
+| `fallback_model` | **Fallback Model** | Input parameter. **Decision Model** mode, with **Use fallback model** only. The model to use when **Selection Failure Action** applies. Connect the same model component output that is connected to **Language Models**. A run stops with an error, before any decision request, if the fallback model isn't connected to **Language Models** or didn't run. Required in this case. |
+| `use_openrouter_specs` | **Use OpenRouter Specs** | Input parameter. Whether to fetch model specifications from the OpenRouter API. If `false`, only the model name is provided to the judge. Default: Enabled (`true`) |
+| `timeout` | **API Timeout** | Input parameter. Set a timeout duration in seconds for requests to the OpenRouter API. Default: `10` |
+| `decision_timeout` | **Decision Timeout** | Input parameter. **Decision Model** mode only. How long to wait for the decision model, in seconds: more than 0 and at most 300. Default: `60` |
+| `fallback_to_first` | **Fallback to First Model** | Input parameter. **Language Model** mode only. Whether to use the first LLM in `models` as a backup if routing fails to reach the selected model. Applies only when the judge LLM or the selected model fails with an error. A judge reply that can't be read as a model number always selects the first model, whatever this setting. Default: Enabled (`true`) |
 
 ## LLM Selector outputs
 
@@ -48,6 +140,8 @@ You can set the desired output type near the component's output port.
 Use this output for regular chat interactions.
 
 * **Selected Model Info**: A `JSON` object containing information about the selected model, such as its name and version.
+In **Decision Model** mode, it also includes the model's `candidate_id`, `provider`, `selection_source`, `reason`, and the `decision` record described in [Inspect a selection](#inspect-a-selection).
+In **Decision Model** mode, when only this output or **Routing Decision** is connected, the selector chooses a model but doesn't generate a response.
 
 * **Routing Decision**: A `Message` containing the judge model's reasoning for selecting a particular model, including input query length and number of models considered.
 For example:
@@ -63,5 +157,29 @@ For example:
     - Specifications Source: OpenRouter API
     ```
 
+    In **Decision Model** mode, it also includes the selection source and reason, the decision model, and whether the selected model answered:
+
+    ```text
+    Model Selection Decision:
+    - Judge Mode: Decision Model
+    - Selected Candidate ID: LanguageModelComponent-d3E4f
+    - Selected Langflow Model Name: claude-sonnet-4
+    - Selection Source: decision
+    - Selection Reason: accepted
+    - Decision Model: TypeSafe jev-1.13.0
+    - Selected Model Probability: 0.82
+    - Minimum Probability: 0.6
+    - Selection Failure Action: Stop with error
+    - Optimization Preference: balanced
+    - Input Query Length: 49 characters
+    - Number of Models Considered: 2 eligible of 2 connected
+    - Specifications Source: Basic (Langflow model names only)
+    - Generation: success
+    ```
+
     This is useful for debugging if you feel the judge model isn't selecting the best model.
 
+## See also
+
+* [Decision Model](./decision-model.mdx) returns a decision as JSON for the rest of the flow to use.
+* [Smart Router](./smart-router.mdx) routes a message to one of several outputs, in **Decision Model** mode with the same kind of decision model.
