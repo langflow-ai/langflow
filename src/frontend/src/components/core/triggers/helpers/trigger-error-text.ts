@@ -3,6 +3,8 @@ import type {
   TriggerRead,
   TriggerStateReason,
 } from "@/controllers/API/queries/triggers";
+import { TRIGGER_STATE_REASONS } from "@/controllers/API/queries/triggers/types";
+import { blockedReasonKey } from "./trigger-presentation";
 
 /** The `t` of `useTranslation()`, narrowed to what these helpers call. */
 type Translate = (key: string) => string;
@@ -66,4 +68,18 @@ export function triggerRefusalText(error: unknown, t: Translate): string {
   return isTriggerErrorCode(code)
     ? t(`triggers.serverError.${code}`)
     : getAxiosErrorDetail(error, t("triggers.errors.unknown"));
+}
+
+const STATE_REASONS: ReadonlySet<string> = new Set(TRIGGER_STATE_REASONS);
+
+/**
+ * Why the server refused to start listening. The refusal carries the
+ * trigger's state reason, so the reader sees the same words as the Listen
+ * button's tooltip.
+ */
+export function listenRefusalText(error: unknown, t: Translate): string {
+  const code = refusalCodeOf(error);
+  return typeof code === "string" && STATE_REASONS.has(code)
+    ? t(blockedReasonKey(code as TriggerStateReason))
+    : triggerRefusalText(error, t);
 }

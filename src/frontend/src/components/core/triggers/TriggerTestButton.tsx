@@ -31,7 +31,7 @@ export function TriggerTestButton({
       blockedReason={
         blockedReason ? t(blockedReasonKey(blockedReason)) : undefined
       }
-      tooltip={t("triggers.actions.test")}
+      tooltip={t("triggers.actions.testTooltip")}
       disabled={busy}
       onClick={() => onTest(trigger)}
       data-testid={`trigger-test-${trigger.id}`}

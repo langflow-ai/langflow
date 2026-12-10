@@ -1,6 +1,7 @@
 import { AxiosError, type AxiosResponse } from "axios";
 import {
   lastErrorText,
+  listenRefusalText,
   triggerRefusalText,
 } from "../helpers/trigger-error-text";
 
@@ -143,6 +144,41 @@ describe("triggerRefusalText", () => {
 
   it("says something went wrong when there is no detail", () => {
     expect(triggerRefusalText(new Error("boom"), t)).toBe(
+      "t:triggers.errors.unknown",
+    );
+  });
+});
+
+describe("listenRefusalText", () => {
+  it("words a refused listen like the Listen button's tooltip", () => {
+    expect(
+      listenRefusalText(
+        refusal({ code: "paused", message: "The trigger is paused." }),
+        t,
+      ),
+    ).toBe("t:triggers.blocked.paused");
+    expect(
+      listenRefusalText(
+        refusal({
+          code: "listener_unavailable",
+          message: "No listener process is running.",
+        }),
+        t,
+      ),
+    ).toBe("t:triggers.blocked.listener_unavailable");
+  });
+
+  it("falls back to the general refusal text for any other code", () => {
+    expect(
+      listenRefusalText(
+        refusal({
+          code: "listen_unsupported",
+          message: "This trigger never receives provider events.",
+        }),
+        t,
+      ),
+    ).toBe("This trigger never receives provider events.");
+    expect(listenRefusalText(new Error("boom"), t)).toBe(
       "t:triggers.errors.unknown",
     );
   });

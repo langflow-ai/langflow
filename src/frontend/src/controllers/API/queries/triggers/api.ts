@@ -4,6 +4,7 @@ import type {
   TriggerBulkAction,
   TriggerBulkRequest,
   TriggerBulkResult,
+  TriggerCaptureRead,
   TriggerEventFilterParam,
   TriggerEventRead,
   TriggerIngressRead,
@@ -75,6 +76,37 @@ export async function deleteTrigger(id: string): Promise<void> {
 /** The server marks the payload as a test; the answer is the new event. */
 export async function testTrigger(id: string): Promise<TriggerEventRead> {
   const { data } = await api.post<TriggerEventRead>(`${one(id)}/test`, {});
+  return data;
+}
+
+/**
+ * Listens for one real event. Answers with the new window, or with the one
+ * already open; the server picks the timeout unless `timeoutS` is given.
+ */
+export async function startTriggerCapture(
+  id: string,
+  timeoutS?: number,
+): Promise<TriggerCaptureRead> {
+  const { data } = await api.post<TriggerCaptureRead>(
+    `${one(id)}/capture`,
+    timeoutS === undefined ? {} : { timeout_s: timeoutS },
+  );
+  return data;
+}
+
+/** Stops listening. The server answers the same whether or not a window was open. */
+export async function cancelTriggerCapture(id: string): Promise<void> {
+  await api.delete(`${one(id)}/capture`);
+}
+
+/** One event of this trigger, for a sample older than the loaded page. */
+export async function getTriggerEvent(
+  id: string,
+  eventId: string,
+): Promise<TriggerEventRead> {
+  const { data } = await api.get<TriggerEventRead>(
+    `${one(id)}/events/${encodeURIComponent(eventId)}`,
+  );
   return data;
 }
 

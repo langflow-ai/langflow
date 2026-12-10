@@ -10,6 +10,7 @@ let mockConnections: Partial<ConnectionRead>[] = [];
 const mockEnable = jest.fn();
 const mockDisable = jest.fn();
 const mockUpdateConnection = jest.fn();
+const mockStartCapture = jest.fn();
 
 jest.mock("../hooks/use-node-trigger", () => ({
   useNodeTrigger: () => ({ trigger: mockTrigger, isLoading: false }),
@@ -21,6 +22,14 @@ jest.mock("@/controllers/API/queries/triggers", () => ({
   }),
   useDisableTriggerMutation: () => ({
     mutateAsync: mockDisable,
+    isPending: false,
+  }),
+  useStartTriggerCaptureMutation: () => ({
+    mutateAsync: mockStartCapture,
+    isPending: false,
+  }),
+  useCancelTriggerCaptureMutation: () => ({
+    mutateAsync: jest.fn(),
     isPending: false,
   }),
 }));
@@ -218,6 +227,32 @@ describe("TriggerNodeControls", () => {
     ).toHaveAccessibleDescription(
       "You don't have permission to do this on this flow.",
     );
+  });
+
+  it("offers Listen for test event on the node when the server allows it", async () => {
+    mockTrigger = makeTrigger({
+      allowed_actions: ["pause", "test", "listen", "delete"],
+    });
+    mockConnections = [connection(true)];
+    mockStartCapture.mockResolvedValue({ id: "cap-1" });
+    render(<TriggerNodeControls nodeId="n1" />);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Listen for test event" }),
+    );
+    expect(mockStartCapture).toHaveBeenCalledWith("trg-1");
+  });
+
+  it("has no Listen control for a trigger that cannot listen", () => {
+    mockTrigger = makeTrigger({
+      connection_id: null,
+      provider: null,
+      kind: "schedule",
+      allowed_actions: ["pause", "test", "delete"],
+    });
+    render(<TriggerNodeControls nodeId="n1" />);
+
+    expect(screen.queryByTestId("trigger-listen")).toBeNull();
   });
 
   it("has no consent row for a trigger without a connection", () => {

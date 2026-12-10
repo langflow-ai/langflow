@@ -19,13 +19,15 @@ import {
   blockedReasonKey,
 } from "./helpers/trigger-presentation";
 import { useNodeTrigger } from "./hooks/use-node-trigger";
+import TriggerListenControl from "./TriggerListenControl";
 import WebhookIngressPanel from "./WebhookIngressPanel";
 
 /**
  * Trigger node body: the Enabled switch (enable/disable) and, for a source
  * that runs with a user connection, the B9 "Allow background runs" consent
  * for that connection. Consent is explicit and off by default; enabling a
- * trigger never sets it.
+ * trigger never sets it. Below the switch, Listen for test event waits for
+ * one real event to inspect while building the flow.
  */
 export function TriggerNodeControls({ nodeId }: { nodeId: string }) {
   const { trigger, isLoading } = useNodeTrigger(nodeId);
@@ -208,6 +210,7 @@ function TriggerNodeControlsBody({ trigger }: { trigger: TriggerRead }) {
           )}
         </div>
       )}
+      <TriggerListenControl trigger={trigger} />
     </div>
   );
 }

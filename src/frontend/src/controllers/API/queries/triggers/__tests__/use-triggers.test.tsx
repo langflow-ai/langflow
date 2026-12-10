@@ -2,26 +2,37 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { makeEvent } from "@/components/core/triggers/__tests__/fixtures";
-import { listTriggerEvents, listTriggerSessions } from "../api";
+import {
+  getTriggerEvent,
+  listTriggerEvents,
+  listTriggerSessions,
+  startTriggerCapture,
+} from "../api";
+import { triggersKeys } from "../keys";
 import {
   TRIGGER_SESSIONS_BATCH_SIZE,
+  useStartTriggerCaptureMutation,
+  useTriggerEventQuery,
   useTriggerEventsQuery,
   useTriggerSessionsQuery,
 } from "../use-triggers";
 
 jest.mock("../api", () => ({
+  getTriggerEvent: jest.fn(),
   listTriggerEvents: jest.fn(),
   listTriggerSessions: jest.fn(),
+  startTriggerCapture: jest.fn(),
 }));
 jest.mock("@/stores/utilityStore", () => ({
   useUtilityStore: (selector: (state: unknown) => unknown) =>
     selector({ triggerPollingInterval: 0 }),
 }));
 
-const wrapper = () => {
-  const client = new QueryClient({
+const wrapper = (
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+) => {
   return ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -149,4 +160,43 @@ it("labels sessions in batches, skipping ids no trigger made", async () => {
     "f1",
     runs.slice(0, TRIGGER_SESSIONS_BATCH_SIZE),
   );
+});
+
+it("notes a started capture before refreshing triggers", async () => {
+  const client = new QueryClient();
+  const order: string[] = [];
+  const invalidate = jest
+    .spyOn(client, "invalidateQueries")
+    .mockImplementation(async () => {
+      order.push("invalidate");
+    });
+  jest.mocked(startTriggerCapture).mockResolvedValue({ id: "cap-1" } as never);
+  const { result } = renderHook(
+    () =>
+      useStartTriggerCaptureMutation({
+        onStarted: (capture) => order.push(`started:${capture.id}`),
+      }),
+    { wrapper: wrapper(client) },
+  );
+
+  await act(async () => {
+    await result.current.mutateAsync("t1");
+  });
+
+  expect(startTriggerCapture).toHaveBeenCalledWith("t1");
+  expect(order).toEqual(["started:cap-1", "invalidate"]);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: triggersKeys.all });
+});
+
+it("fetches one event only when asked", async () => {
+  jest.mocked(getTriggerEvent).mockResolvedValue(makeEvent({ id: "e9" }));
+  const { result, rerender } = renderHook(
+    ({ enabled }) => useTriggerEventQuery("t1", "e9", enabled),
+    { wrapper: wrapper(), initialProps: { enabled: false } },
+  );
+
+  expect(getTriggerEvent).not.toHaveBeenCalled();
+  rerender({ enabled: true });
+  await waitFor(() => expect(result.current.data?.id).toBe("e9"));
+  expect(getTriggerEvent).toHaveBeenCalledWith("t1", "e9");
 });

@@ -17,6 +17,7 @@ import {
   openRunBlockedKeyOf,
 } from "./event-helpers";
 import TriggerEventReceiptBadge from "./TriggerEventReceiptBadge";
+import TriggerEventSampleBadge from "./TriggerEventSampleBadge";
 import TriggerEventStateBadge from "./TriggerEventStateBadge";
 import TriggerPayloadTree from "./TriggerPayloadTree";
 
@@ -68,6 +69,9 @@ export function TriggerEventDetail({
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
             <TriggerEventReceiptBadge />
+            {event.id === trigger.sample_event_id && (
+              <TriggerEventSampleBadge />
+            )}
             {time !== null && (
               <span className="font-medium">
                 {formatDateTime(time, i18n.language)}
