@@ -850,6 +850,7 @@ async def _connection(owner_id, *, status: str):
             owner_id=owner_id,
             status=status,
             allow_non_interactive=True,
+            executing_identity={"identity": "service"},
         )
         session.add(connection)
         await session.flush()
@@ -1174,3 +1175,30 @@ async def test_a_receiver_retired_by_a_row_less_leave_is_counted_and_audited(sha
     assert [intent.id for intent in await _cleanups()] == [row.id]
     revokes = [call for call in audit.await_args_list if call.args[0] == AUDIT_SUBSCRIPTION_REVOKE]
     assert [(call.kwargs["trigger_id"], call.kwargs["count"]) for call in revokes] == [(last, 1)]
+
+
+@pytest.mark.parametrize("operation", ["revoke", "delete"])
+async def test_revoking_or_deleting_the_holders_connection_hands_the_receiver_on(
+    shared, member, trigger_owner, operation
+) -> None:
+    """A deleted connection takes its triggers' binding with it, so the release cannot wait for the sweep."""
+    from langflow.services.connection.service import DatabaseConnectionResolverService
+    from langflow.services.database.models.connection.model import Connection as ConnectionRow
+
+    connection_id = await _connection(trigger_owner, status="ready")
+    holder = await member(connection_id=connection_id)
+    heir = await member(connection_id=await _connection(trigger_owner, status="ready"))
+    row = await _receiver_row(shared, holder=holder, connection_id=connection_id)
+
+    async with session_scope() as session:
+        connection = await session.get(ConnectionRow, connection_id)
+        await getattr(DatabaseConnectionResolverService(), operation)(session, connection)
+
+    async with session_scope() as session:
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept.state == "active"
+        assert kept.trigger_id == heir
+        assert (await session.get(Trigger, holder)).state == "needs_reconnect"
+        assert (await session.get(Trigger, heir)).state == "active"
+    assert shared.state.released == [(row.id, holder)]
+    assert await _cleanups() == []
