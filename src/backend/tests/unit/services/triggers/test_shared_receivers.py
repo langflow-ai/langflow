@@ -1086,6 +1086,89 @@ async def test_the_unusable_connection_sweep_locks_every_leaving_member_before_a
         assert (await session.get(Trigger, heir)).state == "active"
 
 
+async def _sweep_after(gap, monkeypatch) -> int:
+    """Run the sweep, committing ``gap`` in another session after its read and before its first lock."""
+    from langflow.services.triggers import locking
+
+    real_lock = locking.lock_trigger
+    ran = []
+
+    async def gap_then_lock(session, trigger_id):
+        if not ran:
+            ran.append(trigger_id)
+            async with session_scope() as other:
+                await gap(other)
+        return await real_lock(session, trigger_id)
+
+    monkeypatch.setattr(locking, "lock_trigger", gap_then_lock)
+    async with session_scope() as session:
+        retired = await subscriptions.revoke_unusable_connections(session)
+    assert ran, "the sweep took no lock, so the gap never ran"
+    return retired
+
+
+@pytest.mark.parametrize("heir_connection", ["none", "ready", "revoked", "no-heir"])
+async def test_a_pause_that_lands_before_the_sweep_locks_is_not_undone(
+    shared, member, trigger_owner, monkeypatch, heir_connection
+) -> None:
+    """The sweep reads the holder before it locks. A pause in that gap has already handed the receiver on.
+
+    Each case leaves a different stale read: a row on another trigger, a row on
+    another trigger that is still on an unusable connection, or a row the pause
+    retired because no member was left. A revoked heir then leaves through its
+    own release, as the last live member.
+    """
+    revoked = await _connection(trigger_owner, status="revoked")
+    holder = await member(connection_id=revoked)
+    heir = None
+    if heir_connection != "no-heir":
+        status = None if heir_connection == "none" else heir_connection
+        heir = await member(connection_id=None if status is None else await _connection(trigger_owner, status=status))
+    row = await _receiver_row(shared, holder=holder, connection_id=revoked)
+
+    async def pause_holder(other):
+        await TriggerService().disable(other, row=await other.get(Trigger, holder))
+
+    heir_leaves = heir_connection == "revoked"
+    assert await _sweep_after(pause_holder, monkeypatch) == int(heir_leaves)
+
+    async with session_scope() as session:
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept.trigger_id == (holder if heir is None else heir)
+        assert kept.state == ("active" if heir is not None and not heir_leaves else "expired")
+        # The pause stands: the sweep neither releases the holder again nor asks it to reconnect.
+        assert (await session.get(Trigger, holder)).state == "paused"
+        if heir is not None:
+            assert (await session.get(Trigger, heir)).state == ("needs_reconnect" if heir_leaves else "active")
+    assert shared.state.released == [(row.id, holder)] + ([(row.id, heir)] if heir_leaves else [])
+    assert [cleanup.id for cleanup in await _cleanups()] == ([row.id] if heir is None or heir_leaves else [])
+
+
+async def test_a_connection_restored_before_the_sweep_locks_keeps_its_triggers(
+    shared, member, trigger_owner, monkeypatch
+) -> None:
+    """The owner reconnected while the sweep waited, so nothing it read as unusable still is."""
+    connection_id = await _connection(trigger_owner, status="revoked")
+    holder = await member(connection_id=connection_id)
+    await member()
+    row = await _receiver_row(shared, holder=holder, connection_id=connection_id)
+
+    async def reconnect(other):
+        connection = await other.get(Connection, connection_id)
+        connection.status = "ready"
+        other.add(connection)
+
+    assert await _sweep_after(reconnect, monkeypatch) == 0
+
+    async with session_scope() as session:
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept.state == "active"
+        assert kept.trigger_id == holder
+        assert (await session.get(Trigger, holder)).state == "active"
+    assert shared.state.released == []
+    assert await _cleanups() == []
+
+
 async def test_a_failing_release_in_the_sweep_does_not_stop_renewals(
     shared, member, trigger_owner, monkeypatch
 ) -> None:

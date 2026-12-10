@@ -484,6 +484,8 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
     locked first, in trigger id order, before any ``release`` runs. A pause
     locks its trigger and then the shared receiver, so a sweep that locked a
     member after a ``release`` had locked the receiver could deadlock with it.
+    Each subscription is read again once the locks are held, so a pause that
+    committed while the sweep waited is not undone.
     """
     from langflow.services.triggers.locking import lock_trigger
 
@@ -501,10 +503,29 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
     for trigger_id in sorted(leaving | set(members)):
         await lock_trigger(session, trigger_id)
     retired = 0
-    for subscription, _connection in rows:
+    for read, _connection in rows:
+        trigger_id = read.trigger_id
+        # The rows were read before the locks. A pause or a rebind that
+        # committed in between may already have handed the receiver on,
+        # retired it, or given it a usable connection, so decide again from
+        # what is stored now. A shared receiver is locked here, after every
+        # trigger lock, the order ``release`` takes it in anyway, so a member
+        # that leaves without a row cannot retire it under the sweep.
+        subscription = await session.get(
+            TriggerSubscription,
+            read.id,
+            populate_existing=True,
+            with_for_update=shares_receivers(read.provider),
+        )
+        if (
+            subscription is None
+            or subscription.state == TriggerSubscriptionState.EXPIRED.value
+            or subscription.trigger_id != trigger_id
+            or not await _connection_unusable(session, subscription.connection_id)
+        ):
+            continue
         # Read before a sharing provider can hand the receiver to another
         # member: the trigger that lost its connection is the current holder.
-        trigger_id = subscription.trigger_id
         trigger = await session.get(Trigger, trigger_id) if shares_receivers(subscription.provider) else None
         # Best effort only: the credential this call would need is the one the
         # owner just revoked, so it will usually fail. The local row is retired
@@ -521,6 +542,14 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
         await session.flush()
     retired += await _release_unusable_members(session, members)
     return retired
+
+
+async def _connection_unusable(session: AsyncSession, connection_id: UUID | None) -> bool:
+    """Whether the stored connection is still revoked or expired, read past the session's cache."""
+    if connection_id is None:
+        return False
+    connection = await session.get(Connection, connection_id, populate_existing=True)
+    return connection is not None and connection.status in _UNUSABLE_CONNECTION_STATUSES
 
 
 async def _unusable_member_ids(session: AsyncSession) -> list[UUID]:
@@ -562,8 +591,7 @@ async def _release_unusable_members(session: AsyncSession, identifiers: Sequence
             continue
         # Decide from the locked row: a rebind that committed after the read
         # above may already have given it a usable connection.
-        connection = await session.get(Connection, row.connection_id, populate_existing=True)
-        if connection is None or connection.status not in _UNUSABLE_CONNECTION_STATUSES:
+        if not await _connection_unusable(session, row.connection_id):
             continue
         retired += await revoke_for_trigger(session, trigger_id=identifier)
         await _set_trigger_state(
