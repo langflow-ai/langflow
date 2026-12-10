@@ -77,6 +77,8 @@ def _tracer_provider_installed() -> bool:
     provider is installed the global one is the API's proxy (or an explicit no-op), every span
     it hands out is non-recording, and "no span is recording" says nothing about the caller.
     """
+    if otel_trace is None:
+        return False
     provider = otel_trace.get_tracer_provider()
     return not isinstance(provider, (otel_trace.ProxyTracerProvider, otel_trace.NoOpTracerProvider))
 
