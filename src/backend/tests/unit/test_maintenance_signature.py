@@ -41,3 +41,18 @@ def test_maintenance_signature_from_unknown_key_rejected(monkeypatch):
     monkeypatch.setattr(maintenance, "get_settings_service", lambda: _settings("n" * 40, "o" * 40))
 
     assert maintenance.verified_task_caller(headers, _TASK_ID, _TASK_NAME) is None
+
+
+def test_maintenance_task_headers_sign_with_the_active_key_only(monkeypatch):
+    """A fallback key never signs: the header verifies where only the new key is configured, not the old."""
+    old_key, new_key = "o" * 40, "n" * 40
+    caller = uuid4()
+    monkeypatch.setattr(maintenance, "admitted_maintenance_caller", lambda: caller)
+    monkeypatch.setattr(maintenance, "get_settings_service", lambda: _settings(new_key, old_key))
+
+    headers = maintenance.maintenance_task_headers(_TASK_ID, _TASK_NAME)
+
+    monkeypatch.setattr(maintenance, "get_settings_service", lambda: _settings(new_key))
+    assert maintenance.verified_task_caller(headers, _TASK_ID, _TASK_NAME) == caller
+    monkeypatch.setattr(maintenance, "get_settings_service", lambda: _settings(old_key))
+    assert maintenance.verified_task_caller(headers, _TASK_ID, _TASK_NAME) is None

@@ -675,7 +675,7 @@ def test_short_key_decrypts_legacy_ciphertext_without_using_legacy_key_for_new_w
     legacy_ciphertext = Fernet(legacy_key).encrypt(plaintext.encode()).decode()
     assert svc.decrypt_api_key(legacy_ciphertext) == plaintext
 
-    with patch("langflow.services.auth.utils._ensure_legacy_fernet_key") as mock_legacy_derivation:
+    with patch("langflow.services.auth.keyring._ensure_legacy_fernet_key") as mock_legacy_derivation:
         current_ciphertext = svc.encrypt_api_key(plaintext)
 
     mock_legacy_derivation.assert_not_called()

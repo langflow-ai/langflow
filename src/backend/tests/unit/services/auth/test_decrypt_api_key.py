@@ -117,6 +117,26 @@ class TestDecryptApiKey:
         for secret in (active_key, fallback_key, other_key):
             assert secret not in log_output
 
+    def test_auth_service_opens_a_value_under_a_fallback_only_key(self, tmp_path):
+        """A value written under the old key still opens once that key is configured only as a fallback."""
+
+        def service(name: str, active: str, fallbacks: str = "") -> AuthService:
+            config_dir = tmp_path / name
+            config_dir.mkdir()
+            settings = AuthSettings(CONFIG_DIR=str(config_dir))
+            settings.SECRET_KEY = SecretStr(active)
+            settings.SECRET_KEY_FALLBACKS = SecretStr(fallbacks)
+            return AuthService(
+                SimpleNamespace(auth_settings=settings, settings=SimpleNamespace(config_dir=str(config_dir)))
+            )
+
+        old_key, new_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+        token = service("before", old_key).encrypt_api_key("my-secret-api-key-12345")
+
+        assert service("rotated", new_key, old_key).decrypt_api_key(token) == "my-secret-api-key-12345"
+        # Control: without the fallback, the new key alone cannot open it.
+        assert service("retired", new_key).decrypt_api_key(token) == ""
+
     def test_decrypt_empty_string(self):
         """Test decryption of empty string."""
         result = decrypt_api_key("")
