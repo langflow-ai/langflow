@@ -4,13 +4,19 @@ Plugins register via the ``langflow.plugins`` entry-point group. They receive
 a wrapper so they cannot overwrite or shadow existing Langflow routes.
 """
 
-from collections.abc import Iterable, Iterator
+import functools
+import inspect
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from contextlib import suppress
 from importlib.metadata import entry_points
 from typing import Any
 
 from fastapi import FastAPI
 from lfx.extension import filter_component_entry_points
 from lfx.log.logger import logger
+
+LIFESPAN_EVENTS = ("startup", "shutdown")
+LifespanHook = Callable[[], Awaitable[None]]
 
 
 def _iter_route_keys(routes: Iterable[Any], prefix: str = "") -> Iterator[tuple[str, str]]:
@@ -73,6 +79,7 @@ class _PluginAppWrapper:
     def __init__(self, app: FastAPI, reserved: set[tuple[str, str]]) -> None:
         self._app = app
         self._reserved = set(reserved)
+        self._lifespan_hooks: list[tuple[str, LifespanHook]] = []
 
     def _check_and_reserve(self, path: str, methods: set[str]) -> None:
         for method in methods:
@@ -119,6 +126,22 @@ class _PluginAppWrapper:
         return self._app.patch(path, **kwargs)
 
     def on_event(self, event_type: str):
+        """Register a startup or shutdown handler that runs with Langflow's lifespan.
+
+        FastAPI skips ``on_event`` handlers on an app with its own lifespan, as Langflow's is. The
+        lifespan runs these with the enterprise hooks: startup handlers after them, once services
+        are up; shutdown handlers before them, while services are live. Like those hooks they are
+        best-effort: a handler that raises is logged and does not stop Langflow.
+        """
+
+        def register(func: Callable[[], Any]) -> Callable[[], Any]:
+            hook = _as_lifespan_hook(func)
+            _app_lifespan_hooks(self._app)[event_type].append(hook)
+            self._lifespan_hooks.append((event_type, hook))
+            return func
+
+        if event_type in LIFESPAN_EVENTS:
+            return register
         return self._app.on_event(event_type)
 
     # Expose other delegates plugins might need (no route mutation)
@@ -132,20 +155,55 @@ class _PluginAppWrapper:
         return self._app.add_api_route(path, endpoint, **kwargs)
 
 
-def _snapshot_registration(app: FastAPI, wrapper: _PluginAppWrapper) -> tuple[int, set[tuple[str, str]]]:
-    """Capture enough state to undo one plugin's route registrations.
+def _app_lifespan_hooks(app: FastAPI) -> dict[str, list[LifespanHook]]:
+    hooks = getattr(app.state, "plugin_lifespan_hooks", None)
+    if hooks is None:
+        hooks = {event_type: [] for event_type in LIFESPAN_EVENTS}
+        app.state.plugin_lifespan_hooks = hooks
+    return hooks
+
+
+def plugin_lifespan_hooks(app: FastAPI, event_type: str) -> list[LifespanHook]:
+    """Return the ``on_event`` handlers plugins registered on this app for one event type."""
+    return list(getattr(app.state, "plugin_lifespan_hooks", {}).get(event_type, []))
+
+
+def _is_async_callable(func: Callable[..., Any]) -> bool:
+    while isinstance(func, functools.partial):
+        func = func.func
+    return inspect.iscoroutinefunction(func) or (callable(func) and inspect.iscoroutinefunction(func.__call__))
+
+
+def _as_lifespan_hook(func: Callable[[], Any]) -> LifespanHook:
+    """Adapt an ``on_event`` handler, which FastAPI lets be sync or async, to an async hook.
+
+    As in FastAPI, the handler's kind decides: a sync handler's return value is ignored.
+    """
+
+    @functools.wraps(func)
+    async def hook() -> None:
+        if _is_async_callable(func):
+            await func()
+        else:
+            func()
+
+    return hook
+
+
+def _snapshot_registration(app: FastAPI, wrapper: _PluginAppWrapper) -> tuple[int, set[tuple[str, str]], int]:
+    """Capture enough state to undo one plugin's route and ``on_event`` registrations.
 
     Deliberately module-level rather than a wrapper method: the wrapper is
     handed to plugins, and a plugin able to roll back to an arbitrary snapshot
     could delete Langflow's own routes.
     """
-    return len(app.router.routes), set(wrapper._reserved)  # noqa: SLF001
+    return len(app.router.routes), set(wrapper._reserved), len(wrapper._lifespan_hooks)  # noqa: SLF001
 
 
 def _rollback_registration(
     app: FastAPI,
     wrapper: _PluginAppWrapper,
-    snapshot: tuple[int, set[tuple[str, str]]],
+    snapshot: tuple[int, set[tuple[str, str]], int],
 ) -> int:
     """Undo the routes one failed plugin mounted; return how many were removed.
 
@@ -154,12 +212,12 @@ def _rollback_registration(
     surface answered requests. For an authorization plugin in particular, a
     partial route set is worse than none — the app looks functional.
 
-    Only routes are undone. A plugin that installed a lifespan hook, middleware,
-    or a dependency override before failing keeps those; FastAPI offers no
-    supported way to withdraw them. Plugins should therefore register routes
-    before taking any other effect.
+    Routes and ``on_event`` handlers are undone. A plugin that appended to the
+    lifespan hooks directly, or installed middleware or a dependency override,
+    before failing keeps those; FastAPI offers no supported way to withdraw
+    them. Plugins should therefore register routes before taking any other effect.
     """
-    route_count, reserved = snapshot
+    route_count, reserved, hook_count = snapshot
     removed = len(app.router.routes) - route_count
     if removed > 0:
         del app.router.routes[route_count:]
@@ -167,6 +225,12 @@ def _rollback_registration(
         # that no longer exist.
         app.openapi_schema = None
     wrapper._reserved = reserved  # noqa: SLF001
+    hooks = _app_lifespan_hooks(app)
+    for event_type, hook in wrapper._lifespan_hooks[hook_count:]:  # noqa: SLF001
+        # The plugin may have removed its own handler before failing.
+        with suppress(KeyError, ValueError):
+            hooks[event_type].remove(hook)
+    del wrapper._lifespan_hooks[hook_count:]  # noqa: SLF001
     return max(0, removed)
 
 
