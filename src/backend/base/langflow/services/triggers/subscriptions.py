@@ -73,6 +73,9 @@ _FAILURE_KEYS = frozenset({_FAILURE_COUNT_KEY, _FAILURE_REASON_KEY, _FAILURE_AT_
 
 #: ``session.info`` key for renewal audits waiting on their transaction's commit.
 _DEFERRED_AUDITS_KEY = "trigger_subscription_deferred_audits"
+#: How many subscriptions this session has retired. A row-less leave reads the
+#: change across its ``release`` call to count what the provider retired there.
+_RETIRED_COUNT_KEY = "trigger_subscription_retired_count"
 
 _NEEDS_RECONNECT_REASON = "The provider subscription needs to be re-authorized. Reconnect the connection."
 
@@ -271,6 +274,7 @@ async def retire_subscription(session: AsyncSession, row: TriggerSubscription, *
     row.renew_after = None
     row.updated_at = _now()
     session.add(row)
+    session.info[_RETIRED_COUNT_KEY] = session.info.get(_RETIRED_COUNT_KEY, 0) + 1
     return True
 
 
@@ -415,7 +419,9 @@ async def revoke_for_trigger(session: AsyncSession, *, trigger_id: UUID) -> int:
     provider that shares one receiver among several triggers is asked first,
     through ``release``, so the leaving trigger cannot take the receiver away
     from the others. A subscription it hands to another member stays live and
-    is not counted.
+    is not counted. A receiver the provider retires inside a row-less
+    ``release``, because the leaving trigger was its last member, is counted
+    and audited like one this trigger held.
     """
     statement = select(TriggerSubscription).where(
         TriggerSubscription.trigger_id == trigger_id,
@@ -428,8 +434,11 @@ async def revoke_for_trigger(session: AsyncSession, *, trigger_id: UUID) -> int:
         retired += int(await retire_subscription(session, row, trigger=trigger))
     if not rows and trigger is not None:
         # The trigger holds no row of its own but may use a receiver another
-        # trigger holds. Its provider still hears about the leave.
+        # trigger holds. Its provider still hears about the leave, and may
+        # retire the receiver through retire_subscription when no member is left.
+        before = session.info.get(_RETIRED_COUNT_KEY, 0)
         await release_subscription(session, None, trigger=trigger)
+        retired += session.info.get(_RETIRED_COUNT_KEY, 0) - before
     if rows:
         await session.flush()
     if retired:

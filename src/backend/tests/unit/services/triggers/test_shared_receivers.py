@@ -1153,3 +1153,24 @@ async def test_a_release_that_fails_after_a_raced_pause_still_queues_cleanup(sha
     assert row.trigger_id == trigger_id
     assert row.state == "expired"
     assert [cleanup.id for cleanup in await _cleanups()] == [row.id]
+
+
+async def test_a_receiver_retired_by_a_row_less_leave_is_counted_and_audited(shared, member, monkeypatch) -> None:
+    """The holder already left, so the last member's release retires the receiver itself."""
+    from langflow.services.triggers.constants import AUDIT_SUBSCRIPTION_REVOKE
+
+    holder = await member(state="paused")
+    last = await member()
+    row = await _receiver_row(shared, holder=holder)
+    audit = AsyncMock()
+    monkeypatch.setattr(subscriptions, "_audit_subscription", audit)
+
+    async with session_scope() as session:
+        assert await subscriptions.revoke_for_trigger(session, trigger_id=last) == 1
+
+    assert shared.state.released == [(None, last)]
+    async with session_scope() as session:
+        assert (await session.get(TriggerSubscription, row.id)).state == "expired"
+    assert [intent.id for intent in await _cleanups()] == [row.id]
+    revokes = [call for call in audit.await_args_list if call.args[0] == AUDIT_SUBSCRIPTION_REVOKE]
+    assert [(call.kwargs["trigger_id"], call.kwargs["count"]) for call in revokes] == [(last, 1)]
