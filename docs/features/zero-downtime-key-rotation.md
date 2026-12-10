@@ -208,7 +208,7 @@ The command never prints key material or values, and it sanitizes driver and plu
 
 Extend `langflow secrets audit`:
 
-- New option `--fallback-keys-env`, default `LANGFLOW_SECRET_KEY_FALLBACKS`. Without `--require-active`, when the variable is unset or empty, the audit behaves exactly as today. With `--require-active`, it refuses to run, as described below.
+- New option `--fallback-keys-env`, default `LANGFLOW_SECRET_KEY_FALLBACKS`. Without `--require-active`, when the variable is unset or empty, the audit keeps today's exit codes and output fields. With `--require-active`, it refuses to run, as described below.
 - The report adds `active_key_id`; `by_key`, a map from key ID to the number of values that key opens; and `under_fallback`, the total opened by fallback keys.
 - New flag `--require-active` changes the exit rule: exit 1 when `under_fallback` is greater than zero, and 0 otherwise, whether or not some values are unreadable. Unreadable values are still listed. This is the gate before a fallback key is removed. It refuses to run when the variable that `--fallback-keys-env` names is unset or lists no key, because values under the old key would then count as unreadable and the gate would pass.
 - `--require-active` requires `--expect-active-key-id` and `--expect-fallback-key-id`, with the same refusals as `reencrypt`. Without either option, the command exits with a usage error (exit code 2).

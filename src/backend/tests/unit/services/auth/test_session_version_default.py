@@ -8,7 +8,7 @@ from langflow.services.database.models.user.model import User, UserCreate
 from langflow.services.deps import get_auth_service, session_scope
 from sqlmodel import select
 
-PASSWORD = "session-" + "version-password"  # pragma: allowlist secret
+PASSWORD = "session-version-password"  # noqa: S105  # pragma: allowlist secret
 
 
 def test_new_user_rows_get_distinct_random_session_versions():
