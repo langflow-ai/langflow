@@ -10,11 +10,11 @@ from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 from urllib.parse import quote, unquote, urlparse
 from uuid import UUID, uuid4
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, status
 from lfx.base.mcp.util import build_mcp_tool_name_map, get_flow_snake_case
 from lfx.log.logger import logger
 from lfx.observability import execution_protocol
@@ -50,14 +50,18 @@ from langflow.services.auth.context import (
 )
 from langflow.services.authorization import FileAction, FlowAction, ensure_file_permission, ensure_flow_permission
 from langflow.services.authorization.credentials import ensure_mcp_credential_file_access, is_mcp_credential_file
+from langflow.services.authorization.fetch import cross_user_fetch_enabled, deny_to_404_unless_readable
 from langflow.services.authorization.guards import _resolve_flow_domain
 from langflow.services.authorization.listing import filter_visible_resources
 from langflow.services.authorization.public_access import public_execution_user
-from langflow.services.database.models import Flow
+from langflow.services.database.models import Flow, Folder
 from langflow.services.database.models.file.model import File as UserFile
 from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import get_settings_service, get_storage_service, session_scope
 from langflow.utils.flow_secrets import restore_request_variable_references
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 T = TypeVar("T")
 P = ParamSpec("P")
@@ -68,6 +72,9 @@ MCP_SERVERS_FILE = "_mcp_servers"
 current_user_ctx: ContextVar[User | UserRead] = ContextVar("current_user_ctx")
 
 authenticated_caller_ctx: ContextVar[UUID | None] = ContextVar("authenticated_caller_ctx", default=None)
+composer_authenticated_project_ctx: ContextVar[UUID | None] = ContextVar(
+    "composer_authenticated_project_ctx", default=None
+)
 
 
 def caller_owns_resource(owner_id: UUID | None) -> bool:
@@ -81,6 +88,14 @@ def caller_owns_resource(owner_id: UUID | None) -> bool:
     """
     caller_id = authenticated_caller_ctx.get()
     return caller_id is not None and owner_id is not None and caller_id == owner_id
+
+
+def _has_project_resource_credential(project_id: UUID | str) -> bool:
+    """Check the caller credential or a verified OAuth Composer hop for this project."""
+    composer_project_id = composer_authenticated_project_ctx.get()
+    return authenticated_caller_ctx.get() is not None or (
+        composer_project_id is not None and str(composer_project_id) == str(project_id)
+    )
 
 
 def _public_mcp_session_namespace(server: Any, project_id: UUID, flow_id: UUID) -> str:
@@ -124,9 +139,15 @@ current_request_headers_ctx: ContextVar[Any] = ContextVar("current_request_heade
 _MCP_AUTH_SCOPE = "langflow.mcp_authenticated_operation"
 
 
-def bind_mcp_operation_context(request: Request, user: User | UserRead, *, caller_user_id: UUID | None) -> None:
+def bind_mcp_operation_context(
+    request: Request,
+    user: User | UserRead,
+    *,
+    caller_user_id: UUID | None,
+    composer_project_id: UUID | None = None,
+) -> None:
     """Attach authenticated message identity to the request the SDK carries across tasks."""
-    request.scope[_MCP_AUTH_SCOPE] = (user, get_current_auth_context(), caller_user_id)
+    request.scope[_MCP_AUTH_SCOPE] = (user, get_current_auth_context(), caller_user_id, composer_project_id)
 
 
 async def refresh_mcp_operation_context(server: Any) -> None:
@@ -141,10 +162,11 @@ async def refresh_mcp_operation_context(server: Any) -> None:
             if current_auth_is_restricted_api_key():
                 raise HTTPException(status_code=403, detail="MCP message authentication context is unavailable")
         else:
-            user, credential, caller_id = identity
+            user, credential, caller_id, composer_project_id = identity
             current_user_ctx.set(user)
             set_current_auth_context(credential)
             authenticated_caller_ctx.set(caller_id)
+            composer_authenticated_project_ctx.set(composer_project_id)
             current_request_headers_ctx.set(request.headers)
             from langflow.api.utils import extract_global_variables_from_headers
 
@@ -201,7 +223,9 @@ def protect_mcp_operation_handlers(server: Any) -> None:
         server.request_handlers[request_type] = protect(handler)
 
 
-async def filter_mcp_flows(user: User | UserRead, flows: list[Flow]) -> list[Flow]:
+async def filter_mcp_flows(
+    user: User | UserRead, flows: list[Flow], *, act: FlowAction = FlowAction.READ
+) -> list[Flow]:
     return await filter_visible_resources(
         user,
         resource_type="flow",
@@ -210,7 +234,54 @@ async def filter_mcp_flows(user: User | UserRead, flows: list[Flow]) -> list[Flo
             getattr(flow, "workspace_id", None), getattr(flow, "folder_id", None)
         ),
         owner_extractor=lambda flow: getattr(flow, "user_id", None),
+        act=act,
     )
+
+
+async def project_flow_owner(session: "AsyncSession", project_id: UUID, caller_id: UUID) -> UUID:
+    """Whose flows a project's MCP server lists and runs for this caller.
+
+    The caller's own id unless the project is someone else's and the authorization plugin
+    loads resources across owners. On a deployer plane the deployer owns the project and
+    holds no API key, so a service account reaches its tools only this way; the per-flow
+    ``execute`` check then decides what it may run.
+    """
+    # Asked first so the pass-through path runs exactly the queries it always ran.
+    if not await cross_user_fetch_enabled():
+        return caller_id
+    owner_id = (await session.exec(select(Folder.user_id).where(Folder.id == project_id))).first()
+    return owner_id if owner_id is not None else caller_id
+
+
+async def ensure_project_reachable(user: User | UserRead, project_id: UUID, project_user_id: UUID | None) -> None:
+    """Refuse a caller that neither owns the project nor may run any of its exposed flows.
+
+    Answered 404 either way, so a caller cannot tell a project it may not use from one that
+    does not exist. Without a plugin that loads across owners this is the owner check it
+    always was.
+    """
+    not_found = HTTPException(status_code=404, detail="Project not found")
+    if project_user_id == user.id:
+        return
+    if project_user_id is None or not await cross_user_fetch_enabled():
+        raise not_found
+    async with session_scope() as session:
+        # A deactivated owner still closes its projects, as it did when only the owner got in.
+        if await get_active_project_owner(session, project_user_id) is None:
+            raise not_found
+        # Only what the permission filter reads: this runs on every message, and a graph can be large.
+        flows = (
+            await session.exec(
+                select(Flow.id, Flow.user_id, Flow.workspace_id, Flow.folder_id).where(
+                    Flow.folder_id == project_id,
+                    Flow.user_id == project_user_id,
+                    Flow.mcp_enabled == True,  # noqa: E712
+                    Flow.is_component == False,  # noqa: E712
+                )
+            )
+        ).all()
+    if not await filter_mcp_flows(user, list(flows), act=FlowAction.EXECUTE):
+        raise not_found
 
 
 def snapshot_mcp_metadata(row: T) -> T:
@@ -239,6 +310,12 @@ async def with_db_session(operation: Callable[[Any], Awaitable[T]]) -> T:
         return await operation(session)
 
 
+async def get_active_project_owner(session: "AsyncSession", owner_id: UUID) -> User | None:
+    """Resolve the owning principal against current account state."""
+    owner = await session.get(User, owner_id)
+    return owner if owner is not None and owner.is_active else None
+
+
 class MCPConfig:
     _instance = None
 
@@ -253,6 +330,16 @@ def get_mcp_config():
     return MCPConfig()
 
 
+def raise_if_mcp_server_disabled() -> None:
+    """Make the MCP server transports look unmounted when the deployment has turned the server off.
+
+    Read per request: the versioned router is assembled at import time, before the
+    environment file is loaded, so an include-time check would miss the configured value.
+    """
+    if not get_settings_service().settings.mcp_server_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+
 def raise_if_sse_disabled() -> None:
     """Reject legacy SSE transport requests when the deployment has turned it off."""
     if not get_settings_service().settings.mcp_sse_enabled:
@@ -265,6 +352,9 @@ async def handle_list_resources(project_id=None):
     Args:
         project_id: Optional project ID to filter resources by project
     """
+    if project_id is not None and not _has_project_resource_credential(project_id):
+        return []
+
     resources = []
     try:
         storage_service = get_storage_service()
@@ -371,6 +461,10 @@ async def handle_read_resource(uri: str, project_id: UUID | str | None = None) -
         project_id: When invoked from a project-scoped server, restricts the lookup so a
             caller cannot read resources that live outside the project.
     """
+    if project_id is not None and not _has_project_resource_credential(project_id):
+        msg = "Resource not found or access denied"
+        raise ValueError(msg)
+
     try:
         # Parse the URI properly
         parsed_uri = urlparse(str(uri))
@@ -516,11 +610,24 @@ async def handle_call_tool(
     exec_context = {"request_variables": request_variables} if request_variables else None
 
     async def execute_tool(session):
+        # The transport's user can outlive the account state read during admission.
+        flow_owner_id = (
+            await project_flow_owner(session, project_id, current_user.id)
+            if project_id is not None
+            else current_user.id
+        )
+        # Both the caller and, when a share admitted someone else, the project's owner.
+        if project_id is not None and None in [
+            await get_active_project_owner(session, account_id) for account_id in {current_user.id, flow_owner_id}
+        ]:
+            msg = "Project owner not found"
+            raise ValueError(msg)
+
         # Scoping in the query, not after it: post-filtering let an unexposed flow run by
         # name and let one project win a name shared with another, silencing the second.
         flow = await get_flow_snake_case(
             name,
-            current_user.id,
+            flow_owner_id,
             session,
             is_action=is_action,
             project_id=project_id,
@@ -542,14 +649,26 @@ async def handle_call_tool(
         # Enforce execute permission (owner override + external access ceiling)
         # before running the flow. Without this an external "viewer" could run a
         # flow as a tool, escaping the deny-only access ceiling.
-        await ensure_flow_permission(
-            current_user,
-            FlowAction.EXECUTE,
-            flow_id=flow.id,
-            flow_user_id=flow.user_id,
-            workspace_id=flow.workspace_id,
-            folder_id=flow.folder_id,
-        )
+        flow_guard = {
+            "flow_id": flow.id,
+            "flow_user_id": flow.user_id,
+            "workspace_id": flow.workspace_id,
+            "folder_id": flow.folder_id,
+        }
+        try:
+            await ensure_flow_permission(current_user, FlowAction.EXECUTE, **flow_guard)
+        except HTTPException as exc:
+            refusal = await deny_to_404_unless_readable(
+                exc,
+                lambda: ensure_flow_permission(current_user, FlowAction.READ, **flow_guard),
+                denied_detail="You don't have permission to execute this flow.",
+            )
+            if refusal.status_code == status.HTTP_404_NOT_FOUND:
+                # A tool the caller may not see answers exactly like a name that does not exist,
+                # so an admitted caller cannot learn the project's other tool names.
+                msg = f"Flow with name '{name}' not found"
+                raise ValueError(msg) from None
+            raise refusal from exc
 
         if flow_requires_hitl(flow.data or {}):
             raise RuntimeError(HITL_UNSUPPORTED_DETAIL)
@@ -709,6 +828,7 @@ async def _collect_tools(
     """
     tools: list[types.Tool] = []
     excluded: list[dict[str, str]] = []
+    flow_owner_id: UUID | None = None
     try:
         # SECURITY: tools returned from the global server previously included every
         # user's flows (PVR0754098). Always scope to the authenticated caller.
@@ -720,10 +840,10 @@ async def _collect_tools(
         async with session_scope() as session:
             # Build query based on parameters
             if project_id:
-                # SECURITY (defense-in-depth): Filter by both folder_id AND user_id.
-                # While verify_project_auth_conditional already ensures the user owns the project,
-                # this query-level filter provides an additional safety layer and maintains
-                # consistency with handle_list_resources() and handle_read_resource().
+                # SECURITY (defense-in-depth): Filter by both folder_id AND the project owner.
+                # verify_project_auth_conditional already admits only the owner, or (with a
+                # cross-user authorization plugin) a caller that may run one of its flows;
+                # the owner filter keeps another account's rows in the folder out either way.
                 if current_user is None:
                     await logger.awarning(
                         "handle_list_tools called with project_id but no current user; returning empty list"
@@ -732,11 +852,12 @@ async def _collect_tools(
                 # Ordered for the same reason the call path is: build_mcp_tool_name_map
                 # hands the bare name to the first flow it sees and the _1 suffix to the
                 # next, so without an order that can flip between a list and a call.
+                flow_owner_id = await project_flow_owner(session, project_id, current_user.id)
                 flows_query = (
                     select(Flow)
                     .where(
                         Flow.folder_id == project_id,
-                        Flow.user_id == current_user.id,
+                        Flow.user_id == flow_owner_id,
                         Flow.is_component == False,  # noqa: E712
                     )
                     .order_by(Flow.id)
@@ -766,7 +887,9 @@ async def _collect_tools(
             [flow for flow in flows if flow.user_id is not None],
             is_action=bool(project_id),
         )
-        visible = await filter_mcp_flows(current_user, list(name_map.values()))
+        # Someone else's project is reached through flows the caller may run, so list those.
+        act = FlowAction.EXECUTE if project_id and flow_owner_id != current_user.id else FlowAction.READ
+        visible = await filter_mcp_flows(current_user, list(name_map.values()), act=act)
         visible_ids = {flow.id for flow in visible}
         for name, flow in name_map.items():
             if flow.id not in visible_ids:

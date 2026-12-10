@@ -24,6 +24,7 @@
         "lfx"
       ],
       "forbidden_distributions": [
+        "accelerate",
         "agent-lifecycle-toolkit",
         "chromadb",
         "langchain-chroma",
@@ -369,6 +370,7 @@
         "scrapegraph",
         "searchapi",
         "serpapi",
+        "socialscrape",
         "spider",
         "supabase",
         "tavily",

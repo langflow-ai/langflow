@@ -30,7 +30,7 @@ from ag_ui.core import CustomEvent
 from fastapi import BackgroundTasks, HTTPException, Request
 from fastapi.responses import EventSourceResponse
 from fastapi.sse import format_sse_event
-from lfx.events.event_manager import create_default_event_manager
+from lfx.events.event_manager import create_default_event_manager, is_non_fatal_error
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph.checkpoint.store import CheckpointStore
 from lfx.graph.exceptions import GraphPausedException
@@ -60,7 +60,8 @@ from langflow.api.utils.execution_principal import (
     execution_principal_for,
     stamp_execution_principal,
 )
-from langflow.api.utils.flow_utils import get_authorized_legacy_flow_ids
+from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
+from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
 from langflow.api.v1.schemas import FlowDataRequest, RunResponse
 from langflow.api.v2.workflow_validation import _validate_output_ids
 from langflow.api.warm_graph import warm_deepcopy
@@ -102,6 +103,9 @@ def _resolve_execution_timeout() -> int:
 # so a slow consumer applies backpressure to the build loop instead of
 # letting frames accumulate without bound when the network is slow.
 _EVENT_QUEUE_MAX_SIZE = 256
+# Synchronous custom callbacks have no await point. Give their bursts a bounded
+# reserve while the background runner commits the preceding events.
+_BACKGROUND_BURST_BYTES = 4 * 1024 * 1024
 
 
 class _CeilingFromSettings:
@@ -161,8 +165,11 @@ _QueueItem = tuple[str | None, bytes | None, float]
 class _WorkflowEventQueue:
     """Bounded EventManager handoff that fails explicitly instead of dropping events."""
 
-    def __init__(self, maxsize: int) -> None:
-        self._queue: asyncio.Queue[_QueueItem] = asyncio.Queue(maxsize=maxsize)
+    def __init__(self, maxsize: int, *, background_bursts: bool = False) -> None:
+        self._maxsize = maxsize
+        self._space = asyncio.Event() if background_bursts else None
+        self._queued_bytes = 0
+        self._queue: asyncio.Queue[_QueueItem] = asyncio.Queue(maxsize=0 if background_bursts else maxsize)
         self._overflowed = False
         self._closed = False
         self._loop = asyncio.get_running_loop()
@@ -170,23 +177,47 @@ class _WorkflowEventQueue:
 
     @property
     def maxsize(self) -> int:
-        return self._queue.maxsize
+        return self._maxsize
 
     async def get(self) -> _QueueItem:
-        return await self._queue.get()
+        item = await self._queue.get()
+        if self._space is not None and not self._overflowed:
+            self._queued_bytes -= self._item_size(item)
+            if self._queue.qsize() < self.maxsize:
+                self._space.set()
+        return item
+
+    @staticmethod
+    def _item_size(item: _QueueItem) -> int:
+        # Charge small events for the queue entry and event ID as well as the payload.
+        return 128 + len(item[1] or b"")
 
     async def put(self, item: _QueueItem) -> None:
         if self._overflowed or self._closed:
             return
+        if self._space is not None:
+            while self._queue.qsize() >= self.maxsize:
+                self._space.clear()
+                await self._space.wait()
+                if self._overflowed or self._closed:
+                    return
+            self._queued_bytes += self._item_size(item)
         await self._queue.put(item)
 
     def put_nowait(self, item: _QueueItem) -> None:
         if self._overflowed or self._closed:
             return
         try:
+            if self._space is not None:
+                size = self._item_size(item)
+                if self._queue.qsize() >= self.maxsize and self._queued_bytes + size > _BACKGROUND_BURST_BYTES:
+                    raise asyncio.QueueFull
+                self._queued_bytes += size
             self._queue.put_nowait(item)
         except asyncio.QueueFull:
             self._overflowed = True
+            if self._space is not None:
+                self._space.set()
             self._overflow_task = self._loop.create_task(self._emit_overflow_error())
 
     async def _emit_overflow_error(self) -> None:
@@ -206,6 +237,8 @@ class _WorkflowEventQueue:
         ``put`` on a full queue would otherwise block forever and pin the run task.
         """
         self._closed = True
+        if self._space is not None:
+            self._space.set()
         while not self._queue.empty():
             self._queue.get_nowait()
 
@@ -287,11 +320,11 @@ async def _stream_event_frames(
     always wins, which made the documented ``background_job_timeout=None``
     ("no timeout") silently cap at the sync ceiling instead.
     """
-    # EventManager uses put_nowait(), so a plain bounded asyncio.Queue would
-    # silently drop frames via QueueFull. This adapter keeps memory bounded and
-    # converts overflow into an explicit stream error + sentinel.
-    queue = _WorkflowEventQueue(maxsize=_EVENT_QUEUE_MAX_SIZE)
-    event_manager = create_default_event_manager(queue)
+    # Background AG-UI persists each token before publishing it. Let component
+    # and agent iterators wait for that writer and allow bounded callback bursts.
+    background_agui = parsed.mode == "background" and adapter.name == "agui"
+    queue = _WorkflowEventQueue(maxsize=_EVENT_QUEUE_MAX_SIZE, background_bursts=background_agui)
+    event_manager = create_default_event_manager(queue, await_token_capacity=background_agui)
     input_request = _single_input_value_request(parsed)
     # Ceiling for the modes whose caller is waiting on a socket (stream, public).
     # Sync uses its own asyncio.wait_for upstream; background passes None and is
@@ -382,6 +415,7 @@ async def _stream_event_frames(
                         job_id=job_id,
                         resume=resume,
                         track_job_status=track_job_status,
+                        fail_on_component_error=protocol != "v2.public",
                         # The sync path applies tweaks before Graph construction; this loop
                         # builds from the DB (or request data), so without this the streaming
                         # and background paths silently drop request tweaks.
@@ -442,6 +476,7 @@ async def _stream_event_frames(
     side_channel_events = frozenset({"add_message", "token", "remove_message", "error", "end"})
     terminal_error_type = getattr(adapter, "terminal_error_type", None)
     terminal_error_seen = False
+    error_card_sent = False
     stream_paused = False
     _stream_completed = False
     _stream_cancelled = False
@@ -464,7 +499,14 @@ async def _stream_event_frames(
             payload = json.loads(value.decode("utf-8"))
             event_type = payload.get("event", "")
             event_data = payload.get("data") or {}
-            if emit_side_channel and event_type in side_channel_events:
+            non_fatal_error = event_type == "error" and is_non_fatal_error(event_data)
+            # A stored component error is a Playground card with owner diagnostics. The run's final error repeats it.
+            error_card = non_fatal_error and expose_error_details and bool(event_data.get("id"))
+            skip_mirror = event_type == "error" and not error_card and (non_fatal_error or error_card_sent)
+            error_card_sent = error_card_sent or error_card
+            # Nothing may follow the terminal error on the wire, so the build
+            # loop's trailing ``end`` is not mirrored after RUN_ERROR.
+            if emit_side_channel and event_type in side_channel_events and not (terminal_error_seen or skip_mirror):
                 # The mirror forwards EventManager payloads verbatim, and a message
                 # names the component that produced it (an LLM's ``source.source``
                 # is the model name). A run without graph state must not leak that
@@ -514,7 +556,7 @@ async def _stream_event_frames(
                 seq += 1
 
             for event in adapter.translate(event_type, event_data):
-                if terminal_error_type is not None and event.type == terminal_error_type:
+                if terminal_error_type is not None and event.type == terminal_error_type and not non_fatal_error:
                     terminal_error_seen = True
                 frame_bytes, frame_type = _frame(event, seq)
                 # Runner detects a pause by the langflow-side type; agui maps it to CUSTOM.
@@ -893,6 +935,7 @@ async def execute_sync_workflow(
                     flow_name=flow.name,
                     context=context,
                     authorized_legacy_flow_ids=await get_authorized_legacy_flow_ids(flow.id),
+                    authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, user_id),
                 )
         stamp_execution_principal(graph, execution_principal)
         # Serving-plane end-user scoping: an anonymous run is ephemeral, so mark the
@@ -982,7 +1025,7 @@ async def execute_sync_workflow(
         # shared executor is also used by PUBLIC/A2A and delegated-share runs;
         # letting either caller schedule this hook would spend another user's
         # credentials and persist into their private knowledge base.
-        if caller_owns_flow(flow, current_user):
+        if await caller_may_act_as_owner(flow, current_user, "memory_base_capture"):
             try:
                 _run_id_uuid = UUID(graph.run_id) if graph.run_id else None  # type-cast only; same run_id set on graph
                 await get_task_service().fire_and_forget_task(

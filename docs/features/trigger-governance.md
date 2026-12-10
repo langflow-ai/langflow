@@ -83,6 +83,13 @@ supply regression evidence, not a passing deployment cell.
 
 ## Trigger policy and Enterprise hooks
 
+The flow owner owns the trigger and its source connection. To run the flow as a
+different account, override `TriggerService.resolve_run_user_id(session, *,
+flow_id, trigger_owner_id)` and return the user ID from the deployment binding.
+OSS returns the trigger owner. Returning `None` refuses the event. If the
+lookup raises an exception, the dispatcher retries up to the trigger's attempt
+limit. Once a job exists, workers use its stored account, including on resume.
+
 The shared policy bundle carries `approved_trigger_kinds`. Kinds are the stable
 provider-qualified identities, such as `google.gmail`, `google.calendar`, and
 `slack.message`; core kinds include `schedule` and `inbound_webhook`. A configured
@@ -108,6 +115,9 @@ pauses on a denial before submitting a job. A policy refresh failure denies a
 configured ceiling instead of retaining stale allows. Explicit Resume is needed
 after approval is restored. Policy denials use `trigger:policy_denied` in the
 existing audit API, with safe kind, purpose, and flow identifiers.
+Pauses during a policy refresh have purpose `policy_refresh` and actor type
+`system`. To find them, filter by `action=trigger:policy_denied` and
+`actor_type=system`.
 
 An Enterprise trigger service may override `authorize_trigger(context=...)` to
 add approval or quota restrictions. The immutable context contains the owner,

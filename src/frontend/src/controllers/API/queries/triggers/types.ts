@@ -36,7 +36,9 @@ export type TriggerAction = (typeof TRIGGER_ACTIONS)[number];
 export const TRIGGER_STATE_REASONS = [
   "pending",
   "config_invalid",
+  "run_at_passed",
   "degraded",
+  "listener_unavailable",
   "paused",
   "paused_by_admin",
   "node_removed",
@@ -170,6 +172,7 @@ export type TriggerBulkAction = "pause" | "resume";
 
 export interface TriggerBulkRequest {
   provider?: string;
+  kind?: string;
   trigger_ids?: string[];
   dry_run?: boolean;
 }

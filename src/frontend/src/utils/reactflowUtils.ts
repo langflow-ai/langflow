@@ -69,6 +69,7 @@ import {
   type MCPServerValue,
 } from "./helpers/clean-mcp-config";
 import { getFallbackGridPositions, getLayoutedNodes } from "./layoutUtils";
+import { isTriggerComponent } from "./trigger-component";
 import { createRandomKey, toTitleCase } from "./utils";
 
 const uid = new ShortUniqueId();
@@ -582,11 +583,6 @@ export function isValidConnection(
   return false;
 }
 
-export function looksLikeVariableName(value: unknown): boolean {
-  if (typeof value !== "string" || !value.trim()) return false;
-  return /^[A-Z][A-Z0-9_]*$/i.test(value.trim());
-}
-
 export function removeApiKeys(flow: FlowType): FlowType {
   const cleanFlow = cloneDeep(flow);
   cleanFlow.data!.nodes.forEach((node) => {
@@ -595,17 +591,11 @@ export function removeApiKeys(flow: FlowType): FlowType {
     for (const key in template) {
       const field = template[key];
 
-      if (field.password) {
-        // Preserve env/global variable names for api_key so imported flows
-        // can still resolve credentials, but strip any raw secrets.
-        if (
-          key === "api_key" &&
-          ((typeof field.value === "string" &&
-            looksLikeVariableName(field.value)) ||
-            field.load_from_db === true)
-        ) {
-          continue;
-        }
+      // The variable picker marks API key references with load_from_db.
+      if (
+        field.password &&
+        (key !== "api_key" || field.load_from_db !== true)
+      ) {
         field.value = "";
         field.load_from_db = false;
       }
@@ -1714,6 +1704,14 @@ export function validateSelection(
     )
   ) {
     errorsArray.push("Select non-input/output components only");
+  }
+  // A grouped trigger is not reconciled, so its schedule or endpoint would stop.
+  if (
+    clonedSelection.nodes.some((node) =>
+      isTriggerComponent((node.data as NodeDataType).node),
+    )
+  ) {
+    errorsArray.push(i18n.t("errors.groupTriggerSelection"));
   }
   //check if there are two or more nodes with free outputs
   if (

@@ -68,9 +68,9 @@
       "providers": [
         "lfx-datastax"
       ],
-      "requested": ">=0.3.1,<1.0.0",
-      "requirement": "lfx-datastax==0.3.1",
-      "resolved_version": "0.3.1"
+      "requested": ">=0.3.3,<1.0.0",
+      "requirement": "lfx-datastax==0.3.3",
+      "resolved_version": "0.3.3"
     },
     {
       "distribution": "lfx-discord",
@@ -98,9 +98,9 @@
       "providers": [
         "lfx-github"
       ],
-      "requested": ">=0.1.1,<1.0.0",
-      "requirement": "lfx-github==0.1.1",
-      "resolved_version": "0.1.1"
+      "requested": ">=0.1.2,<1.0.0",
+      "requirement": "lfx-github==0.1.2",
+      "resolved_version": "0.1.2"
     },
     {
       "distribution": "lfx-gitlab",
@@ -118,9 +118,9 @@
       "providers": [
         "lfx-google"
       ],
-      "requested": ">=0.4.1,<1.0.0",
-      "requirement": "lfx-google==0.4.1",
-      "resolved_version": "0.4.1"
+      "requested": ">=0.4.2,<1.0.0",
+      "requirement": "lfx-google==0.4.2",
+      "resolved_version": "0.4.2"
     },
     {
       "distribution": "lfx-ibm",
@@ -128,9 +128,9 @@
       "providers": [
         "lfx-ibm"
       ],
-      "requested": ">=0.4.0,<1.0.0",
-      "requirement": "lfx-ibm==0.4.0",
-      "resolved_version": "0.4.0"
+      "requested": ">=0.4.1,<1.0.0",
+      "requirement": "lfx-ibm==0.4.1",
+      "resolved_version": "0.4.1"
     },
     {
       "distribution": "lfx-jira",
@@ -238,9 +238,9 @@
       "providers": [
         "lfx-toolguard"
       ],
-      "requested": ">=0.3.2,<1.0.0",
-      "requirement": "lfx-toolguard==0.3.2",
-      "resolved_version": "0.3.2"
+      "requested": ">=0.3.5,<1.0.0",
+      "requirement": "lfx-toolguard==0.3.5",
+      "resolved_version": "0.3.5"
     },
     {
       "distribution": "lfx-vllm",
@@ -258,9 +258,9 @@
       "providers": [
         "lfx-whatsapp"
       ],
-      "requested": ">=0.1.1,<1.0.0",
-      "requirement": "lfx-whatsapp==0.1.1",
-      "resolved_version": "0.1.1"
+      "requested": ">=0.1.2,<1.0.0",
+      "requirement": "lfx-whatsapp==0.1.2",
+      "resolved_version": "0.1.2"
     }
   ],
   "image_families": [
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:5abb5b69f0737b96",
+  "profile_digest": "sha256:59ccbf3e3a3f8e4b",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
@@ -298,6 +298,6 @@
     "lfx-vllm",
     "lfx-whatsapp"
   ],
-  "python": ">=3.11,<3.16",
+  "python": ">=3.11,<3.15",
   "schema_version": 1
 }

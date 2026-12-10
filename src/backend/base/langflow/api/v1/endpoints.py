@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncGenerator, Collection, Mapping
 from copy import deepcopy
 from http import HTTPStatus
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID, uuid4
 
@@ -31,6 +32,7 @@ from lfx.log.logger import logger
 from lfx.observability import execution_protocol
 from lfx.schema.legacy_render import project_payload_to_v1
 from lfx.schema.schema import InputValueRequest
+from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
 from lfx.services.integration_policy import IntegrationPolicyError
 from lfx.services.model_provider_policy import (
     ModelProviderPolicyError,
@@ -61,16 +63,27 @@ from langflow.api.utils import (
     parse_value,
     release_db_transaction,
 )
+from langflow.api.utils.core import (
+    AUTH_HEADER_VARIABLE_NAMES,
+    without_auth_header_variables,
+    without_unreferenced_auth_header_variables,
+)
 from langflow.api.utils.execution_errors import caller_owns_flow as _caller_owns_flow
 from langflow.api.utils.execution_errors import error_for_client, integration_http_error
 from langflow.api.utils.execution_principal import (
+    FAMILY_MCP_PROJECTS,
     FAMILY_V1_RUN,
     FAMILY_WEBHOOK,
     execution_principal_for,
     stamp_execution_principal,
 )
-from langflow.api.utils.flow_utils import get_authorized_legacy_flow_ids
+from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
 from langflow.api.utils.migration_pause import writing_on
+from langflow.api.utils.owner_equivalence import (
+    caller_may_act_as_owner,
+    resolve_webhook_flow,
+    webhook_connection_owner_id,
+)
 from langflow.api.v1.custom_component_policy import (
     CatalogPolicyHTTPException,
     enforce_catalog_policy_for_component_type,
@@ -171,6 +184,21 @@ def _reject_shared_secret_variable_overrides(
     """Keep request variables from redirecting a shared flow's hidden credential."""
     if not variables or _caller_owns_flow(flow, user):
         return
+    if isinstance(variables, Mapping):
+        # Keep the refusal for references visible in the saved graph.
+        variables = without_unreferenced_auth_header_variables(flow.data, dict(variables))
+        if not variables:
+            return
+        # A flow that reads an authenticated caller's own key would send it on to whatever it
+        # connects to, and the run strips that key anyway, so refuse it outright rather than run
+        # with the literal name. An anonymous caller of a public flow supplies the key for the
+        # flow to use, which is the point of that flow (#15917).
+        is_anonymous = user is not None and str(user.id) == str(PUBLIC_ANONYMOUS_ACTOR_ID)
+        if not is_anonymous and variables.keys() & AUTH_HEADER_VARIABLE_NAMES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot override variables in a shared flow that forwards the caller's own credentials.",
+            )
     scrubbed_data = strip_secret_field_values(flow.data)
     if isinstance(variables, Mapping):
         # Request-backed references resolve to the caller's value rather than an owner's
@@ -461,7 +489,18 @@ async def simple_run_flow(
     silently gaining owner credentials.
     """
     validate_input_and_tweaks(input_request)
-    _reject_shared_secret_variable_overrides(flow, api_key_user, (context or {}).get("request_variables"))
+    request_variables = (context or {}).get("request_variables")
+    _reject_shared_secret_variable_overrides(flow, api_key_user, request_variables)
+    if (
+        execution_family == FAMILY_MCP_PROJECTS
+        and api_key_user is not None
+        and api_key_user.id != PUBLIC_ANONYMOUS_ACTOR_ID
+        and not _caller_owns_flow(flow, api_key_user)
+        and context is not None
+        and isinstance(request_variables, Mapping)
+    ):
+        # MCP Tools can load new server settings when the shared graph runs.
+        context = {**context, "request_variables": without_auth_header_variables(request_variables)}
     policy_context_token = set_current_model_provider_policy_context(
         user_id=getattr(api_key_user, "id", None),
         attributes=provider_policy_attributes_for_flow(
@@ -498,7 +537,10 @@ async def simple_run_flow(
         execution_principal = execution_principal_for(
             execution_family,
             user=api_key_user,
-            flow_owner_id=flow.user_id,
+            # A webhook caller is the owner, or one the owner-equivalence seam admitted, which resolves its own.
+            flow_owner_id=webhook_connection_owner_id(flow.user_id, user_id)
+            if execution_family == FAMILY_WEBHOOK
+            else flow.user_id,
             interactive=interactive,
             end_user_id=getattr(input_request, "end_user_id", None),
         )
@@ -532,6 +574,7 @@ async def simple_run_flow(
                 flow_name=flow.name,
                 context=context,
                 authorized_legacy_flow_ids=await get_authorized_legacy_flow_ids(flow.id),
+                authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, user_id),
             )
         stamp_execution_principal(graph, execution_principal)
         graph.expose_error_details = expose_error_details
@@ -670,7 +713,7 @@ async def simple_run_flow(
 
         # Memory-base auto-capture resolves the flow owner's private credentials.
         # Delegated/public executions must never trigger that owner-scoped side effect.
-        if flow.user_id is not None and str(flow.user_id) == str(user_id):
+        if await caller_may_act_as_owner(flow, SimpleNamespace(id=user_id), "memory_base_capture"):
             try:
                 _run_id_uuid = UUID(graph.run_id) if graph.run_id else None  # type-cast only
                 await get_task_service().fire_and_forget_task(
@@ -928,7 +971,15 @@ async def run_flow_generator(
     except Exception as e:  # noqa: BLE001 - Catch ALL exceptions to ensure errors are propagated in streaming
         await logger.aerror(f"Error running flow: {e}")
         client_error = error_for_client(e, expose_details=expose_error_details)
-        event_manager.on_error(data={"error": str(client_error)})
+        error_data: dict[str, Any] = {"error": str(client_error)}
+        if (
+            not expose_error_details
+            and isinstance(client_error, HTTPException)
+            and isinstance(client_error.detail, dict)
+        ):
+            # Delegated HTTP errors retain dict details only for sanitized typed failures.
+            error_data.update(client_error.detail)
+        event_manager.on_error(data=error_data)
     finally:
         await event_manager.queue.put((None, None, time.time))
 
@@ -1004,9 +1055,14 @@ async def get_webhook_auth(
     Centralizes the security logic for webhook run endpoints.
     """
     webhook_user = await get_webhook_user(flow_id_or_name, request)
-    # Webhook route also calls ``ensure_flow_permission`` after, so widening
-    # for shared resources is acceptable here.
-    flow = await get_flow_by_id_or_endpoint_name(flow_id_or_name, user_id=webhook_user.id, widen_for_shares=True)
+    # The very row the gate accepted for this caller: its own flow, or the one flow the owner-equivalence seam
+    # accepts. Resolving it again with a "first match" could land on another user's flow of the same endpoint name.
+    # The route still calls ``ensure_flow_permission`` on it.
+    flow = await resolve_webhook_flow(flow_id_or_name, webhook_user)
+    # Only flows with a Webhook component run here. Any other flow answers like a missing one.
+    # Trigger nodes, such as the Inbound Webhook trigger, have their own route and don't count.
+    if not get_all_webhook_components_in_flow(flow.data):
+        raise HTTPException(status_code=404, detail=f"Flow identifier {flow_id_or_name} not found")
     return WebhookAuth(user=webhook_user, flow=flow)
 
 
@@ -1717,6 +1773,7 @@ async def experimental_run_flow(
                     user_id=str(api_key_user.id),
                     flow_name=flow.name,
                     authorized_legacy_flow_ids=await get_authorized_legacy_flow_ids(flow.id),
+                    authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, api_key_user.id),
                 )
         except CustomComponentValidationError as exc:
             await logger.aexception("Advanced-run flow validation failed for flow %s", flow.id)
