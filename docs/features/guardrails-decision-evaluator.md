@@ -76,7 +76,7 @@ A decision finding has no text spans to redact. When **Action for Flagged Text**
 
 When the run is blocked as incomplete, the status starts with "BLOCKED: decision model check unavailable (fail-closed)" and the justification starts with "The decision model check could not complete". `llm_error` names the first failed or refused category.
 
-A run that stops with an error has no Result Data. Every decision run logs its evidence under the log name `Guardrails decision evidence` before it returns or raises, so a stopped run still shows what was asked, the failed check's error category, and the tokens already billed. The Smart Router's log is named `Decision evidence`, so the two never mix.
+A run that stops with an error has no Result Data. Every decision run logs its evidence under the log name `Guardrails decision evidence` before it returns or raises, so a stopped run still shows what was asked, the failed check's error category, and the tokens of the categories already answered or refused. The Smart Router's log is named `Decision evidence`, so the two never mix.
 
 ## Result contract
 
@@ -131,7 +131,7 @@ All additions are new keys. Existing keys keep their meanings.
 - `violation_probability` is `null` unless the status is `answered`.
 - `error` is set only when the status is `failed`. Its `category` is one of `timeout`, `transport`, `http_error`, `input_too_large`, `invalid_response`, `configuration_error`, or `permission_denied`.
 - `refusal` holds the provider's reason when it gives one. OpenAI does; OpenRouter doesn't.
-- `usage` sums every billed request, refusals included. It's `null` when no request reported usage.
+- `usage` sums the categories that were answered or refused. Refusals count because a refusal is billed too. A `failed` category adds nothing, even when its request was billed, because its answer is discarded with its usage. It's `null` when no kept answer reported usage.
 - A category entry never has a `kind` or `request` key. Without that rule, `findDecisionEvidence()` would read one category as a standalone Decision Model result.
 
 The `Guardrails decision evidence` log message has the same shape as `decision_evaluation`.
