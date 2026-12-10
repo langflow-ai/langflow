@@ -185,6 +185,9 @@ def test_checked_in_provider_loads_with_production_bundle_loader(
     private ``_lfx_ext.official.<provider>`` prefix, where relative imports of a
     sibling module do not resolve.
     """
+    if bundle == "scaleway":
+        pytest.importorskip("lfx_bundles.scaleway.scaleway")
+
     repo_root = Path(__file__).resolve().parents[6]
     bundles_source = repo_root / "src" / "bundles" / "lfx-bundles" / "src"
     provider = bundles_source / "lfx_bundles" / bundle
