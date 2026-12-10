@@ -101,6 +101,8 @@ A separate table keeps the sample pointer off `trigger`. A canvas save rewrites 
 
 On SQLite, `started_at` and a ledger row's `created_at` are both stored to the second. An event created in the same second as the window opened counts as inside the window.
 
+On PostgreSQL, `started_at` is the start of the listen request's transaction, not the moment the window commits. An event created while the request waits for the trigger lock counts as inside the window, because it arrived after the builder asked to listen. The rule only keeps out events that were already waiting before that request.
+
 ## Retention and deletion
 
 - Deleting a trigger deletes its ledger rows and then its captures, in `cleanup.delete_triggers`, because SQLite does not enforce the foreign key cascades. Ledger rows go first because that is the order the dispatcher locks them in when it fills a window, so a deletion cannot deadlock with a dispatch on PostgreSQL.
