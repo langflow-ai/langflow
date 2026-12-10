@@ -14,6 +14,7 @@ from lfx_famulor.components.famulor._client import (
     guard,
     page_total,
     request_json,
+    text_data,
     unwrap_data,
 )
 
@@ -73,7 +74,7 @@ class FamulorListAssistantsComponent(Component):
         items = [_assistant_row(row) for row in rows if isinstance(row, dict)]
         total = page_total(meta, len(items))
         text = f"Showing {len(items)} assistants (total {total})."
-        return Data(text=text, data={"items": items, "limit": limit, "offset": offset, "total": total})
+        return text_data(text, {"items": items, "limit": limit, "offset": offset, "total": total})
 
     def famulor_list_assistants(self) -> Data:
         """List assistants and return the page, including the total count."""

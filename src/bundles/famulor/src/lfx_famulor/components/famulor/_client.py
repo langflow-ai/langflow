@@ -69,14 +69,27 @@ def http_error_message(error: httpx.HTTPStatusError) -> str:
 
 def error_data(message: str) -> Data:
     """One-row failure result. The text is also the message output."""
-    return Data(text=message, data={"error": message})
+    return text_data(message, {"error": message})
+
+
+def text_data(text: str, payload: dict[str, Any]) -> Data:
+    """Build a Data row whose text is ``text``, keeping ``payload`` as its data.
+
+    Equivalent to ``Data(text=..., data=...)``: an existing ``text`` key in the
+    payload wins. Passing the text inside ``data`` keeps type checkers happy.
+    """
+    row = dict(payload)
+    row.setdefault("text", text)
+    return Data(data=row)
 
 
 def error_message(result: Data) -> Message:
     """Chat-facing view of a Data result, including an error row."""
     text = result.text or ""
     failed = isinstance(result.data, dict) and "error" in result.data
-    return Message(text=text, error=failed)
+    message = Message(error=failed)
+    message.text = text
+    return message
 
 
 def require_api_key(api_key: str | None) -> str:

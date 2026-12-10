@@ -14,6 +14,7 @@ from lfx_famulor.components.famulor._client import (
     guard,
     page_total,
     request_json,
+    text_data,
     unwrap_data,
 )
 
@@ -86,9 +87,9 @@ class FamulorListCampaignsComponent(Component):
         items = [_campaign_row(row) for row in rows if isinstance(row, dict)]
         total = page_total(meta, len(items))
         text = f"Showing {len(items)} campaigns (total {total})."
-        return Data(
-            text=text,
-            data={"items": items, "limit": limit, "offset": offset, "total": total, "status": status or _ALL_STATUSES},
+        return text_data(
+            text,
+            {"items": items, "limit": limit, "offset": offset, "total": total, "status": status or _ALL_STATUSES},
         )
 
     def famulor_list_campaigns(self) -> Data:

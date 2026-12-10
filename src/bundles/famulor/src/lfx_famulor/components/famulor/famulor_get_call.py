@@ -11,6 +11,7 @@ from lfx_famulor.components.famulor._client import (
     guard,
     request_json,
     require_uuid,
+    text_data,
     unwrap_data,
 )
 
@@ -46,7 +47,7 @@ class FamulorGetCallComponent(Component):
         if not isinstance(call, dict):
             msg = "Famulor API returned an unexpected response (expected a call object)."
             raise TypeError(msg)
-        return Data(text=call_text(call), data=call)
+        return text_data(call_text(call), call)
 
     def famulor_get_call(self) -> Data:
         """Fetch the call and return its record, summary, and transcript."""
