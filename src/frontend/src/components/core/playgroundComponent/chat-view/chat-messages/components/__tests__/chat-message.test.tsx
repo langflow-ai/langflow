@@ -261,6 +261,30 @@ describe("ChatMessage Component", () => {
     render(<ChatMessage {...placeholderProps} />);
     expect(screen.queryByTestId("div-chat-message")).not.toBeInTheDocument();
   });
+
+  it("shows an empty partial message that holds a fold event", () => {
+    const placeholderProps = {
+      ...defaultProps,
+      lastMessage: false,
+      chat: {
+        ...mockChat,
+        isSend: false,
+        message: "",
+        files: [],
+        content_blocks: [],
+        properties: {
+          ...mockChat.properties,
+          state: "partial",
+          context_events: [
+            { id: "fold-1", kind: "fold", state: "running", messages: 3 },
+          ],
+        },
+      },
+    };
+
+    render(<ChatMessage {...placeholderProps} />);
+    expect(screen.getByTestId("div-chat-message")).toBeInTheDocument();
+  });
 });
 
 describe("ThinkingMessage Component", () => {
