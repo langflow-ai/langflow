@@ -1,0 +1,52 @@
+---
+title: Scaleway
+slug: /bundles-scaleway
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components available in the **Scaleway** bundle.
+
+You can also configure Scaleway through the [**OpenAI Compatible**](./bundles-openai-compatible) model provider using one of the following base URLs:
+
+- `https://api.scaleway.ai/v1`
+- `https://api.scaleway.ai/<project_id>/v1`
+
+For more information, see the [Scaleway Generative APIs documentation](https://www.scaleway.com/en/developers/api/generative-apis/).
+
+## Scaleway text generation
+
+This component generates text using Scaleway Generative APIs through the OpenAI-compatible Chat Completions endpoint.
+
+It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)).
+
+Use the **Language Model** output when connecting a Scaleway model to another LLM-driven component, such as an **Agent**.
+
+For more information, see [Language model components](/components-models).
+
+### Configure the Scaleway component
+
+1. Add the Scaleway component to your flow.
+2. Enter your Scaleway API key.
+3. Optionally enter your Scaleway Project ID.
+4. Refresh the model dropdown.
+5. Select an available chat model, such as `qwen3.8-27b`.
+6. Connect the component to your flow.
+
+Model availability can change over time.
+
+### Scaleway text generation parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Your Scaleway API key for authentication. |
+| project_id | String | Optional Scaleway project ID in UUID format. |
+| model_name | Dropdown | Chat model selected from the dynamically discovered list of compatible models. |

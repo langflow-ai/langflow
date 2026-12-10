@@ -527,6 +527,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Redis", name: "redis", icon: "Redis" },
   { display_name: "Salesforce", name: "salesforce", icon: "Salesforce" },
   { display_name: "SambaNova", name: "sambanova", icon: "SambaNova" },
+  { display_name: "Scaleway", name: "scaleway", icon: "Scaleway" },
   { display_name: "ScrapeGraph AI", name: "scrapegraph", icon: "ScrapeGraph" },
   { display_name: "SearchApi", name: "searchapi", icon: "SearchAPI" },
   { display_name: "SerpApi", name: "serpapi", icon: "SerpSearch" },
