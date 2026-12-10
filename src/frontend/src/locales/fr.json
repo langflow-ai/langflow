@@ -2211,6 +2211,8 @@
   "settings.migration.error.dbCountMismatch": "La base de données de la nouvelle instance contient une copie antérieure qui ne correspond plus à cette instance. Copier de nouveau dans cette base ne corrige rien. Enregistrez une base de données neuve et vide dans « {{step}} », puis copiez à nouveau.",
   "settings.migration.error.orphansNoRule": "Certaines lignes renvoient à des éléments supprimés et ne peuvent pas être écartées sans risque. Téléchargez le journal de migration et contactez l'assistance.",
   "settings.migration.error.valueRejected": "Certaines valeurs ne peuvent pas être stockées dans PostgreSQL. Téléchargez le journal de migration et contactez l'assistance.",
+  "settings.migration.error.valuesUnderFallbackKey": "Some stored secrets still use an old key. Run 'langflow secrets reencrypt' to move them to the current key, then copy again.",
+  "settings.migration.error.fallbackCheckFailed": "This instance couldn't check its stored secrets against its old keys, so the copy didn't start. Try again. If it keeps failing, download the migration record.",
   "settings.migration.copy.body": "Un essai indique ce qui serait copié et ne copie rien. Une nouvelle copie ignore ce qui est déjà en place.",
   "settings.migration.copy.testRun": "Essai",
   "settings.migration.copy.stopBody": "Ce qui a déjà été copié reste en place. Copiez à nouveau pour terminer.",

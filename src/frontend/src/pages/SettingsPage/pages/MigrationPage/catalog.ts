@@ -257,6 +257,9 @@ export const COPY_CODES: Record<string, string> = {
   // that names the store, so it asks only for the variable. The note above this one, kb.postgresNote, says the
   // store changes but not which one, so this line names it before "that database" can refer to it.
   pgvector_env_missing: "kb.postgresEnv",
+  // Some stored values are still under a fallback key, and the copy would carry them to an instance that has none.
+  values_under_fallback_key: "error.valuesUnderFallbackKey",
+  fallback_check_failed: "error.fallbackCheckFailed",
   target_unreachable: "error.targetUnreachable",
   target_not_empty: "error.dbTargetNotEmpty",
   // The destination holds an earlier copy, and this instance lost a row since. Only a new, empty one takes a copy.

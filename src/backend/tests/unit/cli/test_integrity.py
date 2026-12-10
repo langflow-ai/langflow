@@ -19,7 +19,7 @@ import anyio
 import pytest
 import sqlalchemy as sa
 from cryptography.fernet import Fernet
-from langflow.cli.integrity import _FERNET_PREFIX, check_instance, open_instance
+from langflow.cli.integrity import _FERNET_PREFIX, check_instance, count_values_under_fallback, open_instance
 from langflow.services.database.models.api_key.model import ApiKey
 from langflow.services.database.models.auth.authz import AuthzRole, AuthzRoleAssignment, CasbinRule
 from langflow.services.database.models.file.model import File
@@ -33,6 +33,7 @@ from langflow.services.variable.constants import CREDENTIAL_TYPE
 from lfx.base.knowledge_bases.backends import create_backend
 from lfx.base.knowledge_bases.backends.base import IngestedDocument
 from lfx.base.knowledge_bases.backends.sqlite import SQLiteStorageContext
+from pydantic import SecretStr
 from sqlmodel import select
 
 if TYPE_CHECKING:
@@ -928,3 +929,58 @@ def test_readonly_cli_preserves_a_future_revision_sqlite_database(tmp_path, comm
     assert "zz_future_revision" in result.stdout
     assert database.read_bytes() == before
     assert not list(tmp_path.glob("future.db-*"))
+
+
+def _under_fallback_key(monkeypatch: pytest.MonkeyPatch, plaintext: str = "sk-old") -> str:
+    """Name a fallback key and return a ciphertext only that key opens."""
+    from langflow.services.secrets.crypto import encrypt_with_key
+
+    fallback = Fernet.generate_key().decode()
+    monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(fallback))
+    return encrypt_with_key(plaintext, fallback)
+
+
+@pytest.fixture
+def user(active_user, storage_dir, kb_root):  # noqa: ARG001
+    """The user the credentials checks run for, with local storage and knowledge bases under tmp."""
+    return active_user
+
+
+@pytest.mark.usefixtures("user")
+class TestCredentialsUnderFallbackKeys:
+    async def test_check_credentials_counts_fallback_values_as_readable(self, user, monkeypatch):
+        old = _under_fallback_key(monkeypatch)
+        await _add(Variable(name=f"OLD_{uuid.uuid4().hex[:6]}", value=old, type=CREDENTIAL_TYPE, user_id=user.id))
+
+        check = _check(await check_instance(), "credentials")
+
+        assert check.status == "ok"
+        assert "1 open only with a fallback key" in check.summary
+
+    async def test_an_unusable_fallback_fails_the_check_by_position(self, monkeypatch):
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr("x" * 40))
+
+        check = _check(await check_instance(), "credentials")
+
+        assert check.status == "fail"
+        assert "fallback 1" in check.summary
+        assert "x" * 40 not in check.summary
+
+    async def test_no_fallbacks_keeps_the_summary(self):
+        check = _check(await check_instance(), "credentials")
+
+        assert check.status == "ok"
+        assert "fallback" not in check.summary
+
+    async def test_count_values_under_fallback(self, user, monkeypatch):
+        old = _under_fallback_key(monkeypatch)
+        async with session_scope() as session:
+            assert await count_values_under_fallback(session) == 0
+        await _add(Variable(name=f"OLD_{uuid.uuid4().hex[:6]}", value=old, type=CREDENTIAL_TYPE, user_id=user.id))
+
+        async with session_scope() as session:
+            assert await count_values_under_fallback(session) == 1
+
+    async def test_count_is_zero_without_fallbacks(self):
+        async with session_scope() as session:
+            assert await count_values_under_fallback(session) == 0

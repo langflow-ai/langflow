@@ -248,6 +248,7 @@ describe("COPY_CODES", () => {
       "count_mismatch",
       "crashed",
       "destination_changed",
+      "fallback_check_failed",
       "interrupted",
       "locked",
       "new_instance_started",
@@ -259,6 +260,7 @@ describe("COPY_CODES", () => {
       "target_not_empty",
       "target_unreachable",
       "value_rejected",
+      "values_under_fallback_key",
     ]);
     expect(
       Object.values(COPY_CODES).filter(

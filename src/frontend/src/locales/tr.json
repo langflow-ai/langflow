@@ -825,6 +825,8 @@
   "settings.migration.error.dbCountMismatch": "Yeni örneğin veritabanında, artık bu örnekle eşleşmeyen eski bir kopya var. Yeniden kopyalamak bunu düzeltemez. '{{step}}' adımında yeni ve boş bir veritabanı kaydedin, ardından yeniden kopyalayın.",
   "settings.migration.error.orphansNoRule": "Bazı satırlar silinmiş öğeleri gösteriyor ve güvenle dışarıda bırakılamaz. Taşıma kaydını indirip destek ekibine başvurun.",
   "settings.migration.error.valueRejected": "Bazı değerler PostgreSQL'de saklanamıyor. Taşıma kaydını indirip destek ekibine başvurun.",
+  "settings.migration.error.valuesUnderFallbackKey": "Some stored secrets still use an old key. Run 'langflow secrets reencrypt' to move them to the current key, then copy again.",
+  "settings.migration.error.fallbackCheckFailed": "This instance couldn't check its stored secrets against its old keys, so the copy didn't start. Try again. If it keeps failing, download the migration record.",
   "settings.migration.copy.body": "Deneme çalıştırması neyin kopyalanacağını gösterir ve hiçbir şey kopyalamaz. Yeniden kopyalamak, zaten var olanları atlar.",
   "settings.migration.copy.testRun": "Deneme çalıştırması",
   "settings.migration.copy.stopBody": "Şimdiye kadar kopyalananlar yerinde kalır. Tamamlamak için yeniden kopyalayın.",

@@ -461,6 +461,25 @@ class TestTargetKey:
         assert "before its first start" in check.summary
         assert any(p.startswith("variable.value row ") for p in check.problems)
 
+    async def test_target_key_check_ignores_current_fallbacks(self, safe_superuser, monkeypatch):
+        from langflow.services.secrets.crypto import encrypt_with_key
+
+        old = Fernet.generate_key().decode()
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(old))
+        await _add(
+            Variable(
+                name=f"KEY_{uuid.uuid4().hex[:6]}",
+                value=encrypt_with_key("sk-old", old),
+                type=CREDENTIAL_TYPE,
+                user_id=safe_superuser.id,
+            )
+        )
+
+        check = _check(await run_preflight(target_secret_key=_current_key()), "target key")
+
+        assert check.status == "fail"
+        assert any(p.startswith("variable.value row ") for p in check.problems)
+
     async def test_no_target_key_is_a_warning(self, safe_superuser):  # noqa: ARG002
         assert _check(await run_preflight(), "target key").status == "warn"
 

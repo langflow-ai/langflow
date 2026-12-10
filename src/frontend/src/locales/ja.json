@@ -2211,6 +2211,8 @@
   "settings.migration.error.dbCountMismatch": "新しいインスタンスのデータベースには、このインスタンスと一致しなくなった以前のコピーが残っています。同じデータベースにコピーし直しても解決しません。「{{step}}」で新しい空のデータベースを保存してから、もう一度コピーしてください。",
   "settings.migration.error.orphansNoRule": "一部の行は削除された項目を参照しており、安全に除外できません。移行記録をダウンロードして、サポートにお問い合わせください。",
   "settings.migration.error.valueRejected": "一部の値は PostgreSQL に保存できません。移行記録をダウンロードして、サポートにお問い合わせください。",
+  "settings.migration.error.valuesUnderFallbackKey": "Some stored secrets still use an old key. Run 'langflow secrets reencrypt' to move them to the current key, then copy again.",
+  "settings.migration.error.fallbackCheckFailed": "This instance couldn't check its stored secrets against its old keys, so the copy didn't start. Try again. If it keeps failing, download the migration record.",
   "settings.migration.copy.body": "テスト実行では、コピーされる内容を確認するだけで何もコピーしません。もう一度コピーすると、すでにあるものはスキップされます。",
   "settings.migration.copy.testRun": "テスト実行",
   "settings.migration.copy.stopBody": "ここまでにコピーしたものはそのまま残ります。残りはもう一度コピーしてください。",
