@@ -2,16 +2,20 @@
 
 import json
 import os
+import warnings
 from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
 from langflow.services.auth.keyring import secret_key_id
-from langflow.services.secrets import online
+from langflow.services.database.models.user.model import User
+from langflow.services.secrets import online, rotation
 from langflow.services.secrets.crypto import decrypt_sso_secret_with_key, decrypt_with_key, encrypt_with_key
 from langflow.services.secrets.online import reencrypt
 from langflow.services.secrets.rotation import RotationError, SecretLocation, audit
-from sqlalchemy import JSON, MetaData, Table, Text, cast, create_engine, inspect, select, text
+from sqlalchemy import JSON, MetaData, Table, Text, cast, create_engine, event, inspect, select, text
+from sqlalchemy.exc import SAWarning
+from sqlmodel import Session
 
 OVERRIDES = '{"version":1,"overrides":{"globals":{"secret":"x"}}}'
 
@@ -327,6 +331,90 @@ def test_reencrypt_sanitizes_unexpected_errors(engine, keys, monkeypatch):
     assert new not in str(exc.value)
     assert "private-0" not in str(exc.value)
     assert exc.value.__suppress_context__
+
+
+def test_reencrypt_commits_each_row_on_its_own(engine, keys):
+    """A write that fails partway keeps every row already written, and the error says a rerun is safe."""
+    old, new, _ = keys
+    updates = []
+
+    def fail_second_update(_conn, _cursor, statement, *_args):
+        if statement.lstrip().upper().startswith("UPDATE"):
+            updates.append(statement)
+            if len(updates) == 2:
+                msg = f"driver detail {new} private-1"
+                raise RuntimeError(msg)
+
+    event.listen(engine, "before_cursor_execute", fail_second_update)
+    try:
+        with pytest.raises(RotationError) as exc:
+            reencrypt(engine=engine, active_key=new, fallback_keys=(old,))
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_second_update)
+
+    # Rows are written in primary key order: row 0 committed before row 1's write failed.
+    assert decrypt_with_key(scalar(engine, "SELECT value FROM variable WHERE id = '0'"), new) == "private-0"
+    assert decrypt_with_key(scalar(engine, "SELECT value FROM variable WHERE id = '1'"), old) == "private-1"
+    assert str(exc.value) == (
+        "Secret re-encryption failed. Check the database configuration and schema. Re-running it is safe."
+    )
+    assert exc.value.__suppress_context__
+
+    report = reencrypt(engine=engine, active_key=new, fallback_keys=(old,))
+
+    assert report.reencrypted == 12
+    assert report.audit.under_fallback == 0
+
+
+@pytest.fixture
+def app_user_table(tmp_path, keys):
+    """The app's own ``user`` table, with its ``ix_user_username_lower`` expression index and one fallback value."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'app.db'}")
+    User.__table__.create(engine)
+    with Session(engine) as session:
+        session.add(User(username="owner", password="hashed", store_api_key=encrypt_with_key("private-store", keys[0])))  # noqa: S106
+        session.commit()
+    # SQLite reflection skips expression indexes, so read the schema table to see that it exists.
+    assert scalar(engine, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'ix_user_username_lower'") == 1
+    yield engine
+    engine.dispose()
+
+
+@pytest.mark.parametrize("command", ["audit", "reencrypt"])
+def test_reflecting_the_user_expression_index_emits_no_warning(app_user_table, keys, command):
+    old, new, _ = keys
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        if command == "audit":
+            with app_user_table.connect() as conn:
+                report = audit(conn, new, fallbacks=(old,))
+            expected = {secret_key_id(old): 1}
+        else:
+            report = reencrypt(engine=app_user_table, active_key=new, fallback_keys=(old,)).audit
+            expected = {secret_key_id(new): 1}
+
+    assert [str(item.message) for item in caught if issubclass(item.category, SAWarning)] == []
+    assert report.by_key == expected
+
+
+def test_reflection_keeps_other_sqlalchemy_warnings(app_user_table, monkeypatch):
+    real_table = rotation.Table
+
+    def table_with_warnings(*args, **kwargs):
+        warnings.warn("Skipped unsupported reflection of expression-based index ix_other", SAWarning, stacklevel=2)
+        warnings.warn("Some other reflection problem", SAWarning, stacklevel=2)
+        return real_table(*args, **kwargs)
+
+    monkeypatch.setattr(rotation, "Table", table_with_warnings)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with app_user_table.connect() as conn:
+            present = rotation._reflect_present(conn, rotation.LOCATIONS)
+
+    assert [table.name for table, _ in present] == ["user"]
+    assert [str(item.message) for item in caught if issubclass(item.category, SAWarning)] == [
+        "Some other reflection problem"
+    ]
 
 
 def _postgres_url(raw):

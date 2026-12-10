@@ -1,8 +1,9 @@
 """Re-encrypt values held under fallback keys while Langflow keeps serving and writing.
 
-Each row is read outside any write transaction and written back with a
-compare-and-swap, so a value an app process changed after the read is never
-overwritten. Whole passes repeat until one changes and misses nothing.
+Each row is read outside any write transaction and written back in its own
+short transaction with a compare-and-swap, so a value an app process changed
+after the read is never overwritten, and a run that fails partway keeps every
+row it already wrote. Whole passes repeat until one changes and misses nothing.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from cryptography.fernet import Fernet
-from sqlalchemy import JSON, MetaData, Table, Text, cast, inspect, select, update
+from sqlalchemy import JSON, Table, Text, cast, select, update
 
 from langflow.services.secrets.crypto import encrypt_sso_secret_with_key, encrypt_with_key, ensure_valid_key
 from langflow.services.secrets.rotation import (
@@ -26,6 +27,7 @@ from langflow.services.secrets.rotation import (
     _locations,
     _open_path,
     _paths,
+    _reflect_present,
     _set,
     audit,
 )
@@ -85,7 +87,10 @@ def _replacement(location: SecretLocation, as_text: str, keys: Sequence[str], *,
 def _reencrypt_location(
     engine: Engine, table: Table, location: SecretLocation, keys: Sequence[str], batch_size: int
 ) -> _PassResult:
-    """Page through one location by primary key; read outside, then write each page in one short transaction."""
+    """Page through one location by primary key, reading outside any write transaction.
+
+    Each changed row is written in its own short transaction, so no lock outlives one row's write.
+    """
     primary_key = table.c[location.primary_key]
     column = table.c[location.column]
     json_column = isinstance(column.type, JSON)
@@ -102,25 +107,22 @@ def _reencrypt_location(
         if not rows:
             break
         last = rows[-1][0]
-        writes = []
         for row_id, as_text in rows:
             if as_text is None or as_text == "":
                 continue
             replacement, moved = _replacement(location, as_text, keys, json_column=json_column)
-            if moved:
-                writes.append((row_id, as_text, replacement, moved))
-        if writes:
+            if not moved:
+                continue
             with engine.begin() as conn:
-                for row_id, as_text, replacement, moved in writes:
-                    result = conn.execute(
-                        update(table)
-                        .where(primary_key == row_id, cast(column, Text) == as_text)
-                        .values({location.column: replacement})
-                    )
-                    if result.rowcount:
-                        reencrypted += moved
-                    else:
-                        misses += 1
+                result = conn.execute(
+                    update(table)
+                    .where(primary_key == row_id, cast(column, Text) == as_text)
+                    .values({location.column: replacement})
+                )
+            if result.rowcount:
+                reencrypted += moved
+            else:
+                misses += 1
         if len(rows) < batch_size:
             break
     return _PassResult(reencrypted, misses)
@@ -128,18 +130,8 @@ def _reencrypt_location(
 
 def _run_pass(engine: Engine, keys: Sequence[str], locations: Sequence[SecretLocation], batch_size: int) -> _PassResult:
     """Make one full pass over every location, skipping tables absent from the database."""
-    metadata = MetaData()
-    present: list[tuple[Table, SecretLocation]] = []
     with engine.connect() as conn:
-        available = set(inspect(conn).get_table_names())
-        for location in locations:
-            if location.table not in available:
-                continue
-            table = Table(location.table, metadata, autoload_with=conn, extend_existing=True)
-            if location.column not in table.c or location.primary_key not in table.c:
-                msg = "A secret storage table is missing an expected column."
-                raise RotationError(msg)
-            present.append((table, location))
+        present = _reflect_present(conn, locations)
     reencrypted = misses = 0
     for table, location in present:
         result = _reencrypt_location(engine, table, location, keys, batch_size)
@@ -191,6 +183,6 @@ def reencrypt(
     except RotationError:
         raise
     except Exception:  # noqa: BLE001 - sanitize driver and plugin errors that can contain secrets
-        msg = "Secret re-encryption failed. Check the database configuration and schema."
+        msg = "Secret re-encryption failed. Check the database configuration and schema. Re-running it is safe."
         raise RotationError(msg) from None
     return ReencryptReport(passes=passes, reencrypted=reencrypted, misses=misses, audit=report)

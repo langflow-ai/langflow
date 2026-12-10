@@ -341,7 +341,7 @@ def test_reencrypt_sanitizes_unexpected_errors(database, keys, monkeypatch):
 
     assert result.exit_code == 1, result.output
     assert json.loads(result.output) == {
-        "error": "Secret re-encryption failed. Check the database configuration and schema."
+        "error": "Secret re-encryption failed. Check the database configuration and schema. Re-running it is safe."
     }
     for key in keys:
         assert key not in result.output

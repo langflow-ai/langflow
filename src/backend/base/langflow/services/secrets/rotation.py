@@ -10,6 +10,7 @@ import copy
 import hashlib
 import hmac
 import json
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib.metadata import entry_points
@@ -20,6 +21,7 @@ from uuid import uuid4
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import MetaData, Table, inspect, select, update
+from sqlalchemy.exc import SAWarning
 
 from langflow.services.auth.keyring import secret_key_id
 from langflow.services.auth.mcp_encryption import MCP_SECRET_CONFIG_MAPS, _argv_secret_positions
@@ -236,20 +238,37 @@ def _open_path(
     return _Opened(path, plaintext, opened_by)
 
 
+def _reflect_present(conn: Connection, locations: Iterable[SecretLocation]) -> list[tuple[Table, SecretLocation]]:
+    """Reflect the table behind each location that exists, in order, and skip locations whose table is absent.
+
+    Raises ``RotationError`` when a present table lacks the location's column or primary key.
+    """
+    metadata = MetaData()
+    available = set(inspect(conn).get_table_names())
+    present: list[tuple[Table, SecretLocation]] = []
+    for location in locations:
+        if location.table not in available:
+            continue
+        with warnings.catch_warnings():
+            # SQLite cannot reflect an expression index such as ``ix_user_username_lower``. Secret columns never
+            # need it, so drop only that warning and let every other reflection warning through.
+            warnings.filterwarnings(
+                "ignore", message="Skipped unsupported reflection of expression-based index", category=SAWarning
+            )
+            table = Table(location.table, metadata, autoload_with=conn, extend_existing=True)
+        if location.column not in table.c or location.primary_key not in table.c:
+            msg = "A secret storage table is missing an expected column."
+            raise RotationError(msg)
+        present.append((table, location))
+    return present
+
+
 def _scan(
     conn: Connection, keys: Sequence[str], locations: Iterable[SecretLocation], *, new_key: str | None = None
 ) -> AuditReport:
     report = AuditReport()
     key_ids = [secret_key_id(key) for key in keys]
-    metadata = MetaData()
-    available = set(inspect(conn).get_table_names())
-    for location in locations:
-        if location.table not in available:
-            continue
-        table = Table(location.table, metadata, autoload_with=conn, extend_existing=True)
-        if location.column not in table.c or location.primary_key not in table.c:
-            msg = "A secret storage table is missing an expected column."
-            raise RotationError(msg)
+    for table, location in _reflect_present(conn, locations):
         statement = select(table.c[location.primary_key], table.c[location.column])
         if location.selector == "credential":
             statement = statement.where(table.c.type == "Credential")

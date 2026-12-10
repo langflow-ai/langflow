@@ -181,7 +181,9 @@ def reencrypt_command(
     database_url_env: Annotated[
         str, typer.Option(help="Name of the environment variable containing a synchronous database URL.")
     ] = "LANGFLOW_MIGRATION_TARGET_URL",
-    batch_size: Annotated[int, typer.Option(min=1, help="Rows read and written per short transaction.")] = 200,
+    batch_size: Annotated[
+        int, typer.Option(min=1, help="Rows read per batch. Each changed row is written in its own short transaction.")
+    ] = 200,
 ) -> None:
     """Move values under fallback keys to the active key while Langflow serves; exit 0 once none remain."""
     engine = None
@@ -209,7 +211,11 @@ def reencrypt_command(
     except typer.Exit:
         raise
     except Exception:  # noqa: BLE001 - sanitize driver and plugin errors that can contain secrets
-        _failure(RotationError("Secret re-encryption failed. Check the database configuration and schema."))
+        _failure(
+            RotationError(
+                "Secret re-encryption failed. Check the database configuration and schema. Re-running it is safe."
+            )
+        )
     finally:
         if engine is not None:
             engine.dispose()
