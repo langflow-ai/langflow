@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 import pytest
 from cryptography.fernet import Fernet
@@ -12,6 +13,12 @@ from sqlalchemy import create_engine, text
 from typer.testing import CliRunner
 
 PLAIN_AUDIT_KEYS = {"encrypted", "failures", "plaintext", "rotation_id"}
+# Typer colors its usage errors whenever GITHUB_ACTIONS is set, which splits an option name across escape codes.
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> str:
+    return _ANSI_ESCAPE.sub("", text)
 
 
 @pytest.fixture(autouse=True)
@@ -144,7 +151,7 @@ def test_require_active_requires_expected_key_id(database, keys, monkeypatch):
     database(keys[1])
     result = run(monkeypatch, keys, "--require-active", "--expect-fallback-key-id", secret_key_id(keys[0]), active=1)
     assert result.exit_code == 2, result.output
-    assert "--expect-active-key-id" in result.output
+    assert "--expect-active-key-id" in _plain(result.output)
 
 
 def test_plain_audit_still_exits_1_on_unreadable(database, keys, monkeypatch):
@@ -294,7 +301,7 @@ def test_reencrypt_requires_expected_key_id(database, keys, monkeypatch):
     database(keys[0])
     result = reencrypt(monkeypatch, keys)
     assert result.exit_code == 2, result.output
-    assert "--expect-active-key-id" in result.output
+    assert "--expect-active-key-id" in _plain(result.output)
 
 
 def test_reencrypt_rejects_batch_size_below_1(database, keys, monkeypatch):
@@ -302,7 +309,7 @@ def test_reencrypt_rejects_batch_size_below_1(database, keys, monkeypatch):
     before = stored_values()
     result = reencrypt(monkeypatch, keys, "--expect-active-key-id", secret_key_id(keys[1]), "--batch-size", "0")
     assert result.exit_code == 2, result.output
-    assert "--batch-size" in result.output
+    assert "--batch-size" in _plain(result.output)
     assert stored_values() == before
 
 
@@ -503,7 +510,7 @@ def test_gate_requires_expected_fallback_key_id(database, keys, monkeypatch, eng
     database(keys[0])
     result = gate(monkeypatch, keys, command)
     assert result.exit_code == 2, result.output
-    assert "--expect-fallback-key-id" in result.output
+    assert "--expect-fallback-key-id" in _plain(result.output)
     assert engine_calls == []
 
 
