@@ -44,6 +44,21 @@ if TYPE_CHECKING:
 DEFAULT_FLOW_NAME = "Assistant Flow"
 
 
+async def _discard_provisional_flow(session: AsyncSession, flow: Flow) -> None:
+    """Best-effort removal of a flow this run created; never masks the run's own error."""
+    # Read the id first: rollback expires the instance, and touching an expired
+    # attribute on an AsyncSession triggers sync IO (greenlet_spawn error).
+    flow_id = flow.id
+    try:
+        await session.rollback()
+        row = await session.get(Flow, flow_id)
+        if row is not None:
+            await session.delete(row)
+            await session.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("assistant.provisional_flow.discard_failed flow_id=%s", flow_id, exc_info=True)
+
+
 async def _ensure_flow(session: AsyncSession, user_id: UUID, flow_id: str | None) -> tuple[Flow, bool]:
     if flow_id:
         try:
@@ -225,38 +240,45 @@ async def run_assistant_and_persist(
     )
     # raw_cause on SSE error details is superuser-only; use the authenticated
     # actor's DB role read above before the long-running stream releases this transaction.
-    with scoped_model_provider_policy_for_flow(
-        flow,
-        user_id=user_id,
-        is_superuser=is_superuser,
-    ):
-        # Resolve provider authorization before credential reads, then retain
-        # the same trusted scope while the Assistant builds and verifies the
-        # working graph.
-        ctx = await _resolve_assistant_context(request, user_id, session)
-
-        # The agent loop below can run for minutes; end the read transaction now
-        # so it doesn't pin a pooled connection (Postgres: idle-in-transaction)
-        # for the whole run (#14445). Persistence re-reads under a fresh short
-        # transaction (the FOR UPDATE below), so the lock ordering is preserved.
-        await release_db_transaction(session)
-
-        stream = execute_flow_with_validation_streaming(
-            flow_filename=LANGFLOW_ASSISTANT_FLOW,
-            input_value=instruction,
-            global_variables=ctx.global_vars,
-            max_retries=ctx.max_retries,
-            user_id=str(user_id),
-            session_id=ctx.session_id,
-            provider=ctx.provider,
-            model_name=ctx.model_name,
-            api_key_var=ctx.api_key_name,
-            apply_edits_immediately=True,
+    try:
+        with scoped_model_provider_policy_for_flow(
+            flow,
+            user_id=user_id,
             is_superuser=is_superuser,
-        )
-        canvas, working_snapshot, result_text, error_text, field_edits = await _consume_stream(
-            stream, flow.data, on_progress
-        )
+        ):
+            # Resolve provider authorization before credential reads, then retain
+            # the same trusted scope while the Assistant builds and verifies the
+            # working graph.
+            ctx = await _resolve_assistant_context(request, user_id, session)
+
+            # The agent loop below can run for minutes; end the read transaction now
+            # so it doesn't pin a pooled connection (Postgres: idle-in-transaction)
+            # for the whole run (#14445). Persistence re-reads under a fresh short
+            # transaction (the FOR UPDATE below), so the lock ordering is preserved.
+            await release_db_transaction(session)
+
+            stream = execute_flow_with_validation_streaming(
+                flow_filename=LANGFLOW_ASSISTANT_FLOW,
+                input_value=instruction,
+                global_variables=ctx.global_vars,
+                max_retries=ctx.max_retries,
+                user_id=str(user_id),
+                session_id=ctx.session_id,
+                provider=ctx.provider,
+                model_name=ctx.model_name,
+                api_key_var=ctx.api_key_name,
+                apply_edits_immediately=True,
+                is_superuser=is_superuser,
+            )
+            canvas, working_snapshot, result_text, error_text, field_edits = await _consume_stream(
+                stream, flow.data, on_progress
+            )
+    except BaseException:
+        if created_new:
+            # The run failed (no model provider, cancelled, crashed) before it
+            # could build anything: don't leave the provisional flow behind.
+            await _discard_provisional_flow(session, flow)
+        raise
 
     if canvas.changed:
         if not created_new:
@@ -304,6 +326,22 @@ async def run_assistant_and_persist(
         session.add(flow)
         await session.commit()
         await _save_flow_to_fs(flow, user_id, get_storage_service())
+    elif created_new:
+        # A run that only answered (listed flows, scheduled a run, explained
+        # something) built nothing on the provisional canvas. Leaving it would
+        # litter the project with an empty "Untitled" flow per question.
+        await session.delete(flow)
+        await session.commit()
+        return {
+            "flow_id": None,
+            "link": None,
+            "result": result_text or error_text,
+            "error": error_text,
+            "flow_changed": False,
+            "session_id": ctx.session_id,
+            "provider": ctx.provider,
+            "model_name": ctx.model_name,
+        }
 
     return {
         "flow_id": str(flow.id),

@@ -1,8 +1,12 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
+import {
+  CHIP_TAB_CLASS,
+  HeaderSearch,
+  ShellHeader,
+} from "@/components/core/shellHeader";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getAxiosErrorDetail } from "@/controllers/API/helpers/get-axios-error-message";
 import type { ConnectionRead } from "@/controllers/API/queries/connections";
@@ -215,13 +219,6 @@ export default function ConnectionsPage() {
   // `view`, and Radix only renders the children of the selected TabsContent.
   const connectionsPanel = (
     <div className="flex flex-col gap-6">
-      <Input
-        placeholder={t("connections.search")}
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-        className="max-w-sm"
-        data-testid="connections-search"
-      />
       {connectionsQuery.isLoading ? (
         <p className="text-sm text-muted-foreground">
           {t("connections.loading")}
@@ -254,8 +251,17 @@ export default function ConnectionsPage() {
         title={t("connections.title")}
         description={t("connections.subtitle")}
       >
+        {!activeExtra && (
+          <HeaderSearch
+            value={search}
+            onChange={setSearch}
+            placeholder={t("connections.search")}
+            testId="connections-search"
+          />
+        )}
         <Button
           size="sm"
+          className="h-8 rounded-full px-3.5"
           onClick={() => {
             setReauthorizing(undefined);
             setDialogOpen(true);
@@ -300,22 +306,37 @@ export default function ConnectionsPage() {
         onValueChange={setView}
         className="flex w-full flex-col gap-6"
       >
-        <TabsList aria-label={t("connections.tabs.label")}>
-          <TabsTrigger value="mine">{t("connections.tabs.mine")}</TabsTrigger>
-          <TabsTrigger value="instance">
-            {t("connections.tabs.instance")}
-          </TabsTrigger>
-          {isSuperuser && (
-            <TabsTrigger value="others">
-              {t("connections.tabs.others")}
-            </TabsTrigger>
-          )}
-          {extraTabs.map((tab) => (
-            <TabsTrigger key={tab.value} value={tab.value}>
-              {tab.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        {/* The tab strip sits in the shell's top bar as chips; Radix context
+            reaches it through the portal, so the panels below stay wired. */}
+        <ShellHeader
+          left={
+            <TabsList
+              aria-label={t("connections.tabs.label")}
+              className="h-auto w-auto gap-1 bg-transparent p-0"
+            >
+              <TabsTrigger className={CHIP_TAB_CLASS} value="mine">
+                {t("connections.tabs.mine")}
+              </TabsTrigger>
+              <TabsTrigger className={CHIP_TAB_CLASS} value="instance">
+                {t("connections.tabs.instance")}
+              </TabsTrigger>
+              {isSuperuser && (
+                <TabsTrigger className={CHIP_TAB_CLASS} value="others">
+                  {t("connections.tabs.others")}
+                </TabsTrigger>
+              )}
+              {extraTabs.map((tab) => (
+                <TabsTrigger
+                  key={tab.value}
+                  value={tab.value}
+                  className={CHIP_TAB_CLASS}
+                >
+                  {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          }
+        />
 
         <TabsContent value="mine" className="mt-0">
           {connectionsPanel}

@@ -71,13 +71,19 @@ export const HeaderMenuItems = ({
   position = "left",
   children,
   classNameSize = "w-[20rem]",
+  side,
 }: React.PropsWithChildren<{
   position?: "left" | "right";
   classNameSize?: string;
+  side?: "top" | "bottom";
 }>) => {
   const positionClass = position === "left" ? "left-0" : "right-0";
   return (
-    <DropdownMenuContent className={cn(classNameSize, positionClass)}>
+    <DropdownMenuContent
+      className={cn(classNameSize, positionClass)}
+      side={side}
+      align={side === "top" ? "start" : undefined}
+    >
       {children}
     </DropdownMenuContent>
   );

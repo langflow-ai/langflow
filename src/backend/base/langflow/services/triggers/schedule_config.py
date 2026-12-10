@@ -10,6 +10,8 @@ from croniter import CroniterError, croniter
 
 DEFAULT_TIMEZONE = "UTC"
 CRON_FIELD_COUNT = 5
+#: Upper bound on the message a schedule sends into its flow on every tick.
+MAX_SCHEDULE_INPUT_LENGTH = 10_000
 
 
 class InvalidScheduleError(ValueError):
@@ -48,6 +50,10 @@ def validate_schedule_config(config: dict[str, Any]) -> dict[str, Any]:
         raise InvalidScheduleError(msg)
     if not isinstance(config.get("share_session", False), bool):
         msg = "share_session must be a boolean."
+        raise InvalidScheduleError(msg)
+    input_value = config.get("input_value", "")
+    if not isinstance(input_value, str) or len(input_value) > MAX_SCHEDULE_INPUT_LENGTH:
+        msg = f"input_value must be a string of at most {MAX_SCHEDULE_INPUT_LENGTH} characters."
         raise InvalidScheduleError(msg)
     return {**config, "cron": " ".join(expression.split()), "timezone": zone, "catchup_policy": catchup}
 

@@ -1,65 +1,41 @@
 import { render, screen } from "@testing-library/react";
+import { PAGE_CONTAINER } from "@/components/core/shellHeader";
 import CustomSettingsPageFrame from "./custom-settings-page-frame";
 
-jest.mock("@/components/common/pageLayout", () => ({
-  __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="settings-page-layout">{children}</div>
-  ),
-}));
-
-jest.mock("@/components/core/sidebarComponent", () => ({
-  __esModule: true,
-  default: ({ items }: { items: Array<{ title: string }> }) => (
-    <nav>
-      {items.map((item) => (
-        <span key={item.title}>{item.title}</span>
-      ))}
-    </nav>
-  ),
-}));
-
-jest.mock("@/components/ui/sidebar", () => ({
-  SidebarProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
+const renderFrame = () =>
+  render(
+    <CustomSettingsPageFrame
+      title="Settings"
+      description="Preferences"
+      items={[{ title: "General", href: "/settings/general", icon: null }]}
+    >
+      <div>Settings content</div>
+    </CustomSettingsPageFrame>,
+  );
 
 describe("CustomSettingsPageFrame", () => {
-  it("preserves the community Settings list and content", () => {
-    render(
-      <CustomSettingsPageFrame
-        title="Settings"
-        description="Preferences"
-        items={[{ title: "General", href: "/settings/general", icon: null }]}
-      >
-        <div>Settings content</div>
-      </CustomSettingsPageFrame>,
-    );
+  it("renders only the content: the settings menu lives in the app sidebar", () => {
+    renderFrame();
 
-    expect(screen.getByTestId("settings-page-layout")).toBeInTheDocument();
-    expect(screen.getByText("General")).toBeInTheDocument();
-    const content = screen.getByText("Settings content");
-    expect(content).toBeInTheDocument();
-    expect(content.parentElement).toHaveClass("min-w-0", "overflow-x-clip");
-    expect(content.parentElement?.parentElement).toHaveClass(
-      "min-w-0",
-      "overflow-x-clip",
-    );
+    expect(screen.getByText("Settings content")).toBeInTheDocument();
+    // No duplicate menu or visible page title inside the frame.
+    expect(screen.queryByText("General")).not.toBeInTheDocument();
+    expect(screen.queryByText("Preferences")).not.toBeInTheDocument();
   });
 
-  it("scrolls only the content so the header and the menu stay in view", () => {
-    render(
-      <CustomSettingsPageFrame
-        title="Settings"
-        description="Preferences"
-        items={[{ title: "General", href: "/settings/general", icon: null }]}
-      >
-        <div>Settings content</div>
-      </CustomSettingsPageFrame>,
-    );
+  it("scrolls the content in the same column as every other shell page", () => {
+    renderFrame();
 
     const scroller = screen.getByTestId("settings-content-scroll");
     expect(scroller).toContainElement(screen.getByText("Settings content"));
-    expect(scroller).toHaveClass("min-h-0", "overflow-y-auto");
-    expect(scroller).not.toContainElement(screen.getByText("General"));
+    expect(scroller).toHaveClass(
+      "min-h-0",
+      "overflow-y-auto",
+      "overflow-x-clip",
+    );
+    const column = screen.getByText("Settings content").parentElement;
+    for (const className of PAGE_CONTAINER.split(" ")) {
+      expect(column).toHaveClass(className);
+    }
   });
 });

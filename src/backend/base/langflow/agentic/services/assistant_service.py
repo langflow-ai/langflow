@@ -762,7 +762,15 @@ async def execute_flow_with_validation_streaming(
     # already seeded into the working-flow ContextVar by
     # _get_current_flow_summary above — reset it here so it doesn't leak
     # to the next request on this asyncio task.
-    if intent_result.intent == "off_topic":
+    # The general chat (platform tools bound) also manages flows, agents and
+    # schedules, which the intent classifier knows nothing about: "schedule my
+    # report every Monday" reads as off-topic or a plain question. Send those
+    # to the agent that holds the platform tools instead of refusing them.
+    from langflow.agentic.services.platform_tools import current_platform_client
+
+    platform_mode = current_platform_client.get() is not None
+    platform_question = platform_mode and intent_result.intent in {"question", "off_topic"}
+    if intent_result.intent == "off_topic" and not platform_mode:
         logger.info("Off-topic request detected, returning refusal")
         reset_working_flow()
         yield _complete({"result": OFF_TOPIC_REFUSAL_MESSAGE})
@@ -937,7 +945,7 @@ async def execute_flow_with_validation_streaming(
     # Build-flow and manage_files both route to the FlowBuilderAssistant —
     # they share the same toolkit (canvas tools + filesystem). The step label
     # and the SSE drain semantics differ but the underlying agent does not.
-    if is_flow_request or is_document_request or is_run_request:
+    if is_flow_request or is_document_request or is_run_request or platform_question:
         flow_filename = FLOW_BUILDER_ASSISTANT_FLOW
 
     # Canvas-mutating turn: snapshot the flow BEFORE the agent runs so the user

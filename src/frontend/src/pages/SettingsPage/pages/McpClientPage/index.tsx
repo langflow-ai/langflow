@@ -2,10 +2,10 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
+import { CHIP_TAB_CLASS, ShellHeader } from "@/components/core/shellHeader";
 import { Button } from "@/components/ui/button";
 import { customGetHostProtocol } from "@/customization/utils/custom-get-host-protocol";
 import SettingsPageHeader from "@/pages/SettingsPage/components/SettingsPageHeader";
-import { cn } from "@/utils/utils";
 
 type AgentTab = "bob" | "claude-code";
 
@@ -123,57 +123,53 @@ export default function McpClientPage() {
       />
 
       <div className="flex flex-col gap-4">
-        <div
-          role="tablist"
-          aria-label={t("settings.mcpClient.agentTablistLabel")}
-          // overflow-x-auto: tab labels are text-nowrap, so at a 320px
-          // viewport the last tab would clip off-screen with no way to reach
-          // it (WCAG 1.4.10); a scrollable strip keeps every tab reachable
-          // without wrapping the underline row.
-          className="flex flex-row justify-start overflow-x-auto border-b border-border"
-        >
-          {agents.map((agent, index) => {
-            const isSelected = selectedAgent === agent.id;
-            return (
-              <Button
-                unstyled
-                key={agent.id}
-                ref={(el) => {
-                  tabRefs.current[index] = el;
-                }}
-                role="tab"
-                id={`mcp-client-tab-${agent.id}`}
-                aria-selected={isSelected}
-                aria-controls="mcp-client-tabpanel"
-                // Roving tabindex: only the active tab is a tab stop; arrows
-                // move within the tablist.
-                tabIndex={isSelected ? 0 : -1}
-                className={cn(
-                  // No fixed height: the icon/text used to overflow the h-6
-                  // box invisibly, and the scrollable tablist would clip it.
-                  // Inset focus outline: the tab fills the scroll container's
-                  // padding box, so the global +2px outline would be clipped.
-                  "flex flex-row items-end gap-2 text-nowrap border-b-2 border-b-transparent px-3 py-2 text-[13px] font-medium focus-visible:-outline-offset-2",
-                  isSelected
-                    ? "border-b-2 border-black dark:border-b-white"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                onClick={() => {
-                  setSelectedAgent(agent.id);
-                  setCopiedKey(null);
-                }}
-                onKeyDown={(event) => handleTabKeyDown(event, index)}
-              >
-                <ForwardedIconComponent
-                  name={agent.icon}
-                  className="h-4 w-4"
-                  aria-hidden="true"
-                />
-                <span>{agent.title}</span>
-              </Button>
-            );
-          })}
-        </div>
+        {/* The agent picker lives in the shell's top bar as chips. */}
+        <ShellHeader
+          left={
+            <div
+              role="tablist"
+              aria-label={t("settings.mcpClient.agentTablistLabel")}
+              // overflow-x-auto: tab labels are text-nowrap, so at a 320px
+              // viewport the last tab would clip off-screen with no way to reach
+              // it (WCAG 1.4.10); a scrollable strip keeps every tab reachable.
+              className="flex flex-row items-center justify-start gap-1 overflow-x-auto"
+            >
+              {agents.map((agent, index) => {
+                const isSelected = selectedAgent === agent.id;
+                return (
+                  <Button
+                    unstyled
+                    key={agent.id}
+                    ref={(el) => {
+                      tabRefs.current[index] = el;
+                    }}
+                    role="tab"
+                    id={`mcp-client-tab-${agent.id}`}
+                    aria-selected={isSelected}
+                    aria-controls="mcp-client-tabpanel"
+                    // Roving tabindex: only the active tab is a tab stop; arrows
+                    // move within the tablist.
+                    tabIndex={isSelected ? 0 : -1}
+                    // Chip tabs, as in the app's top bar.
+                    className={CHIP_TAB_CLASS}
+                    onClick={() => {
+                      setSelectedAgent(agent.id);
+                      setCopiedKey(null);
+                    }}
+                    onKeyDown={(event) => handleTabKeyDown(event, index)}
+                  >
+                    <ForwardedIconComponent
+                      name={agent.icon}
+                      className="h-4 w-4"
+                      aria-hidden="true"
+                    />
+                    <span>{agent.title}</span>
+                  </Button>
+                );
+              })}
+            </div>
+          }
+        />
 
         <div
           role="tabpanel"

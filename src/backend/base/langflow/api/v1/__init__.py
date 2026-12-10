@@ -1,4 +1,5 @@
 from langflow.api.v1.a2a import router as a2a_router
+from langflow.api.v1.agents import router as agents_router
 from langflow.api.v1.api_key import router as api_key_router
 from langflow.api.v1.audits import router as audits_router
 from langflow.api.v1.authz_audit import router as authz_audit_router
@@ -35,6 +36,7 @@ from langflow.api.v1.openai_responses import router as openai_responses_router
 from langflow.api.v1.policy_bundle import router as policy_bundle_router
 from langflow.api.v1.projects import router as projects_router
 from langflow.api.v1.projects_audits import router as projects_audits_router
+from langflow.api.v1.schedules import router as schedules_router
 from langflow.api.v1.starter_projects import router as starter_projects_router
 from langflow.api.v1.store import router as store_router
 from langflow.api.v1.traces import router as traces_router
@@ -47,6 +49,7 @@ from langflow.api.v1.voice_mode import router as voice_mode_router
 
 __all__ = [
     "a2a_router",
+    "agents_router",
     "api_key_router",
     "audits_router",
     "authz_audit_router",
@@ -83,6 +86,7 @@ __all__ = [
     "policy_bundle_router",
     "projects_audits_router",
     "projects_router",
+    "schedules_router",
     "starter_projects_router",
     "store_router",
     "traces_router",

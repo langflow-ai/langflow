@@ -565,7 +565,41 @@ async def build_toolkit() -> list:
         else:
             tools.append(tool)
 
+    # General chat only: platform tools (flows, agents, schedules) bound to the
+    # caller. Empty when no caller client is bound, e.g. the canvas panel.
+    from langflow.agentic.services.platform_tools import build_platform_tools
+
+    tools.extend(build_platform_tools(exclude={tool.name for tool in tools}))
     return tools
+
+
+def _has_platform_tools(tools: list) -> bool:
+    from langflow.agentic.services.platform_tools import PLATFORM_TOOL_NAMES
+
+    return any(getattr(tool, "name", None) in PLATFORM_TOOL_NAMES for tool in tools)
+
+
+PLATFORM_PROMPT = """
+
+## Platform tools (general chat)
+
+You are also the user's general Langflow assistant here, not only a canvas
+builder. When the request is about the user's EXISTING work, use the platform
+tools instead of building anything:
+
+- `list_flows` / `list_agents`: find flows and agents by name before acting on
+  them. Never guess a UUID; look it up.
+- `set_agent_profile`: after you build a chat flow meant as an agent, give it a
+  name, tagline, avatar (an illustrated person picture) and greeting.
+- `list_schedules`, `create_schedule`, `update_schedule`, `delete_schedule`,
+  `run_schedule_now`: run a flow on a cron, optionally sending it a message
+  (`input_value`) each time, e.g. "every weekday at 9" -> `0 9 * * 1-5`. Ask
+  for or infer the timezone (IANA name); confirm the schedule back in plain
+  words ("weekdays at 09:00 São Paulo time").
+
+Only build a flow when the user asks for a new flow or agent, or to change one.
+Answer questions about existing work directly from these tools.
+"""
 
 
 async def get_graph(
@@ -612,7 +646,7 @@ async def get_graph(
     agent.set_input_value("model", copy.deepcopy(build_model_config(provider, model_name)))
     agent_config = {
         "input_value": chat_input.message_response,
-        "system_prompt": FLOW_BUILDER_PROMPT,
+        "system_prompt": FLOW_BUILDER_PROMPT + (PLATFORM_PROMPT if _has_platform_tools(tools) else ""),
         "tools": tools,
         "temperature": 0.1,
         "max_iterations": step_budget,

@@ -1,5 +1,9 @@
+import { useContext } from "react";
 import { useTranslation } from "react-i18next";
+import ForwardedIconComponent from "@/components/common/genericIconComponent";
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { DATASTAX_DOCS_URL, DOCS_URL } from "@/constants/constants";
+import { AuthContext } from "@/contexts/authContext";
 import { useLogout } from "@/controllers/API/queries/auth";
 import { CustomAccountMenuCommunityLinks } from "@/customization/components/custom-account-menu-community-links";
 import { CustomAccountMenuNavigationItems } from "@/customization/components/custom-account-menu-navigation-items";
@@ -20,7 +24,15 @@ import {
 } from "../HeaderMenu";
 import ThemeButtons from "../ThemeButtons";
 
-export const AccountMenu = () => {
+/**
+ * ``header``: the compact avatar toggle in the top-right of the app header.
+ * ``sidebar``: avatar + name at the foot of the app sidebar, opening upward.
+ */
+export const AccountMenu = ({
+  variant = "header",
+}: {
+  variant?: "header" | "sidebar";
+}) => {
   const { t } = useTranslation();
   const version = useDarkStore((state) => state.version);
   const latestVersion = useDarkStore((state) => state.latestVersion);
@@ -28,6 +40,7 @@ export const AccountMenu = () => {
   const { mutate: mutationLogout } = useLogout();
   const hideLogoutButton = useUtilityStore((state) => state.hideLogoutButton);
   const autoLogin = useAuthStore((state) => state.autoLogin);
+  const { userData } = useContext(AuthContext);
 
   const handleLogout = () => {
     mutationLogout();
@@ -42,17 +55,50 @@ export const AccountMenu = () => {
     return currentBaseVersion === latestBaseVersion;
   })();
 
+  const isSidebar = variant === "sidebar";
+
   return (
     <HeaderMenu>
-      <HeaderMenuToggle>
-        <div
-          className="h-6 w-6 rounded-lg focus-visible:outline-0"
-          data-testid="user-profile-settings"
+      {isSidebar ? (
+        <DropdownMenuTrigger
+          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:bg-muted"
+          data-testid="user_menu_button"
+          id="user_menu_button"
         >
-          <CustomProfileIcon />
-        </div>
-      </HeaderMenuToggle>
-      <HeaderMenuItems position="right" classNameSize="w-[272px]">
+          <div
+            className="h-7 w-7 shrink-0 overflow-hidden rounded-full"
+            data-testid="user-profile-settings"
+          >
+            <CustomProfileIcon />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">
+              {userData?.username ?? t("account.profile")}
+            </p>
+            <p className="truncate text-xs text-muted-foreground">
+              Langflow {version}
+            </p>
+          </div>
+          <ForwardedIconComponent
+            name="ChevronsUpDown"
+            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+          />
+        </DropdownMenuTrigger>
+      ) : (
+        <HeaderMenuToggle>
+          <div
+            className="h-6 w-6 rounded-lg focus-visible:outline-0"
+            data-testid="user-profile-settings"
+          >
+            <CustomProfileIcon />
+          </div>
+        </HeaderMenuToggle>
+      )}
+      <HeaderMenuItems
+        position={isSidebar ? "left" : "right"}
+        classNameSize="w-[272px]"
+        side={isSidebar ? "top" : undefined}
+      >
         <div className="divide-y divide-foreground/10">
           <CustomHeaderMenuItemsTitle />
           <div>

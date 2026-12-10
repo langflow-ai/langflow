@@ -19,6 +19,7 @@ from langflow.services.authorization.public_access import (
     authorize_public_flow_access,
     public_execution_user,
 )
+from langflow.services.database.models.agent_profile.model import AgentProfile
 from langflow.services.database.models.auth.authz import AuthzShare
 from langflow.services.database.models.deployment.exceptions import (
     araise_if_deployment_guard_error_or_skip,
@@ -189,6 +190,7 @@ async def cascade_delete_flow(
         # by default (requires PRAGMA foreign_keys = ON), and this function follows
         # the existing pattern of explicitly deleting all child records.
         await session.exec(delete(FlowVersion).where(FlowVersion.flow_id == flow_id))
+        await session.exec(delete(AgentProfile).where(AgentProfile.flow_id == flow_id))
         # span.trace_id lacks ON DELETE CASCADE, so remove spans first.
         trace_ids = (await session.exec(select(TraceTable.id).where(TraceTable.flow_id == flow_id))).all()
         if trace_ids:

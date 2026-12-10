@@ -52,6 +52,7 @@ from langflow.services.triggers.correlation import derive_session_id
 from langflow.services.triggers.errors import BindingUnsupportedError
 from langflow.services.triggers.ledger import purge_events
 from langflow.services.triggers.principal import connection_preflight, family_for
+from langflow.services.triggers.scheduler import SCHEDULE_KIND
 from langflow.services.triggers.source_delivery import SOURCE_HINT_FIELD
 
 if TYPE_CHECKING:
@@ -402,6 +403,19 @@ def build_event_envelope(trigger: Trigger, event: TriggerEvent) -> dict[str, Any
     }
 
 
+def scheduled_input_value(trigger: Trigger) -> str:
+    """The message a schedule sends into its flow, e.g. "Summarize today's news".
+
+    Lets a cron drive a chat flow (Chat Input -> Agent) the way a person would.
+    Only schedules carry one; every other kind keeps the empty input and passes
+    its event through the trigger node's tweak instead.
+    """
+    if trigger.kind != SCHEDULE_KIND:
+        return ""
+    value = (trigger.config or {}).get("input_value")
+    return value if isinstance(value, str) else ""
+
+
 def build_submit_request(
     *,
     trigger: Trigger,
@@ -437,7 +451,7 @@ def build_submit_request(
     request: dict[str, Any] = {
         "flow_id": str(trigger.flow_id),
         "mode": "background",
-        "input_value": "",
+        "input_value": scheduled_input_value(trigger),
         "session_id": derive_session_id(trigger, event),
         "tweaks": tweaks,
         "idempotency_key": f"trg:{event.id}",

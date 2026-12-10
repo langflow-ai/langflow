@@ -1336,6 +1336,201 @@ async def rename_flow(
 
 @mcp.tool()
 @_tracked
+async def set_agent_profile(
+    flow_id: str,
+    display_name: str | None = None,
+    tagline: str | None = None,
+    avatar_picture: str | None = None,
+    greeting: str | None = None,
+    starter_prompts: list[str] | None = None,
+    pinned: bool | None = None,  # noqa: FBT001
+) -> dict[str, Any]:
+    """Give a chat flow an agent persona for the Langflow Agents hub (/agents).
+
+    Any flow with a Chat Input and a Chat Output already shows up as an agent;
+    this sets how it looks and greets people there. The flow itself is not
+    changed. Call it after building the flow (e.g. with run_assistant or
+    create_flow_from_spec) to finish creating an agent by conversation.
+
+    Args:
+        flow_id: The flow UUID.
+        display_name: Agent name shown in the hub (defaults to the flow name).
+        tagline: One-line description under the name.
+        avatar_picture: The avatar, one of Langflow's illustrated people (the
+            same pictures users choose for their own profile):
+            "People/People Avatar-01-NN.svg" or "People/People Avatar-02-NN.svg"
+            with NN from 01 to 27, e.g. "People/People Avatar-01-05.svg".
+            Omit it to keep the current one (new agents get one picked from
+            their id).
+        greeting: What the agent says before the first message.
+        starter_prompts: Up to 4 suggested first messages.
+        pinned: Pin the agent to the top of the hub.
+    """
+    update = {
+        key: value
+        for key, value in {
+            "display_name": display_name,
+            "tagline": tagline,
+            "avatar_picture": avatar_picture,
+            "greeting": greeting,
+            "starter_prompts": starter_prompts,
+            "pinned": pinned,
+        }.items()
+        if value is not None
+    }
+    if not update:
+        msg = "Provide at least one profile field"
+        raise ValueError(msg)
+    result = await _get_client().patch(f"/agents/{flow_id}/profile", json_data=update)
+    return {**result, "link": f"/agents/{flow_id}"}
+
+
+@mcp.tool()
+@_tracked
+async def list_agents() -> list[dict[str, Any]]:
+    """List the caller's agents: chat flows (Chat Input + Chat Output) with their persona.
+
+    Each item has the flow ``id``, ``display_name``, ``tagline`` and avatar
+    fields. Chat with one at /agents/<id> in the UI, or run it with run_flow.
+    """
+    return await _get_client().get("/agents")
+
+
+def _schedule_summary(schedule: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "id",
+        "flow_id",
+        "flow_name",
+        "agent_name",
+        "name",
+        "cron",
+        "timezone",
+        "input_value",
+        "enabled",
+        "state",
+        "next_fire_at",
+        "last_fired_at",
+        "last_error",
+        "last_run",
+    )
+    return {key: schedule.get(key) for key in keys}
+
+
+@mcp.tool()
+@_tracked
+async def list_schedules(flow_id: str | None = None) -> list[dict[str, Any]]:
+    """List scheduled runs across the caller's flows (or one flow).
+
+    Args:
+        flow_id: Optional flow UUID to only list that flow's schedules.
+    """
+    params = {"flow_id": flow_id} if flow_id else None
+    schedules = await _get_client().get("/schedules", params=params)
+    return [_schedule_summary(schedule) for schedule in schedules]
+
+
+@mcp.tool()
+@_tracked
+async def create_schedule(
+    flow_id: str,
+    cron: str,
+    input_value: str = "",
+    timezone: str = "UTC",
+    name: str | None = None,
+    enabled: bool = True,  # noqa: FBT001, FBT002
+) -> dict[str, Any]:
+    """Run a flow on a schedule, optionally sending it a message each time.
+
+    Use it to make an agent act on its own, e.g. every weekday at 9:00 send
+    "Summarize today's AI news" to a research agent. Each run is a new chat
+    session the user can open from the agent's history.
+
+    Args:
+        flow_id: The flow (agent) UUID to run.
+        cron: Five-field cron in the given timezone, e.g. "0 9 * * 1-5"
+            (weekdays 09:00), "*/30 * * * *" (every 30 min), "0 8 1 * *"
+            (monthly, 1st at 08:00).
+        input_value: The message sent to the flow's Chat Input on every run.
+        timezone: IANA timezone such as "America/Sao_Paulo". Defaults to UTC.
+        name: Optional label; defaults to "<flow name> · <cron>".
+        enabled: Start active (default) or paused.
+    """
+    body: dict[str, Any] = {
+        "flow_id": flow_id,
+        "cron": cron,
+        "input_value": input_value,
+        "timezone": timezone,
+        "enabled": enabled,
+    }
+    if name:
+        body["name"] = name
+    result = await _get_client().post("/schedules", json_data=body)
+    return {**_schedule_summary(result), "link": "/scheduled"}
+
+
+@mcp.tool()
+@_tracked
+async def update_schedule(
+    schedule_id: str,
+    cron: str | None = None,
+    input_value: str | None = None,
+    timezone: str | None = None,
+    name: str | None = None,
+    enabled: bool | None = None,  # noqa: FBT001
+) -> dict[str, Any]:
+    """Change a schedule's timing or message, or pause/resume it (enabled=False/True).
+
+    Args:
+        schedule_id: The schedule UUID (from list_schedules).
+        cron: New five-field cron expression.
+        input_value: New message sent on every run.
+        timezone: New IANA timezone.
+        name: New label.
+        enabled: False pauses, True resumes.
+    """
+    changes = {
+        key: value
+        for key, value in {
+            "cron": cron,
+            "input_value": input_value,
+            "timezone": timezone,
+            "name": name,
+            "enabled": enabled,
+        }.items()
+        if value is not None
+    }
+    if not changes:
+        msg = "Provide at least one field to change"
+        raise ValueError(msg)
+    result = await _get_client().patch(f"/schedules/{schedule_id}", json_data=changes)
+    return _schedule_summary(result)
+
+
+@mcp.tool()
+@_tracked
+async def delete_schedule(schedule_id: str) -> dict[str, str]:
+    """Delete a schedule. The flow itself is kept.
+
+    Args:
+        schedule_id: The schedule UUID.
+    """
+    await _get_client().delete(f"/schedules/{schedule_id}")
+    return {"deleted": schedule_id}
+
+
+@mcp.tool()
+@_tracked
+async def run_schedule_now(schedule_id: str) -> dict[str, Any]:
+    """Queue one run of a schedule immediately, with its usual message.
+
+    Args:
+        schedule_id: The schedule UUID.
+    """
+    return await _get_client().post(f"/schedules/{schedule_id}/run")
+
+
+@mcp.tool()
+@_tracked
 async def export_flow(flow_id: str) -> dict[str, Any]:
     """Export a flow as a complete JSON object for backup or sharing.
 
@@ -1559,6 +1754,13 @@ def _get_tool_map() -> dict[str, Any]:
             "build_flow": build_flow,
             "validate_flow": validate_flow,
             "rename_flow": rename_flow,
+            "set_agent_profile": set_agent_profile,
+            "list_agents": list_agents,
+            "list_schedules": list_schedules,
+            "create_schedule": create_schedule,
+            "update_schedule": update_schedule,
+            "delete_schedule": delete_schedule,
+            "run_schedule_now": run_schedule_now,
             "export_flow": export_flow,
             "update_flow_from_spec": update_flow_from_spec,
             "get_build_results": get_build_results,

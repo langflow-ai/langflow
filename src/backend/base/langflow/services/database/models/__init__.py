@@ -1,4 +1,5 @@
 from .a2a import A2ACheckpoint, A2ATask
+from .agent_profile import AgentProfile
 from .api_key import ApiKey
 from .audit_event import AuditEvent
 from .auth import (
@@ -61,6 +62,7 @@ from .variable import Variable
 __all__ = [
     "A2ACheckpoint",
     "A2ATask",
+    "AgentProfile",
     "ApiKey",
     "AuditEvent",
     "AuthzAuditLog",

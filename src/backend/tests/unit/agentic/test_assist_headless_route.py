@@ -100,6 +100,29 @@ class TestAssistHeadlessRoute:
         assert captured["model_name"] == "gpt-5.5"
         assert captured["session_id"] == "sess-9"
 
+    async def test_should_run_with_the_callers_platform_client_bound(self, client: AsyncClient, logged_in_headers):
+        """The general chat's platform tools act as the caller, on its own credentials."""
+        from langflow.agentic.services.platform_tools import current_platform_client
+
+        seen = {}
+
+        async def fake_persist(**_kwargs):
+            bound = current_platform_client.get()
+            seen["client"] = bound
+            seen["auth"] = dict(bound._auth_headers) if bound is not None else {}
+            return {"flow_id": None, "result": "ok", "flow_changed": False}
+
+        with patch(f"{MODULE}.run_assistant_and_persist", new=AsyncMock(side_effect=fake_persist)):
+            response = await client.post(
+                "api/v1/agentic/assist/run", headers=logged_in_headers, json={"instruction": "list my agents"}
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert seen["client"] is not None
+        assert seen["auth"].get("Authorization") == logged_in_headers["Authorization"]
+        # Bound only for the run, not leaked to the request's own context.
+        assert current_platform_client.get() is None
+
     async def test_should_surface_a_run_failure_as_an_error_event(self, client: AsyncClient, logged_in_headers):
         with patch(
             f"{MODULE}.run_assistant_and_persist",

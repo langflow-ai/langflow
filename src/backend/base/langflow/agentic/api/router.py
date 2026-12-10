@@ -427,6 +427,7 @@ async def assist_stream(
 @router.post("/assist/run", dependencies=_ASSISTANT_EXECUTION_DEPENDENCIES, include_in_schema=False)
 async def assist_headless(
     request: HeadlessAssistantRequest,
+    http_request: Request,
     current_user: CurrentActiveUser,
     session: DbSession,
 ) -> StreamingResponse:
@@ -445,6 +446,13 @@ async def assist_headless(
     if request.flow_id:
         await _validate_flow_access(request.flow_id, current_user.id, session)
 
+    # The general chat's platform tools call the REST API as this caller, on
+    # the same loopback client the HTTP MCP transport builds.
+    from langflow.agentic.services.platform_tools import current_platform_client
+    from langflow.api.v1.agentic_mcp import _loopback_client
+
+    platform_client = await _loopback_client(http_request)
+
     async def _stream() -> AsyncIterator[str]:
         queue: asyncio.Queue[dict | None] = asyncio.Queue()
 
@@ -452,6 +460,7 @@ async def assist_headless(
             await queue.put(event)
 
         async def _drive() -> dict:
+            current_platform_client.set(platform_client)
             try:
                 # ``session`` is function-scoped: FastAPI closes it when the
                 # handler returns, which is before this generator runs. Reusing
@@ -495,6 +504,7 @@ async def assist_headless(
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await platform_client.aclose()
 
     return StreamingResponse(
         _stream(),

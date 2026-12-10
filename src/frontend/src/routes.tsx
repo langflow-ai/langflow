@@ -23,6 +23,7 @@ import { CustomRoutesStore } from "./customization/utils/custom-routes-store";
 import { CustomRoutesStorePages } from "./customization/utils/custom-routes-store-pages";
 import { AppAuthenticatedPage } from "./pages/AppAuthenticatedPage";
 import { AppInitPage } from "./pages/AppInitPage";
+import AppShell from "./pages/AppShell";
 import { AppWrapperPage } from "./pages/AppWrapperPage";
 import FlowPage from "./pages/FlowPage";
 import LoginPage from "./pages/LoginPage";
@@ -47,6 +48,11 @@ import ShortcutsPage from "./pages/SettingsPage/pages/ShortcutsPage";
 const LoginAdminPage = lazy(() => import("./pages/AdminPage/LoginPage"));
 
 const PlaygroundPage = lazy(() => import("./pages/Playground"));
+
+const AgentsPage = lazy(() => import("./pages/AgentsPage"));
+const AgentsManagePage = lazy(() => import("./pages/AgentsPage/manage"));
+const ChatPage = lazy(() => import("./pages/ChatPage"));
+const ScheduledPage = lazy(() => import("./pages/ScheduledPage"));
 
 const SignUp = lazy(() => import("./pages/SignUpPage"));
 
@@ -84,95 +90,113 @@ const router = createBrowserRouter(
           >
             <Route path="" element={<AppAuthenticatedPage />}>
               <Route path="" element={<CustomDashboardWrapperPage />}>
-                <Route path="" element={<CollectionPage />}>
-                  <Route
-                    index
-                    element={<CustomNavigate replace to={"flows"} />}
-                  />
-                  {ENABLE_FILE_MANAGEMENT && (
-                    <Route path="assets">
-                      <Route
-                        index
-                        element={<CustomNavigate replace to="files" />}
-                      />
-                      <Route path="files" element={<FilesPage />} />
-                      {ENABLE_KNOWLEDGE_BASES && (
-                        <>
-                          <Route
-                            path="knowledge-bases"
-                            element={<KnowledgePage />}
-                          />
-                          <Route
-                            path="knowledge-bases/:sourceId/chunks"
-                            element={<SourceChunksPage />}
-                          />
-                        </>
-                      )}
-                    </Route>
-                  )}
-                  <Route
-                    path="flows/"
-                    element={<HomePage key="flows" type="flows" />}
-                  />
-                  <Route
-                    path="components/"
-                    element={<HomePage key="components" type="components" />}
-                  >
+                <Route
+                  path=""
+                  element={<AppShell />}
+                  handle={{ ownHeader: true }}
+                >
+                  <Route path="" element={<CollectionPage />}>
                     <Route
-                      path="folder/:folderId"
-                      element={<HomePage key="components" type="components" />}
+                      index
+                      element={<CustomNavigate replace to={"flows"} />}
                     />
-                  </Route>
-                  <Route
-                    path="all/"
-                    element={<HomePage key="flows" type="flows" />}
-                  >
+                    {ENABLE_FILE_MANAGEMENT && (
+                      <Route path="assets">
+                        <Route
+                          index
+                          element={<CustomNavigate replace to="files" />}
+                        />
+                        <Route path="files" element={<FilesPage />} />
+                        {ENABLE_KNOWLEDGE_BASES && (
+                          <>
+                            <Route
+                              path="knowledge-bases"
+                              element={<KnowledgePage />}
+                            />
+                            <Route
+                              path="knowledge-bases/:sourceId/chunks"
+                              element={<SourceChunksPage />}
+                            />
+                          </>
+                        )}
+                      </Route>
+                    )}
                     <Route
-                      path="folder/:folderId"
+                      path="flows/"
                       element={<HomePage key="flows" type="flows" />}
                     />
-                  </Route>
-                  <Route
-                    path="mcp/"
-                    element={<HomePage key="mcp" type="mcp" />}
-                  >
                     <Route
-                      path="folder/:folderId"
+                      path="components/"
+                      element={<HomePage key="components" type="components" />}
+                    >
+                      <Route
+                        path="folder/:folderId"
+                        element={
+                          <HomePage key="components" type="components" />
+                        }
+                      />
+                    </Route>
+                    <Route
+                      path="all/"
+                      element={<HomePage key="flows" type="flows" />}
+                    >
+                      <Route
+                        path="folder/:folderId"
+                        element={<HomePage key="flows" type="flows" />}
+                      />
+                    </Route>
+                    <Route
+                      path="mcp/"
                       element={<HomePage key="mcp" type="mcp" />}
-                    />
+                    >
+                      <Route
+                        path="folder/:folderId"
+                        element={<HomePage key="mcp" type="mcp" />}
+                      />
+                    </Route>
                   </Route>
-                </Route>
-                <Route path="settings" element={<SettingsPage />}>
-                  <Route
-                    index
-                    element={<CustomNavigate replace to={"general"} />}
-                  />
-                  <Route
-                    path="global-variables"
-                    element={<GlobalVariablesPage />}
-                  />
-                  <Route
-                    path="model-providers"
-                    element={<ModelProvidersPage />}
-                  />
-                  <Route path="db-providers" element={<DBProvidersPage />} />
-                  <Route path="mcp-servers" element={<MCPServersPage />} />
-                  <Route path="connections" element={<ConnectionsPage />} />
-                  <Route path="mcp-client" element={<McpClientPage />} />
+                  <Route path="chat" element={<ChatPage />} />
+                  <Route path="scheduled" element={<ScheduledPage />} />
+                  <Route path="agents">
+                    <Route index element={<AgentsManagePage />} />
+                    <Route
+                      path="new"
+                      element={<CustomNavigate replace to="/chat" />}
+                    />
+                    <Route path=":agentId" element={<AgentsPage />} />
+                  </Route>
+                  <Route path="settings" element={<SettingsPage />}>
+                    <Route
+                      index
+                      element={<CustomNavigate replace to={"general"} />}
+                    />
+                    <Route
+                      path="global-variables"
+                      element={<GlobalVariablesPage />}
+                    />
+                    <Route
+                      path="model-providers"
+                      element={<ModelProvidersPage />}
+                    />
+                    <Route path="db-providers" element={<DBProvidersPage />} />
+                    <Route path="mcp-servers" element={<MCPServersPage />} />
+                    <Route path="connections" element={<ConnectionsPage />} />
+                    <Route path="mcp-client" element={<McpClientPage />} />
 
-                  <Route path="api-keys" element={<ApiKeysPage />} />
-                  <Route
-                    path="general/:scrollId?"
-                    element={
-                      <AuthSettingsGuard>
-                        <GeneralPage />
-                      </AuthSettingsGuard>
-                    }
-                  />
-                  <Route path="shortcuts" element={<ShortcutsPage />} />
-                  <Route path="messages" element={<MessagesPage />} />
-                  <Route path="migration" element={<MigrationPage />} />
-                  {CustomRoutesStore()}
+                    <Route path="api-keys" element={<ApiKeysPage />} />
+                    <Route
+                      path="general/:scrollId?"
+                      element={
+                        <AuthSettingsGuard>
+                          <GeneralPage />
+                        </AuthSettingsGuard>
+                      }
+                    />
+                    <Route path="shortcuts" element={<ShortcutsPage />} />
+                    <Route path="messages" element={<MessagesPage />} />
+                    <Route path="migration" element={<MigrationPage />} />
+                    {CustomRoutesStore()}
+                  </Route>
                 </Route>
                 {CustomRoutesStorePages()}
               </Route>

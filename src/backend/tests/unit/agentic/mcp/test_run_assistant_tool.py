@@ -207,6 +207,76 @@ class TestRunAssistantAndPersist:
         assert created_flow.data == NEW_FLOW_DATA
 
     @pytest.mark.asyncio
+    async def test_should_discard_the_provisional_flow_when_nothing_was_built(self):
+        """A general-chat question must not leave an empty "Untitled" flow behind."""
+        from langflow.agentic.utils.assistant_runner import run_assistant_and_persist
+
+        user_id = uuid4()
+        created_flow = SimpleNamespace(
+            id=uuid4(), name="Assistant Flow", data=None, version_token=None, user_id=user_id
+        )
+        session = _session_mock()
+        session.get = AsyncMock(return_value=created_flow)
+        with (
+            patch(f"{RUNNER_MODULE}._new_flow", new_callable=AsyncMock, return_value=created_flow),
+            patch(f"{RUNNER_MODULE}._save_flow_to_fs", new_callable=AsyncMock) as save_flow,
+            patch(
+                f"{RUNNER_MODULE}.get_or_create_default_folder",
+                new_callable=AsyncMock,
+                return_value=SimpleNamespace(id=uuid4()),
+            ),
+            patch(f"{RUNNER_MODULE}.get_storage_service", MagicMock()),
+            patch(
+                f"{RUNNER_MODULE}._resolve_assistant_context",
+                new_callable=AsyncMock,
+                return_value=_context_stub(),
+            ),
+            patch(
+                f"{RUNNER_MODULE}.execute_flow_with_validation_streaming",
+                side_effect=_stream_of(EVENTS_TEXT_ONLY),
+            ),
+        ):
+            result = await run_assistant_and_persist(session=session, user_id=user_id, instruction="List my agents")
+
+        session.delete.assert_awaited_once_with(created_flow)
+        save_flow.assert_not_awaited()
+        assert result["flow_id"] is None
+        assert result["link"] is None
+        assert result["flow_changed"] is False
+        assert result["result"] == "Langflow is a visual flow builder."
+
+    @pytest.mark.asyncio
+    async def test_should_discard_the_provisional_flow_when_the_run_fails(self):
+        """No model provider configured: the error surfaces, the empty flow does not linger."""
+        from langflow.agentic.utils.assistant_runner import run_assistant_and_persist
+
+        user_id = uuid4()
+        created_flow = SimpleNamespace(
+            id=uuid4(), name="Assistant Flow", data=None, version_token=None, user_id=user_id
+        )
+        session = _session_mock()
+        session.get = AsyncMock(return_value=created_flow)
+        with (
+            patch(f"{RUNNER_MODULE}._new_flow", new_callable=AsyncMock, return_value=created_flow),
+            patch(
+                f"{RUNNER_MODULE}.get_or_create_default_folder",
+                new_callable=AsyncMock,
+                return_value=SimpleNamespace(id=uuid4()),
+            ),
+            patch(f"{RUNNER_MODULE}.get_storage_service", MagicMock()),
+            patch(
+                f"{RUNNER_MODULE}._resolve_assistant_context",
+                new_callable=AsyncMock,
+                side_effect=HTTPException(status_code=400, detail="No model provider is configured."),
+            ),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await run_assistant_and_persist(session=session, user_id=user_id, instruction="Build an agent")
+
+        assert exc.value.status_code == 400
+        session.delete.assert_awaited_once_with(created_flow)
+
+    @pytest.mark.asyncio
     async def test_should_persist_canvas_changes_on_an_existing_flow(self):
         from langflow.agentic.utils.assistant_runner import run_assistant_and_persist
 
