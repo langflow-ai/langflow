@@ -12,7 +12,7 @@ describe("getCanvasSelection", () => {
       elementsSelectable: true,
       inspectOnly: false,
       selectionKeyCode: undefined,
-      defaultEdgeOptions: undefined,
+      defaultEdgeOptions: {},
     });
   });
 
@@ -41,7 +41,7 @@ describe("getCanvasSelection", () => {
         elementsSelectable: false,
         inspectOnly: false,
         selectionKeyCode: undefined,
-        defaultEdgeOptions: undefined,
+        defaultEdgeOptions: {},
       });
     }
   });

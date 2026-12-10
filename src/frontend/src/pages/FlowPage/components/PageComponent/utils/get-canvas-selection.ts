@@ -2,6 +2,13 @@ import type { DefaultEdgeOptions } from "@xyflow/react";
 
 /** Edges on a canvas that allows selection only for inspection. */
 const INSPECT_ONLY_EDGE_OPTIONS: DefaultEdgeOptions = { selectable: false };
+/**
+ * Edges on every other canvas. React Flow skips a prop that turns undefined,
+ * so leaving the options out would keep the inspect-only ones in its store:
+ * every flow opens read-only until its permissions load, and its edges would
+ * stay unselectable from then on.
+ */
+const EDGE_OPTIONS: DefaultEdgeOptions = {};
 
 export interface CanvasSelectionInput {
   /** A saved version is shown in place of the flow. */
@@ -23,7 +30,7 @@ export interface CanvasSelection {
   /** Null turns off Shift-drag box selection; undefined keeps the default. */
   selectionKeyCode: null | undefined;
   /** Keeps edges from being selected on an inspect-only canvas. */
-  defaultEdgeOptions: DefaultEdgeOptions | undefined;
+  defaultEdgeOptions: DefaultEdgeOptions;
 }
 
 /**
@@ -46,6 +53,6 @@ export function getCanvasSelection({
     elementsSelectable,
     inspectOnly,
     selectionKeyCode: inspectOnly ? null : undefined,
-    defaultEdgeOptions: inspectOnly ? INSPECT_ONLY_EDGE_OPTIONS : undefined,
+    defaultEdgeOptions: inspectOnly ? INSPECT_ONLY_EDGE_OPTIONS : EDGE_OPTIONS,
   };
 }
