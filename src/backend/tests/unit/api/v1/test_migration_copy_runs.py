@@ -442,8 +442,9 @@ async def test_copy_database_allowed_with_fallbacks_configured_but_unused(
 
 
 async def test_copy_database_fails_closed_when_the_fallback_check_raises(
-    client, logged_in_headers_super_user, config_dir, monkeypatch
+    client, logged_in_headers_super_user, config_dir, monkeypatch, server_log, caplog, capfd
 ):
+    caplog.set_level("DEBUG")
     _ready_to_copy(config_dir)
     leaked = uuid4().hex
 
@@ -457,7 +458,8 @@ async def test_copy_database_fails_closed_when_the_fallback_check_raises(
 
     assert refused.status_code == 409
     assert refused.json()["detail"] == {"code": "fallback_check_failed"}
-    assert leaked not in refused.text
+    # The error text can carry a secret, so it reaches no response and no log.
+    _nowhere([leaked], "", [refused], config_dir, server_log, caplog, capfd)
 
 
 async def test_a_copy_other_than_the_database_skips_the_fallback_check(

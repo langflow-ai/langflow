@@ -75,7 +75,7 @@ from langflow.services.database.models.file.model import File
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord
 from langflow.services.database.models.user.model import User
-from langflow.services.deps import get_db_service, get_settings_service, session_scope
+from langflow.services.deps import get_db_service, get_settings_service, session_scope, session_scope_readonly
 from langflow.utils.version import get_version_info
 
 try:
@@ -722,7 +722,8 @@ async def confirm_start(admin: Superuser) -> dict[str, Any]:
 async def _require_no_values_under_fallback() -> None:
     """Refuse a database copy while a stored value is under a fallback key: the copy carries ciphertext as it is."""
     try:
-        async with session_scope() as session:
+        # The read-only scope logs nothing, where session_scope would log the error with its text first.
+        async with session_scope_readonly() as session:
             count = await count_values_under_fallback(session)
     except Exception as exc:  # noqa: BLE001
         # Fail closed. A driver error can carry a secret, so only its type is logged.
