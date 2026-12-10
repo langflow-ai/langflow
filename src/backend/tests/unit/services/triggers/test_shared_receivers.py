@@ -578,6 +578,12 @@ async def test_the_kill_switch_closes_the_shared_branch_before_the_provider_sees
             id="handshake-unhashable-media-type",
         ),
         pytest.param({"routes": None, "handshake": "x" * 5000}, id="handshake-over-4096-bytes"),
+        # A handshake skips the event branch, but its acknowledgment fields are still the provider's answer.
+        pytest.param({"routes": None, "handshake": "ok", "response_status": 500}, id="handshake-status-500"),
+        pytest.param({"routes": None, "handshake": "ok", "response_body": "x" * 5000}, id="handshake-body-over-4096"),
+        pytest.param(
+            {"routes": None, "handshake": "ok", "response_media_type": "text/html"}, id="handshake-ack-media-type"
+        ),
     ],
 )
 async def test_an_acknowledgment_outside_the_bounds_is_an_audited_404(client, shared, member, overrides) -> None:

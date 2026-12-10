@@ -455,6 +455,19 @@ def _valid_shared_delivery(delivery: object, *, method: str) -> bool:
     """Hold a provider's answer to the same bounds as a per-trigger ``Verified``."""
     if not isinstance(delivery, shared_ingress.SharedDelivery) or not shared_ingress.valid_receiver(delivery.receiver):
         return False
+    # The acknowledgment fields are checked for a handshake too. A handshake
+    # does not send them, but a provider that set them out of bounds is
+    # malformed whichever branch it takes. The defaults are within bounds.
+    acknowledgment = (
+        isinstance(delivery.response_status, int)
+        and delivery.response_status in {200, 202, 204}
+        and isinstance(delivery.response_media_type, str)
+        and delivery.response_media_type in {"application/json", "text/plain"}
+        and _bounded_provider_text(delivery.response_body)
+        and not (delivery.response_status == status.HTTP_204_NO_CONTENT and delivery.response_body is not None)
+    )
+    if not acknowledgment:
+        return False
     if delivery.handshake is not None:
         # A handshake proves the address and nothing else, so it carries no
         # routes, on GET or on POST.
@@ -464,16 +477,7 @@ def _valid_shared_delivery(delivery: object, *, method: str) -> bool:
             and isinstance(delivery.handshake_media_type, str)
             and delivery.handshake_media_type in {"application/json", "text/plain"}
         )
-    return (
-        method != "GET"
-        and callable(delivery.routes)
-        and isinstance(delivery.response_status, int)
-        and delivery.response_status in {200, 202, 204}
-        and isinstance(delivery.response_media_type, str)
-        and delivery.response_media_type in {"application/json", "text/plain"}
-        and _bounded_provider_text(delivery.response_body)
-        and not (delivery.response_status == status.HTTP_204_NO_CONTENT and delivery.response_body is not None)
-    )
+    return method != "GET" and callable(delivery.routes)
 
 
 async def _receive_shared_delivery(
