@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from lfx.services.telemetry import plan
 from lfx.services.telemetry.plan import (
     DATA_MAX_CHARS,
@@ -29,6 +30,14 @@ def test_oversized_data_shortens_the_longest_string_and_keeps_the_rest():
     assert data["numModules"] == 120
     assert data["devMode"] is True
     assert ("openai," * 400).startswith(data["filteredModules"])
+
+
+@pytest.mark.parametrize(("character", "expected_count"), [('"', 506), ("é", 168)])
+def test_oversized_data_keeps_the_longest_prefix_after_json_escaping(character, expected_count):
+    text = dump_data({"value": character * 1100})
+
+    assert len(text) <= DATA_MAX_CHARS
+    assert json.loads(text)["value"] == character * expected_count
 
 
 def test_oversized_data_without_strings_drops_keys_until_it_fits():

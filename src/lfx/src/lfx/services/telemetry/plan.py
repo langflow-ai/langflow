@@ -170,8 +170,8 @@ def dump_data(data: Mapping[str, Any]) -> str:
         strings = {key: value for key, value in data.items() if isinstance(value, str) and value}
         if strings:
             key = max(strings, key=lambda k: len(strings[k]))
-            keep = max(0, len(strings[key]) - (len(text) - DATA_MAX_CHARS))
-            data = {**data, key: strings[key][:keep]}
+            available = DATA_MAX_CHARS - len(_encode({**data, key: ""}))
+            data = {**data, key: _fit_json_prefix(strings[key], available)}
         else:
             longest = max(data, key=lambda k: len(_encode({k: data[k]})))
             data = {key: value for key, value in data.items() if key != longest}
@@ -179,5 +179,18 @@ def dump_data(data: Mapping[str, Any]) -> str:
     return text
 
 
-def _encode(data: Mapping[str, Any]) -> str:
+def _fit_json_prefix(value: str, available: int) -> str:
+    """Keep the longest prefix whose JSON escapes fit between the existing quotes."""
+    low = 0
+    high = min(len(value), available)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(_encode(value[:middle])) - 2 <= available:
+            low = middle
+        else:
+            high = middle - 1
+    return value[:low]
+
+
+def _encode(data: Mapping[str, Any] | str) -> str:
     return json.dumps(data, separators=(",", ":"), sort_keys=True)

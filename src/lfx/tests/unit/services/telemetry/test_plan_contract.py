@@ -8,20 +8,12 @@ through the real transport.
 from unittest.mock import AsyncMock
 
 import pytest
+from lfx.services.telemetry import schema
 from lfx.services.telemetry.plan import PLAN_ACCEPTED, PLAN_CHANGES
-from lfx.services.telemetry.schema import (
-    ComponentPayload,
-    ExceptionPayload,
-    IntegrationActionPayload,
-    MCPToolPayload,
-    RunPayload,
-    ShutdownPayload,
-    VersionPayload,
-)
 from lfx.services.telemetry.service import TelemetryService
 
 PAYLOADS = {
-    "version": VersionPayload(
+    "version": schema.VersionPayload(
         client_type="Langflow MCP",
         package="lfx",
         version="1.15.0",
@@ -29,21 +21,29 @@ PAYLOADS = {
         python="3.12",
         arch="arm64",
     ),
-    "run": RunPayload(
+    "run": schema.RunPayload(
         client_type="Langflow OSS", run_is_webhook=True, run_seconds=3, run_success=True, run_error_message="private"
     ),
-    "shutdown": ShutdownPayload(time_running=120),
-    "component": ComponentPayload(
-        component_name="ChatInput", component_seconds=1, component_success=True, component_error_message="private"
+    "shutdown": schema.ShutdownPayload(client_type="Langflow MCP", time_running=120),
+    "component": schema.ComponentPayload(
+        client_type="Langflow MCP",
+        component_name="ChatInput",
+        component_seconds=1,
+        component_success=True,
+        component_error_message="private",
     ),
-    "exception": ExceptionPayload(
+    "exception": schema.ExceptionPayload(
+        client_type="Langflow MCP",
         exception_type="ValueError",
         exception_message="private",
         exception_context="handler",
         stack_trace_hash="9f2c1ab4",
     ),
-    "mcp_tool": MCPToolPayload(tool="list_flows", success=False, ms=120, error="RuntimeError"),
-    "integration_action": IntegrationActionPayload(
+    "mcp_tool": schema.MCPToolPayload(
+        client_type="Langflow MCP", tool="list_flows", success=False, ms=120, error="RuntimeError"
+    ),
+    "integration_action": schema.IntegrationActionPayload(
+        client_type="Langflow MCP",
         provider="github",
         capability="list_repos",
         ms=300,
@@ -55,6 +55,24 @@ PAYLOADS = {
 }
 
 DROPPED = frozenset().union(*(change.dropped for change in PLAN_CHANGES))
+
+
+def test_every_payload_type_has_a_contract_case():
+    payload_types = {
+        value
+        for value in vars(schema).values()
+        if isinstance(value, type) and issubclass(value, schema.BasePayload) and value is not schema.BasePayload
+    }
+
+    assert {type(payload) for payload in PAYLOADS.values()} == payload_types
+
+
+@pytest.mark.parametrize("path", sorted(PAYLOADS))
+def test_contract_case_populates_every_field(path):
+    payload = PAYLOADS[path]
+    populated = payload.model_dump(exclude_unset=True, exclude_none=True)
+
+    assert set(populated) == set(type(payload).model_fields)
 
 
 async def send(path: str, monkeypatch, tmp_path) -> dict:
