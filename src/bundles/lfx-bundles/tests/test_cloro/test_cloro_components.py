@@ -165,7 +165,7 @@ def test_input_names_do_not_shadow_component_attributes(component_class: type[Co
 def test_metadata(component_class: type[Component]) -> None:
     component = component_class()
     assert component.icon == "Cloro"
-    assert component.documentation.startswith("https://cloro.dev/docs")
+    assert component.documentation.startswith("https://cloro.com/docs")
     api_key = next(inp for inp in component_class.inputs if inp.name == "api_key")
     assert api_key.required is True
 

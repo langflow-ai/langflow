@@ -16,9 +16,9 @@ import httpx
 from lfx.schema.data import Data
 
 API_BASE_URL = "https://api.cloro.dev"
-DOCUMENTATION_URL = "https://cloro.dev/docs?utm_source=langflow&utm_medium=byok"
+DOCUMENTATION_URL = "https://cloro.com/docs?utm_source=langflow&utm_medium=byok"
 API_KEY_INFO = (
-    "Your cloro API key. Create one at https://dashboard.cloro.dev/api-keys?utm_source=langflow&utm_medium=byok"
+    "Your cloro API key. Create one at https://dashboard.cloro.com/api-keys?utm_source=langflow&utm_medium=byok"
 )
 COUNTRY_INFO = "ISO 3166-1 alpha-2 country code, such as US or DE."
 DEFAULT_COUNTRY = "US"
