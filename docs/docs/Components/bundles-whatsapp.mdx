@@ -3,18 +3,18 @@ title: WhatsApp Business components
 slug: /bundles-whatsapp
 ---
 
-The WhatsApp Business bundle connects flows to the WhatsApp Cloud API through a customer-owned Meta app, WhatsApp Business Account (WABA), and business phone. This preview provides text and template actions and a webhook trigger for incoming text messages and delivery statuses. Tokens stay in managed connections outside exported flows.
+The WhatsApp Business bundle connects flows to the WhatsApp Cloud API through a customer-owned Meta app, WhatsApp Business Account (WABA), and business phone. This preview provides text and template actions and webhook triggers for incoming text messages and delivery statuses. Tokens stay in managed connections outside exported flows.
 
 ## Supported environments
 
-| Environment | Actions | Event trigger |
+| Environment | Actions | Event triggers |
 | --- | --- | --- |
 | Configured hosted server | Supported | Public HTTPS webhook |
 | Configured self-managed server | Supported | Public HTTPS webhook |
 | Desktop | Unsupported | Unsupported |
 | Headless `lfx` | Unsupported | Unsupported |
 
-Install `lfx-whatsapp` with a matching Langflow 1.14 release in the API and worker environments, then restart those processes. The full Langflow distribution includes the curated bundle. Use `lfx extension list` to confirm discovery.
+Install `lfx-whatsapp` 0.2.0 or later with a matching Langflow 1.15 release in the API and worker environments, then restart those processes. The full Langflow distribution includes the curated bundle. Use `lfx extension list` to confirm discovery. With `lfx-whatsapp` 0.1, a Langflow 1.15 server offers no event-specific triggers, and **WhatsApp: On Message or Status** and its saved flows keep working.
 
 | Component | Purpose |
 | --- | --- |
@@ -22,13 +22,19 @@ Install `lfx-whatsapp` with a matching Langflow 1.14 release in the API and work
 | WhatsApp: Send Template | Send an existing approved template with positional text body parameters |
 | WhatsApp: Reply to Message | Reply using the sender and message ID from an inbound event |
 | WhatsApp: On Message or Status | Start a flow for incoming text messages, delivery statuses, or both |
+| WhatsApp: On Message Received | Start a flow for each incoming text message |
+| WhatsApp: On Message Sent | Start a flow when Meta reports that a business message was sent |
+| WhatsApp: On Message Delivered | Start a flow when Meta reports that a business message was delivered |
+| WhatsApp: On Message Read | Start a flow when Meta reports that a business message was read |
+| WhatsApp: On Message Failed | Start a flow when Meta reports that a business message could not be delivered |
+| WhatsApp: On Message Deleted | Start a flow when Meta reports a deleted status. Meta's Cloud API does not currently send one, as described in [Choose a trigger](#choose-a-trigger). |
 
-This version supports one configured phone per deployment and one active trigger per app and WABA. It does not support Embedded Signup, OAuth refresh, the on-premises API, media downloads, or business-scoped user IDs.
+This version supports one configured phone per deployment. All of one Langflow user's WhatsApp triggers share one receiver for the app and WABA, as described in [Share the receiver](#share-the-receiver). It does not support Embedded Signup, OAuth refresh, the on-premises API, media downloads, or business-scoped user IDs.
 
 ## Prepare the Meta account
 
 1. Create a Meta business portfolio, business app, WABA, and registered Cloud API business phone. Complete the production access, business verification, app review, and billing requirements that apply to your account. Meta's [Cloud API setup collection](https://www.postman.com/meta/whatsapp-business-platform/collection/wlk6lh4/whatsapp-cloud-api) explains how to find the app, WABA, and phone IDs.
-2. Configure the app's WhatsApp `messages` webhook field and subscribe the app to your WABA. Keep a working app-default callback for recovery. Langflow installs a WABA callback override when you enable a trigger. It does not configure the app webhook or subscribe an unconfigured app.
+2. Configure the app's WhatsApp `messages` webhook field and subscribe the app to your WABA. Keep a working app-default callback for recovery. Langflow installs a WABA callback override when you enable your first WhatsApp trigger. It does not configure the app webhook or subscribe an unconfigured app.
 3. Use a dedicated WABA for this receiver. A WABA callback override affects all its phones, while this integration routes only the configured phone. Other phones and unsupported event types are acknowledged without starting a flow. Do not use a WABA whose app-default callback serves other active phones, or configure a higher-priority phone callback override.
 4. Generate a system-user access token for your app with both `whatsapp_business_management` and `whatsapp_business_messaging`. Assign the system user access to the WABA and phone. A temporary user token from the app dashboard does not satisfy this connection's system-user requirement.
 
@@ -48,7 +54,7 @@ Set these values in the API and worker environments through your deployment's se
 
 The app secret stays on the server. Do not put it in the connection dialog or a flow. API and worker processes must share the same database, `LANGFLOW_SECRET_KEY`, and installed bundle.
 
-For triggers, configure public HTTPS ingress and workers as described in [Deploy trigger webhooks](/deployment-trigger-webhooks). Set `LANGFLOW_TRIGGER_INGRESS_ORIGIN` to this deployment's public HTTPS origin. The resulting callback URL must be no longer than 200 characters. Langflow generates the callback and verification token when it provisions the trigger.
+For triggers, configure public HTTPS ingress and workers as described in [Deploy trigger webhooks](/deployment-trigger-webhooks). Set `LANGFLOW_TRIGGER_INGRESS_ORIGIN` to this deployment's public HTTPS origin. The resulting callback URL must be no longer than 200 characters. Langflow generates the callback and verification token when it provisions the receiver.
 
 1. Open **Settings > Connections** and select **Add connection**.
 2. Choose **WhatsApp Business**, give the connection a name such as `work`, and enter the system-user token. Create your own connection for the flow.
@@ -61,46 +67,93 @@ This version supports text body parameters only. It does not create templates or
 
 The three action components support **Tool Mode**. The agent supplies the recipient and message or template inputs, while the connection stays configured on the component. **WhatsApp: Reply to Message** also accepts the inbound event as a tool input and preserves its sender and message context.
 
+## Choose a trigger
+
+Each event-specific trigger starts its flow for one event type, and its outputs fit that event. **WhatsApp: On Message or Status** handles text messages, delivery statuses, or both in one flow. A flow can have only one trigger, so put each trigger in its own flow.
+
+| Output | Triggers | Contents |
+| --- | --- | --- |
+| **Event** | All WhatsApp triggers | The normalized event. Connect it to **WhatsApp: Reply to Message** to reply to an incoming message. |
+| **Message** | On Message or Status, On Message Received | The message text, in the sender's conversation session |
+| **Status** | On Message Sent, Delivered, Read, and Deleted | The message ID, recipient, status, and status timestamp |
+| **Failure** | On Message Failed | The message ID, recipient, Langflow's delivery guidance in `delivery_error`, and Meta's numeric `delivery_error_code` when Meta sends one |
+| **Error Text** | On Message Failed | The delivery guidance as a message in the recipient's conversation session |
+
+On an event-specific trigger, outputs other than **Event** hold data only for that trigger's own event type. A manual run produces empty outputs.
+
+The event-specific triggers have no event switches, because each trigger's type selects its events. A status describes a message the business sent, so the status triggers label their allowlist **Allowed Recipient Numbers**. **WhatsApp: On Message Received** and **WhatsApp: On Message or Status** label it **Allowed Sender Numbers**.
+
+Meta's Cloud API does not currently report deleted statuses. When a customer deletes a message, Meta sends an unsupported message type instead, and no WhatsApp trigger receives it. A flow on **WhatsApp: On Message Deleted** may therefore never run. The trigger still handles a deleted status if Meta reports one.
+
+:::warning
+One delivery starts a separate flow for every trigger that matches it. If **WhatsApp: On Message or Status** receives text messages and **WhatsApp: On Message Received** is also active, both flows run for the same incoming message, and both can reply. Reply from only one flow.
+:::
+
+:::warning
+A status trigger can start its own flow again. Every message the business sends reports its own statuses:
+
+- A flow on **WhatsApp: On Message Sent** or **WhatsApp: On Message Delivered** that sends a WhatsApp message runs again for that message, and again for every message it sends after that.
+- A flow on **WhatsApp: On Message Read** runs again each time the recipient reads a message it sent.
+- A flow on **WhatsApp: On Message Failed** runs again when its own send also fails, such as a text resend after the 24-hour customer service window closes.
+
+Langflow does not stop these loops, and Meta bills template messages. A loop also spends the receiver's shared delivery budget, so your other WhatsApp triggers can stop receiving events until you pause the looping trigger. In these flows, do not send a WhatsApp message to a number that **Allowed Recipient Numbers** accepts. An empty list accepts every number. Send alerts through another channel, or list your customers' numbers and leave the operator's number out. In a flow on **WhatsApp: On Message or Status** with **Receive Delivery Statuses** on, a status branch that sends a WhatsApp message loops the same way. A send does not report a deleted status, so **WhatsApp: On Message Deleted** does not loop.
+:::
+
 ## Enable an event trigger
 
-1. Add **WhatsApp: On Message or Status** and select your connection.
-2. New triggers receive text messages by default. Turn on **Receive Delivery Statuses** when the flow should also process delivery updates. **Allowed Sender Numbers** optionally restricts inbound senders and status recipients. An empty list allows all senders for the configured business phone.
+1. Add a WhatsApp trigger, such as **WhatsApp: On Message Received**, and select your connection.
+2. Choose the events and numbers the trigger accepts. An event-specific trigger receives only its own event type. A new **WhatsApp: On Message or Status** trigger receives text messages by default. Turn on **Receive Delivery Statuses** when that flow should also process delivery updates. **Allowed Sender Numbers** or **Allowed Recipient Numbers** optionally restricts the customer numbers the trigger accepts. An empty list allows all numbers for the configured business phone.
 3. Save the flow. Allow background execution using **Allow background runs** on the connection input, or **Allow scheduled and deployed runs** in the connection's **Actions** menu. A saved trigger shows **Ready to resume** until you start it.
-4. Select **Resume** on the trigger node or in **Settings > Triggers**. Langflow reserves the app and WABA receiver and installs its callback override. The trigger shows **Pending** while setup is running. A different existing WABA override blocks setup and leaves a visible error with the reason.
-5. Send a text message to the business phone or send an outbound message and inspect the trigger's event list for a delivery status.
+4. Select **Resume** on the trigger node or in **Settings > Triggers**. The first WhatsApp trigger you resume reserves the app and WABA receiver and installs its callback override. The trigger shows **Pending** while setup is running. A different existing WABA override blocks setup and leaves a visible error with the reason. Each later WhatsApp trigger you resume checks its connection with Meta and joins the receiver without changing the override.
+5. Send a text message to the business phone or send an outbound message, and then inspect the trigger's event list.
 
 Incoming POST requests must have a valid Meta HMAC-SHA256 signature over the original request bytes. GET verification checks the generated verification token and responds to the numeric challenge without creating an event.
 
-The receiver accepts batches of at most 256 records and 1 MiB. A malformed supported record rejects the batch before any item is admitted. Valid notifications receive HTTP 200 after durable intake. There is no polling schedule or receiver renewal timer.
+The receiver accepts batches of at most 256 records and 1 MiB. A malformed batch, or a record without a valid message ID or timestamp, rejects the batch before any item is admitted. A text message whose body is missing or longer than 4,096 characters is skipped, and the rest of the batch is delivered. Valid notifications receive HTTP 200 after durable intake. There is no polling schedule or receiver renewal timer.
+
+## Share the receiver
+
+Meta allows one callback override for each app and WABA, so all of your WhatsApp triggers share one receiver. Langflow verifies each delivery once. It then gives each of your enabled WhatsApp triggers the events that match its type and settings, and each matching trigger runs its own flow.
+
+- Only triggers you resumed receive events. A trigger that is only saved, paused, or waiting for reconnect receives nothing.
+- Pausing, deleting, or removing one trigger does not interrupt the others. If the trigger that installed the override leaves, another of your WhatsApp triggers takes over the receiver without a change in Meta.
+- When your last WhatsApp trigger leaves, Langflow cleans up the receiver, as described in [Event identity and recovery](#event-identity-and-recovery).
+- The callback URL names the trigger that first claimed the receiver. It stays the same while any of your WhatsApp triggers uses the receiver, and `GET /api/v1/triggers/{trigger_id}/ingress` reports it for each of them.
+- Only one Langflow user's triggers can use the receiver at a time. While yours use it, another user's WhatsApp trigger cannot start.
 
 ## Event identity and recovery
 
-Incoming message IDs identify message events. A delivery status uses the message ID together with its status and timestamp, so retries of the same notification do not start another run even when Meta changes the batch. Statuses include sent, delivered, read, failed, and deleted.
+Incoming message IDs identify message events. A delivery status uses the message ID together with its status and timestamp, so retries of the same notification do not start another run even when Meta changes the batch. Each trigger deduplicates its own events. Langflow accepts sent, delivered, read, failed, and deleted statuses.
 
 Normalized events contain the WABA, business phone, sender or status recipient, message ID, timestamp, and text or status. They omit raw contacts, profile data, media URLs, provider error text, and unknown fields. Conversation sessions use the WABA, business phone, and sender together. Incoming text and status updates for that sender share a session.
 
 **WhatsApp: Reply to Message** verifies that the selected connection still targets the original business phone and sends the received message ID as reply context. The event establishes routing context. Your flow remains responsible for recipient consent.
 
-For a message-to-reply flow, leave **Receive Delivery Statuses** off to avoid unnecessary runs. An existing flow keeps its saved event selections. **WhatsApp: Reply to Message** skips delivery statuses without resolving credentials or sending a reply, and stops its downstream graph branch. A flow that needs separate status handling can route `payload.data.event`. Pass `message` events to **WhatsApp: Reply to Message** and handle `status` events separately. The trigger node's run summary identifies received messages and individual delivery statuses.
+For a message-to-reply flow, use **WhatsApp: On Message Received**, or leave **Receive Delivery Statuses** off on **WhatsApp: On Message or Status** to avoid unnecessary runs. An existing flow keeps its saved event selections. **WhatsApp: Reply to Message** skips delivery statuses without resolving credentials or sending a reply, and stops its downstream graph branch. To handle statuses, use a status trigger in its own flow. In a flow on **WhatsApp: On Message or Status**, route `payload.data.event` instead: pass `message` events to **WhatsApp: Reply to Message** and handle `status` events separately. The trigger node's run summary identifies received messages and individual delivery statuses.
 
 | Symptom | Recovery |
 | --- | --- |
 | Token expired or was revoked | Reconnect with a system-user token for the same app, WABA, and phone. If the trigger shows **Ready to resume**, select **Resume**. Tokens do not refresh automatically. |
 | Background execution is blocked | Allow background runs on the connection, then resume the trigger. |
 | Callback setup is blocked | Check for an existing WABA override or unfinished cleanup. Keep the original account configuration until cleanup completes. |
-| No new events arrive | Check Meta's webhook delivery dashboard, app subscription, callback routing, signature secret, selected event types, and sender allowlist. |
+| Resume reports that receiver setup is still running | Another of your WhatsApp triggers is installing the callback override. Wait until it shows **Active**, then select **Resume** again. |
+| Resume reports that the app/WABA already has a receiver | Another Langflow user's WhatsApp triggers use the receiver. That user must pause or remove all of their WhatsApp triggers and let cleanup finish before your triggers can start. |
+| Resume asks you to pause all WhatsApp triggers before changing the ingress origin | The receiver's callback URL uses an earlier `LANGFLOW_TRIGGER_INGRESS_ORIGIN`. Pause every WhatsApp trigger and let receiver cleanup finish, then resume the triggers. The new receiver uses the current origin. |
+| One message starts two replies | **WhatsApp: On Message or Status** with text messages on and **WhatsApp: On Message Received** both run for it. Reply from only one flow. |
+| A status flow runs again and again, or your other WhatsApp triggers stop receiving events | The flow sends WhatsApp messages that report their own statuses, and the loop spends the receiver's shared delivery budget. Pause the trigger, then stop sending to numbers that **Allowed Recipient Numbers** accepts. |
+| No new events arrive | Check that the trigger is active, then check Meta's webhook delivery dashboard, app subscription, callback routing, signature secret, selected event types, and number allowlist. |
 | Events arrived while the receiver was unavailable | Meta may retry delivery within its retry window. Langflow cannot retrieve missed message history after provider retries end. Replay an event from the event list only if it was already received. |
 
 The receiver does not periodically detect callback changes made outside Langflow. Repair the routing in Meta before enabling the receiver again. Rotate the server app secret with Meta's configuration and restart every process that uses it. Signatures fail while the secrets disagree.
 
-Pause or disable the trigger and let receiver cleanup finish before changing its account binding or replacing it. Cleanup checks that the current WABA override still belongs to this receiver, then resets that override to the app default. It leaves unrelated replacement callbacks and app subscriptions intact. Pending cleanup blocks a replacement receiver.
+Langflow cleans up the receiver when your last WhatsApp trigger is paused, disabled, or removed. Pause every WhatsApp trigger and let receiver cleanup finish before changing the account binding or replacing the receiver. Cleanup checks that the current WABA override still belongs to this receiver, then resets that override to the app default. It leaves unrelated replacement callbacks and app subscriptions intact. Pending cleanup blocks a replacement receiver.
 
 Outbound sends are not automatically retried after an uncertain network failure. Retrying a flow or action can send a duplicate. Use delivery status events to inspect the later result of an accepted send.
 
 The Events list identifies received messages and each delivery status. A failed delivery includes safe guidance and Meta's numeric error code. Acceptance by Meta does not establish delivery to the recipient. Known WhatsApp validation errors also appear in failed run details. Use **Open run** for other execution errors.
 
-A signed message from a sender outside **Allowed Sender Numbers** appears as **Skipped** with its reason. Its message text is not retained and its flow does not run. Replaying that skipped row keeps it skipped.
+A signed message or status for a number outside the trigger's allowlist appears as **Skipped** with its reason. Its message text is not retained and its flow does not run. Replaying that skipped row keeps it skipped.
 
-Revoking a connection immediately disarms its receivers and stops new deliveries from entering Langflow. After reconnecting, **Resume** attempts the matching receiver cleanup before registering the callback again. Cleanup for other receivers and active cleanup leases keep their normal safeguards.
+Revoking a connection immediately disarms the triggers that use it and stops their deliveries. Your WhatsApp triggers that use another connection keep receiving. After you reconnect, **Resume** joins the receiver if your other triggers still use it. Otherwise, it attempts the pending receiver cleanup before registering the callback again. Cleanup for other receivers and active cleanup leases keep their normal safeguards.
 
 See Meta's [token debugger](https://www.postman.com/meta/whatsapp-business-platform/request/i1mz7w8/debug-token), [send text endpoint](https://www.postman.com/meta/whatsapp-business-platform/request/8gvd47s/send-text-message), and [WABA callback override endpoint](https://www.postman.com/meta/whatsapp-business-platform/request/un84tul/override-callback-url) for the provider APIs used by this integration.
