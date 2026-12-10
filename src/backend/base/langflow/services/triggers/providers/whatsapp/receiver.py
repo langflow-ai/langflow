@@ -208,7 +208,14 @@ def _routes_for(config: Settings, holder_id: UUID, batch: Sequence[Any]):
             picked = (route(member.kind, expected, item) for item in batch)
             items = tuple(item for item in picked if item is not None)
             if items:
-                result.append(SharedRoute(trigger_id=member.id, items=items, expected_config=expected))
+                result.append(
+                    SharedRoute(
+                        trigger_id=member.id,
+                        items=items,
+                        expected_config=expected,
+                        expected_connection_id=member.connection_id,
+                    )
+                )
         return result
 
     return routes
