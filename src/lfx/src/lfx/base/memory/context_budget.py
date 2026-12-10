@@ -32,6 +32,7 @@ def cap_text(text: str, max_tokens: int) -> str:
     if len(text) <= max_chars:
         return text
     half = max_chars // 2
-    cut = len(text) - 2 * half
-    marker = f"\n\n[... {cut:,} characters (about {estimate_tokens(text[half:-half]):,} tokens) cut here ...]\n\n"
-    return text[:half] + marker + text[-half:]
+    tail_start = len(text) - half  # not `-half`: with a zero cap, text[-0:] is the whole text
+    cut = tail_start - half
+    marker = f"\n\n[... {cut:,} characters (about {estimate_tokens(text[half:tail_start]):,} tokens) cut here ...]\n\n"
+    return text[:half] + marker + text[tail_start:]

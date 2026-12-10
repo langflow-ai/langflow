@@ -80,7 +80,7 @@ No model call happens on this path.
 | Low mark | Half of the high mark | A fold brings the unfolded messages down to this | 6,000. One fold reads about 6,000 tokens (30,217 in 5 folds). 5 folds in 60 turns. No added latency in the mean |
 | Message cap | 4,000 tokens | Largest size of one history message in the model input | 4,000. A pasted log of about 42,000 tokens costs 4,000 in later turns. Mean input of `pasted_log`: 11,184, against 54,028 for Last N at 100 |
 | Unknown window | High mark of 8,000 tokens | Auto works for every model | Not measured. The eval used only a model with a known window |
-| Send bound | Not in the start values | Largest history sent | Added after eval run 1: the high mark plus the message cap. With one bound for both, the messages of a fold that runs beside the answer were lost for one turn |
+| Send bound | Not in the start values | Largest history sent | Added after eval run 1: the high mark plus the message cap. With one bound for both, the messages of a fold that runs beside the answer were lost for one turn. Raised in review to the high mark plus two message caps: one turn adds its input and its reply, each up to one cap, so one cap still lost them when both were large |
 
 The eval gives no reason to change the start values. It tested one model, so the values are not
 proven for other window sizes.
@@ -215,8 +215,8 @@ budget stay internal. This answers question 3 of the issue.
 1. In Auto, a fact from turn 1 is recalled after 10 folds.
    **Met.** `auto_stress/long_60`: 4/4 after 19 folds (both runs). Live in Docker: a turn-1 fact
    recalled after 4 folds.
-2. In Auto, the history tokens of every model call stay under the high mark plus the
-   message cap.
+2. In Auto, the history tokens of every model call stay under the high mark plus two
+   message caps (the send bound was one cap when the results below were measured).
    **Met.** Largest history: 15,125 of 16,000 tokens. The stress runs measure 2,701 and 2,702 of 2,700
    in the eval's estimate. The 1 or 2 tokens come from the merge join and rounding in the eval count.
 3. A failed fold does not fail the turn.

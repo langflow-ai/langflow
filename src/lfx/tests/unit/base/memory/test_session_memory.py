@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 from lfx.base.memory import session_memory as sm
-from lfx.base.memory.context_budget import estimate_tokens, tool_result_cap
+from lfx.base.memory.context_budget import cap_text, estimate_tokens, tool_result_cap
 from lfx.memory.session_state import SessionMemoryState
 from lfx.schema.message import Message
 from lfx.utils.constants import MESSAGE_SENDER_AI, MESSAGE_SENDER_USER
@@ -85,7 +85,7 @@ def test_budget_follows_the_window_with_an_absolute_cap():
 def test_small_window_keeps_the_send_bound_and_the_tool_cap_well_inside_the_window():
     window = 8_192
     budget = sm.budget_for_window(window)
-    assert budget.high + budget.message_cap <= window // 3
+    assert budget.send_bound <= window // 3
     assert tool_result_cap(window) == 2_048
     assert tool_result_cap(128_000) == 10_000
     assert tool_result_cap(None) == 10_000
@@ -105,7 +105,7 @@ async def test_history_above_the_high_mark_keeps_the_newest_and_folds_the_oldest
     budget = sm.Budget(high=1_000, low=500, message_cap=200)
     loaded = await _load(store, current, budget)
 
-    assert loaded.history_tokens <= budget.high + budget.message_cap
+    assert loaded.history_tokens <= budget.send_bound
     assert sum(sm.message_tokens(m, budget) for m in loaded.fold_batch) <= budget.high
     assert loaded.history[-1].id == store.messages[-2].id  # the newest stored message
     assert loaded.fold_batch[0].id == store.messages[0].id  # the oldest one
@@ -146,7 +146,7 @@ async def test_fold_saves_the_summary_and_the_next_turn_reads_only_after_the_cur
     assert "folded" in again.history[0].text
     assert again.history[1].id == store.messages[len(loaded.fold_batch)].id
     assert again.fold_batch == []
-    assert again.history_tokens <= budget.high + budget.message_cap
+    assert again.history_tokens <= budget.send_bound
 
 
 async def test_failed_fold_keeps_the_state_and_pauses_folding_after_two_failures_in_a_row():
@@ -168,7 +168,7 @@ async def test_failed_fold_keeps_the_state_and_pauses_folding_after_two_failures
     assert store.state == SessionMemoryState()
     again = await _load(store, current, budget)
     assert again.fold_batch == []  # paused
-    assert again.history_tokens <= budget.high + budget.message_cap  # bounded while folding is paused
+    assert again.history_tokens <= budget.send_bound  # bounded while folding is paused
 
 
 async def test_history_keeps_the_messages_of_a_fold_that_runs_beside_this_turn():
@@ -180,6 +180,23 @@ async def test_history_keeps_the_messages_of_a_fold_that_runs_beside_this_turn()
     loaded = await _load(store, current, budget)
     assert loaded.fold_batch[0].id == first.id
     assert loaded.history[0].id == first.id  # not yet in the notes, so it must still be in the history
+
+
+async def test_history_keeps_the_fold_messages_when_one_turn_adds_an_input_and_a_reply_at_the_cap():
+    store = Store()
+    budget = sm.Budget(high=1_000, low=500, message_cap=200)
+    first = store.add("project is PRJ-123 " + "x" * (190 * 4 - 19))
+    for i in range(4):
+        store.add("y" * 200 * 4, MESSAGE_SENDER_AI if i % 2 == 0 else MESSAGE_SENDER_USER)
+    previous = await _load(store, store.add("q" * 200 * 4), budget)
+    assert previous.fold_batch == []  # 990 tokens: no fold yet
+    store.add("r" * 200 * 4, MESSAGE_SENDER_AI)  # the reply to that input, also at the cap
+
+    loaded = await _load(store, store.add("next question"), budget)
+
+    assert loaded.fold_batch[0].id == first.id
+    assert loaded.history[0].id == first.id  # not yet in the notes, so it must still be in the history
+    assert loaded.history_tokens <= budget.send_bound
 
 
 async def test_lost_race_keeps_the_state_of_the_other_writer_and_is_not_a_failure():
@@ -236,7 +253,7 @@ async def test_history_bound_counts_the_cap_marker_of_cut_messages():
     budget = sm.Budget(high=1_000, low=500, message_cap=200)
     loaded = await _load(store, current, budget)
     sent = sum(estimate_tokens(m.text) for m in loaded.history)
-    assert sent <= budget.high + budget.message_cap
+    assert sent <= budget.send_bound
 
 
 class ChatOllama:
@@ -252,7 +269,7 @@ def test_ollama_window_is_its_context_length_not_unknown():
     assert sm.model_window(ChatOllama()) == sm.OLLAMA_DEFAULT_NUM_CTX
     assert sm.model_window(ChatOllama(num_ctx=16_384)) == 16_384
     budget = sm.budget_for_window(sm.model_window(ChatOllama()))
-    assert budget.high + budget.message_cap < sm.OLLAMA_DEFAULT_NUM_CTX // 2
+    assert budget.send_bound < sm.OLLAMA_DEFAULT_NUM_CTX // 2
 
 
 async def test_fold_prompt_gets_messages_cut_to_the_budget_message_cap():
@@ -281,3 +298,41 @@ async def test_fold_prompt_gets_messages_cut_to_the_budget_message_cap():
     assert received
     assert all(estimate_tokens(text) <= budget.message_cap + 30 for text in received)
     assert len(store.messages[0].text) == 8_000  # the stored message does not change
+
+
+def test_cap_text_with_a_zero_cap_keeps_only_the_marker():
+    capped = cap_text("x" * 100, 0)
+    assert "x" not in capped
+    assert "100 characters" in capped
+
+
+async def test_paused_folding_resumes_after_the_cooldown(monkeypatch):
+    now = [1_000.0]
+    monkeypatch.setattr(sm, "monotonic", lambda: now[0])
+    store = Store()
+    current = _session(store, turns=10, size=100)
+    budget = sm.Budget(high=1_000, low=500, message_cap=200)
+
+    async def no_reply(_state, _batch):
+        return None
+
+    for _ in range(sm.FOLD_FAILURES_BEFORE_PAUSE):
+        loaded = await _load(store, current, budget)
+        await sm.fold(
+            scope=SCOPE, state=loaded.state, batch=loaded.fold_batch, summarize=no_reply, summary_model="m", store=store
+        )
+    assert (await _load(store, current, budget)).fold_batch == []  # paused
+
+    now[0] += sm.FOLD_FAILURE_COOLDOWN_SECONDS
+    assert (await _load(store, current, budget)).fold_batch  # folding resumes
+
+
+def test_fold_failure_records_drop_expired_entries_and_stay_bounded(monkeypatch):
+    now = [1_000.0]
+    monkeypatch.setattr(sm, "monotonic", lambda: now[0])
+    monkeypatch.setattr(sm, "_MAX_COOLDOWN_KEYS", 3)
+    sm._record_fold_failure(("expired",))
+    now[0] += sm.FOLD_FAILURE_COOLDOWN_SECONDS
+    for i in range(5):
+        sm._record_fold_failure((str(i),))
+    assert list(sm._fold_failures) == [("2",), ("3",), ("4",)]

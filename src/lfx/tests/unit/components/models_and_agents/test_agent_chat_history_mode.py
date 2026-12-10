@@ -277,3 +277,33 @@ def test_tool_result_cap_follows_a_small_model_window():
     component._get_llm = lambda **_kwargs: FakeMessagesListChatModel(responses=[])
     (cap,) = [m for m in component._build_middleware(_llm(8_192)) if isinstance(m, ToolResultCapMiddleware)]
     assert cap.max_tokens == 2_048
+
+
+@pytest.mark.parametrize("error", [RuntimeError("model down"), asyncio.CancelledError()], ids=["failed", "stopped"])
+async def test_a_failed_or_stopped_run_cancels_the_fold_beside_it(error):
+    component = _component(CHAT_HISTORY_AUTO)
+    batch = [Message(text="old", sender=MESSAGE_SENDER_USER, id=uuid.uuid4())]
+    component._staged_fold = {"scope": {}, "state": SessionMemoryState(), "batch": batch}
+    cancelled = asyncio.Event()
+
+    async def hanging_fold(**_kwargs):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def run_then_fail(_run_once):
+        component._start_fold()
+        await asyncio.sleep(0)
+        raise error
+
+    with (
+        patch.object(agent_module, "fold", new=hanging_fold),
+        patch.object(component, "_run_agent_with_model_remediation", new=run_then_fail),
+        pytest.raises(type(error)),
+    ):
+        await component.message_response()
+
+    assert cancelled.is_set()
+    assert component._fold_task is None

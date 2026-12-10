@@ -13,6 +13,9 @@ LangChain's `SummarizationMiddleware` with six changes:
   such as the reply format. It is the newest user message: in Auto mode, the notes and the chat
   history come before it.
 - A failed summary call is not tried again in the same run, and it times out after 60 seconds.
+- A compaction that leaves the run at or above the trigger also stops compaction for the rest of the run,
+  and one that does not make the messages smaller is dropped. A current request that fills most of the
+  window would otherwise compact again on every step.
 - Each compaction writes one log event with tokens before and after and the duration.
 - Each compaction sends a `COMPACTION_EVENT` custom event when it starts and when it ends, so the
   Agent shows it in the chat while the run streams.
@@ -71,13 +74,15 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
     """Summarize the oldest messages of a run when it reaches 80% of `window` tokens."""
 
     def __init__(self, model: BaseChatModel, window: int) -> None:
+        trigger_tokens = int(window * TRIGGER_SHARE)
         super().__init__(
             model,
-            trigger=("tokens", int(window * TRIGGER_SHARE)),
+            trigger=("tokens", trigger_tokens),
             keep=("tokens", int(window * KEEP_SHARE)),
             trim_tokens_to_summarize=int(window * SUMMARY_INPUT_SHARE),
             summary_prompt=COMPACTION_PROMPT,
         )
+        self._trigger_tokens = trigger_tokens
         # The middleware is built for each run, so one failure stops compaction for the rest of the run.
         self._failed = False
 
@@ -102,6 +107,15 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         update = {**update, "messages": _keep_request(state["messages"], update["messages"])}
         after = self.token_counter([m for m in update["messages"] if not isinstance(m, RemoveMessage)])
         duration = round((perf_counter() - start) * 1000)
+        if after >= self._trigger_tokens:
+            # Why: a current request that fills most of the window is kept word for word, so the result stays
+            # above the trigger and every later step would pay another summary call. Stop for this run, and
+            # keep the old messages when the summary did not even make them smaller.
+            self._failed = True
+            await logger.awarning(f"in_run_compaction_ineffective tokens_before={before} tokens_after={after}")
+            if after >= before:
+                await self._emit("failed", duration=duration)
+                return None
         await logger.ainfo(f"in_run_compaction tokens_before={before} tokens_after={after} duration_ms={duration}")
         await self._emit("done", duration=duration, tokens_after=after)
         return update

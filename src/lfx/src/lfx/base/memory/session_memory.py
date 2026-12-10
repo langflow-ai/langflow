@@ -67,6 +67,11 @@ class Budget:
     low: int
     message_cap: int = MESSAGE_CAP_TOKENS
 
+    @property
+    def send_bound(self) -> int:
+        """Largest history sent: the high mark plus two message caps, for the input and the reply of one turn."""
+        return self.high + 2 * self.message_cap
+
 
 def budget_for_window(window: int | None) -> Budget:
     """The budget for a model with a context window of `window` tokens (None when unknown).
@@ -170,11 +175,12 @@ async def load_auto_history(
     `scope` holds flow_id, user_id, session_id and context_id. Returns None when the store has no session
     memory (standalone lfx, Evals isolation) or a read fails, so the caller uses the Last N mode.
 
-    The history is the notes plus the newest unfolded messages that fit the high mark plus the message cap,
-    notes included, and at least one message. Each message is cut to the message cap. A fold is due when
-    the unfolded messages pass the high mark, or when there are more than `MAX_UNFOLDED_ROWS` of them.
-    The fold runs beside the answer, so its result reaches the next turn. The extra message cap keeps the
-    messages it folds in this turn's history, so no message is lost between the read and the fold.
+    The history is the notes plus the newest unfolded messages that fit the send bound (see `Budget`), notes
+    included, and at least one message. Each message is cut to the message cap. A fold is due when the
+    unfolded messages pass the high mark, or when there are more than `MAX_UNFOLDED_ROWS` of them.
+    The fold runs beside the answer, so its result reaches the next turn. One turn adds its input and its
+    reply, each at most one message cap, so the two caps of the send bound keep the messages it folds in
+    this turn's history: no message is lost between the read and the fold.
     """
     try:
         state = await store.aget_session_memory_state(**scope)
@@ -196,7 +202,7 @@ async def load_auto_history(
         used = estimate_tokens(_text(notes)) if notes else 0
         kept: list[Message] = []
         for message, size in zip(reversed(rows), reversed(sizes), strict=True):
-            if kept and used + size > budget.high + budget.message_cap:
+            if kept and used + size > budget.send_bound:
                 break
             kept.append(_capped(message, budget))
             used += size

@@ -152,6 +152,22 @@ async def test_should_try_a_failed_compaction_only_once_in_a_run():
     assert summarizer.calls == 1
 
 
+async def test_should_stop_compacting_when_the_current_request_fills_most_of_the_window():
+    summarizer = RecordingChat(responses=[AIMessage(content=SUMMARY)], prompts=[])
+    agent = create_agent(
+        model=_main_model([AIMessage(content="done")]),
+        tools=[read_page],
+        middleware=[InRunCompactionMiddleware(summarizer, WINDOW)],
+    )
+    request = "find the error in this log: " + "z" * 4_800  # about 1,200 tokens, 60% of the window
+
+    state = await agent.ainvoke({"messages": [("user", request)]})
+
+    assert state["messages"][-1].content == "done"
+    assert len(summarizer.prompts) == 1  # one attempt for the run, not one on every model step
+    assert state["messages"][0].content == request
+
+
 async def test_should_time_out_a_summary_call_that_hangs():
     import asyncio
 

@@ -485,6 +485,21 @@ async def test_should_include_null_category_and_skip_error_messages_between(clie
     assert between[0].id == plain
 
 
+async def test_should_read_only_the_messages_of_one_context_and_all_of_them_without_one(client):  # noqa: ARG001
+    flow_id, user_id = uuid4(), uuid4()
+    await _add_message(flow_id, user_id, "s1", ts=T0, context_id="ctx-a", text="a1")
+    await _add_message(flow_id, user_id, "s1", ts=T0 + timedelta(seconds=1), context_id="ctx-b", text="b1")
+    await _add_message(flow_id, user_id, "s1", ts=T0 + timedelta(seconds=2), context_id="ctx-a", text="a2")
+    boundary = await _add_message(flow_id, user_id, "s1", ts=T0 + timedelta(seconds=3), context_id="ctx-a")
+    bounds = {"after_message_id": None, "after_timestamp": None, "before_message_id": boundary, "limit": 10}
+
+    in_context = await aget_messages_between(**_scope(flow_id, user_id, context_id="ctx-a"), **bounds)
+    whole_session = await aget_messages_between(**_scope(flow_id, user_id), **bounds)
+
+    assert [m.text for m in in_context] == ["a1", "a2"]
+    assert [m.text for m in whole_session] == ["a1", "b1", "a2"]
+
+
 @pytest.mark.parametrize("change", ["delete", "edit", "none"])
 async def test_should_save_nothing_when_a_batch_message_changes_during_the_summary_call(client, change):  # noqa: ARG001
     from lfx.base.memory.session_memory import fold
