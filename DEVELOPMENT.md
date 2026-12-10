@@ -272,7 +272,7 @@ When you are ready to commit, and before you commit, you should consider the fol
 
 Once these changes are ready, it is helpful to rebase your changes on top of `upstream`'s `main` branch, to ensure you have the latest code version! Of course if you have had to merge changes into your component you may want to re-lint/format/unit_test.
 
-As a final validation, stop the backend and frontend services and run `make init`; this will do a clean build and the UI should be available in port `7860` (as it has invoked `langflow run`). Open a **new** browser tab to this service and do a final check of your changes by adding your new/modified component onto the canvas from the Components list.
+For a final check, stop the development backend and frontend services, then run `make run_cli` from the repository root. This builds the frontend and starts Langflow. Open http://localhost:7860/ in a new browser tab and add your new or modified component to the canvas from the Components list.
 
 ## Committing, Pushing, and Pull Requests
 
