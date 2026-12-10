@@ -8,6 +8,8 @@ from fastapi import HTTPException
 from lfx.log.logger import logger
 from starlette.datastructures import QueryParams
 
+from langflow.services.deps import get_settings_service
+
 if TYPE_CHECKING:
     from lfx.services.settings.base import Settings
     from starlette.types import ASGIApp, Receive, Scope, Send
@@ -30,18 +32,16 @@ class ContentSizeLimitMiddleware:
 
     def __init__(
         self,
-        app: ASGIApp,
+        app,
     ):
         self.app = app
         self.logger = logger
 
     @staticmethod
-    def receive_wrapper(receive: Receive):
+    def receive_wrapper(receive):
         received = 0
 
         async def inner():
-            from langflow.services.deps import get_settings_service
-
             max_file_size_upload = get_settings_service().settings.max_file_size_upload
             nonlocal received
             message = await receive()
@@ -61,7 +61,7 @@ class ContentSizeLimitMiddleware:
 
         return inner
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+    async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -71,7 +71,6 @@ class ContentSizeLimitMiddleware:
 
 
 FORWARDED_PREFIX_RE = re.compile(r"(?:/[a-zA-Z0-9._~-]+)+")
-DEFAULT_VERBATIM_QUERY_PARAMS = frozenset({"q"})
 
 
 class ForwardedPrefixMiddleware:
@@ -91,18 +90,10 @@ class ForwardedPrefixMiddleware:
     def __init__(
         self,
         app: ASGIApp,
-        settings: Settings | None = None,
+        settings: Settings,
     ) -> None:
         self.app = app
-        self._settings = settings
-
-    @property
-    def settings(self) -> Settings:
-        if self._settings is not None:
-            return self._settings
-        from langflow.services.deps import get_settings_service
-
-        return get_settings_service().settings
+        self.settings = settings
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -132,10 +123,10 @@ class FlattenQueryStringMiddleware:
     def __init__(
         self,
         app: ASGIApp,
-        verbatim_params: frozenset[str] | set[str] | None = None,
+        verbatim_params: frozenset[str] | set[str],
     ) -> None:
         self.app = app
-        self.verbatim_params = DEFAULT_VERBATIM_QUERY_PARAMS if verbatim_params is None else verbatim_params
+        self.verbatim_params = verbatim_params
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -201,20 +192,11 @@ class SetLocaleMiddleware:
         if locale not in self.supported_locales:
             locale = "en"
 
-        state = scope.get("state")
-        if state is None:
-            state = {}
-            scope["state"] = state
-        if isinstance(state, dict):
-            state["locale"] = locale
-        else:
-            state.locale = locale
-
+        scope.setdefault("state", {})["locale"] = locale
         await self.app(scope, receive, send)
 
 
 __all__ = [
-    "DEFAULT_VERBATIM_QUERY_PARAMS",
     "ContentSizeLimitMiddleware",
     "FlattenQueryStringMiddleware",
     "ForwardedPrefixMiddleware",

@@ -39,6 +39,7 @@ from langflow.api.health_check_router import health_check_router
 from langflow.api.router import router
 from langflow.api.utils.migration_pause import MigrationPauseMiddleware
 from langflow.api.v1 import connections
+from langflow.api.v1.audit_reads import VERBATIM_QUERY_PARAMS
 from langflow.api.v1.mcp_projects import init_mcp_servers
 from langflow.api.validation_errors import request_validation_exception_handler
 from langflow.api.warm_graph import is_warm_registry_enabled
@@ -1126,8 +1127,8 @@ def create_app():
 
         return await call_next(request)
 
-    app.add_middleware(ForwardedPrefixMiddleware)
-    app.add_middleware(FlattenQueryStringMiddleware)
+    app.add_middleware(ForwardedPrefixMiddleware, settings=settings)
+    app.add_middleware(FlattenQueryStringMiddleware, verbatim_params=VERBATIM_QUERY_PARAMS)
     app.add_middleware(SetLocaleMiddleware)
 
     if prome_port_str := os.environ.get("LANGFLOW_PROMETHEUS_PORT"):
