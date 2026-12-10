@@ -1043,3 +1043,43 @@ async def test_deleting_a_batch_locks_every_member_in_id_order_before_any_leaves
     async with session_scope() as session:
         assert await session.get(TriggerSubscription, row.id) is None
     assert [intent.id for intent in await _cleanups()] == [row.id]
+
+
+async def test_the_unusable_connection_sweep_locks_every_leaving_member_before_any_release(
+    shared, member, trigger_owner, monkeypatch
+) -> None:
+    """A pause locks its trigger, then the receiver. The sweep must never take them the other way round."""
+    from langflow.services.triggers import locking
+
+    revoked = await _connection(trigger_owner, status="revoked")
+    holder = await member(connection_id=revoked)
+    stranded = await member(connection_id=revoked)
+    heir = await member()
+    row = await _receiver_row(shared, holder=holder, connection_id=revoked)
+    events: list[tuple[str, object]] = []
+    real_lock = locking.lock_trigger
+    real_release = shared.provider.release
+
+    async def lock_spy(session, trigger_id):
+        events.append(("lock", trigger_id))
+        return await real_lock(session, trigger_id)
+
+    async def release_spy(session, subscription, trigger):
+        events.append(("release", trigger.id))
+        return await real_release(session, subscription, trigger)
+
+    monkeypatch.setattr(locking, "lock_trigger", lock_spy)
+    monkeypatch.setattr(registry, "all_providers", lambda: (replace(shared.provider, release=release_spy),))
+
+    async with session_scope() as session:
+        await subscriptions.revoke_unusable_connections(session)
+
+    first_release = next(index for index, (kind, _) in enumerate(events) if kind == "release")
+    assert events[:first_release] == [("lock", trigger_id) for trigger_id in sorted([holder, stranded])]
+    async with session_scope() as session:
+        kept = await session.get(TriggerSubscription, row.id)
+        assert kept.state == "active"
+        assert kept.trigger_id == heir
+        assert (await session.get(Trigger, holder)).state == "needs_reconnect"
+        assert (await session.get(Trigger, stranded)).state == "needs_reconnect"
+        assert (await session.get(Trigger, heir)).state == "active"

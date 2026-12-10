@@ -470,7 +470,14 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
     A trigger that uses a receiver another trigger holds has no row of its own,
     so the subscription join never reaches it. Those triggers are found by
     their own connection instead, for providers that share receivers only.
+
+    Every trigger of a sharing provider that this sweep can make leave is
+    locked first, in trigger id order, before any ``release`` runs. A pause
+    locks its trigger and then the shared receiver, so a sweep that locked a
+    member after a ``release`` had locked the receiver could deadlock with it.
     """
+    from langflow.services.triggers.locking import lock_trigger
+
     statement = (
         select(TriggerSubscription, Connection)
         .join(Connection, Connection.id == TriggerSubscription.connection_id)
@@ -480,6 +487,10 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
         )
     )
     rows = (await session.exec(statement)).all()
+    members = await _unusable_member_ids(session)
+    leaving = {subscription.trigger_id for subscription, _ in rows if _shares_receivers(subscription.provider)}
+    for trigger_id in sorted(leaving | set(members)):
+        await lock_trigger(session, trigger_id)
     retired = 0
     for subscription, _connection in rows:
         # Read before a sharing provider can hand the receiver to another
@@ -499,35 +510,42 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
         )
     if rows:
         await session.flush()
-    retired += await _release_unusable_members(session)
+    retired += await _release_unusable_members(session, members)
     return retired
 
 
-async def _release_unusable_members(session: AsyncSession) -> int:
+async def _unusable_member_ids(session: AsyncSession) -> list[UUID]:
+    """Live triggers of sharing providers whose own connection is unusable, in id order."""
+    providers = _sharing_providers()
+    if not providers:
+        return []
+    return list(
+        (
+            await session.exec(
+                select(Trigger.id)
+                .join(Connection, col(Connection.id) == col(Trigger.connection_id))
+                .where(
+                    col(Trigger.provider).in_(providers),
+                    col(Trigger.state).in_([TriggerState.ACTIVE.value, TriggerState.PENDING.value]),
+                    col(Connection.status).in_(sorted(_UNUSABLE_CONNECTION_STATUSES)),
+                )
+                .order_by(col(Trigger.id))
+            )
+        ).all()
+    )
+
+
+async def _release_unusable_members(session: AsyncSession, identifiers: Sequence[UUID]) -> int:
     """Release live triggers of sharing providers whose own connection is unusable.
 
     Such a trigger fails the provider's membership checks, so it silently stops
     receiving. It leaves the receiver the way a revoked connection makes it
-    leave in ``revoke_for_connection``, and says why.
+    leave in ``revoke_for_connection``, and says why. The caller has already
+    locked every one of ``identifiers``.
     """
     from langflow.services.triggers.locking import lock_trigger
 
-    providers = _sharing_providers()
-    if not providers:
-        return 0
     live = [TriggerState.ACTIVE.value, TriggerState.PENDING.value]
-    identifiers = (
-        await session.exec(
-            select(Trigger.id)
-            .join(Connection, col(Connection.id) == col(Trigger.connection_id))
-            .where(
-                col(Trigger.provider).in_(providers),
-                col(Trigger.state).in_(live),
-                col(Connection.status).in_(sorted(_UNUSABLE_CONNECTION_STATUSES)),
-            )
-            .order_by(col(Trigger.id))
-        )
-    ).all()
     retired = 0
     for identifier in identifiers:
         row = await lock_trigger(session, identifier)
