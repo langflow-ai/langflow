@@ -20,6 +20,7 @@ fetch — external servers CI cannot reproduce.
 from unittest.mock import MagicMock, patch
 
 import httpx
+import pytest
 from lfx.base.models.model_metadata import (
     CONDITIONAL_LIVE_MODEL_PROVIDERS,
     LIVE_MODEL_PROVIDERS,
@@ -306,8 +307,10 @@ class TestBaseUrlNormalizationParity:
 
     TRANSFORMED = "http://host.docker.internal:11434/v1"
 
-    def test_validation_normalizes_base_url_like_runtime(self):
+    @pytest.mark.parametrize("invoke_error", [None, httpx.ConnectError("model unavailable")], ids=["success", "error"])
+    def test_validation_normalizes_base_url_and_closes_clients(self, invoke_error):
         chat_openai = MagicMock()
+        chat_openai.return_value.invoke.side_effect = invoke_error
         clients = {"http_client": httpx.Client(), "http_async_client": httpx.AsyncClient()}
         with (
             patch("langchain_openai.ChatOpenAI", chat_openai),
@@ -322,6 +325,7 @@ class TestBaseUrlNormalizationParity:
                 model_name="gpt-oss:20b",
             )
 
+        chat_openai.return_value.invoke.assert_called_once_with("test")
         protect_clients.assert_called_once_with(self.TRANSFORMED)
         for name, client in clients.items():
             assert chat_openai.call_args.kwargs[name] is client

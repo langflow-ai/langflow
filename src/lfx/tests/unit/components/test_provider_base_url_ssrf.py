@@ -74,6 +74,16 @@ async def test_is_valid_ollama_url_blocks_metadata_without_request():
         assert mock_client.return_value.__aenter__.return_value.get.call_count == 0
 
 
+def test_ollama_credential_validation_rejects_blocked_destination_before_connecting():
+    from lfx.base.models.unified_models import validate_model_provider_key
+    from lfx.utils.ssrf_protection import SSRFProtectionError
+
+    with ssrf_enabled(), patch("httpx.Client.send") as send:
+        with pytest.raises(SSRFProtectionError):
+            validate_model_provider_key("Ollama", {"OLLAMA_BASE_URL": "http://192.0.2.1"})
+        send.assert_not_called()
+
+
 async def test_get_ollama_models_blocks_metadata():
     from lfx.base.models import model_utils
 
