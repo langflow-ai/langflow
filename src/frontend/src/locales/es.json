@@ -3441,6 +3441,8 @@
   "triggers.events.session": "Sesión",
   "triggers.events.dedupeKey": "Clave de deduplicación",
   "triggers.events.openRun": "Abrir flujo",
+  "triggers.events.inspectRun": "Inspeccionar en el lienzo",
+  "triggers.events.inspectRunHint": "Consulta lo que cada componente recibió y devolvió en esta ejecución.",
   "triggers.events.runInProgress": "Esta ejecución sigue en curso.",
   "triggers.events.runInProgressHint": "Su traza aparecerá aquí cuando termine la ejecución.",
   "triggers.events.runNotStarted": "Todavía no se ha iniciado ninguna ejecución para este evento.",

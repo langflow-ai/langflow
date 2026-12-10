@@ -1,15 +1,13 @@
 import { useEffect, useRef } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { ENABLE_INSPECTION_PANEL } from "@/customization/feature-flags";
 import useFlowStore from "@/stores/flowStore";
 import {
   isRunId,
   pinnedRunId,
   useRunInspectionStore,
 } from "@/stores/runInspectionStore";
-
-/** The query parameter that pins a run in the canvas inspector. */
-export const RUN_SEARCH_PARAM = "run";
+import { RUN_SEARCH_PARAM } from "../run-link";
+import { showRunDataPanel } from "../show-run-data";
 
 /**
  * Keeps the canvas run inspector in step with the flow page.
@@ -50,11 +48,7 @@ export function useRunInspectionSync(currentFlowId: string | undefined) {
     if (isRunId(runParam)) {
       if (pinnedRunId(store.selection) === runParam) return;
       store.pinRun(runParam);
-      store.setPanelTab("runData");
-      if (ENABLE_INSPECTION_PANEL) {
-        // In memory only: the stored preference stays as the builder set it.
-        useFlowStore.setState({ inspectionPanelVisible: true });
-      }
+      showRunDataPanel();
     } else if (runParam === null && store.selection.mode === "pinned") {
       store.followLatest();
     }

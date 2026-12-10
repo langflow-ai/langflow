@@ -3440,6 +3440,8 @@
   "triggers.events.session": "会话",
   "triggers.events.dedupeKey": "去重键",
   "triggers.events.openRun": "打开流程",
+  "triggers.events.inspectRun": "在画布上检查",
+  "triggers.events.inspectRunHint": "查看此次运行中每个组件接收和返回的内容。",
   "triggers.events.runInProgress": "此运行仍在进行中。",
   "triggers.events.runInProgressHint": "运行结束后，追踪信息将显示在此处。",
   "triggers.events.runNotStarted": "此事件尚未开始运行。",

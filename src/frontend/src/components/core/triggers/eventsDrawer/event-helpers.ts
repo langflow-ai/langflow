@@ -88,6 +88,18 @@ export const openRunBlockedKeyOf = (
     : "triggers.events.noRunStarted";
 };
 
+/**
+ * Why "Inspect on canvas" is unavailable for ``event``, as a catalog key, or
+ * null when its run can be inspected. Besides the "Open flow" reasons, it
+ * waits for a running event: the run's record is written when the run ends,
+ * and until then the Run data tab would call the run finished but unsaved.
+ */
+export const inspectRunBlockedKeyOf = (
+  event: Pick<TriggerEventRead, "state" | "job_id">,
+): string | null =>
+  openRunBlockedKeyOf(event) ??
+  (isEventRunning(event) ? "triggers.events.runInProgress" : null);
+
 export type TriggerEventFilter = "all" | TriggerEventFilterParam;
 
 export const TRIGGER_EVENT_FILTERS: readonly TriggerEventFilter[] = [

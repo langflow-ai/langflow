@@ -3,6 +3,7 @@ import type {
   TriggerEventRead,
   TriggerRead,
 } from "@/controllers/API/queries/triggers";
+import { ENABLE_INSPECTION_PANEL } from "@/customization/feature-flags";
 import { BlockableButton } from "../BlockableButton";
 import { formatDateTime } from "../helpers/format-relative-time";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../helpers/trigger-presentation";
 import {
   deliveryErrorOf,
+  inspectRunBlockedKeyOf,
   lineageOf,
   openRunBlockedKeyOf,
 } from "./event-helpers";
@@ -27,6 +29,8 @@ export interface TriggerEventDetailProps {
   onSelect: (event: TriggerEventRead) => void;
   onReplay: (event: TriggerEventRead) => void;
   onOpenRun: (event: TriggerEventRead) => void;
+  /** Opens the flow with this event's run pinned in the canvas run inspector. */
+  onInspectRun: (event: TriggerEventRead) => void;
   replaying: boolean;
 }
 
@@ -37,6 +41,7 @@ export function TriggerEventDetail({
   onSelect,
   onReplay,
   onOpenRun,
+  onInspectRun,
   replaying,
 }: TriggerEventDetailProps) {
   const { t, i18n } = useTranslation();
@@ -52,6 +57,7 @@ export function TriggerEventDetail({
         ? t(blockedReasonKey(replay.blockedReason))
         : undefined;
   const openRunBlockedKey = openRunBlockedKeyOf(event);
+  const inspectRunBlockedKey = inspectRunBlockedKeyOf(event);
   const { parent, replays } = lineageOf(event, events);
   const when = (row: TriggerEventRead) => {
     const at = parseServerTime(row.created_at);
@@ -97,7 +103,7 @@ export function TriggerEventDetail({
             </p>
           )}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <BlockableButton
             variant="outline"
             size="sm"
@@ -107,6 +113,21 @@ export function TriggerEventDetail({
           >
             {t("triggers.events.openRun")}
           </BlockableButton>
+          {/* The run inspector lives in the canvas inspection panel. */}
+          {ENABLE_INSPECTION_PANEL && (
+            <BlockableButton
+              variant="outline"
+              size="sm"
+              blockedReason={
+                inspectRunBlockedKey ? t(inspectRunBlockedKey) : undefined
+              }
+              tooltip={t("triggers.events.inspectRunHint")}
+              onClick={() => onInspectRun(event)}
+              data-testid="trigger-event-inspect-run"
+            >
+              {t("triggers.events.inspectRun")}
+            </BlockableButton>
+          )}
           {replay && (
             <BlockableButton
               size="sm"

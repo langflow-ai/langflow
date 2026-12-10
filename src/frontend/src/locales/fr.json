@@ -3441,6 +3441,8 @@
   "triggers.events.session": "Session",
   "triggers.events.dedupeKey": "Clé de déduplication",
   "triggers.events.openRun": "Ouvrir le flux",
+  "triggers.events.inspectRun": "Inspecter sur le canevas",
+  "triggers.events.inspectRunHint": "Consultez ce que chaque composant a reçu et renvoyé lors de cette exécution.",
   "triggers.events.runInProgress": "Cette exécution est toujours en cours.",
   "triggers.events.runInProgressHint": "Sa trace s’affichera ici à la fin de l’exécution.",
   "triggers.events.runNotStarted": "Aucune exécution n’a encore démarré pour cet événement.",

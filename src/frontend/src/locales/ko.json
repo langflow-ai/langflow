@@ -3440,6 +3440,8 @@
   "triggers.events.session": "세션",
   "triggers.events.dedupeKey": "중복 제거 키",
   "triggers.events.openRun": "Flow 열기",
+  "triggers.events.inspectRun": "캔버스에서 검사",
+  "triggers.events.inspectRunHint": "이 실행에서 각 Component가 받은 값과 반환한 값을 확인합니다.",
   "triggers.events.runInProgress": "이 실행은 아직 진행 중입니다.",
   "triggers.events.runInProgressHint": "실행이 끝나면 여기에 트레이스가 표시됩니다.",
   "triggers.events.runNotStarted": "이 이벤트의 실행이 아직 시작되지 않았습니다.",
