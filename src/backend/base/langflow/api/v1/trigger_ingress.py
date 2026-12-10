@@ -503,8 +503,9 @@ async def _receive_shared_delivery(
     4. Answer a handshake, or list the members and append each one's items.
        A member that changed while the delivery was in flight is skipped.
     5. Commit once, then audit and acknowledge. A storage failure rolls back
-       every member and answers ``404``, so the provider retries and the
-       per-member dedupe keys collapse the repeat.
+       every member and answers ``404``. Nothing here retries it: a repeat
+       arrives only if the provider's sender retries a ``404``, and the
+       per-member dedupe keys then collapse it.
     """
     settings = get_settings_service().settings
     body = await _bounded_body(request, settings.trigger_ingress_max_body_bytes)
@@ -585,7 +586,7 @@ async def _receive_shared_delivery(
         # Committing before the audit also matters on SQLite, where a durable
         # audit cannot commit past this request's open write.
         await session.commit()
-    except Exception as exc:  # noqa: BLE001 - a storage failure is retried by the provider, never half-applied
+    except Exception as exc:  # noqa: BLE001 - a storage failure is refused whole, never half-applied
         await session.rollback()
         await logger.awarning("Shared %s delivery could not be stored (%s)", provider, type(exc).__name__)
         await shared_ingress.audit_delivery(
