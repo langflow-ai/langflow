@@ -411,6 +411,54 @@ async def test_latest_lookups_batch_captures_and_samples(make_trigger, fake_back
     assert samples == {sampled: event_id}
 
 
+async def test_a_tie_on_start_goes_to_the_window_that_ended_last(make_trigger) -> None:
+    """SQLite stores ``started_at`` to the second, so two windows can tie on it.
+
+    The capture and the sample lookups both pick the window that ended last,
+    whatever order the database returns the tied rows in, so a trigger read
+    never pairs the newest capture with an older window's sample.
+    """
+    trigger_id = await make_trigger(**WEBHOOK)
+    tied_start = datetime.now(timezone.utc).replace(microsecond=0)
+    newer_end = tied_start + timedelta(seconds=2)
+    older_end = tied_start + timedelta(seconds=1)
+    newer_event = await _append(trigger_id, "newer", state=TriggerEventState.COMPLETED)
+    older_event = await _append(trigger_id, "older", state=TriggerEventState.COMPLETED)
+    async with session_scope() as session:
+        # The window that ended last is written first, so a lookup that keeps
+        # whichever tied row comes back last picks the wrong one.
+        newer = TriggerCapture(
+            trigger_id=trigger_id,
+            mode="observe",
+            state=TriggerCaptureState.CAPTURED.value,
+            started_at=tied_start,
+            expires_at=tied_start + timedelta(minutes=5),
+            ended_at=newer_end,
+            event_id=newer_event,
+        )
+        session.add(newer)
+        await session.flush()
+        session.add(
+            TriggerCapture(
+                trigger_id=trigger_id,
+                mode="observe",
+                state=TriggerCaptureState.CAPTURED.value,
+                started_at=tied_start,
+                expires_at=tied_start + timedelta(minutes=5),
+                ended_at=older_end,
+                event_id=older_event,
+            )
+        )
+        newer_id = newer.id
+
+    async with session_scope() as session:
+        captures = await capture.latest_captures(session, [trigger_id])
+        samples = await capture.latest_samples(session, [trigger_id])
+
+    assert captures[trigger_id].id == newer_id
+    assert samples == {trigger_id: newer_event}
+
+
 async def test_a_sample_whose_ledger_row_is_gone_is_not_reported(make_trigger, fake_background_service) -> None:  # noqa: ARG001
     trigger_id = await make_trigger(**WEBHOOK)
     started, _ = await _start(trigger_id)

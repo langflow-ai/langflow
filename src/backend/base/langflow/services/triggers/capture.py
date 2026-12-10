@@ -151,11 +151,20 @@ async def open_capture(session: AsyncSession, trigger_id: UUID) -> TriggerCaptur
 
 
 def _newer(candidate: TriggerCapture, current: TriggerCapture) -> bool:
-    """Break a tie on ``started_at``, which SQLite stores to the second: the open window wins."""
+    """Break a tie on ``started_at``, which SQLite stores to the second.
+
+    The open window wins, then the one that ended last, then the larger id, so
+    the pick never depends on the order the database returns tied rows in.
+    :func:`latest_samples` ranks the same way.
+    """
     if (candidate.state == _LISTENING) != (current.state == _LISTENING):
         return candidate.state == _LISTENING
     floor = datetime.min.replace(tzinfo=timezone.utc)
-    return (_as_aware(candidate.ended_at) or floor) > (_as_aware(current.ended_at) or floor)
+    candidate_end = _as_aware(candidate.ended_at) or floor
+    current_end = _as_aware(current.ended_at) or floor
+    if candidate_end != current_end:
+        return candidate_end > current_end
+    return candidate.id > current.id
 
 
 async def latest_captures(session: AsyncSession, trigger_ids: Collection[UUID]) -> dict[UUID, TriggerCapture]:
@@ -217,6 +226,9 @@ async def latest_samples(session: AsyncSession, trigger_ids: Collection[UUID]) -
             ),
         )
         .where(captured)
+        # Windows tied on a whole second come back in the order :func:`_newer`
+        # ranks them, so the last one kept below is the one ``latest_captures`` picks.
+        .order_by(col(TriggerCapture.ended_at), col(TriggerCapture.id))
     )
     return {
         trigger_id: event_id for trigger_id, event_id in (await session.exec(statement)).all() if event_id is not None
