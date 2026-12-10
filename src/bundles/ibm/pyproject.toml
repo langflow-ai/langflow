@@ -1,14 +1,14 @@
 [project]
 name = "lfx-ibm"
-version = "0.4.1"
-description = "IBM components (Db2 Vector Store, watsonx.ai LLM and embeddings, watsonx.data Presto and MCP) as a standalone Langflow Extension Bundle."
+version = "0.5.0"
+description = "IBM Bob inference, Db2 Vector Store, watsonx.ai models and embeddings, and watsonx.data components for Langflow."
 readme = "README.md"
 requires-python = ">=3.10,<3.16"
 license = { text = "MIT" }
 authors = [
     { name = "Langflow", email = "contact@langflow.org" },
 ]
-keywords = ["langflow", "lfx", "extension", "bundle", "ibm", "db2", "watsonx", "watsonx.data", "presto", "mcp", "vector-store"]
+keywords = ["langflow", "lfx", "extension", "bundle", "ibm", "ibm-bob", "db2", "watsonx", "watsonx.data", "presto", "mcp", "vector-store"]
 
 # Runtime deps: lfx (the BUNDLE_API surface) plus IBM SDK packages used by
 # the bundled components.
@@ -33,6 +33,8 @@ keywords = ["langflow", "lfx", "extension", "bundle", "ibm", "db2", "watsonx", "
 #   IAM API-key -> bearer-token exchange for ``WatsonxDataMCPComponent``.
 dependencies = [
     "lfx>=1.15.0.dev0,<2.0.0",
+    "httpx>=0.24.0,<1.0.0",
+    "langchain-openai>=1.1.12,<2.0.0",
     "langchain-core>=1.2.28,<2.0.0",
     "numpy>=1.26.4,<3.0.0",
     "ibm-db>=3.2.9,<4.0.0; sys_platform != 'linux' or platform_machine != 'aarch64'",
@@ -69,7 +71,7 @@ build-backend = "hatchling.build"
 # ``importlib.metadata.files(dist)`` finds them and the loader resolves
 # bundles[].path relative to the manifest's directory.
 packages = ["src/lfx_ibm"]
-include = ["src/lfx_ibm/extension.json", "src/lfx_ibm/components/**/*.py"]
+include = ["src/lfx_ibm/extension.json", "src/lfx_ibm/**/*.py"]
 
 [tool.hatch.build.targets.sdist]
 include = [

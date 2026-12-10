@@ -4,6 +4,8 @@ import SvgIBM from "./ibm/IBM";
 import SvgWatsonxAI from "./watsonx/WatsonxAI";
 import SvgWatsonxOrchestrate from "./watsonx/WatsonxOrchestrate";
 
+export { IBMBobIcon } from "./bob/IBMBob";
+
 export const WatsonxAiIcon = forwardRef<
   SVGSVGElement,
   React.PropsWithChildren<{}>
