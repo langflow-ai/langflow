@@ -88,7 +88,8 @@
         "lfx-telegram",
         "lfx-toolguard",
         "lfx-vllm",
-        "lfx-whatsapp"
+        "lfx-whatsapp",
+        "lfx-youdotcom"
       ],
       "forbidden_distributions_add": [
         "lfx-arxiv",
@@ -133,7 +134,8 @@
           "lfx-telegram",
           "lfx-toolguard",
           "lfx-vllm",
-          "lfx-whatsapp"
+          "lfx-whatsapp",
+          "lfx-youdotcom"
         ],
         "lfx.bundles": []
       },
@@ -197,6 +199,12 @@
           "lfx_discord/extension.json",
           "lfx_discord/components/discord/capabilities.v1.json",
           "lfx_discord/components/discord/discord_send_message.py"
+        ],
+        "lfx-youdotcom": [
+          "lfx_youdotcom/extension.json",
+          "lfx_youdotcom/components/youdotcom/youdotcom_search.py",
+          "lfx_youdotcom/components/youdotcom/youdotcom_extract.py",
+          "lfx_youdotcom/components/youdotcom/youdotcom_research.py"
         ]
       },
       "module_checks": [
@@ -304,7 +312,8 @@
           "lfx-toolguard",
           "lfx-valkey",
           "lfx-vllm",
-          "lfx-whatsapp"
+          "lfx-whatsapp",
+          "lfx-youdotcom"
         ],
         "lfx.bundles": [
           "lfx_bundles"

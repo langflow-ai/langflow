@@ -644,6 +644,7 @@ module.exports = {
             "Components/bundles-whatsapp",
             "Components/bundles-wikipedia",
             "Components/bundles-xai",
+            "Components/bundles-youdotcom",
           ],
         },
         {

@@ -227,6 +227,14 @@
           "providers": [
             "lfx-whatsapp"
           ]
+        },
+        {
+          "distribution": "lfx-youdotcom",
+          "extras": [],
+          "version": ">=0.1.0,<1.0.0",
+          "providers": [
+            "lfx-youdotcom"
+          ]
         }
       ]
     }
