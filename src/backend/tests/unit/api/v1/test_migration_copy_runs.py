@@ -388,6 +388,97 @@ async def test_a_copy_needs_the_secrets_of_the_destination_that_is_saved(
     assert "copy_database" not in (await _migration(client, headers))["record"]["steps"]
 
 
+async def _store_under_fallback_key(user, monkeypatch) -> None:
+    """Configure a fallback key and store one value that only it opens."""
+    from cryptography.fernet import Fernet
+    from langflow.services.database.models.variable.model import Variable
+    from langflow.services.deps import get_settings_service
+    from langflow.services.secrets.crypto import encrypt_with_key
+    from langflow.services.variable.constants import CREDENTIAL_TYPE
+    from pydantic import SecretStr
+
+    old = Fernet.generate_key().decode()
+    monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(old))
+    await _add(
+        Variable(
+            name=f"OLD_{uuid4().hex[:6]}", value=encrypt_with_key("sk-old", old), type=CREDENTIAL_TYPE, user_id=user.id
+        )
+    )
+
+
+async def test_copy_database_refused_while_values_under_fallback(
+    client, logged_in_headers_super_user, active_super_user, config_dir, monkeypatch
+):
+    headers = logged_in_headers_super_user
+    _ready_to_copy(config_dir)
+    await _store_under_fallback_key(active_super_user, monkeypatch)
+
+    refused = await client.post(RUNS.format("copy_database"), json={}, headers=headers)
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == {"code": "values_under_fallback_key", "count": 1}
+    assert "copy_database" not in (await _migration(client, headers))["record"]["steps"]
+
+
+async def test_copy_database_allowed_with_fallbacks_configured_but_unused(
+    client, logged_in_headers_super_user, config_dir, monkeypatch
+):
+    from cryptography.fernet import Fernet
+    from langflow.services.deps import get_settings_service
+    from pydantic import SecretStr
+
+    headers = logged_in_headers_super_user
+    _ready_to_copy(config_dir)
+    monkeypatch.setattr(
+        get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(Fernet.generate_key().decode())
+    )
+    # Hold back what the next check needs, so the test stops there and starts no copy.
+    monkeypatch.setattr(migration_module, "_secrets", {})
+
+    refused = await client.post(RUNS.format("copy_database"), json={}, headers=headers)
+
+    # Past the fallback check it stops at the next one, which this test does not set up.
+    assert refused.json()["detail"] == {"code": "secrets_missing"}
+
+
+async def test_copy_database_fails_closed_when_the_fallback_check_raises(
+    client, logged_in_headers_super_user, config_dir, monkeypatch, server_log, caplog, capfd
+):
+    caplog.set_level("DEBUG")
+    _ready_to_copy(config_dir)
+    leaked = uuid4().hex
+
+    async def broken(*_args, **_kwargs):
+        msg = f"driver said {leaked}"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(migration_module, "count_values_under_fallback", broken)
+
+    refused = await client.post(RUNS.format("copy_database"), json={}, headers=logged_in_headers_super_user)
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == {"code": "fallback_check_failed"}
+    # The error text can carry a secret, so it reaches no response and no log.
+    _nowhere([leaked], "", [refused], config_dir, server_log, caplog, capfd)
+
+
+async def test_a_copy_other_than_the_database_skips_the_fallback_check(
+    client, logged_in_headers_super_user, config_dir, monkeypatch
+):
+    _ready_to_copy(config_dir)
+    asked = []
+
+    async def counted(*_args, **_kwargs):
+        asked.append(1)
+        return 5
+
+    monkeypatch.setattr(migration_module, "count_values_under_fallback", counted)
+
+    await client.post(RUNS.format("copy_files"), json={}, headers=logged_in_headers_super_user)
+
+    assert asked == []
+
+
 async def test_a_copy_the_destination_refuses_blocks_the_step_with_the_commands_own_code(
     client, logged_in_headers_super_user, active_super_user, config_dir, monkeypatch, server_log
 ):

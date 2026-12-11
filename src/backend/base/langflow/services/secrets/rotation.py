@@ -10,21 +10,24 @@ import copy
 import hashlib
 import hmac
 import json
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib.metadata import entry_points
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import MetaData, Table, inspect, select, update
+from sqlalchemy.exc import SAWarning
 
+from langflow.services.auth.keyring import secret_key_id
 from langflow.services.auth.mcp_encryption import MCP_SECRET_CONFIG_MAPS, _argv_secret_positions
 from langflow.services.secrets.crypto import (
-    decrypt_sso_secret_with_key,
-    decrypt_with_key,
+    decrypt_sso_secret_with_keys,
+    decrypt_with_keys,
     encrypt_sso_secret_with_key,
     encrypt_with_key,
     ensure_valid_key,
@@ -33,7 +36,7 @@ from langflow.services.secrets.crypto import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from sqlalchemy.engine import Connection, Engine
 
@@ -86,6 +89,9 @@ class AuditReport:
     failures: list[Finding] = field(default_factory=list)
     plaintext: list[Finding] = field(default_factory=list)
     rotation_id: str | None = None
+    active_key_id: str | None = None
+    by_key: dict[str, int] = field(default_factory=dict)
+    under_fallback: int = 0
 
 
 class RotationError(RuntimeError):
@@ -102,6 +108,13 @@ class RotationParticipant(Protocol):
     pending logins); a failure never commits the database or its receipt.
     ``prepare`` updates database metadata such as SSO revision counters only.
     Neither method may log secrets or call the runtime auth service.
+
+    An optional ``supports_online_reencrypt: bool`` class attribute opts in to
+    ``langflow secrets reencrypt``, which runs while Langflow serves. That command
+    refuses every participant without it set to true. It reads and writes only
+    the participant's ``locations`` and never calls ``preflight`` or ``prepare``,
+    so a participant sets it only when compare-and-swap writes to those locations
+    are safe while its own code keeps writing.
     """
 
     def locations(self, conn: Connection) -> Iterable[SecretLocation]: ...
@@ -170,77 +183,154 @@ def _set(value: Any, path: tuple[str | int, ...], replacement: str) -> Any:
     return value
 
 
-def _scan(
-    conn: Connection, key: str, locations: Iterable[SecretLocation], *, new_key: str | None = None
-) -> AuditReport:
-    report = AuditReport()
+# Errors that mark a stored value unreadable rather than failing the whole scan.
+_UNREADABLE = (InvalidToken, InvalidTag, ValueError, TypeError, KeyError, IndexError, AttributeError)
+
+
+def _structured(location: SecretLocation) -> bool:
+    return location.selector in {"folder", "mcp", "job"} or bool(location.json_path)
+
+
+def _decode(location: SecretLocation, stored: Any) -> Any:
+    """Parse a nonempty stored value as the inventory reads it. ``None`` means nothing to read."""
+    return json.loads(stored) if _structured(location) and isinstance(stored, str) else copy.deepcopy(stored)
+
+
+def _encode(location: SecretLocation, stored: Any, value: Any) -> Any:
+    """Prepare a changed value for the column ``stored`` was read from."""
+    # Reflection preserves real JSON/JSONB bindings. Text-backed
+    # fixtures and historic SQLite schemas require explicit JSON.
+    return json.dumps(value) if _structured(location) and isinstance(stored, str) else value
+
+
+class _Opened(NamedTuple):
+    path: tuple[str | int, ...]
+    plaintext: str
+    key_index: int | None  # None: supported legacy plaintext, stored as is
+
+
+def _open_path(
+    location: SecretLocation, value: Any, path: tuple[str | int, ...], keys: Sequence[str]
+) -> _Opened | None:
+    """Open the one secret at ``path``. ``None`` means the path holds nothing.
+
+    Raises an ``_UNREADABLE`` error when it is malformed or no key opens it, so callers can go on to the row's
+    other paths.
+    """
+    encrypted = _get(value, path)
+    if encrypted is None or encrypted == "":
+        return None
+    if not isinstance(encrypted, str):
+        msg = "Invalid secret value type"
+        raise TypeError(msg)
+    if location.codec == "fernet" and not looks_like_fernet_token(encrypted):
+        if location.allow_plaintext and not encrypted.startswith("gAAAA"):
+            return _Opened(path, encrypted, None)
+        msg = "Expected ciphertext"
+        raise TypeError(msg)
+    if location.codec == "sso":
+        plaintext, opened_by = decrypt_sso_secret_with_keys(encrypted, keys)
+    elif location.codec == "fernet":
+        plaintext, opened_by = decrypt_with_keys(encrypted, keys)
+    else:
+        msg = "Unsupported codec"
+        raise ValueError(msg)
+    return _Opened(path, plaintext, opened_by)
+
+
+def _reflect_present(conn: Connection, locations: Iterable[SecretLocation]) -> list[tuple[Table, SecretLocation]]:
+    """Reflect the table behind each location that exists, in order, and skip locations whose table is absent.
+
+    Raises ``RotationError`` when a present table lacks the location's column or primary key.
+    """
     metadata = MetaData()
     available = set(inspect(conn).get_table_names())
+    present: list[tuple[Table, SecretLocation]] = []
     for location in locations:
         if location.table not in available:
             continue
-        table = Table(location.table, metadata, autoload_with=conn, extend_existing=True)
+        with warnings.catch_warnings():
+            # SQLite cannot reflect an expression index such as ``ix_user_username_lower``. Secret columns never
+            # need it, so drop only that warning and let every other reflection warning through.
+            warnings.filterwarnings(
+                "ignore", message="Skipped unsupported reflection of expression-based index", category=SAWarning
+            )
+            table = Table(location.table, metadata, autoload_with=conn, extend_existing=True)
         if location.column not in table.c or location.primary_key not in table.c:
             msg = "A secret storage table is missing an expected column."
             raise RotationError(msg)
+        present.append((table, location))
+    return present
+
+
+def _scan(
+    conn: Connection, keys: Sequence[str], locations: Iterable[SecretLocation], *, new_key: str | None = None
+) -> AuditReport:
+    report = AuditReport()
+    key_ids = [secret_key_id(key) for key in keys]
+    for table, location in _reflect_present(conn, locations):
         statement = select(table.c[location.primary_key], table.c[location.column])
         if location.selector == "credential":
             statement = statement.where(table.c.type == "Credential")
+        encrypt = encrypt_sso_secret_with_key if location.codec == "sso" else encrypt_with_key
         for row_id, stored in conn.execute(statement):
             if stored is None or stored == "":
                 continue
             safe = {"table": location.table, "row_id": str(row_id), "column": location.column}
-            structured = location.selector in {"folder", "mcp", "job"} or bool(location.json_path)
             try:
-                value = json.loads(stored) if structured and isinstance(stored, str) else copy.deepcopy(stored)
-                if structured and value is None:
+                value = _decode(location, stored)
+                if value is None:
                     continue
                 paths = _paths(location, value)
-                changed = False
-                for path in paths:
-                    encrypted = _get(value, path)
-                    if encrypted is None or encrypted == "":
-                        continue
-                    if not isinstance(encrypted, str):
-                        msg = "Invalid secret value type"
-                        raise TypeError(msg)
-                    if location.codec == "fernet" and not looks_like_fernet_token(encrypted):
-                        if location.allow_plaintext and not encrypted.startswith("gAAAA"):
-                            # Preserve supported legacy plaintext; report it separately.
-                            report.plaintext.append(Finding(**safe, reason="legacy_plaintext"))
-                            continue
-                        msg = "Expected ciphertext"
-                        raise TypeError(msg)
-                    if location.codec == "sso":
-                        plaintext = decrypt_sso_secret_with_key(encrypted, key)
-                        encrypt = encrypt_sso_secret_with_key
-                    elif location.codec == "fernet":
-                        plaintext = decrypt_with_key(encrypted, key)
-                        encrypt = encrypt_with_key
-                    else:
-                        msg = "Unsupported codec"
-                        raise ValueError(msg)
-                    report.encrypted += 1
-                    if new_key is not None:
-                        value = _set(value, path, encrypt(plaintext, new_key))
-                        changed = True
-                if changed:
-                    # Reflection preserves real JSON/JSONB bindings. Text-backed
-                    # fixtures and historic SQLite schemas require explicit JSON.
-                    replacement = json.dumps(value) if structured and isinstance(stored, str) else value
-                    conn.execute(
-                        update(table)
-                        .where(table.c[location.primary_key] == row_id)
-                        .values({location.column: replacement})
-                    )
-            except (InvalidToken, InvalidTag, ValueError, TypeError, KeyError, IndexError, AttributeError):
+            except _UNREADABLE:
                 report.failures.append(Finding(**safe, reason="unreadable_secret"))
+                continue
+            # Count every value on its own, so one unreadable value never hides another under a fallback key.
+            unreadable = changed = False
+            for path in paths:
+                try:
+                    opened = _open_path(location, value, path, keys)
+                    if opened is None:
+                        continue
+                    if opened.key_index is None:
+                        # Preserve supported legacy plaintext; report it separately.
+                        report.plaintext.append(Finding(**safe, reason="legacy_plaintext"))
+                        continue
+                    key_id = key_ids[opened.key_index]
+                    report.encrypted += 1
+                    report.by_key[key_id] = report.by_key.get(key_id, 0) + 1
+                    if new_key is not None:
+                        value = _set(value, path, encrypt(opened.plaintext, new_key))
+                        changed = True
+                except _UNREADABLE:
+                    unreadable = True
+            if unreadable:
+                # One finding per row; a row holding an unreadable value is never rewritten.
+                report.failures.append(Finding(**safe, reason="unreadable_secret"))
+            elif changed:
+                conn.execute(
+                    update(table)
+                    .where(table.c[location.primary_key] == row_id)
+                    .values({location.column: _encode(location, stored, value)})
+                )
     return report
 
 
-def audit(conn: Connection, key: str, *, participants: Iterable[RotationParticipant] = ()) -> AuditReport:
-    """Read every stored secret directly; never print or mutate values."""
-    return _scan(conn, key, _locations(conn, participants))
+def audit(
+    conn: Connection,
+    key: str,
+    *,
+    fallbacks: Sequence[str] = (),
+    participants: Iterable[RotationParticipant] = (),
+) -> AuditReport:
+    """Read every stored secret directly; never print or mutate values.
+
+    Values open under ``key`` or any of ``fallbacks``. The report counts them by key ID.
+    """
+    report = _scan(conn, (key, *fallbacks), _locations(conn, participants))
+    report.active_key_id = secret_key_id(key)
+    report.under_fallback = sum(count for key_id, count in report.by_key.items() if key_id != report.active_key_id)
+    return report
 
 
 def rewrap(
@@ -249,17 +339,17 @@ def rewrap(
     """Reuse the complete inventory inside a caller-owned locked transaction."""
     participants = tuple(participants)
     locations = _locations(conn, participants)
-    report = _scan(conn, old_key, locations)
+    report = _scan(conn, (old_key,), locations)
     if report.failures:
         msg = "Secret audit failed; no database changes were committed."
         raise RotationError(msg, report)
-    migrated = _scan(conn, old_key, locations, new_key=new_key)
+    migrated = _scan(conn, (old_key,), locations, new_key=new_key)
     if migrated.failures:
         msg = "Secret rewrapping failed; no database changes were committed."
         raise RotationError(msg, migrated)
     for participant in participants:
         participant.prepare(conn)
-    verified = _scan(conn, new_key, locations)
+    verified = _scan(conn, (new_key,), locations)
     if verified.failures or verified.encrypted != report.encrypted:
         msg = "Complete post-rotation verification failed; no database changes were committed."
         raise RotationError(msg, verified)
@@ -343,7 +433,7 @@ def rotate(
                 raise RotationError(msg)
             # Audit before external invalidation. External transient state cannot
             # share a database transaction, so any failure leaves no receipt.
-            before = _scan(conn, old_key, locations)
+            before = _scan(conn, (old_key,), locations)
             if before.failures:
                 msg = "Secret audit failed; no database changes were committed."
                 raise RotationError(msg, before)

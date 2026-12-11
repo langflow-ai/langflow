@@ -857,6 +857,12 @@ async def initialize_services(*, fix_migration: bool = False, skip_superuser_set
 
     # Register all service factories first
     register_all_service_factories()
+
+    # Refuse to start on an unusable fallback secret key, and log the key IDs in use.
+    from langflow.services.auth import keyring
+
+    keyring.check_and_log(get_settings_service())
+
     register_builtin_adapters()
     register_builtin_deployment_mappers()
 

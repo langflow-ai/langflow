@@ -357,9 +357,11 @@ To generate a secret encryption key for `LANGFLOW_SECRET_KEY`, do the following:
 #### Rotate the secret key {#rotating-the-secret-key}
 
 Rotate `LANGFLOW_SECRET_KEY` if the key might have been compromised and as part of your routine credential management practices.
-Langflow provides a migration script that re-encrypts stored credentials and other sensitive data with a new key so you can rotate without losing access.
+Langflow offers two ways to rotate the key without losing access to stored credentials:
 
-For more information, see [Secret Key Rotation](https://github.com/langflow-ai/langflow/blob/main/SECURITY.md#secret-key-rotation) in the Langflow Security Policy.
+* To rotate while Langflow keeps serving, list the old key in `LANGFLOW_SECRET_KEY_FALLBACKS` and follow [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
+  Fallback keys only decrypt stored values and verify tokens. They never encrypt or sign.
+* To rotate with every Langflow process stopped, use [`langflow secrets rotate`](./configuration-cli.mdx#langflow-secrets-rotate).
 
 ### LANGFLOW_NEW_USER_IS_ACTIVE {#langflow-new-user-is-active}
 
@@ -745,6 +747,7 @@ The following environment variables control JWT signing. `LANGFLOW_SECRET_KEY` i
 | `LANGFLOW_ALGORITHM` | JWT signing algorithm: `HS256`, `RS256`, or `RS512` | `HS256` |
 | `LANGFLOW_PRIVATE_KEY` | RSA private key for RS256/RS512 signing | Auto-generated |
 | `LANGFLOW_PUBLIC_KEY` | RSA public key for RS256/RS512 verification | Derived from private key |
+| `LANGFLOW_PUBLIC_KEY_FALLBACKS` | Previous RSA public keys, as concatenated PEM blocks, that still verify RS256/RS512 tokens during a [key rotation](../Deployment/rotate-keys.mdx#rotate-the-rsa-private-key-on-a-schedule) | Empty |
 | `LANGFLOW_ACCESS_TOKEN_EXPIRE_SECONDS` | Access token expiration time | `3600` (1 hour) |
 | `LANGFLOW_REFRESH_TOKEN_EXPIRE_SECONDS` | Refresh token expiration time | `604800` (7 days) |
 
@@ -1160,4 +1163,5 @@ Superusers add, activate, list, and delete users, set **Superuser**, and set oth
 * [Authorization](./authorization)
 * [Langflow environment variables](/environment-variables)
 * [Users endpoints](/api-users)
-* [Langflow Security Policy](https://github.com/langflow-ai/langflow/blob/main/SECURITY.md) — reporting vulnerabilities, security configuration, and [secret key rotation](https://github.com/langflow-ai/langflow/blob/main/SECURITY.md#secret-key-rotation)
+* [Rotate keys without downtime](../Deployment/rotate-keys.mdx)
+* [Langflow Security Policy](https://github.com/langflow-ai/langflow/blob/main/SECURITY.md) — reporting vulnerabilities and security configuration

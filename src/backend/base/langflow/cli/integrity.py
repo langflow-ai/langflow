@@ -19,6 +19,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
 import sqlalchemy as sa
+from cryptography.exceptions import InvalidTag
 from cryptography.fernet import InvalidToken
 from sqlmodel import func, select
 
@@ -191,41 +192,74 @@ def _result(name: str, problems: list[str], ok_summary: str, fail_summary: str) 
 
 
 async def check_credentials(session: AsyncSession, settings_service: SettingsService | None = None) -> CheckResult:
-    """Can the configured secret key open every encrypted value?
+    """Can the configured secret key, or one of its fallbacks, open every encrypted value?
 
     The app's own decryption returns an empty string on failure and logs below the
     default level, so a wrong key looks like a blank credential. This decrypts each
     value itself and counts the ones that do not open. Pass ``settings_service`` to
     ask the same question of another key, such as the one a migration target holds.
+    A value that only a fallback key opens is readable, and the summary says how many.
     """
+    from langflow.services.auth.keyring import KeyringError, check_secret_fallbacks, secret_keys
     from langflow.services.auth.utils import get_fernet_for_decryption
     from langflow.services.deps import get_settings_service
+    from langflow.services.secrets.crypto import decrypt_sso_secret_with_keys, decrypt_with_keys
 
     settings_service = settings_service or get_settings_service()
+    keys = secret_keys(settings_service)
     try:
-        fernet = get_fernet_for_decryption(settings_service)
+        check_secret_fallbacks(keys[0], keys[1:])
+    except KeyringError as exc:
+        # The message names the fallback by position and never holds a key.
+        return CheckResult("credentials", "fail", f"the configured secret key fallbacks are not usable: {exc}")
+    try:
+        get_fernet_for_decryption(settings_service)
     except ValueError as exc:
         # The app raises the same on every encrypt and decrypt, so nothing opens with this key.
         return CheckResult("credentials", "fail", f"the configured secret key is not usable: {str(exc).rstrip('.')}")
     counted = 0
+    under_fallback = 0
     problems = []
     for column, row, value in await _encrypted_values(session):
         counted += 1
         try:
             if column == "sso_config.client_secret_encrypted":
-                from langflow.services.database.models.auth.sso_secret import decrypt_sso_client_secret
-
-                decrypt_sso_client_secret(value, settings_service)
+                _, opened_by = decrypt_sso_secret_with_keys(value, keys)
             else:
-                fernet.decrypt(value.encode())
-        except (InvalidToken, ValueError, TypeError):
+                _, opened_by = decrypt_with_keys(value, keys)
+        except (InvalidToken, InvalidTag, ValueError, TypeError):
             problems.append(f"{column} row {row}")
+        else:
+            under_fallback += opened_by > 0
+    ok_summary = f"{counted} encrypted values, all open with the configured secret key"
+    if under_fallback:
+        ok_summary = (
+            f"{counted} encrypted values, all open; {under_fallback} open only with a fallback key "
+            "and need re-encrypting before that key is removed"
+        )
     return _result(
         "credentials",
         problems,
-        f"{counted} encrypted values, all open with the configured secret key",
+        ok_summary,
         f"{len(problems)} of {counted} encrypted values do not open with the configured secret key",
     )
+
+
+async def count_values_under_fallback(session: AsyncSession, settings_service: SettingsService | None = None) -> int:
+    """How many stored values only a fallback key opens, read by the rotation audit over every secret location."""
+    from langflow.services.auth.keyring import secret_keys
+    from langflow.services.deps import get_settings_service
+    from langflow.services.secrets.rotation import audit, load_participants
+
+    keys = secret_keys(settings_service or get_settings_service())
+    if len(keys) == 1:
+        return 0
+    active, fallbacks = keys[0], keys[1:]
+
+    def scan(connection: sa.Connection) -> int:
+        return audit(connection, active, fallbacks=fallbacks, participants=load_participants()).under_fallback
+
+    return await (await session.connection()).run_sync(scan)
 
 
 def _row(row_id: Any, name: str | None, owner: str | None) -> str:

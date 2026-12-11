@@ -25,6 +25,8 @@ on:
       - 'src/backend/base/langflow/services/telemetry_writer/service.py'
       - 'src/backend/tests/unit/services/database/test_startup_retention.py'
       - 'src/backend/tests/unit/services/telemetry_writer/test_service.py'
+      - 'src/backend/base/langflow/services/secrets/**'
+      - 'src/backend/tests/unit/services/secrets/**'
 
 permissions:
   contents: read
@@ -189,6 +191,7 @@ jobs:
           uv run pytest \
             src/backend/tests/unit/background_execution \
             src/backend/tests/unit/services/background_execution \
+            src/backend/tests/unit/services/secrets \
             -m real_services -x -v --timeout=180
 
   validate-migration:

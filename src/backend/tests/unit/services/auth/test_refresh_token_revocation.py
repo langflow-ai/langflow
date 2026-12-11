@@ -20,7 +20,7 @@ from pydantic import SecretStr
 from sqlalchemy import delete, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
@@ -76,6 +76,11 @@ async def test_revocation_survives_new_service_and_database_session(token_store)
 async def test_password_changes_revoke_native_sessions_after_restart(token_store, legacy):
     engine, settings, user = token_store
     service = AuthService(settings)
+    if legacy:
+        # A row created before new users got a session version still holds NULL, so tokens without the claim match.
+        async with AsyncSession(engine) as db:
+            await db.execute(update(User).where(col(User.id) == user.id).values(session_version=None))
+            await db.commit()
     async with AsyncSession(engine) as db:
         old = await service.create_user_tokens(user.id, db)
         if legacy:
@@ -159,7 +164,7 @@ async def test_login_cannot_issue_a_session_from_stale_password_state(token_stor
             changed = await reset_db.get(User, user.id)
             changed.password = uuid4().hex
             await reset_db.commit()
-        assert authenticated_user.session_version is None
+        assert authenticated_user.session_version == user.session_version  # read before the reset
         with pytest.raises(HTTPException) as exc:
             await service.create_user_tokens(user.id, login_db)
         assert exc.value.status_code == 401

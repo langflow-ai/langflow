@@ -2211,6 +2211,8 @@
   "settings.migration.error.dbCountMismatch": "新实例的数据库中有一份较早的副本，已与此实例不一致。再次复制到该数据库无法解决。请在“{{step}}”中保存全新的空数据库，然后再次复制。",
   "settings.migration.error.orphansNoRule": "部分行指向已删除的项目，无法安全地排除。请下载迁移记录并联系技术支持。",
   "settings.migration.error.valueRejected": "部分值无法存储到 PostgreSQL 中。请下载迁移记录并联系技术支持。",
+  "settings.migration.error.valuesUnderFallbackKey": "Some stored secrets still use an old key. Run 'langflow secrets reencrypt' with --expect-active-key-id and --expect-fallback-key-id set to the new and old key IDs, then copy again.",
+  "settings.migration.error.fallbackCheckFailed": "This instance couldn't check its stored secrets against its old keys, so the copy didn't start. Try again. If it keeps failing, download the migration record.",
   "settings.migration.copy.body": "试运行只说明会复制哪些内容，不会复制任何内容。再次复制时会跳过已存在的内容。",
   "settings.migration.copy.testRun": "试运行",
   "settings.migration.copy.stopBody": "已复制的内容会保留。请再次复制以完成。",

@@ -394,17 +394,33 @@ To audit the stored secrets, do the following:
    Secret values stay out of the report.
    A nonzero exit status means a value cannot be decrypted.
 
+When `LANGFLOW_SECRET_KEY_FALLBACKS` lists fallback keys, the audit also reports which key opens each value.
+The report adds `active_key_id`, `by_key`, which maps each key ID to the number of values that key opens, and `under_fallback`, the number of values that only a fallback key opens.
+The audit only reads, so you can run it while Langflow serves.
+
+With `--require-active`, the audit is the check to run before you remove a fallback key.
+It exits with `1` while any value is still under a fallback key, and with `0` otherwise, even if some values are unreadable.
+It requires `--expect-active-key-id` and `--expect-fallback-key-id`, and it refuses to run when no fallback key is set.
+For the full procedure, see [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
+
 #### Options
 
 | Option | Default | Type | Description |
 |--------|---------|--------|-------------|
 | `--key-env` | `LANGFLOW_SECRET_KEY` | String | Name of the environment variable that contains the current root key. |
 | `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
+| `--fallback-keys-env` | `LANGFLOW_SECRET_KEY_FALLBACKS` | String | Name of the environment variable that contains comma-separated fallback keys. |
+| `--require-active` | `--no-require-active` (false) | Boolean | Exit with `1` while any value is still under a fallback key. Unreadable values are listed but don't change the exit code. |
+| `--expect-active-key-id` | Not set | String | Refuse to run unless the key in `--key-env` has this ID. Required with `--require-active`. |
+| `--expect-fallback-key-id` | Not set | String | Refuse to run unless the keys in `--fallback-keys-env` have exactly these IDs, in any order. Repeat the option once for each fallback key. Required with `--require-active`. |
 
 ### langflow secrets rotate {#langflow-secrets-rotate}
 
 Rewraps values encrypted with `LANGFLOW_SECRET_KEY` under a new root key.
 A failure rolls the database back.
+
+This command needs every Langflow process stopped.
+To rotate the key while Langflow keeps serving, see [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
 
 To rotate the root key, do the following:
 
@@ -438,6 +454,71 @@ To rotate the root key, do the following:
 | `--backup-file` | Required | String | Path to a nonempty database backup. The live SQLite file is rejected. |
 | `--backup-sha256` | Required | String | SHA-256 digest of that backup. The file must match this digest. |
 | `--writers-stopped` | `--no-writers-stopped` (false) | Boolean | Attest that every web process, worker, and listener is stopped. Required. |
+| `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
+
+### langflow secrets reencrypt {#langflow-secrets-reencrypt}
+
+Moves every stored value that a fallback key opens to the active key, while Langflow keeps serving.
+Run it after every process uses the new key as `LANGFLOW_SECRET_KEY` and lists the old key in `LANGFLOW_SECRET_KEY_FALLBACKS`.
+For the full procedure, see [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
+
+```bash
+langflow secrets reencrypt --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID
+```
+
+Before it reads the database, the command checks that the keys in your shell have the IDs you expect, and it refuses to run when no fallback key is set.
+It writes each changed row in its own short transaction and never overwrites a value that Langflow changed during the run.
+Running it again is safe.
+
+The command prints a JSON report with the number of passes, the number of values it moved, and an audit of the result.
+It exits with `0` when no value is still under a fallback key, and with `1` otherwise.
+Unreadable values are listed in the report but don't change the exit code.
+
+#### Options
+
+| Option | Default | Type | Description |
+|--------|---------|--------|-------------|
+| `--expect-active-key-id` | Required | String | Refuse to run unless the key in `--key-env` has this ID. |
+| `--expect-fallback-key-id` | Required | String | Refuse to run unless the keys in `--fallback-keys-env` have exactly these IDs, in any order. Repeat the option once for each fallback key. |
+| `--key-env` | `LANGFLOW_SECRET_KEY` | String | Name of the environment variable that contains the active key. |
+| `--fallback-keys-env` | `LANGFLOW_SECRET_KEY_FALLBACKS` | String | Name of the environment variable that contains comma-separated fallback keys. |
+| `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
+| `--batch-size` | `200` | Integer | Number of rows read per batch. Must be at least `1`. |
+
+### langflow secrets key-id {#langflow-secrets-key-id}
+
+Prints the ID of a secret key, as the startup log names it.
+Key IDs aren't secret, so you can use them in scripts and logs.
+
+```bash
+langflow secrets key-id --key-env NEW_SECRET_KEY
+```
+
+The command prints JSON such as `{"key_id": "9c8d7e6f5a4b3c2d"}`.
+
+#### Options
+
+| Option | Default | Type | Description |
+|--------|---------|--------|-------------|
+| `--key-env` | `LANGFLOW_SECRET_KEY` | String | Name of the environment variable that contains the key. |
+
+### langflow secrets sign-out-all {#langflow-secrets-sign-out-all}
+
+Ends every user session at once by giving each user a new session version.
+Every access and refresh token stops working on every process without a restart, and every user must sign in again.
+Langflow API keys keep working.
+
+```bash
+langflow secrets sign-out-all
+```
+
+The command prints the number of users it updated, as JSON such as `{"users_signed_out": 12}`.
+Use it first when a key might have leaked. For more information, see [Respond to a leaked secret key](../Deployment/rotate-keys.mdx#respond-to-a-leaked-secret-key).
+
+#### Options
+
+| Option | Default | Type | Description |
+|--------|---------|--------|-------------|
 | `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
 
 ### langflow superuser {#langflow-superuser}

@@ -63,6 +63,21 @@ class AuthSettings(BaseSettings):
         default="",
         description="RSA public key for JWT verification (RS256/RS512). Always derived from the private key.",
     )
+    SECRET_KEY_FALLBACKS: SecretStr = Field(
+        default=SecretStr(""),
+        description=(
+            "Comma-separated fallback secret keys. They decrypt stored values and verify HS256 tokens and "
+            "maintenance-task signatures, but never encrypt or sign. Read from the environment only; never "
+            "written to CONFIG_DIR. A key that contains a comma cannot be listed."
+        ),
+    )
+    PUBLIC_KEY_FALLBACKS: str = Field(
+        default="",
+        description=(
+            "One or more concatenated PEM public keys that verify RS256/RS512 tokens signed by a previous "
+            "private key. Read from the environment only; never written to CONFIG_DIR."
+        ),
+    )
     ALGORITHM: JWTAlgorithm = Field(
         default=JWTAlgorithm.HS256,
         description="JWT signing algorithm. Use RS256 or RS512 for asymmetric signing (recommended for production).",

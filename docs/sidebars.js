@@ -378,6 +378,11 @@ module.exports = {
         },
         {
           type: "doc",
+          id: "Deployment/rotate-keys",
+          label: "Rotate keys without downtime",
+        },
+        {
+          type: "doc",
           id: "Deployment/security",
           label: "Security",
         },

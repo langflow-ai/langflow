@@ -6,14 +6,10 @@ import json
 
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
-from langflow.services.secrets.crypto import (
-    decrypt_with_key,
-    encrypt_sso_secret_with_key,
-    encrypt_with_key,
-    receipt_fingerprint,
-)
-from langflow.services.secrets.rotation import RotationError, audit, rotate
-from sqlalchemy import create_engine, text
+from langflow.services.auth.keyring import secret_key_id
+from langflow.services.secrets.crypto import decrypt_with_key, encrypt_with_key, receipt_fingerprint
+from langflow.services.secrets.rotation import LOCATIONS, RotationError, _scan, audit, rotate
+from sqlalchemy import text
 
 
 @pytest.fixture
@@ -22,68 +18,11 @@ def keys():
 
 
 @pytest.fixture
-def database(tmp_path, keys):
-    old, _ = keys
-    engine = create_engine(f"sqlite:///{tmp_path / 'live.db'}")
-    with engine.begin() as conn:
-        for ddl in (
-            "CREATE TABLE variable (id TEXT PRIMARY KEY, type TEXT, value TEXT)",
-            "CREATE TABLE trigger_cleanup (id TEXT PRIMARY KEY, encrypted_credential TEXT)",
-            "CREATE TABLE connection_oauth (connection_id TEXT PRIMARY KEY, encrypted_verifier TEXT)",
-            "CREATE TABLE job (job_id TEXT PRIMARY KEY, job_metadata JSON)",
-            "CREATE TABLE sso_config (id TEXT PRIMARY KEY, client_secret_encrypted TEXT)",
-            "CREATE TABLE mcp_server (id TEXT PRIMARY KEY, config JSON)",
-            "CREATE TABLE secret_rotation (id TEXT PRIMARY KEY, instance_uid TEXT, "
-            "old_fingerprint TEXT, new_fingerprint TEXT, "
-            "backup_sha256 TEXT, rotated_values INTEGER, completed_at DATETIME)",
-        ):
-            conn.execute(text(ddl))
-        for index in range(8):
-            conn.execute(
-                text("INSERT INTO variable VALUES (:id, 'Credential', :value)"),
-                {"id": str(index), "value": encrypt_with_key(f"private-{index}", old)},
-            )
-        conn.execute(
-            text("INSERT INTO trigger_cleanup VALUES ('cleanup', :value)"),
-            {"value": encrypt_with_key("private-cleanup", old)},
-        )
-        conn.execute(
-            text("INSERT INTO connection_oauth VALUES ('oauth', :value)"),
-            {"value": encrypt_with_key("private-verifier", old)},
-        )
-        conn.execute(
-            text("INSERT INTO job VALUES ('job', :value)"),
-            {
-                "value": json.dumps(
-                    {
-                        "request_overrides_format": "fernet-json-v1",
-                        "request_overrides": encrypt_with_key(
-                            '{"version":1,"overrides":{"globals":{"secret":"x"}}}', old
-                        ),
-                        "preserve": 1,
-                    }
-                )
-            },
-        )
-        conn.execute(
-            text("INSERT INTO sso_config VALUES ('sso', :value)"),
-            {"value": encrypt_sso_secret_with_key("private-sso", old)},
-        )
-        conn.execute(
-            text("INSERT INTO mcp_server VALUES ('mcp', :value)"),
-            {
-                "value": json.dumps(
-                    {
-                        "env": {"TOKEN": encrypt_with_key("private-mcp", old)},
-                        "headers": {"Authorization": "legacy-plaintext"},
-                    }
-                )
-            },
-        )
+def database(tmp_path, keys, seeded_engine):
+    engine = seeded_engine(tmp_path, keys[0])
     backup = tmp_path / "backup.db"
     backup.write_bytes((tmp_path / "live.db").read_bytes())
-    yield engine, backup
-    engine.dispose()
+    return engine, backup
 
 
 def rotation_options(database):
@@ -107,6 +46,74 @@ def test_audit_is_complete_read_only_and_never_returns_values(database, keys):
         assert "legacy-plaintext" not in repr(report)
         assert "private-" not in repr(report)
         assert before == conn.execute(text("SELECT value FROM variable")).fetchall()
+
+
+def test_audit_counts_values_by_key(database, keys):
+    engine, _ = database
+    old, new = keys
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE variable SET value = :value WHERE id = '0'"),
+            {"value": encrypt_with_key("private-0", new)},
+        )
+    with engine.connect() as conn:
+        report = audit(conn, new, fallbacks=(old,))
+    assert report.active_key_id == secret_key_id(new)
+    assert report.by_key[secret_key_id(new)] == 1
+    assert report.by_key[secret_key_id(old)] == report.encrypted - 1
+    assert report.under_fallback == report.encrypted - 1
+    assert report.failures == []
+
+
+def test_audit_without_fallbacks_keeps_previous_counts(database, keys):
+    engine, _ = database
+    with engine.connect() as conn:
+        report = audit(conn, keys[0])
+    assert report.encrypted == 13
+    assert report.failures == []
+    assert report.active_key_id == secret_key_id(keys[0])
+    assert report.by_key == {secret_key_id(keys[0]): 13}
+    assert report.under_fallback == 0
+
+
+def mixed_mcp_row(engine, fallback, *, unreadable_first):
+    """Store one MCP value under ``fallback`` and one under a key nobody holds, in the given order."""
+    token = encrypt_with_key("private-mcp", fallback)
+    other = encrypt_with_key("private-other", Fernet.generate_key().decode())
+    env = {"OTHER": other, "TOKEN": token} if unreadable_first else {"TOKEN": token, "OTHER": other}
+    config = json.dumps({"env": env, "headers": {"Authorization": "legacy-plaintext"}})
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE mcp_server SET config = :value"), {"value": config})
+    return config
+
+
+@pytest.mark.parametrize("unreadable_first", [False, True], ids=["fallback-value-first", "unreadable-value-first"])
+def test_audit_counts_each_value_beside_an_unreadable_one(database, keys, unreadable_first):
+    engine, _ = database
+    active, fallback = keys
+    mixed_mcp_row(engine, fallback, unreadable_first=unreadable_first)
+    with engine.connect() as conn:
+        report = audit(conn, active, fallbacks=(fallback,))
+    assert report.under_fallback == 1
+    assert report.by_key == {secret_key_id(active): 12, secret_key_id(fallback): 1}
+    assert report.encrypted == 13
+    assert [(item.table, item.row_id, item.reason) for item in report.failures] == [
+        ("mcp_server", "mcp", "unreadable_secret")
+    ]
+    assert [(item.table, item.row_id) for item in report.plaintext] == [("mcp_server", "mcp")]
+
+
+@pytest.mark.parametrize("unreadable_first", [False, True], ids=["fallback-value-first", "unreadable-value-first"])
+def test_rewrap_scan_never_writes_a_row_with_an_unreadable_value(database, keys, unreadable_first):
+    engine, _ = database
+    old, new = keys
+    config = mixed_mcp_row(engine, old, unreadable_first=unreadable_first)
+    with engine.connect() as conn:
+        report = _scan(conn, (old,), LOCATIONS, new_key=new)
+        assert [(item.table, item.row_id) for item in report.failures] == [("mcp_server", "mcp")]
+        assert conn.execute(text("SELECT config FROM mcp_server")).scalar_one() == config
+        rewrapped = conn.execute(text("SELECT value FROM variable WHERE id = '0'")).scalar_one()
+        assert decrypt_with_key(rewrapped, new) == "private-0"
 
 
 def test_rotation_rewraps_all_rows_and_records_only_database_completion(database, keys):

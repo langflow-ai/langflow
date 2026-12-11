@@ -366,7 +366,10 @@ async def test_external_credentials_authenticate_loopback_rest_calls(
         cookies.append(f"external-session={external_token}")
     if native_credential:
         native_token = (
-            service.create_token({"sub": str(native_user.id), "type": "access"}, timedelta(minutes=5))
+            service.create_token(
+                {"sub": str(native_user.id), "type": "access", "session_version": native_user.session_version},
+                timedelta(minutes=5),
+            )
             if native_credential == "valid"
             else "stale-native-token"
         )

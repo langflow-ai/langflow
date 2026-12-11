@@ -640,7 +640,11 @@ async def test_ingress_url_requires_this_kinds_push_mechanism(
         row = await session.get(Trigger, trigger.id)
         await TriggerService().enable_and_activate(session, row=row)
         public_id = row.public_id
-    token = create_token(data={"sub": str(trigger_owner), "type": "access"}, expires_delta=timedelta(minutes=5))
+        session_version = (await session.get(User, trigger_owner)).session_version
+    token = create_token(
+        data={"sub": str(trigger_owner), "type": "access", "session_version": session_version},
+        expires_delta=timedelta(minutes=5),
+    )
     headers = {"Authorization": f"Bearer {token}"}
     assert (await client.get(f"/api/v1/triggers/{trigger.id}/ingress", headers=headers)).status_code == 200
     async with session_scope() as session:

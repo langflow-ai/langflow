@@ -68,13 +68,14 @@ from langflow.api.utils.migration_target import (
     opensearch_variables,
     start_settings,
 )
+from langflow.cli.integrity import count_values_under_fallback
 from langflow.cli.migration_preflight import check_target_version
 from langflow.services.auth.utils import get_current_active_superuser, get_current_active_user
 from langflow.services.database.models.file.model import File
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord
 from langflow.services.database.models.user.model import User
-from langflow.services.deps import get_db_service, get_settings_service, session_scope
+from langflow.services.deps import get_db_service, get_settings_service, session_scope, session_scope_readonly
 from langflow.utils.version import get_version_info
 
 try:
@@ -718,6 +719,20 @@ async def confirm_start(admin: Superuser) -> dict[str, Any]:
     return await _state(record)
 
 
+async def _require_no_values_under_fallback() -> None:
+    """Refuse a database copy while a stored value is under a fallback key: the copy carries ciphertext as it is."""
+    try:
+        # The read-only scope logs nothing, where session_scope would log the error with its text first.
+        async with session_scope_readonly() as session:
+            count = await count_values_under_fallback(session)
+    except Exception as exc:  # noqa: BLE001
+        # Fail closed. A driver error can carry a secret, so only its type is logged.
+        await logger.awarning(f"Migration: the check for values under a fallback key failed ({type(exc).__name__})")
+        raise HTTPException(status_code=409, detail={"code": "fallback_check_failed"}) from None
+    if count:
+        raise HTTPException(status_code=409, detail={"code": "values_under_fallback_key", "count": count})
+
+
 @router.post("/steps/{step_id}/runs", status_code=202)
 async def start_copy(step_id: str, admin: Superuser, request: RunRequest | None = None) -> dict[str, str]:
     """Start a copy. It is a process of its own, so it keeps going when this request and the page are gone."""
@@ -733,6 +748,8 @@ async def start_copy(step_id: str, admin: Superuser, request: RunRequest | None 
     _require_reached(state, step_id)
     # The new instance runs on what the copies wrote. Another copy would write over what it has written since.
     _require_not_started(record)
+    if step_id == "copy_database":
+        await _require_no_values_under_fallback()
     if step_id == "copy_knowledge_bases" and _unreadable_here(state["instance"]):
         # Asked here whatever the step reads: a copy that was made says nothing of how the server was started since.
         raise HTTPException(status_code=409, detail={"code": "pgvector_env_missing"})

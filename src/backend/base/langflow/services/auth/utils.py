@@ -7,7 +7,6 @@ import random
 from typing import TYPE_CHECKING, Annotated, Final
 from uuid import UUID
 
-from cryptography.fernet import Fernet, MultiFernet
 from fastapi import Depends, HTTPException, Request, Security, WebSocket, WebSocketException, status
 from fastapi.security import APIKeyHeader, APIKeyQuery, OAuth2PasswordBearer
 from fastapi.security.utils import get_authorization_scheme_param
@@ -32,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Coroutine
     from datetime import timedelta
 
+    from cryptography.fernet import Fernet, MultiFernet
     from lfx.services.settings.service import SettingsService
     from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -136,6 +136,10 @@ def get_jwt_verification_key(settings_service: SettingsService) -> str:
 
     For asymmetric algorithms (RS256, RS512): returns public key
     For symmetric algorithms (HS256): returns secret key
+
+    This returns the active key only. To verify Langflow's own tokens, use
+    ``langflow.services.auth.keyring.verify_jwt``, which also accepts keys named
+    in ``SECRET_KEY_FALLBACKS`` and ``PUBLIC_KEY_FALLBACKS``.
     """
     algorithm = settings_service.auth_settings.ALGORITHM
 
@@ -158,6 +162,9 @@ def get_jwt_signing_key(settings_service: SettingsService) -> str:
 
     For asymmetric algorithms (RS256, RS512): returns private key
     For symmetric algorithms (HS256): returns secret key
+
+    This returns the active key only. To sign Langflow's own tokens, use
+    ``langflow.services.auth.keyring.sign_jwt``, which also sets the ``kid`` header.
     """
     algorithm = settings_service.auth_settings.ALGORITHM
 
@@ -496,29 +503,27 @@ def _ensure_legacy_fernet_key(secret_key: str) -> bytes:
 
 
 def get_fernet(settings_service: SettingsService) -> Fernet:
-    """Get the current Fernet instance used for encryption and decryption."""
-    secret_key: str = settings_service.auth_settings.SECRET_KEY.get_secret_value()
-    return Fernet(ensure_fernet_key(secret_key))
+    """Get the Fernet instance used for encryption: the active secret key only."""
+    from langflow.services.auth import keyring
+
+    return keyring.encryptor(settings_service)
 
 
 def get_fernet_for_decryption(settings_service: SettingsService) -> Fernet | MultiFernet:
-    """Get a Fernet-compatible instance that can read legacy ciphertext.
+    """Get a Fernet-compatible instance that can read values written under any configured key.
 
     Args:
-        settings_service: Settings service to get the secret key
+        settings_service: Settings service to get the secret keys
 
     Returns:
-        For short secrets, MultiFernet with the current key first and the
-        pre-1.10.1 key second. This function is used only for decryption; all
-        encryption goes through :func:`get_fernet` and the current key.
+        A MultiFernet that tries the active key first, then each fallback key. A key
+        shorter than the minimum length is followed by its pre-1.10.1 legacy key. This
+        function is used only for decryption; all encryption goes through
+        :func:`get_fernet` and the active key.
     """
-    secret_key: str = settings_service.auth_settings.SECRET_KEY.get_secret_value()
-    current_fernet = get_fernet(settings_service)
-    if len(secret_key) >= MINIMUM_SECRET_KEY_LENGTH:
-        return current_fernet
+    from langflow.services.auth import keyring
 
-    legacy_fernet = Fernet(_ensure_legacy_fernet_key(secret_key))
-    return MultiFernet([current_fernet, legacy_fernet])
+    return keyring.decryptor(settings_service)
 
 
 def encrypt_api_key(api_key: str, settings_service: SettingsService | None = None) -> str:  # noqa: ARG001

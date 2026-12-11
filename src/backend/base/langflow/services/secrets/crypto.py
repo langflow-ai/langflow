@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import random
+from collections.abc import Sequence
 
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -91,6 +92,19 @@ def decrypt_with_key(encrypted: str, key: str) -> str:
     return fernet.decrypt(encrypted.encode()).decode()
 
 
+def decrypt_with_keys(encrypted: str, keys: Sequence[str]) -> tuple[str, int]:
+    """Decrypt with the first key that opens the value; return the plaintext and that key's index.
+
+    Raises InvalidToken when no key opens it, including a key that cannot build a Fernet.
+    """
+    for index, key in enumerate(keys):
+        try:
+            return decrypt_with_key(encrypted, key), index
+        except (InvalidToken, ValueError):
+            continue
+    raise InvalidToken
+
+
 def encrypt_with_key(plaintext: str, key: str) -> str:
     """Encrypt data with the given key."""
     fernet = Fernet(ensure_valid_key(key))
@@ -147,6 +161,20 @@ def decrypt_sso_secret_with_key(envelope: str, key: str) -> str:
     nonce, ciphertext = _decode_sso_envelope(envelope)
     plaintext = AESGCM(_derive_sso_key(key)).decrypt(nonce, ciphertext, SSO_AAD)
     return plaintext.decode()
+
+
+def decrypt_sso_secret_with_keys(envelope: str, keys: Sequence[str]) -> tuple[str, int]:
+    """Decrypt an SSO envelope with the first key that opens it; return the plaintext and that key's index.
+
+    Raises InvalidTag when the envelope is well formed but no key opens it, and ValueError when it is malformed.
+    """
+    nonce, ciphertext = _decode_sso_envelope(envelope)
+    for index, key in enumerate(keys):
+        try:
+            return AESGCM(_derive_sso_key(key)).decrypt(nonce, ciphertext, SSO_AAD).decode(), index
+        except (InvalidTag, UnicodeDecodeError):
+            continue
+    raise InvalidTag
 
 
 def encrypt_sso_secret_with_key(plaintext: str, key: str) -> str:
