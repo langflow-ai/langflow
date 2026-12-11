@@ -18,7 +18,7 @@
           "id": "note-EvidenceBrief",
           "type": "note",
           "node": {
-            "description": "# Check an evidence brief\n\n1. In **Settings → MCP Servers**, add **Hermes Labs Evidence Review** in HTTP/SSE mode at `https://hermes-labs.ai/api/mcp`.\n2. In **MCP Tools**, select that server and `check_evidence_review_brief` with Tool Mode off. If the fields are missing, open **Tool** and choose **Refresh list**.\n3. Turn on **System Identified** and **Expected Behavior Described**. Keep **Observed Behavior Described** off and enter `none` in **Evidence**. Run **Chat Output** to see what's missing.\n4. Turn on **Observed Behavior Described** and enter `shareable_reproduction` to see the ready response.\n\nThe tool uses readiness flags. Keep traces, logs and private material outside the call. No model or API key is required.\n",
+            "description": "# Check an evidence brief\n\nMCP Tools calls `check_evidence_review_brief` at `https://hermes-labs.ai/api/mcp`. Keep Tool Mode off.\n\n1. Enable **System Identified** and **Expected Behavior Described**. Leave **Observed Behavior Described** off and set **Evidence** to `none`. Run **Chat Output**.\n2. Enable **Observed Behavior Described** and enter `shareable_reproduction` to see a ready result.\n\nIf fields are missing, open **Tool** and choose **Refresh list**. Send readiness flags and keep traces local.\n",
             "display_name": "",
             "documentation": "",
             "template": {
@@ -169,7 +169,10 @@
                 "track_in_telemetry": false,
                 "type": "mcp",
                 "value": {
-                  "name": "Hermes Labs Evidence Review"
+                  "name": "Hermes Labs Evidence Review",
+                  "config": {
+                    "url": "https://hermes-labs.ai/api/mcp"
+                  }
                 }
               },
               "tool": {
@@ -748,5 +751,5 @@
   "tags": [
     "q-a"
   ],
-  "id": "7ebbbb31-9a83-58a2-86eb-97b2a3e15124"
+  "id": "d4f5cb87-54fa-463b-95c5-c3bb7bc00e2c"
 }
