@@ -48,7 +48,7 @@ Set these values in the API and worker environments through your deployment's se
 
 The app secret stays on the server. Do not put it in the connection dialog or a flow. API and worker processes must share the same database, `LANGFLOW_SECRET_KEY`, and installed bundle.
 
-For triggers, configure public HTTPS ingress and workers as described in [Deploy trigger webhooks](/deployment-trigger-webhooks). Set `LANGFLOW_TRIGGER_INGRESS_ORIGIN` to this deployment's public HTTPS origin. The resulting callback URL must be no longer than 200 characters. Langflow generates the callback and verification token when it provisions the trigger.
+For triggers, configure public HTTPS ingress and workers as described in [Receive events sent to Langflow](./deployment-trigger-webhooks). Set `LANGFLOW_TRIGGER_INGRESS_ORIGIN` to this deployment's public HTTPS origin. The resulting callback URL must be no longer than 200 characters. Langflow generates the callback and verification token when it provisions the trigger.
 
 1. Open **Settings > Connections** and select **Add connection**.
 2. Choose **WhatsApp Business**, give the connection a name such as `work`, and enter the system-user token. Create your own connection for the flow.

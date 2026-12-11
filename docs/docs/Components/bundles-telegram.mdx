@@ -89,7 +89,7 @@ Dedicate each bot to one Langflow installation because another application can c
 
 Run `langflow listeners` alongside the API, or configure `LANGFLOW_LISTENERS_MODE=subprocess`.
 Use the same database, `LANGFLOW_SECRET_KEY`, and installed bundle in both processes.
-See [Deploy trigger listeners](../Deployment/deployment-trigger-listeners.mdx).
+See [Call an outside provider for events](./deployment-trigger-listeners).
 
 Each poll requests up to 100 updates with a 20-second long-poll timeout.
 The listener then waits around `max(LANGFLOW_LISTENER_POLL_INTERVAL_S, 30)` seconds with jitter.
@@ -99,7 +99,7 @@ Polling refuses an existing Telegram webhook and never removes it to gain access
 ### Webhooks with public ingress
 
 Configure `LANGFLOW_TRIGGER_INGRESS_ENABLED=true` and a public HTTPS `LANGFLOW_TRIGGER_INGRESS_ORIGIN` on a Telegram-supported port.
-Enable the server's trigger workers and follow the [webhook deployment guide](../Deployment/deployment-trigger-webhooks.mdx).
+Enable the server's trigger workers and follow [Receive events sent to Langflow](./deployment-trigger-webhooks).
 Langflow generates the callback URL and webhook secret when it enables the trigger.
 An unrelated existing webhook prevents setup.
 
