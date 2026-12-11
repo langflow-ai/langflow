@@ -171,6 +171,22 @@ def test_push_and_poll_hooks_are_required_for_their_declared_transports(provider
         replace(provider, kinds=(replace(provider.kinds[0], poll_mechanism="pilot.poll"),))
 
 
+def test_shared_ingress_requires_a_push_kind_and_both_hooks_default_off(provider):
+    async def shared_ingress(*_args):
+        return None
+
+    assert provider.shared_ingress is None
+    assert provider.release is None
+    assert replace(provider, shared_ingress=shared_ingress).shared_ingress is shared_ingress
+    poll_only = replace(
+        provider,
+        collect=lambda *_args: None,
+        kinds=(replace(provider.kinds[0], push_mechanism=None, poll_mechanism="pilot.poll"),),
+    )
+    with pytest.raises(ValueError, match="Shared ingress requires a push trigger kind"):
+        replace(poll_only, shared_ingress=shared_ingress)
+
+
 def test_reloaded_bundle_cannot_keep_a_removed_component(discovery, provider):
     snapshot, entries = discovery
     snapshot["pilot"] = _record()

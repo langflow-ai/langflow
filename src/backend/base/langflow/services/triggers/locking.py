@@ -21,7 +21,15 @@ if TYPE_CHECKING:
 
 
 async def lock_trigger(session: AsyncSession, trigger_id: UUID) -> Trigger | None:
-    """Reload a trigger while holding its write lock until the transaction ends."""
+    """Reload a trigger while holding its write lock until the transaction ends.
+
+    On PostgreSQL this is ``FOR NO KEY UPDATE``: it serializes every other
+    lifecycle lock and update of the row, as ``FOR UPDATE`` would, but not the
+    key-share lock a foreign-key check takes. A shared receiver handed to this
+    trigger by another transaction must not wait for this lock, because this
+    transaction may itself be waiting for that receiver. The row's key never
+    changes, and a delete still takes the stronger lock.
+    """
     if session.get_bind().dialect.name == "sqlite":
         # SQLite ignores FOR UPDATE. Take its write lock before reading the
         # state, using the same no-op update as the dispatcher capacity guard.
@@ -31,7 +39,7 @@ async def lock_trigger(session: AsyncSession, trigger_id: UUID) -> Trigger | Non
             .values(updated_at=Trigger.updated_at)
             .execution_options(synchronize_session=False)
         )
-    return await session.get(Trigger, trigger_id, populate_existing=True, with_for_update=True)
+    return await session.get(Trigger, trigger_id, populate_existing=True, with_for_update={"key_share": True})
 
 
 async def lock_trigger_for_admission(session: AsyncSession, trigger_id: UUID) -> tuple[Trigger | None, frozenset[UUID]]:
