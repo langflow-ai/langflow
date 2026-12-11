@@ -101,7 +101,7 @@ async def test_cleanup_uses_the_session_validated_destination_and_transport(
 
     session = MagicMock(
         initialize=AsyncMock(return_value=None),
-        list_tools=AsyncMock(return_value=SimpleNamespace(tools=[])),
+        list_tools=AsyncMock(return_value=SimpleNamespace(tools=[], nextCursor=None)),
         session_id="server-session",
     )
     session.__aenter__.return_value = session

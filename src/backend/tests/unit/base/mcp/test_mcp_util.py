@@ -61,7 +61,7 @@ def _stdio_client_with_mocked_session() -> tuple[MCPStdioClient, AsyncMock]:
     """Return a real stdio client whose session creation cannot spawn a process."""
     client = MCPStdioClient()
     mock_session = MagicMock()
-    mock_session.list_tools = AsyncMock(return_value=MagicMock(tools=[]))
+    mock_session.list_tools = AsyncMock(return_value=MagicMock(tools=[], nextCursor=None))
     get_session = AsyncMock(return_value=mock_session)
     client._get_or_create_session = get_session  # type: ignore[method-assign]
     return client, get_session
@@ -2553,6 +2553,7 @@ class TestMCPStreamableHttpClientWithDeepWikiServer:
         session.initialize = AsyncMock()
         list_tools_result = MagicMock()
         list_tools_result.tools = [mock_tool]
+        list_tools_result.nextCursor = None
         session.list_tools = AsyncMock(return_value=list_tools_result)
         session.call_tool = AsyncMock(
             return_value=MagicMock(content=[MagicMock(model_dump=lambda: {"result": "success"})])
@@ -2623,6 +2624,7 @@ class TestMCPSseClientUnit:
             mock_tool.name = "test_tool"
             list_tools_result = MagicMock()
             list_tools_result.tools = [mock_tool]
+            list_tools_result.nextCursor = None
             mock_session.list_tools = AsyncMock(return_value=list_tools_result)
             mock_get_session.return_value = mock_session
 

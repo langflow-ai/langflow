@@ -273,6 +273,7 @@ class TestMCPComponentErrorHandling:
             mock_tool.name = "test_tool"
             list_tools_result = MagicMock()
             list_tools_result.tools = [mock_tool]
+            list_tools_result.nextCursor = None
             mock_session.list_tools = AsyncMock(return_value=list_tools_result)
             mock_get_session.return_value = mock_session
 

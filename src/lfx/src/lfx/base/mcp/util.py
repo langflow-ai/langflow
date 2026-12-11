@@ -24,6 +24,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import ArgsSchema, StructuredTool
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
+from mcp.types import PaginatedRequestParams
 from pydantic import AliasChoices, BaseModel, SkipValidation
 
 from lfx.base.agents.utils import maybe_unflatten_dict
@@ -2129,6 +2130,31 @@ class MCPSessionManager:
                 await self._release_reference((server_key, session_id))
 
 
+# Cap tools/list paging so a server that keeps sending cursors cannot make us request forever.
+_MAX_TOOL_PAGES = 100
+
+
+async def _list_all_tools(session: ClientSession) -> list:
+    """List tools across every ``tools/list`` page, following ``nextCursor``."""
+    result = await session.list_tools()
+    tools = list(result.tools)
+    seen_cursors: set[str] = set()
+    for _ in range(_MAX_TOOL_PAGES - 1):
+        cursor = result.nextCursor
+        if cursor is None:  # an empty string is still an opaque cursor
+            return tools
+        if cursor in seen_cursors:
+            msg = f"MCP server returned tools/list cursor {cursor!r} twice"
+            raise ValueError(msg)
+        seen_cursors.add(cursor)
+        result = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
+        tools.extend(result.tools)
+    if result.nextCursor is not None:
+        msg = f"MCP server tools/list did not finish after {_MAX_TOOL_PAGES} pages"
+        raise ValueError(msg)
+    return tools
+
+
 class _PooledSessionClient:
     """Pooled-session handling shared by the stdio and Streamable HTTP clients.
 
@@ -2179,14 +2205,14 @@ class _PooledSessionClient:
         """List the server's tools, starting a new session once if the pooled one is dead."""
         session = await self._get_or_create_session()
         try:
-            return (await session.list_tools()).tools
+            return await _list_all_tools(session)
         except Exception as e:
             if not _is_mcp_session_bust_error(e):
                 raise
             await logger.awarning(f"MCP session for {self._TRANSPORT} server is closed; starting a new one: {e!r}")
             await self._discard_dead_session(session)
         session = await self._get_or_create_session()
-        return (await session.list_tools()).tools
+        return await _list_all_tools(session)
 
     def _use_generated_context(self, prefix: str) -> None:
         if not self._session_context:

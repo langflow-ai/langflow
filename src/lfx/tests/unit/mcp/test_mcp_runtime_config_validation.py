@@ -255,7 +255,7 @@ async def test_stdio_client_preserves_safe_package_and_provider_credentials():
     """Trusted registry packages and provider credentials remain valid at pre-spawn."""
     client = MCPStdioClient()
     session = MagicMock()
-    session.list_tools = AsyncMock(return_value=MagicMock(tools=[]))
+    session.list_tools = AsyncMock(return_value=MagicMock(tools=[], nextCursor=None))
     client._get_or_create_session = AsyncMock(return_value=session)  # type: ignore[method-assign]
 
     await client._connect_to_server(
@@ -274,7 +274,7 @@ async def test_stdio_client_injects_trusted_agentic_user_only_at_spawn_boundary(
 
     client = MCPStdioClient()
     session = MagicMock()
-    session.list_tools = AsyncMock(return_value=MagicMock(tools=[]))
+    session.list_tools = AsyncMock(return_value=MagicMock(tools=[], nextCursor=None))
     client._get_or_create_session = AsyncMock(return_value=session)  # type: ignore[method-assign]
     user_id = "11111111-1111-1111-1111-111111111111"
 
@@ -310,7 +310,7 @@ async def test_stdio_client_preserves_executable_path_with_spaces():
     """The immediate pre-spawn gate accepts one quoted executable path and structured args."""
     client = MCPStdioClient()
     session = MagicMock()
-    session.list_tools = AsyncMock(return_value=MagicMock(tools=[]))
+    session.list_tools = AsyncMock(return_value=MagicMock(tools=[], nextCursor=None))
     client._get_or_create_session = AsyncMock(return_value=session)  # type: ignore[method-assign]
     command = "/opt/Node Tools/node"
 
@@ -328,7 +328,7 @@ async def test_stdio_client_preserves_sanitized_opaque_header_values(monkeypatch
         monkeypatch.setattr("mcp.os.win32.utilities.shutil.which", lambda _command: resolved_command)
     client = MCPStdioClient()
     session = MagicMock()
-    session.list_tools = AsyncMock(return_value=MagicMock(tools=[]))
+    session.list_tools = AsyncMock(return_value=MagicMock(tools=[], nextCursor=None))
     client._get_or_create_session = AsyncMock(return_value=session)  # type: ignore[method-assign]
 
     await client._connect_to_server(
@@ -401,7 +401,7 @@ async def test_stdio_client_preserves_safe_headers_with_cmd_wrapper(header_name,
     """A validated shell wrapper can still pass ordinary proxy credentials."""
     client = MCPStdioClient()
     session = MagicMock()
-    session.list_tools = AsyncMock(return_value=MagicMock(tools=[]))
+    session.list_tools = AsyncMock(return_value=MagicMock(tools=[], nextCursor=None))
     client._get_or_create_session = AsyncMock(return_value=session)  # type: ignore[method-assign]
 
     await client._connect_to_server(
@@ -435,7 +435,7 @@ async def test_stdio_client_preserves_safe_resolved_batch_script(monkeypatch, ex
     )
     client = MCPStdioClient()
     session = MagicMock()
-    session.list_tools = AsyncMock(return_value=MagicMock(tools=[]))
+    session.list_tools = AsyncMock(return_value=MagicMock(tools=[], nextCursor=None))
     client._get_or_create_session = AsyncMock(return_value=session)  # type: ignore[method-assign]
 
     await client._connect_to_server(
