@@ -4,9 +4,9 @@ Plugins register via the ``langflow.plugins`` entry-point group. They receive
 a wrapper so they cannot overwrite or shadow existing Langflow routes.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from importlib.metadata import entry_points
-from typing import Any
+from typing import Any, NamedTuple, TypeVar
 
 from fastapi import FastAPI
 from lfx.extension import filter_component_entry_points
@@ -63,6 +63,9 @@ class RouteConflictError(ValueError):
     """
 
 
+_Handler = TypeVar("_Handler", bound=Callable[[], object])
+
+
 class _PluginAppWrapper:
     """Wrapper around the real FastAPI app that only allows adding routes.
 
@@ -73,6 +76,10 @@ class _PluginAppWrapper:
     def __init__(self, app: FastAPI, reserved: set[tuple[str, str]]) -> None:
         self._app = app
         self._reserved = set(reserved)
+        # Standalone FastAPI apps use their router's default lifespan.
+        self._event_handlers = getattr(
+            app.state, "plugin_lifespan_hooks", {"startup": app.router.on_startup, "shutdown": app.router.on_shutdown}
+        )
 
     def _check_and_reserve(self, path: str, methods: set[str]) -> None:
         for method in methods:
@@ -118,8 +125,16 @@ class _PluginAppWrapper:
         self._check_and_reserve(path, {"PATCH"})
         return self._app.patch(path, **kwargs)
 
-    def on_event(self, event_type: str):
-        return self._app.on_event(event_type)
+    def on_event(self, event_type: str) -> Callable[[_Handler], _Handler]:
+        if event_type not in self._event_handlers:
+            msg = f"Unknown plugin event {event_type!r}; expected 'startup' or 'shutdown'"
+            raise ValueError(msg)
+
+        def register(handler: _Handler) -> _Handler:
+            self._event_handlers[event_type].append(handler)
+            return handler
+
+        return register
 
     # Expose other delegates plugins might need (no route mutation)
     @property
@@ -132,20 +147,30 @@ class _PluginAppWrapper:
         return self._app.add_api_route(path, endpoint, **kwargs)
 
 
-def _snapshot_registration(app: FastAPI, wrapper: _PluginAppWrapper) -> tuple[int, set[tuple[str, str]]]:
+class _RegistrationSnapshot(NamedTuple):
+    route_count: int
+    reserved: set[tuple[str, str]]
+    handler_counts: dict[str, int]
+
+
+def _snapshot_registration(app: FastAPI, wrapper: _PluginAppWrapper) -> _RegistrationSnapshot:
     """Capture enough state to undo one plugin's route registrations.
 
     Deliberately module-level rather than a wrapper method: the wrapper is
     handed to plugins, and a plugin able to roll back to an arbitrary snapshot
     could delete Langflow's own routes.
     """
-    return len(app.router.routes), set(wrapper._reserved)  # noqa: SLF001
+    return _RegistrationSnapshot(
+        len(app.router.routes),
+        set(wrapper._reserved),  # noqa: SLF001
+        {phase: len(handlers) for phase, handlers in wrapper._event_handlers.items()},  # noqa: SLF001
+    )
 
 
 def _rollback_registration(
     app: FastAPI,
     wrapper: _PluginAppWrapper,
-    snapshot: tuple[int, set[tuple[str, str]]],
+    snapshot: _RegistrationSnapshot,
 ) -> int:
     """Undo the routes one failed plugin mounted; return how many were removed.
 
@@ -154,19 +179,18 @@ def _rollback_registration(
     surface answered requests. For an authorization plugin in particular, a
     partial route set is worse than none — the app looks functional.
 
-    Only routes are undone. A plugin that installed a lifespan hook, middleware,
-    or a dependency override before failing keeps those; FastAPI offers no
-    supported way to withdraw them. Plugins should therefore register routes
-    before taking any other effect.
+    Discard on_event handlers from the failed registration as well. Other
+    plugin side effects, such as dependency overrides, remain plugin-owned.
     """
-    route_count, reserved = snapshot
-    removed = len(app.router.routes) - route_count
+    for phase, count in snapshot.handler_counts.items():
+        del wrapper._event_handlers[phase][count:]  # noqa: SLF001
+    removed = len(app.router.routes) - snapshot.route_count
     if removed > 0:
-        del app.router.routes[route_count:]
+        del app.router.routes[snapshot.route_count :]
         # The cached schema, if anything has built one, now describes routes
         # that no longer exist.
         app.openapi_schema = None
-    wrapper._reserved = reserved  # noqa: SLF001
+    wrapper._reserved = snapshot.reserved  # noqa: SLF001
     return max(0, removed)
 
 
