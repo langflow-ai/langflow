@@ -909,7 +909,7 @@ def validate_model_provider_key(
 
             data = response.json()
             if not isinstance(data, dict) or "models" not in data:
-                msg = "Invalid Ollama base URL"
+                msg = f"{tags_url} did not return an Ollama model list"
                 logger.error(msg)
                 raise ValueError(msg)
 
@@ -944,9 +944,11 @@ def validate_model_provider_key(
             logger.error(f"Invalid API key for {provider}: {e}")
             raise ValueError(msg) from e
 
-        # Rethrow specific Ollama errors with a user-facing message
+        # Surface the real failure (SSRF block, connection refused, timeout, bad
+        # response, ...) instead of a single generic message that hides which
+        # of those actually happened.
         if provider == "Ollama":
-            msg = "Invalid Ollama base URL"
+            msg = f"Could not validate Ollama base URL: {e}"
             logger.error(msg)
             raise ValueError(msg) from e
 
