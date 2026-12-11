@@ -5325,6 +5325,26 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SuprsonicCompanyComponent",
+      "target": "ext:suprsonic:SuprsonicCompanyComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SuprsonicEmailVerifyComponent",
+      "target": "ext:suprsonic:SuprsonicEmailVerifyComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SuprsonicScrapeComponent",
+      "target": "ext:suprsonic:SuprsonicScrapeComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SuprsonicSearchComponent",
+      "target": "ext:suprsonic:SuprsonicSearchComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [
