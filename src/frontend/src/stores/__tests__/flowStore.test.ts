@@ -1975,31 +1975,38 @@ describe("useFlowStore", () => {
         .mockReturnValueOnce([])
         .mockReturnValueOnce([{ id: "invalid-node", errors: ["Missing"] }]);
 
-      const validBuild = useFlowStore.getState().buildFlow({});
-      const invalidBuild = useFlowStore.getState().buildFlow({});
+      try {
+        const validBuild = useFlowStore.getState().buildFlow({});
+        const invalidBuild = useFlowStore.getState().buildFlow({});
+        invalidBuild.catch(() => {});
 
-      await act(async () => {
-        resolveFirstVersionCheck({ outcome: "ok" });
-      });
-      expect(capturedSignal).toBeDefined();
-      expect(capturedSignal?.aborted).toBe(false);
+        // Flush dynamic import("@/hooks/flows/use-check-flow-version") microtask
+        await act(async () => {});
 
-      await expect(
-        act(async () => {
+        await act(async () => {
+          resolveFirstVersionCheck({ outcome: "ok" });
+        });
+        expect(capturedSignal).toBeDefined();
+        expect(capturedSignal?.aborted).toBe(false);
+
+        await act(async () => {
           resolveSecondVersionCheck({ outcome: "ok" });
-          await invalidBuild;
-        }),
-      ).rejects.toThrow("Invalid components");
+        });
+        await expect(invalidBuild).rejects.toThrow("Invalid components");
 
-      act(() => {
-        useFlowStore.getState().stopBuilding();
-      });
-      expect(capturedSignal?.aborted).toBe(true);
+        act(() => {
+          useFlowStore.getState().stopBuilding();
+        });
+        expect(capturedSignal?.aborted).toBe(true);
 
-      await act(async () => {
-        finishActiveRun();
-        await validBuild;
-      });
+        await act(async () => {
+          finishActiveRun();
+          await validBuild;
+        });
+      } finally {
+        mockValidateNodes.mockReset();
+        mockValidateNodes.mockReturnValue([]);
+      }
     });
 
     it("does not run a flow the server has moved past", async () => {
