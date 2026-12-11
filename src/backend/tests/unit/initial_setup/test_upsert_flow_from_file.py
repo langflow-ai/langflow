@@ -323,6 +323,25 @@ async def test_upsert_flow_from_file_creates_when_no_match() -> None:
 
 
 @pytest.mark.usefixtures("client")
+@pytest.mark.parametrize("file_token", [{}, {"version_token": None}], ids=["no-token-key", "null-token"])
+async def test_upsert_flow_from_file_created_flow_gets_a_version_token(file_token) -> None:
+    """A loaded flow with no token saved unchecked, so an edit made elsewhere could be overwritten."""
+    user_id = uuid4()
+    file_id = uuid4()
+    file_content = orjson.dumps(
+        {"id": str(file_id), "name": "LoadedFlow", "data": {"nodes": [], "edges": []}, **file_token}
+    )
+
+    async with session_scope() as session:
+        await upsert_flow_from_file(file_content, "LoadedFlow", session, user_id)
+        await session.commit()
+
+    async with session_scope() as session:
+        stored = await session.get(Flow, file_id)
+        assert stored.version_token is not None
+
+
+@pytest.mark.usefixtures("client")
 async def test_upsert_flow_from_file_no_unique_violation_on_repeat() -> None:
     """Calling upsert twice with different file ids and the same name must not raise.
 

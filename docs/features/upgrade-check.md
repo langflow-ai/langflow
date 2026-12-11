@@ -59,7 +59,7 @@ The settings page calls this API. An active superuser previews selected stored f
 
 `POST /api/v1/upgrade-repairs/preview` takes `flow_ids` and an optional imported `report_id`. Each request selects between 1 and 100 distinct flow IDs. The response contains the installed Langflow and LFX versions, a target registry fingerprint, and one result for each selected flow. These installed versions describe the code used for repair, independently of an imported report's target metadata. Preview does not change any flow or create a recovery version.
 
-A ready result includes `flow_id`, `version_token`, `data_sha256`, and the number of nodes that can update. Keep the exact values for the apply request. A legacy flow can have an explicit null token. The digest still identifies the stored graph that the administrator reviewed.
+A ready result includes `flow_id`, `version_token`, `data_sha256`, and the number of nodes that can update. Keep the exact values for the apply request. A flow that an older release created during an upgrade can have an explicit null token. The digest still identifies the stored graph that the administrator reviewed.
 
 `POST /api/v1/upgrade-repairs/apply` takes the preview's `target_sha256` and a `flows` array. Each entry contains only `flow_id`, `version_token`, and `data_sha256`. An optional `report_id` links the server's results to imported report history. The server checks the source graph and registry again before applying any update.
 
