@@ -1,0 +1,21 @@
+# Signals that a pull request changes docs. This workflow does not check out
+# the pull request and has no write token. Notify docs team runs afterward
+# from the default branch.
+name: Docs files changed
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "docs/**"
+
+permissions:
+  contents: read
+
+jobs:
+  changed:
+    name: Docs files changed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record that docs files changed
+        run: echo "Docs files changed in pull request #${{ github.event.pull_request.number }}."
