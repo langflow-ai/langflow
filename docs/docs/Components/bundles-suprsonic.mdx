@@ -1,0 +1,108 @@
+---
+title: Suprsonic
+slug: /bundles-suprsonic
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Suprsonic** bundle.
+
+[Suprsonic](https://suprsonic.ai) is one API key for the web data and enrichment calls agents make.
+This bundle covers Google results (the web, News, Scholar, Shopping, Maps places and their reviews), web scraping, company enrichment, and email verification.
+
+All components need a Suprsonic API key.
+[Create one](https://suprsonic.ai/get-api-key), then enter it in the **Suprsonic API Key** field, or store it in a [global variable](/configuration-global-variables) named `SUPRSONIC_API_KEY`.
+
+Suprsonic reads each search, page, or company on its own servers, so Langflow only sends requests to `suprsonic.ai`.
+Each successful request uses Suprsonic credits.
+Failed requests are free.
+
+For more information, see the [Suprsonic API reference](https://suprsonic.ai/docs/api).
+
+## Suprsonic Search
+
+This component searches Google.
+In `serp` mode it returns Google's results page, in `ai` mode a written answer with the pages it cites, and in `deep` mode both.
+The **Vertical** chooses which Google results to read: `web`, `news`, `scholar`, `shopping`, `maps` places (20 a page), or one place's `reviews` (20 a page).
+To read a place's reviews, run a `maps` search first and enter the place's `data_id` or `place_id` as the query with the `reviews` vertical.
+The `ai` mode answers from the web only, so a non-web vertical always uses `serp`.
+
+It has two outputs, which share one request:
+
+* **Results**: a [`Table`](/data-types#table) with one row per result. The `text` is the snippet, or the title when there is none, and the other columns include `url`, `title`, `position`, and, by vertical, `date`, `price`, `address`, `rating`, `data_id`, and the review text.
+* **Answer**: a [`Data`](/data-types#json) object. The `text` is the written answer in `ai` and `deep` modes, and the data has the `citations` and the rest of the results page, such as `people_also_ask`, `related_searches`, `answer_box`, and `knowledge_graph`.
+
+### Suprsonic Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Suprsonic API Key (`api_key`) | SecretString | Input parameter. Your Suprsonic API key. |
+| Search Query (`query`) | String | Input parameter. What to search for, or a place's `data_id` or `place_id` for the `reviews` vertical. |
+| Mode (`mode`) | Dropdown | Input parameter. One of `serp`, `ai`, or `deep`. Default: `serp`. |
+| Vertical (`vertical`) | Dropdown | Input parameter. One of `web`, `news`, `scholar`, `shopping`, `maps`, or `reviews`. Default: `web`. |
+| Max Results (`num_results`) | Integer | Input parameter. Organic results to return, from 1 to 10. Maps and reviews return a page of 20. Default: `10`. |
+| Country (`country`) | String | Input parameter. Two-letter country code of the Google results. Default: `us`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Suprsonic to answer. Default: `60`. |
+
+## Suprsonic Scrape
+
+This component reads one web page.
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the page content, and the data has the `url`, `title`, `description`, and `links`.
+
+The **Mode** sets how the page is read: `fast` fetches it directly without JavaScript, `standard` renders it in a browser, and `thorough` uses anti-bot proxies for sites that block scrapers.
+A `thorough` scrape can take over half a minute, so the component's **Timeout** defaults to 90 seconds.
+
+### Suprsonic Scrape parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Suprsonic API Key (`api_key`) | SecretString | Input parameter. Your Suprsonic API key. |
+| URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the page. |
+| Mode (`mode`) | Dropdown | Input parameter. One of `fast`, `standard`, or `thorough`. Default: `fast`. |
+| Output Format (`output_format`) | Dropdown | Input parameter. `markdown` or `html`. Default: `markdown`. |
+| Main Content Only (`main_content_only`) | Boolean | Input parameter. Leave out navigation, headers, and footers. Default: `true`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Suprsonic to answer. Default: `90`. |
+
+## Suprsonic Company Enrichment
+
+This component looks up a company from its domain.
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the company description, and the data has the `company_name`, `industry`, `company_size`, `employees`, `founded_year`, `headquarters`, `annual_revenue_range`, and social links.
+A full URL, such as `https://www.stripe.com/pricing`, is reduced to its domain.
+
+### Suprsonic Company Enrichment parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Suprsonic API Key (`api_key`) | SecretString | Input parameter. Your Suprsonic API key. |
+| Company Domain (`domain`) | String | Input parameter. The company's website domain, such as `stripe.com`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Suprsonic to answer. Default: `60`. |
+
+## Suprsonic Email Verify
+
+This component checks whether an email address can receive mail.
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the status: `valid`, `invalid`, `unknown` when the mailbox is neither confirmed nor rejected, or `do_not_mail`.
+The data also has the `sub_status`, `is_free_email`, `did_you_mean`, `mx_found`, and `smtp_provider`.
+
+### Suprsonic Email Verify parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Suprsonic API Key (`api_key`) | SecretString | Input parameter. Your Suprsonic API key. |
+| Email Address (`email`) | String | Input parameter. The email address to check. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Suprsonic to answer. Default: `60`. |
+
+## See also
+
+* [**Web Search** component](/web-search)
+* [**Olostep** bundle](./bundles-olostep)
