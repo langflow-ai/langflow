@@ -16,6 +16,7 @@ from lfx_bundles.importly.importly_common import (
     URL_INFO,
     WAIT_INFO,
     ImportlyAPIError,
+    as_dict,
     max_cost,
     media_url,
     run_job,
@@ -102,7 +103,7 @@ class ImportlyDownloadComponent(Component):
             self.status = str(exc)
             return Data(text=str(exc), data={"error": str(exc)})
 
-        result = job.get("result") if isinstance(job.get("result"), dict) else {}
+        result = as_dict(job.get("result"))
         file = Data(text=str(result.get("mediaUrl") or ""), data={"job_id": job.get("jobId"), **result})
         self.status = file
         return file

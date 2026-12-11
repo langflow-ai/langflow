@@ -78,6 +78,11 @@ def max_cost(value: Any) -> float | None:
     return cap if cap > 0 else None
 
 
+def as_dict(value: Any) -> dict[str, Any]:
+    """Return ``value`` when it is a dict, otherwise an empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 def _redact(text: str, api_key: str) -> str:
     """Replace the API key in text with ***."""
     return text.replace(api_key, "***") if api_key else text

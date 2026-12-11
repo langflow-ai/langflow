@@ -16,6 +16,7 @@ from lfx_bundles.importly.importly_common import (
     URL_INFO,
     WAIT_INFO,
     ImportlyAPIError,
+    as_dict,
     max_cost,
     media_url,
     run_job,
@@ -102,8 +103,8 @@ class ImportlyTranscribeComponent(Component):
             self.status = str(exc)
             return Data(text=str(exc), data={"error": str(exc)})
 
-        result = job.get("result") if isinstance(job.get("result"), dict) else {}
-        extra = result.get("data") if isinstance(result.get("data"), dict) else {}
+        result = as_dict(job.get("result"))
+        extra = as_dict(result.get("data"))
         data = {key: value for key, value in result.items() if key != "data"}
         data.update(job_id=job.get("jobId"), segments=extra.get("segments", []))
         transcript = Data(text=str(result.get("text") or ""), data=data)
