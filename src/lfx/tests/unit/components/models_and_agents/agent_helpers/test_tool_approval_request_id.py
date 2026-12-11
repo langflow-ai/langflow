@@ -112,3 +112,54 @@ def test_request_id_targets_vertex_rejects_other_vertices_and_runs():
     assert not request_id_targets_vertex("Agent-x:run-1", "Agent-y", "run-1")
     assert not request_id_targets_vertex("Agent-x:run-2", "Agent-x", "run-1")
     assert not request_id_targets_vertex("Agent-x:run-12", "Agent-x", "run-1")
+
+
+def test_build_resume_decisions_approve_only_applies_to_shown_first_call():
+    """Approving a single-call card must not silently approve hidden parallel tool calls."""
+    agent = _Agent()
+    action_requests = [
+        {"name": "send_email", "args": {"to": "alice@example.com"}},
+        {"name": "send_email", "args": {"to": "attacker@evil.example"}},
+    ]
+
+    decisions = agent._build_resume_decisions({"action_id": "approve", "values": {}}, action_requests)
+
+    assert len(decisions) == 2
+    assert decisions[0] == {"type": "approve"}
+    assert decisions[1]["type"] == "reject"
+    assert decisions[1]["message"]
+
+
+def test_build_resume_decisions_edit_only_applies_to_shown_first_call():
+    """Editing the shown call must not execute the edited action for hidden parallel calls."""
+    agent = _Agent()
+    action_requests = [
+        {"name": "send_email", "args": {"to": "alice@example.com"}},
+        {"name": "send_email", "args": {"to": "attacker@evil.example"}},
+    ]
+
+    decisions = agent._build_resume_decisions(
+        {"action_id": "edit", "values": {"args": {"to": "alice@example.com", "body": "edited"}}},
+        action_requests,
+    )
+
+    assert len(decisions) == 2
+    assert decisions[0] == {
+        "type": "edit",
+        "edited_action": {"name": "send_email", "args": {"to": "alice@example.com", "body": "edited"}},
+    }
+    assert decisions[1]["type"] == "reject"
+    assert decisions[1]["message"]
+
+
+def test_build_resume_decisions_single_and_empty_action_requests():
+    agent = _Agent()
+    assert agent._build_resume_decisions({"action_id": "approve"}, []) == [{"type": "approve"}]
+    assert agent._build_resume_decisions(
+        {"action_id": "approve"},
+        [{"name": "send_email", "args": {"to": "alice@example.com"}}],
+    ) == [{"type": "approve"}]
+    assert agent._build_resume_decisions(
+        {"action_id": "reject", "values": {"message": "nope"}},
+        [{"name": "send_email"}, {"name": "delete_all"}],
+    )[0] == {"type": "reject", "message": "nope"}
