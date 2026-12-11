@@ -143,6 +143,367 @@ class TestLangfuseTracerV4:
                 handler._detach_observation(runs[name])
         assert context.get_current() is initial
 
+    def test_callback_scope_handles_completion_after_sibling_removed_state(self, caplog):
+        import contextvars
+
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from opentelemetry import context, trace
+        from opentelemetry.context import _RUNTIME_CONTEXT
+
+        class BaseHandler:
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                span_context = trace.set_span_in_context(observation._otel_span)
+                self._context_tokens[run_id] = context.attach(span_context)
+
+            def _detach_observation(self, run_id):
+                token = self._context_tokens.pop(run_id, None)
+                if token is not None:
+                    with contextlib.suppress(Exception):
+                        _RUNTIME_CONTEXT.detach(token)
+                return self._runs.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "sync-user"})
+        first_run, second_run = uuid.uuid4(), uuid.uuid4()
+        initial_context = context.get_current()
+
+        from lfx.services.tracing.base import callback_invocation_scope
+
+        with caplog.at_level("ERROR", logger="opentelemetry.context"), callback_invocation_scope([handler]):
+            handler._attach_observation(first_run, Observation())
+            handler._attach_observation(second_run, Observation())
+
+            # LangChain can invoke a sibling's completion callback from a
+            # copied ContextVar context. Complete the active run there; its
+            # OTel token must stay attached for the delayed owner callback in
+            # the original context, while the older observation is restored.
+            copied_context = contextvars.copy_context()
+            copied_context.run(handler._detach_observation, second_run)
+
+            assert second_run not in handler._runs
+            assert first_run in handler._runs
+            assert handler._states_by_run[second_run].active_run_id == second_run
+            assert context.get_value("langfuse.propagated.user_id") == "sync-user"
+
+            handler._detach_observation(second_run)
+            assert context.get_value("langfuse.propagated.user_id") == "sync-user"
+            assert handler._states_by_run[first_run].active_run_id == first_run
+            handler._detach_observation(first_run)
+
+        assert not handler._runs
+        assert context.get_current() is initial_context
+        assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
+
+    @pytest.mark.asyncio
+    async def test_foreign_sibling_completion_skips_ended_scope(self):
+        import asyncio
+
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from lfx.services.tracing.base import callback_invocation_scope
+        from opentelemetry import context, trace
+
+        class BaseHandler:
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                self._context_tokens[run_id] = context.attach(trace.set_span_in_context(observation._otel_span))
+
+            def _detach_observation(self, run_id):
+                self._runs.pop(run_id, None)
+                return self._context_tokens.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "sync-user"})
+        parent_run, first_run, second_run = (uuid.uuid4() for _ in range(3))
+
+        with callback_invocation_scope([handler]):
+            handler._attach_observation(parent_run, Observation())
+            handler._attach_observation(first_run, Observation())
+            handler._attach_observation(second_run, Observation())
+
+            async def complete_first_run():
+                handler._detach_observation(first_run)
+
+            await asyncio.create_task(complete_first_run())
+            handler._detach_observation(second_run)
+
+            assert parent_run in handler._states_by_run
+            assert handler._states_by_run[parent_run].active_run_id == parent_run
+            assert first_run not in handler._states_by_run
+
+            handler._detach_observation(parent_run)
+
+        assert not handler._runs
+        assert not handler._states_by_run
+
+    def test_copied_start_does_not_replace_owner_active_scope(self):
+        import contextvars
+
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from lfx.services.tracing.base import callback_invocation_scope
+        from opentelemetry import context, trace
+
+        class BaseHandler:
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                self._context_tokens[run_id] = context.attach(trace.set_span_in_context(observation._otel_span))
+
+            def _detach_observation(self, run_id):
+                self._runs.pop(run_id, None)
+                return self._context_tokens.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "sync-user"})
+        owner_run, copied_run = uuid.uuid4(), uuid.uuid4()
+
+        with callback_invocation_scope([handler]):
+            handler._attach_observation(owner_run, Observation())
+            copied_context = contextvars.copy_context()
+            copied_context.run(handler._attach_observation, copied_run, Observation())
+
+            assert handler._states_by_run[owner_run].active_run_id == owner_run
+
+            handler._detach_observation(copied_run)
+
+            assert copied_run not in handler._states_by_run
+            assert handler._states_by_run[owner_run].active_run_id == owner_run
+            handler._detach_observation(owner_run)
+
+        assert not handler._runs
+        assert not handler._states_by_run
+
+    def test_copied_completion_without_owner_callback_is_cleaned_at_invocation_exit(self, caplog):
+        import contextvars
+
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from lfx.services.tracing.base import callback_invocation_scope
+        from opentelemetry import context, trace
+
+        class BaseHandler:
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                self._context_tokens[run_id] = context.attach(trace.set_span_in_context(observation._otel_span))
+
+            def _detach_observation(self, run_id):
+                self._runs.pop(run_id, None)
+                return self._context_tokens.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "sync-user"})
+        run_id = uuid.uuid4()
+        initial_context = context.get_current()
+
+        with caplog.at_level("ERROR", logger="opentelemetry.context"), callback_invocation_scope([handler]):
+            handler._attach_observation(run_id, Observation())
+            copied_context = contextvars.copy_context()
+            copied_context.run(handler._detach_observation, run_id)
+
+            assert run_id in handler._states_by_run
+            assert handler._states_by_run[run_id].active_run_id == run_id
+
+        assert not handler._runs
+        assert run_id not in handler._states_by_run
+        assert context.get_current() is initial_context
+        assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
+
+    @pytest.mark.asyncio
+    async def test_distinct_task_completion_is_cleaned_by_owner_invocation_scope(self, caplog):
+        import asyncio
+
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from lfx.services.tracing.base import callback_invocation_scope
+        from opentelemetry import context, trace
+
+        class BaseHandler:
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                self._context_tokens[run_id] = context.attach(trace.set_span_in_context(observation._otel_span))
+
+            def _detach_observation(self, run_id):
+                self._runs.pop(run_id, None)
+                return self._context_tokens.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "async-user"})
+        run_id = uuid.uuid4()
+        initial_context = context.get_current()
+
+        with caplog.at_level("ERROR", logger="opentelemetry.context"), callback_invocation_scope([handler]):
+            handler._attach_observation(run_id, Observation())
+            await asyncio.create_task(asyncio.to_thread(handler._detach_observation, run_id))
+
+            assert run_id in handler._states_by_run
+            assert handler._states_by_run[run_id].active_run_id == run_id
+
+        assert not handler._runs
+        assert run_id not in handler._states_by_run
+        assert context.get_current() is initial_context
+        assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("finish_before_owner_exits", [False, True])
+    async def test_foreign_completion_discards_scope_after_owner_task_exits(
+        self, finish_before_owner_exits, monkeypatch
+    ):
+        import asyncio
+
+        from langchain_core.callbacks import AsyncCallbackManager
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from langfuse.langchain import CallbackHandler
+        from lfx.services.tracing.base import callback_invocation_scope
+
+        monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "false")
+        handler = _langchain_handler_cls(CallbackHandler)(trace_attributes={"user_id": "async-user"})
+        manager = AsyncCallbackManager([handler])
+        started = asyncio.get_running_loop().create_future()
+        release_owner = asyncio.Event()
+
+        async def start_run():
+            started.set_result(await manager.on_chain_start({"id": ["test", "Chain"]}, {"input": "hello"}))
+            await release_owner.wait()
+
+        with callback_invocation_scope([handler]):
+            owner = asyncio.create_task(start_run())
+            try:
+                run = await started
+                assert handler._states_by_run[run.run_id].owner is owner
+                if not finish_before_owner_exits:
+                    release_owner.set()
+                    await owner
+
+                await run.on_chain_end({"output": "hello"})
+                if finish_before_owner_exits:
+                    assert run.run_id in handler._states_by_run
+            finally:
+                release_owner.set()
+                await owner
+
+        assert not handler._states_by_run
+
+    def test_nested_invocation_cleanup_does_not_reactivate_outer_scope(self, caplog):
+        import contextvars
+
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from lfx.services.tracing.base import callback_invocation_scope
+        from opentelemetry import context, trace
+
+        class BaseHandler:
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                self._context_tokens[run_id] = context.attach(trace.set_span_in_context(observation._otel_span))
+
+            def _detach_observation(self, run_id):
+                self._runs.pop(run_id, None)
+                return self._context_tokens.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "nested-user"})
+        outer_run = uuid.uuid4()
+        inner_run = uuid.uuid4()
+        initial_context = context.get_current()
+
+        with caplog.at_level("ERROR", logger="opentelemetry.context"), callback_invocation_scope([handler]):
+            handler._attach_observation(outer_run, Observation())
+
+            with callback_invocation_scope([handler]):
+                handler._attach_observation(inner_run, Observation())
+                copied_context = contextvars.copy_context()
+                copied_context.run(handler._detach_observation, inner_run)
+
+                assert inner_run in handler._states_by_run
+                assert handler._states_by_run[inner_run].active_run_id == inner_run
+
+            assert inner_run not in handler._states_by_run
+            assert outer_run in handler._states_by_run
+            assert handler._states_by_run[outer_run].active_run_id is None
+
+            handler._detach_observation(outer_run)
+
+        assert not handler._runs
+        assert not handler._states_by_run
+        assert context.get_current() is initial_context
+        assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
+
+    def test_nested_normal_completion_does_not_reactivate_outer_scope(self, caplog):
+        from langflow.services.tracing.langfuse import _langchain_handler_cls
+        from lfx.services.tracing.base import callback_invocation_scope
+        from opentelemetry import context, trace
+
+        class BaseHandler:
+            def __init__(self, **kwargs):  # noqa: ARG002
+                self._runs = {}
+                self._context_tokens = {}
+
+            def _attach_observation(self, run_id, observation):
+                self._runs[run_id] = observation
+                self._context_tokens[run_id] = context.attach(trace.set_span_in_context(observation._otel_span))
+
+            def _detach_observation(self, run_id):
+                self._runs.pop(run_id, None)
+                return self._context_tokens.pop(run_id, None)
+
+        class Observation:
+            _otel_span = trace.INVALID_SPAN
+
+        handler = _langchain_handler_cls(BaseHandler)(trace_attributes={"user_id": "nested-user"})
+        outer_run = uuid.uuid4()
+        inner_run = uuid.uuid4()
+        initial_context = context.get_current()
+
+        with caplog.at_level("ERROR", logger="opentelemetry.context"), callback_invocation_scope([handler]):
+            handler._attach_observation(outer_run, Observation())
+
+            with callback_invocation_scope([handler]):
+                handler._attach_observation(inner_run, Observation())
+                handler._detach_observation(inner_run)
+
+                assert inner_run not in handler._states_by_run
+                assert outer_run in handler._states_by_run
+                assert handler._states_by_run[outer_run].active_run_id is None
+
+            handler._detach_observation(outer_run)
+
+        assert not handler._runs
+        assert not handler._states_by_run
+        assert context.get_current() is initial_context
+        assert not [record for record in caplog.records if record.name == "opentelemetry.context"]
+
     def test_vendor_session_normalization_preserves_short_and_hashes_invalid_ids(self):
         from langflow.services.tracing.langfuse import LangFuseTracer
 

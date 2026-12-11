@@ -42,6 +42,7 @@ from langflow.api.utils import (
 )
 from langflow.api.utils.mcp import (
     auto_configure_starter_projects_mcp,
+    communicate_or_kill,
     get_composer_streamable_http_url,
     get_project_local_sse_url,
     get_project_local_streamable_http_url,
@@ -1410,7 +1411,7 @@ async def get_config_path(client: str) -> Path:
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                     )
-                    stdout, _stderr = await proc.communicate()
+                    stdout, _stderr = await communicate_or_kill(proc)
 
                     if proc.returncode == 0 and stdout.strip():
                         windows_username = stdout.decode().strip()
