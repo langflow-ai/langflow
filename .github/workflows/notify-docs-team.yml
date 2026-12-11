@@ -1,26 +1,79 @@
-# Runs in the base repository context so a fork pull request can receive the
-# notice and a review request. The job only calls the GitHub API and filters
-# changed files below. Do not check out or run code from the pull request.
+# Posts the docs notice from the default branch after Docs files changed
+# completes. workflow_run keeps the write token for fork pull requests without
+# using pull_request_target. Do not check out or run code from the pull request.
 name: Notify docs team
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    paths:
-      - "docs/**"
+  workflow_run:
+    workflows: [Docs files changed]
+    types: [completed]
+
+permissions:
+  contents: read
 
 jobs:
   notify:
+    name: Flag the docs team
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request'
+    concurrency:
+      group: notify-docs-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
+      issues: write
       pull-requests: write
     steps:
       - name: Flag the docs team
         uses: actions/github-script@v9
         with:
           script: |
-            const pullNumber = context.payload.pull_request.number;
-            const prAuthor = context.payload.pull_request.user.login;
+            const run = context.payload.workflow_run;
+            const headRepository = run.head_repository;
+            if (!headRepository?.id || !run.head_branch || !run.head_sha) return;
+
+            const workflowPulls = run.pull_requests ?? [];
+            if (workflowPulls.length > 1) return;
+            let workflowPull = workflowPulls[0];
+            if (!workflowPull) {
+              const headOwner = headRepository.owner?.login;
+              if (!headOwner) return;
+
+              const { data: matchingPulls } = await github.rest.pulls.list({
+                ...context.repo,
+                state: "open",
+                head: `${headOwner}:${run.head_branch}`,
+                per_page: 100,
+              });
+              const matchingWorkflowPulls = matchingPulls.filter(
+                (pull) =>
+                  pull.head?.sha === run.head_sha &&
+                  pull.head.repo?.id === headRepository.id,
+              );
+              if (matchingWorkflowPulls.length !== 1) return;
+              workflowPull = matchingWorkflowPulls[0];
+            }
+
+            const { data: pullRequest } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: workflowPull.number,
+            });
+            if (
+              pullRequest.state !== "open" ||
+              pullRequest.number !== workflowPull.number ||
+              pullRequest.head.sha !== run.head_sha ||
+              pullRequest.head.ref !== run.head_branch ||
+              pullRequest.head.repo?.id !== headRepository.id ||
+              workflowPull.head?.sha !== run.head_sha ||
+              workflowPull.head?.ref !== run.head_branch ||
+              workflowPull.head?.repo?.id !== headRepository.id
+            ) {
+              return;
+            }
+
+            const pullNumber = pullRequest.number;
+            const prAuthor = pullRequest.user.login;
             const marker = "<!-- docs-team-notice -->";
             const repo = {
               owner: context.repo.owner,
