@@ -2665,11 +2665,12 @@ class TestMCPSseClientUnit:
             assert result_session == mock_session
 
     async def test_run_tool_with_retry_on_connection_error(self, sse_client):
-        """Test that run_tool retries on connection errors."""
+        """Test that run_tool retries retry-safe tools on connection errors."""
         # Setup connection state
         sse_client._connected = True
         sse_client._connection_params = {"url": "http://test.url", "headers": {}}
         sse_client._session_context = "test_context"
+        sse_client._tool_retry_safe = {"test_tool": True}
 
         sessions = []
 
@@ -2703,6 +2704,46 @@ class TestMCPSseClientUnit:
             assert result is not None
             # Only the session that failed is discarded, not whatever is pooled by then.
             mock_manager.discard_session.assert_called_once_with("streamable_http_testkey", sessions[0])
+
+    async def test_run_tool_does_not_retry_non_idempotent_tool_on_connection_error(self, sse_client):
+        """Test that run_tool does not retry non-idempotent tools after a mid-call disconnect."""
+        sse_client._connected = True
+        sse_client._connection_params = {"url": "http://test.url", "headers": {}}
+        sse_client._session_context = "test_context"
+
+        sessions = []
+        next_result = MagicMock()
+
+        async def mock_get_session_side_effect():
+            from anyio import ClosedResourceError
+
+            session = AsyncMock()
+            if not sessions:
+                session.call_tool = AsyncMock(side_effect=ClosedResourceError())
+            else:
+                session.call_tool = AsyncMock(return_value=next_result)
+            sessions.append(session)
+            return session
+
+        with (
+            patch.object(sse_client, "_get_or_create_session", side_effect=mock_get_session_side_effect),
+            patch.object(sse_client, "_get_session_manager") as mock_get_manager,
+        ):
+            mock_manager = MagicMock()
+            mock_manager.discard_session = AsyncMock()
+            mock_manager._get_server_key = MagicMock(return_value="streamable_http_testkey")
+            mock_get_manager.return_value = mock_manager
+
+            with pytest.raises(ValueError, match="not retried for non-idempotent tool; the tool may have already run"):
+                await sse_client.run_tool("test_tool", {"param": "value"})
+
+            assert len(sessions) == 1
+            mock_manager.discard_session.assert_called_once_with("streamable_http_testkey", sessions[0])
+            assert sse_client._connected is True
+
+            # Subsequent independent call on the same client should still reconnect on a fresh session.
+            assert await sse_client.run_tool("test_tool", {"param": "next"}) is next_result
+            assert len(sessions) == 2
 
 
 class TestMCPStructuredTool:
