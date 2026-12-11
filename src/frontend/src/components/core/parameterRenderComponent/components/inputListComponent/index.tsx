@@ -21,6 +21,7 @@ export default function InputListComponent({
   listAddLabel,
   showParameter = true,
   ariaLabelledBy,
+  disableAutocorrect = false,
 }: InputProps<string[], InputListComponentType>): JSX.Element | null {
   const { t } = useTranslation();
   const [_dropdownOpen, setDropdownOpen] = useState<number | null>(null);
@@ -112,6 +113,7 @@ export default function InputListComponent({
                 onFocus={() => setFocusedIndex(index)}
                 onBlur={() => setFocusedIndex(null)}
                 ariaLabelledBy={index === 0 ? ariaLabelledBy : undefined}
+                disableAutocorrect={disableAutocorrect}
               />
 
               {value.length > 1 && (
