@@ -18,4 +18,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record that docs files changed
-        run: echo "Docs files changed in pull request #${{ github.event.pull_request.number }}."
+        run: |
+          echo "Docs files changed in pull request #${{ github.event.pull_request.number }}."
