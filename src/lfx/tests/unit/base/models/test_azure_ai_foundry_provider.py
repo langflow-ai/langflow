@@ -107,7 +107,7 @@ def test_fetch_live_azure_ai_foundry_models_does_not_use_catalog_as_deployments(
 
     with (
         patch.object(model_utils, "get_provider_variable_value", return_value="unused"),
-        patch.object(model_utils.requests, "get") as mock_get,
+        patch.object(model_utils, "ssrf_safe_httpx_get") as mock_get,
     ):
         models = model_utils.fetch_live_azure_ai_foundry_models("user-1")
 

@@ -20,6 +20,7 @@ fetch — external servers CI cannot reproduce.
 from unittest.mock import MagicMock, patch
 
 import httpx
+import pytest
 from lfx.base.models.model_metadata import (
     CONDITIONAL_LIVE_MODEL_PROVIDERS,
     LIVE_MODEL_PROVIDERS,
@@ -306,12 +307,17 @@ class TestBaseUrlNormalizationParity:
 
     TRANSFORMED = "http://host.docker.internal:11434/v1"
 
-    def test_validation_normalizes_base_url_like_runtime(self):
+    @pytest.mark.parametrize("invoke_error", [None, httpx.ConnectError("model unavailable")], ids=["success", "error"])
+    def test_validation_normalizes_base_url_and_closes_clients(self, invoke_error):
         chat_openai = MagicMock()
+        chat_openai.return_value.invoke.side_effect = invoke_error
+        clients = {"http_client": httpx.Client(), "http_async_client": httpx.AsyncClient()}
         with (
             patch("langchain_openai.ChatOpenAI", chat_openai),
             patch("lfx.utils.util.transform_localhost_url", return_value=self.TRANSFORMED),
-            patch("lfx.base.models.unified_models.credentials.validate_connector_url_for_ssrf") as validate_url,
+            patch(
+                "lfx.base.models.unified_models.credentials.ssrf_protected_openai_clients_for_url", return_value=clients
+            ) as protect_clients,
         ):
             validate_model_provider_key(
                 "OpenAI",
@@ -319,7 +325,11 @@ class TestBaseUrlNormalizationParity:
                 model_name="gpt-oss:20b",
             )
 
-        validate_url.assert_called_once_with(self.TRANSFORMED)
+        chat_openai.return_value.invoke.assert_called_once_with("test")
+        protect_clients.assert_called_once_with(self.TRANSFORMED)
+        for name, client in clients.items():
+            assert chat_openai.call_args.kwargs[name] is client
+            assert client.is_closed
         assert chat_openai.call_args.kwargs.get("base_url") == self.TRANSFORMED
 
     def test_get_llm_normalizes_base_url(self):

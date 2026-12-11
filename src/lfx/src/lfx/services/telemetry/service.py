@@ -24,6 +24,7 @@ from lfx.services.telemetry.constants import (
     get_ibm_common_event,
 )
 from lfx.services.telemetry.identity import get_hashed_user_id, get_or_create_anonymous_id
+from lfx.services.telemetry.plan import to_plan_properties
 from lfx.services.telemetry.privacy import get_safe_payload_properties
 from lfx.services.telemetry.schema import (
     ExceptionPayload,
@@ -122,7 +123,7 @@ class TelemetryService(BaseTelemetryService):
         if self.do_not_track or not self.write_key or self._client is None:
             return
         try:
-            properties = get_safe_payload_properties(payload)
+            properties = to_plan_properties(get_safe_payload_properties(payload))
             for key, value in self._common_fields.items():
                 properties.setdefault(key, value)
             properties.update(IBM_PRODUCT_PROPERTIES)
