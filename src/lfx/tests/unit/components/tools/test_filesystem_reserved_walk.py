@@ -280,36 +280,42 @@ class TestGlobScanCeiling:
 
         The ceiling exists to bound scan time on pathological trees. If only
         kept matches counted, denied entries that still surface during the
-        walk (a denied directory the pattern names directly, a
+        walk (a reserved directory the top-level selector names, a
         credential-shaped file) would cost nothing, and the bound would
-        stop applying exactly when it matters. Wholly denied subtrees are
-        pruned before they are charged at all; everything that does surface
-        must stay within the budget.
+        stop applying exactly when it matters. Asserting on results, not
+        deny-list call counts, keeps the check independent of how many
+        filter predicates the collector evaluates per candidate.
         """
         git_dir = sandbox / ".git"
         git_dir.mkdir()
         for i in range(10):
             (git_dir / f"f{i}.txt").write_text("x", encoding="utf-8")
 
-        real_deny_list = filesystem_module._check_deny_list
-        calls = {"n": 0}
+        # pathlib's glob keeps native scandir order; sort it so the three
+        # charged reserved entries (.components, .git, .lfsig) precede the
+        # benign tail deterministically on every filesystem.
+        real_glob = Path.glob
 
-        def counting_deny_list(path: str) -> str | None:
-            calls["n"] += 1
-            return real_deny_list(path)
+        def name_sorted_glob(self: Path, pattern: str, *args: object, **kwargs: object) -> Iterator[Path]:
+            return iter(sorted(real_glob(self, pattern, *args, **kwargs), key=lambda p: p.name))
 
-        ceiling = 3
-        monkeypatch.setattr(filesystem_module, "_check_deny_list", counting_deny_list)
-        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", ceiling)
+        monkeypatch.setattr(Path, "glob", name_sorted_glob)
 
-        result = component._glob_search("**/*")
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 3)
+        truncated = component._glob_search("**/*")
 
-        assert result.get("status") == "ok", result
-        assert calls["n"] <= ceiling, (
-            f"scan consulted the deny-list {calls['n']} times with GLOB_SCAN_CEILING={ceiling}; "
-            "denied entries are not charged against the scan budget "
-            "(a large denied/reserved tree can be walked unbounded)"
+        assert truncated.get("status") == "ok", truncated
+        assert truncated["truncated"] is True, "an exhausted scan must report truncation"
+        assert "notes.txt" not in truncated["matches"], (
+            "notes.txt sits after three charged reserved entries and must not fit a ceiling of 3"
         )
+        assert _reserved_hits(truncated["matches"]) == []
+
+        monkeypatch.setattr(filesystem_module, "GLOB_SCAN_CEILING", 4)
+        full = component._glob_search("**/*")
+
+        assert full.get("status") == "ok", full
+        assert "notes.txt" in full["matches"], "one more budget slot should reach the benign file"
 
     def test_scan_exhaustion_reports_truncated(
         self, component: FileSystemToolComponent, sandbox: Path, monkeypatch: pytest.MonkeyPatch
@@ -757,8 +763,9 @@ class TestGlobDeniedSubtreePruning:
 
         assert gen.gi_frame is not None, "expected two top-level candidates"
         seen = gen.gi_frame.f_locals["seen"]
-        assert any(p.name == "notes.txt" for p in seen), "in-workspace candidates must stay deduplicated"
-        outside_seen = [p for p in seen if not p.resolve().is_relative_to(root_resolved)]
+        assert all(isinstance(key, str) for key in seen), "seen keys the exact lexical spelling"
+        assert any(Path(key).name == "notes.txt" for key in seen), "in-workspace candidates must stay deduplicated"
+        outside_seen = [key for key in seen if not Path(key).resolve().is_relative_to(root_resolved)]
         assert outside_seen == [], f"outside candidates stored in seen: {outside_seen}"
         yielded_outside = [p for p in yielded if not p.resolve().is_relative_to(root_resolved)]
         assert yielded_outside, "outside traversal must be unchanged"

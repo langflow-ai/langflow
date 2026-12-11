@@ -28,7 +28,7 @@ from lfx.schema.data import Data
 from lfx.services.deps import get_settings_service
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
     from lfx.field_typing import Tool
 
@@ -291,7 +291,12 @@ def _iter_glob_candidates(
     name every branch it left unfinished: never entered, or entered and
     abandoned part-way.
     """
-    seen: set[Path] = set()
+    # Keyed by exact lexical spelling, not ``Path`` equality: on Windows
+    # ``Path("Report.txt") == Path("report.txt")``, and a case-sensitive
+    # volume can hold both, so a Path-keyed set would silently drop the
+    # second spelling. Distinct spellings reach the collector; repeated
+    # visits to the same spelling are suppressed.
+    seen: set[str] = set()
 
     def walk(parent: Path, brel: str, segs: tuple[str, ...]) -> Iterator[Path]:
         if not segs or segs[0] == "":
@@ -394,9 +399,10 @@ def _iter_glob_candidates(
         # in-workspace ones); duplicates of outside candidates are simply
         # yielded again and dropped again.
         if resolved is None or resolved.is_relative_to(root_resolved):
-            if candidate in seen:
+            key = str(candidate)
+            if key in seen:
                 continue
-            seen.add(candidate)
+            seen.add(key)
         yield candidate
 
 
@@ -427,42 +433,39 @@ def _unsearched_branches(
     if not pattern_parts:
         return []
     first = "**" if pattern_parts[0] == "" else pattern_parts[0]
-    try:
-        with os.scandir(base) as scanner:
-            entries = list(scanner)
-    except OSError:
-        return []
-    first_names: set[str] | None = None
-    if first != "**":
-        # Native selection decides branch eligibility, exactly like the
-        # walker: ``fnmatch`` disagrees with ``Path.glob`` on
-        # case-insensitive volumes (``Docs`` vs ``docs``), which could hide
-        # an unfinished branch or re-list a completed one. The names glob
-        # yields are the walker's branch identities, so eligibility and
-        # completion compare the same spelling.
-        try:
-            first_names = {match.name for match in base.glob(first)}
-        except (OSError, ValueError):
-            first_names = set()
     candidates: list[str] = []
-    for entry in entries:
-        try:
-            if not entry.is_dir():
+    try:
+        if first == "**":
+            # Every top-level directory is reachable: ``**`` matches each.
+            with os.scandir(base) as scanner:
+                selector: Iterable[Path] = [base / entry.name for entry in scanner]
+        else:
+            # Native selection decides branch eligibility, exactly like the
+            # walker: ``fnmatch`` disagrees with ``Path.glob`` on
+            # case-insensitive volumes (``Docs`` vs ``docs``), which could
+            # hide an unfinished branch or re-list a completed one. Consume
+            # the selector directly instead of pre-collecting every match:
+            # only directories can be branches, so files it yields are
+            # skipped one at a time rather than materialized into a name set.
+            selector = base.glob(first)
+        for match in selector:
+            try:
+                if not match.is_dir():
+                    continue
+            except OSError:
                 continue
-        except OSError:
-            continue
-        name = entry.name
-        if name in completed or _subtree_denied(name):
-            continue
-        if first_names is not None and name not in first_names:
-            continue
-        try:
-            resolved = (base / name).resolve()
-        except OSError:
-            continue
-        if resolved.is_relative_to(root_resolved) and _subtree_denied(str(resolved.relative_to(root_resolved))):
-            continue
-        candidates.append(name)
+            name = match.name
+            if name in completed or _subtree_denied(name):
+                continue
+            try:
+                resolved = match.resolve()
+            except OSError:
+                continue
+            if resolved.is_relative_to(root_resolved) and _subtree_denied(str(resolved.relative_to(root_resolved))):
+                continue
+            candidates.append(name)
+    except (OSError, ValueError):
+        return []
     # No cap: slicing to GLOB_RESULT_LIMIT would silently drop hints when
     # more than that many branches are unsearched, recreating the silent
     # omission this signal exists to prevent. The match-result limit stays
@@ -894,14 +897,17 @@ class FileSystemToolComponent(Component):
             description=(
                 "List files matching a glob pattern inside the sandboxed workspace. "
                 f"Results are truncated at {GLOB_RESULT_LIMIT} entries; when truncated, "
-                "`truncated_branches` names omitted branches to retry with `path=` "
-                "(it can also list the search base itself, `.` for the workspace root, "
-                "when the scan stopped inside it; retrying `.` with the same pattern "
-                "repeats the same scan, so narrow `pattern` from the workspace root "
-                "instead. Hints that cannot be used as `path` — credential-shaped "
-                "names such as `id_rsa`, or branches that resolve outside the "
-                "workspace — are also recovered by narrowing `pattern` from the "
-                "workspace root)."
+                "`truncated_branches` names omitted branches to retry with `path=`; "
+                "when retrying a branch, rebase `pattern` relative to it: drop the "
+                "branch prefix from the pattern and narrow it further if needed (a "
+                "pattern like `**/*.txt` already applies relative to the new scope "
+                "and can be reused unchanged). The list can also name the search "
+                "base itself, `.` for the workspace root, when the scan stopped "
+                "inside it; retrying `.` with the same pattern repeats the same "
+                "scan, so narrow `pattern` from the workspace root instead. Hints "
+                "that cannot be used as `path` — credential-shaped names such as "
+                "`id_rsa`, or branches that resolve outside the workspace — are "
+                "recovered by narrowing `pattern` from the workspace root."
             ),
             func=_run,
             args_schema=_GlobSearchArgs,
@@ -1394,6 +1400,20 @@ class FileSystemToolComponent(Component):
         if not pattern_parts:
             msg = f"Unacceptable pattern: {pattern!r}"
             raise ValueError(msg)
+        # Validate every segment up-front the way native pathlib does.
+        # Whether ``**`` inside a component (``x**``) is an error depends on
+        # the pathlib version, and validating lazily let the walker return
+        # ok/empty whenever an earlier directory was missing while the same
+        # request raised once that directory existed. Probing each segment
+        # against ``base`` builds the native selector, so the verdict and
+        # its ValueError are pathlib's own on every version.
+        for segment in pattern_parts:
+            if not segment or segment == "**":
+                continue
+            try:
+                next(iter(base.glob(segment)), None)
+            except OSError:
+                continue
 
         # Collect up to GLOB_SCAN_CEILING (>> GLOB_RESULT_LIMIT) so we can
         # surface diverse branches even when one directory dominates the
