@@ -25,8 +25,10 @@ Rules kept from the other connectors of neomundi-integrations:
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import math
+import random
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -142,15 +144,20 @@ def latency_ms(value: Any) -> float | None:
 
 
 def sampled_in(run_id: Any, rate: float) -> bool:
-    """Deterministic in the run identifier: the same run always decides alike."""
+    """Deterministic in the run identifier: the same run always decides alike.
+
+    Without a run identifier the draw is random: the rate still holds, but a
+    given call cannot be replayed to the same decision.
+    """
     if rate >= 1:
         return True
     if rate <= 0:
         return False
     key = _as_text(run_id)
     if key is None:
-        # Nothing to hash: sampling cannot be reproducible, so measure.
-        return True
+        # Nothing to hash: honour the rate with a random draw (not reproducible),
+        # rather than measure -- and bill -- every call.
+        return random.random() < rate  # noqa: S311 -- sampling, not security
     bucket = int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:8], "big")
     return bucket / 2**64 < rate
 
@@ -212,8 +219,15 @@ def decide(call: Call, settings: Settings) -> tuple[Outcome | None, dict | None]
 Opener = Callable[[urllib.request.Request, float], Any]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: the key must never follow one to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ARG002
+        return None
+
+
 def _default_opener(request: urllib.request.Request, timeout: float) -> Any:
-    return urllib.request.urlopen(request, timeout=timeout)  # noqa: S310 -- fixed https host
+    return urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout)
 
 
 def submit(body: dict, settings: Settings, opener: Opener | None = None) -> Outcome:
@@ -235,12 +249,15 @@ def submit(body: dict, settings: Settings, opener: Opener | None = None) -> Outc
             text = res.read().decode("utf-8", errors="replace")
             context = res.headers.get(CONTEXT_HEADER) if getattr(res, "headers", None) else None
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300] if exc.fp else ""
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:300] if exc.fp else ""
+        except (OSError, http.client.HTTPException):
+            detail = ""
         return Outcome(
             TRANSPORT_ERROR,
             reason=_scrub(f"The NeoMundi API answered HTTP {exc.code}: {detail}", settings),
         )
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         return Outcome(
             TRANSPORT_ERROR,
             reason=_scrub(f"The NeoMundi API could not be reached: {exc}", settings),

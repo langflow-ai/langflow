@@ -53,6 +53,7 @@ def no_socket(monkeypatch):
         raise AssertionError(msg)
 
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", refuse)
 
 
 class FakeResponse(io.BytesIO):
@@ -239,3 +240,17 @@ def test_component_runs_inside_a_langflow_graph():
     ran = [r.vertex.id for r in Graph(start=c, end=chat).start() if hasattr(r, "vertex")]
     assert ran == ["neomundi", "out"]
     assert len(RecordingModel.received) == 1
+
+
+def test_a_new_build_calls_the_model_again():
+    c = component()
+    assert c.model_response().text == "Paris."
+    c._pre_run_setup()
+    c.set(llm=model(content="Lyon."), input_value="Second city of France?")
+    assert c.model_response().text == "Lyon."
+    assert c.measurement_data().data["payload"]["llm_prompt"] == "Second city of France?"
+
+
+def test_guard_also_trips_on_an_opener():
+    with pytest.raises(AssertionError, match="socket"):
+        urllib.request.build_opener().open("https://api.neomundi.io")

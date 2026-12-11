@@ -212,3 +212,80 @@ def test_extra_metadata_is_submitted_and_cannot_rename_the_integration():
     core.measure(good_call(), settings, opener)
     sent = json.loads(opener.requests[0][0].data)
     assert sent["metadata"] == {"role": "devrel-verify", "integration": "langflow-neomundi"}
+
+
+def test_sampling_without_run_id_honours_the_rate(monkeypatch):
+    """No run id: a random draw, never "measure (and bill) every call"."""
+    monkeypatch.setattr(core.random, "random", lambda: 0.9)
+    assert not core.sampled_in(None, 0.1)
+    monkeypatch.setattr(core.random, "random", lambda: 0.05)
+    assert core.sampled_in(None, 0.1)
+
+
+def test_a_redirect_is_refused_and_the_key_never_follows_it():
+    import http.server
+    import threading
+
+    hits = []
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            hits.append(self.headers.get("X-API-Key"))
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+
+    class Redirector(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(307)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/v1/govern")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    source = http.server.HTTPServer(("127.0.0.1", 0), Redirector)
+    for server in (target, source):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        settings = core.Settings(api_key=KEY, base_url=f"http://127.0.0.1:{source.server_port}")
+        out = core.measure(good_call(), settings)
+    finally:
+        for server in (target, source):
+            server.shutdown()
+    assert out.status == core.TRANSPORT_ERROR
+    assert "307" in out.reason
+    assert hits == []
+    assert KEY not in out.reason
+
+
+def test_a_truncated_answer_is_a_named_transport_error():
+    import http.client
+
+    class Truncated(FakeResponse):
+        def read(self):
+            partial = b"{"
+            raise http.client.IncompleteRead(partial)
+
+    out = core.measure(good_call(), core.Settings(api_key=KEY), Recorder(Truncated({})))
+    assert out.status == core.TRANSPORT_ERROR
+    assert not out.submitted
+
+
+def test_an_unreadable_error_body_is_still_a_named_transport_error():
+    class Broken(io.BytesIO):
+        def read(self, *_args):
+            raise TimeoutError
+
+    err = urllib.error.HTTPError("https://api.neomundi.io/v1/govern", 502, "Bad Gateway", {}, Broken())
+    out = core.measure(good_call(), core.Settings(api_key=KEY), Recorder(error=err))
+    assert out.status == core.TRANSPORT_ERROR
+    assert "502" in out.reason

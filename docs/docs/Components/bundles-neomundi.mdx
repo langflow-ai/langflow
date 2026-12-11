@@ -16,7 +16,7 @@ This page describes the components that are available in the **NeoMundi** bundle
 [NeoMundi](https://neomundi.io) measures the behaviour of a model call (token use, latency, answer shape) and returns a signed, verifiable record of it: a `request_id`, a governance `decision`, and a stability score.
 
 The component works without an API key, in a free local mode that sends nothing.
-To submit measurements, enter a NeoMundi API key in the **NeoMundi API Key** field, or store it in a [global variable](/configuration-global-variables) named `NEOMUNDI_API_KEY`.
+To submit measurements, enter a NeoMundi API key in the **NeoMundi API Key** field, or store it in a [global variable](/configuration-global-variables) named `NEOMUNDI_API_KEY` and select that variable in the **NeoMundi API Key** field.
 Keys are granted by the NeoMundi team: [request access](https://neomundi.io/contact-us/).
 
 With a key, Langflow sends requests to `api.neomundi.io` only.
@@ -38,7 +38,8 @@ The component has two outputs:
 
 The model is called once for both outputs.
 A measurement failure never stops the flow: it comes back as a named `status`, such as `not_submitted_no_token_count` or `not_submitted_transport_error`.
-Without a key, `status` is `prepared_not_submitted` and the data includes the `payload` that would be sent.
+Without a key, or with **Send Measurement** off, a call that passes the checks (a token count, an answer) and is in the sample gets `status` `prepared_not_submitted`, and the data includes the `payload` that would be sent.
+A call that fails a check, or is outside the sample, gets its own `status` and no payload.
 
 ### NeoMundi Measured Model Call parameters
 
@@ -52,4 +53,4 @@ Without a key, `status` is `prepared_not_submitted` and the data includes the `p
 | NeoMundi API Key (`neomundi_api_key`) | SecretString | Input parameter. Optional. Without a key, nothing is sent. |
 | Send Measurement (`send_measurement`) | Boolean | Input parameter. If `false`, the payload is prepared locally and nothing is sent. Default: `true`. |
 | Sample Rate (`sample_rate`) | Float | Input parameter. Share of runs measured, from `0` to `1`. Default: `1`. |
-| Run Id (`run_id`) | String | Input parameter. Sampling key. The same id always gets the same sampling decision. |
+| Run Id (`run_id`) | String | Input parameter. Sampling key. The same id always gets the same sampling decision. Without one, each call is drawn at random at the **Sample Rate**. |
