@@ -4,13 +4,36 @@ Plugins register via the ``langflow.plugins`` entry-point group. They receive
 a wrapper so they cannot overwrite or shadow existing Langflow routes.
 """
 
-from collections.abc import Iterable, Iterator
+import functools
+import inspect
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from importlib.metadata import entry_points
 from typing import Any
 
 from fastapi import FastAPI
 from lfx.extension import filter_component_entry_points
 from lfx.log.logger import logger
+
+# Enterprise lifespan hook registry. Plugins register startup/shutdown callables
+# at app-construction time (plugin registration runs before the lifespan
+# starts); the lifespan awaits "startup" hooks after all services are
+# initialized, right before it yields, and "shutdown" hooks first on teardown.
+# Hooks are best-effort: a failing hook is logged and never blocks OSS startup
+# or shutdown.
+_enterprise_lifespan_hooks: dict[str, list[Callable[[], Awaitable[None]]]] = {
+    "startup": [],
+    "shutdown": [],
+}
+
+
+async def _run_enterprise_lifespan_hooks(phase: str) -> None:
+    """Run registered enterprise lifecycle hooks and isolate failures between hooks."""
+    for hook in list(_enterprise_lifespan_hooks.get(phase, [])):
+        try:
+            await hook()
+        except Exception as e:  # noqa: BLE001
+            hook_name = getattr(hook, "__name__", getattr(hook, "__qualname__", type(hook).__name__))
+            await logger.awarning(f"Enterprise lifespan {phase} hook {hook_name} failed: {e}")
 
 
 def _iter_route_keys(routes: Iterable[Any], prefix: str = "") -> Iterator[tuple[str, str]]:
@@ -118,8 +141,26 @@ class _PluginAppWrapper:
         self._check_and_reserve(path, {"PATCH"})
         return self._app.patch(path, **kwargs)
 
-    def on_event(self, event_type: str):
-        return self._app.on_event(event_type)
+    def on_event(self, event_type: str) -> Callable[[Callable[[], Any]], Callable[[], Any]]:
+        if event_type not in _enterprise_lifespan_hooks:
+            msg = f"Unsupported event type: {event_type!r}. Expected 'startup' or 'shutdown'."
+            raise ValueError(msg)
+
+        def decorator(func: Callable[[], Any]) -> Callable[[], Any]:
+            if inspect.iscoroutinefunction(func):
+                _enterprise_lifespan_hooks[event_type].append(func)
+            else:
+
+                @functools.wraps(func)
+                async def _async_wrapper() -> None:
+                    result = func()
+                    if inspect.isawaitable(result):
+                        await result
+
+                _enterprise_lifespan_hooks[event_type].append(_async_wrapper)
+            return func
+
+        return decorator
 
     # Expose other delegates plugins might need (no route mutation)
     @property
