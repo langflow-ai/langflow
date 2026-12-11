@@ -109,8 +109,9 @@ const CanvasControls = ({
 
   const handleAddNote = useCallback(() => {
     if (locked) return;
-    window.dispatchEvent(new Event("lf:start-add-note"));
+    // Before dispatching: the flow page answers with the end event in this same call.
     setIsAddNoteActive(true);
+    window.dispatchEvent(new Event("lf:start-add-note"));
   }, [locked]);
 
   useEffect(() => {
