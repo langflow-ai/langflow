@@ -277,28 +277,28 @@ class YouDotComSearchComponent(Component):
                 if result.get("page_age"):
                     result_data["page_age"] = result["page_age"]
 
-                data_results.append(Data(text=content, data=result_data))
+                data_results.append(Data(data={"text": content, **result_data}))
 
         except httpx.TimeoutException:
             error_message = "Request timed out (90s). Please try again or adjust parameters."
             logger.error(error_message)
-            return [Data(text=error_message, data={"error": error_message})]
+            return [Data(data={"text": error_message, "error": error_message})]
         except httpx.HTTPStatusError as exc:
             error_message = f"HTTP error occurred: {exc.response.status_code} - {exc.response.text}"
             logger.error(error_message)
-            return [Data(text=error_message, data={"error": error_message})]
+            return [Data(data={"text": error_message, "error": error_message})]
         except httpx.RequestError as exc:
             error_message = f"Request error occurred: {exc}"
             logger.error(error_message)
-            return [Data(text=error_message, data={"error": error_message})]
+            return [Data(data={"text": error_message, "error": error_message})]
         except InputValidationError as exc:
             error_message = f"Input validation error: {exc}"
             logger.error(error_message)
-            return [Data(text=error_message, data={"error": error_message})]
+            return [Data(data={"text": error_message, "error": error_message})]
         except ValueError as exc:
             error_message = f"Invalid response format: {exc}"
             logger.error(error_message)
-            return [Data(text=error_message, data={"error": error_message})]
+            return [Data(data={"text": error_message, "error": error_message})]
         else:
             self.status = data_results
             return data_results

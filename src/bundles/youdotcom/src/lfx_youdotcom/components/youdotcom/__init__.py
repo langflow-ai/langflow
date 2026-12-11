@@ -28,6 +28,7 @@ def __getattr__(attr_name: str) -> Any:
     if attr_name not in _dynamic_imports:
         msg = f"module {__name__!r} has no attribute {attr_name!r}"
         raise AttributeError(msg)
+    assert __spec__ is not None
     try:
         result = import_mod(attr_name, _dynamic_imports[attr_name], __spec__.parent)
     except (ModuleNotFoundError, ImportError, AttributeError) as e:

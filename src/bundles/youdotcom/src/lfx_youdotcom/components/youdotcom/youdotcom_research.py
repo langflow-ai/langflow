@@ -121,7 +121,7 @@ class YouDotComResearchComponent(Component):
             logger.error(content)
 
         self.status = content
-        return Message(text=content)
+        return Message(data={"text": content})
 
     def research_answer(self) -> Message:
         """Perform research and return the answer only.
@@ -150,7 +150,7 @@ class YouDotComResearchComponent(Component):
             logger.error(content)
 
         self.status = content
-        return Message(text=content)
+        return Message(data={"text": content})
 
     def research_sources(self) -> DataFrame:
         """Perform research and return sources as a DataFrame.
@@ -170,24 +170,24 @@ class YouDotComResearchComponent(Component):
                     "url": source.get("url", ""),
                     "snippets": source.get("snippets", []),
                 }
-                data_results.append(Data(text=source.get("title", ""), data=source_data))
+                data_results.append(Data(data={"text": source.get("title", ""), **source_data}))
 
         except httpx.TimeoutException:
             error_message = "Request timed out (300s). Try using 'lite' or 'standard' effort."
             logger.error(error_message)
-            return DataFrame([Data(text=error_message, data={"error": error_message})])
+            return DataFrame([Data(data={"text": error_message, "error": error_message})])
         except httpx.HTTPStatusError as exc:
             error_message = f"HTTP error occurred: {exc.response.status_code} - {exc.response.text}"
             logger.error(error_message)
-            return DataFrame([Data(text=error_message, data={"error": error_message})])
+            return DataFrame([Data(data={"text": error_message, "error": error_message})])
         except httpx.RequestError as exc:
             error_message = f"Request error occurred: {exc}"
             logger.error(error_message)
-            return DataFrame([Data(text=error_message, data={"error": error_message})])
+            return DataFrame([Data(data={"text": error_message, "error": error_message})])
         except ValueError as exc:
             error_message = f"Invalid response format: {exc}"
             logger.error(error_message)
-            return DataFrame([Data(text=error_message, data={"error": error_message})])
+            return DataFrame([Data(data={"text": error_message, "error": error_message})])
         else:
             self.status = data_results
             return DataFrame(data_results)
