@@ -123,6 +123,16 @@ jobs:
         run: |
           uv run pytest src/backend/tests/unit/alembic/test_connection_migration.py -x -v
 
+      # The trigger capture table allows one open window per trigger through a
+      # partial unique index, written per backend for the same reason.
+      - name: Run trigger capture migration test on PostgreSQL
+        env:
+          LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
+        run: |
+          uv run pytest \
+            "src/backend/tests/unit/alembic/test_trigger_migrations.py::test_trigger_capture_round_trip_and_one_open_capture" \
+            -x -v
+
       - name: Run OAuth migration and multi-worker refresh tests on PostgreSQL
         env:
           LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret

@@ -268,7 +268,10 @@ READS = frozenset(
         "/api/v1/triggers/ingress/{provider}/{public_id}",
         "/api/v1/triggers/sessions",
         "/api/v1/triggers/{trigger_id}",
+        # Reports an expired window as timed out without recording it; maintenance does that.
+        "/api/v1/triggers/{trigger_id}/capture",
         "/api/v1/triggers/{trigger_id}/events",
+        "/api/v1/triggers/{trigger_id}/events/{event_id}",
         "/api/v1/triggers/{trigger_id}/ingress",
         # These return stored reports/results; export only emits the allowed
         # authorization audit record and never executes the imported report.

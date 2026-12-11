@@ -18,15 +18,24 @@ import asyncio
 from uuid import uuid4
 
 import pytest
-from langflow.services.database.models.trigger.model import TriggerEvent
-from langflow.services.database.models.trigger.schemas import TriggerEventState
+from langflow.services.database.models.trigger.model import TriggerCapture, TriggerEvent
+from langflow.services.database.models.trigger.schemas import TriggerCaptureState, TriggerEventState
 from langflow.services.deps import session_scope
-from langflow.services.triggers import dispatcher, ledger
+from langflow.services.triggers import capture, dispatcher, ledger
 from sqlmodel import select
 
 pytestmark = pytest.mark.no_blockbuster
 
 SOAK_EVENTS = 1000
+
+
+async def _drain(owner: str) -> None:
+    """Run dispatcher passes as one replica until a pass finds nothing to dispatch."""
+    while True:
+        dispatched = await dispatcher.run_once(owner=owner)
+        if dispatched == 0:
+            return
+        await asyncio.sleep(0)
 
 
 async def test_two_dispatchers_draining_one_ledger_submit_each_event_once(
@@ -38,14 +47,7 @@ async def test_two_dispatchers_draining_one_ledger_submit_each_event_once(
         for index in range(SOAK_EVENTS):
             await ledger.append_event(session, trigger_id=trigger_id, dedupe_key=f"soak:{index}")
 
-    async def drain(owner: str) -> None:
-        while True:
-            dispatched = await dispatcher.run_once(owner=owner)
-            if dispatched == 0:
-                return
-            await asyncio.sleep(0)
-
-    await asyncio.gather(drain("replica-a"), drain("replica-b"))
+    await asyncio.gather(_drain("replica-a"), _drain("replica-b"))
 
     async with session_scope() as session:
         rows = (await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == trigger_id))).all()
@@ -59,6 +61,32 @@ async def test_two_dispatchers_draining_one_ledger_submit_each_event_once(
     assert len(job_ids) == SOAK_EVENTS
     idempotency_keys = {submit["request"]["idempotency_key"] for submit in fake_background_service.submits}
     assert len(idempotency_keys) == SOAK_EVENTS
+
+
+async def test_two_dispatchers_fill_an_open_capture_once_and_still_run_every_event(
+    make_trigger, trigger_owner, fake_background_service
+) -> None:
+    """A builder listening during the soak changes nothing about delivery, and gets exactly one sample."""
+    trigger_id = await make_trigger(
+        kind="inbound_webhook", node_id="WebhookTrigger-soak1", concurrency_limit=SOAK_EVENTS, max_attempts=1
+    )
+    async with session_scope() as session:
+        window, _ = await capture.start_capture(session, trigger_id=trigger_id, user_id=trigger_owner, timeout_s=600)
+    async with session_scope() as session:
+        for index in range(SOAK_EVENTS):
+            await ledger.append_event(session, trigger_id=trigger_id, dedupe_key=f"soak:{index}")
+
+    await asyncio.gather(_drain("replica-a"), _drain("replica-b"))
+
+    async with session_scope() as session:
+        rows = (await session.exec(select(TriggerEvent).where(TriggerEvent.trigger_id == trigger_id))).all()
+        windows = (await session.exec(select(TriggerCapture).where(TriggerCapture.trigger_id == trigger_id))).all()
+
+    assert {row.state for row in rows} == {TriggerEventState.DISPATCHED.value}
+    assert len(fake_background_service.submits) == SOAK_EVENTS
+    assert [stored.id for stored in windows] == [window.id]
+    assert windows[0].state == TriggerCaptureState.CAPTURED.value
+    assert windows[0].event_id in {row.id for row in rows}
 
 
 async def test_a_duplicate_tick_from_a_second_replica_never_becomes_a_second_run(

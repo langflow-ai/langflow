@@ -191,6 +191,48 @@ async def test_should_delete_access_exceptions_naming_the_builder_and_keep_ones_
 
 
 @pytest.mark.usefixtures("client")
+async def test_should_keep_an_owners_trigger_capture_and_forget_the_collaborator_who_started_it():
+    from datetime import datetime, timedelta, timezone
+
+    from langflow.services.database.models.trigger.model import Trigger, TriggerCapture
+
+    seeded = await seed_builder()
+    admin_id = await create_user("capture-erase-admin", superuser=True)
+    async with session_scope() as session:
+        trigger = Trigger(
+            flow_id=seeded.colleague_flow_id,
+            user_id=seeded.colleague_id,
+            name="incoming",
+            kind="inbound_webhook",
+            config={},
+            provider_state={},
+            state="active",
+            concurrency_limit=1,
+            max_attempts=3,
+        )
+        session.add(trigger)
+        await session.flush()
+        started = TriggerCapture(
+            trigger_id=trigger.id,
+            started_by_user_id=seeded.user_id,
+            mode="observe",
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        )
+        session.add(started)
+        await session.commit()
+        capture_id = started.id
+
+    status = await run_request(await _request_and_approve(seeded.user_id, admin_id))
+
+    assert status == DataSubjectRequestStatus.DONE.value
+    async with session_scope() as session:
+        kept = await session.get(TriggerCapture, capture_id)
+        assert kept is not None
+        assert kept.started_by_user_id is None
+        assert kept.state == "listening"
+
+
+@pytest.mark.usefixtures("client")
 @pytest.mark.parametrize("erase_setter", [True, False], ids=["setter", "other-account"])
 async def test_should_clear_erased_maintenance_setter_and_preserve_active_maintenance(erase_setter):
     setter_id = await create_user("maintenance-setter", superuser=True)

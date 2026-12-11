@@ -545,7 +545,7 @@
       "resource": "flow",
       "domain": "the workspace/project domain of the flow the trigger fires",
       "privacy": "a trigger whose flow the caller cannot read is 404, never 403; ledger rows are addressed through their trigger, never by id alone; the unscoped list applies the flow list's visibility (plugin SQL prefilter, else owner-scoped plus filter_visible_resources); scope=all and the /bulk routes are superuser-only and are the only responses that name a trigger's owner",
-      "side_effects": "management mutates the trigger row; replay and test append ledger rows that the dispatcher will execute as the trigger owner; operator bulk pause marks each armed trigger it pauses and writes one trigger:admin_pause audit row per trigger, and bulk resume re-enables only operator-paused triggers (trigger:admin_resume); dry_run changes nothing",
+      "side_effects": "management mutates the trigger row; replay and test append ledger rows that the dispatcher will execute as the trigger owner; starting or canceling a capture writes only a trigger_capture row and one trigger:listen_start or trigger:listen_cancel audit row, never a ledger row or a run, and the captured event is an ordinary delivery the trigger already ran; operator bulk pause marks each armed trigger it pauses and writes one trigger:admin_pause audit row per trigger, and bulk resume re-enables only operator-paused triggers (trigger:admin_resume); dry_run changes nothing",
       "frontend": "the triggers surface lists only triggers on flows the caller can read and renders each row's server-computed allowed_actions, blocked_actions and reason instead of deriving controls from state; the operator view and its bulk controls are shown only to superusers, and the API refuses them independently",
       "personas": "canonical_v1",
       "test_references": [
@@ -559,7 +559,9 @@
         "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_a_collaborator_is_offered_exactly_what_their_role_allows",
         "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_bulk_pause_and_resume_are_superuser_only",
         "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_bulk_resume_rearms_only_what_an_administrator_paused",
-        "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_trigger_session_labels_need_read_access_to_the_flow"
+        "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_trigger_session_labels_need_read_access_to_the_flow",
+        "src/backend/tests/unit/api/v1/test_trigger_capture.py::test_capture_routes_follow_flow_permissions",
+        "src/backend/tests/unit/api/v1/test_trigger_capture.py::test_a_single_event_is_addressed_through_its_own_trigger"
       ],
       "routes": [
         "GET||list_triggers|read|authenticated",
@@ -574,8 +576,12 @@
         "POST|/{trigger_id}/disable|disable_trigger|write|authenticated",
         "POST|/{trigger_id}/pin|pin_trigger|write|authenticated",
         "GET|/{trigger_id}/events|list_trigger_events|read|authenticated",
+        "GET|/{trigger_id}/events/{event_id}|get_trigger_event|read|authenticated",
         "POST|/{trigger_id}/replay|replay_trigger_event|execute|authenticated",
         "POST|/{trigger_id}/test|test_trigger|execute|authenticated",
+        "POST|/{trigger_id}/capture|start_trigger_capture|write|authenticated",
+        "GET|/{trigger_id}/capture|get_trigger_capture|read|authenticated",
+        "DELETE|/{trigger_id}/capture|cancel_trigger_capture|write|authenticated",
         "GET|/{trigger_id}/ingress|get_trigger_ingress|read|authenticated",
         "POST|/{trigger_id}/signing-secret|rotate_trigger_signing_secret|write|authenticated"
       ]
