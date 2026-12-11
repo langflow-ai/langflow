@@ -46,9 +46,15 @@ Saving or running a flow that still contains the component fails.
 A blocked template is omitted from the starter list.
 
 An integration outside `approved_integration_provider_ids`, or whose every action is
-in `blocked_integration_action_keys`, disappears from the palette and from
-`GET /api/v1/integrations`. Running a saved flow that still uses it fails before the
+in `blocked_integration_action_keys`, disappears from the palette and from the
+`providers` list of `GET /api/v1/integrations`. Running a saved flow that still uses it fails before the
 provider is contacted, and creating or authorizing a connection for it returns `403`.
+
+So that builders can tell a turned-off integration from one that isn't installed,
+`GET /api/v1/integrations` lists it in `restricted_providers` for every user.
+Each entry has only the provider ID, display name, icon, and the reason `organization_policy`.
+The entry never includes the integration's actions, their policy keys, or the configured ceiling.
+An integration with some actions still allowed isn't listed, and its blocked actions stay hidden.
 
 :::tip
 Catalog policy hides or refuses *named* components, including built-ins.
@@ -405,7 +411,8 @@ If you are changing more than one list, use one `PUT` to `/api/v2/policy-bundle`
     the policy instead of the bundle. Only superusers receive the operator's
     blocked action keys and the complete loaded provider list. Other users
     receive an empty `blocked_action_keys` list and only allowed providers in
-    `loaded_provider_ids`; use `GET /api/v1/integrations` to list usable actions.
+    `loaded_provider_ids`; use `GET /api/v1/integrations` to list usable actions
+    and the integrations that policy turned off.
     Check `unrestricted` before interpreting an empty allowed-provider result:
     both an explicitly configured empty ceiling and an externally managed empty ceiling deny
     every integration.
