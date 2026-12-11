@@ -1922,6 +1922,28 @@ describe("useFlowStore", () => {
       });
     });
 
+    it("does not start a build stopped while waiting for a node update", async () => {
+      registerNodeUpdate("updating-node");
+      let build: Promise<void>;
+      await act(async () => {
+        build = useFlowStore.getState().buildFlow({});
+      });
+      expect(useFlowStore.getState().isBuilding).toBe(true);
+      expect(mockedRunFlow).not.toHaveBeenCalled();
+
+      act(() => {
+        useFlowStore.getState().stopBuilding();
+      });
+      expect(useFlowStore.getState().isBuilding).toBe(false);
+
+      await act(async () => {
+        completeNodeUpdate("updating-node");
+        await build;
+      });
+
+      expect(mockedRunFlow).not.toHaveBeenCalled();
+    });
+
     it("does not run a flow the server has moved past", async () => {
       mockCheckFlowVersion.mockResolvedValueOnce({ outcome: "conflict" });
       mockSetNoticeData.mockClear();

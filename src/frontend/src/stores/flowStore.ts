@@ -1001,6 +1001,10 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       },
       buildInfo: null,
     });
+    // One AbortController per build so stopBuilding cancels only this run
+    // (including while awaiting node updates) and aborts the active SSE request.
+    const buildController = new AbortController();
+    get().setBuildController(buildController);
     get().setIsBuilding(true);
     set({ flowBuildStatus: {} });
     const currentFlow = useFlowsManagerStore.getState().currentFlow;
@@ -1072,6 +1076,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
     // Wait for any in-progress component updates (e.g. user clicked "Update"
     // then immediately clicked "Run") before checking outdated state.
     await waitForNodeUpdates();
+    if (buildController.signal.aborted) return;
 
     // Recalculate from current nodes.
     // Unknown code-bearing types always block in restricted mode; known drift only blocks when
@@ -1173,11 +1178,6 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
         );
       }
     }
-
-    // One AbortController per build so stopBuilding cancels only the in-flight run;
-    // the signal reaches runFlowAGUI so Stop aborts the actual SSE request.
-    const buildController = new AbortController();
-    get().setBuildController(buildController);
 
     // Playground runs are namespaced by visitor id so unsaved tweaks run as the user sees them.
     let buildingFlowId = currentFlow!.id;
