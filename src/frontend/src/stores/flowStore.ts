@@ -1001,10 +1001,6 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       },
       buildInfo: null,
     });
-    // One AbortController per build so stopBuilding cancels only this run
-    // (including while awaiting node updates) and aborts the active SSE request.
-    const buildController = new AbortController();
-    get().setBuildController(buildController);
     get().setIsBuilding(true);
     set({ flowBuildStatus: {} });
     const currentFlow = useFlowsManagerStore.getState().currentFlow;
@@ -1072,6 +1068,13 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       get().setIsBuilding(false);
       throw new Error("Invalid components");
     }
+
+    // Register after synchronous validation so an overlapping invalid build
+    // cannot replace an in-flight build's controller, while still covering
+    // waitForNodeUpdates() before the first yield after setIsBuilding(true).
+    const previousBuildController = get().buildController;
+    const buildController = new AbortController();
+    get().setBuildController(buildController);
 
     // Wait for any in-progress component updates (e.g. user clicked "Update"
     // then immediately clicked "Run") before checking outdated state.
@@ -1172,6 +1175,9 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
             blockedComponents.length > 0 ? blockedTitle : outdatedBuildTitle,
           list: errorList,
         });
+        if (get().buildController === buildController) {
+          get().setBuildController(previousBuildController);
+        }
         get().setIsBuilding(false);
         throw new Error(
           blockedComponents.length > 0 ? blockedTitle : outdatedTitle,

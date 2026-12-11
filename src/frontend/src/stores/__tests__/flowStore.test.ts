@@ -1944,6 +1944,64 @@ describe("useFlowStore", () => {
       expect(mockedRunFlow).not.toHaveBeenCalled();
     });
 
+    it("preserves an active build controller when an overlapping build fails validation", async () => {
+      let resolveFirstVersionCheck!: (value: { outcome: string }) => void;
+      let resolveSecondVersionCheck!: (value: { outcome: string }) => void;
+      mockCheckFlowVersion
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirstVersionCheck = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveSecondVersionCheck = resolve;
+            }),
+        );
+
+      let capturedSignal: AbortSignal | undefined;
+      let finishActiveRun!: () => void;
+      mockedRunFlow.mockImplementationOnce(
+        async ({ signal }: { signal: AbortSignal }) => {
+          capturedSignal = signal;
+          await new Promise<void>((resolve) => {
+            finishActiveRun = resolve;
+          });
+        },
+      );
+      mockValidateNodes
+        .mockReturnValueOnce([])
+        .mockReturnValueOnce([{ id: "invalid-node", errors: ["Missing"] }]);
+
+      const validBuild = useFlowStore.getState().buildFlow({});
+      const invalidBuild = useFlowStore.getState().buildFlow({});
+
+      await act(async () => {
+        resolveFirstVersionCheck({ outcome: "ok" });
+      });
+      expect(capturedSignal).toBeDefined();
+      expect(capturedSignal?.aborted).toBe(false);
+
+      await expect(
+        act(async () => {
+          resolveSecondVersionCheck({ outcome: "ok" });
+          await invalidBuild;
+        }),
+      ).rejects.toThrow("Invalid components");
+
+      act(() => {
+        useFlowStore.getState().stopBuilding();
+      });
+      expect(capturedSignal?.aborted).toBe(true);
+
+      await act(async () => {
+        finishActiveRun();
+        await validBuild;
+      });
+    });
+
     it("does not run a flow the server has moved past", async () => {
       mockCheckFlowVersion.mockResolvedValueOnce({ outcome: "conflict" });
       mockSetNoticeData.mockClear();
