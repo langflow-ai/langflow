@@ -4588,3 +4588,189 @@ class TestBuildMcpToolNameMap:
         flow = _NameFlow("Some Flow", "flow-1", action_name=None)
 
         assert list(util.build_mcp_tool_name_map([flow], is_action=True)) == ["some_flow"]
+
+
+class _FakeSdkSession:
+    """Session double mirroring the mcp SDK's request-id bookkeeping.
+
+    ``BaseSession.send_request`` allocates ``_request_id`` and registers
+    ``_response_streams[request_id]`` synchronously, before its first await,
+    and unregisters in a ``finally``. ``call_tool`` does not expose the id.
+    """
+
+    def __init__(self, *, hang=False, result=None, error=None, notify_error=None, start_id=41):
+        self._request_id = start_id
+        self._response_streams = {}
+        self.notifications = []
+        self.started = asyncio.Event()
+        self._hang = hang
+        self._result = result
+        self._error = error
+        self._notify_error = notify_error
+
+    async def call_tool(self, _name, arguments=None):  # noqa: ARG002
+        request_id = self._request_id
+        self._request_id = request_id + 1
+        self._response_streams[request_id] = object()
+        self.started.set()
+        try:
+            if self._error is not None:
+                raise self._error
+            if self._hang:
+                await asyncio.Event().wait()
+            return self._result
+        finally:
+            self._response_streams.pop(request_id, None)
+
+    async def send_notification(self, notification, related_request_id=None):  # noqa: ARG002
+        if self._notify_error is not None:
+            raise self._notify_error
+        self.notifications.append(notification)
+
+
+def _client_with_fake_session(client_cls, session):
+    client = client_cls()
+    client._connected = True
+    client._connection_params = {"url": "http://test.url", "headers": {}}
+    client._session_context = "test_context"
+    client._get_or_create_session = AsyncMock(return_value=session)
+    return client
+
+
+def _assert_cancelled_notification(session, request_id=41):
+    assert len(session.notifications) == 1
+    dumped = session.notifications[0].model_dump(by_alias=True, mode="json", exclude_none=True)
+    assert dumped["method"] == "notifications/cancelled"
+    assert dumped["params"]["requestId"] == request_id
+
+
+class TestMcpToolCancellationNotification:
+    """Timeout/caller-cancel must send notifications/cancelled (issue #17002)."""
+
+    @pytest.mark.parametrize("client_cls", [MCPStdioClient, MCPStreamableHttpClient])
+    async def test_run_tool_timeout_sends_cancelled_notification(self, client_cls):
+        session = _FakeSdkSession(hang=True)
+        client = _client_with_fake_session(client_cls, session)
+
+        with pytest.raises(ValueError, match="timed out"):
+            await client._run_tool("slow_tool", {}, timeout=0.05)
+
+        _assert_cancelled_notification(session)
+
+    @pytest.mark.parametrize("client_cls", [MCPStdioClient, MCPStreamableHttpClient])
+    async def test_run_tool_caller_cancel_sends_cancelled_notification(self, client_cls):
+        session = _FakeSdkSession(hang=True)
+        client = _client_with_fake_session(client_cls, session)
+
+        run = asyncio.create_task(client._run_tool("slow_tool", {}, timeout=60))
+        await asyncio.wait_for(session.started.wait(), timeout=1)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+        _assert_cancelled_notification(session)
+
+    @pytest.mark.parametrize("client_cls", [MCPStdioClient, MCPStreamableHttpClient])
+    async def test_run_tool_success_sends_no_notification(self, client_cls):
+        result = MagicMock(isError=False)
+        session = _FakeSdkSession(result=result)
+        client = _client_with_fake_session(client_cls, session)
+
+        assert await client._run_tool("fast_tool", {}, timeout=5) is result
+        assert session.notifications == []
+
+    @pytest.mark.parametrize("client_cls", [MCPStdioClient, MCPStreamableHttpClient])
+    async def test_run_tool_ordinary_error_sends_no_notification(self, client_cls):
+        session = _FakeSdkSession(error=RuntimeError("boom"))
+        client = _client_with_fake_session(client_cls, session)
+
+        with pytest.raises(RuntimeError, match="boom"):
+            await client._run_tool("bad_tool", {}, timeout=5)
+        assert session.notifications == []
+
+    async def test_concurrent_calls_on_shared_session_notify_their_own_request_ids(self):
+        session = _FakeSdkSession(hang=True)
+        client = _client_with_fake_session(MCPStdioClient, session)
+
+        first = asyncio.create_task(client._run_tool("slow_tool", {}, timeout=0.05))
+        second = asyncio.create_task(client._run_tool("slow_tool", {}, timeout=60))
+        with pytest.raises(ValueError, match="timed out"):
+            await first
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+
+        notified_ids = [
+            notification.model_dump(by_alias=True, mode="json", exclude_none=True)["params"]["requestId"]
+            for notification in session.notifications
+        ]
+        assert notified_ids == [41, 42]
+
+    async def test_failed_cancelled_notification_does_not_mask_timeout(self):
+        session = _FakeSdkSession(hang=True, notify_error=RuntimeError("transport gone"))
+        client = _client_with_fake_session(MCPStdioClient, session)
+
+        with pytest.raises(ValueError, match="timed out"):
+            await client._run_tool("slow_tool", {}, timeout=0.05)
+
+
+class TestCleanupSessionByIdCancellation:
+    """Cancelling teardown must not leak the background task (issue #17002)."""
+
+    @staticmethod
+    def _manager_with_session(session, task):
+        manager = MCPSessionManager()
+        manager.sessions_by_server["k"] = {
+            "sessions": {"k_0": {"session": session, "task": task, "type": "stdio", "last_used": 0}},
+            "last_cleanup": 0,
+        }
+        return manager
+
+    async def test_cancel_during_aclose_still_cancels_background_task(self):
+        aclose_started = asyncio.Event()
+
+        class HangingSession:
+            async def aclose(self):
+                aclose_started.set()
+                await asyncio.Event().wait()
+
+        background = asyncio.create_task(asyncio.sleep(60))
+        manager = self._manager_with_session(HangingSession(), background)
+
+        cleanup = asyncio.create_task(manager._cleanup_session_by_id("k", "k_0"))
+        await asyncio.wait_for(aclose_started.wait(), timeout=1)
+        cleanup.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cleanup
+
+        await asyncio.wait_for(asyncio.gather(background, return_exceptions=True), timeout=1)
+        assert background.cancelled()
+
+    async def test_cancel_during_slow_background_shutdown_propagates(self):
+        async def slow_background():
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.5)
+                raise
+
+        background = asyncio.create_task(slow_background())
+        await asyncio.sleep(0)
+        manager = self._manager_with_session(object(), background)
+
+        cleanup = asyncio.create_task(manager._cleanup_session_by_id("k", "k_0"))
+        await asyncio.sleep(0.05)  # cleanup is now awaiting the cancelled background task
+        cleanup.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cleanup
+
+        await asyncio.wait_for(asyncio.gather(background, return_exceptions=True), timeout=2)
+        assert background.cancelled()
+
+    async def test_background_task_cancellation_is_not_reported_as_caller_cancel(self):
+        background = asyncio.create_task(asyncio.sleep(60))
+        manager = self._manager_with_session(object(), background)
+
+        await manager._cleanup_session_by_id("k", "k_0")
+
+        assert background.cancelled()
