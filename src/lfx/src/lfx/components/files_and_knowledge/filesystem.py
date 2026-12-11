@@ -6,7 +6,8 @@ import contextvars
 import json
 import os
 import re
-from pathlib import Path, PureWindowsPath
+import sys
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 from langchain_core.tools import StructuredTool
@@ -27,6 +28,8 @@ from lfx.schema.data import Data
 from lfx.services.deps import get_settings_service
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
     from lfx.field_typing import Tool
 
 # Sub-directory under <BASE> used when AUTO_LOGIN=True. Stays parallel to
@@ -170,9 +173,55 @@ _DENY_BASENAME_PREFIXES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "creden
 _DENY_BASENAME_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
 _DENY_PATH_FRAGMENTS = frozenset({".ssh", ".aws", ".gnupg", ".docker", ".kube", ".git"})
 
+# Casefolded lookup for the reserved segments (`.lfsig` integrity hook,
+# `.components` registered-user-component store). Both entry points into
+# the filesystem go through `_check_deny_list`: caller-supplied paths in
+# `_validate_path` and files found by a directory walk in `_glob_search`
+# and `_grep_search`. One check in one place, so a segment added to
+# `RESERVED_SEGMENTS` is covered everywhere.
+_CANONICAL_RESERVED: dict[str, str] = {seg.casefold(): seg for seg in RESERVED_SEGMENTS}
+
+
+def _path_parts(path: str) -> tuple[str, ...]:
+    r"""Split ``path`` into components using this platform's separators.
+
+    Windows separates on both ``/`` and ``\``; POSIX allows a literal
+    backslash inside a name, so splitting on it there would turn a
+    directory named ``x\.components`` into the reserved ``.components``
+    segment and hide benign files from glob, grep, and read_file alike.
+    """
+    if os.name == "nt":
+        return PureWindowsPath(path).parts
+    return PurePosixPath(path).parts
+
+
+def _reserved_segment_error(path: str) -> str | None:
+    """Return the reservation error if any path component is reserved.
+
+    Compare case-insensitively: APFS and NTFS resolve ``.LFSIG`` to the
+    same directory as ``.lfsig``, so a case-sensitive equality check lets
+    uppercase variants slip past the reservation on those filesystems.
+    ``casefold`` is the locale-aware lowercase used for caseless string
+    comparison, broader than ``.lower()``. Error messages surface the
+    canonical segment name (with leading dot) so they stay stable across
+    modes and OSes ("Path component '.lfsig' is reserved").
+    """
+    for part in _path_parts(path):
+        canonical = _CANONICAL_RESERVED.get(part.casefold())
+        if canonical is not None:
+            return f"Path component {canonical!r} is reserved"
+    return None
+
 
 def _check_deny_list(path: str) -> str | None:
-    parts = PureWindowsPath(path).parts
+    # Check the reservation first: `.lfsig` / `.components` must be
+    # unreachable from the public tool surface, and this runs for both
+    # caller-supplied paths and walk-discovered files (issue #16788: glob
+    # and grep used to return reserved files that read_file refused,
+    # because the walk side only consulted the credential rules).
+    if reserved_error := _reserved_segment_error(path):
+        return reserved_error
+    parts = _path_parts(path)
     if not parts:
         return None
     *directories, basename = parts
@@ -189,6 +238,239 @@ def _check_deny_list(path: str) -> str | None:
         if segment.casefold() in _DENY_PATH_FRAGMENTS:
             return f"Access to {path!r} is denied: path contains protected directory {segment!r}"
     return None
+
+
+def _subtree_denied(rel: str) -> bool:
+    """True when every path under the directory ``rel`` is denied anyway.
+
+    Skipping a directory during a walk is only safe when the denial rule is
+    monotone under path extension: whatever segment made ``rel`` denied
+    stays present in every child path, so ``_check_deny_list`` rejects the
+    whole subtree. The reservation (``.lfsig`` / ``.components``) and the
+    protected-directory fragments (``.ssh``, ``.git``, ...) examine every
+    path component and are monotone. The credential rules (``id_rsa*``,
+    ``*.pem``, ``.env``, ...) inspect only the final component: a directory
+    named ``id_rsa`` may hold allowed files (``id_rsa/notes.txt`` passes
+    ``_check_deny_list`` today), so it must still be walked with each file
+    filtered on its own. Pruning a directory implies ``_check_deny_list``
+    rejects that directory too, so a pruned entry can never be a missed
+    match.
+    """
+    if _reserved_segment_error(rel):
+        return True
+    return any(part.casefold() in _DENY_PATH_FRAGMENTS for part in _path_parts(rel))
+
+
+def _iter_glob_candidates(
+    base: Path,
+    pattern_parts: tuple[str, ...],
+    completed_branches: set[str],
+    root_resolved: Path,
+) -> Iterator[Path]:
+    """Yield ``base.glob(pattern)`` equivalents while pruning denied subtrees.
+
+    Non-``**`` segments are matched by native ``pathlib`` one segment at a
+    time (``parent.glob(seg)``), so case rules, error behaviour and result
+    spellings stay identical to ``Path.glob`` on every supported Python
+    version. Only the ``**`` expansion is implemented here: native
+    ``Path.glob`` cannot skip a directory once it starts walking, so a
+    large denied tree (``.git`` with thousands of entries) consumed the
+    whole ``GLOB_SCAN_CEILING`` budget before any benign file was reached
+    (review of #16788). The expansion walks directories lazily (zero-width
+    match first, then descend, matching native yield order), never follows
+    symlinks (``Path.walk`` / ``**`` semantics), and descends only into
+    subtrees ``_subtree_denied`` does not wholly deny. A directory whose
+    resolved path is wholly denied (a symlink aliasing ``.components``,
+    say) is skipped too, before its children consume ``GLOB_SCAN_CEILING``.
+    Every path native
+    would deny is either still yielded here (the enforcement point stays
+    ``_check_deny_list`` in the caller) or provably denied as a whole
+    subtree, so filtering the yielded paths reproduces native
+    ``Path.glob`` exactly. ``completed_branches`` records a top-level
+    branch name once its enumeration finishes, so an exhausted scan can
+    name every branch it left unfinished: never entered, or entered and
+    abandoned part-way.
+    """
+    # Keyed by exact lexical spelling, not ``Path`` equality: on Windows
+    # ``Path("Report.txt") == Path("report.txt")``, and a case-sensitive
+    # volume can hold both, so a Path-keyed set would silently drop the
+    # second spelling. Distinct spellings reach the collector; repeated
+    # visits to the same spelling are suppressed.
+    seen: set[str] = set()
+
+    def walk(parent: Path, brel: str, segs: tuple[str, ...]) -> Iterator[Path]:
+        if not segs or segs[0] == "":
+            # Terminating selector: the directory itself (zero-width ``**``,
+            # and on 3.11+ trailing-separator patterns, end here in native
+            # pathlib).
+            yield parent
+            return
+        seg = segs[0]
+        if seg != "**":
+            # Single-segment pattern: delegate matching to native pathlib so
+            # every per-version quirk (case rules, ``x**`` errors, result
+            # spelling) is pathlib's own.
+            is_last = len(segs) == 1
+            for match in parent.glob(seg):
+                if is_last:
+                    yield match
+                    continue
+                try:
+                    if not match.is_dir():
+                        continue
+                except OSError:
+                    continue
+                match_brel = f"{brel}/{match.name}" if brel else match.name
+                if _subtree_denied(match_brel):
+                    continue
+                try:
+                    resolved_dir = match.resolve()
+                except OSError:
+                    continue
+                # A symlink with an innocuous name can alias a denied
+                # subtree (``pub -> .components``). Its children resolve
+                # into that subtree and would be dropped by the caller's
+                # filter anyway, but only after each one consumed a
+                # GLOB_SCAN_CEILING slot. The monotone predicate is
+                # deliberate: a directory whose own name matches a
+                # credential rule (``id_rsa``) may still hold allowed
+                # children, so the full deny-list must not prune it.
+                if resolved_dir.is_relative_to(root_resolved) and _subtree_denied(
+                    str(resolved_dir.relative_to(root_resolved))
+                ):
+                    continue
+                yield from walk(match, match_brel, segs[1:])
+                if brel == "" and pattern_parts[0] != "**":
+                    # Top-level branch fully enumerated: a later ceiling hit
+                    # must not report it as unfinished. Skipped when a
+                    # leading ``**`` owns the branch: its zero-width pass
+                    # only covers the shallow selector, and the outer
+                    # recursive walk records completion after it returns.
+                    completed_branches.add(match.name)
+            return
+        rest = segs[1:]
+        while rest and rest[0] == "**":
+            rest = rest[1:]  # collapse adjacent ``**`` segments like pathlib
+        # Zero-width match: continue from the current directory first, so
+        # matches under this directory are yielded before descending, the
+        # same order native pathlib produces.
+        yield from walk(parent, brel, rest)
+        try:
+            with os.scandir(parent) as scanner:
+                entries = list(scanner)
+        except OSError:
+            return  # pathlib swallows scandir errors the same way
+        final = not rest
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            child = parent / entry.name
+            child_brel = f"{brel}/{entry.name}" if brel else entry.name
+            if is_dir:
+                if _subtree_denied(child_brel):
+                    if final:
+                        # Native ``**`` yields the denied directory itself;
+                        # the caller's deny-list drops it. Its contents are
+                        # wholly denied, so not yielding them changes
+                        # nothing after the filter.
+                        yield child
+                    continue
+                yield from walk(child, child_brel, segs)
+                if brel == "":
+                    # Top-level branch fully enumerated: a later ceiling hit
+                    # must not report it as unfinished.
+                    completed_branches.add(entry.name)
+            elif final and sys.version_info >= (3, 13):
+                # Python 3.13+ pathlib yields files from a trailing ``**``;
+                # 3.12 and earlier yield directories only.
+                yield child
+
+    for candidate in walk(base, "", pattern_parts):
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            resolved = None
+        # Only candidates the consumer can keep join the dedup set: outside
+        # results are dropped without charging, so storing them would let a
+        # link to a large external tree grow `seen` without bound.
+        # Unresolvable candidates stay (the consumer charges them like
+        # in-workspace ones); duplicates of outside candidates are simply
+        # yielded again and dropped again.
+        if resolved is None or resolved.is_relative_to(root_resolved):
+            key = str(candidate)
+            if key in seen:
+                continue
+            seen.add(key)
+        yield candidate
+
+
+def _unsearched_branches(
+    base: Path, pattern_parts: tuple[str, ...], completed: set[str], root_resolved: Path
+) -> list[str]:
+    """Top-level directories of ``base`` that an exhausted scan did not finish.
+
+    Reported inside ``truncated_branches`` when ``GLOB_SCAN_CEILING`` stops
+    the walk, so a truncated answer names what it skipped instead of
+    silently omitting whole branches: the omitted-tail computation only
+    knows branches whose matches were charged and then dropped, a ceiling
+    hit can happen before any candidate from a branch is charged, and it
+    can also stop inside a branch that was already entered (a wall of
+    denied credential-shaped files, say), leaving unsearched files there.
+    Only directories are listed (a file cannot be a glob base), denied
+    subtrees are skipped (retrying them would only return the deny error),
+    branches the walk finished are skipped, and directories the pattern's
+    first segment cannot match would be noise. Directory eligibility
+    mirrors the walker: symlinks are followed (a non-``**`` segment
+    descends through them), and a symlink aliasing a denied subtree is
+    skipped on its resolved path. Credential-shaped names such as
+    ``id_rsa`` are still listed even though ``_validate_path`` denies
+    them as ``path`` bases: their children are allowed and may hold the
+    omitted matches, so the recovery for those hints is narrowing
+    ``pattern`` from the workspace root, not ``path=<hint>``.
+    """
+    if not pattern_parts:
+        return []
+    first = "**" if pattern_parts[0] == "" else pattern_parts[0]
+    candidates: list[str] = []
+    try:
+        if first == "**":
+            # Every top-level directory is reachable: ``**`` matches each.
+            with os.scandir(base) as scanner:
+                selector: Iterable[Path] = [base / entry.name for entry in scanner]
+        else:
+            # Native selection decides branch eligibility, exactly like the
+            # walker: ``fnmatch`` disagrees with ``Path.glob`` on
+            # case-insensitive volumes (``Docs`` vs ``docs``), which could
+            # hide an unfinished branch or re-list a completed one. Consume
+            # the selector directly instead of pre-collecting every match:
+            # only directories can be branches, so files it yields are
+            # skipped one at a time rather than materialized into a name set.
+            selector = base.glob(first)
+        for match in selector:
+            try:
+                if not match.is_dir():
+                    continue
+            except OSError:
+                continue
+            name = match.name
+            if name in completed or _subtree_denied(name):
+                continue
+            try:
+                resolved = match.resolve()
+            except OSError:
+                continue
+            if resolved.is_relative_to(root_resolved) and _subtree_denied(str(resolved.relative_to(root_resolved))):
+                continue
+            candidates.append(name)
+    except (OSError, ValueError):
+        return []
+    # No cap: slicing to GLOB_RESULT_LIMIT would silently drop hints when
+    # more than that many branches are unsearched, recreating the silent
+    # omission this signal exists to prevent. The match-result limit stays
+    # separate; the omitted-tail branch set below is uncapped the same way.
+    return sorted(candidates)
 
 
 def _looks_binary(head: bytes) -> bool:
@@ -614,7 +896,18 @@ class FileSystemToolComponent(Component):
             name="glob_search",
             description=(
                 "List files matching a glob pattern inside the sandboxed workspace. "
-                f"Results are truncated at {GLOB_RESULT_LIMIT} entries."
+                f"Results are truncated at {GLOB_RESULT_LIMIT} entries; when truncated, "
+                "`truncated_branches` names omitted branches to retry with `path=`; "
+                "when retrying a branch, rebase `pattern` relative to it: drop the "
+                "branch prefix from the pattern and narrow it further if needed (a "
+                "pattern like `**/*.txt` already applies relative to the new scope "
+                "and can be reused unchanged). The list can also name the search "
+                "base itself, `.` for the workspace root, when the scan stopped "
+                "inside it; retrying `.` with the same pattern repeats the same "
+                "scan, so narrow `pattern` from the workspace root instead. Hints "
+                "that cannot be used as `path` — credential-shaped names such as "
+                "`id_rsa`, or branches that resolve outside the workspace — are "
+                "recovered by narrowing `pattern` from the workspace root."
             ),
             func=_run,
             args_schema=_GlobSearchArgs,
@@ -867,25 +1160,14 @@ class FileSystemToolComponent(Component):
             raise PermissionError(msg)
         if portability_error := _check_windows_portability(path):
             raise PermissionError(portability_error)
-        # Block the reserved segments (`.lfsig` integrity hook, `.components`
-        # registered-user-component store). We forbid traversal even by users
-        # with valid credentials — agents and humans both — because the
-        # privilege model depends on these directories being unreachable from
-        # the public tool surface.
-        # Compare case-insensitively: APFS and NTFS resolve `.LFSIG` to the
-        # same directory as `.lfsig`, so a case-sensitive equality check
-        # lets uppercase variants slip past the reservation on those
-        # filesystems. `casefold` is the locale-aware lowercase used for
-        # caseless string comparison — broader than `.lower()`.
-        reserved_folds = {seg.casefold() for seg in RESERVED_SEGMENTS}
-        for part in PureWindowsPath(path).parts:
-            folded = part.casefold()
-            if folded in reserved_folds:
-                # Surface the canonical segment name (with leading dot) so
-                # error messages stay stable across modes and OSes.
-                canonical = next(seg for seg in RESERVED_SEGMENTS if seg.casefold() == folded)
-                msg = f"Path component {canonical!r} is reserved"
-                raise PermissionError(msg)
+        # Reserved segments (`.lfsig` integrity hook, `.components`
+        # registered-user-component store) and the credential deny-list are
+        # both enforced by `_check_deny_list` (reservation first), before
+        # any I/O. Traversal is forbidden even for users with valid
+        # credentials because the privilege model depends on these
+        # directories being unreachable from the public tool surface. The
+        # check runs again on the resolved path below, so a symlink with an
+        # innocuous basename cannot alias a reserved target either.
         if deny_error := _check_deny_list(path):
             raise PermissionError(deny_error)
         root_resolved = self._validate_root()
@@ -1098,30 +1380,113 @@ class FileSystemToolComponent(Component):
         if not base.exists() or not base.is_dir():
             return {"error": f"Base path is not a directory: {path or '.'}", "pattern": pattern}
 
+        # Split the pattern exactly as native pathlib does so the walker can
+        # match segment by segment. Absolute patterns fail the way
+        # ``Path.glob`` fails them; an empty part list (e.g. ``"."``) fails
+        # the way 3.13+ pathlib fails it.
+        pure_pattern = PureWindowsPath(pattern) if os.name == "nt" else PurePosixPath(pattern)
+        if pure_pattern.drive or pure_pattern.root:
+            msg = "Non-relative patterns are unsupported"
+            raise NotImplementedError(msg)
+        pattern_parts = tuple(pure_pattern.parts)
+        separators = ("\\", "/") if os.name == "nt" else ("/",)
+        if pattern[-1] in separators and sys.version_info >= (3, 11):
+            # Native pathlib keeps a trailing separator as an empty part on
+            # 3.11+ so ``sub/`` matches the directory ``sub`` itself. On
+            # 3.10 ``parse_parts`` drops the empty segment, the selector
+            # stays non-``dironly``, and ``*/`` matches files as well;
+            # appending unconditionally would diverge from native 3.10.
+            pattern_parts += ("",)
+        if not pattern_parts:
+            msg = f"Unacceptable pattern: {pattern!r}"
+            raise ValueError(msg)
+        # Validate every segment up-front the way native pathlib does.
+        # Whether ``**`` inside a component (``x**``) is an error depends on
+        # the pathlib version, and validating lazily let the walker return
+        # ok/empty whenever an earlier directory was missing while the same
+        # request raised once that directory existed. Probing each segment
+        # against ``base`` builds the native selector, so the verdict and
+        # its ValueError are pathlib's own on every version.
+        for segment in pattern_parts:
+            if not segment or segment == "**":
+                continue
+            try:
+                next(iter(base.glob(segment)), None)
+            except OSError:
+                continue
+
         # Collect up to GLOB_SCAN_CEILING (>> GLOB_RESULT_LIMIT) so we can
         # surface diverse branches even when one directory dominates the
         # iteration order. See BUG-02 / T2-001.
+        #
+        # The ceiling counts every candidate the walk yields, including
+        # entries the filters drop (denied, reserved, unresolvable). If
+        # only kept matches counted, a denied tree would be walked in full
+        # with nothing charged against the budget, and the bound would no
+        # longer cap scan time on pathological trees. Results resolving
+        # outside the workspace are the one exception: they are dropped
+        # before charging, so links pointing outward cannot burn the budget;
+        # time spent traversing outside-workspace trees is therefore not
+        # capped by this ceiling. Directories are still descended, never
+        # pruned for being outside: a nested link can resolve back inside
+        # the workspace and stay eligible for matching. Wholly denied subtrees are pruned before
+        # any candidate is yielded (see ``_iter_glob_candidates``), so their
+        # entries are never charged; denied entries that still surface (a
+        # denied directory the pattern names, a credential-shaped file) are
+        # charged like any other candidate. An exhausted scan sets
+        # `truncated` below even when few matches were kept, so a short walk
+        # is never reported as a complete answer.
         collected: list[str] = []
-        for match in base.glob(pattern):
+        scanned = 0
+        scan_exhausted = False
+        # Top-level branch names (relative to `base`) whose enumeration
+        # finished; an exhausted scan names the rest, covering branches
+        # it never reached and branches it stopped part-way through.
+        completed_branches: set[str] = set()
+        for match in _iter_glob_candidates(base, pattern_parts, completed_branches, root_resolved):
             try:
                 resolved_match = match.resolve()
             except OSError:
+                resolved_match = None
+            if resolved_match is not None and not resolved_match.is_relative_to(root_resolved):
+                # Filtered before charging: an out-of-workspace result must
+                # not consume scan budget.
                 continue
-            if not resolved_match.is_relative_to(root_resolved):
+            scanned += 1
+            if scanned > GLOB_SCAN_CEILING:
+                scan_exhausted = True
+                break
+            # The discovered name must be allowed too: a symlink named
+            # `.components` (or `.lfsig`) resolving to an allowed target
+            # must not surface through glob when read_file and grep reject
+            # the discovered name. The lexical prune predicate mirrors the
+            # walk's own dir-entry rule (reserved segments and denied path
+            # fragments), so an alias is dropped exactly when the walk
+            # would have pruned a directory with that name; credential
+            # rules stay on the resolved path below, and aliases whose
+            # lexical name and target are both allowed still match.
+            try:
+                discovered_rel = str(match.relative_to(root_resolved))
+            except ValueError:
+                discovered_rel = None
+            if discovered_rel is not None and _subtree_denied(discovered_rel):
+                continue
+            if resolved_match is None:
                 continue
             relative_match = str(resolved_match.relative_to(root_resolved))
             if _check_deny_list(relative_match):
                 continue
             collected.append(relative_match)
-            if len(collected) >= GLOB_SCAN_CEILING:
-                break
 
         # Sort for cross-filesystem determinism, then truncate to the visible
         # cap. Emit `truncated_branches` so the agent has a non-silent signal:
         # top-level branches under `base` whose files appear in the omitted
-        # tail. The agent can narrow with `path=<branch>` to recover them.
+        # tail. The agent can narrow with `path=<branch>` to recover them;
+        # credential-shaped branch names (e.g. `id_rsa`) are denied as
+        # `path` bases by design, so those are recovered by narrowing
+        # `pattern` from the workspace root instead.
         collected.sort()
-        truncated = len(collected) > GLOB_RESULT_LIMIT
+        truncated = scan_exhausted or len(collected) > GLOB_RESULT_LIMIT
         if truncated:
             omitted = collected[GLOB_RESULT_LIMIT:]
             matches = collected[:GLOB_RESULT_LIMIT]
@@ -1129,6 +1494,32 @@ class FileSystemToolComponent(Component):
         else:
             matches = collected
             truncated_branches = []
+        if scan_exhausted:
+            # An exhausted scan may have charged zero candidates from a whole
+            # branch, or stopped part-way through one, so the omitted-tail
+            # computation above knows nothing about it. Add the directories
+            # the walk did not finish so the agent can retry with
+            # `path=<branch>` instead of silently missing them. Hints are
+            # spelled relative to the workspace root, the same namespace the
+            # omitted-tail branches use, so a scoped search reports `sub/zbr`
+            # rather than a bare `zbr` that would retry at the wrong place.
+            # Credential-shaped names stay in the list (their children are
+            # allowed and may hold the omitted matches) even though `path=`
+            # denies them; the tool description points those retries at a
+            # narrower `pattern` from the workspace root.
+            unsearched = {
+                str((base / name).relative_to(root_resolved))
+                for name in _unsearched_branches(base, pattern_parts, completed_branches, root_resolved)
+            }
+            # The ceiling can also stop inside base's own entry list: a wall
+            # of denied credential-shaped files before a later match leaves
+            # that later file unyielded, and files are not directories, so
+            # no branch hint names them. Listing the search base itself lets
+            # the agent retry `path=<base>` with a narrower `pattern`, which
+            # charges only the entries the narrowed pattern yields and so
+            # steps over the wall.
+            base_hint = str(base.relative_to(root_resolved)) or "."
+            truncated_branches = sorted(set(truncated_branches) | unsearched | {base_hint})
 
         return {
             "status": "ok",
@@ -1286,7 +1677,13 @@ class FileSystemToolComponent(Component):
     def _collect_grep_targets(self, base: Path, glob: str | None) -> list[Path]:
         if base.is_file():
             return [base]
-        all_files = [p for p in base.rglob("*") if p.is_file()]
+        # Drop denied/reserved entries during collection as defense in
+        # depth; `_grep_search` re-checks each resolved path against the
+        # root before opening it. `base` already passed `_validate_path`,
+        # so its components contain no denied or reserved segment, and a
+        # base-relative check covers exactly the segments `rglob` can
+        # discover without resolving every path up front.
+        all_files = [p for p in base.rglob("*") if p.is_file() and not _check_deny_list(str(p.relative_to(base)))]
         if glob:
             return [p for p in all_files if p.match(glob)]
         return all_files
