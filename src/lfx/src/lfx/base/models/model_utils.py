@@ -547,6 +547,9 @@ def fetch_live_ollama_models(user_id: UUID | str | None, model_type: str = "llm"
         return []
 
 
+VERCEL_AI_GATEWAY_API_BASE = "https://ai-gateway.vercel.sh/v1"
+VERCEL_AI_GATEWAY_FETCH_TIMEOUT = 10.0
+
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 OPENROUTER_FETCH_TIMEOUT = 10.0
 
