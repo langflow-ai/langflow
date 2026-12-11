@@ -23,6 +23,7 @@ from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord
 from langflow.services.database.service import get_sqlite_database_file_path
 from langflow.services.deps import get_db_service, get_settings_service, session_scope
 from langflow.services.knowledge_base_storage.maintenance import MaintenanceRequiredError, _fsync_directory
+from langflow.services.knowledge_base_storage.migration_io import run_worker
 from langflow.services.knowledge_base_storage.retained import MIGRATION_DIRECTORY
 from langflow.services.knowledge_base_storage.runtime import storage_root
 
@@ -139,12 +140,12 @@ async def discard_if_finished(*, inventory_complete: bool) -> int:
             finished = (await session.exec(first_unfinished_base())).first() is None
         if finished:
             try:
-                await asyncio.to_thread(remove_backups, root, database)
+                await run_worker(remove_backups, root, database)
             except (OSError, MaintenanceRequiredError) as exc:
                 await logger.awarning(
                     "op=kb_storage_upgrade the application backup could not be removed: %s", type(exc).__name__
                 )
-    return await asyncio.to_thread(retained_backups, root)
+    return await run_worker(retained_backups, root)
 
 
 async def discard_outside_pass() -> int:

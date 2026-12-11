@@ -9,7 +9,6 @@ still be the only data of a store that has not finished upgrading is left alone,
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -20,6 +19,7 @@ from langflow.services.database.models.knowledge_base.model import KnowledgeBase
 from langflow.services.database.models.knowledge_base_storage_migration import KnowledgeBaseStorageMigration
 from langflow.services.database.models.memory_base.model import MemoryBase
 from langflow.services.deps import get_settings_service, session_scope
+from langflow.services.knowledge_base_storage.migration_io import run_worker
 from langflow.services.knowledge_base_storage.retained import (
     copy_mentions,
     file_mentions,
@@ -114,13 +114,13 @@ async def _purge(run: KnowledgeBaseStorageMigration, end_user_id: str) -> None:
         if not superseded and (record is None or record.storage_state != DELETING_STATE):
             return
         root = storage_root()
-        copies, files = await asyncio.to_thread(_mentioning, root, run, end_user_id)
+        copies, files = await run_worker(_mentioning, root, run, end_user_id)
         if not (copies or files):
             return
         if not superseded:
             # A failed deletion keeps the copies. Retry once it finishes, like ``memory_vectors`` does.
             raise StorageUnavailableError(storage_unavailable_message(DELETING_STATE))
-        await asyncio.to_thread(_remove, root, copies, files)
+        await run_worker(_remove, root, copies, files)
 
 
 async def erase_retained_memory_copies(session: AsyncSession, ctx: EraseContext) -> int:

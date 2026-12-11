@@ -6,10 +6,12 @@ that another account held when the directory was written.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
 import sys
+import threading
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -28,7 +30,7 @@ from langflow.services.deps import session_scope
 from langflow.services.knowledge_base_storage import coordinator
 from langflow.services.knowledge_base_storage.legacy_directories import is_legacy_directory
 from langflow.services.knowledge_base_storage.retained import MIGRATION_DIRECTORY
-from langflow.services.knowledge_base_storage.runtime import StorageUnavailableError, backend_for_record
+from langflow.services.knowledge_base_storage.runtime import StorageUnavailableError, backend_for_record, exclusive_lock
 from sqlmodel import delete
 
 from tests.unit.services.data_subjects._legacy_store import (
@@ -659,6 +661,46 @@ async def test_should_remove_what_a_deletion_left_in_the_builders_folder(storage
 
     assert status == DataSubjectRequestStatus.DONE.value, request.error
     assert not (storage_root / username).exists()
+
+
+async def test_should_keep_the_shared_lock_until_a_cancelled_purge_finishes_its_removal(storage_root, monkeypatch):
+    """A cancelled erase holds the store until its worker's deletions finish, so the next holder cannot race them."""
+    record, _ = await _upgraded_memory_base(storage_root)
+    _, snapshot = _copies(storage_root, record)
+    await _drop_memory_base_row()
+    await knowledge_base_service.delete_record(record.id)
+
+    module = sys.modules["langflow.services.data_subjects.end_user_legacy_copies"]
+    remove = module._remove
+    started, unblock = threading.Event(), threading.Event()
+
+    def blocked_remove(root: Path, copies: list[Path], files: list[Path]) -> None:
+        started.set()
+        assert unblock.wait(timeout=10)
+        remove(root, copies, files)
+
+    monkeypatch.setattr(module, "_remove", blocked_remove)
+    erase = asyncio.create_task(_run_step_alone())
+    assert await asyncio.to_thread(started.wait, 10)
+
+    erase.cancel()
+    acquired = asyncio.Event()
+
+    async def contender() -> None:
+        async with exclusive_lock(record.id):
+            acquired.set()
+
+    racing = asyncio.create_task(contender())
+    try:
+        await asyncio.sleep(0.1)
+        assert not acquired.is_set()
+    finally:
+        unblock.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await erase
+    await asyncio.wait_for(racing, timeout=10)
+    assert not snapshot.exists()
 
 
 @pytest.mark.parametrize(
