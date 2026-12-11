@@ -89,7 +89,7 @@ Dedicate each bot to one Langflow installation because another application can c
 
 Run `langflow listeners` alongside the API, or configure `LANGFLOW_LISTENERS_MODE=subprocess`.
 Use the same database, `LANGFLOW_SECRET_KEY`, and installed bundle in both processes.
-See [Call an outside product for events](./deployment-trigger-listeners).
+See [Call an outside provider for events](./deployment-trigger-listeners).
 
 Each poll requests up to 100 updates with a 20-second long-poll timeout.
 The listener then waits around `max(LANGFLOW_LISTENER_POLL_INTERVAL_S, 30)` seconds with jitter.

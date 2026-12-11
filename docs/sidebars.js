@@ -359,7 +359,7 @@ module.exports = {
         {
           type: "doc",
           id: "Deployment/deployment-trigger-listeners",
-          label: "Call an outside product for events",
+          label: "Call an outside provider for events",
         },
         {
           type: "doc",

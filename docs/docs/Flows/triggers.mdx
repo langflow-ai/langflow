@@ -1,0 +1,98 @@
+---
+title: Triggers
+slug: /triggers
+---
+
+A _trigger_ starts a flow when a time arrives or an outside event occurs.
+For example, a **Schedule** trigger runs a flow every weekday at `08:00`, or a Slack trigger runs a flow when a message arrives.
+
+Add **Schedule** or **Inbound Webhook** trigger components from the component sidebar, or add an outside provider's trigger from its bundle.
+
+[`lfx run`](./lfx-run) and [`lfx serve`](./lfx-serve) do not run triggers.
+
+## Add a trigger component
+
+To add a trigger component to a flow, do the following:
+
+1. In the visual editor, open the component sidebar.
+   **Triggers** contains the built-in **Inbound Webhook** and **Schedule** components.
+   For a specific provider, select **Bundles**. For example, a Slack trigger is in the Slack group.
+   A flow can only contain one trigger component.
+2. Add **Schedule** or **Inbound Webhook** from **Triggers**, or add a trigger from provider's bundle under **Bundles**.
+3. Connect the trigger's **Event** output to the next component. An _event_ is the JSON that starts the flow run.
+4. Set the trigger's fields.
+   A run started from the **Playground** or the API, carries no trigger event, so **Event** is left empty.
+   You can build a flow before a trigger is enabled. To test the trigger with a sample, paste a JSON object into the trigger component's **Event** field, such as `{"text": "hello"}`.
+   Plain text is ignored.
+5. Save the flow.
+6. On the trigger component, turn on **Enabled**.
+
+## Schedule trigger component
+
+**Schedule** runs the flow on a clock, in a timezone you choose. **Schedule type** is one of these:
+
+| Schedule type | When the flow runs |
+|---|---|
+| At regular intervals | Every N minutes. |
+| Once | At one date and time. A time that has already passed cannot be enabled until you pick a later one. |
+| Daily | At the times you list. |
+| Weekly | On the weekdays you pick, at the times you list. |
+| Monthly | On the days of the month you pick, at the times you list. A month that does not contain that day is skipped. |
+| Custom (cron) | On a five-field cron expression, in the timezone you choose. `0 8 * * 1-5` is every weekday at 08:00. |
+
+The timezone is an IANA name, such as `Europe/Lisbon`. Daylight-saving changes stay on local time, so 08:00 remains 08:00 in that zone.
+
+**Schedule** uses no connection and no public URL. The Langflow API fires it. A [listener](./deployment-trigger-listeners) is for an outside provider Langflow has to call.
+
+If Langflow was down when a tick was due, **After downtime** chooses what happens when it is back. **coalesce** runs the flow once and reports the missed ticks. **skip** waits for the next scheduled time.
+
+## Inbound Webhook trigger component
+
+**Inbound Webhook** runs the flow when another system sends a signed HTTP request to that trigger's own URL. Langflow must be reachable at a public HTTPS URL.
+
+The URL and the signing secret live on the trigger, so they are not part of the component and they do not travel in a flow export. Open the row under **Settings**, **Triggers**, and select **Signing secret**, then **Create secret**. The secret is shown once. **Rotate secret** keeps the same address and stops the previous secret immediately. Until a secret exists, Langflow refuses requests to that URL.
+
+For the request format and URLs, see [Receive events sent to Langflow](./deployment-trigger-webhooks).
+
+**Inbound Webhook** is separate from the [**Webhook** component](./webhook). The **Webhook** component uses the flow's `/api/v1/webhook/{flow_id}` endpoint and an API key. A request to that endpoint does not fire an **Inbound Webhook** trigger. A request to an **Inbound Webhook** URL does not fire a **Webhook** component. Calling the flow through the [Langflow API](./concepts-publish) is a third path: that call runs the flow once, and it does not create a row under **Settings**, **Triggers**.
+
+## Provider triggers
+
+These triggers start the flow when something happens within an outside provider, such as a Slack message or a GitHub issue.
+
+The bundle page for a provider trigger includes the steps to enable it.
+After following the steps, confirm it's been added in the row under **Settings** > **Triggers**.
+
+The table includes information about the trigger's **State**.
+
+| State | Meaning |
+|---|---|
+| Pending | Saved, and not listening yet. Turn on **Enabled**, or wait while a provider finishes subscribing. |
+| Active | Listening. The flow runs when the trigger fires. |
+| Paused | Stopped until you select **Resume**. |
+| Needs reconnect | The connection was revoked or expired, or **Allow background runs** is off. Fix the connection, then select **Resume**. Reconnecting leaves the trigger stopped. |
+| Ready to resume | The connection is ready. Select **Resume** to listen again. |
+| Needs attention | The schedule cannot run as configured, or an active trigger has no listener process to receive events. The reason is on the row. |
+| Expired | The provider subscription lapsed. **Resume** subscribes again. |
+| Error | Stopped by an error. It clears once the cause is fixed. |
+
+From the trigger's row, you can pause or resume a trigger, send a test event, and view the events Langflow accepted.
+
+Provider triggers use a [connection](./connections) that belongs to the flow owner.
+The connection must allow flows triggered by an outside provider to run with no user signed in.
+To enable this, turn on **Allow background runs** for the connection, either on the trigger or under **Connections**.
+
+
+## Remove a trigger component
+
+Removing a trigger component and saving the flow pauses the trigger and keeps its history.
+
+To delete a flow, on the trigger's row, click **Delete**.
+
+To re-use a trigger com*ponent, add the trigger component back and save to use it again.
+
+If the component is still on a flow, the next save re-creates the component in the **Pending** state.
+
+
+
+
