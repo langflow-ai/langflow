@@ -215,10 +215,8 @@ async def test_should_keep_newest_builds_per_vertex_and_globally_when_startup_cl
 async def test_should_keep_same_rows_as_runtime_sweeper_for_the_same_caps(
     maker, monkeypatch, transactions, builds, per_vertex, tied
 ):
-    async def not_paused() -> bool:
-        return False
-
-    monkeypatch.setattr(writer_module, "writes_paused", not_paused)
+    # Isolate the process-wide file pause; the writer checks the migrated database itself.
+    monkeypatch.setattr(writer_module, "is_paused", lambda: False)
     caps = {
         "max_transactions_to_keep": transactions,
         "max_vertex_builds_to_keep": builds,
