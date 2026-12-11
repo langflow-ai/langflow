@@ -35,6 +35,15 @@ class TestFlowNodes:
     def test_should_ignore_a_model_field_without_selection(self):
         assert flow_llm_nodes(_flow(_node("LanguageModelComponent", {"model": {"value": None}}))) == []
 
+    @pytest.mark.parametrize(("decision_mode", "expected"), [(True, UNPRICED), (False, PRICED)])
+    def test_should_take_the_picker_a_router_runs_in_its_mode(self, decision_mode, expected):
+        router = {
+            "model": {"type": "model", "show": not decision_mode, "required": not decision_mode, "value": [PRICED]},
+            "decision_model": {"type": "model", "show": decision_mode, "required": decision_mode, "value": [UNPRICED]},
+        }
+
+        assert [node.model for node in flow_llm_nodes(_flow(_node("SmartRouter", router)))] == [expected]
+
 
 class TestFlowEstimate:
     def test_should_return_zero_for_a_flow_without_llm(self):
@@ -60,6 +69,17 @@ class TestFlowEstimate:
         assert result.cost_low is None
         assert result.unpriced == ["mystery"]
         assert result.tokens_low > 0
+
+    def test_should_not_price_a_decision_mode_router_by_its_hidden_language_model(self):
+        router = {
+            "model": {"type": "model", "show": False, "required": False, "value": [PRICED]},
+            "decision_model": {"type": "model", "show": True, "required": True, "value": [UNPRICED]},
+        }
+
+        result = estimate_flow(flow_llm_nodes(_flow(_node("SmartRouter", router))), STATS)
+
+        assert result.cost_low is None
+        assert result.unpriced == ["mystery"]
 
 
 class TestJudgeEstimate:
