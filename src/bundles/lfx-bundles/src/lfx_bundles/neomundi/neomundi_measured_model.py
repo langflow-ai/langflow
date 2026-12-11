@@ -34,6 +34,7 @@ from lfx.io import (
 from lfx.schema.data import Data
 from lfx.schema.message import Message
 from lfx.schema.token_usage import extract_usage_from_message
+
 from lfx_bundles.neomundi import neomundi_core as core
 
 DOCUMENTATION_URL = "https://docs.langflow.org/bundles-neomundi"
@@ -137,7 +138,7 @@ class NeoMundiMeasuredModelComponent(Component):
         Output(display_name="Measurement", name="measurement", method="measurement_data"),
     ]
 
-    def _run(self) -> tuple[str, dict]:
+    def _measure_once(self) -> tuple[str, dict]:
         cached = getattr(self, "_neomundi_result", None)
         if cached is not None:
             return cached
@@ -180,9 +181,9 @@ class NeoMundiMeasuredModelComponent(Component):
         return self._neomundi_result
 
     def model_response(self) -> Message:
-        text, _ = self._run()
+        text, _ = self._measure_once()
         return Message(text=text)
 
     def measurement_data(self) -> Data:
-        _, result = self._run()
-        return Data(data=result, text_key="summary")
+        _, result = self._measure_once()
+        return Data(data=result)

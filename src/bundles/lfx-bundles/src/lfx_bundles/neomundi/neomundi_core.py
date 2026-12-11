@@ -180,9 +180,9 @@ def decide(call: Call, settings: Settings) -> tuple[Outcome | None, dict | None]
     if _as_text(call.response) is None:
         return Outcome(NOT_A_MODEL_CALL, reason="No model answer was supplied: there is nothing to measure."), None
     tokens, refusal = token_count(call.total_tokens)
-    if refusal is not None:
+    if refusal is not None or tokens is None:
         return Outcome(
-            refusal,
+            refusal or NO_TOKEN_COUNT,
             reason=(
                 "The connected model returned no token usage. Use a provider that reports it; "
                 "a count is never estimated here."
@@ -276,6 +276,8 @@ def measure(call: Call, settings: Settings, opener: Opener | None = None) -> Out
     outcome, body = decide(call, settings)
     if outcome is not None:
         return outcome
+    if body is None:  # decide() returns one or the other
+        return Outcome(TRANSPORT_ERROR, reason="Nothing was prepared to submit.")
     return submit(body, settings, opener)
 
 
