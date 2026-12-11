@@ -1922,6 +1922,93 @@ describe("useFlowStore", () => {
       });
     });
 
+    it("does not start a build stopped while waiting for a node update", async () => {
+      registerNodeUpdate("updating-node");
+      let build: Promise<void>;
+      await act(async () => {
+        build = useFlowStore.getState().buildFlow({});
+      });
+      expect(useFlowStore.getState().isBuilding).toBe(true);
+      expect(mockedRunFlow).not.toHaveBeenCalled();
+
+      act(() => {
+        useFlowStore.getState().stopBuilding();
+      });
+      expect(useFlowStore.getState().isBuilding).toBe(false);
+
+      await act(async () => {
+        completeNodeUpdate("updating-node");
+        await build;
+      });
+
+      expect(mockedRunFlow).not.toHaveBeenCalled();
+    });
+
+    it("preserves an active build controller when an overlapping build fails validation", async () => {
+      let resolveFirstVersionCheck!: (value: { outcome: string }) => void;
+      let resolveSecondVersionCheck!: (value: { outcome: string }) => void;
+      mockCheckFlowVersion
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirstVersionCheck = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveSecondVersionCheck = resolve;
+            }),
+        );
+
+      let capturedSignal: AbortSignal | undefined;
+      let finishActiveRun!: () => void;
+      mockedRunFlow.mockImplementationOnce(
+        async ({ signal }: { signal: AbortSignal }) => {
+          capturedSignal = signal;
+          await new Promise<void>((resolve) => {
+            finishActiveRun = resolve;
+          });
+        },
+      );
+      mockValidateNodes
+        .mockReturnValueOnce([])
+        .mockReturnValueOnce([{ id: "invalid-node", errors: ["Missing"] }]);
+
+      try {
+        const validBuild = useFlowStore.getState().buildFlow({});
+        const invalidBuild = useFlowStore.getState().buildFlow({});
+        invalidBuild.catch(() => {});
+
+        // Flush dynamic import("@/hooks/flows/use-check-flow-version") microtask
+        await act(async () => {});
+
+        await act(async () => {
+          resolveFirstVersionCheck({ outcome: "ok" });
+        });
+        expect(capturedSignal).toBeDefined();
+        expect(capturedSignal?.aborted).toBe(false);
+
+        await act(async () => {
+          resolveSecondVersionCheck({ outcome: "ok" });
+        });
+        await expect(invalidBuild).rejects.toThrow("Invalid components");
+
+        act(() => {
+          useFlowStore.getState().stopBuilding();
+        });
+        expect(capturedSignal?.aborted).toBe(true);
+
+        await act(async () => {
+          finishActiveRun();
+          await validBuild;
+        });
+      } finally {
+        mockValidateNodes.mockReset();
+        mockValidateNodes.mockReturnValue([]);
+      }
+    });
+
     it("does not run a flow the server has moved past", async () => {
       mockCheckFlowVersion.mockResolvedValueOnce({ outcome: "conflict" });
       mockSetNoticeData.mockClear();
