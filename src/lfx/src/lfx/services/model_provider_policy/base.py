@@ -85,7 +85,7 @@ class ModelProviderPolicyPurpose(str, Enum):
 # original home) pulls service dependencies this stable contract module must
 # not load. A drift guard in the unified-model tests keeps the mirrors equal.
 MODEL_POLICY_KEY_SEPARATOR = "::"
-MODEL_POLICY_KEY_TYPES = ("llm", "embeddings")
+MODEL_POLICY_KEY_TYPES = ("llm", "embeddings", "decision")
 
 
 def normalize_blocked_model_key(key: str) -> str:
@@ -141,6 +141,7 @@ class ModelProviderPolicyError(PermissionError):
         purpose: ModelProviderPolicyPurpose,
         *,
         model_name: str | None = None,
+        message: str | None = None,
     ) -> None:
         self.provider_id = provider_id
         self.purpose = purpose
@@ -148,13 +149,13 @@ class ModelProviderPolicyError(PermissionError):
         # The message is what builders read in the Playground error panel
         # (rendered by ``ErrorMessage``), so name the blocked model and point
         # at the governance owner instead of exposing only a reason code.
-        if model_name is not None:
+        if message is None and model_name is not None:
             message = (
                 f"The requested model is not available: {model_name!r} ({provider_id}) "
                 "is blocked by the current model provider policy. "
                 "Ask an administrator to enable it."
             )
-        else:
+        elif message is None:
             message = "The requested model provider is not available"
         super().__init__(message)
 
@@ -304,7 +305,7 @@ class BaseModelProviderPolicyService(Service, abc.ABC):
         """Return normalized blocked-model keys for this context and purpose.
 
         Keys use the model-status identity grammar (bare ``model``,
-        ``provider::model``, ``provider::<llm|embeddings>::model``) with the
+        ``provider::model``, ``provider::<llm|embeddings|decision>::model``) with the
         provider segment already canonicalized to its stable ID. The default
         blocks nothing; implementations typically surface a deployment-wide
         deny-list from the shared policy bundle. This is an in-memory read on

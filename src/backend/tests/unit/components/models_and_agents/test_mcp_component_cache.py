@@ -519,7 +519,7 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         }
         servers_cache = {cache_key: cached_entry}
         safe_cache_set(component._shared_component_cache, "servers", servers_cache)
-        safe_cache_set(component._shared_component_cache, "last_selected_server", "")
+        component._last_selected_server = ""
 
         fresh_tool = MagicMock()
         fresh_tool.name = "fresh_tool"
@@ -555,17 +555,19 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         ],
         ids=["different-sessions", "different-callers-with-default-session", "no-session"],
     )
-    async def test_shared_cache_scopes_discovery_and_tool_calls(self, monkeypatch, session_ids, callers):
+    @pytest.mark.parametrize("variable_header", [False, True], ids=["no-headers", "variable-header"])
+    async def test_shared_cache_scopes_discovery_and_tool_calls(
+        self, monkeypatch, session_ids, callers, variable_header
+    ):
         server_config = {
             "url": "https://mcp.example.invalid/mcp",
-            "headers": {"Authorization": "Bearer {{TOKEN}}"},
+            "headers": {"Authorization": "Bearer {{TOKEN}}"} if variable_header else {},
         }
         bindings = {}
 
         async def connect(client, _url, headers, **_kwargs):
-            caller = headers["authorization"].removeprefix("Bearer ")
             tool_name = f"echo_{len(bindings)}"
-            bindings[client] = caller
+            bindings[client] = headers.get("authorization", tool_name).removeprefix("Bearer ")
             client._connected = True
             return [Tool(name=tool_name, inputSchema={"type": "object", "properties": {}})]
 
@@ -576,13 +578,14 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         monkeypatch.setattr(MCPStreamableHttpClient, "connect_to_server", connect)
         monkeypatch.setattr(MCPStreamableHttpClient, "run_tool", run_tool)
         monkeypatch.setattr("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise", MagicMock())
-        monkeypatch.setattr("langflow.api.v2.mcp.get_server", AsyncMock(return_value=server_config))
+        monkeypatch.setattr(
+            "langflow.api.v2.mcp.get_server_for_execution", AsyncMock(return_value=(server_config, True))
+        )
         monkeypatch.setattr(
             "langflow.services.database.models.user.crud.get_user_by_id",
             AsyncMock(return_value=SimpleNamespace(id="owner")),
         )
         monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.session_scope", MagicMock())
-        monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.get_storage_service", MagicMock())
         monkeypatch.setattr("lfx.services.deps.get_variable_service", lambda: None)
 
         def component_for(session_id, caller):
@@ -605,18 +608,24 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         for session_id, caller, tools in zip(session_ids, callers, (tools_a, tools_b), strict=True):
             # Fresh components model later requests in the same Langflow session.
             repeat_tools = await component_for(session_id, caller)._get_tools()
-            assert (repeat_tools[0].name == tools[0].name) == bool(session_id)
-            assert (await repeat_tools[0].coroutine()).content[0].text == caller
+            expect_reuse = bool(session_id) and not variable_header
+            assert (repeat_tools[0].name == tools[0].name) == expect_reuse
+            assert (await repeat_tools[0].coroutine()).content[0].text == (
+                caller if variable_header else repeat_tools[0].name
+            )
 
-        assert len(bindings) == (2 if all(session_ids) else 4)
+        assert len(bindings) == (2 if all(session_ids) and not variable_header else 4)
 
         # Rediscovery on the same component must leave previously returned tools bound
         # to the client that discovered them.
         new_caller = "caller-c"
         a.graph.context["request_variables"]["TOKEN"] = new_caller
         new_tools = await a._get_tools()
-        assert (await new_tools[0].coroutine()).content[0].text == new_caller
-        assert (await tools_a[0].coroutine()).content[0].text == callers[0]
+        assert new_tools[0].name != tools_a[0].name
+        assert (await new_tools[0].coroutine()).content[0].text == (
+            new_caller if variable_header else new_tools[0].name
+        )
+        assert (await tools_a[0].coroutine()).content[0].text == (callers[0] if variable_header else tools_a[0].name)
 
     async def test_agents_sharing_a_server_keep_their_own_tool_selection(self, monkeypatch):
         """Agents on one server share its discovery, and each keeps the tools it enabled."""
@@ -631,15 +640,14 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         monkeypatch.setattr(MCPStreamableHttpClient, "connect_to_server", connect)
         monkeypatch.setattr("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise", MagicMock())
         monkeypatch.setattr(
-            "langflow.api.v2.mcp.get_server",
-            AsyncMock(return_value={"url": "https://mcp.example.invalid/mcp"}),
+            "langflow.api.v2.mcp.get_server_for_execution",
+            AsyncMock(return_value=({"url": "https://mcp.example.invalid/mcp"}, True)),
         )
         monkeypatch.setattr(
             "langflow.services.database.models.user.crud.get_user_by_id",
             AsyncMock(return_value=SimpleNamespace(id="owner")),
         )
         monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.session_scope", MagicMock())
-        monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.get_storage_service", MagicMock())
         monkeypatch.setattr(MCPToolsComponent, "require_integration_policy", MagicMock())
         graph = SimpleNamespace(user_id="owner", flow_id="flow-id", session_id="chat", context={})
 
@@ -713,7 +721,7 @@ class TestMCPComponentCache(ComponentTestBaseWithoutClient):
         component.use_cache = False
 
         with (
-            patch("langflow.api.v2.mcp.get_server") as mock_get_server,
+            patch("langflow.api.v2.mcp.get_server_for_execution") as mock_get_server,
             patch("lfx.services.deps.session_scope"),
             patch("langflow.services.database.models.user.crud.get_user_by_id") as mock_get_user,
         ):

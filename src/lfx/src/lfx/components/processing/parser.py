@@ -1,3 +1,5 @@
+from string import Formatter
+
 import pandas as pd
 
 from lfx.custom.custom_component.component import Component
@@ -7,6 +9,19 @@ from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
 from lfx.template.field.base import Output
+
+
+class _ParserFormatter(Formatter):
+    def get_field(self, field_name, args, kwargs):
+        # This hook also runs for replacement fields nested inside a format specifier.
+        if "." in field_name or "[" in field_name:
+            msg = (
+                "Parser templates only support top-level field names. "
+                f"To replace {{{field_name}}}, extract the value into its own field before the Parser, "
+                "for example with a Data Operations component."
+            )
+            raise ValueError(msg)
+        return super().get_field(field_name, args, kwargs)
 
 
 class _DefaultDict(dict):
@@ -44,8 +59,7 @@ class ParserComponent(Component):
             name="pattern",
             display_name="Template",
             info=(
-                "Use variables within curly brackets to extract column values for DataFrames "
-                "or key values for Data."
+                "Use top-level JSON keys or Table column names in curly braces. "
                 "For example: `Name: {Name}, Age: {Age}, Country: {Country}`"
             ),
             value="Text: {text}",  # Example default
@@ -126,25 +140,23 @@ class ParserComponent(Component):
 
         df, data = self._clean_args()
 
+        formatter = _ParserFormatter()
         lines = []
         if df is not None:
-            legacy_rows = iter(df.iterrows()) if df.isna().to_numpy().any() else None
+            legacy_rows = None
             # Preserve column types and keep zero-column rows by iterating with the index.
-            for row in df.itertuples(name=None):
-                legacy_row = next(legacy_rows)[1] if legacy_rows is not None else None
+            for position, row in enumerate(df.itertuples(name=None)):
                 values = dict(zip(df.columns, row[1:], strict=True))
-                if legacy_row is not None and any(value is pd.NA for value in values.values()):
-                    # iterrows coerces pd.NA to nan in numeric rows and None otherwise.
-                    # Retain that row-dtype-dependent rendering only for patch compatibility.
-                    legacy_values = legacy_row.to_dict()
+                if any(value is pd.NA for value in values.values()):
+                    # Match iterrows' coercion for pd.NA without inferring a Series dtype on other rows.
+                    if legacy_rows is None:
+                        legacy_rows = df.to_numpy()
+                    legacy_values = pd.Series(legacy_rows[position], index=df.columns).to_dict()
                     values = {key: legacy_values[key] if value is pd.NA else value for key, value in values.items()}
-                formatted_text = self.pattern.format(**values)
-                lines.append(formatted_text)
+                lines.append(formatter.vformat(self.pattern, (), values))
         elif data is not None:
             data_items = data if isinstance(data, list) else [data]
-            for data_item in data_items:
-                formatted_text = self.pattern.format_map(_DefaultDict(data_item))
-                lines.append(formatted_text)
+            lines = [formatter.vformat(self.pattern, (), _DefaultDict(data_item)) for data_item in data_items]
 
         combined_text = self.sep.join(lines)
         self.status = combined_text

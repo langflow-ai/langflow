@@ -12,7 +12,9 @@ Use this skill when asked to scan Langflow frontend pages for accessibility issu
 Use the Python script:
 
 ```bash
-uv run python scripts/a11y/a11y_scan.py \
+# The scanner's playwright deps are NOT in the default `uv sync`.
+# One-time: `uv run --with playwright playwright install chromium`
+uv run --with playwright python scripts/a11y/a11y_scan.py \
   --url http://localhost:3000 \
   --routes-file scripts/a11y/a11y_routes.json \
   --route-group static \
@@ -47,7 +49,7 @@ The normal CI/local batch is the manifest `static` group. Prefer that unless the
 Common manifest-backed command:
 
 ```bash
-uv run python scripts/a11y/a11y_scan.py \
+uv run --with playwright python scripts/a11y/a11y_scan.py \
   --url http://localhost:3000 \
   --routes-file scripts/a11y/a11y_routes.json \
   --route-group static \
@@ -70,7 +72,7 @@ For dynamic routes, get IDs from the loaded app, API responses, or existing test
 Scan one route:
 
 ```bash
-uv run python scripts/a11y/a11y_scan.py \
+uv run --with playwright python scripts/a11y/a11y_scan.py \
   --url http://localhost:3000 \
   --route /flows \
   --out /tmp/langflow-a11y-flows.json
@@ -79,7 +81,7 @@ uv run python scripts/a11y/a11y_scan.py \
 Scan multiple routes:
 
 ```bash
-uv run python scripts/a11y/a11y_scan.py \
+uv run --with playwright python scripts/a11y/a11y_scan.py \
   --url http://localhost:3000 \
   --routes-file scripts/a11y/a11y_routes.json \
   --route-group static \
@@ -91,7 +93,7 @@ uv run python scripts/a11y/a11y_scan.py \
 Scan more than violations:
 
 ```bash
-uv run python scripts/a11y/a11y_scan.py \
+uv run --with playwright python scripts/a11y/a11y_scan.py \
   --url http://localhost:3000 \
   --routes-file scripts/a11y/a11y_routes.json \
   --route-group static \
@@ -102,7 +104,7 @@ uv run python scripts/a11y/a11y_scan.py \
 Scan route plus modal states:
 
 ```bash
-uv run python scripts/a11y/a11y_scan.py \
+uv run --with playwright python scripts/a11y/a11y_scan.py \
   --url http://localhost:3000 \
   --states-file /tmp/langflow-a11y-states.json \
   --out /tmp/langflow-a11y-modal-report.json \
