@@ -132,6 +132,8 @@ export type InputListComponentType = {
   componentName?: string;
   id?: string;
   listAddLabel?: string;
+  // Also turns off autocapitalize and spellcheck, for values such as CLI args.
+  disableAutocorrect?: boolean;
 };
 
 export type DropDownComponentType = {
