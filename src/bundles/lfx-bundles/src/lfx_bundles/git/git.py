@@ -1,10 +1,12 @@
 import ntpath
 import os
 import re
+import shutil
 import stat
 import tempfile
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from fnmatch import fnmatch
+from functools import partial
 from pathlib import Path
 
 import anyio
@@ -367,7 +369,8 @@ class GitLoaderComponent(Component):
             yield temp_dir
         finally:
             if temp_dir:
-                await anyio.Path(temp_dir).rmdir()
+                # rmdir fails on a clone, and its OSError would mask the caller's own error.
+                await anyio.to_thread.run_sync(partial(shutil.rmtree, temp_dir, ignore_errors=True))
 
     def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None) -> dict:
         # Hide fields by default
@@ -386,7 +389,7 @@ class GitLoaderComponent(Component):
 
         return build_config
 
-    async def build_gitloader(self) -> GitLoader:
+    async def build_gitloader(self, clone_dir: str | None = None) -> GitLoader:
         file_filter_patterns = getattr(self, "file_filter", None)
         content_filter_pattern = getattr(self, "content_filter", None)
 
@@ -401,8 +404,9 @@ class GitLoaderComponent(Component):
             # (RCE), file:// / local paths (arbitrary file read), and SSRF-blocked hosts.
             clone_url = self.clone_url
             validate_git_repository_url(clone_url)
-            async with self.temp_clone_dir() as temp_dir:
-                repo_path = str(Path(temp_dir).resolve())
+            # The loader clones lazily, so the directory must outlive this call. load_documents
+            # passes one it removes after loading; other callers own the cleanup.
+            repo_path = str(Path(clone_dir or tempfile.mkdtemp(prefix="langflow_clone_")).resolve())
 
         combined_filter = self.build_combined_filter(file_filter_patterns, content_filter_pattern, repo_path)
 
@@ -419,7 +423,11 @@ class GitLoaderComponent(Component):
         )
 
     async def load_documents(self) -> list[Data]:
-        gitloader = await self.build_gitloader()
-        data = [Data.from_document(doc) async for doc in gitloader.alazy_load()]
+        async with AsyncExitStack() as stack:
+            clone_dir = None
+            if getattr(self, "repo_source", None) != "Local":
+                clone_dir = await stack.enter_async_context(self.temp_clone_dir())
+            gitloader = await self.build_gitloader(clone_dir)
+            data = [Data.from_document(doc) async for doc in gitloader.alazy_load()]
         self.status = data
         return data
