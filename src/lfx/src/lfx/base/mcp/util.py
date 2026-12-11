@@ -2141,7 +2141,7 @@ async def _list_all_tools(session: ClientSession) -> list:
     seen_cursors: set[str] = set()
     for _ in range(_MAX_TOOL_PAGES - 1):
         cursor = result.nextCursor
-        if not cursor:
+        if cursor is None:  # an empty string is still an opaque cursor
             return tools
         if cursor in seen_cursors:
             msg = f"MCP server returned tools/list cursor {cursor!r} twice"
@@ -2149,7 +2149,7 @@ async def _list_all_tools(session: ClientSession) -> list:
         seen_cursors.add(cursor)
         result = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
         tools.extend(result.tools)
-    if result.nextCursor:
+    if result.nextCursor is not None:
         msg = f"MCP server tools/list did not finish after {_MAX_TOOL_PAGES} pages"
         raise ValueError(msg)
     return tools

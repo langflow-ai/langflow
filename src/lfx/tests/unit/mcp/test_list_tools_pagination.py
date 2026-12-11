@@ -53,6 +53,16 @@ async def test_list_tools_reads_every_page_from_a_paginating_server():
     assert [t.name for t in tools] == ["tool_1", "tool_2", "tool_3", "tool_4", "tool_5"]
 
 
+async def test_list_tools_treats_empty_cursor_as_a_cursor():
+    pages = {None: _page(["a"], ""), "": _page(["b"])}
+    list_tools = AsyncMock(side_effect=lambda params=None: pages[params.cursor if params else None])
+    client, _ = _client_with_session(MCPStreamableHttpClient, list_tools)
+
+    tools = await client._list_tools()
+
+    assert [t.name for t in tools] == ["a", "b"]
+
+
 async def test_list_tools_rejects_repeated_cursor():
     client, _ = _client_with_session(MCPStreamableHttpClient, AsyncMock(return_value=_page(["a"], "same")))
 
