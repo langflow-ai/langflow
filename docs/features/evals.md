@@ -379,6 +379,129 @@ Feature: Access
 **Decision:** Each row is saved in one short write-first transaction, and the Evals write routes retry and answer 503 with `Retry-After` when they cannot, as the flow routes do. Only a snapshot conflict, which fails at once, is retried: an attempt that already waited out SQLite's busy timeout (another writer held the lock) answers 503 at once. Loaded objects are detached before the retry loop, so the rollback between attempts cannot expire the caller. An API-key request whose usage bookkeeping hits the lock also answers 503 (`AuthBackendUnavailableError`), not 403.
 **Consequences:** Rows that call a model take far longer than the retry window, so this does not show in practice; clients retry on 503.
 
+### ADR-010 — A comparison may switch a component to its decision mode
+**Status:** Proposed. Nothing here is built. The feature work waits for the Evals owner's agreement on the questions at the end.
+**Context:** A flow developer with a Smart Router in Language Model mode wants to know whether a decision model routes their dataset as well, before they switch the saved flow. A comparison cannot show that today, because a variant only swaps model pickers (ADR-006, and "a comparison varies models only" under Explicitly not in this release). Decision Model mode is a router setting, and a model override cannot change it. The mode sets `routing_mode`, shows and requires the decision fields, and hides the Language Model fields (`SmartRouterComponent._show_fields`). The graph drops every field saved with `show: false` when it builds (`ParameterHandler.should_skip_field`), so a copy that changes `routing_mode` alone runs with class defaults and fails. Decision Model mode also stops unless Include Else Output is on and Else is connected (`_validate_decision_graph`). Today a user can try a decision model only by switching the saved flow, which changes the draft that API callers run, or by switching a duplicate of the flow and evaluating it as a separate evaluation, which no comparison can set beside the original.
+
+**Options considered:**
+
+| Option | Shape | Trade-off |
+|---|---|---|
+| A. A variant pins its own flow version | `ModelVariant.flow_version_id` | Covers any structural change. The user must build the decision version in the canvas first, which edits the draft API callers run, and variants no longer share one pinned version (ADR-005). |
+| **B. A decision switch on the variant (proposed)** | A typed `decision_switches` list on a variant, applied to the run's copy of the one pinned version | Keeps ADR-005 and ADR-006 and never touches the saved flow. Covers only components that register a switch. |
+| C. Generic field overrides | `{node_id, field, value}` for any field | Loosely typed. The frontend must know which fields move together, and a half-switched router runs with defaults without an error. |
+
+Option A stays the natural follow-up for structural variants, such as replacing a prompt-based classifier with a Decision Model component, which option B cannot express.
+
+**Decision (proposed):** A variant may carry decision switches next to its model overrides. A switch turns one component to its decision mode on the run's copy of the pinned version, with a decision model and a threshold the user picks. The component owns what the switch changes, through a registry in `lfx`, and Evals never writes the saved flow.
+
+**Request.** `POST /api/v1/evaluations/{id}/runs`, `POST /api/v1/evaluations?run=true` and `POST /api/v1/evaluations/estimate` all take `ModelChoices`, so all three accept the new fields. No route is added.
+
+```json
+{
+  "variants": [
+    {"model_overrides": []},
+    {
+      "model_overrides": [],
+      "decision_switches": [
+        {
+          "node_id": "SmartRouter-1a2b3",
+          "model": [{"name": "jev-latest", "provider": "TypeSafe"}],
+          "minimum_probability": 0.7
+        }
+      ]
+    }
+  ]
+}
+```
+
+`DecisionSwitch` is `{node_id, model, minimum_probability}`. `model` is one selection with a name and a provider, with the same size limit as a `ModelOverride` value. `minimum_probability` is a number from 0 to 1. It is required when the flow check reports `threshold_required`, which is always the case for Choice, and the dialog never prefills it. `ModelVariant.decision_switches` holds at most one switch per node. `ModelChoices.decision_switches` serves a single run, under the existing rule that a request sends top-level choices or `variants`, not both. A model override for a switched node in the same variant is refused with 422, because that node's Language Model picker no longer runs and the switch already names its decision model.
+
+**Flow check.** `GET /api/v1/evaluations/check` adds `decision_switches` to the report, with one entry per component that has a registered switch and is not already in its decision mode.
+
+```json
+"decision_switches": [
+  {
+    "node_id": "SmartRouter-1a2b3",
+    "component": "Smart Router",
+    "model_field": "decision_model",
+    "threshold_required": true,
+    "issues": [{"code": "else_not_connected", "message": "..."}]
+  }
+]
+```
+
+An issue stops that node from switching. It does not stop the flow from running as saved, so issues sit on the entry and not in `blocking` or `warnings`.
+
+| Issue code | When |
+|---|---|
+| `else_not_connected` | Include Else Output is off, or Else feeds nothing, in the pinned version. Decision Model mode stops without a connected Else, and Evals never adds an edge. The user connects Else in the canvas, then picks Latest or the new version. |
+| `decision_kind_changes_outputs` | The router's saved Decision Type is Boolean or Score. Those types replace the routes with other outputs, so the router's edges would no longer match. Only a router that was set to one of those types in Decision Model mode and then switched back to Language Model mode has this. |
+| `decision_mode_unsupported` | The pinned node's saved template lacks a field the switch sets, or its Routing Mode has no Decision Model option. Saved flows embed their component code (ADR-003), so a router saved before Decision Model mode existed would ignore the switched fields and route with its Language Model while the variant reports a decision model. The check reads the saved template, which the embedded code produced when the flow was saved. The user updates the component in the canvas, then picks Latest or the new version. |
+| `choice_settings_invalid` | The saved routes or question fail a check that Choice runs before it calls a model: fewer than two routes, a route without a Route Name, two routes with the same name, an empty Decision Question, or a route's own Minimum Probability outside 0 to 1. Language Model mode runs with these settings, so only the switch is stopped. The switch runs the router's own checks on the saved values, through a module-level function the component also calls, as with `_show_fields`. |
+| `already_decision` | Returned only when a run starts. The node already runs in its decision mode, so its decision picker is under `model_pickers` and a model override compares decision models. |
+
+**Start.** Every variant's switches are checked at the first start, alongside `require_models` (ADR-005). A switch for a node missing from the pinned version, for a node whose component has no registered switch, or for a node with an issue is 422 before anything is spent. The issues include `decision_mode_unsupported` and `choice_settings_invalid`, so a pinned router whose code predates Decision Model mode, or whose saved routes Choice would refuse, stops here and not after an earlier variant has spent.
+
+**Applying it.** One `apply_run_changes(flow_data, *, model_overrides, decision_switches)` copies the pinned data once, applies the switches through the registry, then applies the model overrides. It replaces `apply_model_overrides` at its five call sites, two in `run_service.py` and one each in `runner.py`, `estimate.py` and `api/v1/evaluations.py`. The estimate's history match (`_ran_flow`) applies a past run's switches too, so a switched run never lends its usage to the Language Model version.
+
+**The Smart Router's switch.** On the copy it sets `routing_mode` to Decision Model, `decision_model` to the chosen model, `minimum_probability` to the threshold and `enable_else_output` to true. Then it sets `show` and `required` on every mode-dependent field with the router's own logic. `_show_fields` moves to a module-level function that the component and the switch both call, so the two cannot drift apart. The decision question, the error action and the per-route thresholds keep their saved values.
+
+**Running it.** A switched variant is a normal run with the same pinned version, row isolation and provider policy. Once `routing_mode` is set, the router's policy check reads the decision model. A decision model the user turned off in Model Providers fails its rows with the existing message, and the early stop ends the run after `evals_abort_after_identical_failures` identical failures (3 by default). With Stop with error, a provider failure is an errored row.
+
+**Stored config.** A single run stores `config.decision_switches` next to `config.model_overrides`. A comparison adds `decision_switches` to `config.comparison` as a list parallel to `variants`, one entry per variant, and only when some variant has a switch. `variants` stays `ModelOverride[][]`, so a comparison without switches stores what 1.14 stores. Readers treat a missing key as no switches, so 1.14 runs and comparisons still read and continue. `next_step` returns the next variant's overrides and switches. `_what_changed` does not change, and the dataset, the scoring and the scored output stay the comparability rules.
+
+**Cost.** The run and the estimate price each component by the model field it runs. A separate fix, which ships ahead of this proposal, already does this from the fields' `show` and `required` flags. With this proposal the registry reports that field as `active_model_field`. Decision catalog rows carry no prices, so a switched variant's cost reads unknown (ADR-004) until the catalog has them.
+
+**Evaluate dialog and views.** On the Models step, each version card shows one row per `decision_switches` entry. The row names the component and offers Language Model (as in the flow) or Decision Model. Decision Model shows a decision-model picker and a Minimum Probability field. The picker offers only the decision models the user turned on, and it stays empty until the user picks one, as `isUserOwnedModelKind` already requires. A row with issues shows them and cannot be switched. Next stays disabled until every switched row has a model and a threshold. Duplicate copies the switches, Review lists them and Re-run sends them again. The Runs table and the Comparison view label a switched version as, for example, "Smart Router: jev-latest (min 0.7)". New strings go in every locale file.
+
+**Registry (the seam for other components).** The registry lives in `lfx/base/models/decisions/switch.py`, next to the decision runtime. Evals holds no component knowledge. It asks the registry which nodes can switch, what stops them, how to switch them and which model field each node runs.
+
+```python
+@dataclass(frozen=True)
+class DecisionSwitchSpec:
+    component: str               # node type, such as "SmartRouter"
+    model_field: str             # "decision_model"
+    threshold_field: str | None  # "minimum_probability", or None when the mode needs no threshold
+
+    def eligible(self, flow_data: dict, node: dict) -> list[SwitchIssue]: ...  # empty when the node can switch
+    def apply(self, template: dict, *, model: list[dict], threshold: float | None) -> dict: ...  # a patched copy
+    def active_model_field(self, template: dict) -> str: ...
+
+
+DECISION_SWITCHES: dict[str, DecisionSwitchSpec]  # keyed by node type
+def decision_switch_for(node: dict) -> DecisionSwitchSpec | None: ...
+def active_model_field(node: dict) -> str: ...  # "model" for a component without a switch
+```
+
+At first the Smart Router registers the only entry, for Choice. Guardrails and the LLM Selector register their own entries when their decision modes land, with no Evals change. Each entry names its own fields and issue codes, so the registry assumes nothing about the router. The module adds code to `lfx` but changes no `lfx` behavior. `lfx run` and `lfx serve` never call it, and tests check that the moved `_show_fields` sets the same fields as before and the moved Choice checks raise the same errors.
+
+**Not in this proposal:**
+
+- There is no Apply to flow action and no other write. Evals never changes the saved flow, its draft or its versions. The user switches the router in the canvas once the comparison convinces them, and a Re-run without switches uses the flow as saved.
+- Evals adds no edge for the user. Else must be connected in the canvas first.
+- Only Choice is offered, because Boolean and Score replace the router's outputs.
+- A variant cannot edit the decision question, the error action or the per-route thresholds.
+- Structural variants, such as swapping a prompt-based classifier for a Decision Model component, are left out. Option A can cover those later.
+- Decision-specific metrics (Else rate, wrong-route rate, threshold sweep, calibration) and acceptance targets need their own design.
+- Prices for decision models belong to the decision catalog, not to this proposal.
+- Nothing adds a table, route, page, runner, migration or authorization resource. Using a decision model as the LLM judge is separate work and is not affected.
+
+**Consequences:** A user compares the flow as saved with its decision-model version on one pinned version, dataset and scoring, and switches the saved flow only by hand. A variant becomes model overrides plus decision switches, which widens ADR-006 and the "a comparison varies models only" line. No migration is needed, because everything rides in `evaluation_run.config`. A rollback mid-comparison is a restart, which already stops the chain, so an older build never runs a switched variant without its switch. Include Else Output is off by default, so many Language Model routers cannot be switched until the user turns it on and connects Else in the canvas. In Language Model mode that edge also changes where unmatched messages go, so it is a small real change to the saved flow, made by the user. Switched variants usually read "cost unknown", so the Cheapest card says little about them. A switch that sets `show` differently from the component would run with class defaults and route wrongly without an error. One shared function and a graph test (Chat Input, Smart Router, two routes and Else, built from switched data) guard that. When this is accepted, the feature work also updates this record's glossary, Model comparison, Flow checks, API contracts and the out-of-scope line.
+
+**Questions for the owner:**
+
+1. Scope. Do you agree to widen a variant from model overrides to model overrides plus decision switches? Or do you prefer option A, or no change until the metrics design?
+2. API. Are `DecisionSwitch`, `ModelVariant.decision_switches`, `ModelChoices.decision_switches`, `FlowCheckReport.decision_switches` and the five issue codes named and shaped the way you want? Should switch issues stay on their entry, as proposed, or join `warnings`?
+3. Stored shape. Is a parallel `config.comparison.decision_switches` acceptable? The alternative turns `variants` into a list of variant objects, which every reader would then have to accept in both shapes.
+4. Call sites. Should one `apply_run_changes` replace `apply_model_overrides` at its five call sites, or should the two steps stay separate?
+5. Registry. Is it acceptable for Evals to import the switch registry from `lfx`, given the invariant that nothing in `lfx` changes behavior?
+6. Overlap. Should a model override on a switched node in the same variant be refused, as proposed, or should the switch win?
+7. Pickers and cost. A separate fix, which ships ahead of this proposal, stops the Models step from listing a hidden picker that its component does not use, and prices each component by the model field it runs. Both correct today's decision-model comparisons, and this proposal builds on them. Do you agree with both changes as that fix makes them?
+8. Dialog and views. Do the switch row, the version label and the added steps in `evals.spec.ts` fit the Models step and the Comparison view as you designed them?
+9. Release. Should the feature work target 1.15 if you agree in time, or 1.16?
+10. Metrics. Should the decision metrics and acceptance targets get their own design note, and who should own it?
+
 ---
 
 ## 6. Technical Specification
