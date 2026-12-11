@@ -175,6 +175,19 @@ export const DB_PROVIDER_OPTIONS: DBProviderOption[] = [
     ],
   },
   {
+    // Environment-driven: pgVector is configured from the server's
+    // PGVECTOR_CONNECTION_STRING, not from the UI. No editable fields — the
+    // card only reflects whether it's reachable (via test-connection) and lets
+    // the user make it active, exactly like SQLite Local.
+    id: "postgres",
+    label: "Postgres pgVector",
+    description:
+      "Postgres pgVector is set up automatically from your server's environment configuration — there's nothing to enter here. When it's available, your knowledge bases and memory bases use it automatically.",
+    icon: "Postgres",
+    status: "available",
+    configFields: [],
+  },
+  {
     id: "astra",
     label: "Astra DB",
     description: "Managed Cassandra vector storage.",
@@ -188,19 +201,6 @@ export const DB_PROVIDER_OPTIONS: DBProviderOption[] = [
     description: "Atlas Vector Search backend.",
     icon: "MongoDB",
     status: "coming_soon",
-    configFields: [],
-  },
-  {
-    // Environment-driven: pgVector is configured from the server's
-    // PGVECTOR_CONNECTION_STRING, not from the UI. No editable fields — the
-    // card only reflects whether it's reachable (via test-connection) and lets
-    // the user make it active, exactly like SQLite Local.
-    id: "postgres",
-    label: "Postgres pgVector",
-    description:
-      "Postgres pgVector is set up automatically from your server's environment configuration — there's nothing to enter here. When it's available, your knowledge bases and memory bases use it automatically.",
-    icon: "Postgres",
-    status: "available",
     configFields: [],
   },
 ];
