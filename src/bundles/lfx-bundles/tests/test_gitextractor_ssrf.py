@@ -323,6 +323,24 @@ class TestGitLoaderComponent:
 
         assert not await anyio.Path(clone_dirs[0]).exists()
 
+    async def test_temp_clone_dir_cleans_up_when_cancelled(self):
+        from pathlib import Path
+
+        import anyio
+        from lfx.components.git.git import GitLoaderComponent
+
+        component = GitLoaderComponent(repo_source="Remote", clone_url="https://example.com/repo.git")
+        clone_dirs = []
+
+        with anyio.CancelScope() as cancel_scope:
+            async with component.temp_clone_dir() as temp_dir:
+                clone_dir = Path(temp_dir)
+                clone_dirs.append(clone_dir)
+                (clone_dir / "tracked.txt").write_text("repository content", encoding="utf-8")
+                cancel_scope.cancel()
+
+        assert not await anyio.Path(clone_dirs[0]).exists()
+
     async def test_load_documents_combines_confinement_and_filters(self, gitloader_repo_with_symlinks):
         from lfx.components.git.git import GitLoaderComponent
 

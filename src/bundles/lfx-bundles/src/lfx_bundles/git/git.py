@@ -144,9 +144,7 @@ class _RepositoryGitLoader(GitLoader):
                         msg = "A different repository is already cloned at this path."
                         raise ValueError(msg)
                 else:
-                    repo = Repo.clone_from(
-                        self.clone_url, self.repo_path, env=git_clone_environment(self.clone_url)
-                    )
+                    repo = Repo.clone_from(self.clone_url, self.repo_path, env=git_clone_environment(self.clone_url))
                 repo.git.checkout(self.branch)
             else:
                 repo = Repo(self.repo_path)
@@ -157,7 +155,7 @@ class _RepositoryGitLoader(GitLoader):
                     continue
 
                 file_path = str(Path(self.repo_path) / item.path)
-                if repo.ignored([file_path]):
+                if repo.ignored(file_path):
                     continue
                 if self.file_filter and not self.file_filter(file_path):
                     continue
@@ -391,12 +389,14 @@ class GitLoaderComponent(Component):
             yield temp_dir
         except BaseException:
             if temp_dir:
-                with suppress(OSError):
-                    await anyio.to_thread.run_sync(_remove_temp_directory, temp_dir)
+                with anyio.CancelScope(shield=True):
+                    with suppress(OSError):
+                        await run_sync(_remove_temp_directory, temp_dir)
             raise
         else:
             if temp_dir:
-                await anyio.to_thread.run_sync(_remove_temp_directory, temp_dir)
+                with anyio.CancelScope(shield=True):
+                    await run_sync(_remove_temp_directory, temp_dir)
 
     def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None) -> dict:
         # Hide fields by default
