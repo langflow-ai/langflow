@@ -5282,6 +5282,11 @@
       "added_in": "1.14.0"
     },
     {
+      "bare_class_name": "GnaniTimbreComponent",
+      "target": "ext:gnani:GnaniTimbreComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
       "bare_class_name": "KeenableSearchComponent",
       "target": "ext:keenable:KeenableSearchComponent@official",
       "added_in": "1.14.0"
