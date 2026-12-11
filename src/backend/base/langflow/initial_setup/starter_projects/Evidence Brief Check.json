@@ -18,7 +18,7 @@
           "id": "note-EvidenceBrief",
           "type": "note",
           "node": {
-            "description": "# Check an evidence brief\n\nMCP Tools calls `check_evidence_review_brief` at `https://hermes-labs.ai/api/mcp`. Keep Tool Mode off.\n\n1. Enable **System Identified** and **Expected Behavior Described**. Leave **Observed Behavior Described** off and set **Evidence** to `none`. Run **Chat Output**.\n2. Enable **Observed Behavior Described** and enter `shareable_reproduction` to see a ready result.\n\nIf fields are missing, open **Tool** and choose **Refresh list**. Send readiness flags and keep traces local.\n",
+            "description": "# Check an evidence brief\n\nMCP Tools calls `check_evidence_review_brief` at `https://hermes-labs.ai/api/mcp`. Keep Tool Mode off. In **Tool**, choose **Refresh list** and select `check_evidence_review_brief`.\n\n1. Enable **System Identified** and **Expected Behavior Described**. Leave **Observed Behavior Described** off and set **Evidence** to `none`. Run **Chat Output**, then click **Inspect output** to read the result.\n2. Enable **Observed Behavior Described** and set **Evidence** to `shareable_reproduction`, then rerun and inspect the output.\n\nSend readiness flags and keep traces local.\n",
             "display_name": "",
             "documentation": "",
             "template": {
@@ -312,7 +312,7 @@
                 "show": true,
                 "name": "system_identified",
                 "value": true,
-                "display_name": "Workflow identified",
+                "display_name": "System Identified",
                 "advanced": false,
                 "api_editable": false,
                 "dynamic": false,
@@ -383,7 +383,7 @@
                 "show": true,
                 "name": "evidence",
                 "value": "none",
-                "display_name": "Evidence availability",
+                "display_name": "Evidence",
                 "advanced": false,
                 "api_editable": false,
                 "dynamic": false,
