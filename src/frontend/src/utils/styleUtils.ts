@@ -506,6 +506,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "MrScraper", name: "mrscraper", icon: "MrScraper" },
   { display_name: "Needle", name: "needle", icon: "Needle" },
   { display_name: "NextPlaid", name: "nextplaid", icon: "NextPlaid" },
+  { display_name: "Nodecode", name: "nodecode", icon: "Nodecode" },
   { display_name: "Not Diamond", name: "notdiamond", icon: "NotDiamond" },
   { display_name: "Notion", name: "notion", icon: "Notion" },
   { display_name: "Novita", name: "novita", icon: "Novita" },
