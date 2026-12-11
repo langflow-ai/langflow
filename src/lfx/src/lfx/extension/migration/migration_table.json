@@ -5325,6 +5325,21 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "ImportlyDownloadComponent",
+      "target": "ext:importly:ImportlyDownloadComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "ImportlyMetadataComponent",
+      "target": "ext:importly:ImportlyMetadataComponent@official",
+      "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "ImportlyTranscribeComponent",
+      "target": "ext:importly:ImportlyTranscribeComponent@official",
+      "added_in": "1.14.0"
     }
   ],
   "ambiguous_bare_names": [

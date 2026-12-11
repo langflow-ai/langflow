@@ -60,6 +60,7 @@ groq = ["langchain-groq~=1.1.1"]
 homeassistant = ["requests>=2.32.0"]
 huggingface = ["langchain-huggingface~=1.2.0; sys_platform != 'darwin' or platform_machine != 'x86_64'", "huggingface-hub>=1.0.0,<2.0.0", "langchain-community>=0.4.1,<1.0.0"]
 icosacomputing = ["requests>=2.32.0"]
+importly = []
 jigsawstack = ["jigsawstack==0.2.7"]
 keenable = []
 langwatch = []
@@ -141,6 +142,7 @@ all = [
     "lfx-bundles[homeassistant]",
     "lfx-bundles[huggingface]",
     "lfx-bundles[icosacomputing]",
+    "lfx-bundles[importly]",
     "lfx-bundles[jigsawstack]",
     "lfx-bundles[keenable]",
     "lfx-bundles[langwatch]",
@@ -216,6 +218,7 @@ all-no-torch = [
     "lfx-bundles[homeassistant]",
     "lfx-bundles[huggingface]",
     "lfx-bundles[icosacomputing]",
+    "lfx-bundles[importly]",
     "lfx-bundles[jigsawstack]",
     "lfx-bundles[keenable]",
     "lfx-bundles[langwatch]",
