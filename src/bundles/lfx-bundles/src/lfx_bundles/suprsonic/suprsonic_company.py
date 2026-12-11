@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from lfx.custom.custom_component.component import Component
 from lfx.io import FloatInput, MessageTextInput, Output, SecretStrInput
 from lfx.log.logger import logger
@@ -17,11 +19,15 @@ from lfx_bundles.suprsonic.suprsonic_common import (
 
 
 def bare_domain(value: object) -> str:
-    """Reduce a URL or an address to its host, such as ``stripe.com``."""
-    domain = str(value or "").strip().lower()
-    for prefix in ("https://", "http://"):
-        domain = domain.removeprefix(prefix)
-    return domain.split("/", 1)[0].removeprefix("www.")
+    """Reduce a URL or a domain to its host, such as ``stripe.com``: no scheme, path, query, fragment, port or www."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        host = urlsplit(text if "//" in text else f"//{text}").hostname or ""
+    except ValueError:  # e.g. an unmatched bracket in the host
+        return ""
+    return host.lower().removeprefix("www.")
 
 
 class SuprsonicCompanyComponent(Component):
@@ -79,10 +85,8 @@ class SuprsonicCompanyComponent(Component):
         except SuprsonicAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
-        result = Data(
-            text=str(company.get("description") or company.get("company_name") or domain),
-            data={name: value for name, value in company.items() if value is not None},
-        )
+            return Data(data={"text": str(exc), "error": str(exc)})
+        fields = {name: value for name, value in company.items() if value is not None}
+        result = Data(data={**fields, "text": str(company.get("description") or company.get("company_name") or domain)})
         self.status = result
         return result

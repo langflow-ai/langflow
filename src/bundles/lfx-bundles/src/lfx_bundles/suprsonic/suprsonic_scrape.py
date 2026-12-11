@@ -108,10 +108,8 @@ class SuprsonicScrapeComponent(Component):
         except SuprsonicAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
-        result = Data(
-            text=str(page.get("content") or ""),
-            data={"url": url, **{name: value for name, value in page.items() if value is not None}},
-        )
+            return Data(data={"text": str(exc), "error": str(exc)})
+        fields = {name: value for name, value in page.items() if value is not None}
+        result = Data(data={"url": url, **fields, "text": str(page.get("content") or "")})
         self.status = result
         return result

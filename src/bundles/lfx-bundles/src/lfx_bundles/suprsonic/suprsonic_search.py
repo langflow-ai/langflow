@@ -100,8 +100,10 @@ class SuprsonicSearchComponent(Component):
     ]
 
     def _pre_run_setup(self) -> None:
-        """Drop the answer kept from an earlier run, so every run searches again."""
+        """Drop the answer or failure kept from an earlier run, so every run searches again."""
         self._search_key = None
+        self._answer = None
+        self._failure = None
 
     def _search(self) -> dict[str, Any]:
         """Search once per run; both outputs read the same answer."""
@@ -124,16 +126,31 @@ class SuprsonicSearchComponent(Component):
         country = str(self.country or "").strip().lower()
         key = (query, mode, vertical, num_results, country)
         if getattr(self, "_search_key", None) == key:
-            return self._answer
-        answer = suprsonic_request(
-            "/v1/search",
-            api_key=self.api_key,
-            timeout=float(self.timeout or DEFAULT_TIMEOUT_SECONDS),
-            json={"query": query, "mode": mode, "vertical": vertical, "num_results": num_results, "country": country},
-        )
-        self._answer = answer
+            # Both outputs read one request per run, a failed one included: the second output re-raises it.
+            if self._failure is not None:
+                raise self._failure
+            if self._answer is not None:
+                return self._answer
         self._search_key = key
-        return answer
+        self._answer = None
+        self._failure = None
+        try:
+            self._answer = suprsonic_request(
+                "/v1/search",
+                api_key=self.api_key,
+                timeout=float(self.timeout or DEFAULT_TIMEOUT_SECONDS),
+                json={
+                    "query": query,
+                    "mode": mode,
+                    "vertical": vertical,
+                    "num_results": num_results,
+                    "country": country,
+                },
+            )
+        except SuprsonicAPIError as exc:
+            self._failure = exc
+            raise
+        return self._answer
 
     def search_results(self) -> DataFrame:
         """Return one row per result, with its snippet (or title) as ``text``."""
@@ -142,11 +159,13 @@ class SuprsonicSearchComponent(Component):
         except SuprsonicAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return DataFrame([Data(text=str(exc), data={"error": str(exc)})])
+            return DataFrame([Data(data={"text": str(exc), "error": str(exc)})])
         rows = [
             Data(
-                text=str(item.get("snippet") or item.get("title") or ""),
-                data={name: value for name, value in item.items() if value is not None},
+                data={
+                    **{name: value for name, value in item.items() if value is not None},
+                    "text": str(item.get("snippet") or item.get("title") or ""),
+                }
             )
             for item in answer.get("organic_results") or []
             if isinstance(item, dict)
@@ -160,8 +179,8 @@ class SuprsonicSearchComponent(Component):
             answer = self._search()
         except SuprsonicAPIError as exc:
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"text": str(exc), "error": str(exc)})
         extras = {name: value for name, value in answer.items() if name != "organic_results" and value is not None}
-        result = Data(text=str(answer.get("answer") or ""), data=extras)
+        result = Data(data={**extras, "text": str(answer.get("answer") or "")})
         self.status = result
         return result

@@ -107,6 +107,25 @@ class TestSuprsonicSearch:
         assert answer.data["related_searches"] == ["langflow docs"]
         assert "organic_results" not in answer.data
 
+    def test_a_failed_request_is_shared_by_both_outputs(self) -> None:
+        component = _make(SuprsonicSearchComponent, query="langflow")
+        with patch("httpx.Client.request", side_effect=httpx.ReadTimeout("slow")) as request:
+            frame = component.search_results()
+            answer = component.search_answer()
+
+        assert request.call_count == 1
+        assert "timed out" in frame.iloc[0]["error"]
+        assert "timed out" in answer.data["error"]
+
+    def test_a_new_run_searches_again(self) -> None:
+        component = _make(SuprsonicSearchComponent, query="langflow")
+        with patch("httpx.Client.request", return_value=_ok(SEARCH_DATA)) as request:
+            component.search_results()
+            component._pre_run_setup()
+            component.search_results()
+
+        assert request.call_count == 2
+
     def test_ai_mode_on_a_google_vertical_reads_serp(self) -> None:
         component = _make(SuprsonicSearchComponent, query="coffee in Austin", mode="ai", vertical="maps")
         with patch("httpx.Client.request", return_value=_ok(SEARCH_DATA)) as request:
@@ -178,7 +197,14 @@ class TestSuprsonicScrape:
 class TestSuprsonicCompany:
     @pytest.mark.parametrize(
         ("raw", "domain"),
-        [("https://www.stripe.com/pricing", "stripe.com"), ("Stripe.com", "stripe.com"), ("http://acme.io", "acme.io")],
+        [
+            ("https://www.stripe.com/pricing", "stripe.com"),
+            ("Stripe.com", "stripe.com"),
+            ("http://acme.io", "acme.io"),
+            ("https://stripe.com?source=agent", "stripe.com"),
+            ("stripe.com:443/#about", "stripe.com"),
+            ("https://[bad", ""),
+        ],
     )
     def test_bare_domain(self, raw: str, domain: str) -> None:
         assert bare_domain(raw) == domain

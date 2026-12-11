@@ -71,10 +71,8 @@ class SuprsonicEmailVerifyComponent(Component):
         except SuprsonicAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
-        result = Data(
-            text=str(verification.get("status") or ""),
-            data={name: value for name, value in verification.items() if value is not None},
-        )
+            return Data(data={"text": str(exc), "error": str(exc)})
+        fields = {name: value for name, value in verification.items() if value is not None}
+        result = Data(data={**fields, "text": str(verification.get("status") or "")})
         self.status = result
         return result
