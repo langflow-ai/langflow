@@ -1,22 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import traceback
 import types
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Generator, Iterator, Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from ag_ui.core import StepFinishedEvent, StepStartedEvent
 
 from lfx.exceptions.component import ComponentBuildError
+from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.schema import INPUT_COMPONENTS, OUTPUT_COMPONENTS, InterfaceComponentTypes, ResultData
 from lfx.graph.utils import UnbuiltObject, UnbuiltResult, emit_build_start_event, log_transaction
 from lfx.graph.vertex.param_handler import ParameterHandler
 from lfx.interface import initialize
 from lfx.interface.listing import lazy_load_dict
 from lfx.log.logger import logger
+from lfx.observability import APPLICATION_TRACER_NAME, _root_error_type, component_spans_enabled
 from lfx.schema.artifact import ArtifactType
 from lfx.schema.data import Data
 from lfx.schema.message import Message
@@ -37,6 +40,15 @@ if TYPE_CHECKING:
 
     # Simple log type for tracing
     Log = dict
+
+try:
+    from opentelemetry import trace as otel_trace
+except ImportError:
+    # Same guard as the flow span in lfx.graph.graph.base: bare lfx does not install
+    # opentelemetry, and the component span is a no-op there.
+    otel_trace = None
+
+COMPONENT_EXECUTION_SPAN_NAME = "component.execute"
 
 
 class VertexStates(str, Enum):
@@ -807,6 +819,90 @@ class Vertex:
         if isinstance(self.params[key], list):
             self.params[key].extend(result)
 
+    def _component_span_attributes(self) -> dict[str, str]:
+        """The identifiers a ``component.execute`` span carries, leaving out any that are missing.
+
+        The type is the node's catalog type, such as ``CalculatorComponent``. ``vertex_type`` is
+        the dispatch type instead, and for a component with a Tool output it is often the generic
+        ``Component``, which would put every tool component in one spanmetrics group. It is only
+        the fallback.
+
+        Everything is read with getattr so a partly built vertex still builds. The span never
+        turns a component's own result or error into an AttributeError of its own.
+        """
+        data = getattr(self, "data", None)
+        component_type = data.get("type") if isinstance(data, dict) else None
+        if not component_type:
+            component_type = getattr(self, "vertex_type", None)
+        return {
+            key: str(value)
+            for key, value in (("component.type", component_type), ("component.id", getattr(self, "id", None)))
+            if value
+        }
+
+    @contextlib.contextmanager
+    def _component_execution_span(self) -> Generator[None]:
+        """One application span per component execution, for the operator's APM.
+
+        ``flow.execute`` says a run was slow; this says which component it was slow in. It covers
+        the component's own work only: upstream builds, the build events and the transaction log
+        happen outside it, so a component's span is not inflated by the ones before it.
+
+        Identifiers only, the same boundary as the flow span: the component's type and id, never
+        its inputs, outputs or display name, and on failure the exception type, never its message.
+        ``component.type`` is bounded by the component catalog and suits a metric dimension;
+        ``component.id`` is per flow and belongs in trace search only.
+
+        Parented to the graph's own flow span when one is open, rather than to whatever is
+        current. On the async-generator path the flow span cannot be current, and a component
+        span left to the ambient context would land beside it or in another trace. Made current
+        itself, so a tool call, a query or a nested flow inside the component nests under it.
+        A flow span the sampler dropped still parents its components. It records nothing, but
+        its context carries the sampling decision, so the components are dropped with it instead
+        of starting traces of their own.
+
+        Subgraphs (Loop iterations) are skipped, as the flow span skips them, so a loop over N
+        items does not multiply the span count by N; the Loop component's own span covers it.
+        """
+        graph = self.graph
+        if otel_trace is None or getattr(graph, "_is_subgraph", False) or not component_spans_enabled():
+            yield
+            return
+        flow_span = getattr(graph, "_flow_span", None)
+        context = (
+            otel_trace.set_span_in_context(flow_span)
+            if flow_span is not None and flow_span.get_span_context().is_valid
+            else None
+        )
+        span = otel_trace.get_tracer(APPLICATION_TRACER_NAME).start_span(
+            COMPONENT_EXECUTION_SPAN_NAME,
+            context=context,
+            attributes=self._component_span_attributes(),
+        )
+        status = "ok"
+        try:
+            # Recording and status-setting stay ours: the SDK's versions write the exception
+            # message onto the span, and that can carry flow data.
+            with otel_trace.use_span(span, end_on_exit=False, record_exception=False, set_status_on_exception=False):
+                yield
+        except GraphPausedException:
+            # A human-in-the-loop pause suspends the run; it is not a failure.
+            status = "paused"
+            raise
+        except asyncio.CancelledError:
+            # A BaseException, so the handler below would miss it and report "ok".
+            status = "cancelled"
+            raise
+        except Exception as exc:
+            status = "error"
+            error_type = _root_error_type(exc)
+            span.set_status(otel_trace.Status(otel_trace.StatusCode.ERROR, error_type))
+            span.set_attribute("error.type", error_type)
+            raise
+        finally:
+            span.set_attribute("status", status)
+            span.end()
+
     async def _build_results(
         self,
         custom_component,
@@ -816,13 +912,14 @@ class Vertex:
         fallback_to_env_vars=False,
     ) -> None:
         try:
-            result = await initialize.loading.get_instance_results(
-                custom_component=custom_component,
-                custom_params=custom_params,
-                vertex=self,
-                fallback_to_env_vars=fallback_to_env_vars,
-                base_type=base_type,
-            )
+            with self._component_execution_span():
+                result = await initialize.loading.get_instance_results(
+                    custom_component=custom_component,
+                    custom_params=custom_params,
+                    vertex=self,
+                    fallback_to_env_vars=fallback_to_env_vars,
+                    base_type=base_type,
+                )
 
             self.outputs_logs = build_output_logs(self, result)
 

@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from langflow.services.telemetry.opentelemetry import APPLICATION_INSTRUMENTATION_SCOPES
-from lfx.observability import APPLICATION_TRACER_NAME
+from lfx.observability import APPLICATION_TRACER_NAME, COMPONENT_SPANS_ENV
 
 PROVIDER_SETUP = """
 import asyncio, json
@@ -298,6 +298,9 @@ asyncio.run(main())
 def run_probe(source: str) -> dict:
     # Start from a clean slate so the developer's own OTEL_* vars cannot skew the result.
     env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
+    # Component spans are on by default, and these tests count them. A developer who turned
+    # them off must not see these fail. The toggle has its own tests in lfx.
+    env.pop(COMPONENT_SPANS_ENV, None)
     with tempfile.TemporaryDirectory() as tmp:
         # A file rather than -c: Component.__init__ reads its own class source with inspect.
         probe_path = Path(tmp) / "probe.py"
@@ -315,6 +318,14 @@ def run_probe(source: str) -> dict:
     return json.loads(line.removeprefix("PROBE_RESULT "))
 
 
+def flow_execute_spans(result: dict) -> list[dict]:
+    return [span for span in result["spans"] if span["name"] == "flow.execute"]
+
+
+def component_execute_spans(result: dict) -> list[dict]:
+    return [span for span in result["spans"] if span["name"] == "component.execute"]
+
+
 def test_lfx_tracer_name_is_allowlisted_by_langflow():
     """Drift between the two constants would silently drop every application span."""
     assert APPLICATION_TRACER_NAME in APPLICATION_INSTRUMENTATION_SCOPES
@@ -324,22 +335,26 @@ def test_async_start_emits_one_application_span():
     result = run_probe(ASYNC_START_PROBE)
     assert result["ran"] == ["chat-input", "chat-output"]
 
-    # Exactly one span is also the assertion that no component-level spans are produced.
-    assert len(result["spans"]) == 1
-    span = result["spans"][0]
-    assert span["name"] == "flow.execute"
+    assert len(flow_execute_spans(result)) == 1
+    span = flow_execute_spans(result)[0]
     assert span["scope"] == APPLICATION_TRACER_NAME
     assert span["attrs"]["flow_id"] == "11111111-1111-1111-1111-111111111111"
     assert span["attrs"]["run_id"]
+    # async_start cannot make its flow span current, so the components find it on the graph.
+    components = component_execute_spans(result)
+    assert sorted(c["attrs"]["component.id"] for c in components) == ["chat-input", "chat-output"]
+    assert all(c["parent_span_id"] == span["span_id"] for c in components)
+    assert all(c["scope"] == APPLICATION_TRACER_NAME for c in components)
+    # Everything else in the run is accounted for, so nothing unexpected was exported.
+    assert len(result["spans"]) == 3
 
 
 def test_arun_emits_one_application_span():
     result = run_probe(ARUN_PROBE)
     assert result["text"] == "hello operator"
 
-    assert len(result["spans"]) == 1
-    span = result["spans"][0]
-    assert span["name"] == "flow.execute"
+    assert len(flow_execute_spans(result)) == 1
+    span = flow_execute_spans(result)[0]
     assert span["scope"] == APPLICATION_TRACER_NAME
     assert set(span["attrs"]) == {"flow_id", "run_id", "session_id", "status"}
     assert span["attrs"]["session_id"] == "session-abc"
@@ -356,14 +371,18 @@ def test_failing_flow_marks_the_span_as_an_error_without_leaking_the_message():
     # actionable root cause rather than the wrapper shared by unrelated failures.
     assert result["error"] == "ValueError"
 
-    assert len(result["spans"]) == 1
-    span = result["spans"][0]
+    assert len(flow_execute_spans(result)) == 1
+    span = flow_execute_spans(result)[0]
     assert span["status"] == "ERROR"
     assert span["description"] == "KeyError"
     assert span["attrs"]["status"] == "error"
     assert span["attrs"]["error.type"] == "KeyError"
     # The wrapped message embeds component output, which must not reach the operator's APM.
-    assert SENTINEL not in json.dumps(span)
+    # Swept across every span, because the failing component's own span sees the raw exception.
+    assert SENTINEL not in json.dumps(result["spans"])
+    (boom,) = [c for c in component_execute_spans(result) if c["attrs"]["component.id"] == "boom"]
+    assert boom["attrs"]["status"] == "error"
+    assert boom["attrs"]["error.type"] == "KeyError"
 
 
 def test_flow_runs_with_no_opentelemetry_installed():
@@ -394,7 +413,7 @@ def test_a_flow_run_from_inside_a_flow_nests_under_its_caller():
     result = run_probe(NESTED_PROBE)
 
     # Child ends first, so it is the one the exporter sees first.
-    child, parent = result["spans"]
+    child, parent = flow_execute_spans(result)
     assert child["attrs"]["session_id"] == "child-session"
     assert child["parent_span_id"] == parent["span_id"]
 
@@ -402,16 +421,16 @@ def test_a_flow_run_from_inside_a_flow_nests_under_its_caller():
 def test_the_span_records_the_surface_the_run_arrived_through():
     result = run_probe(PROTOCOL_PROBE)
 
-    assert len(result["spans"]) == 1
-    assert result["spans"][0]["attrs"]["protocol"] == "webhook"
+    assert len(flow_execute_spans(result)) == 1
+    assert flow_execute_spans(result)[0]["attrs"]["protocol"] == "webhook"
 
 
 def test_an_inner_binding_does_not_overwrite_the_surface_that_took_the_request():
     result = run_probe(NESTED_PROTOCOL_PROBE)
 
     assert result["inner"] == "voice", "the inner generic driver overwrote the real surface"
-    assert len(result["spans"]) == 1
-    assert result["spans"][0]["attrs"]["protocol"] == "voice"
+    assert len(flow_execute_spans(result)) == 1
+    assert flow_execute_spans(result)[0]["attrs"]["protocol"] == "voice"
     # Reset on exit, so a worker reusing this task for the next request starts unbound.
     assert result["after"] is None
 
