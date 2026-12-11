@@ -63,6 +63,11 @@ module.exports = {
           items: [
             {
               type: "doc",
+              id: "Flows/triggers",
+              label: "Triggers"
+            },
+            {
+              type: "doc",
               id: "Flows/concepts-publish",
               label: "Trigger flows with the Langflow API"
             },
@@ -354,12 +359,12 @@ module.exports = {
         {
           type: "doc",
           id: "Deployment/deployment-trigger-listeners",
-          label: "Deploy Langflow trigger listeners",
+          label: "Call an outside product for events",
         },
         {
           type: "doc",
           id: "Deployment/deployment-trigger-webhooks",
-          label: "Receive provider events with trigger webhooks",
+          label: "Receive events sent to Langflow",
         },
         {
           type: "doc",

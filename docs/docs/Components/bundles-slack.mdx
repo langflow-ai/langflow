@@ -219,7 +219,7 @@ One Request URL serves every workspace the app is installed in. Each event reach
 3. In Langflow, go to **Settings** > **Connections** > **Add connection**, choose Slack and **Paste a token**, and paste the app-level token (`xapp-`). To reply from the flow, add the **Bot User OAuth Token** (`xoxb-`) the same way, as a second connection.
 4. Choose the app-level token connection on the trigger.
 
-An app-level token only opens Socket Mode connections. Langflow uses it only in the [trigger listener process](../Deployment/deployment-trigger-listeners.mdx), never in a flow, so choosing it on an action component fails. Socket Mode isn't available on hosted Langflow.
+An app-level token only opens Socket Mode connections. Langflow uses it only in the [listener](./deployment-trigger-listeners), never in a flow, so choosing it on an action component fails.
 
 :::important
 An app-level token is the app's whole event stream: every workspace the app is installed in, every conversation it can see. When several people on one Langflow instance each add a token for the same Slack app, Langflow delivers each of the app's events to all of their Socket Mode triggers, because Slack spreads an app's events across every open connection. Give an app-level token only to people who may read everything the app can see.
