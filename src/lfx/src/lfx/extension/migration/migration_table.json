@@ -5287,6 +5287,11 @@
       "added_in": "1.14.0"
     },
     {
+      "bare_class_name": "GnaniPrismaComponent",
+      "target": "ext:gnani:GnaniPrismaComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
       "bare_class_name": "OlostepAnswerComponent",
       "target": "ext:olostep:OlostepAnswerComponent@official",
       "added_in": "1.14.0"
