@@ -18,6 +18,7 @@ from lfx.services.variable.request_scope import is_env_fallback_disabled
 from lfx.utils.async_helpers import run_until_complete
 from lfx.utils.env_var_security import safe_getenv
 from lfx.utils.secrets import secret_value_to_str
+from lfx.utils.ssrf_httpx import ssrf_protected_openai_clients_for_url, ssrf_safe_httpx_get
 from lfx.utils.ssrf_protection import validate_connector_url_for_ssrf
 
 from .provider_queries import (
@@ -730,7 +731,7 @@ def validate_model_provider_key(
             api_key = variables.get("OPENAI_API_KEY")
             if not api_key:
                 return
-            llm_kwargs = {"api_key": api_key, "model_name": validation_model}
+            llm_kwargs: dict[str, Any] = {"api_key": api_key, "model_name": validation_model}
             if not is_reasoning_model:
                 llm_kwargs["max_tokens"] = 1
             base_url = variables.get("OPENAI_BASE_URL")
@@ -763,7 +764,6 @@ def validate_model_provider_key(
                     default_url="https://api.openai.com/v1",
                     sdk_env_fallback="OPENAI_API_KEY",
                 )
-                validate_connector_url_for_ssrf(transformed_base_url)
                 # A key from the server's environment may only go to OpenAI's own endpoint or an
                 # operator-allowlisted host, as for a flow's OpenAI components: a user's saved base URL
                 # must not receive it when they switch a model on without a key of their own.
@@ -771,8 +771,13 @@ def validate_model_provider_key(
                     api_key, transformed_base_url, default_url="https://api.openai.com/v1"
                 )
                 llm_kwargs["base_url"] = transformed_base_url
-            llm = ChatOpenAI(**llm_kwargs)
-            llm.invoke("test")
+                llm_kwargs.update(ssrf_protected_openai_clients_for_url(transformed_base_url))
+            with contextlib.ExitStack() as stack:
+                if "http_client" in llm_kwargs:
+                    stack.enter_context(llm_kwargs["http_client"])
+                    stack.callback(run_until_complete, llm_kwargs["http_async_client"].aclose())
+                llm = ChatOpenAI(**llm_kwargs)
+                llm.invoke("test")
 
         elif provider == "Anthropic":
             from langchain_anthropic import ChatAnthropic  # type: ignore  # noqa: PGH003
@@ -892,8 +897,6 @@ def validate_model_provider_key(
                 raise ValueError(msg) from None
 
         elif provider == "Ollama":
-            import requests
-
             base_url = variables.get("OLLAMA_BASE_URL")
             if not base_url:
                 msg = "Invalid Ollama base URL"
@@ -902,9 +905,7 @@ def validate_model_provider_key(
 
             base_url = base_url.rstrip("/")
             tags_url = f"{base_url}/api/tags"
-            # OLLAMA_BASE_URL is tenant-controlled: block SSRF to internal/cloud-metadata hosts.
-            validate_connector_url_for_ssrf(tags_url)
-            response = requests.get(tags_url, timeout=5, allow_redirects=False)
+            response = ssrf_safe_httpx_get(tags_url, timeout=5, follow_redirects=False)
             response.raise_for_status()
 
             data = response.json()
