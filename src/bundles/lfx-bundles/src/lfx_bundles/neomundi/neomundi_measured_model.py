@@ -186,7 +186,8 @@ class NeoMundiMeasuredModelComponent(Component):
 
     def model_response(self) -> Message:
         text, _ = self._measure_once()
-        return Message(text=text)
+        # model_validate: ty cannot see `text` as a constructor field of Message.
+        return Message.model_validate({"text": text})
 
     def measurement_data(self) -> Data:
         _, result = self._measure_once()
