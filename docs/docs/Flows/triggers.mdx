@@ -18,6 +18,7 @@ To add a trigger component to a flow, do the following:
    **Triggers** contains the built-in **Inbound Webhook** and **Schedule** components.
    For a specific provider, select **Bundles**. For example, a Slack trigger is in the Slack group.
    A flow can only contain one trigger component.
+
 2. Add **Schedule** or **Inbound Webhook** from **Triggers**, or add a trigger from provider's bundle under **Bundles**.
 3. Connect the trigger's **Event** output to the next component. An _event_ is the JSON that starts the flow run.
 4. Set the trigger's fields.
@@ -59,6 +60,7 @@ For the request format and URLs, see [Receive events sent to Langflow](./deploym
 ## Provider triggers
 
 These triggers start the flow when something happens within an outside provider, such as a Slack message or a GitHub issue.
+When the provider sends the event to Langflow, Langflow must be reachable at a public HTTPS URL.
 
 The bundle page for a provider trigger includes the steps to enable it.
 After following the steps, confirm it's been added in the row under **Settings** > **Triggers**.
