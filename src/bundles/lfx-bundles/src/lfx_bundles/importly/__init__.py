@@ -28,7 +28,10 @@ def __getattr__(attr_name: str) -> Any:
         msg = f"module '{__name__}' has no attribute '{attr_name}'"
         raise AttributeError(msg)
     try:
-        package = __spec__.parent if __spec__ is not None else __name__
+        # Bind the module spec to a local so the type checker can narrow it;
+        # `ty` will not narrow the module-global `__spec__` inside a function.
+        spec = __spec__
+        package = spec.parent if spec is not None else __name__
         result = import_mod(attr_name, _dynamic_imports[attr_name], package)
     except (ModuleNotFoundError, ImportError, AttributeError) as e:
         msg = f"Could not import '{attr_name}' from '{__name__}': {e}"
