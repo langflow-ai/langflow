@@ -1,0 +1,21 @@
+[package]
+name = "lfx-ops-worker"
+description = "Langflow's subprocess for batched flow operation writes."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lfx-ops = { path = "../lfx-ops", features = ["bindings"] }
+rustix = { version = "1", features = ["time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt", "sync", "time"] }
+tokio-postgres = { version = "0.7", features = ["with-uuid-1"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[lints]
+workspace = true

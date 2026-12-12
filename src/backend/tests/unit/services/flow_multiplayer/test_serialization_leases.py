@@ -525,6 +525,7 @@ async def test_non_owner_response_redacts_without_losing_its_lease(monkeypatch, 
     monkeypatch.setattr(flows, "multiplayer_available", lambda _session: True)
     monkeypatch.setattr(flows, "load_flow_header", header)
     monkeypatch.setattr(flows.reads, "join_graph", join)
+    monkeypatch.setattr(flows.config, "read_coalescing_enabled", lambda: False)
     monkeypatch.setattr(flows, "_strip_secrets", redact)
     if fail_build:
         with pytest.raises(ValueError, match="redaction failed"):

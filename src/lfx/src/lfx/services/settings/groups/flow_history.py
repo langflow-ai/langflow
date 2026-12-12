@@ -36,6 +36,14 @@ class FlowHistorySettings(BaseModel):
     Replay starts from the newest checkpoint, so this bounds how far any read
     or save has to replay.
     """
+    flow_checkpoint_min_interval_seconds: int = Field(default=60, ge=0)
+    """Minimum time between two automatic checkpoints of a flow, in seconds.
+
+    A write checkpoints the flow when both the cadence and this interval have
+    passed since the newest checkpoint. When the cadence is reached sooner, the
+    operations stay in the log, and the first write after the interval
+    checkpoints. Zero checkpoints on the cadence alone.
+    """
     flow_revision_retention_window: int = Field(default=5000, ge=1)
     """Minimum number of a flow's most recent operations kept in its history.
 

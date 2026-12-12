@@ -21,6 +21,7 @@ from langflow.services.database.models.api_key.permissions import validate_permi
 from langflow.services.database.models.api_key.policy import check_api_key_issuance, ensure_api_key_management_allowed
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_authorization_service, get_settings_service, session_scope
+from langflow.services.flow_multiplayer import admission_checkout, bench
 from langflow.services.maintenance.state import maintenance_enabled
 
 if TYPE_CHECKING:
@@ -243,7 +244,14 @@ async def check_key(api_key: str) -> User | None:
 
 async def authenticate_api_key(api_key: str) -> ApiKeyAuthResult | None:
     """Validate an API key in an owned transaction and return non-secret metadata."""
-    return await _authenticate_api_key_in_owned_scope(api_key, session_scope)
+    scope = admission_checkout.session if admission_checkout.active() else session_scope
+    bench.put("admission_db_phase", "api_key")
+    with bench.timed("api_key_auth_ms"):
+        try:
+            return await _authenticate_api_key_in_owned_scope(api_key, scope)
+        except admission_checkout.SeparateAuthenticationRequiredError:
+            await admission_checkout.use_separate_transactions()
+            return await _authenticate_api_key_in_owned_scope(api_key, scope)
 
 
 async def _authenticate_api_key_in_owned_scope(
@@ -360,19 +368,30 @@ async def _check_key_from_db_with_context(
     incoming_hash = hash_api_key(api_key)
 
     # Fast path: O(1) indexed lookup by hash
-    query = select(ApiKey).where(ApiKey.api_key_hash == incoming_hash, ApiKey.is_active.is_(True))
-    matches = (await session.exec(query)).all()
+    prefetched = admission_checkout.prefetched_auth(session, incoming_hash)
+    if prefetched is None:
+        query = select(ApiKey).where(ApiKey.api_key_hash == incoming_hash, ApiKey.is_active.is_(True))
+        with bench.timed("api_key_select_ms"):
+            matches = (await session.exec(query)).all()
+    else:
+        matches = [prefetched[0]]
 
     if len(matches) == 1:
         api_key_obj = matches[0]
         if _is_expired(api_key_obj.expires_at):
             return None
+        if api_key_obj.permissions is not None and admission_checkout.single_transaction_active():
+            raise admission_checkout.SeparateAuthenticationRequiredError
         if not await _scoped_key_can_authenticate(api_key_obj, settings_service):
             await _audit_scoped_authentication_refusal(session, api_key_obj)
             return None
         # Resolve + authorize the user BEFORE the usage counters, so a denied authentication
         # (missing user, blocked external user) does not bump total_uses / last_used_at.
-        user = await session.get(User, api_key_obj.user_id)
+        if prefetched is None:
+            with bench.timed("api_key_user_select_ms"):
+                user = await session.get(User, api_key_obj.user_id)
+        else:
+            user = prefetched[1]
         if user is None or not user.is_active:
             return None
         if await _external_access_ceiling_blocks_user(session, user, settings_service):
@@ -393,6 +412,8 @@ async def _check_key_from_db_with_context(
         return None
 
     # Slow path: legacy keys without hash (plaintext from 1.6.x or encrypted without hash)
+    if admission_checkout.single_transaction_active():
+        raise admission_checkout.SeparateAuthenticationRequiredError
     query = select(ApiKey).where(ApiKey.api_key_hash.is_(None), ApiKey.is_active.is_(True))  # type: ignore[union-attr]
     legacy_keys = (await session.exec(query)).all()
 

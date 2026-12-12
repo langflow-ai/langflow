@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import signal
 from collections.abc import Callable
 from typing import Any
@@ -16,6 +17,8 @@ class LangflowUvicornWorker(UvicornWorker):
     # emits it as an INTERNAL child of an unrelated request. Kept in step with the
     # direct-uvicorn kwargs in ``langflow.__main__.build_direct_uvicorn_kwargs``.
     CONFIG_KWARGS = {"loop": "asyncio", "reset_contextvars": True}
+    if os.environ.get("LANGFLOW_OPS_BENCH") == "1" and os.environ.get("LANGFLOW_BENCH_UVLOOP") == "1":
+        CONFIG_KWARGS = {**CONFIG_KWARGS, "loop": "uvloop"}
     _has_exited = False
 
     def init_process(self) -> None:

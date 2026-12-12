@@ -32,11 +32,13 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 
-from langflow.services.deps import session_scope
+from langflow.services.database.flow_history_maintenance import delete_history_rows_postgres
 from langflow.services.flow_multiplayer import bench, oplog
 from langflow.services.flow_multiplayer.cache import call, text_hash
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractAsyncContextManager
     from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -91,15 +93,25 @@ def due(first: int | None, last: int | None, *, window: int, step: int) -> bool:
     return first is not None and last is not None and last - first + 1 > window + step
 
 
-async def compact(flow_id: UUID, *, last: int, window: int) -> int | None:
+async def compact(
+    flow_id: UUID,
+    *,
+    last: int,
+    window: int,
+    open_session: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None,
+) -> int | None:
     """Compact the history to the newest cut that keeps ``window`` revisions; return the cut, or None.
 
     ``last`` is the head the caller read. Records a ``compaction`` bench event with the time of every
     phase, ``lock_held`` (from the lock granted to the commit's end) and ``checkpoints_delete``.
     """
+    if open_session is None:
+        from langflow.services.deps import session_scope
+
+        open_session = session_scope
     started = time.time()
     t0 = time.perf_counter()
-    async with session_scope() as session:
+    async with open_session() as session:
         row = (await session.execute(CUT, {"flow_id": flow_id, "newest": last - window})).first()
         cut = None if row is None else Cut(row[0], int(row[1]), row[2], int(row[3]))
         data = None
@@ -113,7 +125,7 @@ async def compact(flow_id: UUID, *, last: int, window: int) -> int | None:
     verify_cpu = await _verify(flow_id, cut, data)
     del data
     t_verify = time.perf_counter()
-    async with session_scope() as session:
+    async with open_session() as session:
         await oplog.lock_flow(session, flow_id)
         t_lock = time.perf_counter()
         rows_deleted = await delete_rows(session, flow_id, cut)
@@ -122,7 +134,7 @@ async def compact(flow_id: UUID, *, last: int, window: int) -> int | None:
         t_commit = time.perf_counter()
     checkpoints_deleted = 0
     if rows_deleted:
-        async with session_scope() as session:
+        async with open_session() as session:
             checkpoints_deleted = await delete_checkpoints(session, flow_id, cut)
             await session.commit()
     t_checkpoints = time.perf_counter()
@@ -166,15 +178,13 @@ async def delete_rows(session: AsyncSession, flow_id: UUID, cut: Cut) -> int:
 
     Deletes nothing when the cut's row or its checkpoint is gone: a concurrent purge or compaction came first.
     """
-    from langflow.services.database.models.flow_operation.append_only import delete_history_rows
-
     params = {
         "flow_id": flow_id,
         "first_kept": cut.first_kept,
         "cut": cut.revision,
         "checkpoint_id": cut.checkpoint_id,
     }
-    return await delete_history_rows(session, DELETE_ROWS.bindparams(**params))
+    return await delete_history_rows_postgres(session, DELETE_ROWS.bindparams(**params))
 
 
 async def delete_checkpoints(session: AsyncSession, flow_id: UUID, cut: Cut) -> int:

@@ -5,17 +5,21 @@ langflow.* to lfx.* to maintain compatibility with existing code that
 references the old langflow module structure.
 """
 
-from langflow.helpers.windows_postgres_helper import configure_windows_postgres_event_loop
+import importlib
+import importlib.abc
+import importlib.machinery
+import importlib.util
+import os
+import sys
+from types import ModuleType
+from typing import Any
 
-configure_windows_postgres_event_loop(source="package_init")
+# Write workers use only the database and graph engine. They never load components.
+_flow_write_child = os.environ.get("LANGFLOW_INTERNAL_FLOW_WRITE_CHILD") == "1"
+if not _flow_write_child:
+    from langflow.helpers.windows_postgres_helper import configure_windows_postgres_event_loop
 
-import importlib  # noqa: E402
-import importlib.abc  # noqa: E402
-import importlib.machinery  # noqa: E402
-import importlib.util  # noqa: E402
-import sys  # noqa: E402
-from types import ModuleType  # noqa: E402
-from typing import Any  # noqa: E402
+    configure_windows_postgres_event_loop(source="package_init")
 
 # ---------------------------------------------------------------------------
 # Dynamic ``langflow.components.*`` -> ``lfx.components.*`` bridge
@@ -304,5 +308,6 @@ def _setup_compatibility_modules():
                 continue
 
 
-# Set up all the compatibility modules
-_setup_compatibility_modules()
+# The flow writer imports the graph engine and log code only. It never loads components.
+if not _flow_write_child:
+    _setup_compatibility_modules()
