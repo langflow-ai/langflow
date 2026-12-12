@@ -88,9 +88,9 @@
       "providers": [
         "lfx-docling"
       ],
-      "requested": ">=0.3.1,<1.0.0",
-      "requirement": "lfx-docling==0.3.1",
-      "resolved_version": "0.3.1"
+      "requested": ">=0.3.2,<1.0.0",
+      "requirement": "lfx-docling==0.3.2",
+      "resolved_version": "0.3.2"
     },
     {
       "distribution": "lfx-github",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:716abfe9a8a31856",
+  "profile_digest": "sha256:8067cd4dcac0ec5a",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
