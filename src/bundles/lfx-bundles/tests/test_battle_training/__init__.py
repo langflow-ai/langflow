@@ -1,0 +1,1 @@
+"""Battle Training bundle tests."""
