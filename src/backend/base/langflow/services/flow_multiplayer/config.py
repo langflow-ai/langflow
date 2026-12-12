@@ -65,6 +65,32 @@ def writers_per_flow() -> int:
     return value
 
 
+def batching_enabled() -> bool:
+    return os.environ.get("LANGFLOW_FLOW_WRITE_BATCHING", "").strip().lower() in ("1", "true", "yes")
+
+
+def _batch_int(name: str, default: int, minimum: int) -> int:
+    value = int(os.environ.get(name, default))
+    if value < minimum:
+        msg = f"{name} must be at least {minimum}"
+        raise ValueError(msg)
+    return value
+
+
+@lru_cache(maxsize=1)
+def batch_window_ms() -> int:
+    return _batch_int("LANGFLOW_FLOW_WRITE_WINDOW_MS", 200, 0)
+
+
+@lru_cache(maxsize=1)
+def batch_group_max() -> int:
+    return _batch_int("LANGFLOW_FLOW_WRITE_GROUP_MAX", 256, 1)
+
+
+def batch_queue_max() -> int:
+    return _batch_int("LANGFLOW_FLOW_WRITE_QUEUE_MAX", 1024, 1)
+
+
 def uses_cache() -> bool:
     return write_mode() in ("cache", "wal")
 
@@ -72,6 +98,10 @@ def uses_cache() -> bool:
 @lru_cache(maxsize=1)
 def bench_enabled() -> bool:
     return os.environ.get(BENCH_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+def read_coalescing_enabled() -> bool:
+    return not (bench_enabled() and os.environ.get("LANGFLOW_OPS_BENCH_DISABLE_READ_COALESCING") == "1")
 
 
 @lru_cache(maxsize=1)
@@ -85,6 +115,22 @@ def checkpoint_cadence() -> int:
     from langflow.services.deps import get_settings_service
 
     return get_settings_service().settings.flow_revision_checkpoint_cadence
+
+
+def checkpoint_min_interval() -> float:
+    """Seconds that must pass after a flow's newest checkpoint before the next one."""
+    from langflow.services.deps import get_settings_service
+
+    return float(get_settings_service().settings.flow_checkpoint_min_interval_seconds)
+
+
+def checkpoint_due(revisions: int, age_seconds: float | None, *, cadence: int, min_interval: float) -> bool:
+    """A checkpoint is due when the cadence and the minimum interval have both passed.
+
+    ``revisions`` counts operations since the newest checkpoint; ``age_seconds`` is that
+    checkpoint's age, or None when the flow has none.
+    """
+    return revisions >= cadence and (age_seconds is None or age_seconds >= min_interval)
 
 
 def compaction_step() -> int:

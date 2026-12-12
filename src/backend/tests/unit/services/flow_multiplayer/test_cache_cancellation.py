@@ -18,6 +18,7 @@ import orjson
 import pytest
 from langflow.services.flow_multiplayer import cache, oplog, writes
 from langflow.services.flow_multiplayer.cache import CACHE, FlowEntry
+from langflow.services.flow_multiplayer.write_request import OpsRequest
 
 FIELD_PATH = ["data", "node", "template", "t", "value"]
 SLOW = 0.3
@@ -101,7 +102,7 @@ async def test_cancelled_stage_drops_the_batch_and_evicts_the_entry(engine):
         async def commit(self) -> None:  # never reached
             raise AssertionError
 
-    request = writes.OpsRequest(
+    request = OpsRequest(
         request_id=str(uuid.uuid4()), base_revision=0, operations_json=orjson.dumps([_set("x")]), count=1
     )
     try:
@@ -133,7 +134,7 @@ async def test_cancelled_keep_after_commit_keeps_the_batch_with_its_revision(eng
             await entry.use.acquire()
             asyncio.get_running_loop().call_later(SLOW, entry.use.release)
 
-    request = writes.OpsRequest(
+    request = OpsRequest(
         request_id=str(uuid.uuid4()), base_revision=0, operations_json=orjson.dumps([_set("x")]), count=1
     )
     try:

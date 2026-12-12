@@ -33,7 +33,6 @@ import contextlib
 import time
 import uuid
 from contextvars import ContextVar
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import orjson
@@ -56,23 +55,17 @@ if TYPE_CHECKING:
 
     from sqlmodel.ext.asyncio.session import AsyncSession
 
+    from langflow.services.flow_multiplayer.write_request import OpsRequest
+
 EMPTY_GRAPH = '{"nodes":[],"edges":[]}'
 MAX_ATTEMPTS = 3
-
-
-@dataclass
-class OpsRequest:
-    request_id: str
-    base_revision: int | None
-    operations_json: bytes
-    count: int
 
 
 class OpsRefusedError(Exception):
     """A refusal the client can act on: an HTTP status and a detail with a ``code``."""
 
-    def __init__(self, status: int, detail: dict[str, Any]) -> None:
-        super().__init__(detail.get("code"))
+    def __init__(self, status: int, detail: dict[str, Any] | str) -> None:
+        super().__init__(detail.get("code") if isinstance(detail, dict) else detail)
         self.status = status
         self.detail = detail
 

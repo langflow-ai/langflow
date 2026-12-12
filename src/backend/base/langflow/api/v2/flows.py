@@ -31,8 +31,9 @@ from langflow.services.authorization import FlowAction, ensure_flow_permission
 from langflow.services.authorization.fetch import cross_user_fetch_enabled, deny_to_404
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.deps import session_scope
-from langflow.services.flow_multiplayer import bench, config, reads
-from langflow.services.flow_multiplayer.writes import OpsRefusedError, OpsRequest, apply_ops
+from langflow.services.flow_multiplayer import admission_checkout, bench, config, join_responses, reads
+from langflow.services.flow_multiplayer.write_request import OpsRequest
+from langflow.services.flow_multiplayer.writes import OpsRefusedError, apply_ops
 
 router = APIRouter(prefix="/flows", tags=["Flows (multiplayer)"])
 bench_router = APIRouter(prefix="/bench/flow-ops", tags=["Bench"], include_in_schema=False)
@@ -63,10 +64,15 @@ def _unavailable() -> HTTPException:
 
 async def load_flow_header(session: Any, flow_id: UUID, user: Any, act: FlowAction) -> Flow:
     """The flow row without ``data``, after the permission check of the v1 flow routes (404/403)."""
-    statement = select(Flow).options(defer(Flow.data, raiseload=True)).where(Flow.id == flow_id)
-    if not await cross_user_fetch_enabled():
-        statement = statement.where(Flow.user_id == user.id)
-    flow = (await session.exec(statement)).first()
+    cross_user = await cross_user_fetch_enabled()
+    flow = (
+        None if cross_user or act != FlowAction.WRITE else admission_checkout.prefetched_flow(session, flow_id, user.id)
+    )
+    if flow is None:
+        statement = select(Flow).options(defer(Flow.data, raiseload=True)).where(Flow.id == flow_id)
+        if not cross_user:
+            statement = statement.where(Flow.user_id == user.id)
+        flow = (await session.exec(statement)).first()
     if flow is None:
         raise HTTPException(status_code=404, detail="Flow not found")
     try:
@@ -149,7 +155,17 @@ async def post_flow_ops(flow_id: UUID, request: Request, current_user: CurrentAc
                 raise HTTPException(status_code=403, detail=_WRITE_DENIED)
 
     try:
-        answer = await apply_ops(flow_id, current_user.id, ops_request, authorize=authorize)
+        if config.batching_enabled():
+            from langflow.services.flow_multiplayer.batch_pool import BatchQueueFullError, apply_batched_ops
+
+            try:
+                answer = await apply_batched_ops(flow_id, current_user.id, ops_request, authorize)
+            except BatchQueueFullError as exc:
+                raise HTTPException(
+                    status_code=503, detail={"code": "FLOW_WRITE_QUEUE_FULL"}, headers={"Retry-After": "1"}
+                ) from exc
+        else:
+            answer = await apply_ops(flow_id, current_user.id, ops_request, authorize=authorize)
     except OpsRefusedError as refusal:
         return Response(orjson.dumps({"detail": refusal.detail}), status_code=refusal.status, media_type=_JSON)
     except HTTPException:
@@ -184,6 +200,24 @@ async def get_flow_revisions(
 async def join_flow(flow_id: UUID, current_user: CurrentActiveUser) -> Response:
     """The flow's graph at a revision; the client then reads the revisions after it."""
     bench.mark_handler()
+    if config.read_coalescing_enabled():
+        for _attempt in range(2):
+            async with session_scope() as session:
+                if not multiplayer_available(session):
+                    raise _unavailable()
+                with bench.timed("auth"):
+                    flow = await load_flow_header(session, flow_id, current_user, FlowAction.READ)
+                state = await join_responses.identify(session, flow, current_user.id)
+                closing = time.perf_counter()
+            bench.add("close", (time.perf_counter() - closing) * 1000)
+            body = await join_responses.RESPONSES.get(state, _strip_secrets)
+            if body is not None:
+                with bench.timed("respond"):
+                    return Response(body, media_type=_JSON)
+    return await _join_uncached(flow_id, current_user)
+
+
+async def _join_uncached(flow_id: UUID, current_user: Any) -> Response:
     graph = None
     try:
         async with session_scope() as session:
@@ -206,7 +240,7 @@ async def join_flow(flow_id: UUID, current_user: CurrentActiveUser) -> Response:
         raise
 
 
-def _strip_secrets(text: str) -> str:
+def _strip_secrets(text: str | bytes) -> str:
     from langflow.utils.flow_secrets import strip_secret_field_values
 
     return orjson.dumps(strip_secret_field_values(orjson.loads(text))).decode()

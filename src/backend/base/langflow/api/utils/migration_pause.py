@@ -48,6 +48,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
 from langflow.services.deps import get_settings_service
+from langflow.services.flow_multiplayer import admission_checkout, bench
 from langflow.services.maintenance.state import MAINTENANCE_REFUSAL, maintenance_enabled
 
 try:
@@ -117,9 +118,18 @@ async def is_database_paused() -> bool:
 
 async def _database_pause_status() -> bool | None:
     """Keep an unavailable flag distinct from a verified maintenance decision."""
+    bench.put("admission_db_phase", "maintenance")
     try:
-        async with session_scope_readonly() as session:
-            return await maintenance_enabled(session)
+        checkout = (
+            admission_checkout.session(readonly=True) if admission_checkout.active() else session_scope_readonly()
+        )
+        with bench.timed("maintenance_check_ms"):
+            async with checkout as session:
+                prefetched = await admission_checkout.prefetch_maintenance(session)
+                if prefetched is not None:
+                    return prefetched
+                with bench.timed("maintenance_select_ms"):
+                    return await maintenance_enabled(session)
     except SQLAlchemyError:
         # A failed read cannot authorize a write while the shared flag is unknown.
         await logger.awarning("Maintenance status is unavailable. New changes are paused.")
@@ -372,18 +382,21 @@ class MigrationPauseMiddleware:
         kind = "request" if scope["type"] == "http" else "websocket"
         with writing(kind, method=scope.get("method"), path=_path(scope)) as let_in:
             if let_in:
-                paused = await _database_pause_status()
-                caller_id = await _superuser(scope, receive, send) if paused is True else None
-                if paused is False or caller_id is not None:
-                    token = _maintenance_caller.set(caller_id)
-                    try:
-                        await self.app(scope, receive, send)
-                    finally:
-                        _maintenance_caller.reset(token)
+                async with admission_checkout.hold(scope, _path(scope), receive) as request_receive:
+                    paused = await _database_pause_status()
+                    if paused is not False:
+                        await admission_checkout.release()
+                    caller_id = await _superuser(scope, request_receive, send) if paused is True else None
+                    if paused is False or caller_id is not None:
+                        token = _maintenance_caller.set(caller_id)
+                        try:
+                            await self.app(scope, request_receive, send)
+                        finally:
+                            _maintenance_caller.reset(token)
+                        return
+                    response = JSONResponse({"detail": MAINTENANCE_REFUSAL}, status_code=503)
+                    await response(scope, request_receive, send)
                     return
-                response = JSONResponse({"detail": MAINTENANCE_REFUSAL}, status_code=503)
-                await response(scope, receive, send)
-                return
         # On a websocket scope the same response refuses the handshake.
         response = JSONResponse({"detail": REFUSAL}, status_code=503)
         await response(scope, receive, send)

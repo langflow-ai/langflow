@@ -366,6 +366,7 @@ def get_lifespan(*, fix_migration=False, version=None):
         # even when startup fails before it is created.
         lag_monitor = None
         warm_registry_task = None
+        flow_write_workers_started = False
         # Started per worker below when trigger_dispatcher_enabled; the loops it
         # owns are DB-leased singletons, so every replica may run one.
         trigger_dispatcher = None
@@ -879,6 +880,13 @@ def get_lifespan(*, fix_migration=False, version=None):
             # is initialized by this point.
             await _run_enterprise_lifespan_hooks("startup")
 
+            from langflow.services.flow_multiplayer import config as multiplayer_config
+
+            if multiplayer_config.batching_enabled():
+                from langflow.services.flow_multiplayer import batch_pool
+
+                flow_write_workers_started = await batch_pool.start()
+
             yield
         except asyncio.CancelledError:
             await logger.adebug("Lifespan received cancellation signal")
@@ -913,6 +921,9 @@ def get_lifespan(*, fix_migration=False, version=None):
                 await log_exception_to_telemetry(exc, "lifespan")
             raise
         finally:
+            if flow_write_workers_started:
+                await batch_pool.stop()
+
             # CRITICAL: Cleanup MCP sessions FIRST, before any other shutdown logic.
             # This ensures MCP subprocesses are killed even if shutdown is interrupted.
             await cleanup_mcp_sessions()

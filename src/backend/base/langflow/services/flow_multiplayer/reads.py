@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import orjson
 from starlette.responses import Response
 
-from langflow.services.flow_multiplayer import bench, config, oplog
+from langflow.services.flow_multiplayer import bench, config, oplog, revision_responses
 from langflow.services.flow_multiplayer.cache import CACHE, EntryGoneError, SerializedGraph, entry_at_head
 from langflow.services.flow_multiplayer.serialization_response import SerializedGraphResponse, hold_for_response
 
@@ -37,8 +37,14 @@ async def revisions_body(session: AsyncSession, flow_id: UUID, after: int, fallb
     the client then joins again. ``fallback_head`` is the flow's latest revision,
     used only when the log has no rows at all (after a purge).
     """
-    with bench.timed("rows_db"):
-        rows = await oplog.rows_after(session, flow_id, after)
+    if config.read_coalescing_enabled():
+        response = await revision_responses.body(session, flow_id, after)
+        if response is not None:
+            return response
+        rows = []
+    else:
+        with bench.timed("rows_db"):
+            rows = await oplog.rows_after(session, flow_id, after)
     if not rows:
         _first, last = await oplog.retained_range(session, flow_id)
         head = last if last is not None else fallback_head
