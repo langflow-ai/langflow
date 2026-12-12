@@ -81,4 +81,7 @@ def battle_training_get(
 
 def bot_path(bot_name: str) -> str:
     """Return the API path for one bot, with the name safely quoted as one segment."""
+    if bot_name in {".", ".."}:
+        msg = "Enter a valid bot name."
+        raise BattleTrainingAPIError(msg)
     return f"/api/bots/{quote(bot_name, safe='')}"

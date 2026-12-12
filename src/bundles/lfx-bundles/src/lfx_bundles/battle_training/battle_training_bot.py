@@ -77,12 +77,15 @@ class BattleTrainingBotComponent(Component):
                 bot_path(bot_name),
                 timeout=float(self.timeout or DEFAULT_TIMEOUT_SECONDS),
             )
+            version = _active_version(body)
+            if not isinstance(body.get("name"), str) or not body["name"] or not version:
+                msg = "battle.training API returned an unexpected bot profile shape."
+                raise BattleTrainingAPIError(msg)
         except BattleTrainingAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
             return Data(text=str(exc), data={"error": str(exc)})
 
-        version = _active_version(body)
         data = {field: body.get(field) for field in _BOT_FIELDS}
         data.update({f"version_{field}": version.get(field) for field in _VERSION_FIELDS})
         data["url"] = f"https://battle.training/bots/{body.get('name') or bot_name}"

@@ -216,6 +216,20 @@ class TestBattleTrainingBot:
 
         assert "could not find" in result.data["error"]
 
+    @pytest.mark.parametrize("bot_name", [".", ".."])
+    def test_dot_only_bot_name_is_rejected_without_a_request(self, bot_name: str) -> None:
+        with patch("httpx.Client.get") as get:
+            result = _bot(bot_name=bot_name).bot_data()
+
+        get.assert_not_called()
+        assert result.data["error"] == "Enter a valid bot name."
+
+    def test_bot_unexpected_profile_shape_is_an_error(self) -> None:
+        with patch("httpx.Client.get", return_value=_response(json_body={})):
+            result = _bot().bot_data()
+
+        assert "unexpected bot profile shape" in result.data["error"]
+
 
 @pytest.mark.unit
 class TestBattleTrainingMatches:
