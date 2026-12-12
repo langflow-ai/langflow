@@ -28,7 +28,6 @@ struct Settings {
     checkpoint_atomic: bool,
     trace_phases: bool,
     trace_cpu_phases: bool,
-    pipeline_lock_head: bool,
     retention: i64,
     compaction_step: i64,
 }
@@ -77,7 +76,6 @@ impl Settings {
             checkpoint_atomic: setting("LANGFLOW_FLOW_CHECKPOINT_ATOMIC", false)?,
             trace_phases: setting("LANGFLOW_FLOW_WRITE_TRACE_PHASES", false)?,
             trace_cpu_phases: setting("LANGFLOW_FLOW_WRITE_TRACE_CPU_PHASES", false)?,
-            pipeline_lock_head: setting("LANGFLOW_FLOW_WRITE_PIPELINE_LOCK_HEAD", false)?,
             retention,
             compaction_step,
         })
