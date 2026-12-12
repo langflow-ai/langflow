@@ -6,6 +6,8 @@ checkpoints as JSON), including the set-typed execution-state fields.
 
 from __future__ import annotations
 
+import json
+import math
 from datetime import datetime, timezone
 from importlib import import_module
 from typing import Any
@@ -16,6 +18,19 @@ from pydantic import BaseModel, Field
 from lfx.log.logger import logger
 
 _WIRE_KIND = "__lfx_ser__"
+
+
+def _has_nonfinite_float(value: Any) -> bool:
+    """Inspect model fields before JSON serializers can silently replace them."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, BaseModel):
+        value = dict(value)
+    if isinstance(value, dict):
+        return any(_has_nonfinite_float(item) for item in value.values())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_has_nonfinite_float(item) for item in value)
+    return False
 
 
 class VertexCheckpointData(BaseModel):
@@ -77,6 +92,10 @@ def serialize_value(value: Any) -> dict[str, Any] | None:
     on resume (it returns as None). A flow that depends on such state downstream of
     the pause must re-derive it from the rebuilt node, not from the checkpoint.
     """
+    # The durable JSON writer turns non-finite floats into null. Mark them as
+    # opaque so resume recomputes the producer instead of trusting corrupted state.
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if value is None or isinstance(value, (str, int, float, bool)):
         return {_WIRE_KIND: "raw", "value": value}
     if isinstance(value, BaseModel):
@@ -88,7 +107,12 @@ def serialize_value(value: Any) -> dict[str, Any] | None:
             logger.debug("checkpoint: dropping non-lfx model %s", type(value).__qualname__)
             return None
         try:
+            if _has_nonfinite_float(value):
+                return None
             dumped = value.model_dump(mode="json")
+            # mode="json" can still leave NaN/Infinity inside a model payload.
+            # Validation alone accepts those values before the store changes them.
+            json.dumps(dumped, allow_nan=False)
         except Exception:  # noqa: BLE001
             # Opaque field (LLM client / model class) can't round-trip; degrade to None.
             logger.debug("checkpoint: dropping non-serializable model %s", type(value).__qualname__)
