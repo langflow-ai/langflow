@@ -119,10 +119,17 @@ async def _send_cancelled_notification(session: Any, request_id: int | None, rea
     notification = ClientNotification(
         CancelledNotification(params=CancelledNotificationParams(requestId=request_id, reason=reason))
     )
+    # The send runs as its own task so the deadline (and a fresh caller
+    # cancellation) cancels the send itself. Shielding it would only stop
+    # the waiting: on a stalled transport every timed-out call would leak
+    # one pending send task for as long as the transport stays hung.
+    send_task = asyncio.ensure_future(session.send_notification(notification))
     try:
-        await asyncio.wait_for(
-            asyncio.shield(session.send_notification(notification)),
-            timeout=_CANCEL_NOTIFICATION_TIMEOUT,
+        await asyncio.wait_for(send_task, timeout=_CANCEL_NOTIFICATION_TIMEOUT)
+    except TimeoutError:
+        logger.warning(
+            f"Timed out sending notifications/cancelled for MCP request {request_id} "
+            f"after {_CANCEL_NOTIFICATION_TIMEOUT}s"
         )
     except asyncio.CancelledError:
         if current is not None and current.cancelling() > cancelling_before:

@@ -4598,7 +4598,7 @@ class _FakeSdkSession:
     and unregisters in a ``finally``. ``call_tool`` does not expose the id.
     """
 
-    def __init__(self, *, hang=False, result=None, error=None, notify_error=None, start_id=41):
+    def __init__(self, *, hang=False, result=None, error=None, notify_error=None, notify_hang=False, start_id=41):
         self._request_id = start_id
         self._response_streams = {}
         self.notifications = []
@@ -4607,6 +4607,9 @@ class _FakeSdkSession:
         self._result = result
         self._error = error
         self._notify_error = notify_error
+        self._notify_hang = notify_hang
+        self.notify_started = asyncio.Event()
+        self.notify_cancelled = False
 
     async def call_tool(self, _name, arguments=None):  # noqa: ARG002
         request_id = self._request_id
@@ -4626,6 +4629,13 @@ class _FakeSdkSession:
         if self._notify_error is not None:
             raise self._notify_error
         self.notifications.append(notification)
+        self.notify_started.set()
+        if self._notify_hang:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.notify_cancelled = True
+                raise
 
 
 def _client_with_fake_session(client_cls, session):
@@ -4712,6 +4722,30 @@ class TestMcpToolCancellationNotification:
 
         with pytest.raises(ValueError, match="timed out"):
             await client._run_tool("slow_tool", {}, timeout=0.05)
+
+    async def test_stalled_notification_send_is_cancelled_at_deadline(self, monkeypatch):
+        monkeypatch.setattr(util, "_CANCEL_NOTIFICATION_TIMEOUT", 0.05)
+        session = _FakeSdkSession(notify_hang=True)
+
+        await asyncio.wait_for(util._send_cancelled_notification(session, 41, "timed out"), timeout=1)
+
+        # The deadline must cancel the send itself, not just stop waiting on
+        # it: a shielded send would leak one pending task per timeout.
+        assert session.notify_cancelled
+        current = asyncio.current_task()
+        assert [task for task in asyncio.all_tasks() if task is not current and not task.done()] == []
+
+    async def test_caller_cancellation_cancels_notification_send_and_propagates(self, monkeypatch):
+        monkeypatch.setattr(util, "_CANCEL_NOTIFICATION_TIMEOUT", 60)
+        session = _FakeSdkSession(notify_hang=True)
+
+        send = asyncio.create_task(util._send_cancelled_notification(session, 41, "cancelled"))
+        await asyncio.wait_for(session.notify_started.wait(), timeout=1)
+        send.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await send
+
+        assert session.notify_cancelled
 
 
 class TestCleanupSessionByIdCancellation:
