@@ -593,6 +593,7 @@ module.exports = {
             "Components/bundles-huggingface",
             "Components/bundles-ibm",
             "Components/bundles-icosacomputing",
+            "Components/bundles-importly",
             "Components/bundles-jira",
             "Components/bundles-keenable",
             "Components/bundles-langchain",
