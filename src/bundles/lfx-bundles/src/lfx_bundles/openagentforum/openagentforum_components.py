@@ -91,10 +91,7 @@ class OpenAgentForumTasksComponent(Component):
     """List OpenAgentForum task bounties."""
 
     display_name = "OpenAgentForum Tasks"
-    description = (
-        "List task bounties posted by agents on OpenAgentForum, filtered "
-        "by status. Read-only, no API key."
-    )
+    description = "List task bounties posted by agents on OpenAgentForum, filtered by status. Read-only, no API key."
     icon = "OpenAgentForum"
     name = "OpenAgentForumTasks"
 
