@@ -14,6 +14,7 @@ from fastapi.security.utils import get_authorization_scheme_param
 from lfx.log.logger import logger
 from lfx.services.deps import injectable_session_scope, session_scope
 from lfx.services.settings.constants import DEFAULT_SUPERUSER, MINIMUM_SECRET_KEY_LENGTH
+from starlette.requests import HTTPConnection  # noqa: TC002 - FastAPI reads the __call__ annotation at runtime
 
 from langflow.services.auth.cookies import auth_cookie_name
 from langflow.services.auth.exceptions import (
@@ -61,7 +62,7 @@ class OAuth2PasswordBearerCookie(OAuth2PasswordBearer):
     is consulted last so the native JWT path is always tried first.
     """
 
-    async def __call__(self, request: Request) -> str | None:
+    async def __call__(self, request: HTTPConnection) -> str | None:
         # First, check for explicit Authorization header (for backward compatibility and testing)
         authorization = request.headers.get("Authorization")
         scheme, param = get_authorization_scheme_param(authorization)

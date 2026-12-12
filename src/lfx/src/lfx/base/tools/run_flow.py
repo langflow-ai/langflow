@@ -607,6 +607,8 @@ class RunFlowBaseComponent(Component):
             parent_graph = getattr(getattr(self, "_vertex", None), "graph", None)
             request_variables = None
             if parent_graph is not None:
+                # Same caller, same error policy. The child has no event manager today; this holds if it ever gets one.
+                graph.expose_error_details = getattr(parent_graph, "expose_error_details", None)
                 graph.end_user_id = getattr(parent_graph, "end_user_id", None)
                 graph.persist_messages = getattr(parent_graph, "persist_messages", True)
                 # Only the parent's request variables go to the child, and run_flow
