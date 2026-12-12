@@ -38,6 +38,8 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 
+from langflow.services.database.flow_history_maintenance import MAINTENANCE_SETTING, delete_history_rows_postgres
+
 if TYPE_CHECKING:
     from sqlalchemy.sql import Executable
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -52,9 +54,6 @@ _REJECT_DELETE_FUNCTION = "flow_operation_reject_orphaning_delete"
 
 _CHANGE_MESSAGE = "flow_operation rows are append-only"
 _DELETE_MESSAGE = "flow_operation rows can only be deleted together with their flow"
-# Transaction-local marker set by history maintenance; it never outlives the
-# transaction that sets it.
-MAINTENANCE_SETTING = "langflow.flow_history_maintenance"
 _SQLITE_DELETE_MESSAGE = "flow_operation rows can only be deleted by Langflow history maintenance"
 
 _SQLITE_UPDATE_TRIGGER = f"""
@@ -162,12 +161,7 @@ async def delete_history_rows(session: AsyncSession, statement: Executable) -> i
     """
     dialect = session.get_bind().dialect.name
     if dialect == "postgresql":
-        await session.exec(text(f"SET LOCAL {MAINTENANCE_SETTING} = 'on'"))
-        try:
-            result = await session.exec(statement)
-        finally:
-            await session.exec(text(f"SET LOCAL {MAINTENANCE_SETTING} = 'off'"))
-        return result.rowcount
+        return await delete_history_rows_postgres(session, statement)
     if dialect != "sqlite":
         return (await session.exec(statement)).rowcount
     await session.exec(text(f"DROP TRIGGER IF EXISTS {DELETE_TRIGGER}"))

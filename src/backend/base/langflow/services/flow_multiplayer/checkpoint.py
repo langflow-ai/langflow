@@ -24,7 +24,10 @@ Single-flight per flow across processes. It does not take the flow's write lock:
    compaction runs (``compaction.compact``): the cut is chosen and checked
    without a lock, and only its deletes run under the advisory lock.
 
-The cadence is ``flow_revision_checkpoint_cadence`` (default 100 revisions).
+A checkpoint is due when ``flow_revision_checkpoint_cadence`` revisions (default 100)
+and ``flow_checkpoint_min_interval_seconds`` (default 60) have both passed since the
+newest checkpoint. A flow that reaches the cadence sooner keeps its operations in the
+log until the first write after the interval.
 """
 
 from __future__ import annotations
@@ -50,16 +53,36 @@ if TYPE_CHECKING:
 
 _MAX_TRACKED = 4096
 _last: OrderedDict[UUID, int] = OrderedDict()
+# When the newest checkpoint in ``_last`` was written (time.monotonic()).
+_last_at: dict[UUID, float] = {}
 _running: set[UUID] = set()
 _tasks: set[asyncio.Task] = set()
 
 
-def note_checkpoint(flow_id: UUID, revision: int) -> None:
+def note_checkpoint(flow_id: UUID, revision: int, age_seconds: float | None = 0.0) -> None:
+    """Record the flow's newest checkpoint and its age (None when the flow has none yet)."""
     previous = _last.get(flow_id)
-    _last[flow_id] = revision if previous is None else max(previous, revision)
+    if previous is None or revision >= previous:
+        _last[flow_id] = revision
+        if age_seconds is None:
+            _last_at.pop(flow_id, None)
+        else:
+            _last_at[flow_id] = time.monotonic() - age_seconds
     _last.move_to_end(flow_id)
     while len(_last) > _MAX_TRACKED:
-        _last.popitem(last=False)
+        evicted, _ = _last.popitem(last=False)
+        _last_at.pop(evicted, None)
+
+
+def _due(revisions: int, age_seconds: float | None) -> bool:
+    return config.checkpoint_due(
+        revisions, age_seconds, cadence=config.checkpoint_cadence(), min_interval=config.checkpoint_min_interval()
+    )
+
+
+def _known_age(flow_id: UUID) -> float | None:
+    at = _last_at.get(flow_id)
+    return None if at is None else time.monotonic() - at
 
 
 _PENDING_KEY = "flow_multiplayer_checkpoint"
@@ -90,9 +113,9 @@ def _after_rollback(session: Session) -> None:
 
 
 def after_write(flow_id: UUID, end: int) -> None:
-    """Start the checkpoint task when ``end`` is a cadence past the last checkpoint this process knows."""
+    """Start the checkpoint task when a checkpoint is due by what this process knows."""
     last = _last.get(flow_id)
-    if last is not None and end - last < config.checkpoint_cadence():
+    if last is not None and not _due(end - last, _known_age(flow_id)):
         return
     if flow_id in _running:
         return
@@ -140,12 +163,17 @@ async def checkpoint_now(flow_id: UUID, end: int) -> int | None:
         if state is None:
             _skip(flow_id, end, "gone", t0)
             return None
-        current, newest = state
-        note_checkpoint(flow_id, newest or 0)
-        if end - (newest or 0) < config.checkpoint_cadence():
+        newest = state.newest or 0
+        note_checkpoint(flow_id, newest, state.age_seconds)
+        if end - newest < config.checkpoint_cadence():
             # Another process checkpointed this crossing already (a system checkpoint row
             # implies Flow.current_revision at or past it in WAL).
-            _skip(flow_id, end, "checkpointed", t0, current_revision=current, last_checkpoint=newest)
+            _skip(flow_id, end, "checkpointed", t0, current_revision=state.current, last_checkpoint=state.newest)
+            return None
+        if not _due(end - newest, state.age_seconds):
+            # The newest checkpoint is younger than the minimum interval: the operations stay in
+            # the log until the first write after it.
+            _skip(flow_id, end, "too_soon", t0, last_checkpoint=state.newest, age_s=state.age_seconds)
             return None
         revision = await _write_checkpoint(flow_id, end, started, t0)
     if revision is not None:
@@ -245,4 +273,5 @@ async def wait_idle() -> None:
 
 def reset_for_tests() -> None:
     _last.clear()
+    _last_at.clear()
     _running.clear()
