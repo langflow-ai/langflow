@@ -663,7 +663,7 @@ async def _dispatch_project_streamable_http(
     return ResponseNoOp(status_code=200)
 
 
-streamable_http_route_config = {
+streamable_http_route_config: dict[str, Any] = {
     "methods": ["GET", "POST", "DELETE"],
     "response_class": ResponseNoOp,
     "dependencies": [Depends(raise_if_mcp_server_disabled)],
