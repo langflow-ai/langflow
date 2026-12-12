@@ -9,7 +9,10 @@ import { EventDeliveryType } from "@/constants/enums";
 import { recomputeComponentsToUpdateIfNeeded } from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
-import type { useQueryFunctionType } from "../../../../types/api";
+import type {
+  ComponentRetirement,
+  useQueryFunctionType,
+} from "../../../../types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
@@ -19,6 +22,8 @@ interface BaseConfig {
   type: "public" | "full";
   frontend_timeout: number;
   max_file_size_upload: number;
+  // Absent from servers older than the public upload route.
+  public_max_file_size_upload?: number;
   event_delivery: EventDeliveryType;
   voice_mode_available: boolean;
   allow_custom_components: boolean;
@@ -51,6 +56,7 @@ export interface ConfigResponse extends BaseConfig {
   hide_new_flow_button: boolean;
   hide_starter_projects: boolean;
   mcp_servers_locked: boolean;
+  retired_components?: Record<string, ComponentRetirement>;
   custom_component_admin_only: boolean;
   a2a_enabled: boolean;
   agentic_experience: boolean;
@@ -87,6 +93,9 @@ export const useGetConfig: useQueryFunctionType<
   );
   const setMaxFileSizeUpload = useUtilityStore(
     (state) => state.setMaxFileSizeUpload,
+  );
+  const setPublicMaxFileSizeUpload = useUtilityStore(
+    (state) => state.setPublicMaxFileSizeUpload,
   );
   const setSerializationMaxItemsLength = useUtilityStore(
     (state) => state.setSerializationMaxItemsLength,
@@ -171,6 +180,9 @@ export const useGetConfig: useQueryFunctionType<
 
       // Set fields present in both public and full config
       setMaxFileSizeUpload(data.max_file_size_upload);
+      setPublicMaxFileSizeUpload(
+        data.public_max_file_size_upload ?? data.max_file_size_upload,
+      );
       setEventDelivery(data.event_delivery ?? EventDeliveryType.STREAMING);
       const allowCustomComponents = data.allow_custom_components ?? true;
       setAllowCustomComponents(allowCustomComponents);
@@ -180,6 +192,11 @@ export const useGetConfig: useQueryFunctionType<
       setCatalogGovernanceEnabled(Boolean(data.catalog_governance_enabled));
       setMcpBaseUrl(data.mcp_base_url ?? "");
       setEnableExtensionReload(Boolean(data.enable_extension_reload));
+      useUtilityStore.setState({
+        retiredComponents: isFullConfig(data)
+          ? (data.retired_components ?? {})
+          : {},
+      });
       recomputeComponentsToUpdateIfNeeded();
 
       // Set authenticated-only fields if present (full config)

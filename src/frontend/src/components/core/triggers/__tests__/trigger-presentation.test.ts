@@ -18,7 +18,12 @@ import { makeEvent, makeTrigger } from "./fixtures";
 describe("badgeStateOf", () => {
   it("distinguishes blocked configuration from setup in progress", () => {
     expect(badgeStateOf("pending", "config_invalid")).toBe("blocked");
+    expect(badgeStateOf("pending", "run_at_passed")).toBe("blocked");
     expect(badgeStateOf("pending", "pending")).toBe("pending");
+  });
+  it("never shows an armed trigger with no listener as Active", () => {
+    expect(badgeStateOf("active", "listener_unavailable")).toBe("blocked");
+    expect(badgeStateOf("active", "degraded")).toBe("active");
   });
   it("renders dead with the error treatment, never as a seventh badge", () => {
     expect(badgeStateOf("dead")).toBe("error");
@@ -162,13 +167,13 @@ describe("transportOf", () => {
 describe("sourceKeyOf", () => {
   it.each([
     ["gitlab", "Gitlab"],
-    ["whatsapp", "MessageCircle"],
-    ["discord", "MessageCircle"],
-    ["telegram", "Send"],
-    ["salesforce", "Cloud"],
-    ["servicenow", "Server"],
+    ["whatsapp", "WhatsApp"],
+    ["discord", "discord"],
+    ["telegram", "Telegram"],
+    ["salesforce", "Salesforce"],
+    ["servicenow", "ServiceNow"],
     ["jira", "Jira"],
-    ["confluence", "BookOpen"],
+    ["confluence", "Confluence"],
   ])("shows the %s provider icon", (provider, icon) => {
     expect(sourceIconOf(makeTrigger({ provider }))).toBe(icon);
   });
@@ -192,6 +197,15 @@ describe("needsAttention", () => {
     expect(needsAttention({ state: "pending", reason: "config_invalid" })).toBe(
       true,
     );
+    expect(needsAttention({ state: "pending", reason: "run_at_passed" })).toBe(
+      true,
+    );
+  });
+  it("includes an active trigger that no listener is feeding", () => {
+    expect(
+      needsAttention({ state: "active", reason: "listener_unavailable" }),
+    ).toBe(true);
+    expect(needsAttention({ state: "active", reason: "degraded" })).toBe(false);
   });
   it.each(["needs_reconnect", "error", "dead", "expired"] as const)(
     "flags %s",
@@ -249,9 +263,9 @@ describe("eventOriginOf", () => {
 });
 
 describe("eventDisplayStateOf", () => {
-  it("shows both in-flight states as running", () => {
-    expect(eventDisplayStateOf({ state: "claimed" })).toBe("running");
-    expect(eventDisplayStateOf({ state: "dispatched" })).toBe("running");
+  it("distinguishes a queued claim from a submitted job", () => {
+    expect(eventDisplayStateOf({ state: "claimed" })).toBe("queued");
+    expect(eventDisplayStateOf({ state: "dispatched" })).toBe("submitted");
   });
 
   it("shows pending as queued", () => {
@@ -263,6 +277,11 @@ describe("eventErrorKeyOf", () => {
   it.each([
     [null, null],
     ["owner_inactive", "triggers.eventError.owner_inactive"],
+    [
+      "connection_not_authorized",
+      "triggers.eventError.connection_not_authorized",
+    ],
+    ["connection_unusable", "triggers.serverError.connection_unusable"],
     ["job_failed", "triggers.eventError.job"],
     ["job_cancelled", "triggers.eventError.job"],
     ["submit_failed:TimeoutError", "triggers.eventError.submit"],

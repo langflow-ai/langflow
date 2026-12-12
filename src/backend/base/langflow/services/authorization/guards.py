@@ -23,6 +23,7 @@ from langflow.services.authorization.access_ceiling import (
 )
 from langflow.services.authorization.actions import (
     ConnectionAction,
+    DatasetAction,
     DeploymentAction,
     FileAction,
     FlowAction,
@@ -50,6 +51,7 @@ _ACTION_ENUMS = (
     DeploymentAction,
     ProjectAction,
     KnowledgeBaseAction,
+    DatasetAction,
     VariableAction,
     FileAction,
     ShareAction,
@@ -101,11 +103,6 @@ def _auth_audit_details() -> dict[str, str]:
 _capability_probe: ContextVar[bool] = ContextVar("langflow_authz_capability_probe", default=False)
 
 
-_transaction_guard_audits: ContextVar[list[dict[str, Any]] | None] = ContextVar(
-    "transaction_guard_audits", default=None
-)
-
-
 @asynccontextmanager
 async def audit_guard_in_transaction(session: AsyncSession) -> AsyncIterator[None]:
     """Audit a locked permission recheck without waiting on a second DB writer.
@@ -114,21 +111,18 @@ async def audit_guard_in_transaction(session: AsyncSession) -> AsyncIterator[Non
     the lock, then persists its audit through the normal writer before raising.
     """
     decisions: list[dict[str, Any]] = []
-    token = _transaction_guard_audits.set(decisions)
     try:
-        try:
+        with _audit.collect_guard_decisions(decisions):
             yield
-        except Exception:
-            await session.rollback()
-            for decision in decisions:
+    except Exception:
+        await session.rollback()
+        for decision in decisions:
+            await _audit.audit_decision(**decision)
+        raise
+    else:
+        for decision in decisions:
+            if not _audit.stage_audit_decision(session=session, **decision):
                 await _audit.audit_decision(**decision)
-            raise
-        else:
-            for decision in decisions:
-                if not _audit.stage_audit_decision(session=session, **decision):
-                    await _audit.audit_decision(**decision)
-    finally:
-        _transaction_guard_audits.reset(token)
 
 
 @contextmanager
@@ -186,10 +180,6 @@ def _audit_guard_decision(
         "result": result,
         "details": {**(details or {}), "event": _audit.AUDIT_EVENT_DECISION},
     }
-    pending = _transaction_guard_audits.get()
-    if pending is not None:
-        pending.append(decision)
-        return _audit_suppressed()
     return _audit.audit_decision(**decision)
 
 
@@ -223,6 +213,7 @@ def _coerce_action(
     | FlowAction
     | ProjectAction
     | KnowledgeBaseAction
+    | DatasetAction
     | VariableAction
     | FileAction
     | ShareAction
@@ -481,6 +472,13 @@ _RESOURCE_SPECS: dict[str, _ResourceSpec] = {
         workspace_kw="workspace_id",
         scope_kw="project_id",
         extra_context_kws=("kb_name",),
+    ),
+    "dataset": _ResourceSpec(
+        resource_type="dataset",
+        owner_kw="dataset_user_id",
+        id_kw="dataset_id",
+        workspace_kw="workspace_id",
+        scope_kw=None,
     ),
     "variable": _ResourceSpec(
         resource_type="variable",
@@ -1012,6 +1010,29 @@ async def ensure_knowledge_base_permission(
             "kb_name": kb_name,
             "workspace_id": workspace_id,
             "project_id": project_id,
+        },
+        domain_override=domain,
+    )
+
+
+async def ensure_dataset_permission(
+    user: User | UserRead,
+    act: DatasetAction | str,
+    *,
+    dataset_id: UUID | None = None,
+    dataset_user_id: UUID | None = None,
+    workspace_id: UUID | None = None,
+    domain: str | None = None,
+) -> None:
+    """Check Evals dataset permission (owner override, then plugin enforce)."""
+    await _ensure_typed(
+        user,
+        spec_key="dataset",
+        act_str=_coerce_action(act),
+        kwargs={
+            "dataset_id": dataset_id,
+            "dataset_user_id": dataset_user_id,
+            "workspace_id": workspace_id,
         },
         domain_override=domain,
     )

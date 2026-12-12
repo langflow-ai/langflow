@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
+from uuid import UUID
 
 import pytest
 from langflow.utils.flow_secrets import (
+    DICT_LOAD_FROM_DB_KEYS,
+    DICT_VARIABLE_PREFIX,
+    TABLE_VARIABLE_PREFIX,
     HiddenFieldMetadataError,
+    UncarriedCredentialError,
+    UnresolvedVariableBindingError,
+    bind_table_credentials_in_place,
     restore_redacted_flow_values,
     strip_secret_field_values,
     strip_secret_field_values_in_place,
@@ -419,6 +427,31 @@ def test_preserving_scrub_nulls_values_that_do_not_look_like_references() -> Non
     assert variable_references == set()
 
 
+@pytest.mark.parametrize("value", ["bad\nreference", {"nested": "private"}, ["private"], 1234])
+def test_strict_scrub_rejects_malformed_bindings_without_echoing_the_value(value) -> None:
+    flow_data = _flow_data({"label": {"load_from_db": True, "value": value}})
+
+    with pytest.raises(UnresolvedVariableBindingError) as raised:
+        strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+    assert str(raised.value) == "'label'"
+
+
+@pytest.mark.parametrize("value", ["", None, [], {}, 0, False])
+def test_strict_scrub_allows_empty_bound_fields(value) -> None:
+    flow_data = _flow_data(
+        {
+            "label": {"load_from_db": True, "value": value},
+            "table": {
+                "table_schema": [{"name": "value", "load_from_db": True}],
+                "value": [{"value": value, "__load_from_db_fields": {"value": True}}],
+            },
+        }
+    )
+    references = set()
+    strip_secret_field_values_in_place(flow_data, variable_references=references, reject_unknown_bindings=True)
+    assert not references
+
+
 def test_preserving_scrub_collects_references_from_nested_group_nodes() -> None:
     nested_template = {"api_key": {"name": "api_key", "password": True, "load_from_db": True, "value": "NESTED_KEY"}}
     flow_data = {
@@ -516,8 +549,13 @@ def test_known_variable_names_restrict_preserved_references() -> None:
     assert variable_references == {"OPENAI_API_KEY", "TENANT_TOKEN"}
 
 
-def test_preserving_scrub_nulls_table_cells_marked_as_literals() -> None:
-    """A cell the row excludes from load_from_db holds the secret, not its name."""
+def test_preserving_scrub_judges_table_cells_marked_as_literals_by_their_entry() -> None:
+    """A cell the row excludes from load_from_db is a literal, so the row scrub decides it.
+
+    The editor marks every typed cell literal, ``Accept: application/json`` included, so
+    nulling every literal emptied plain headers on deploy. A literal credential is bound to
+    a variable when the flow is saved; one under a credential-named entry is still nulled.
+    """
     flow_data = _flow_data(
         {
             "headers": {
@@ -557,8 +595,53 @@ def test_preserving_scrub_nulls_table_cells_marked_as_literals() -> None:
     assert rows[0]["value"] is None
     assert rows[1]["value"] == "TENANT_TOKEN"  # pragma: allowlist secret
     assert rows[2]["value"] == "LEGACY_TOKEN"  # pragma: allowlist secret
-    assert rows[3]["value"] is None
+    # Not a credential-named entry, so it ships as typed, as every unmarked table did before.
+    assert rows[3]["value"] == "another-raw-token"  # pragma: allowlist secret
     assert variable_references == {"TENANT_TOKEN", "LEGACY_TOKEN"}
+
+
+def test_preserving_scrub_keeps_an_unbound_ordinary_row_of_a_bindable_column() -> None:
+    """Marking a column bindable must not empty the plain rows beside the bound one.
+
+    Every row of a marked column used to run through the reference check, so a row that
+    binds nothing and names no variable -- `Accept: application/json` -- was nulled with
+    nothing declared to restore it. That is what kept any component from marking a column.
+
+    No ``reject_unknown_bindings`` here, so this is the export path. Packaging stopped
+    emptying the row in #16561, but it gated that on the location it reports unresolved
+    bindings at, which only packaging sets, so downloading the flow still emptied it.
+    """
+    flow_data = _flow_data(
+        {
+            "headers": {
+                "name": "headers",
+                "type": "table",
+                "table_schema": [{"name": "value", "load_from_db": True}],
+                "value": [
+                    {
+                        "key": "Authorization",
+                        "value": "MY_API_TOKEN",  # pragma: allowlist secret
+                        "__load_from_db_fields": {"value": True},
+                    },
+                    {"key": "Accept", "value": "application/json"},
+                    # Never bound, so the literal is the credential itself and the package
+                    # must not carry it -- and must not pretend a variable will supply it.
+                    {"key": "X-Api-Key", "value": "sk-live-abc123XYZ"},  # pragma: allowlist secret
+                ],
+            }
+        }
+    )
+    variable_references: set[str] = set()
+
+    strip_secret_field_values_in_place(
+        flow_data, variable_references=variable_references, known_variable_names={"MY_API_TOKEN"}
+    )
+
+    rows = _template(flow_data)["headers"]["value"]
+    assert rows[0]["value"] == "MY_API_TOKEN"  # pragma: allowlist secret
+    assert rows[1]["value"] == "application/json"
+    assert rows[2]["value"] is None
+    assert variable_references == {"MY_API_TOKEN"}
 
 
 def test_preserving_scrub_keeps_per_cell_metadata_for_secret_named_columns() -> None:
@@ -946,3 +1029,599 @@ def test_scrub_keeps_mcp_config_referencing_known_variable_with_known_variable_n
         "url": "https://mcp.example.com",
         "headers": {"Authorization": "MCP_RAW_LITERAL_SECRET"},
     }
+
+
+_FLOW_ID = UUID("11111111-1111-1111-1111-111111111111")
+
+
+def _headers_flow(rows: list[dict], *, bindable: bool = True) -> dict:
+    """An API Request-shaped node whose Headers table may or may not mark a bindable column."""
+    value_column: dict = {"name": "value"}
+    if bindable:
+        value_column["load_from_db"] = True
+    return {
+        "nodes": [
+            {
+                "id": "APIRequest-abc12",
+                "data": {
+                    "node": {
+                        "template": {
+                            "headers": {
+                                "name": "headers",
+                                "type": "table",
+                                "table_schema": [{"name": "key"}, value_column],
+                                "value": rows,
+                            }
+                        }
+                    }
+                },
+            }
+        ],
+        "edges": [],
+    }
+
+
+def _headers_rows(flow_data: dict) -> list[dict]:
+    return flow_data["nodes"][0]["data"]["node"]["template"]["headers"]["value"]
+
+
+def test_binding_moves_a_typed_credential_into_a_global_variable() -> None:
+    """A credential typed straight into the table is the case packaging used to destroy.
+
+    The literal is nulled at packaging time with nothing declared to restore it, so the
+    deployed flow sends an empty header and the deploy still reports ready. Binding it
+    here is what makes the credential survive the trip to the serving plane.
+    """
+    flow_data = _headers_flow(
+        [
+            {"key": "Authorization", "value": "MY_API_TOKEN", "__load_from_db_fields": {"value": True}},
+            {"key": "Accept", "value": "application/json"},
+            {"key": "X-Api-Key", "value": "sk-live-abc123XYZ"},  # pragma: allowlist secret
+        ]
+    )
+
+    variables = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+
+    rows = _headers_rows(flow_data)
+    # Already bound: the cell holds a name, so there is nothing to move.
+    assert rows[0]["value"] == "MY_API_TOKEN"  # pragma: allowlist secret
+    # Not a credential by name, so an operator is never asked to provision it.
+    assert rows[1]["value"] == "application/json"
+    assert "__load_from_db_fields" not in rows[1]
+    minted = variables.popitem()
+    assert not variables
+    name, value = minted
+    assert name.startswith("TABLE_HEADERS_X_API_KEY_VALUE_")
+    assert value == "sk-live-abc123XYZ"  # pragma: allowlist secret
+    assert rows[2]["value"] == name
+    assert rows[2]["__load_from_db_fields"] == {"value": True}
+
+
+def test_binding_reuses_the_same_name_on_every_save_of_a_canvas() -> None:
+    """A fresh name per autosave would pile up a dead variable for every keystroke."""
+    rows = [{"key": "X-Api-Key", "value": "sk-live-abc123XYZ"}]  # pragma: allowlist secret
+
+    first = bind_table_credentials_in_place(_headers_flow(deepcopy(rows)), flow_id=_FLOW_ID)
+    second = bind_table_credentials_in_place(_headers_flow(deepcopy(rows)), flow_id=_FLOW_ID)
+
+    assert sorted(first) == sorted(second)
+
+
+def test_binding_leaves_a_row_nobody_called_a_credential_alone() -> None:
+    """Only a row whose own entry reads as a credential is moved into a variable.
+
+    `X-Trace` is routing data by its name, so its value stays in the flow and the serving
+    plane keeps sending it. Widening this to every row would mint a variable for ordinary
+    header values and turn a trace id into a credential the deploy then demands.
+    """
+    rows = [
+        {"key": "X-Trace", "value": "sk-live-abc123XYZ"},  # pragma: allowlist secret
+        {"key": "X-Api-Key", "value": "sk-live-abc123XYZ"},  # pragma: allowlist secret
+    ]
+    flow_data = _headers_flow(rows)
+
+    minted = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+
+    kept, bound = _headers_rows(flow_data)
+    assert kept["value"] == "sk-live-abc123XYZ"  # pragma: allowlist secret
+    assert "__load_from_db_fields" not in kept
+    assert len(minted) == 1
+    assert bound["value"] in minted
+
+
+def test_two_flows_with_the_same_header_get_their_own_variables() -> None:
+    """One service account owns every serving-plane flow, so names share a namespace.
+
+    Without the per-node scope both flows would name the same variable row, and deploying
+    the second would overwrite the first flow's key with its own.
+    """
+    rows = [{"key": "X-Api-Key", "value": "sk-live-abc123XYZ"}]  # pragma: allowlist secret
+
+    first = bind_table_credentials_in_place(_headers_flow(deepcopy(rows)), flow_id=_FLOW_ID)
+    second = bind_table_credentials_in_place(
+        _headers_flow(deepcopy(rows)), flow_id=UUID("99999999-8888-7777-6666-555555555555")
+    )
+
+    assert set(first).isdisjoint(second)
+
+
+def test_a_minted_name_is_a_shape_the_deploy_planes_both_accept() -> None:
+    """The name travels to the serving plane and back as a request header.
+
+    Two limits bound it. The EE readiness endpoint rejects a whole request when any
+    name is over 512 characters, and `lfx`'s ``global_var_alias`` lowercases a name to
+    build the ``x-langflow-global-var-*`` header a run may send it under, so two names
+    differing only in case would arrive as one header. Upper-only keeps the digest
+    distinguishing, matching every other name ``variable_name_for`` mints.
+    """
+    long_header = "X-Api-Key-" + "z" * 600
+    minted = bind_table_credentials_in_place(
+        _headers_flow([{"key": long_header, "value": "sk-live-abc123XYZ"}]),  # pragma: allowlist secret
+        flow_id=_FLOW_ID,
+    )
+
+    name = next(iter(minted))
+    assert name.startswith(TABLE_VARIABLE_PREFIX)
+    assert len(name) <= 512
+    assert re.fullmatch(r"[A-Z0-9_]+", name), name
+
+
+def test_binding_an_already_bound_flow_mints_nothing() -> None:
+    """Re-saving must be a no-op, or the second save rebinds the variable name itself."""
+    flow_data = _headers_flow([{"key": "X-Api-Key", "value": "sk-live-abc123XYZ"}])  # pragma: allowlist secret
+    bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+    bound = deepcopy(_headers_rows(flow_data))
+
+    assert bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID) == {}
+    assert _headers_rows(flow_data) == bound
+
+
+def test_binding_moves_a_literal_typed_over_an_already_bound_cell() -> None:
+    """A rotated key typed straight over a bound cell must not stay in the flow row.
+
+    Deciding from the row marker alone skipped this cell, so the new credential sat in
+    `flow.data` in plaintext and packaging later nulled it with nothing declared, which
+    is the whole failure this binding exists to prevent.
+    """
+    flow_data = _headers_flow(
+        [
+            {
+                "key": "X-Api-Key",
+                "value": "sk-live-zzz999",  # pragma: allowlist secret
+                "__load_from_db_fields": {"value": True},
+            }
+        ]
+    )
+
+    variables = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+
+    row = _headers_rows(flow_data)[0]
+    assert list(variables.values()) == ["sk-live-zzz999"]  # pragma: allowlist secret
+    assert row["value"] in variables
+
+
+def test_binding_moves_a_credential_the_editor_marked_as_a_literal() -> None:
+    """Turning the binding off must not be a way to save a credential in the clear.
+
+    This deliberately overrules the row's own choice. The alternative is a plaintext
+    secret in `flow.data`, which travels through export, share and version history.
+    """
+    flow_data = _headers_flow(
+        [
+            {
+                "key": "X-Api-Key",
+                "value": "sk-live-zzz999",  # pragma: allowlist secret
+                "__load_from_db_fields": {"value": False},
+            }
+        ]
+    )
+
+    variables = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+
+    row = _headers_rows(flow_data)[0]
+    assert list(variables.values()) == ["sk-live-zzz999"]  # pragma: allowlist secret
+    assert row["value"] in variables
+    assert row["__load_from_db_fields"] == {"value": True}
+
+
+def test_binding_leaves_a_cell_that_already_names_a_variable_alone() -> None:
+    """A real reference is the one thing there is nothing to move."""
+    flow_data = _headers_flow(
+        [{"key": "Authorization", "value": "ALICE_TOKEN", "__load_from_db_fields": {"value": True}}]
+    )
+
+    assert bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID) == {}
+    assert _headers_rows(flow_data)[0]["value"] == "ALICE_TOKEN"  # pragma: allowlist secret
+
+
+def test_binding_leaves_a_table_no_component_marked_bindable_alone() -> None:
+    """Backwards compatibility: a component opts in through its schema, nothing is implicit.
+
+    Every table shipped before this change has an unmarked value column, so none of them
+    may start minting variables for their users on the next save.
+    """
+    flow_data = _headers_flow(
+        [{"key": "X-Api-Key", "value": "sk-live-abc123XYZ"}],  # pragma: allowlist secret
+        bindable=False,
+    )
+
+    assert bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID) == {}
+    assert _headers_rows(flow_data)[0]["value"] == "sk-live-abc123XYZ"  # pragma: allowlist secret
+
+
+def test_a_bound_cell_survives_packaging_and_is_declared() -> None:
+    """The point of the whole exercise: the credential reaches the serving plane.
+
+    Save binds the literal, packaging keeps the name and lists it, so the deploy is
+    refused until the target has it instead of shipping a flow that cannot authenticate.
+    """
+    flow_data = _headers_flow([{"key": "X-Api-Key", "value": "sk-live-abc123XYZ"}])  # pragma: allowlist secret
+    variables = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+    references: set[str] = set()
+
+    strip_secret_field_values_in_place(flow_data, variable_references=references, known_variable_names=set(variables))
+
+    assert references == set(variables)
+    assert _headers_rows(flow_data)[0]["value"] in variables
+
+
+def test_packaging_keeps_a_plain_header_the_editor_marked_literal() -> None:
+    """The editor marks every typed cell literal. A plain header must survive packaging, a secret must not."""
+    flow_data = _flow_data(
+        {
+            "headers": {
+                "name": "headers",
+                "type": "table",
+                "table_schema": [{"name": "key"}, {"name": "value", "load_from_db": True}],
+                "value": [
+                    {"key": "Accept", "value": "application/json", "__load_from_db_fields": {"value": False}},
+                    {
+                        "key": "Authorization",
+                        "value": "Bearer raw-token",  # pragma: allowlist secret
+                        "__load_from_db_fields": {"value": False},
+                    },
+                ],
+            }
+        }
+    )
+    variable_references: set[str] = set()
+
+    strip_secret_field_values_in_place(flow_data, variable_references=variable_references, known_variable_names=set())
+
+    rows = _template(flow_data)["headers"]["value"]
+    assert rows[0]["value"] == "application/json"
+    assert rows[1]["value"] is None
+    assert variable_references == set()
+
+
+def test_serving_does_not_declare_the_default_user_agent_as_a_variable() -> None:
+    """Serving re-derives a deploy's variables with no owner manifest; the default row must not read as one."""
+    from lfx.components.data_source.api_request import APIRequestComponent
+    from lfx.components.data_source.url import URLComponent
+
+    for component in (APIRequestComponent(), URLComponent()):
+        headers = next(i for i in component.inputs if i.name == "headers")
+        field = {"name": "headers", "type": "table", "table_schema": headers.table_schema, "value": headers.value}
+        if field["value"][0]["value"] is None:  # URL's agent comes from the environment
+            field["value"][0]["value"] = "Langflow/1.0"
+        flow_data = _flow_data({"headers": field})
+        names: set[str] = set()
+
+        strip_secret_field_values_in_place(flow_data, variable_references=names)
+
+        assert names == set(), type(component).__name__
+
+
+_URL_WITH_CREDENTIALS = "https://user:pass@api.example.com/v1"  # pragma: allowlist secret
+
+
+def _dict_flow(value: object) -> dict:
+    """A Cloudflare/Kafka-shaped node whose Headers field is a DictInput."""
+    return {
+        "nodes": [
+            {
+                "id": "Cloudflare-1",
+                "data": {"node": {"template": {"headers": {"name": "headers", "type": "dict", "value": value}}}},
+            }
+        ],
+        "edges": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"Authorization": "Bearer raw-token", "Accept": "application/json"},
+        [{"Authorization": "Bearer raw-token"}, {"Accept": "application/json"}],
+        [{"key": "Authorization", "value": "Bearer raw-token"}, {"key": "Accept", "value": "application/json"}],
+    ],
+    ids=["mapping", "one-key-items", "key-value-rows"],
+)
+def test_saving_moves_a_credential_typed_into_a_dict_entry_into_a_variable(value) -> None:
+    flow_data = _dict_flow(value)
+
+    variables = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+
+    field = _template(flow_data)["headers"]
+    assert "raw-token" not in repr(field)
+    assert list(variables.values()) == ["Bearer raw-token"]  # pragma: allowlist secret
+    (name,) = variables
+    assert name.startswith(DICT_VARIABLE_PREFIX)
+    assert field[DICT_LOAD_FROM_DB_KEYS] == ["Authorization"]
+    assert "application/json" in repr(field)
+
+
+def test_resaving_a_bound_dict_entry_keeps_its_name_and_a_new_literal_rebinds_it() -> None:
+    flow_data = _dict_flow({"Authorization": "Bearer first"})  # pragma: allowlist secret
+    (name,) = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+    field = _template(flow_data)["headers"]
+    field.pop(DICT_LOAD_FROM_DB_KEYS)  # an editor that drops the marker
+
+    assert bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID) == {}
+    assert field[DICT_LOAD_FROM_DB_KEYS] == ["Authorization"]
+
+    copied = deepcopy(flow_data)
+    assert bind_table_credentials_in_place(copied, flow_id=UUID(int=2)) == {}
+    assert _template(copied)["headers"]["value"]["Authorization"] == name
+
+    field["value"]["Authorization"] = "Bearer second"  # pragma: allowlist secret
+    assert bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID) == {name: "Bearer second"}
+
+
+def test_packaging_declares_a_bound_dict_entry_with_and_without_an_owner_manifest() -> None:
+    flow_data = _dict_flow({"Authorization": "Bearer raw-token", "Accept": "application/json"})
+    (name,) = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+
+    for known in ({name}, None):
+        packaged = deepcopy(flow_data)
+        references: set[str] = set()
+        strip_secret_field_values_in_place(
+            packaged, variable_references=references, known_variable_names=known, reject_unknown_bindings=True
+        )
+        assert references == {name}
+        assert _template(packaged)["headers"]["value"] == {"Authorization": name, "Accept": "application/json"}
+
+
+@pytest.mark.parametrize(
+    ("template", "field"),
+    [
+        ({"headers": {"name": "headers", "type": "dict", "value": {"Authorization": "Bearer raw"}}}, "headers"),
+        ({"url_input": {"name": "url_input", "value": _URL_WITH_CREDENTIALS}}, "url_input"),
+        (
+            {"curl_input": {"name": "curl_input", "value": "curl https://example.test -H 'Cookie: fixture=one'"}},
+            "curl_input",
+        ),
+        (
+            {"curl_input": {"name": "curl_input", "value": "curl https://example.test --data=password=fixture"}},
+            "curl_input",
+        ),
+        (
+            {
+                "headers": {
+                    "name": "headers",
+                    "type": "table",
+                    "table_schema": [{"name": "key"}, {"name": "value"}],
+                    "value": [{"key": "x-api-key", "value": "raw-key"}],  # pragma: allowlist secret
+                }
+            },
+            "headers",
+        ),
+    ],
+    ids=["unbound-dict-entry", "url-with-credentials", "curl-cookie", "curl-body", "table-saved-before-binding"],
+)
+def test_deploy_packaging_refuses_a_credential_it_would_drop(template, field) -> None:
+    flow_data = _flow_data(template)
+
+    with pytest.raises(UncarriedCredentialError) as raised:
+        strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+    assert str(raised.value) == f"'{field}'"
+
+
+def test_packaging_keeps_a_curl_command_with_ordinary_headers() -> None:
+    command = "curl https://example.test --header='Accept: application/json'"
+    flow_data = _flow_data({"curl_input": {"name": "curl_input", "value": command}})
+
+    strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(flow_data)["curl_input"]["value"] == command
+
+
+def test_other_scrubs_still_empty_a_credential_without_refusing() -> None:
+    """Only deploy packaging refuses; a shared read or export keeps emptying it as before."""
+    flow_data = _flow_data({"url_input": {"name": "url_input", "value": _URL_WITH_CREDENTIALS}})
+
+    strip_secret_field_values_in_place(flow_data, variable_references=set())
+
+    assert _template(flow_data)["url_input"]["value"] is None
+
+
+def test_saving_binds_a_credential_in_a_nested_dict_field_too() -> None:
+    """The loader resolves NestedDict entries as it does dict ones, so binding must reach them too."""
+    flow_data = _dict_flow({"api_key": "raw-key", "engine": "google"})  # pragma: allowlist secret
+    _template(flow_data)["headers"]["type"] = "NestedDict"
+
+    variables = bind_table_credentials_in_place(flow_data, flow_id=_FLOW_ID)
+
+    assert list(variables.values()) == ["raw-key"]  # pragma: allowlist secret
+    assert _template(flow_data)["headers"][DICT_LOAD_FROM_DB_KEYS] == ["api_key"]
+
+
+def test_deploy_packaging_keeps_an_unmarked_number_in_a_bindable_column() -> None:
+    """A body row like count=3 is not a credential and not a name; it ships as typed and refuses nothing."""
+    flow_data = _flow_data(
+        {
+            "body": {
+                "name": "body",
+                "type": "table",
+                "table_schema": [{"name": "key"}, {"name": "value", "load_from_db": True}],
+                "value": [{"key": "count", "value": 3}],
+            }
+        }
+    )
+
+    strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(flow_data)["body"]["value"] == [{"key": "count", "value": 3}]
+
+
+def test_deploy_packaging_still_refuses_a_credential_beside_an_empty_container() -> None:
+    """An emptied entry that held nothing must not end the search for one that held a key."""
+    flow_data = _flow_data(
+        {
+            "headers": {
+                "name": "headers",
+                "type": "dict",
+                "value": {"Authorization": "Bearer raw", "client_secret": {}},  # pragma: allowlist secret
+            }
+        }
+    )
+
+    with pytest.raises(UncarriedCredentialError):
+        strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_a_copied_flow_keeps_its_dict_reference_instead_of_storing_the_name_as_a_secret() -> None:
+    """A duplicate is saved without the original's id, so its scope differs; the name must survive."""
+    original = _dict_flow({"Authorization": "Bearer raw"})  # pragma: allowlist secret
+    (name,) = bind_table_credentials_in_place(original, flow_id=_FLOW_ID)
+
+    copy = deepcopy(original)
+    _template(copy)["headers"].pop(DICT_LOAD_FROM_DB_KEYS)
+    assert bind_table_credentials_in_place(copy, flow_id=None) == {}
+    assert _template(copy)["headers"]["value"]["Authorization"] == name
+    assert _template(copy)["headers"][DICT_LOAD_FROM_DB_KEYS] == ["Authorization"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl -F api_key=sk-abc https://x.io",
+        "curl --form 'token=abc' https://x.io",
+        "curl --data-ascii 'password=abc' https://x.io",
+        "curl -E cert.pem:pass https://x.io",
+        "curl -H 'X-Custom-Auth: abc' https://x.io",
+        "curl --netrc-file creds https://x.io",
+    ],
+)
+def test_deploy_packaging_refuses_a_curl_command_carrying_a_credential(command) -> None:
+    """Unknown or credential-bearing cURL options fail closed instead of shipping the command."""
+    flow_data = _flow_data({"curl_input": {"name": "curl_input", "value": command}})
+
+    with pytest.raises(UncarriedCredentialError):
+        strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_deploy_packaging_keeps_a_curl_command_with_only_safe_options() -> None:
+    command = "curl -sSL -X POST -H 'Accept: application/json' -d 'q=1' https://x.io"
+    flow_data = _flow_data({"curl_input": {"name": "curl_input", "value": command}})
+
+    strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(flow_data)["curl_input"]["value"] == command
+
+
+def _language_model_flow(**extra_fields) -> dict:
+    model = {
+        "_input_type": "ModelInput",
+        "name": "model",
+        "value": [
+            {
+                "name": "gemma4:12b",
+                "provider": "Ollama",
+                "metadata": {"api_key_param": "api_key", "model_class": "ChatOllama"},  # pragma: allowlist secret
+            }
+        ],
+    }
+    template = {"model": model, **extra_fields}
+    return {"nodes": [{"id": "LanguageModelComponent-1", "data": {"node": {"template": template}}}], "edges": []}
+
+
+def test_a_models_api_key_param_names_a_field_and_packages():
+    """``api_key_param`` holds "api_key", the argument the key goes into, so a stock Language Model deploys."""
+    packaged = strip_secret_field_values_in_place(
+        _language_model_flow(), variable_references=set(), reject_unknown_bindings=True
+    )
+
+    metadata = packaged["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"]
+    assert metadata == {"api_key_param": "api_key", "model_class": "ChatOllama"}  # pragma: allowlist secret
+
+
+@pytest.mark.parametrize("provider", ["Google Generative AI", "google-generative-ai"])
+def test_model_key_argument_matches_provider_mapping(provider: str) -> None:
+    flow = _language_model_flow()
+    model = _template(flow)["model"]["value"][0]
+    model["provider"] = provider
+    model["metadata"]["api_key_param"] = "google_api_key"  # pragma: allowlist secret
+
+    packaged = strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(packaged)["model"]["value"][0]["metadata"]["api_key_param"] == "google_api_key"
+
+
+@pytest.mark.parametrize("provider", ["Google Generative AI", "Unregistered Provider"])
+def test_model_key_argument_requires_a_matching_provider_mapping(provider: str) -> None:
+    flow = _language_model_flow()
+    _template(flow)["model"]["value"][0]["provider"] = provider
+
+    scrubbed = strip_secret_field_values(flow)
+    assert _template(scrubbed)["model"]["value"][0]["metadata"]["api_key_param"] is None
+
+    with pytest.raises(UncarriedCredentialError, match="'model'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_a_pasted_model_key_is_still_refused_beside_api_key_param():
+    pasted = {
+        "_input_type": "SecretStrInput",
+        "name": "api_key",
+        "password": True,
+        "value": "sk-test-123",  # pragma: allowlist secret
+        "load_from_db": False,
+    }
+
+    with pytest.raises(UncarriedCredentialError, match="'api_key'"):
+        strip_secret_field_values_in_place(
+            _language_model_flow(api_key=pasted), variable_references=set(), reject_unknown_bindings=True
+        )
+
+
+@pytest.mark.parametrize("name", ["api_key_params", "secret_param", "api_key_parameter"])
+def test_only_the_exact_pointer_name_is_kept(name):
+    flow = _language_model_flow()
+    planted = {name: "sk-test-123"}  # pragma: allowlist secret
+    flow["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"] = planted
+
+    with pytest.raises(UncarriedCredentialError):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_api_key_param_outside_model_metadata_is_still_a_secret():
+    """Only a ModelInput's metadata slot names an argument; the same key in a dict input is a credential."""
+    payload = {
+        "_input_type": "DictInput",
+        "name": "payload",
+        "value": {"api_key_param": "sk-live-abc123"},  # pragma: allowlist secret
+    }
+    flow = _language_model_flow(payload=payload)
+
+    with pytest.raises(UncarriedCredentialError, match="'payload'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+    scrubbed = strip_secret_field_values(_language_model_flow(payload=deepcopy(payload)))
+    assert scrubbed["nodes"][0]["data"]["node"]["template"]["payload"]["value"] == {"api_key_param": None}
+
+
+def test_a_key_shaped_value_in_the_model_pointer_slot_is_still_stripped():
+    flow = _language_model_flow()
+    metadata = flow["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"]
+    metadata["api_key_param"] = "sk-live-abc123"  # pragma: allowlist secret
+
+    with pytest.raises(UncarriedCredentialError, match="'model'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_a_curl_body_naming_api_key_param_still_reads_as_a_credential():
+    from langflow.utils.flow_secrets import _curl_body_contains_credentials
+
+    assert _curl_body_contains_credentials('{"api_key_param": "sk-live-abc123"}')  # pragma: allowlist secret

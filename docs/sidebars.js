@@ -85,6 +85,11 @@ module.exports = {
         },
         {
           type: "doc",
+          id: "Flows/evaluations",
+          label: "Evaluate flows"
+        },
+        {
+          type: "doc",
           id: "Flows/concepts-flows-import",
           label: "Import and export flows"
         },
@@ -239,6 +244,16 @@ module.exports = {
         },
         {
           type: "doc",
+          id: "Deployment/upgrade-check",
+          label: "Check flows before an upgrade"
+        },
+        {
+          type: "doc",
+          id: "Deployment/maintenance-mode",
+          label: "Maintenance mode"
+        },
+        {
+          type: "doc",
           id: "Deployment/deployment-public-server",
           label: "Deploy a public Langflow server"
         },
@@ -366,11 +381,6 @@ module.exports = {
           id: "Deployment/security",
           label: "Security",
         },
-        {
-          type: "doc",
-          id: "administration/secret-key-rotation",
-          label: "Offline secret-key audit and rotation",
-        },
       ],
     },
     {
@@ -392,6 +402,11 @@ module.exports = {
           type: "doc",
           id: "Lfx/lfx-run",
           label: "Run flows with LFX"
+        },
+        {
+          type: "doc",
+          id: "Lfx/lfx-dependency-ready",
+          label: "Start components when their inputs are ready"
         },
         {
           type: "doc",
@@ -555,10 +570,12 @@ module.exports = {
             "Components/bundles-cometapi",
             "Components/bundles-composio",
             "Components/bundles-confluent",
+            "Components/bundles-confluence",
             "Components/bundles-couchbase",
             "Components/bundles-cuga",
             "Components/bundles-datastax",
             "Components/bundles-deepseek",
+            "Components/bundles-discord",
             "Components/bundles-docling",
             "Components/bundles-duckduckgo",
             "Components/bundles-elastic",
@@ -569,6 +586,8 @@ module.exports = {
             "Components/bundles-files-ingestion",
             "Components/bundles-firecrawl",
             "Components/bundles-glean",
+            "Components/bundles-github",
+            "Components/bundles-gitlab",
             "Components/bundles-google",
             "Components/bundles-groq",
             "Components/bundles-huggingface",
@@ -591,6 +610,7 @@ module.exports = {
             "Components/bundles-novita",
             "Components/bundles-nvidia",
             "Components/bundles-ollama",
+            "Components/bundles-olostep",
             "Components/bundles-openai",
             "Components/bundles-openai-compatible",
             "Components/bundles-openrouter",
@@ -601,22 +621,28 @@ module.exports = {
             "Components/bundles-pgvector",
             "Components/bundles-pinecone",
             "Components/bundles-plivo",
+            "Components/bundles-popnow",
             "Components/bundles-qdrant",
             "Components/bundles-redis",
+            "Components/bundles-salesforce",
             "Components/bundles-sambanova",
             "Components/bundles-searchapi",
             "Components/bundles-sequenzy",
             "Components/bundles-serper",
             "Components/bundles-serpingapi",
             "Components/bundles-serply",
+            "Components/bundles-servicenow",
             "Components/bundles-slack",
+            "Components/bundles-socialscrape",
             "Components/bundles-supabase",
+            "Components/bundles-telegram",
             "Components/bundles-upstash",
             "Components/bundles-valkey",
             "Components/bundles-vectara",
             "Components/bundles-vertexai",
             "Components/bundles-vllm",
             "Components/bundles-weaviate",
+            "Components/bundles-whatsapp",
             "Components/bundles-wikipedia",
             "Components/bundles-xai",
           ],
@@ -657,7 +683,7 @@ module.exports = {
         },
         {
           type: "category",
-          label: "Developer API (Beta)",
+          label: "Developer API",
           items: [
             "API-Reference/workflow-api-quickstart",
             "API-Reference/workflows-api",
@@ -694,6 +720,7 @@ module.exports = {
         "Contributing/contributing-components",
         "Contributing/contributing-bundles",
         "Contributing/contributing-component-tests",
+        "Contributing/contributing-component-compatibility",
         "Contributing/contributing-templates",
       ],
     },

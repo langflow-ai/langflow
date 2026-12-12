@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Annotated
@@ -7,6 +8,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile
 from lfx.base.agents.utils import safe_cache_get, safe_cache_set
 from lfx.base.mcp.util import update_tools
 from lfx.services.variable.exceptions import RuntimeVariableError
+from pydantic import ValidationError
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
@@ -22,8 +24,11 @@ from langflow.api.v2.files import (
     upload_user_file,
 )
 from langflow.api.v2.schemas import MCPServerConfig
+from langflow.api.validation_errors import REDACTED, redact_validation_errors
 from langflow.logging import logger
 from langflow.services.auth.mcp_encryption import (
+    MCP_SECRET_CONFIG_MAPS,
+    _argv_secret_positions,
     decrypt_mcp_config,
     encrypt_mcp_config,
     redact_mcp_config,
@@ -34,6 +39,7 @@ from langflow.services.database.models.api_key.policy import ensure_api_key_mana
 from langflow.services.deps import get_settings_service, get_shared_component_cache_service, get_storage_service
 from langflow.services.settings.service import SettingsService
 from langflow.services.storage.service import StorageService
+from langflow.services.variable.constants import is_oauth_registration_variable
 
 router = APIRouter(tags=["MCP"], prefix="/mcp")
 
@@ -59,21 +65,63 @@ def is_mcp_servers_locked(settings: object) -> bool:
     return getattr(settings, "mcp_servers_locked", False) is True
 
 
-def ensure_mcp_stdio_access(server_config: dict, current_user: CurrentActiveUser, settings: object) -> None:
-    """Restrict local MCP processes when custom code execution is restricted."""
-    mode = server_config.get("mode")
-    is_stdio = bool(server_config.get("command")) or (isinstance(mode, str) and mode.lower() == "stdio")
+def mcp_stdio_restricted_for_user(current_user: CurrentActiveUser, settings: object) -> bool:
+    """Whether this caller is restricted from launching a local MCP process."""
     code_execution_restricted = (
         getattr(settings, "allow_custom_components", True) is False
         or getattr(settings, "custom_component_admin_only", False) is True
         or getattr(settings, "block_code_interpreter_components", False) is True
     )
 
-    if is_stdio and code_execution_restricted and getattr(current_user, "is_superuser", False) is not True:
+    return code_execution_restricted and getattr(current_user, "is_superuser", False) is not True
+
+
+def ensure_mcp_stdio_access(server_config: dict, current_user: CurrentActiveUser, settings: object) -> None:
+    """Restrict local MCP processes when custom code execution is restricted."""
+    mode = server_config.get("mode")
+    is_stdio = bool(server_config.get("command")) or (isinstance(mode, str) and mode.lower() == "stdio")
+    if is_stdio and mcp_stdio_restricted_for_user(current_user, settings):
         raise HTTPException(
             status_code=403,
             detail="MCP stdio servers are restricted to administrators when custom code execution is restricted.",
         )
+
+
+def _credential_values(config: dict) -> set[str]:
+    """The values redact_mcp_config masks: env and headers values, and ``--headers`` argument values."""
+    args = config.get("args")
+    # A non-string arg fails field validation, so the model validator never quotes an arg.
+    scannable = isinstance(args, list) and all(isinstance(arg, str) for arg in args)
+    values = [args[index] for index in _argv_secret_positions(args)] if scannable else []
+    for name in MCP_SECRET_CONFIG_MAPS:
+        if isinstance(config.get(name), dict):
+            values.extend(config[name].values())
+    return {value for value in values if isinstance(value, str) and value}
+
+
+def validate_mcp_server_config(server_config: dict) -> None:
+    """Reject a config that the create route would reject, before it is stored.
+
+    A merged config carries stored credentials the caller cannot read back, and the generic
+    redaction keeps values shorter than eight characters, so every credential value is cut
+    out of the messages whatever its length.
+    """
+    try:
+        MCPServerConfig.model_validate(server_config)
+    except ValidationError as exc:
+        detail = redact_validation_errors(exc.errors())
+    else:
+        return
+    credentials = _credential_values(server_config)
+    if credentials:
+        # One pass, longest first, so a value containing a shorter one is replaced whole. The marker
+        # is an alternative of its own, so a value that is part of it cannot rewrite one in the message.
+        pattern = re.compile("|".join(map(re.escape, sorted({*credentials, REDACTED}, key=len, reverse=True))))
+        for error in detail:
+            error["msg"] = pattern.sub(REDACTED, error["msg"])
+    # Raised outside the handler, so __context__ cannot keep the ValidationError, whose input
+    # is the decrypted config.
+    raise HTTPException(status_code=422, detail=detail)
 
 
 def _enforce_immutable_server_name(server_name: str, server_config: dict) -> dict:
@@ -153,6 +201,11 @@ async def get_server_list(
     stays a runnable ``mcpServers`` map. ``storage_service`` / ``settings_service``
     are retained for signature compatibility with every caller.
     """
+    rows = await _list_server_rows(current_user, session)
+    return {"mcpServers": {row.name: decrypt_mcp_config(row.config or {}) for row in rows}}
+
+
+async def _list_server_rows(current_user: CurrentActiveUser, session: DbSession):
     _ensure_mcp_management_allowed()
     # Order by created_at so the list is stable and preserves insertion order, matching
     # the legacy file (a dict) that callers and the UI relied on (e.g. the starter
@@ -160,8 +213,7 @@ async def get_server_list(
     result = await session.exec(
         select(MCPServer).where(MCPServer.user_id == current_user.id).order_by(MCPServer.created_at)
     )
-    servers = {row.name: decrypt_mcp_config(row.config or {}) for row in result.all()}
-    return {"mcpServers": servers}
+    return result.all()
 
 
 async def _read_legacy_mcp_file(
@@ -258,13 +310,26 @@ async def get_server(
     if server_list is not None:
         return server_list["mcpServers"].get(server_name)
 
+    row = await _get_server_row(server_name, current_user, session)
+    return decrypt_mcp_config(row.config or {}) if row is not None else None
+
+
+async def get_server_for_execution(
+    server_name: str, current_user: CurrentActiveUser, session: DbSession
+) -> tuple[dict | None, bool]:
+    """Return the stored config and whether it may use account variables."""
+    _ensure_mcp_management_allowed()
+    row = await _get_server_row(server_name, current_user, session)
+    if row is None or not row.config:
+        return None, False
+    return decrypt_mcp_config(row.config), row.allows_variable_resolution
+
+
+async def _get_server_row(server_name: str, current_user: CurrentActiveUser, session: DbSession) -> MCPServer | None:
     result = await session.exec(
         select(MCPServer).where(MCPServer.user_id == current_user.id, MCPServer.name == server_name)
     )
-    row = result.first()
-    if row is None:
-        return None
-    return decrypt_mcp_config(row.config or {})
+    return result.first()
 
 
 # Define a Get servers endpoint
@@ -272,7 +337,7 @@ async def get_server(
 async def get_servers(
     current_user: CurrentActiveUser,
     session: DbSession,
-    storage_service: Annotated[StorageService, Depends(get_storage_service)],
+    storage_service: Annotated[StorageService, Depends(get_storage_service)],  # noqa: ARG001
     settings_service: Annotated[SettingsService, Depends(get_settings_service)],
     *,
     action_count: bool | None = None,
@@ -280,23 +345,26 @@ async def get_servers(
     """Get the list of available servers."""
     import asyncio
 
-    server_list = await get_server_list(current_user, session, storage_service, settings_service)
+    rows = await _list_server_rows(current_user, session)
 
     if not action_count:
-        # Return only the server names, with mode and toolsCount as None
-        return [{"name": server_name, "mode": None, "toolsCount": None} for server_name in server_list["mcpServers"]]
+        return [{"name": row.name, "mode": None, "toolsCount": None} for row in rows]
 
-    for server_config in server_list["mcpServers"].values():
+    configs = {row.name: decrypt_mcp_config(row.config or {}) for row in rows}
+    managed_names = {row.name for row in rows if row.allows_variable_resolution}
+    for server_config in configs.values():
         ensure_mcp_stdio_access(server_config, current_user, settings_service.settings)
 
     # Load variables once: AsyncSession cannot be used concurrently by discovery workers.
     request_variables = {}
+    strict_variables = False
     try:
         from langflow.services.variable.runtime_policy import resolve_runtime_variables
 
         request_variables = await resolve_runtime_variables(
             user_id=current_user.id, session=session, settings=settings_service
         )
+        strict_variables = request_variables is not None
         if request_variables is None:
             from langflow.services.auth import utils as auth_utils
             from langflow.services.database.models.variable.model import Variable
@@ -305,7 +373,7 @@ async def get_servers(
             stmt = select(Variable).where(Variable.user_id == current_user.id)
             variables = list((await session.exec(stmt)).all())
             for variable in variables:
-                if variable.name and variable.value:
+                if variable.name and variable.value and not is_oauth_registration_variable(variable.name):
                     # Legacy Generic rows may still be encrypted. Preserve the
                     # historical discovery behavior for unmanaged accounts.
                     try:
@@ -320,20 +388,29 @@ async def get_servers(
     except Exception as e:  # noqa: BLE001
         await logger.awarning(f"Failed to load global variables for MCP server test: {e}")
 
+    request_variables = {
+        name: value for name, value in request_variables.items() if not is_oauth_registration_variable(name)
+    }
+
     async def check_server(server_name: str) -> dict:
+        """Discover tools with the variable scope of the saved server.
+
+        A deployment policy limits a bound account to its approved variables, so every
+        server of that account resolves from them, as it does when a flow runs.
+        """
+        server_variables = request_variables if strict_variables or server_name in managed_names else None
         server_info: dict[str, str | int | None] = {"name": server_name, "mode": None, "toolsCount": None}
         async with discovery_clients() as (mcp_stdio_client, mcp_streamable_http_client):
             try:
                 mode, tool_list, _ = await update_tools(
                     server_name=server_name,
-                    server_config=server_list["mcpServers"][server_name],
+                    server_config=configs[server_name],
                     mcp_stdio_client=mcp_stdio_client,
                     mcp_streamable_http_client=mcp_streamable_http_client,
-                    request_variables=request_variables,
-                    # These are read straight from the variable table above, so they are the
-                    # DB-backed set the URL is allowed to resolve from.
-                    url_variables=request_variables,
+                    request_variables=server_variables,
+                    url_variables=server_variables,
                     current_user_id=current_user.id,
+                    strict_variables=strict_variables,
                 )
                 server_info["mode"] = mode.lower()
                 server_info["toolsCount"] = len(tool_list)
@@ -382,7 +459,7 @@ async def get_servers(
         return server_info
 
     return await run_server_checks(
-        list(server_list["mcpServers"]),
+        list(configs),
         check_server,
         timeout=settings_service.settings.mcp_server_timeout,
     )
@@ -404,7 +481,7 @@ async def get_server_endpoint(
 
 
 def _derive_transport(config: dict) -> str | None:
-    """Best-effort transport label stored alongside the row (informational)."""
+    """Label the transport for servers saved through the MCP server manager."""
     if config.get("command"):
         return "stdio"
     return config.get("type") or ("streamable-http" if config.get("url") else None)
@@ -536,6 +613,7 @@ async def update_server(
             previous = decrypt_mcp_config(existing.config or {})
             resolved_config = _restore_config_secrets(server_config, previous)
             merged = {**previous, **resolved_config}
+            validate_mcp_server_config(merged)
             ensure_mcp_stdio_access(merged, current_user, settings)
             updated = await session.execute(
                 update(MCPServer)

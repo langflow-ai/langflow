@@ -1,0 +1,382 @@
+# Langflow 1.14.x
+
+> Langflow is a low-code app builder for RAG and multi-agent AI applications. This file maps the 1.14.x documentation.
+
+Generated from the docs version snapshot. Do not edit by hand.
+
+## Reference
+
+- [Component catalog](https://docs.langflow.org/llms/1.14.0/components.md): Component types, inputs, and outputs for Langflow 1.14.x.
+- [OpenAPI specification](https://docs.langflow.org/llms/1.14.0/openapi.json): HTTP API for Langflow 1.14.x.
+
+## Build
+
+### Get started
+
+- [About Langflow](https://docs.langflow.org): Langflow is an open-source, Python-based, customizable framework for building AI applications.
+- [Install Langflow](https://docs.langflow.org/get-started-installation): Langflow can be installed in multiple ways.
+- [Quickstart](https://docs.langflow.org/get-started-quickstart): Get started with Langflow by loading a template flow, running it, and then calling it with the Workflow API at `POST /api/v2/workflows`.
+
+#### Tutorials
+
+- [Create a vector RAG chatbot](https://docs.langflow.org/chat-with-rag): This tutorial demonstrates how you can use Langflow to create a chatbot application that uses Retrieval Augmented Generation (RAG) to embed your data as vectors in a vector database, and then chat with the data.
+- [Create a chatbot that can ingest files](https://docs.langflow.org/chat-with-files): This tutorial shows you how to build a chatbot that can read and answer questions about files you upload, such as meeting notes or job applications.
+- [Connect applications to agents](https://docs.langflow.org/agent-tutorial): This tutorial shows you how to connect a JavaScript application to a [Langflow agent](/agents).
+- [Connect to MCP servers from your application](https://docs.langflow.org/mcp-tutorial): This tutorial shows you how to connect MCP servers to your applications using Langflow's [**MCP Tools** component](/mcp-client).
+
+### Flows
+
+- [Use the visual editor](https://docs.langflow.org/concepts-overview): You use Langflow's visual editor to create, test, and share flows, which are functional representations of application workflows.
+- [Build flows](https://docs.langflow.org/concepts-flows): A _flow_ is a functional representation of an application workflow.
+- [Concurrent editing](https://docs.langflow.org/concurrent-editing): When you edit the same flow in more than one place, Langflow prevents one save from silently replacing another.
+
+#### Run flows
+
+- [Trigger flows with the Langflow API](https://docs.langflow.org/concepts-publish): After you build a flow, you probably want to run it within an application, such as a chatbot within a mobile app or website.
+- [Trigger flows with webhooks](https://docs.langflow.org/webhook): You can use the **Webhook** component to start a flow run in response to an external event.
+- [Human-in-the-Loop](https://docs.langflow.org/human-in-the-loop): Human-in-the-Loop (HITL) pauses a flow, creates a checkpoint, and waits for a human decision.
+- [Test flows](https://docs.langflow.org/concepts-playground): Langflow's **Playground** is a dynamic interface you can use to test your LLM-based flows in real-time.
+- [Evaluate flows](https://docs.langflow.org/evaluations): As of Langflow version 1.14.0, evaluations are enabled by default.
+- [Import and export flows](https://docs.langflow.org/concepts-flows-import): You can export flows to transfer them between Langflow instances, share them with others, or create backups.
+- [Build flows and components with Langflow Assistant](https://docs.langflow.org/langflow-assistant): Langflow Assistant is an in-app virtual assistant pane accessible from the canvas toolbar.
+
+### Agents
+
+- [Use Langflow agents](https://docs.langflow.org/agents): Langflow's [**Agent** component](/components-agents) is critical for building agent flows.
+- [Configure tools for agents](https://docs.langflow.org/agents-tools): By default, [Langflow agents](/agents) only include the functionality built-in to their base LLM.
+- [Use Langflow as an A2A server](https://docs.langflow.org/a2a-server): As of Langflow 1.11.x, A2A support is **off** by default.
+
+### Model Context Protocol (MCP)
+
+- [Use Langflow as an MCP client](https://docs.langflow.org/mcp-client): Langflow integrates with the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/introduction) as both an MCP server and an MCP client.
+- [Use Langflow as an MCP server](https://docs.langflow.org/mcp-server): Langflow integrates with the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/introduction) as both an MCP server and an MCP client.
+- [Langflow MCP Client for coding agents](https://docs.langflow.org/langflow-mcp-client): Connect coding agents such as **Bob (IBM)** and **Claude Code** to a Langflow instance so they can build and run flows over MCP.
+- [Connect an Astra DB MCP server to Langflow](https://docs.langflow.org/mcp-component-astra): This guide demonstrates how to [use Langflow as an MCP client](/mcp-client) by using the **MCP Tools** component to run a [DataStax Astra DB MCP server](https://github.com/datastax/astra-db-mcp) in an agent flow.
+
+## Develop & Deploy
+
+### Develop
+
+#### Authentication and authorization
+
+- [Authentication and authorization overview](https://docs.langflow.org/authentication-overview): Langflow uses *authentication* to verify who a user is before granting access, and *authorization* to control what an authenticated user is allowed to do.
+- [API keys and authentication](https://docs.langflow.org/api-keys-and-authentication): This page documents Langflow's built-in authentication, including user accounts, Langflow API keys, and the environment variables that control access to your server.
+- [External authentication](https://docs.langflow.org/external-authentication): External authentication lets an upstream identity provider, OIDC proxy, or corporate SSO gateway handle login.
+- [Authorization](https://docs.langflow.org/authorization): Role-based access control on this page requires a plugin.
+- [Audit logging](https://docs.langflow.org/audit-logging): Audit logging records an append-only history of flow and project changes: who made the change, which resource it was, when it happened, and whether it succeeded.
+- [Administer users and teams with the API and CLI](https://docs.langflow.org/admin-api-cli): Langflow provides a command-line interface for administering user, team, role, and role assignment.
+- [Connections](https://docs.langflow.org/connections): A **Connection** is a reusable credential that your flows can take scoped actions with.
+- [Configure connection OAuth](https://docs.langflow.org/connection-oauth): Langflow's connection broker authorizes Google, Microsoft, and Slack registrations, stores tokens in encrypted connection records, and refreshes them in the worker that uses them.
+- [Configure Langflow for Microsoft Entra](https://docs.langflow.org/entra-app-registration): Connect Microsoft 365 to Langflow with an app registration you create in Microsoft Entra, which Langflow stores on the Langflow server.
+- [Install custom dependencies](https://docs.langflow.org/install-custom-dependencies): Langflow provides optional dependency groups and support for custom dependencies to extend Langflow functionality.
+- [Global variables](https://docs.langflow.org/configuration-global-variables): Use global variables to store and reuse credentials and generic values across all of your flows.
+- [Environment variables](https://docs.langflow.org/environment-variables): In general, environment variables, like `LANGFLOW_PORT` or `LANGFLOW_LOG_LEVEL`, configure how Langflow runs.
+
+#### Storage and memory
+
+- [Manage files](https://docs.langflow.org/concepts-file-management): Each Langflow server has a file management system where you can store files that you want to use in your flows.
+- [Manage memory](https://docs.langflow.org/memory): Langflow provides flexible memory management options for storage and retrieval of data relevant to your flows and your Langflow server.
+- [Use Session IDs](https://docs.langflow.org/session-id): Session ID is a unique identifier for client/server connections.
+- [Configure an external PostgreSQL database](https://docs.langflow.org/configuration-custom-database): Langflow's default database is [SQLite](https://www.sqlite.org/docs.html), but you can configure Langflow to use PostgreSQL instead.
+- [Database migrations](https://docs.langflow.org/database-migrations): Langflow stores application data such as flows, users, and API keys in a SQL database.
+- [Database guide for enterprise administrators](https://docs.langflow.org/enterprise-database-guide): The Langflow database stores data that is essential for more Langflow operations, including startup, flow execution, user interactions, and administrative tasks.
+- [Manage vector data](https://docs.langflow.org/knowledge): Vector data is critical to AI applications.
+- [Upgrade Knowledge and Memory storage](https://docs.langflow.org/knowledge-storage-upgrade): Langflow 1.13 stores local knowledge bases and memory bases in SQLite.
+- [Manage memory bases](https://docs.langflow.org/memory-bases): A memory base stores the long-term chat history for a Langflow agent in a vectorized format, enabling semantic retrieval of past conversations across sessions.
+
+#### Observability
+
+- [Logs](https://docs.langflow.org/logging): Langflow produces logs for individual flows and the Langflow application itself using the [structlog](https://www.structlog.org) library for logging.
+- [OpenTelemetry](https://docs.langflow.org/observability-opentelemetry): Langflow emits OpenTelemetry traces, metrics, and logs describing the health of the Langflow service itself: request rate, error rate, duration, runtime health, and one span per flow run.
+- [New Relic](https://docs.langflow.org/observability-new-relic): New Relic accepts OpenTelemetry data over OTLP, so Langflow exports to it with configuration only and no vendor code.
+- [Instana](https://docs.langflow.org/observability-instana): Instana accepts OpenTelemetry data over OTLP, so Langflow exports to it with configuration only and no vendor code.
+- [Grafana Loki](https://docs.langflow.org/observability-grafana-loki): This demonstration scrapes Langflow log files with [Grafana Alloy](https://grafana.com/oss/alloy/), and then sends JSON logs to [Grafana Loki](https://grafana.com/oss/loki/) to be viewed in a Grafana dashboard.
+- [Traces](https://docs.langflow.org/traces): Langflow’s **Traces** feature records detailed execution traces for your flows and components so that you can debug issues, measure latency, and track token usage without relying on external observability services.
+
+#### LLM tracing
+
+- [Arize](https://docs.langflow.org/integrations-arize): [Arize AI](https://arize.com/?utm_source=langflow-docs&utm_medium=partner&utm_campaign=partner-docs&utm_content=integrations-arize) provides observability and evaluation for LLM applications and AI agents using [OpenTelemetry](https://op...
+- [Langfuse](https://docs.langflow.org/integrations-langfuse): [Langfuse](https://langfuse.com) is an open-source platform for LLM observability.
+- [LangSmith](https://docs.langflow.org/integrations-langsmith): LangSmith is a full-lifecycle DevOps service from LangChain that provides monitoring and observability.
+- [LangWatch](https://docs.langflow.org/integrations-langwatch): [LangWatch](https://app.langwatch.ai/) is an all-in-one LLMOps platform for monitoring, observability, analytics, evaluations and alerting for getting user insights and improve your LLM workflows.
+- [Openlayer](https://docs.langflow.org/integrations-openlayer): [Openlayer](https://www.openlayer.com/) is a testing and evaluation platform for LLM applications.
+- [Opik](https://docs.langflow.org/integrations-opik): [Opik](https://www.comet.com/site/products/opik/) is an open-source platform designed for evaluating, testing, and monitoring large language model (LLM) applications.
+- [Traceloop](https://docs.langflow.org/integrations-instana-traceloop): Traceloop SDK is a lightweight instrumentation toolkit designed for LLM applications.
+- [Telemetry](https://docs.langflow.org/contributing-telemetry): Langflow uses installation-scoped telemetry and pseudonymous authenticated product-usage telemetry to collect statistics about feature usage and performance.
+- [Use Langflow data types](https://docs.langflow.org/data-types): Langflow components are designed to accept and produce specific types of inputs and outputs.
+- [Use speech input](https://docs.langflow.org/concepts-voice-mode): The <Icon name="Mic" aria-hidden="true"/> **Microphone** button in the **Playground** transcribes speech into the chat input.
+- [Use the Langflow CLI](https://docs.langflow.org/configuration-cli): The Langflow command line interface is the main interface for managing and running the Langflow server.
+
+### Deploy
+
+- [Langflow deployment overview](https://docs.langflow.org/deployment-overview): This section includes the different ways to bring your locally-built flows to the world.
+- [Migrate to a new instance](https://docs.langflow.org/instance-migration): The instance migration workflow moves users, flows, files, and knowledge bases from one Langflow instance to another.
+- [Check flows before an upgrade](https://docs.langflow.org/upgrade-check): Run `langflow upgrade-check` from the release you are upgrading to, before you upgrade the server.
+- [Maintenance mode](https://docs.langflow.org/maintenance-mode): In **Settings > Upgrade compatibility**, go to **Database maintenance** at the top of the page.
+- [Deploy a public Langflow server](https://docs.langflow.org/deployment-public-server): By default, your Langflow server at `http://localhost:7860` isn't exposed to the public internet.
+- [Deploy Langflow with Nginx and SSL](https://docs.langflow.org/deployment-nginx-ssl): Deploy Langflow on a Linux-based server using Nginx as a reverse proxy, Let's Encrypt for SSL certificates, and Certbot for automated certificate management.
+- [Deploy flows on watsonx Orchestrate](https://docs.langflow.org/deployment-wxo): As of Langflow 1.10.x, the IBM watsonx Orchestrate deployments feature is behind a feature flag.
+
+#### Containerized deployments
+
+- [Containerize a Langflow application](https://docs.langflow.org/develop-application): Podman can be used instead of Docker for all commands shown here.
+- [Langflow Docker images](https://docs.langflow.org/deployment-docker): Podman can be used instead of Docker for all commands shown here.
+- [Choose a Langflow image](https://docs.langflow.org/deployment/docker-image-profiles): Langflow publishes three application image profiles from `docker/build_and_push.Dockerfile` (`base`, `full`, and `full-bundles`).
+- [Downstream bundle profiles](https://docs.langflow.org/deployment/downstream-bundle-profiles): Downstream Langflow application images must select their provider inventory at image-build time.
+- [Deploy Langflow on a remote server](https://docs.langflow.org/deployment-caddyfile): Learn how to deploy Langflow on your own remote server with secure web access.
+
+#### Kubernetes
+
+- [Deployment architecture](https://docs.langflow.org/deployment-architecture): There are two broad types of Langflow deployments:
+- [Best practices](https://docs.langflow.org/deployment-prod-best-practices): This guide provides best practices for deploying Langflow in production environments on Kubernetes.
+- [Deploy in development](https://docs.langflow.org/deployment-kubernetes-dev): The [Langflow integrated development environment (IDE) Helm chart](https://github.com/langflow-ai/langflow-helm-charts/tree/main/charts/langflow-ide) is designed to provide a complete environment for developers to create, test, and debug...
+- [Deploy in production](https://docs.langflow.org/deployment-kubernetes-prod): The [Langflow runtime Helm chart](https://github.com/langflow-ai/langflow-helm-charts/blob/main/charts/langflow-runtime) is tailored for deploying applications in a production environment.
+
+#### Cloud platforms
+
+- [Google Cloud Platform](https://docs.langflow.org/deployment-gcp): This guide demonstrates how to deploy Langflow on [Google Cloud Platform](https://console.cloud.google.com/) with a Cloud Shell script that walks through the process of setting up a Debian-based VM with the Langflow package, Nginx, and t...
+- [Hugging Face Spaces](https://docs.langflow.org/deployment-hugging-face-spaces): This guide explains how to deploy Langflow on [Hugging Face Spaces](https://huggingface.co/spaces/).
+- [Railway](https://docs.langflow.org/deployment-railway): This guide explains how to [deploy Langflow on Railway](https://railway.com/?utm_medium=integration&utm_source=docs&utm_campaign=langflow), a cloud infrastructure platform that provides auto-deploy, managed databases, and automatic scaling.
+- [Render](https://docs.langflow.org/deployment-render): This guide explains how to deploy Langflow on [Render](https://render.com/), a cloud platform for deploying web applications and APIs.
+- [Deploy Langflow with multiple workers](https://docs.langflow.org/deployment-multi-worker): By default, Langflow runs with a single worker process and stores build job state in memory.
+- [Deploy Langflow trigger listeners](https://docs.langflow.org/deployment-trigger-listeners): Some triggers need Langflow to call out and hold a connection, or to poll a provider.
+- [Receive provider events with trigger webhooks](https://docs.langflow.org/deployment-trigger-webhooks): A trigger runs a flow when something happens outside Langflow.
+- [Block custom components](https://docs.langflow.org/deployment-block-custom-components): Custom components and the component code editor allow Langflow users to create and execute Python code in the Langflow runtime.
+- [Sandbox backends](https://docs.langflow.org/sandbox-backends): `LANGFLOW_SANDBOX_BACKEND` names the backend that runs code for the [**Python Interpreter**](../Components/python-interpreter.mdx) Component and the legacy **Python REPL** tool.
+- [Restrict API tweaks](https://docs.langflow.org/deployment-tweaks-policy): When an application runs a flow through the Langflow API, the request can include `tweaks`, one-time overrides of component settings for that run.
+- [Security](https://docs.langflow.org/security): The Langflow UI is an IDE and code execution platform, which means that Langflow is inherently capable of executing arbitrary, developer-provided code.
+
+### LFX
+
+- [About LFX](https://docs.langflow.org/lfx-overview): **LFX** (Langflow Executor) is a lightweight CLI and Python library for running Langflow flows without the full Langflow application.
+- [Install LFX](https://docs.langflow.org/lfx-install): LFX can be installed from PyPI, cloned from the Langflow repository, or run without installing using `uvx`.
+- [Run flows with LFX](https://docs.langflow.org/lfx-run): `lfx run` executes a flow once and streams the results to `stdout`.
+- [Start components when their inputs are ready](https://docs.langflow.org/lfx-dependency-ready): LFX normally runs a graph one layer at a time.
+- [Serve flows with LFX](https://docs.langflow.org/lfx-serve): `lfx serve` starts a FastAPI server that exposes your flows as HTTP API endpoints at `POST /flows/{flow_id}/run`.
+- [Resolve connections in headless LFX](https://docs.langflow.org/lfx-connections): A flow stores a **connection reference**, such as `google/work`, in place of a credential.
+- [Pre-warm LFX](https://docs.langflow.org/lfx-prewarm): `lfx prewarm` pre-warms core component imports and, optionally, specific flows so the first build or run after a fork or snapshot skips the cold lazy-import cost.
+- [Build flows with the LFX MCP server](https://docs.langflow.org/lfx-mcp): Use `lfx-mcp` to connect a coding agent to a running Langflow instance, and then build, validate, and run flows from your terminal.
+- [Flow DevOps Toolkit SDK](https://docs.langflow.org/flow-devops-sdk): Use the Flow DevOps Toolkit SDK to version, test, and deploy your flows.
+- [LFX and Langflow version compatibility](https://docs.langflow.org/lfx-compatibility): Langflow and LFX are versioned together on the same `major.minor` line, so you can always tell which LFX release runs which flows.
+
+## Reference
+
+### Components reference
+
+- [Components overview](https://docs.langflow.org/concepts-components): Components are the building blocks of your flows.
+
+#### Core components
+
+#### Input / Output
+
+- [Chat Input and Output](https://docs.langflow.org/chat-input-and-output): **Chat Input and Output** components are required to chat with your flow in the **Playground**.
+- [Webhook](https://docs.langflow.org/component-webhook): The **Webhook** component defines a webhook trigger that runs a flow when it receives an HTTP POST request.
+
+#### Processing
+
+- [Data Operations](https://docs.langflow.org/operations): Prior to Langflow 1.11.0, text, JSON, and table processing were handled by separate **Text Operations**, **JSON Operations**, and **Table Operations** components.
+- [Dynamic Create Data](https://docs.langflow.org/dynamic-create-data): The **Dynamic Create Data** component creates a [`JSON`](/data-types#json) object or [`Message`](/data-types#message) with configurable fields.
+- [Parser](https://docs.langflow.org/parser): The **Parser** component extracts text from structured data (`Table` or `JSON`) using a template or direct stringification.
+- [Split Text](https://docs.langflow.org/split-text): The **Split Text** component splits data into chunks based on parameters like chunk size and separator.
+- [Type Convert](https://docs.langflow.org/type-convert): The **Type Convert** component converts data from one type to another.
+
+#### Data Source
+
+- [API Request](https://docs.langflow.org/api-request): The **API Request** component constructs and sends HTTP requests using URLs or curl commands:
+- [Mock Data](https://docs.langflow.org/mock-data): The **Mock Data** component generates sample data for testing and development.
+- [URL](https://docs.langflow.org/url): The **URL** component fetches content from one or more URLs, processes the content, and returns it in various formats.
+- [Web Search](https://docs.langflow.org/web-search): The **Web Search** component consolidates the **Web Search**, **News Search**, and **RSS Reader** components into a single component with tabs for different search modes.
+
+#### Files and Knowledge
+
+- [File System](https://docs.langflow.org/file-system): The **File System** component provides sandboxed filesystem access for agents.
+- [Knowledge Base](https://docs.langflow.org/knowledge-base): A Langflow knowledge base is a vector database that stores embeddings for use in your flows.
+- [Memory Base](https://docs.langflow.org/memory-base): A memory base is a per-flow vector store that automatically ingests conversation messages after each flow run.
+- [Read File](https://docs.langflow.org/read-file): In Langflow version 1.7.0, this component was renamed from **File** to **Read File**.
+- [Write File](https://docs.langflow.org/write-file): In Langflow version 1.7.0, this component was renamed from **Save File** to **Write File**.
+
+#### Flow Controls
+
+- [If-Else](https://docs.langflow.org/if-else): The **If-Else** component is a conditional router that routes messages by comparing two strings.
+- [Human Input](https://docs.langflow.org/human-input): The **Human Input** component pauses a flow so a human can review content and choose an action.
+- [Loop](https://docs.langflow.org/loop): The **Loop** component iterates over a list of input by passing individual items to other components attached at the **Item** output port until there are no items left to process.
+- [Notify and Listen](https://docs.langflow.org/notify-and-listen): The **Notify** and **Listen** components are used together.
+- [Run Flow](https://docs.langflow.org/run-flow): The **Run Flow** component runs another Langflow flow as a subprocess of the current flow.
+
+#### LLM Operations
+
+- [Batch Run](https://docs.langflow.org/batch-run): The **Batch Run** component runs a language model over _each row of one text column_ in a [`Table`](/data-types#table), and then returns a new `Table` with the original text and an LLM response.
+- [Decision Model](https://docs.langflow.org/decision-model): A **decision model** answers one fixed question about some text with probabilities instead of generated text.
+- [Guardrails](https://docs.langflow.org/guardrails): **Guardrails** checks text for unsafe or sensitive content.
+- [Policies (Beta)](https://docs.langflow.org/policies): The **Policies** component leverages [ToolGuard](https://github.com/AgentToolkit/toolguard) to automatically generate guard code that validates tool execution against defined business policies.
+- [LLM Selector](https://docs.langflow.org/llm-selector): Prior to Langflow 1.7, this component was called the **LLM Router**.
+- [Smart Router](https://docs.langflow.org/smart-router): The **Smart Router** component is a model-powered variation of the [**If-Else** component](/if-else).
+- [Smart Transform](https://docs.langflow.org/smart-transform): This component has been renamed multiple times.
+- [Structured Output](https://docs.langflow.org/structured-output): The **Structured Output** component uses an LLM to transform any input into structured data (`JSON` or `Table`) using natural language formatting instructions and an output schema definition.
+
+#### Models and Agents
+
+- [Language Model](https://docs.langflow.org/components-models): Language model components in Langflow generate text using a specified Large Language Model (LLM).
+- [Prompt Template](https://docs.langflow.org/components-prompts): Use the **Prompt Template** core component to create a _prompt_ that supplies instructions and context to an LLM or agent, separate from other input like chat messages and file uploads.
+- [Agents](https://docs.langflow.org/components-agents): Langflow's **Agent** component is critical for building agent flows.
+- [A2A Agent](https://docs.langflow.org/a2a-agent-component): As of Langflow 1.11.x, A2A support is **off** by default.
+- [MCP Tools](https://docs.langflow.org/mcp-tools): The **MCP Tools** component connects to a Model Context Protocol (MCP) server and exposes the MCP server's functions as tools for Langflow agents to use to respond to input.
+- [Embedding Model](https://docs.langflow.org/components-embedding-models): Embedding model components in Langflow generate text embeddings using a specified Large Language Model (LLM).
+- [Message History](https://docs.langflow.org/message-history): The **Message History** component provides combined chat history and message storage functionality.
+
+#### Utilities
+
+- [Calculator](https://docs.langflow.org/calculator): The **Calculator** component performs basic arithmetic operations on mathematical expressions.
+- [Current Date](https://docs.langflow.org/current-date): The **Current Date** component returns the current date and time in a selected timezone.
+- [Python Interpreter](https://docs.langflow.org/python-interpreter): This component allows you to execute Python code with imported packages.
+- [SQL Database](https://docs.langflow.org/sql-database): The **SQL Database** component executes SQL queries on [SQLAlchemy-compatible databases](https://docs.sqlalchemy.org/en/20/).
+- [Legacy core components](https://docs.langflow.org/legacy-core-components): Legacy components are no longer supported and can be removed in a future release.
+
+#### Bundles
+
+- [About bundles](https://docs.langflow.org/components-bundle-components): Bundles contain custom components that support specific third-party integrations with Langflow.
+- [Agentics](https://docs.langflow.org/bundles-agentics): The Agentics components are deprecated and can't run in this version of Langflow, because the `agentics-py` SDK they depend on can't be installed alongside Langflow.
+- [AI/ML API](https://docs.langflow.org/bundles-aiml): This provider is an extra of the `lfx-bundles` metapackage.
+- [Amazon](https://docs.langflow.org/bundles-amazon): This page describes the components that are available in the **Amazon** bundle.
+- [Anthropic](https://docs.langflow.org/bundles-anthropic): This page describes the components that are available in the **Anthropic** bundle.
+- [Apify](https://docs.langflow.org/bundles-apify): This provider is an extra of the `lfx-bundles` metapackage.
+- [arXiv](https://docs.langflow.org/bundles-arxiv): This page describes the components that are available in the **arXiv** bundle.
+- [AssemblyAI](https://docs.langflow.org/bundles-assemblyai): This provider is an extra of the `lfx-bundles` metapackage.
+- [Azure](https://docs.langflow.org/bundles-azure): This page describes the components that are available in the **Azure** bundle.
+- [Baidu](https://docs.langflow.org/bundles-baidu): This provider is an extra of the `lfx-bundles` metapackage.
+- [Bing](https://docs.langflow.org/bundles-bing): This provider is an extra of the `lfx-bundles` metapackage.
+- [Cassandra](https://docs.langflow.org/bundles-cassandra): This provider is an extra of the `lfx-bundles` metapackage.
+- [Cleanlab](https://docs.langflow.org/bundles-cleanlab): This provider is an extra of the `lfx-bundles` metapackage.
+- [Code Agents](https://docs.langflow.org/bundles-codeagents): These components require a separate manual OpenDsStar installation, described in [Prerequisites](#prerequisites).
+- [ClickHouse](https://docs.langflow.org/bundles-clickhouse): This provider is an extra of the `lfx-bundles` metapackage.
+- [Cloudflare](https://docs.langflow.org/bundles-cloudflare): This provider is an extra of the `lfx-bundles` metapackage.
+- [Cohere](https://docs.langflow.org/bundles-cohere): This page describes the components that are available in the **Cohere** bundle.
+- [CometAPI](https://docs.langflow.org/bundles-cometapi): [Bundles](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+- [Composio](https://docs.langflow.org/bundles-composio): This provider is an extra of the `lfx-bundles` metapackage.
+- [IBM Confluent](https://docs.langflow.org/bundles-confluent): This page describes the components that are available in the **IBM Confluent** bundle, and the zero-code ways to connect Langflow flows to Confluent that work with the components you already have.
+- [Confluence Cloud components](https://docs.langflow.org/bundles-confluence): The Confluence Cloud bundle reads, creates, and updates published pages.
+- [Couchbase](https://docs.langflow.org/bundles-couchbase): This provider is an extra of the `lfx-bundles` metapackage.
+- [CUGA](https://docs.langflow.org/bundles-cuga): These components require a [torch opt-in install](/components-bundle-components#torch-opt-in).
+- [DataStax](https://docs.langflow.org/bundles-datastax): This page describes the components that are available in the **DataStax** bundle, including components that read and write to Astra DB databases.
+- [DeepSeek](https://docs.langflow.org/bundles-deepseek): This provider is an extra of the `lfx-bundles` metapackage.
+- [Discord components](https://docs.langflow.org/bundles-discord): The Discord bundle provides bot message actions and message or mention triggers.
+- [Docling](https://docs.langflow.org/bundles-docling): Langflow integrates with [Docling](https://docling-project.github.io/docling/) through a bundle of components for parsing and chunking documents.
+- [DuckDuckGo](https://docs.langflow.org/bundles-duckduckgo): This page describes the components that are available in the **DuckDuckGo** bundle.
+- [Elastic](https://docs.langflow.org/bundles-elastic): This provider is an extra of the `lfx-bundles` metapackage.
+- [EmpirioLabs AI](https://docs.langflow.org/bundles-empiriolabs): [Bundles](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+- [Exa](https://docs.langflow.org/bundles-exa): This page describes the components that are available in the **Exa** bundle.
+- [FAISS](https://docs.langflow.org/bundles-faiss): This provider is an extra of the `lfx-bundles` metapackage.
+- [Figranium](https://docs.langflow.org/bundles-figranium): This provider is an extra of the `lfx-bundles` metapackage.
+- [File Processing](https://docs.langflow.org/bundles-files-ingestion): This provider is an extra of the `lfx-bundles` metapackage.
+- [Firecrawl](https://docs.langflow.org/bundles-firecrawl): This page describes the components that are available in the **Firecrawl** bundle.
+- [Glean](https://docs.langflow.org/bundles-glean): This provider is an extra of the `lfx-bundles` metapackage.
+- [GitHub components](https://docs.langflow.org/bundles-github): The **GitHub** components use a [Connection](./connections) to GitHub.com.
+- [GitLab components](https://docs.langflow.org/bundles-gitlab): The GitLab bundle reads projects and reads, creates, updates, and comments on issues and merge requests.
+- [Google components](https://docs.langflow.org/bundles-google): This page describes the components that are available in the **Google** bundle.
+- [Groq](https://docs.langflow.org/bundles-groq): This provider is an extra of the `lfx-bundles` metapackage.
+- [Hugging Face](https://docs.langflow.org/bundles-huggingface): This provider is an extra of the `lfx-bundles` metapackage.
+- [IBM](https://docs.langflow.org/bundles-ibm): The **IBM** bundle provides access to IBM watsonx.ai models for text and embedding generation, IBM watsonx.data (Presto SQL and the watsonx.data remote MCP server), and an IBM Db2 Vector Store.
+- [Icosa Computing](https://docs.langflow.org/bundles-icosacomputing): This provider is an extra of the `lfx-bundles` metapackage.
+- [Jira Cloud components](https://docs.langflow.org/bundles-jira): The **Jira Cloud** components provide five issue actions and three polling triggers.
+- [Keenable](https://docs.langflow.org/bundles-keenable): This provider is an extra of the `lfx-bundles` metapackage.
+- [LangChain](https://docs.langflow.org/bundles-langchain): This provider is an extra of the `lfx-bundles` metapackage.
+- [LiteLLM](https://docs.langflow.org/bundles-lite-llm): This provider is an extra of the `lfx-bundles` metapackage.
+- [LM Studio](https://docs.langflow.org/bundles-lmstudio): This provider is an extra of the `lfx-bundles` metapackage.
+- [MariTalk](https://docs.langflow.org/bundles-maritalk): This provider is an extra of the `lfx-bundles` metapackage.
+- [Mem0](https://docs.langflow.org/bundles-mem0): This provider is an extra of the `lfx-bundles` metapackage.
+- [Microsoft 365 components](https://docs.langflow.org/bundles-microsoft): This page describes the components available in the **Microsoft 365** bundle.
+- [Milvus](https://docs.langflow.org/bundles-milvus): This provider is an extra of the `lfx-bundles` metapackage.
+- [MistralAI](https://docs.langflow.org/bundles-mistralai): This provider is an extra of the `lfx-bundles` metapackage.
+- [MongoDB](https://docs.langflow.org/bundles-mongodb): This provider is an extra of the `lfx-bundles` metapackage.
+- [MrScraper](https://docs.langflow.org/bundles-mrscraper): This provider is an extra of the `lfx-bundles` metapackage.
+- [NextPlaid](https://docs.langflow.org/bundles-nextplaid): The **NextPlaid** bundle provides multi-vector ColBERT-style retrieval for Langflow through a running [NextPlaid](https://github.com/meetdoshi90/next-plaid) server.
+- [Notion](https://docs.langflow.org/bundles-notion): This provider is an extra of the `lfx-bundles` metapackage.
+- [Novita](https://docs.langflow.org/bundles-novita): This provider is an extra of the `lfx-bundles` metapackage.
+- [NVIDIA](https://docs.langflow.org/bundles-nvidia): This provider is an extra of the `lfx-bundles` metapackage.
+- [Ollama](https://docs.langflow.org/bundles-ollama): This page describes the components that are available in the **Ollama** bundle.
+- [Olostep](https://docs.langflow.org/bundles-olostep): This provider is an extra of the `lfx-bundles` metapackage.
+- [OpenAI](https://docs.langflow.org/bundles-openai): This page describes the components that are available in the **OpenAI** bundle.
+- [OpenAI Compatible](https://docs.langflow.org/bundles-openai-compatible): The **OpenAI Compatible** bundle includes **no components**.
+- [OpenRouter](https://docs.langflow.org/bundles-openrouter): This provider is an extra of the `lfx-bundles` metapackage.
+- [Oracle](https://docs.langflow.org/bundles-oracle): This page describes the components that are available in the **Oracle** bundle.
+- [OrcaRouter](https://docs.langflow.org/bundles-orcarouter): This provider is an extra of the `lfx-bundles` metapackage.
+- [Paddle](https://docs.langflow.org/bundles-paddle): This page describes the components that are available in the **Paddle** bundle.
+- [Perplexity](https://docs.langflow.org/bundles-perplexity): This provider is an extra of the `lfx-bundles` metapackage.
+- [pgvector](https://docs.langflow.org/bundles-pgvector): This provider is an extra of the `lfx-bundles` metapackage.
+- [Pinecone](https://docs.langflow.org/bundles-pinecone): This provider is an extra of the `lfx-bundles` metapackage.
+- [Plivo](https://docs.langflow.org/bundles-plivo): [Plivo](https://www.plivo.com/?utm_source=github&utm_medium=oss&utm_campaign=langflow-plivo) is a cloud communications platform that provides SMS messaging, voice calling, and phone number lookup APIs.
+- [PopNow](https://docs.langflow.org/bundles-popnow): This provider is an extra of the `lfx-bundles` metapackage.
+- [Qdrant](https://docs.langflow.org/bundles-qdrant): This provider is an extra of the `lfx-bundles` metapackage.
+- [Redis](https://docs.langflow.org/bundles-redis): This provider is an extra of the `lfx-bundles` metapackage.
+- [Salesforce components](https://docs.langflow.org/bundles-salesforce): The Salesforce bundle provides three record actions and one record change trigger through REST API v66.0.
+- [SambaNova](https://docs.langflow.org/bundles-sambanova): This provider is an extra of the `lfx-bundles` metapackage.
+- [SearchApi](https://docs.langflow.org/bundles-searchapi): This provider is an extra of the `lfx-bundles` metapackage.
+- [Serper](https://docs.langflow.org/bundles-serper): This provider is an extra of the `lfx-bundles` metapackage.
+- [Serping API](https://docs.langflow.org/bundles-serpingapi): This page describes the components that are available in the **Serping API** bundle.
+- [Serply](https://docs.langflow.org/bundles-serply): This page describes the components that are available in the **Serply** bundle.
+- [ServiceNow components](https://docs.langflow.org/bundles-servicenow): The ServiceNow bundle provides four ticket actions and two polling triggers through Table API v1.
+- [Slack](https://docs.langflow.org/bundles-slack): This page describes the components that are available in the **Slack** bundle.
+- [SocialScrape](https://docs.langflow.org/bundles-socialscrape): This provider is an extra of the `lfx-bundles` metapackage.
+- [Supabase](https://docs.langflow.org/bundles-supabase): This provider is an extra of the `lfx-bundles` metapackage.
+- [Telegram components](https://docs.langflow.org/bundles-telegram): The Telegram bundle provides text-message and command triggers, message actions, replies, and notifications.
+- [Upstash](https://docs.langflow.org/bundles-upstash): This provider is an extra of the `lfx-bundles` metapackage.
+- [Valkey](https://docs.langflow.org/bundles-valkey): This page describes the components that are available in the **Valkey** bundle.
+- [Vectara](https://docs.langflow.org/bundles-vectara): This provider is an extra of the `lfx-bundles` metapackage.
+- [Vertex AI](https://docs.langflow.org/bundles-vertexai): This provider is an extra of the `lfx-bundles` metapackage.
+- [vLLM](https://docs.langflow.org/bundles-vllm): This page describes the components that are available in the **vLLM** bundle.
+- [Weaviate](https://docs.langflow.org/bundles-weaviate): This provider is an extra of the `lfx-bundles` metapackage.
+- [WhatsApp Business components](https://docs.langflow.org/bundles-whatsapp): The WhatsApp Business bundle connects flows to the WhatsApp Cloud API through a customer-owned Meta app, WhatsApp Business Account (WABA), and business phone.
+- [Wikipedia](https://docs.langflow.org/bundles-wikipedia): This provider is an extra of the `lfx-bundles` metapackage.
+- [xAI](https://docs.langflow.org/bundles-xai): This provider is an extra of the `lfx-bundles` metapackage.
+
+#### Extensions
+
+- [Langflow Extensions overview](https://docs.langflow.org/extensions-overview): Langflow ships third-party provider integrations as **extensions**.
+- [Bundle list](https://docs.langflow.org/extensions-bundle-list): This page lists every official Langflow bundle and the pip **extension** package that ships it.
+- [Build your first extension](https://docs.langflow.org/extensions-quickstart): Build, validate, and run a Langflow extension that ships a single bundle.
+- [Manifest reference](https://docs.langflow.org/extensions-manifest): This page is the reference for the `extension.json` manifest used by manifest-shipping extensions, including curated packages and graduated standalone packages.
+- [Extension error codes](https://docs.langflow.org/extensions/errors): If you experience an error with extensions, read the `hint` for how to fix the error found in the `location` path.
+- [Create custom Python components](https://docs.langflow.org/components-custom-components): Create your own custom components to add any functionality you need to Langflow, from API integrations to data processing.
+
+### API reference
+
+- [Get started with the Langflow API](https://docs.langflow.org/api-reference-api-examples): You can use the Langflow API for programmatic interactions with Langflow, such as the following:
+- [Use the TypeScript client](https://docs.langflow.org/typescript-client): The Langflow TypeScript client allows your TypeScript applications to programmatically interact with the Langflow API.
+- [Flow trigger endpoints](https://docs.langflow.org/api-flows-run): Use the `/run` and `/webhook` endpoints to run flows.
+
+#### Developer API
+
+- [Workflow API quickstart](https://docs.langflow.org/workflow-api-quickstart): The [Workflow API](./workflow-api) executes Langflow flows over `POST /api/v2/workflows` in three modes.
+- [Workflow API](https://docs.langflow.org/workflow-api): The Workflow API is generally available as of Langflow 1.14.
+- [OpenAI Responses API](https://docs.langflow.org/api-openai-responses): Langflow includes an endpoint that is compatible with the [OpenAI Responses API](https://platform.openai.com/docs/api-reference/responses).
+- [Flow management endpoints](https://docs.langflow.org/api-flows): Use the `/flows` endpoint to create, read, update, and delete flows.
+- [Files endpoints](https://docs.langflow.org/api-files): Use the `/files` endpoints to move files between your local machine and Langflow.
+- [Projects endpoints](https://docs.langflow.org/api-projects): Use the `/projects` endpoint to create, read, update, and delete [Langflow projects](/concepts-flows#projects).
+- [Logs endpoints](https://docs.langflow.org/api-logs): Retrieve logs for your Langflow flows and server.
+- [Monitor endpoints](https://docs.langflow.org/api-monitor): The `/monitor` endpoints are for internal Langflow functionality, primarily related to running flows in the **Playground**, storing chat history, and generating flow logs.
+- [Build endpoints](https://docs.langflow.org/api-build): The `/build` endpoints are used by Langflow's frontend visual editor code.
+- [Users endpoints](https://docs.langflow.org/api-users): Use the `/users` endpoint to manage user accounts in Langflow.
+- [Catalog and model policy](https://docs.langflow.org/api-governance-policy): On a shared Langflow server, anyone who can build a flow can use every component and model.
+- [Langflow API specification](https://docs.langflow.org/api)
+
+## Community
+
+### Contribute
+
+- [Join the Langflow community](https://docs.langflow.org/contributing-community): There are several ways you can interact with the Langflow community and learn more about the Langflow codebase.
+- [Contribute to Langflow](https://docs.langflow.org/contributing-how-to-contribute): This guide is intended to help you start contributing to Langflow.
+- [Contribute components](https://docs.langflow.org/contributing-components): New components are added as objects of the [`Component`](https://github.com/langflow-ai/langflow/blob/main/src/lfx/src/lfx/custom/custom_component/component.py) class.
+- [Contribute component bundles](https://docs.langflow.org/contributing-bundles): If you want to contribute your custom components back to the Langflow project, you must put them into a bundle.
+- [Contribute component tests](https://docs.langflow.org/contributing-component-tests): This guide outlines how to structure and implement tests for application components to ensure consistency and adequate coverage.
+- [Check component compatibility](https://docs.langflow.org/contributing-component-compatibility): Run the same contract gate that checks pull requests before acknowledging a component break.
+- [Contribute templates](https://docs.langflow.org/contributing-templates): Follow these best practices when submitting a template to Langflow.
+
+### Support
+
+- [Troubleshoot](https://docs.langflow.org/troubleshoot): This page provides troubleshooting advice for issues you might encounter when using Langflow or contributing to Langflow.
+- [macOS support](https://docs.langflow.org/macos-support): Langflow runs on Apple Silicon and Intel Macs.
+- [Get help and request enhancements](https://docs.langflow.org/contributing-github-issues): The Langflow GitHub repository is an integral part of the [Langflow community](/contributing-community).
+- [IBM Elite Support for Langflow](https://docs.langflow.org/luna-for-langflow): IBM Elite Support offers enterprise support for Langflow to help you develop and deploy Langflow applications with confidence.
+- [Release notes](https://docs.langflow.org/release-notes): This page summarizes significant changes to Langflow in each release.
+
+## Get started in minutes Download Langflow Desktop

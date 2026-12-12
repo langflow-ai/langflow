@@ -971,6 +971,26 @@ async def test_a_stored_and_a_refused_schedule_error_carry_a_code_the_ui_transla
     assert refused.json()["detail"] == {"code": "invalid_cron", "message": INVALID_CRON_ERROR}
 
 
+async def test_resume_is_not_offered_for_a_schedule_the_enable_route_refuses(client: AsyncClient) -> None:
+    """The listed actions never promise a resume that the route then answers with 409."""
+    owner_id, _ = await _user()
+    headers = await _login(client, await _username(owner_id))
+    trigger_id = await _trigger(
+        await _flow(owner_id),
+        owner_id,
+        state="pending",
+        config={"cron": "not a cron", "timezone": "UTC"},
+        last_error=INVALID_CRON_ERROR,
+    )
+
+    shown = (await client.get(f"api/v1/triggers/{trigger_id}", headers=headers)).json()
+    refused = await client.post(f"api/v1/triggers/{trigger_id}/enable", headers=headers)
+
+    assert "resume" not in shown["allowed_actions"]
+    assert shown["blocked_actions"] == {"resume": "config_invalid"}
+    assert refused.status_code == 409, refused.text
+
+
 async def test_an_error_without_a_code_is_shown_as_written(client: AsyncClient) -> None:
     owner_id, _ = await _user()
     headers = await _login(client, await _username(owner_id))
@@ -1023,3 +1043,62 @@ async def test_legacy_canvas_explains_blocked_resume_before_the_action(
         session.add(flow)
     repaired = await client.get(f"api/v1/triggers/{trigger_id}", headers=logged_in_headers)
     assert "resume" in repaired.json()["allowed_actions"]
+
+
+# --------------------------------------------------------------------------- #
+# A trigger only a listener can feed, with no listener running
+# --------------------------------------------------------------------------- #
+
+
+async def test_enabling_a_listener_trigger_with_no_listener_says_so_everywhere_it_is_read(
+    client: AsyncClient, logged_in_headers: dict[str, str], active_user, monkeypatch
+) -> None:
+    """Enable is not refused: a separate ``langflow listeners`` service may simply not be up yet.
+
+    What the owner used to get was a healthy-looking Active trigger. The enable
+    response, the detail and both lists now carry the reason until a listener
+    announces itself against this database.
+    """
+    from langflow.services.database.models.connection.model import Connection
+    from langflow.services.deps import get_settings_service
+    from langflow.services.triggers.constants import LISTENER_FAKE_KIND
+    from langflow.services.triggers.listeners import replicas
+
+    monkeypatch.setattr(get_settings_service().settings, "listeners_mode", "off")
+    flow_id = await _flow(active_user.id)
+    async with session_scope() as session:
+        connection = Connection(
+            provider_key="selftest",
+            name=f"conn_{uuid4().hex[:8]}",
+            display_name="Self test",
+            ownership_mode="user",
+            owner_id=active_user.id,
+            status="ready",
+            allow_non_interactive=True,
+        )
+        session.add(connection)
+        await session.flush()
+        connection_id = connection.id
+    listened = await _trigger(
+        flow_id, active_user.id, state="pending", kind=LISTENER_FAKE_KIND, config={}, connection_id=connection_id
+    )
+    scheduled = await _trigger(await _flow(active_user.id), active_user.id)
+
+    enabled = await client.post(f"api/v1/triggers/{listened}/enable", headers=logged_in_headers)
+
+    assert enabled.status_code == 200, enabled.text
+    assert (enabled.json()["state"], enabled.json()["reason"]) == ("active", "listener_unavailable")
+    detail = (await client.get(f"api/v1/triggers/{listened}", headers=logged_in_headers)).json()
+    assert detail["reason"] == "listener_unavailable"
+    assert detail["allowed_actions"] == ["pause", "test", "replay", "delete"]
+    for url in ("api/v1/triggers", f"api/v1/triggers?flow_id={flow_id}"):
+        listed = {row["id"]: row["reason"] for row in (await client.get(url, headers=logged_in_headers)).json()}
+        assert listed[str(listened)] == "listener_unavailable"
+    # A trigger the API serves itself is untouched.
+    mine = {row["id"]: row["reason"] for row in (await client.get("api/v1/triggers", headers=logged_in_headers)).json()}
+    assert mine[str(scheduled)] is None
+
+    async with session_scope() as session:
+        await replicas.announce(session, holder="listener:4242:le3607", ttl_s=30.0)
+
+    assert (await client.get(f"api/v1/triggers/{listened}", headers=logged_in_headers)).json()["reason"] is None

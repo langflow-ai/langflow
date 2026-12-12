@@ -9,6 +9,11 @@ from langflow.agentic.helpers.validation import validate_component_runtime
 
 _CODE_LOADING_MODULES = (
     "runpy",
+    "pkgutil",
+    "_frozen_importlib",
+    "_frozen_importlib_external",
+    "zipimport",
+    "zipfile",
     "_posixsubprocess",
     "nt",
     "pip",
@@ -28,6 +33,127 @@ def test_rejects_process_and_code_loader_imports(module: str, statement: str) ->
     result = scan_code_security(statement.format(module=module))
     assert not result.is_safe
     assert any(module in violation for violation in result.violations)
+
+
+@pytest.mark.parametrize("member", ["CodeType", "FunctionType", "LambdaType"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from types import {member} as constructor",
+        "import types as helpers\nconstructor = helpers.{member}",
+        "import types as helpers\nconstructor = getattr(helpers, '{member}')",
+        "import types as helpers\nconstructor = vars(helpers)['{member}']",
+        "from types import *\nconstructor = {member}",
+        "import unittest.mock as mocking\nconstructor = mocking.types.{member}",
+    ],
+)
+def test_rejects_dynamic_code_constructor_references(member: str, source: str) -> None:
+    result = scan_code_security(source.format(member=member))
+
+    assert not result.is_safe
+    assert any(member in violation for violation in result.violations)
+
+
+def test_preserves_ordinary_types_helpers() -> None:
+    assert scan_code_security("from types import SimpleNamespace\nresult = SimpleNamespace(value=1)").is_safe
+
+
+@pytest.mark.parametrize(
+    ("module", "member"),
+    [
+        ("dataclasses", "FunctionType"),
+        ("unittest.mock", "CodeType"),
+        ("lfx.custom.validate", "FunctionType"),
+        ("langflow.custom.validate", "FunctionType"),
+    ],
+)
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from {module} import {member} as constructor",
+        "import {module} as helper\nconstructor = helper.{member}",
+        "import {module} as helper\nconstructor = getattr(helper, '{member}')",
+        "import {module} as helper\nconstructor = vars(helper)['{member}']",
+    ],
+)
+def test_rejects_direct_code_constructor_reexports(module: str, member: str, source: str) -> None:
+    result = scan_code_security(source.format(module=module, member=member))
+
+    assert not result.is_safe
+    assert any(member in violation for violation in result.violations)
+
+
+@pytest.mark.parametrize(
+    ("module", "member"),
+    [
+        ("sys", "path"),
+        ("sys", "meta_path"),
+        ("sys", "path_hooks"),
+        ("sys", "path_importer_cache"),
+        ("tempfile", "_os"),
+        ("tempfile", "_sys"),
+        ("tempfile", "tempdir"),
+    ],
+)
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from {module} import {member} as runtime_state",
+        "import {module} as helper\nruntime_state = helper.{member}",
+        "import {module} as helper\nruntime_state = getattr(helper, '{member}')",
+        "import {module} as helper\nruntime_state = vars(helper)['{member}']",
+    ],
+)
+def test_rejects_process_wide_import_and_temp_state(module: str, member: str, source: str) -> None:
+    result = scan_code_security(source.format(module=module, member=member))
+
+    assert not result.is_safe
+    assert any(f"{module}.{member}" in violation for violation in result.violations)
+
+
+def test_preserves_public_temporary_file_helpers() -> None:
+    assert scan_code_security("from tempfile import TemporaryDirectory\nfolder = TemporaryDirectory()").is_safe
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from unittest.mock import pkgutil as loader",
+        "import unittest.mock as mocking\nloader = mocking.pkgutil",
+    ],
+)
+def test_rejects_reexported_module_loader_reference(code: str) -> None:
+    result = scan_code_security(code)
+    assert not result.is_safe
+    assert any("pkgutil" in violation for violation in result.violations)
+
+
+@pytest.mark.parametrize("resolver", ["_get_target", "_dot_lookup"])
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import unittest.mock as mocking\nmocking.{resolver}('os.system')",
+        "from unittest import mock as mocking\nmocking.{resolver}('os.system')",
+        "from unittest.mock import {resolver} as resolve\nresolve('os.system')",
+        "import unittest.mock as mocking\nresolve = mocking.{resolver}",
+        "import unittest.mock as mocking\nresolve = getattr(mocking, '{resolver}')",
+    ],
+)
+def test_rejects_mock_string_resolvers(resolver: str, code: str) -> None:
+    result = scan_code_security(code.format(resolver=resolver))
+    assert not result.is_safe
+    assert any(resolver in violation for violation in result.violations)
+
+
+@pytest.mark.parametrize("member", ["attrgetter", "methodcaller"])
+def test_rejects_imported_operator_attribute_resolvers(member: str) -> None:
+    result = scan_code_security(f"from operator import {member} as resolve\nresolve('system')")
+    assert not result.is_safe
+    assert any(member in violation for violation in result.violations)
+
+
+def test_preserves_safe_mock_construction() -> None:
+    assert scan_code_security("from unittest.mock import Mock\nvalue = Mock()").is_safe
 
 
 @pytest.mark.parametrize(
@@ -104,8 +230,19 @@ def test_preserves_safe_async_threads_and_tensor_operations(code: str) -> None:
     assert scan_code_security(code).is_safe
 
 
-@pytest.mark.parametrize("module", ["runpy", "_posixsubprocess"])
-async def test_runtime_validation_rejects_loader_before_component_construction(module: str, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import runpy",
+        "import pkgutil",
+        "import _posixsubprocess",
+        "import _frozen_importlib_external",
+        "import zipimport",
+        "from sys import path",
+        "from types import CodeType",
+    ],
+)
+async def test_runtime_validation_rejects_loader_before_component_construction(source: str, monkeypatch) -> None:
     monkeypatch.setattr(
         "lfx.services.deps.get_settings_service",
         lambda: SimpleNamespace(settings=SimpleNamespace(allow_custom_components=True)),
@@ -113,7 +250,25 @@ async def test_runtime_validation_rejects_loader_before_component_construction(m
     builder = MagicMock(side_effect=AssertionError("unsafe code reached component construction"))
     monkeypatch.setattr("lfx.custom.utils.build_custom_component_template", builder)
 
-    result = await validate_component_runtime(f"import {module}", user_id="test-user")
+    result = await validate_component_runtime(source, user_id="test-user")
+
+    assert result is not None
+    assert "failed security validation" in result
+    builder.assert_not_called()
+
+
+async def test_runtime_validation_rejects_mock_resolver_before_component_construction(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "lfx.services.deps.get_settings_service",
+        lambda: SimpleNamespace(settings=SimpleNamespace(allow_custom_components=True)),
+    )
+    builder = MagicMock(side_effect=AssertionError("unsafe code reached component construction"))
+    monkeypatch.setattr("lfx.custom.utils.build_custom_component_template", builder)
+
+    result = await validate_component_runtime(
+        "import unittest.mock as mocking\nmocking._get_target('os.system')",
+        user_id="test-user",
+    )
 
     assert result is not None
     assert "failed security validation" in result

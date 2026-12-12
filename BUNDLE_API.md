@@ -224,6 +224,67 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Rejected token on a credential lease (2026-12-07).**
+  `CredentialLease.get_token_after_auth_error()` now reports the token named in
+  `rejected_token` to the resolver. It reported the lease's cached token before,
+  which can be a newer token saved while the request was in flight. The lease
+  still reports its cached token when the caller names none. No signature
+  changes; `BUNDLE_API_VERSION` remains `1`.
+
+- **Saved component upgrades (2026-12-04).** Components can override
+  `Component.migrate_saved_node(saved_node)` to upgrade saved field values
+  before they are applied to a rebuilt node. Return the upgraded node without
+  mutating the input. Smart Router uses the hook to preserve connections from
+  Langflow 1.13 flows. `BUNDLE_API_VERSION` remains `1`.
+
+- **Delegated model policy errors (2026-11-30).** `Component.send_error()` now
+  redacts a `ModelProviderPolicyError` for a caller who does not own the flow
+  (graph `expose_error_details` false), as it already did for an
+  `IntegrationError`: the error event carries the policy code, the provider and
+  a safe sentence, not the blocked model or a traceback. The owner's event and
+  the stored message are unchanged. No public symbol or signature changes;
+  `BUNDLE_API_VERSION` remains `1`.
+
+- **Bound credentials in table and dict fields (2026-11-30).** A credential typed
+  into a table cell or dict entry is saved as a global variable and resolved when
+  the component loads, so the component receives the plain value as before.
+  `Component.register_secret_value()` records such a value so traces, logs and
+  outputs mask it. `BUNDLE_API_VERSION` remains `1`.
+
+- **Async component invocation callback scope (2026-11-27).** Custom component
+  async invocations now keep callback context active through iterator
+  consumption and close early-exited streams deterministically. Existing
+  component execution and public API semantics remain unchanged, so
+  `BUNDLE_API_VERSION` remains `1`.
+
+- **AG-UI background streaming (2026-11-17).** Components that stream message
+  text from an iterator now wait for space when the background event queue
+  fills. Both synchronous and asynchronous iterators use the existing component API.
+
+- **Connection configuration identity (2026-11-09).**
+  `Component.resolve_connection()` uses the authenticated configuring user's
+  identity when a configuration hook resolves a connection without a graph
+  vertex. `connection_configuration_context()` scopes that identity to the hook.
+  Graph execution keeps its existing principal, and `BUNDLE_API_VERSION` remains `1`.
+
+- **Integration policy upgrade compatibility (2026-11-06).** `IntegrationProvider`
+  reserves `langflow-reserved.integration-policy.deny-all` for policy storage and
+  rejects manifests that claim it as a provider identity. The nonempty marker
+  makes deny-all enforceable by older replicas, while persisted empty lists keep
+  their unrestricted meaning. API v2 and process-local policy snapshots use
+  `null`/`None` for unrestricted access and an empty provider set for deny-all; API v1
+  retains the legacy representation. Clients using the tri-state contract must
+  use `/api/v2/policy-bundle` without falling back to v1. Existing bundle provider
+  identities and public symbols are unchanged; `BUNDLE_API_VERSION` remains `1`.
+
+- **Raw model provider selections (2026-11-04).** The public module
+  `lfx.base.models.provider_selection` exports `raw_model_provider_names` and
+  selector constants. Before input hydration,
+  `Component._selected_model_provider_policy_ids` uses this pure helper to read
+  provider selections. First-selection, canonical `provider` override, and legacy
+  `agent_llm` behavior remain unchanged. No existing signature or selection
+  semantics change, so `BUNDLE_API_VERSION` remains `1`.
+
 - **Headless integration context checks (2026-10-28).** `Component` checks the
   selected capability's declared deployment contexts before resolving a
   connection or running an integration action. Unsupported headless actions
@@ -237,6 +298,13 @@ the deserialize half is covered by
   (default `False`); when `True`, a blank value stays `None` instead of becoming `0.0`,
   and a Boolean is refused. Both are additive and existing defaults are unchanged, so
   `BUNDLE_API_VERSION` remains `1`.
+- **Restricted-mode build note reads connections (2026-10-26).** When a build fails
+  with custom components blocked, `Component.send_error` now passes the vertex's
+  incoming connections to the compatibility rule, so its note about a saved
+  component that no longer matches the server's agrees with `lfx upgrade` and the
+  editor. `explain_restricted_component_mismatch` gains an optional
+  `connected_fields` argument; existing calls keep working. No existing symbol is
+  removed or renamed, so `BUNDLE_API_VERSION` remains `1`.
 
 - **Google Workspace network diagnostics (2026-10-15).** `lfx.integrations` exports
   `IntegrationNetworkError` with the additive `network-error` code. Google transport

@@ -34,7 +34,7 @@ By default, most Langflow API endpoints, such as `/v1/run/$FLOW_ID`, require aut
 Langflow validates API keys against keys stored in the database, but you can configure Langflow to validate API keys against an environment variable instead.
 For more information, see [`LANGFLOW_API_KEY_SOURCE`](#langflow-api-key-source).
 
-Webhook endpoints require API key authentication by default. To disable authentication for webhook endpoints, use the [`LANGFLOW_WEBHOOK_AUTH_ENABLE`](/webhook#require-authentication-for-webhooks) environment variable.
+Webhook endpoints require an API key belonging to the flow owner. See [Require authentication for webhooks](/webhook#require-authentication-for-webhooks) for configuration and upgrade instructions.
 To configure authentication for Langflow MCP servers, see [Use Langflow as an MCP server](/mcp-server).
 
 ### Langflow API key permissions
@@ -230,18 +230,17 @@ Your flows are still in the database.
 To recover them, temporarily re-enable auto-login and set a password on that same account:
 
 1. Back up the database and configuration directory.
-2. Stop Langflow. Set `LANGFLOW_AUTO_LOGIN=true` in the environment or `.env` file, then start Langflow with the same database and configuration directory. Keep the instance restricted to trusted local access until you finish.
-3. Request an auto-login token, and copy the `access_token` value from the response:
+2. Stop Langflow. Set `LANGFLOW_AUTO_LOGIN=true` in the environment or `.env` file. If `LANGFLOW_COOKIE_DOMAIN` is set, unset it until step 6, because curl doesn't save a cookie whose domain doesn't match `localhost`. Then start Langflow with the same database and configuration directory. Keep the instance restricted to trusted local access until you finish.
+3. Request an auto-login session, and save its cookies to a file. The response sets the session in cookies and doesn't include a token in its body.
 
     ```bash
-    curl -s http://localhost:7860/api/v1/auto_login
+    curl -s -c langflow-cookies.txt http://localhost:7860/api/v1/auto_login
     ```
 
 4. Get the account's ID, and copy the `id` value from the response:
 
     ```bash
-    curl -s http://localhost:7860/api/v1/users/whoami \
-      -H "Authorization: Bearer ACCESS_TOKEN"
+    curl -s -b langflow-cookies.txt http://localhost:7860/api/v1/users/whoami
     ```
 
 5. Set a strong password on that account. Don't use the legacy default value `langflow`. Read the password into a variable so that it isn't stored in your shell history, and avoid `"` and `\` characters, which break the JSON body.
@@ -249,12 +248,12 @@ To recover them, temporarily re-enable auto-login and set a password on that sam
     ```bash
     read -rs NEW_PASSWORD
     curl -s -X PATCH http://localhost:7860/api/v1/users/USER_ID \
-      -H "Authorization: Bearer ACCESS_TOKEN" \
+      -b langflow-cookies.txt \
       -H "Content-Type: application/json" \
       -d "{\"password\": \"$NEW_PASSWORD\"}"
     ```
 
-6. Stop Langflow. Remove `LANGFLOW_AUTO_LOGIN=true` or set it to `false`. If the account's username isn't `langflow`, set `LANGFLOW_SUPERUSER` to it. Set `LANGFLOW_SUPERUSER_PASSWORD` to the password from step 5. Startup requires this variable, but it doesn't overwrite the password you just set.
+6. Stop Langflow, and delete `langflow-cookies.txt`. Remove `LANGFLOW_AUTO_LOGIN=true` or set it to `false`, and restore `LANGFLOW_COOKIE_DOMAIN` if you unset it. If the account's username isn't `langflow`, set `LANGFLOW_SUPERUSER` to it. Set `LANGFLOW_SUPERUSER_PASSWORD` to the password from step 5. Startup requires this variable, but it doesn't overwrite the password you just set.
 7. Start Langflow, sign in with that username and password, and verify that your existing flows are present.
 
 #### LANGFLOW_SKIP_AUTH_AUTO_LOGIN {#langflow-skip-auth-auto-login}
@@ -708,17 +707,13 @@ External tracing integrations such as Langfuse and Arize are _process-wide_, not
 
 ### LANGFLOW_WEBHOOK_AUTH_ENABLE {#langflow-webhook-auth-enable}
 
-This variable controls whether API key authentication is required for webhook endpoints.
+This deprecated variable remains accepted for configuration compatibility. Webhook endpoints always require API key authentication.
 
 | Variable | Format | Default | Description |
 |----------|--------|---------|-------------|
-| `LANGFLOW_WEBHOOK_AUTH_ENABLE` | Boolean | `True` | When `True`, webhook endpoints require API key authentication and validate that the authenticated user owns the flow being executed. When `False`, no Langflow API key is required and all requests to the webhook endpoint are treated as being sent by the flow owner. |
+| `LANGFLOW_WEBHOOK_AUTH_ENABLE` | Boolean | `True` | Deprecated. Webhook endpoints require an API key belonging to the flow owner, including when this variable is `False`. |
 
-By default, webhooks require API key authentication with `LANGFLOW_WEBHOOK_AUTH_ENABLE=True`.
-
-To allow webhooks to run without authentication (not recommended; use only in trusted environments), in your Langflow `.env` file, set `LANGFLOW_WEBHOOK_AUTH_ENABLE=False`.
-
-When webhook authentication is enabled, you must provide a Langflow API key with each webhook request as an HTTP header or query parameter. For more information, see [Require authentication for webhooks](/webhook#require-authentication-for-webhooks).
+Starting in 1.13.2, deployments that previously set this variable to `False` must configure webhook senders to include the flow owner's API key. Requests without a key receive HTTP 403. For configuration and migration details, see [Require authentication for webhooks](/webhook#require-authentication-for-webhooks).
 
 ## Configure JWT token signing {#configure-jwt-token-signing}
 
@@ -919,6 +914,17 @@ When an access token expires, the client can use the refresh token to get a new 
 LANGFLOW_ACCESS_TOKEN_EXPIRE_SECONDS=3600    # 1 hour
 LANGFLOW_REFRESH_TOKEN_EXPIRE_SECONDS=604800 # 7 days
 ```
+
+Starting with Langflow 1.13.2, logout revokes the native login session on the server.
+
+* Refresh tokens from that session cannot create new access tokens after logout, including earlier tokens and tokens returned by concurrent refresh requests.
+* Session revocation persists across server restarts.
+* Other login sessions remain active, and concurrent refresh requests within an active session continue to work.
+* Access tokens already issued remain valid until they expire.
+
+The database upgrade adds a refresh-session table containing the account ID, hashed session identifiers, expiration times, and revocation state. Account erasure deletes these records.
+
+After upgrading to 1.13.2, users must sign in again. Refresh tokens issued before the upgrade lack session identifiers and are rejected. Previously issued access tokens remain valid until they expire.
 
 ## Start a Langflow server with authentication enabled {#start-a-langflow-server-with-authentication-enabled}
 

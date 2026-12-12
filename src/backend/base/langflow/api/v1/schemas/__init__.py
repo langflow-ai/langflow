@@ -5,9 +5,11 @@ from uuid import UUID
 
 from lfx.base.knowledge_bases.backends.opensearch import opensearch_env_configured
 from lfx.base.knowledge_bases.backends.postgres import postgres_env_configured, resolve_default_kb_backend
+from lfx.custom.schema import ComponentUpdateWarning
 from lfx.graph.schema import RunOutputs
 from lfx.services.settings.base import Settings
 from lfx.services.settings.feature_flags import FEATURE_FLAGS, FeatureFlags
+from lfx.upgrade.retired import retirement_lookup
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -20,6 +22,7 @@ from pydantic import (
 
 from langflow.schema.dotdict import dotdict
 from langflow.schema.graph import Tweaks
+from langflow.schema.project_auth import ProjectAuthType
 from langflow.schema.schema import InputType, OutputType, OutputValue
 from langflow.serialization.serialization import get_max_items_length, get_max_text_length, serialize
 from langflow.services.database.models.api_key.model import ApiKeyRead
@@ -206,6 +209,7 @@ class CustomComponentRequest(BaseModel):
 class CustomComponentResponse(BaseModel):
     data: dict
     type: str
+    warnings: list[ComponentUpdateWarning] = Field(default_factory=list)
 
 
 class UpdateCustomComponentRequest(CustomComponentRequest):
@@ -332,6 +336,8 @@ class ResultDataResponse(BaseModel):
 class VertexBuildResponse(BaseModel):
     id: str | None = None
     inactivated_vertices: list[str] | None = None
+    branch_skips: dict[str, dict[str, Any]] | None = None
+    """Router that excluded each inactivated vertex and the outputs it took instead."""
     next_vertices_ids: list[str] | None = None
     top_level_vertices: list[str] | None = None
     valid: bool
@@ -396,6 +402,8 @@ class BaseConfigResponse(BaseModel):
 
     feature_flags: FeatureFlags
     max_file_size_upload: int
+    # The limit /files/public/upload applies, so a visitor's browser can refuse a larger file before sending it.
+    public_max_file_size_upload: int | None = None
     event_delivery: Literal["polling", "streaming", "direct"]
     voice_mode_available: bool
     frontend_timeout: int
@@ -445,6 +453,7 @@ class PublicConfigResponse(BaseConfigResponse):
         return cls(
             feature_flags=FEATURE_FLAGS,
             max_file_size_upload=settings.max_file_size_upload,
+            public_max_file_size_upload=settings.public_upload_limit_mb,
             event_delivery=settings.event_delivery,
             voice_mode_available=settings.voice_mode_available,
             frontend_timeout=settings.frontend_timeout,
@@ -464,6 +473,7 @@ class ConfigResponse(BaseConfigResponse):
     """
 
     type: Literal["full"] = "full"
+    retired_components: dict[str, dict] = Field(default_factory=retirement_lookup)
     serialization_max_items_length: int
     serialization_max_text_length: int
     auto_saving: bool
@@ -551,6 +561,7 @@ class ConfigResponse(BaseConfigResponse):
             auto_saving_interval=settings.auto_saving_interval,
             health_check_max_retries=settings.health_check_max_retries,
             max_file_size_upload=settings.max_file_size_upload,
+            public_max_file_size_upload=settings.public_upload_limit_mb,
             webhook_polling_interval=settings.webhook_polling_interval,
             trigger_polling_interval=settings.trigger_polling_interval,
             public_flow_cleanup_interval=settings.public_flow_cleanup_interval,
@@ -559,7 +570,7 @@ class ConfigResponse(BaseConfigResponse):
             voice_mode_available=settings.voice_mode_available,
             mcp_base_url=settings.mcp_base_url,
             enable_extension_reload=settings.enable_extension_reload,
-            webhook_auth_enable=auth_settings.WEBHOOK_AUTH_ENABLE,
+            webhook_auth_enable=True,
             default_folder_name=DEFAULT_FOLDER_NAME,
             hide_getting_started_progress=settings.hide_getting_started_progress,
             allow_custom_components=settings.allow_custom_components,
@@ -600,7 +611,7 @@ class CancelFlowResponse(BaseModel):
 class AuthSettings(BaseModel):
     """Model representing authentication settings for MCP."""
 
-    auth_type: Literal["none", "apikey", "oauth"] = "none"
+    auth_type: ProjectAuthType
     oauth_host: str | None = None
     oauth_port: str | None = None
     oauth_server_url: str | None = None

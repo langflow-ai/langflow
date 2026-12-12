@@ -162,7 +162,18 @@ EXPECTED_FIELDS = {
     "audit_enabled",
     "audit_retention_days",
     "audit_exclude_events",
+    "audit_trusted_api_key_ids",
+    "audit_trusted_api_key",
     "max_flow_version_entries_per_flow",
+    # EvalsSettings
+    "evals_max_items",
+    "evals_row_concurrency",
+    "evals_max_concurrency",
+    "evals_row_timeout_s",
+    "evals_actual_output_max_chars",
+    "evals_csv_max_rows",
+    "evals_csv_max_bytes",
+    "evals_abort_after_identical_failures",
     # SecuritySettings
     "cors_origins",
     "cors_allow_credentials",
@@ -184,6 +195,7 @@ EXPECTED_FIELDS = {
     "load_flows_path",
     "bundle_urls",
     "lazy_load_components",
+    "component_class_cache_enabled",
     "create_starter_projects",
     "update_starter_projects",
     # UiSettings
@@ -290,8 +302,10 @@ EXPECTED_FIELDS = {
     "background_lease_ttl_s",
     "background_heartbeat_interval_s",
     "background_watchdog_interval_s",
+    "background_backend",
+    "background_poll_interval_s",
+    "background_claim_candidates",
     "background_retention_days",
-    "test_redis_url",
     "data_subject_response_days",
     "data_subject_auto_erase_on_expiry",
     # Triggers (TRG-2)
@@ -361,6 +375,9 @@ EXPECTED_FIELDS = {
     "serving_end_user_required",
     "serving_trace_end_user",
     "serving_internal_mcp_hosts",
+    # ---- Added in 1.14.0 ----
+    # RuntimeSettings: upload limit for shareable-playground visitors
+    "public_max_file_size_upload",
 }
 
 
@@ -422,7 +439,7 @@ def test_critical_defaults_unchanged():
     assert settings.warm_registry_max_total_bytes == 32_000_000
     assert settings.dev is False
     assert settings.agentic_experience is True
-    assert settings.developer_api_enabled is False
+    assert settings.developer_api_enabled is True
     assert settings.dangerously_allow_multi_worker_without_shared_queue is False
     assert settings.knowledge_base_storage_pool_size == 20
 
