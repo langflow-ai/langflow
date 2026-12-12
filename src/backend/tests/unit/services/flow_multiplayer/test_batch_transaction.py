@@ -6,6 +6,7 @@ import os
 from uuid import uuid4
 
 import orjson
+import psycopg
 import pytest
 from langflow.services.flow_multiplayer import batch_transaction, config, oplog
 from langflow.services.flow_multiplayer.cache import CACHE
@@ -269,3 +270,51 @@ async def test_checkpoint_age_comes_from_the_database_when_the_worker_has_no_rec
     result = await batch_transaction.apply_group(session, flow, [(actor, _add("second"))])
     await batch_transaction.checkpoint_group(session, flow, [first, *result], cadence=2, min_interval=60)
     assert await oplog.last_checkpoint_revision(session, flow) == 2
+
+
+async def test_one_lookup_finds_retries_whose_ids_need_escaping(database):
+    session, flow, actor = database
+    requests = [_add(f"node-{index}", request_id) for index, request_id in enumerate(['quote"d', "back\\slash", "é ✓"])]
+    applied = await batch_transaction.apply_group(session, flow, [(actor, request) for request in requests])
+    assert [result["status"] for result in applied] == ["applied"] * 3
+
+    batch_transaction.reset_worker_flow()
+    retries = await batch_transaction.apply_group(session, flow, [(actor, request) for request in requests])
+    assert [(result["status"], result["start_revision"]) for result in retries] == [
+        ("already_applied", 1),
+        ("already_applied", 2),
+        ("already_applied", 3),
+    ]
+    assert await oplog.read_head(session, flow) == 3
+
+
+async def _driver_connection(session):
+    return (await (await session.connection()).get_raw_connection()).driver_connection
+
+
+async def test_group_returns_the_connection_idle_and_not_in_autocommit(database):
+    session, flow, actor = database
+    pg = await _driver_connection(session)
+
+    def restored():
+        return pg.autocommit is False and pg.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+
+    await batch_transaction.apply_group(session, flow, [(actor, _add("committed"))])
+    assert restored()
+    [refused] = await batch_transaction.apply_group(session, flow, [(actor, _invalid())])
+    assert isinstance(refused, batch_transaction.BatchRefusal)
+    assert restored()
+
+    await session.execute(
+        text("""CREATE FUNCTION pg_temp.reject_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'test commit failure'; END; $$""")
+    )
+    await session.execute(
+        text("""CREATE CONSTRAINT TRIGGER fail_commit AFTER INSERT ON flow_operation
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_commit()""")
+    )
+    await session.commit()
+    with pytest.raises(DBAPIError, match="test commit failure"):
+        await batch_transaction.apply_group(session, flow, [(actor, _add("rejected"))])
+    assert restored()
+    assert await oplog.read_head(session, flow) == 1
