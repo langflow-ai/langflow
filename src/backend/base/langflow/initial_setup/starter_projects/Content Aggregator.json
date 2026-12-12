@@ -2329,7 +2329,7 @@
                   },
                   {
                     "name": "fastapi",
-                    "version": "0.139.2"
+                    "version": "0.166.0"
                   },
                   {
                     "name": "lfx",
@@ -2629,7 +2629,7 @@
                   },
                   {
                     "name": "fastapi",
-                    "version": "0.139.2"
+                    "version": "0.166.0"
                   },
                   {
                     "name": "lfx",

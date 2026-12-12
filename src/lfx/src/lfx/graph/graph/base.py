@@ -211,6 +211,10 @@ class Graph:
         # anonymous serving-plane runs (ephemeral); bound per component execution
         # in get_instance_results so astore_message can skip the DB write.
         self.persist_messages: bool = True
+        # The caller's error policy, set by the API per run: True for the flow's owner,
+        # False for any other caller, who must not get raw component errors or server
+        # tracebacks. None when nothing sets it, as in lfx serve.
+        self.expose_error_details: bool | None = None
         self._start_time = datetime.now(timezone.utc)
         self.inactivated_vertices: set = set()
         # Branch stops are transient and must be released by the vertex that
@@ -1944,6 +1948,8 @@ class Graph:
         # __getstate__ omits end_user_id, so graphs restored from cache/checkpoint
         # payloads need the default for _vertex_result_cache_key to read it safely.
         state.setdefault("end_user_id", None)
+        # The caller's error policy is per run, so __getstate__ omits it too.
+        state.setdefault("expose_error_details", None)
         run_manager = state["run_manager"]
         if isinstance(run_manager, RunnableVerticesManager):
             state["run_manager"] = run_manager
@@ -3536,6 +3542,9 @@ class Graph:
         # A subgraph extends the parent's run, so it inherits the ephemeral
         # (no-persist) decision too.
         subgraph.persist_messages = self.persist_messages
+        # A loop iteration streams its events to the parent's caller, so it follows the
+        # caller's error policy too.
+        subgraph.expose_error_details = self.expose_error_details
         # Sub-flows and loop iterations run under the same end user as the parent, so
         # the identity carrier propagates down (memory scopes to the same end user).
         subgraph.end_user_id = self.end_user_id
