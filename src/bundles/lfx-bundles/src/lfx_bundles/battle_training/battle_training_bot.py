@@ -8,6 +8,7 @@ from lfx.custom.custom_component.component import Component
 from lfx.io import FloatInput, MessageTextInput, Output
 from lfx.log.logger import logger
 from lfx.schema.data import Data
+
 from lfx_bundles.battle_training.battle_training_common import (
     DEFAULT_TIMEOUT_SECONDS,
     DOCUMENTATION_URL,
