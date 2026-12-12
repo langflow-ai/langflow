@@ -24,6 +24,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import ArgsSchema, StructuredTool
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
+from mcp.types import CancelledNotification, CancelledNotificationParams, ClientNotification
 from pydantic import AliasChoices, BaseModel, SkipValidation
 
 from lfx.base.agents.utils import maybe_unflatten_dict
@@ -75,6 +76,148 @@ _SESSION_VALIDATION_TIMEOUT_FLOOR = 10.0
 # Mirrors the McpSettings.mcp_server_timeout default. Only used when the settings object lacks
 # the field or carries a non-positive value, so a misconfiguration cannot resurrect a shorter cap.
 _SESSION_INIT_TIMEOUT_FALLBACK = 60.0
+# Upper bound for the best-effort notifications/cancelled sent when a tool call
+# times out or its caller is cancelled. The pooled session is kept either way,
+# so a hung transport must not delay the timeout/cancellation it reports.
+_CANCEL_NOTIFICATION_TIMEOUT = 5.0
+# Attribute used to stash the per-session request-capture lock (see
+# _call_tool_with_cancellation). Stored on the session itself so its lifetime
+# follows the session's, with no module-level registry to leak or go stale.
+_REQUEST_CAPTURE_LOCK_ATTR = "_lfx_tool_request_capture_lock"
+
+
+def _request_capture_lock(session: Any) -> asyncio.Lock | None:
+    """Return the lock serializing request-id capture on ``session``, if storable."""
+    loop = asyncio.get_running_loop()
+    stored = getattr(session, _REQUEST_CAPTURE_LOCK_ATTR, None)
+    if isinstance(stored, tuple):
+        stored_loop, *stored_lock = stored
+        if stored_loop is loop and stored_lock and isinstance(stored_lock[0], asyncio.Lock):
+            return stored_lock[0]
+    lock = asyncio.Lock()
+    try:
+        setattr(session, _REQUEST_CAPTURE_LOCK_ATTR, (loop, lock))
+    except Exception:  # noqa: BLE001
+        # A session object that forbids attribute storage still gets the
+        # capture-window logic below, just without mutual exclusion.
+        return None
+    return lock
+
+
+async def _send_cancelled_notification(session: Any, request_id: int | None, reason: str) -> None:
+    """Best-effort ``notifications/cancelled`` for one tool request.
+
+    Never raises for a transport failure: the timeout or cancellation that
+    triggered this must reach the caller unchanged. A fresh caller
+    cancellation arriving while the notification is in flight still
+    propagates, since that is the caller's latest intent.
+    """
+    if request_id is None:
+        return
+    current = asyncio.current_task()
+    cancelling_before = current.cancelling() if current is not None else 0
+    notification = ClientNotification(
+        CancelledNotification(params=CancelledNotificationParams(requestId=request_id, reason=reason))
+    )
+    # The send runs as its own task so the deadline (and a fresh caller
+    # cancellation) cancels the send itself. Shielding it would only stop
+    # the waiting: on a stalled transport every timed-out call would leak
+    # one pending send task for as long as the transport stays hung.
+    send_task = asyncio.ensure_future(session.send_notification(notification))
+    try:
+        await asyncio.wait_for(send_task, timeout=_CANCEL_NOTIFICATION_TIMEOUT)
+    except TimeoutError:
+        logger.warning(
+            f"Timed out sending notifications/cancelled for MCP request {request_id} "
+            f"after {_CANCEL_NOTIFICATION_TIMEOUT}s"
+        )
+    except asyncio.CancelledError:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise
+        logger.warning(f"Cancelled while sending notifications/cancelled for MCP request {request_id}")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Failed to send notifications/cancelled for MCP request {request_id}: {e}")
+
+
+async def _call_tool_with_cancellation(
+    session: ClientSession,
+    tool_name: str,
+    arguments: dict[str, Any],
+    timeout: float | None,  # noqa: ASYNC109
+) -> Any:
+    """Call a tool, notifying the server if the call times out or is cancelled.
+
+    The mcp SDK (1.x) only closes the local response stream when a request is
+    cancelled; it never sends ``notifications/cancelled``, so the server keeps
+    running the tool and commits its side effects after Langflow has already
+    reported a timeout. Sending the notification needs the request id, which
+    ``call_tool`` does not expose: ``BaseSession.send_request`` allocates it
+    from a private counter and registers it in ``_response_streams``
+    synchronously, before its first await.
+
+    Capture therefore starts the call as a task and yields once, letting that
+    synchronous prologue run, then diffs ``_response_streams``. Ids are
+    allocated monotonically and this call's task is the last thing scheduled
+    in the window, so its id is the largest new key even if unrelated requests
+    on the shared session allocated ids in the same window; a per-session lock
+    keeps concurrent tool calls from interleaving their capture windows at
+    all. If no new key appears (a session double that does not mirror the
+    SDK's bookkeeping, or a call that finished inside the window), the id is
+    unknown and no notification is sent rather than risk cancelling another
+    caller's request.
+    """
+    streams = getattr(session, "_response_streams", None)
+    if not isinstance(streams, dict):
+        streams = None
+    task: asyncio.Task[Any] | None = None
+    request_id: int | None = None
+    before: set[Any] = set()
+
+    def captured_request_id() -> int | None:
+        if streams is None or task is None or task.done():
+            return None
+        new_ids = [key for key in streams if key not in before]
+        if new_ids and all(isinstance(key, int) and not isinstance(key, bool) for key in new_ids):
+            return max(new_ids)
+        return None
+
+    async def start_call() -> None:
+        nonlocal task, request_id, before
+        if streams is None:
+            task = asyncio.ensure_future(session.call_tool(tool_name, arguments=arguments))
+            return
+        before = set(streams)
+        task = asyncio.ensure_future(session.call_tool(tool_name, arguments=arguments))
+        # One yield runs the task's first step: send_request's synchronous
+        # id allocation and _response_streams registration happen there,
+        # before the task suspends on the transport.
+        await asyncio.sleep(0)
+        request_id = captured_request_id()
+
+    try:
+        lock = _request_capture_lock(session) if streams is not None else None
+        if lock is not None:
+            async with lock:
+                await start_call()
+        else:
+            await start_call()
+        if task is None:  # pragma: no cover - start_call always creates it
+            msg = "MCP tool call was not started"
+            raise RuntimeError(msg)
+        return await asyncio.wait_for(task, timeout=timeout)
+    except TimeoutError:
+        await _send_cancelled_notification(session, request_id, "Tool call timed out")
+        raise
+    except asyncio.CancelledError:
+        if task is not None and not task.done():
+            # Cancellation landed inside the capture window, before wait_for
+            # could take ownership of the call task.
+            if request_id is None:
+                request_id = captured_request_id()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await _send_cancelled_notification(session, request_id, "Tool call cancelled by caller")
+        raise
 
 
 def _validate_mcp_stdio_env(env: dict[str, str] | None) -> dict[str, str]:
@@ -2014,6 +2157,8 @@ class MCPSessionManager:
         if session_info is None:
             return
 
+        task = session_info.get("task")
+        task_cancel_requested = False
         try:
             # First try to properly close the session if it exists
             if "session" in session_info:
@@ -2050,20 +2195,38 @@ class MCPSessionManager:
                         await logger.adebug("Error closing session %s with close(): %s", session_id, e)
 
             # Cancel the background task which will properly close the session
-            if "task" in session_info:
-                task = session_info["task"]
-                if not task.done():
-                    task.cancel()
-                    try:
-                        await task
-                    except asyncio.CancelledError:
-                        await logger.ainfo(f"Cancelled task for session {session_id}")
+            if task is not None and not task.done():
+                task_cancel_requested = True
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    # The background task ending cancelled is the expected
+                    # outcome; only re-raise when the cancellation is ours,
+                    # i.e. the caller cancelled this cleanup while it waited
+                    # on a slow transport shutdown.
+                    current = asyncio.current_task()
+                    if current is not None and current.cancelling() > 0:
+                        raise
+                    await logger.ainfo(f"Cancelled task for session {session_id}")
+        except asyncio.CancelledError:
+            # Caller cancellation must propagate; the finally below still
+            # guarantees the background task is cancelled.
+            raise
         except Exception as e:  # noqa: BLE001
             # Teardown is load-bearing: MCP transports (stdio subprocess, SSE,
             # streamable HTTP) all raise their own exception hierarchies on
             # shutdown, and a leak on cleanup is far worse than a swallowed
             # error. Log and continue rather than propagating.
             await logger.awarning(f"Error cleaning up session {session_id}: {e}")
+        finally:
+            # The entry is already popped from every index, so if closing the
+            # session or logging was cancelled before the cancel above ran,
+            # nothing else would ever stop this task (or its stdio
+            # subprocess). Cancel and reap it outside the cancelled caller.
+            if task is not None and not task_cancel_requested and not task.done():
+                with contextlib.suppress(Exception):
+                    self._abort_session_task(task)
 
     async def cleanup_all(self):
         """Clean up all sessions."""
@@ -2405,10 +2568,7 @@ class MCPStdioClient(_PooledSessionClient):
                 # Get or create persistent session
                 session = await self._get_or_create_session()
 
-                result = await asyncio.wait_for(
-                    session.call_tool(tool_name, arguments=arguments),
-                    timeout=effective_timeout,
-                )
+                result = await _call_tool_with_cancellation(session, tool_name, arguments, effective_timeout)
             except Exception as e:
                 last_error = e
                 current_error_type = type(e).__name__
@@ -2741,10 +2901,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                 # Get or create persistent session
                 session = await self._get_or_create_session()
 
-                result = await asyncio.wait_for(
-                    session.call_tool(tool_name, arguments=arguments),
-                    timeout=effective_timeout,
-                )
+                result = await _call_tool_with_cancellation(session, tool_name, arguments, effective_timeout)
             except Exception as e:
                 last_error = e
                 current_error_type = type(e).__name__
