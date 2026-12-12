@@ -1,13 +1,12 @@
 ## Prerequisites
 
-* [Install and start Langflow](/get-started-installation) with the developer API enabled
+* [Install and start Langflow](/get-started-installation)
 
-    The Workflow API endpoints require the `developer_api_enabled` setting to be enabled. If this setting is disabled, these endpoints will return a 404 Not Found error.
-
-    To enable the developer API endpoint, do the following:
-    1. In the Langflow `.env` file, set the environment variable to `true`:
+    As of Langflow version 1.14.0, the Workflow API is enabled by default.
+    To **disable** the Workflow API, so that callers receive a `403` error and cannot reach the `/api/v2/workflows` endpoints, do the following:
+    1. In the Langflow `.env` file, set the environment variable to `false`:
        ```
-       LANGFLOW_DEVELOPER_API_ENABLED=true
+       LANGFLOW_DEVELOPER_API_ENABLED=false
        ```
     2. Start your Langflow server with the `.env` file enabled:
        ```

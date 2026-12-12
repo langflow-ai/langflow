@@ -7,7 +7,7 @@ import {
 } from "@/constants/constants";
 import { AuthContext } from "@/contexts/authContext";
 import useAuthStore from "@/stores/authStore";
-import type { Users, useQueryFunctionType } from "../../../../types/api";
+import type { useQueryFunctionType } from "../../../../types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
@@ -34,7 +34,7 @@ export const useGetAutoLogin: useQueryFunctionType<undefined, undefined> = (
   options,
 ) => {
   const { query } = UseRequestProcessor();
-  const { login, setUserData, getUser } = useContext(AuthContext);
+  const { login, getUser } = useContext(AuthContext);
   const setAutoLogin = useAuthStore((state) => state.setAutoLogin);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const isLoginPage = location.pathname.includes("login");
@@ -50,15 +50,12 @@ export const useGetAutoLogin: useQueryFunctionType<undefined, undefined> = (
     }
 
     try {
-      const response = await api.get<Users>(`${getURL("AUTOLOGIN")}`);
-      const user = response.data;
-      if (user && user["access_token"]) {
-        user["refresh_token"] = "auto";
-        login(user["access_token"], "auto");
-        setUserData(user);
-        setAutoLogin(true);
-        resetTimer();
-      }
+      // A successful response means the server set the session cookies. The
+      // tokens stay in those HttpOnly cookies; nothing is read from the body.
+      await api.get(`${getURL("AUTOLOGIN")}`);
+      login(null, "auto");
+      setAutoLogin(true);
+      resetTimer();
     } catch (e) {
       const error = e as AxiosError<AutoLoginErrorResponse>;
       if (error.name !== "CanceledError") {

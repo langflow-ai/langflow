@@ -13,6 +13,7 @@ from langflow.services.triggers import dispatcher
 from langflow.services.triggers.constants import FAMILY_TRIGGER_PUSH
 from langflow.services.triggers.service import TriggerService
 from langflow.services.triggers.source_clients import source_lease
+from lfx.components.processing.data_operations import DataOperationsComponent
 from lfx.components.processing.parser import ParserComponent
 from lfx.graph import Graph
 from lfx.processing.process import process_tweaks
@@ -72,15 +73,17 @@ async def test_signed_event_flows_through_documented_parsers_into_update(
     template = tweaked["nodes"][0]["data"]["node"]["template"]
     event_component.set(**{name: field.get("value") for name, field in template.items() if isinstance(field, dict)})
     assert event_component.build_event().data["trigger_id"] == str(trigger.id)
-    project = ParserComponent(_id="project", pattern="{payload[delivery][project][id]}").set(
-        input_data=event_component.build_event
-    )
-    number = ParserComponent(_id="number", pattern="{payload[delivery][object_attributes][iid]}").set(
-        input_data=event_component.build_event
-    )
-    title = ParserComponent(_id="title", pattern="{payload[delivery][object_attributes][title]} [handled]").set(
-        input_data=event_component.build_event
-    )
+    flattened_event = DataOperationsComponent(
+        _id="flattened_event",
+        operations=[{"name": "JQ Expression"}],
+        query=(
+            ".payload.delivery | {project_id: .project.id, iid: .object_attributes.iid, "
+            "title: .object_attributes.title}"
+        ),
+    ).set(data=event_component.build_event)
+    project = ParserComponent(_id="project", pattern="{project_id}").set(input_data=flattened_event.as_data)
+    number = ParserComponent(_id="number", pattern="{iid}").set(input_data=flattened_event.as_data)
+    title = ParserComponent(_id="title", pattern="{title} [handled]").set(input_data=flattened_event.as_data)
     update = update_class(_id="update", connection="gitlab/work").set(
         project_id=project.parse_combined_text,
         number=number.parse_combined_text,

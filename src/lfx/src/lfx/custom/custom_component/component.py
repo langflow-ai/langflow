@@ -903,6 +903,10 @@ class Component(CustomComponent):
         self._validate_inputs(params)
         self._validate_outputs()
 
+    def migrate_saved_node(self, saved_node: dict[str, Any]) -> dict[str, Any]:
+        """Return the saved node's upgrade values without mutating the original node."""
+        return saved_node
+
     async def run_and_validate_update_outputs(self, frontend_node: dict, field_name: str, field_value: Any):
         if inspect.iscoroutinefunction(self.update_outputs):
             frontend_node = await self.update_outputs(frontend_node, field_name, field_value)

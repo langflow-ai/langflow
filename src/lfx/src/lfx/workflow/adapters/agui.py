@@ -82,7 +82,9 @@ class AGUIAdapter:
     def error_events(self, error: BaseException) -> Iterable[StreamEvent]:
         # Fallback path: emitted by the dispatcher when on_error itself fails
         # or when no error event has reached the translator.
-        return [_to_stream_event(e) for e in self._translator.translate("error", {"error": str(error)})]
+        return [
+            _to_stream_event(e) for e in self._translator.translate("error", {"error": str(error) or "Unknown error"})
+        ]
 
     def cancel_events(self, reason: str) -> Iterable[StreamEvent]:
         # AG-UI has no cancel primitive: close any open text lifecycle, emit a

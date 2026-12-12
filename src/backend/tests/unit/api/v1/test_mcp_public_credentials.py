@@ -199,9 +199,9 @@ async def test_authenticated_mcp_transport_credentials_at_server_discovery(monke
     assert result == []
     jobs.execute_with_status.assert_awaited_once()
     server_config = {"url": "https://orders.example.invalid/mcp", "headers": {"X-Server": "orders"}}
-    get_server = AsyncMock(return_value=server_config)
+    get_server = AsyncMock(return_value=(server_config, True))
     update_tools = AsyncMock(return_value=("Streamable_HTTP", [], {}))
-    monkeypatch.setattr("langflow.api.v2.mcp.get_server", get_server)
+    monkeypatch.setattr("langflow.api.v2.mcp.get_server_for_execution", get_server)
     monkeypatch.setattr("lfx.components.models_and_agents.mcp_component.update_tools", update_tools)
     monkeypatch.setattr("lfx.services.deps.get_variable_service", lambda: None)
     component = MCPToolsComponent(mcp_server="orders", use_cache=False)

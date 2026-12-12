@@ -90,7 +90,6 @@ def test_application_installation_gate_runs_only_supported_versions() -> None:
         ("python_test.yml", ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"]),
         ("integration_tests.yml", ["integration-tests"]),
         ("release-lfx.yml", ["run-tests"]),
-        ("lint-py.yml", ["lint"]),
     ],
 )
 def test_workspace_test_jobs_have_no_unsupported_or_optional_legs(name: str, job_names: list[str]) -> None:

@@ -243,6 +243,7 @@ async def test_account_bulk_runtime_filters_reserved_names(variable_service, mon
 async def test_mcp_discovery_does_not_receive_registration_values(stored_variables, monkeypatch, account_bound):
     """Database and deployment account maps must both omit instance registration secrets."""
     from langflow.api.v2 import mcp
+    from langflow.services.database.models.mcp_server.model import MCPServer
     from langflow.services.variable import runtime_policy
 
     @asynccontextmanager
@@ -253,9 +254,6 @@ async def test_mcp_discovery_does_not_receive_registration_values(stored_variabl
     monkeypatch.setattr(mcp, "update_tools", update_tools)
     monkeypatch.setattr(mcp, "discovery_clients", clients)
     monkeypatch.setattr(
-        mcp, "get_server_list", AsyncMock(return_value={"mcpServers": {"test": {"url": "https://example.com/mcp"}}})
-    )
-    monkeypatch.setattr(
         runtime_policy,
         "resolve_runtime_variables",
         AsyncMock(
@@ -265,6 +263,15 @@ async def test_mcp_discovery_does_not_receive_registration_values(stored_variabl
         ),
     )
     async with session_scope() as session:
+        session.add(
+            MCPServer(
+                user_id=stored_variables.owner_id,
+                name="test",
+                transport="streamable-http",
+                config={"url": "https://example.com/mcp"},
+            )
+        )
+        await session.flush()
         result = await mcp.get_servers(
             SimpleNamespace(id=stored_variables.owner_id, is_superuser=True),
             session,

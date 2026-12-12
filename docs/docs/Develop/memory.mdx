@@ -155,8 +155,8 @@ If you want to use a non-default cache setting, you can use the following enviro
 | `LANGFLOW_REDIS_HOST` | String | `localhost` | Redis server hostname if `LANGFLOW_CACHE_TYPE=redis`. |
 | `LANGFLOW_REDIS_PORT` | Integer | `6379` | Redis server port if `LANGFLOW_CACHE_TYPE=redis`. |
 | `LANGFLOW_REDIS_DB` | Integer | `0` | Redis database number if `LANGFLOW_CACHE_TYPE=redis`. |
+| `LANGFLOW_REDIS_URL` | String | Not set | Full Redis connection URL if `LANGFLOW_CACHE_TYPE=redis`. When set, this takes priority over host, port, and database. Authentication and TLS are supported only through this URL, for example `rediss://user:password@host:6380/0`. `LANGFLOW_REDIS_HOST` and `LANGFLOW_REDIS_PORT` open a plain connection with no authentication. |
 | `LANGFLOW_REDIS_CACHE_EXPIRE` | Integer | `3600` | Cache expiration time in seconds if `LANGFLOW_CACHE_TYPE=redis`. |
-| `LANGFLOW_REDIS_PASSWORD` | String | Not set | Optional password for Redis authentication if `LANGFLOW_CACHE_TYPE=redis`. |
 | `LANGFLOW_CACHE_SIGNING_KEY` | String | Not set | Shared secret used to sign Redis cache payloads. Set the **same value on every replica** that shares a Redis instance. When unset, each deployment derives a key from its own config directory, so separate replicas sign with different keys and cannot verify each other's entries — valid entries are then discarded as misses and the cache never hits across replicas. Workers of a single deployment share a config directory and agree on a key without this. |
 
 :::warning

@@ -8,7 +8,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from conftest import Resolver
+from lfx.components.processing.parser import ParserComponent
+from lfx.custom.utils import create_component_template
 from lfx.integrations.capabilities import IntegrationCapabilityManifest
+from lfx.integrations.errors import InvalidRequestError
+from lfx.schema.data import Data
+from lfx.schema.message import Message
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx_github.client import GitHubClient
 from lfx_github.components import github
@@ -105,6 +110,36 @@ async def test_all_actions_send_bounded_inputs_and_rebuild(monkeypatch, lease, c
     component._pre_run_setup()
     assert (await component.build_result()).data != first.data
     assert len(requests) == 4
+
+
+@pytest.mark.parametrize(("cls", "method", "path", "values"), [case for case in CASES if "number" in case[3]])
+async def test_number_accepts_a_parser_output(monkeypatch, lease, cls, method, path, values):
+    template, _ = create_component_template(component_extractor=cls(), module_name=cls.__module__)
+    assert "Message" in template["template"]["number"].get("input_types", [])
+
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(200, json={"id": 1})
+
+    monkeypatch.setattr("lfx_github.base.GitHubClient", partial(GitHubClient, transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr(cls, "resolve_connection", lambda _self, _field: lease)
+    parsed = ParserComponent(input_data=Data(data={"number": 4}), pattern="{number}").parse_combined_text()
+    component = cls(connection="github/work", repository="org/repo")
+    component.set_attributes({**values, "number": parsed})
+
+    await component.build_result()
+
+    assert (requests[-1].method, requests[-1].url.path) == (method, path)
+
+
+@pytest.mark.parametrize("text", ["1.12", "4.9", "1_0", "#4", ""])
+def test_a_connected_text_that_is_not_a_number_is_refused(text):
+    component = github.GitHubUpdateIssueComponent(connection="github/work", repository="org/repo")
+
+    with pytest.raises(InvalidRequestError, match="positive integer"):
+        component.set_attributes({"number": Message(text=text)})
 
 
 def test_manifest_matches_stable_components_and_connection_scopes():
