@@ -1,7 +1,7 @@
 import { expect, test } from "../../fixtures";
 import { adjustScreenView } from "../../utils/adjust-screen-view";
 import { openBlankFlow } from "../../utils/flow/open-blank-flow";
-import { openFlowCard } from "../../utils/flow/open-flow-card";
+import { waitForFlowSave } from "../../utils/wait-for-flow-save";
 
 test(
   "user should be able to manually save a flow when the auto_save is off",
@@ -22,7 +22,12 @@ test(
         },
       });
     });
-    await openBlankFlow(page);
+    const flowId = await openBlankFlow(page);
+    const openFlowButton = page
+      .getByTestId("list-card")
+      .filter({ has: page.getByTestId(`flow-name-${flowId}`) })
+      .getByTestId("list-card-open-button");
+    const saveButton = page.getByTestId("save-flow-button");
 
     await page.getByTestId("sidebar-search-input").click();
     await page.getByTestId("sidebar-search-input").fill("url");
@@ -43,7 +48,7 @@ test(
 
     await adjustScreenView(page);
 
-    expect(await page.getByTestId("save-flow-button").isEnabled()).toBeTruthy();
+    await expect(saveButton).toBeEnabled();
 
     await page.waitForSelector("text=loading", {
       state: "hidden",
@@ -66,7 +71,7 @@ test(
       console.error("Warning text not visible, skipping dialog confirmation");
     }
 
-    await openFlowCard(page, "New Flow");
+    await openFlowButton.click();
 
     await page.waitForSelector('[data-testid="sidebar-search-input"]', {
       timeout: 5000,
@@ -110,7 +115,7 @@ test(
 
     await page.getByText("Save And Exit", { exact: true }).click();
 
-    await openFlowCard(page, "New Flow");
+    await openFlowButton.click();
 
     await page.waitForSelector("text=loading", {
       state: "hidden",
@@ -140,25 +145,14 @@ test(
 
     await adjustScreenView(page);
 
-    await page.getByTestId("save-flow-button").click();
+    await Promise.all([waitForFlowSave(page), saveButton.click()]);
+    // The button is also disabled during the save, when it shows a spinner.
+    await expect(
+      saveButton.filter({ has: page.getByTestId("icon-Save") }),
+    ).toBeDisabled();
     await page.getByTestId("icon-ChevronLeft").last().click();
 
-    const replaceButton = await page.getByTestId("replace-button").isVisible();
-
-    if (replaceButton) {
-      await page.getByTestId("replace-button").click();
-    }
-
-    const saveExitButton = await page
-      .getByText("Save And Exit", { exact: true })
-      .last()
-      .isVisible();
-
-    if (saveExitButton) {
-      await page.getByText("Save And Exit", { exact: true }).last().click();
-    }
-
-    await openFlowCard(page, "New Flow");
+    await openFlowButton.click();
 
     await page.waitForSelector('[data-testid="sidebar-search-input"]', {
       timeout: 5000,

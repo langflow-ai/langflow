@@ -587,3 +587,116 @@ async def test_update_table_params_handles_user_id_not_set_error():
             await update_table_params_with_load_from_db_fields(
                 custom_component, params, "table_data", fallback_to_env_vars=True
             )
+
+
+@pytest.mark.asyncio
+async def test_update_table_params_reveals_a_bound_credential_for_component_code_of_any_age():
+    """A deployed flow runs the component code it was saved with, so the cell must already be a string."""
+    from pydantic import SecretStr
+
+    custom_component = MagicMock()
+    custom_component.get_variable = AsyncMock(return_value=SecretStr("real-key"))  # pragma: allowlist secret
+    params = {
+        "headers": [{"key": "x-api-key", "value": "TABLE_KEY", "__load_from_db_fields": {"value": True}}],
+        "headers_load_from_db_columns": ["value"],
+    }
+
+    with patch("lfx.interface.initialize.loading.session_scope") as mock_session_scope:
+        mock_session_scope.return_value.__aenter__.return_value = MagicMock()
+        result = await update_table_params_with_load_from_db_fields(custom_component, params, "headers")
+
+    assert result["headers"][0]["value"] == "real-key"  # pragma: allowlist secret
+
+
+@pytest.mark.asyncio
+async def test_update_dict_params_resolves_only_the_bound_entries():
+    """A dict entry bound at save resolves to its variable's value; the rest stay as typed."""
+    from lfx.custom.custom_component.component import Component
+    from lfx.interface.initialize.loading import update_dict_params_with_load_from_db_keys
+    from lfx.io import DictInput
+    from pydantic import SecretStr
+
+    class HeaderComponent(Component):
+        inputs = [DictInput(name="headers", display_name="Headers")]
+
+    custom_component = HeaderComponent()
+    custom_component.get_variable = AsyncMock(return_value=SecretStr("real-token"))  # pragma: allowlist secret
+    params = {
+        "headers": {"Authorization": "DICT_HEADERS_AUTHORIZATION_VALUE_X", "Accept": "application/json"},
+        "headers_load_from_db_keys": ["Authorization"],
+    }
+
+    result = await update_dict_params_with_load_from_db_keys(custom_component, params, "headers", MagicMock())
+
+    assert result["headers"]["Authorization"] == "real-token"  # pragma: allowlist secret
+    assert result["headers"]["Accept"] == "application/json"
+    assert "headers_load_from_db_keys" not in result
+    custom_component.get_variable.assert_awaited_once()
+    custom_component.set_attributes(result)
+    assert custom_component.get_trace_as_inputs()["headers"] == {
+        "Authorization": "**********",
+        "Accept": "application/json",
+    }
+
+
+@pytest.mark.asyncio
+async def test_update_dict_params_falls_back_to_the_environment_like_a_table_cell(monkeypatch):
+    from lfx.interface.initialize.loading import update_dict_params_with_load_from_db_keys
+
+    monkeypatch.setenv("DICT_HEADERS_AUTHORIZATION_X", "Bearer from-env")  # pragma: allowlist secret
+    custom_component = MagicMock()
+    custom_component.get_variable = AsyncMock(side_effect=ValueError("variable not found."))
+    custom_component.graph.context = {}
+    params = {
+        "headers": {"Authorization": "DICT_HEADERS_AUTHORIZATION_X"},
+        "headers_load_from_db_keys": ["Authorization"],
+    }
+
+    result = await update_dict_params_with_load_from_db_keys(
+        custom_component, params, "headers", MagicMock(), fallback_to_env_vars=True
+    )
+
+    assert result["headers"]["Authorization"] == "Bearer from-env"  # pragma: allowlist secret
+
+
+def test_without_a_database_bound_table_cells_and_dict_entries_resolve_from_the_request():
+    """No database (lfx serve): a saved flow's bound cell must send the value, not the variable's name."""
+    from lfx.interface.initialize.loading import load_from_env_vars
+
+    context = {"request_variables": {"TABLE_KEY": "real-key", "DICT_KEY": "real-token"}, "no_env_fallback": True}
+    params = {
+        "headers": [
+            {"key": "x-api-key", "value": "TABLE_KEY", "__load_from_db_fields": {"value": True}},
+            {"key": "Accept", "value": "application/json", "__load_from_db_fields": {"value": False}},
+        ],
+        "headers_load_from_db_columns": ["value"],
+        "search_params": {"api_key": "DICT_KEY", "engine": "google"},  # pragma: allowlist secret
+        "search_params_load_from_db_keys": ["api_key"],
+    }
+
+    result = load_from_env_vars(params, ["table:headers", "dict:search_params"], context=context)
+
+    assert result["headers"] == [
+        {"key": "x-api-key", "value": "real-key"},  # pragma: allowlist secret
+        {"key": "Accept", "value": "application/json"},
+    ]
+    assert result["search_params"] == {"api_key": "real-token", "engine": "google"}  # pragma: allowlist secret
+    assert "headers_load_from_db_columns" not in result
+    assert "search_params_load_from_db_keys" not in result
+
+
+def test_without_a_database_a_resolved_bound_value_is_registered_for_masking():
+    """Lfx serve resolves a bound header from the request; traces must still mask it."""
+    from lfx.components.data_source.api_request import APIRequestComponent
+    from lfx.interface.initialize.loading import load_from_env_vars
+
+    component = APIRequestComponent()
+    params = {
+        "headers": [{"key": "x-api-key", "value": "TABLE_KEY", "__load_from_db_fields": {"value": True}}],
+        "headers_load_from_db_columns": ["value"],
+    }
+    context = {"request_variables": {"TABLE_KEY": "real-key"}}  # pragma: allowlist secret
+
+    load_from_env_vars(params, ["table:headers"], context=context, custom_component=component)
+
+    assert "real-key" in component._secret_values  # pragma: allowlist secret

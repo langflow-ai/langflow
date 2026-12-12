@@ -6,6 +6,24 @@ import i18n, { loadLanguage } from "@/i18n";
 import ConnectionRefComponent from "../index";
 
 jest.unmock("react-i18next");
+jest.mock("@tanstack/react-query", () => ({
+  ...jest.requireActual("@tanstack/react-query"),
+  useQueryClient: () => ({ setQueryData: jest.fn() }),
+}));
+jest.mock("@/controllers/API/queries/connections/use-connections", () => ({
+  useIntegrationsQuery: () => ({
+    data: { providers: [] },
+    isSuccess: true,
+    refetch: jest.fn(),
+  }),
+}));
+jest.mock(
+  "@/pages/SettingsPage/pages/ConnectionsPage/components/AddConnectionDialog",
+  () => ({
+    __esModule: true,
+    default: () => null,
+  }),
+);
 jest.mock("@/components/common/genericIconComponent", () => ({
   __esModule: true,
   default: () => null,
@@ -87,6 +105,7 @@ it.each([
   ["ja", "1 個のスコープ", "2 個のスコープ"],
   ["ko", "권한 범위 1개", "권한 범위 2개"],
   ["pt", "1 escopo", "2 escopos"],
+  ["tr", "1 kapsam", "2 kapsam"],
   ["zh-Hans", "1 个权限范围", "2 个权限范围"],
 ])(
   "uses the real scope plural rules for %s",

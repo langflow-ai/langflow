@@ -15,12 +15,12 @@ import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
+from langflow.api.utils import migration_pause
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.deps import get_db_service, get_queue_service, get_task_service
 from lfx.services.deps import session_scope
@@ -189,10 +189,30 @@ _ROUND_TRIPS = {
     "memory_chatbot": {"sync": (12, 9), "stream": (15, 12)},
     "simple_chat": {"sync": (13, 9), "stream": (16, 12)},
 }
+# Admission reads the originating key inside the existing job transaction.
+# Execution reloads key, owner, and flow together in one additional checkout.
+
+# Streaming also reloads the job's persisted credential provenance after the
+# conditional start; sync reuses the row it created IN_PROGRESS.
+_JOB_KEY_AUTHORIZATION_ROUND_TRIPS = {"sync": (4, 1), "stream": (5, 2)}
 
 
-def _follows(statements: list[str], first: str, then: str) -> bool:
-    return any(a == first and b == then for a, b in pairwise(statements))
+@pytest.fixture(autouse=True)
+def maintenance_read_kept(monkeypatch):
+    """Keep one read of the shared maintenance flag for the whole test.
+
+    Shared maintenance is checked at request entry, hook admission, and hook start. Each process
+    reads the flag at most once in MAINTENANCE_READ_TTL, so a measured run that starts within that
+    time of the last read adds no round trip. A run can take longer than the real read time, so the
+    tests make it long enough that the count does not depend on timing.
+    """
+    monkeypatch.setattr(migration_pause, "MAINTENANCE_READ_TTL", 3600.0)
+
+
+def _assert_round_trips(recorder: _Recorder, expected: tuple[int, int]) -> None:
+    # The flag was read before recording began, so admission adds no statement and no checkout.
+    assert recorder.statements.count("SELECT maintenance_state") == 0, recorder.statements
+    assert (len(recorder.statements), recorder.checkouts) == expected, recorder.statements
 
 
 @pytest.mark.parametrize("mode", ["sync", "stream"])
@@ -200,17 +220,23 @@ def _follows(statements: list[str], first: str, then: str) -> bool:
 async def test_run_db_round_trips(client: AsyncClient, created_api_key, chat_flow, mode, request):
     recorder = await _measure(client, created_api_key.api_key, chat_flow, mode)
     statements = recorder.statements
-    # Two authentication reads and one lifecycle read for each of the two message writes.
-    assert statements.count("SELECT user") == 4, statements
-
-    # A job status change returns the row it wrote instead of reading it back.
-    assert not _follows(statements, "UPDATE job", "SELECT job"), statements
+    # One read each for request authentication, legacy storage isolation, and job credential
+    # revalidation, plus one lifecycle check for each of the two message writes.
+    assert statements.count("SELECT user") == 5, statements
 
     if mode == "sync":
         # The sync job row is created IN_PROGRESS and written once more when it ends.
-        assert [s for s in statements if s.endswith(" job")] == ["INSERT job", "UPDATE job"], statements
+        expected_job_statements = ["INSERT job", "UPDATE job"]
+    else:
+        # The first read checks for an existing job. The second reloads credential
+        # provenance after the conditional start, rather than reading back status.
+        expected_job_statements = ["SELECT job", "INSERT job", "UPDATE job", "SELECT job", "UPDATE job"]
+    assert [s for s in statements if s.endswith(" job")] == expected_job_statements, statements
     flow_name = request.node.callspec.params["chat_flow"]
-    assert (len(statements), recorder.checkouts) == _ROUND_TRIPS[flow_name][mode], statements
+    base_statements, base_checkouts = _ROUND_TRIPS[flow_name][mode]
+    key_statements, key_checkouts = _JOB_KEY_AUTHORIZATION_ROUND_TRIPS[mode]
+    # The warm-up run read the maintenance flag, so this run's three admissions do not read it again.
+    _assert_round_trips(recorder, (base_statements + key_statements, base_checkouts + key_checkouts))
 
 
 @pytest.mark.usefixtures("client")
@@ -258,6 +284,8 @@ async def test_run_task_wait_includes_delayed_child_sql():
         await get_task_service().fire_and_forget_task(child)
 
     async def record_hook() -> _Recorder:
+        # Read the maintenance flag before recording, as an earlier request would have.
+        await migration_pause.is_database_paused()
         before = _local_tasks()
         with _record_db_round_trips() as recorder:
             await get_task_service().fire_and_forget_task(hook)
@@ -280,5 +308,8 @@ async def test_run_task_wait_includes_delayed_child_sql():
             measurement.cancel()
         await asyncio.gather(measurement, return_exceptions=True)
 
+    # Both the parent hook and its child check admission when submitted and again when the queue
+    # starts them. Those checks use the read made before recording, so only the hooks' own two
+    # statements are counted.
     assert recorder.statements == ["SELECT", "SELECT"]
-    assert recorder.checkouts == 2
+    _assert_round_trips(recorder, (2, 2))

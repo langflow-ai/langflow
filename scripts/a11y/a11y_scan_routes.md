@@ -35,7 +35,7 @@ flags it was written for.
 Use the manifest directly:
 
 ```bash
-uv run python scripts/a11y/a11y_scan.py \
+uv run --with playwright python scripts/a11y/a11y_scan.py \
   --url http://localhost:3000 \
   --routes-file scripts/a11y/a11y_routes.json \
   --route-group static \

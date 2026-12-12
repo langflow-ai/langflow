@@ -10,6 +10,7 @@ import pytest
 import tomllib
 from packaging.markers import Marker
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +19,7 @@ MANIFESTS = [
     "src/lfx/pyproject.toml",
     "src/bundles/nextplaid/pyproject.toml",
 ]
+PROJECT_PYTHON = SpecifierSet(tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["requires-python"])
 
 
 def locked_packages(environment: dict[str, str]) -> dict[str, str]:
@@ -33,10 +35,10 @@ def locked_packages(environment: dict[str, str]) -> dict[str, str]:
     return packages
 
 
-@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14"])
+@pytest.mark.parametrize("python", [version for version in ("3.10", "3.11", "3.14") if version in PROJECT_PYTHON])
 @pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
 def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, platform: str) -> None:
-    """Check patched versions while retaining compatible Python 3.10 resolutions."""
+    """Check patched versions for the Python runtimes supported by this checkout."""
     environment = {
         "python_version": python,
         "python_full_version": f"{python}.0",
@@ -71,6 +73,7 @@ def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, 
 
     for name, minimum in {
         "black": "26.10.1",
+        "brotli": "1.2.1",
         "certifi": "2026.10.19",
         "docling-core": "2.103.0",
         "fastmcp": "3.4.10",
@@ -79,12 +82,12 @@ def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, 
         "joserfc": "1.7.6",
         "langchain-nvidia-ai-endpoints": "1.5.0",
         "langgraph": "1.2.15",
-        "litellm": "1.103.10",
+        "litellm": "1.109.1",
         "mem0ai": "2.0.18",
         "msgpack": "1.2.3",
         "nltk": "3.10.4",
         "pyasn1": "0.6.5",
-        "pymongo": "4.18.3",
+        "pymongo": "4.20.2",
         "python-multipart": "0.0.31",
         "setuptools": "84.1.0",
     }.items():
@@ -156,9 +159,9 @@ def test_published_base_requirements_reject_vulnerable_mako_without_workspace_ov
 @pytest.mark.parametrize(
     ("manifest", "dependency", "affected", "patched"),
     [
-        ("src/backend/base/pyproject.toml", "litellm", "1.103.2", "1.103.10"),
-        ("src/bundles/toolguard/pyproject.toml", "litellm", "1.103.2", "1.103.10"),
-        ("src/bundles/lfx-bundles/pyproject.toml", "litellm", "1.103.2", "1.103.10"),
+        ("src/backend/base/pyproject.toml", "litellm", "1.109.0", "1.109.1"),
+        ("src/bundles/toolguard/pyproject.toml", "litellm", "1.109.0", "1.109.1"),
+        ("src/bundles/lfx-bundles/pyproject.toml", "litellm", "1.109.0", "1.109.1"),
         ("src/backend/base/pyproject.toml", "gitpython", "3.2.0", "3.2.1"),
         ("src/backend/base/pyproject.toml", "python-multipart", "0.0.30", "0.0.31"),
         ("src/bundles/lfx-bundles/pyproject.toml", "gitpython", "3.2.0", "3.2.1"),
@@ -186,6 +189,7 @@ def test_published_security_floors_reject_affected_versions(
         if dependency == "litellm":
             assert "1.104.0rc1" not in requirement.specifier
             assert "1.107.0" not in requirement.specifier
+            assert "1.109.0" not in requirement.specifier
             for affected_branch in ("1.104.7", "1.105.5", "1.106.4"):
                 assert affected_branch not in requirement.specifier
         if dependency == "fastmcp":
