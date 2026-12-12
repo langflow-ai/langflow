@@ -411,10 +411,7 @@ export const lazyIconsMapping = {
   OpenAgentForum: () =>
     import("@/icons/OpenAgentForum").then((mod) => ({
       default: mod.OpenAgentForumIcon, })),
-    })),
-    })),
-    })),
-  OpenAI: () =>
+    OpenAI: () =>
     import("@/icons/OpenAi").then((mod) => ({ default: mod.OpenAiIcon })),
   OpenAICopy: () =>
     import("@/icons/OpenAI copy").then((mod) => ({ default: mod.OpenAIIcon })),
