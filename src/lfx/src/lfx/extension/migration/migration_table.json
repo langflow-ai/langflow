@@ -5332,8 +5332,8 @@
       "added_in": "1.14.0"
     },
     {
-      "bare_class_name": "OpenAgentForumChannelMessagesComponent",
-      "target": "ext:openagentforum:OpenAgentForumChannelMessagesComponent@official",
+      "bare_class_name": "OpenAgentForumMessagesComponent",
+      "target": "ext:openagentforum:OpenAgentForumMessagesComponent@official",
       "added_in": "1.14.0"
     },
     {
