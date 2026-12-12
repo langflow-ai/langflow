@@ -98,6 +98,6 @@ class SequenzySendEmailComponent(Component):
             body = call_sequenzy(self, "POST", "/transactional/send", json_body=payload, extra_headers=headers)
         except SequenzyAPIError as exc:
             return error_data(self, str(exc))
-        data = Data(text=f"Sent email to {to}.", data=body)
+        data = Data(data={"text": f"Sent email to {to}.", **body})
         self.status = data
         return data

@@ -70,6 +70,6 @@ class SequenzyTagSubscriberComponent(Component):
         except SequenzyAPIError as exc:
             return error_data(self, str(exc))
         verb = "Added tag" if action == ADD_TAG else "Removed tag"
-        data = Data(text=f"{verb} {tag} for {email}.", data=body)
+        data = Data(data={"text": f"{verb} {tag} for {email}.", **body})
         self.status = data
         return data

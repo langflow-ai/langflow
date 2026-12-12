@@ -93,8 +93,10 @@ class SequenzyAddSubscriberComponent(Component):
             body = call_sequenzy(self, "POST", "/subscribers", json_body=payload)
         except SequenzyAPIError as exc:
             return error_data(self, str(exc))
-        subscriber = body.get("subscriber") if isinstance(body.get("subscriber"), dict) else {}
-        data = Data(text=f"Saved subscriber {subscriber.get('email') or email}.", data=body)
+        subscriber = body.get("subscriber")
+        if not isinstance(subscriber, dict):
+            subscriber = {}
+        data = Data(data={"text": f"Saved subscriber {subscriber.get('email') or email}.", **body})
         self.status = data
         return data
 
@@ -135,6 +137,6 @@ class SequenzyGetSubscriberComponent(Component):
         subscriber = body.get("subscriber")
         if not isinstance(subscriber, dict):
             return error_data(self, "Sequenzy API returned a subscriber response without a subscriber.")
-        data = Data(text=f"Subscriber {subscriber.get('email') or email}", data=subscriber)
+        data = Data(data={"text": f"Subscriber {subscriber.get('email') or email}", **subscriber})
         self.status = data
         return data

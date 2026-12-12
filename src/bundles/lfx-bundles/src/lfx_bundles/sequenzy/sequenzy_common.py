@@ -162,7 +162,7 @@ def error_data(component: Any, error: str) -> Data:
     """Log an error, show it as the component status and return it as ``Data``."""
     logger.error(error)
     component.status = error
-    return Data(text=error, data={"error": error})
+    return Data(data={"text": error, "error": error})
 
 
 def call_sequenzy(component: Any, method: str, path: str, **kwargs: Any) -> dict[str, Any]:

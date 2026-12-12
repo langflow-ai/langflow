@@ -76,7 +76,7 @@ class SequenzyListCampaignsComponent(Component):
         except SequenzyAPIError as exc:
             return [error_data(self, str(exc))]
         data = [
-            Data(text=str(item.get("name") or item.get("subject") or ""), data=item)
+            Data(data={"text": str(item.get("name") or item.get("subject") or ""), **item})
             for item in campaigns
             if isinstance(item, dict)
         ]

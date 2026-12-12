@@ -78,6 +78,6 @@ class SequenzyTriggerEventComponent(Component):
             body = call_sequenzy(self, "POST", "/subscribers/events", json_body=payload)
         except SequenzyAPIError as exc:
             return error_data(self, str(exc))
-        data = Data(text=f"Triggered {event} for {email}.", data=body)
+        data = Data(data={"text": f"Triggered {event} for {email}.", **body})
         self.status = data
         return data
