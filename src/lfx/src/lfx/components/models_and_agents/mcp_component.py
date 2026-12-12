@@ -12,6 +12,7 @@ from langchain_core.tools import StructuredTool  # noqa: TC002
 from pydantic import BaseModel
 
 from lfx.base.agents.utils import maybe_unflatten_dict, safe_cache_get, safe_cache_set
+from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
 from lfx.base.mcp.util import (
     MCPStdioClient,
     MCPStreamableHttpClient,
@@ -635,7 +636,11 @@ class MCPToolsComponent(ComponentWithCache):
 
                 # A flow may choose a server or carry its own connection settings.
                 # Only servers saved through the server manager receive account variables.
-                db_variables = bound_variables if allows_variable_resolution else None
+                # Deployment-bound variables are the exception: an approved deploy activated them
+                # for this account, and a deployed flow embeds its server config with no saved row.
+                # A server that a tweak supplied is not the one the deploy approved, so it is left out.
+                set_by_tweak = isinstance(mcp_server, dict) and MCP_SERVER_SET_BY_TWEAK in mcp_server
+                db_variables = bound_variables if allows_variable_resolution or not set_by_tweak else None
                 if (
                     allows_variable_resolution
                     and bound_variables is None
@@ -659,10 +664,10 @@ class MCPToolsComponent(ComponentWithCache):
                         await logger.awarning("Failed to load global variables for MCP component", exc_info=e)
 
                 # Per-request overrides are limited to headers on managed servers.
-                if not allows_variable_resolution:
-                    request_variables = None
-                elif bound_variables is not None:
+                if bound_variables is not None:
                     request_variables = db_variables
+                elif not allows_variable_resolution:
+                    request_variables = None
                 else:
                     request_variables = {**(db_variables or {}), **(request_variables or {})} or None
 

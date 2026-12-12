@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from uuid import UUID
 
 from lfx.base.knowledge_bases.backends import is_local_backend
 from lfx.base.mcp.constants import GLOBAL_VARIABLE_PLACEHOLDER_PATTERN
@@ -39,6 +40,7 @@ from langflow.services.database.models.knowledge_base.model import KnowledgeBase
 from langflow.services.database.models.mcp_server.model import MCPServer
 from langflow.services.database.models.memory_base.model import MemoryBase
 from langflow.services.database.models.variable.model import Variable
+from langflow.services.deployment_artifacts.activation import snapshot_execution_account
 from langflow.services.deps import get_settings_service, get_variable_service
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
 from langflow.utils.canonical_json import canonical_json_bytes
@@ -61,7 +63,6 @@ from langflow.utils.mcp_config_secrets import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-    from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -1022,6 +1023,37 @@ async def _export_variable_metadata(
         raise ProjectArtifactError(msg)
     kinds = await _known_variable_kinds(session, owner_id)
     return frozenset(kinds), kinds
+
+
+async def _snapshot_variable_metadata(
+    session: AsyncSession, *, project_id: UUID, owner_id: UUID | None
+) -> tuple[frozenset[str], dict[str, Literal["secret", "plain"] | None] | None]:
+    """The variables a deployment snapshot may keep references to: the owner's, and the execution account's.
+
+    The owner alone unless an extension names the account the project runs as (see
+    ``register_snapshot_execution_account_resolver``). Either way a kept reference names
+    a variable that exists, read here from the accounts' own rows. A resolver that fails,
+    or the same name held with two kinds, fails the capture rather than widening it.
+    """
+    names, kinds = await _export_variable_metadata(session, owner_id)
+    try:
+        resolved = await snapshot_execution_account(session=session, project_id=project_id, project_user_id=owner_id)
+        account_id = None if resolved is None else UUID(str(resolved))
+    except Exception as exc:
+        msg = "the project's execution account could not be resolved"
+        raise ProjectArtifactError(msg) from exc
+    if account_id is None or account_id == owner_id:
+        return names, kinds
+    account_names, account_kinds = await _export_variable_metadata(session, account_id)
+    if kinds is None or account_kinds is None:
+        return names | account_names, None
+    merged = dict(kinds)
+    for name, kind in account_kinds.items():
+        if name in merged and merged[name] != kind:
+            msg = "conflicting variable kinds"
+            raise ProjectArtifactError(msg)
+        merged[name] = kind
+    return frozenset(merged), merged
 
 
 def _variable_declarations(
@@ -2440,7 +2472,9 @@ async def build_project_deployment_snapshot(
     project_text_bytes = _json_string_size(prepared.project_name)
     if prepared.project_description is not None:
         project_text_bytes += _json_string_size(prepared.project_description)
-    known_variable_names, variable_kinds = await _export_variable_metadata(session, prepared.project_user_id)
+    known_variable_names, variable_kinds = await _snapshot_variable_metadata(
+        session, project_id=prepared.project_id, owner_id=prepared.project_user_id
+    )
     registered_mcp_servers = await load_registered_mcp_servers(session, prepared.project_user_id)
 
     (
