@@ -184,9 +184,7 @@ async def _commit_group(
     if accepted:
         if anchor is not None:
             await anchor.save(session, flow_id)
-        if batches:
-            await oplog.append_group_rows(session, flow_id, batches)
-        await session.commit()
+        await oplog.append_group_rows_and_commit(session, flow_id, batches)
         if entry is not None and anchor is not None:
             CACHE.put(entry)
             _checkpoint_revisions[flow_id] = anchor.revision
@@ -207,9 +205,8 @@ async def apply_group(
 ) -> list[BatchResult]:
     """Apply batches in order and return one result per request after the transaction ends."""
     try:
-        await oplog.lock_flow(session, flow_id)
         keys = list(dict.fromkeys(request.request_id for _, request in requests))
-        read = await oplog.read_group_head_and_retries(session, flow_id, keys)
+        read = await oplog.lock_and_read_group(session, flow_id, keys)
         refusal = _MISSING if read is None else _LOCKED if read.locked else _UNOWNED if read.user_id is None else None
         if read is None or refusal is not None:
             CACHE.evict(flow_id)
@@ -222,6 +219,8 @@ async def apply_group(
         CACHE.evict(flow_id)
         await session.rollback()
         raise
+    finally:
+        await oplog.end_group(session)
 
 
 async def checkpoint_group(

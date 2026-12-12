@@ -9,7 +9,7 @@ use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
-use tokio_postgres::types::Type;
+use tokio_postgres::types::{ToSql, Type};
 use tokio_postgres::{Client, NoTls, Transaction};
 use uuid::Uuid;
 
@@ -19,8 +19,8 @@ use crate::{Result, Settings};
 const EMPTY_GRAPH: &str = r#"{"nodes":[],"edges":[]}"#;
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 
-// The existing GIN index uses jsonb_path_ops. A lateral containment lookup can
-// use that index for each distinct request ID in one database round trip.
+// The GIN index on request_ids (jsonb_path_ops) answers the jsonpath OR of all of
+// the group's request IDs in one index scan (`retry_path`).
 const HEAD_AND_RETRIES: &str = "
     SELECT f.locked, f.history_paused, f.latest_revision,
            (SELECT coalesce(max(end_revision), 0) FROM flow_operation WHERE flow_id = f.id) AS head,
@@ -29,15 +29,8 @@ const HEAD_AND_RETRIES: &str = "
                        AND graph_hash IS NOT NULL AND view_only = false) AS has_anchor,
            (SELECT json_agg(json_build_object('s', start_revision, 'ops', ops)
                             ORDER BY start_revision)::text
-              FROM (
-                SELECT DISTINCT ON (start_revision) start_revision, ops
-                  FROM unnest($2) AS ids(request_id)
-                  JOIN LATERAL (
-                    SELECT start_revision, ops FROM flow_operation
-                      WHERE flow_id = f.id AND request_ids @> jsonb_build_array(ids.request_id)
-                     OFFSET 0
-                  ) AS matches ON true
-              ) AS distinct_rows) AS retries,
+              FROM flow_operation
+             WHERE flow_id = f.id AND request_ids @@ $2::jsonpath) AS retries,
            f.user_id
       FROM flow f WHERE f.id = $1";
 
@@ -242,12 +235,8 @@ pub(crate) struct Committed {
 
 #[derive(Debug, Default, Serialize)]
 pub(crate) struct WritePhases {
-    begin_ms: f64,
-    lock_ms: f64,
-    head_retry_ms: f64,
-    // Under pipelining the lock and head timings overlap. Use this elapsed
-    // time for the combined phase instead of summing the individual timings.
-    lock_head_ms: f64,
+    // BEGIN, the flow lock and the head and retry read: one round trip.
+    begin_lock_head_ms: f64,
     load_replay_ms: f64,
     engine_decode_ms: f64,
     engine_decode_cpu_ms: f64,
@@ -255,17 +244,11 @@ pub(crate) struct WritePhases {
     engine_apply_cpu_ms: f64,
     encode_rows_ms: f64,
     anchor_ms: f64,
-    append_ms: f64,
-    commit_ms: f64,
+    // The insert and COMMIT: one round trip.
+    append_commit_ms: f64,
     rollback_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    begin_cpu_ms: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lock_cpu_ms: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    head_retry_cpu_ms: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lock_head_cpu_ms: Option<f64>,
+    begin_lock_head_cpu_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     load_replay_cpu_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -273,9 +256,7 @@ pub(crate) struct WritePhases {
     #[serde(skip_serializing_if = "Option::is_none")]
     anchor_cpu_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    append_cpu_ms: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    commit_cpu_ms: Option<f64>,
+    append_commit_cpu_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rollback_cpu_ms: Option<f64>,
 }
@@ -331,11 +312,11 @@ fn elapsed_cpu_ms(start: Option<Duration>) -> f64 {
 }
 
 async fn rollback(
-    tx: Transaction<'_>,
+    db: &Client,
     phases: &mut Option<&mut WritePhases>,
     trace_cpu: bool,
 ) -> Result<()> {
-    let (result, timing) = timed(phases.is_some(), trace_cpu, tx.rollback()).await;
+    let (result, timing) = timed(phases.is_some(), trace_cpu, db.batch_execute("ROLLBACK")).await;
     if let Some(phases) = phases {
         phases.rollback_ms = timing.wall_ms;
         phases.rollback_cpu_ms = timing.cpu_ms;
@@ -370,7 +351,24 @@ impl Worker {
         self.cached = None;
     }
 
+    /// Apply a group in one transaction with two round trips in the common case: BEGIN,
+    /// the flow lock and the head and retry read, then the insert and COMMIT. An error
+    /// ends the worker; the transaction is rolled back first.
     pub async fn apply(
+        &mut self,
+        requests: &[Request],
+        settings: &Settings,
+        phases: Option<&mut WritePhases>,
+    ) -> Result<Committed> {
+        let result = self.apply_in_transaction(requests, settings, phases).await;
+        if result.is_err() {
+            self.cached = None;
+            let _ = self.db.batch_execute("ROLLBACK").await;
+        }
+        result
+    }
+
+    async fn apply_in_transaction(
         &mut self,
         requests: &[Request],
         settings: &Settings,
@@ -385,47 +383,34 @@ impl Worker {
             .collect::<HashSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let (tx, begin) = timed(trace, trace_cpu, self.db.transaction()).await;
-        let tx = tx?;
-        let head_start = PhaseStart::new(trace, trace_cpu);
-        // With a pipeline only the aggregate carries CPU time: both futures
-        // are alive at once and either phase's process CPU includes the other.
-        let trace_query_cpu = trace_cpu && !settings.pipeline_lock_head;
-        let lock_step = timed(trace, trace_query_cpu, lock(&tx, flow_id));
-        let head_step = timed(trace, trace_query_cpu, async {
-            tx.query_typed_opt(
-                HEAD_AND_RETRIES,
-                &[(&flow_id, Type::UUID), (&request_ids, Type::TEXT_ARRAY)],
+        let db = &self.db;
+        let key = lock_key(flow_id);
+        let retry_path = retry_path(&request_ids)?;
+        let lock_params: [(&(dyn ToSql + Sync), Type); 1] = [(&key, Type::TEXT)];
+        let head_params: [(&(dyn ToSql + Sync), Type); 2] =
+            [(&flow_id, Type::UUID), (&retry_path, Type::TEXT)];
+        // tokio-postgres sends requests in first-poll order and does not wait between them.
+        // The lock and the read are separate statements, so under READ COMMITTED the read
+        // takes its snapshot after the lock is granted and sees every group committed before.
+        let ((begun, locked, header), begin_lock_head) = timed(trace, trace_cpu, async {
+            tokio::join!(
+                biased;
+                db.batch_execute("BEGIN"),
+                db.query_typed_one(LOCK, &lock_params),
+                db.query_typed_opt(HEAD_AND_RETRIES, &head_params),
             )
-            .await
-        });
-        let (lock, header, head_retry) = if settings.pipeline_lock_head {
-            // tokio-postgres sends requests in first-poll order. The lock and
-            // the read still execute as distinct statements, so READ COMMITTED
-            // takes the read's snapshot after a preceding writer releases its lock.
-            let ((locked, lock), (header, head_retry)) = tokio::join!(biased; lock_step, head_step);
-            locked?;
-            (lock, header?, head_retry)
-        } else {
-            let (locked, lock) = lock_step.await;
-            locked?;
-            let (header, head_retry) = head_step.await;
-            (lock, header?, head_retry)
-        };
-        let lock_head = head_start.finish();
+        })
+        .await;
+        begun?;
+        locked?;
+        let header = header?;
         if let Some(phases) = phases.as_mut() {
-            phases.begin_ms = begin.wall_ms;
-            phases.begin_cpu_ms = begin.cpu_ms;
-            phases.lock_ms = lock.wall_ms;
-            phases.lock_cpu_ms = lock.cpu_ms;
-            phases.head_retry_ms = head_retry.wall_ms;
-            phases.head_retry_cpu_ms = head_retry.cpu_ms;
-            phases.lock_head_ms = lock_head.wall_ms;
-            phases.lock_head_cpu_ms = lock_head.cpu_ms;
+            phases.begin_lock_head_ms = begin_lock_head.wall_ms;
+            phases.begin_lock_head_cpu_ms = begin_lock_head.cpu_ms;
         }
         let Some(header) = header else {
             self.cached = None;
-            rollback(tx, &mut phases, trace_cpu).await?;
+            rollback(&self.db, &mut phases, trace_cpu).await?;
             return Ok(refuse_all(
                 requests,
                 Outcome {
@@ -436,7 +421,7 @@ impl Worker {
         };
         if header.try_get::<_, Option<bool>>(0)?.unwrap_or(false) {
             self.cached = None;
-            rollback(tx, &mut phases, trace_cpu).await?;
+            rollback(&self.db, &mut phases, trace_cpu).await?;
             return Ok(refuse_all(
                 requests,
                 Outcome {
@@ -453,7 +438,7 @@ impl Worker {
         let owner: Option<Uuid> = header.try_get(6)?;
         if owner.is_none() {
             self.cached = None;
-            rollback(tx, &mut phases, trace_cpu).await?;
+            rollback(&self.db, &mut phases, trace_cpu).await?;
             return Ok(refuse_all(
                 requests,
                 Outcome {
@@ -510,7 +495,7 @@ impl Worker {
                         } else {
                             0
                         };
-                        let (graph, _) = read_flow(&tx, flow_id).await?;
+                        let (graph, _) = read_flow(&self.db, flow_id).await?;
                         self.cached = Some(Cached {
                             flow_id,
                             revision,
@@ -520,7 +505,7 @@ impl Worker {
                         });
                         anchor = Some((graph, revision));
                     } else {
-                        load_at_head(&tx, &mut self.cached, flow_id, head, settings.cadence)
+                        load_at_head(&self.db, &mut self.cached, flow_id, head, settings.cadence)
                             .await?;
                     }
                     if let Some(phases) = phases.as_mut() {
@@ -594,7 +579,7 @@ impl Worker {
                 let (result, timing) = timed(
                     trace,
                     trace_cpu,
-                    write_anchor(&tx, flow_id, owner, &graph, revision, paused),
+                    write_anchor(&self.db, flow_id, owner, &graph, revision, paused),
                 )
                 .await;
                 result?;
@@ -603,23 +588,30 @@ impl Worker {
                     phases.anchor_cpu_ms = timing.cpu_ms;
                 }
             }
-            if written.is_some() {
-                let (result, timing) =
-                    timed(trace, trace_cpu, insert_rows(&tx, flow_id, &rows)).await;
-                result?;
-                if let Some(phases) = phases.as_mut() {
-                    phases.append_ms = timing.wall_ms;
-                    phases.append_cpu_ms = timing.cpu_ms;
-                }
-            }
-            let (result, timing) = timed(trace, trace_cpu, tx.commit()).await;
-            result?;
+            // When the insert fails, the server rolls the transaction back at COMMIT.
+            let db = &self.db;
+            let ((inserted, committed), timing) = timed(trace, trace_cpu, async {
+                tokio::join!(
+                    biased;
+                    async {
+                        if written.is_some() {
+                            insert_rows(db, flow_id, &rows).await
+                        } else {
+                            Ok(())
+                        }
+                    },
+                    db.batch_execute("COMMIT"),
+                )
+            })
+            .await;
+            inserted?;
+            committed?;
             if let Some(phases) = phases.as_mut() {
-                phases.commit_ms = timing.wall_ms;
-                phases.commit_cpu_ms = timing.cpu_ms;
+                phases.append_commit_ms = timing.wall_ms;
+                phases.append_commit_cpu_ms = timing.cpu_ms;
             }
         } else {
-            rollback(tx, &mut phases, trace_cpu).await?;
+            rollback(&self.db, &mut phases, trace_cpu).await?;
             if initialized && start_history {
                 self.cached = None;
             }
@@ -861,7 +853,21 @@ async fn lock(tx: &Transaction<'_>, flow_id: Uuid) -> Result<()> {
     Ok(())
 }
 
-async fn insert_rows(tx: &Transaction<'_>, flow_id: Uuid, rows: &[WriteRow<'_>]) -> Result<()> {
+/// A jsonpath that matches a `request_ids` array holding any of `ids`. A JSON string
+/// literal is a valid jsonpath string literal, so serde_json escapes each ID.
+fn retry_path(ids: &[&str]) -> Result<String> {
+    let mut path = String::new();
+    for id in ids {
+        if !path.is_empty() {
+            path.push_str(" || ");
+        }
+        path.push_str("$[*] == ");
+        path.push_str(&serde_json::to_string(id)?);
+    }
+    Ok(path)
+}
+
+async fn insert_rows(tx: &Client, flow_id: Uuid, rows: &[WriteRow<'_>]) -> Result<()> {
     let mut ids = Vec::with_capacity(rows.len());
     let mut starts = Vec::with_capacity(rows.len());
     let mut ends = Vec::with_capacity(rows.len());
@@ -893,7 +899,7 @@ async fn insert_rows(tx: &Transaction<'_>, flow_id: Uuid, rows: &[WriteRow<'_>])
 }
 
 async fn write_anchor(
-    tx: &Transaction<'_>,
+    tx: &Client,
     flow_id: Uuid,
     owner: Option<Uuid>,
     graph: &str,
@@ -922,7 +928,7 @@ async fn write_anchor(
     Ok(())
 }
 
-async fn read_flow(tx: &Transaction<'_>, flow_id: Uuid) -> Result<(String, i64)> {
+async fn read_flow(tx: &Client, flow_id: Uuid) -> Result<(String, i64)> {
     let row = tx
         .query_typed_one(FLOW_DATA, &[(&flow_id, Type::UUID)])
         .await?;
@@ -933,7 +939,7 @@ async fn read_flow(tx: &Transaction<'_>, flow_id: Uuid) -> Result<(String, i64)>
 }
 
 async fn load_at_head(
-    tx: &Transaction<'_>,
+    tx: &Client,
     cache: &mut Option<Cached>,
     flow_id: Uuid,
     head: i64,
@@ -978,7 +984,7 @@ async fn load_at_head(
 }
 
 async fn replay_between(
-    tx: &Transaction<'_>,
+    tx: &Client,
     flow_id: Uuid,
     after: i64,
     head: i64,

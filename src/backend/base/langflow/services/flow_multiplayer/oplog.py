@@ -13,12 +13,15 @@ from __future__ import annotations
 import functools
 import hashlib
 import uuid
+import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import orjson
+import psycopg
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 if TYPE_CHECKING:
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -47,28 +50,22 @@ _HEAD_AND_RETRY = text(
         WHERE flow_id = :flow_id AND request_ids @> CAST(:request_ids AS jsonb)) AS retry_rows
     """
 )
-# The existing GIN index uses jsonb_path_ops. One containment probe per ID
-# can use that index. The jsonb ?| operator cannot use it.
-_GROUP_HEAD_AND_RETRIES = text(
-    """
-    SELECT f.history_paused AS paused, f.latest_revision AS latest, f.locked, f.user_id,
-      (SELECT coalesce(max(end_revision), 0) FROM flow_operation WHERE flow_id = :flow_id) AS head,
+# A group's write lock and its head and retry read, sent in one round trip as psycopg
+# statements (``lock_and_read_group``). The GIN index on request_ids (jsonb_path_ops)
+# answers the jsonpath OR of all of the group's IDs in one index scan.
+_GROUP_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended(%(key)s, 0))"
+_GROUP_HEAD_AND_RETRIES = """
+    SELECT f.history_paused, f.latest_revision, f.locked, f.user_id,
+      (SELECT coalesce(max(end_revision), 0) FROM flow_operation WHERE flow_id = %(flow_id)s),
       EXISTS (SELECT 1 FROM flow_version
-               WHERE flow_id = :flow_id AND operation_revision = 0 AND version_number IS NULL
-                 AND graph_hash IS NOT NULL AND view_only = false) AS has_anchor,
-      (SELECT json_agg(json_build_object('s', matches.start_revision, 'e', matches.end_revision, 'ops', matches.ops)
-                       ORDER BY matches.start_revision)
-         FROM (SELECT DISTINCT ON (r.start_revision) r.start_revision, r.end_revision, r.ops
-                 FROM unnest(CAST(:request_ids AS text[])) AS ids(request_id)
-                 CROSS JOIN LATERAL (
-                     SELECT start_revision, end_revision, ops FROM flow_operation
-                      WHERE flow_id = :flow_id AND request_ids @> jsonb_build_array(ids.request_id)
-                     OFFSET 0
-                 ) AS r
-                ORDER BY r.start_revision) AS matches) AS retry_rows
-    FROM flow f WHERE f.id = :flow_id
+               WHERE flow_id = %(flow_id)s AND operation_revision = 0 AND version_number IS NULL
+                 AND graph_hash IS NOT NULL AND view_only = false),
+      (SELECT json_agg(json_build_object('s', start_revision, 'e', end_revision, 'ops', ops)
+                       ORDER BY start_revision)
+         FROM flow_operation
+        WHERE flow_id = %(flow_id)s AND request_ids @@ CAST(%(request_path)s AS jsonpath))
+    FROM flow f WHERE f.id = %(flow_id)s
     """
-)
 _FLOW_DATA_SQL = (
     "SELECT data::text, current_revision, latest_revision, history_paused, user_id, version_token "
     "FROM flow WHERE id = {flow_id}"
@@ -88,16 +85,15 @@ _INSERT_ROW = text(
     "created_at) VALUES (:id, :flow_id, :start, :end, CAST(:ops AS json), CAST(:actors AS jsonb), "
     "CAST(:request_ids AS jsonb), now())"
 )
-_INSERT_GROUP_ROWS = text(
-    """
+# Sent with COMMIT in one round trip as a psycopg statement (``append_group_rows_and_commit``).
+_INSERT_GROUP_ROWS = """
     INSERT INTO flow_operation (id, flow_id, start_revision, end_revision, ops, actor_user_ids, request_ids, created_at)
-    SELECT rows.id, :flow_id, rows.start_revision, rows.end_revision, CAST(rows.ops AS json),
+    SELECT rows.id, %(flow_id)s, rows.start_revision, rows.end_revision, CAST(rows.ops AS json),
            jsonb_build_array(rows.actor_user_id), jsonb_build_array(rows.request_id), now()
-    FROM unnest(CAST(:ids AS uuid[]), CAST(:starts AS bigint[]), CAST(:ends AS bigint[]), CAST(:ops AS text[]),
-                CAST(:actors AS uuid[]), CAST(:request_ids AS text[]))
+    FROM unnest(CAST(%(ids)s AS uuid[]), CAST(%(starts)s AS bigint[]), CAST(%(ends)s AS bigint[]),
+                CAST(%(ops)s AS text[]), CAST(%(actors)s AS uuid[]), CAST(%(request_ids)s AS text[]))
         AS rows(id, start_revision, end_revision, ops, actor_user_id, request_id)
     """
-)
 _WRITE_FLOW = text(
     "UPDATE flow SET data = CAST(:data AS json), latest_revision = :revision, current_revision = :revision, "
     "version_token = :token, last_modified_by = :actor, history_paused = false, updated_at = now() "
@@ -223,26 +219,63 @@ class GroupHeadRead(HeadRead):
     user_id: UUID | None
 
 
-async def read_group_head_and_retries(
-    session: AsyncSession, flow_id: UUID, request_ids: list[str]
-) -> GroupHeadRead | None:
-    row = (
-        await session.execute(_GROUP_HEAD_AND_RETRIES, {"flow_id": flow_id, "request_ids": request_ids})
-    ).one_or_none()
+def retry_path(request_ids: list[str]) -> str:
+    """A jsonpath that matches a ``request_ids`` array holding any of ``request_ids``.
+
+    A JSON string literal is a valid jsonpath string literal, so orjson escapes each ID.
+    """
+    return " || ".join(f"$[*] == {orjson.dumps(request_id).decode()}" for request_id in request_ids)
+
+
+_IDLE = psycopg.pq.TransactionStatus.IDLE
+# Connections that ``lock_and_read_group`` put in autocommit mode, until ``end_group``.
+_GROUP_AUTOCOMMIT: weakref.WeakSet[psycopg.AsyncConnection] = weakref.WeakSet()
+
+
+async def _driver_connection(session: AsyncSession) -> psycopg.AsyncConnection:
+    connection = await session.connection()
+    return (await connection.get_raw_connection()).driver_connection
+
+
+async def lock_and_read_group(session: AsyncSession, flow_id: UUID, request_ids: list[str]) -> GroupHeadRead | None:
+    """Begin, take the flow's write lock, and read its head and the group's retries in one round trip.
+
+    The lock and the read are separate statements. Under READ COMMITTED the read takes its
+    snapshot after the lock is granted, so it sees every group committed before then.
+
+    psycopg sends its own BEGIN alone and waits for it, also in a pipeline. In autocommit mode
+    it sends none, so on an idle connection this BEGIN goes with the lock and the read.
+    ``end_group`` restores the mode. A connection already in a transaction keeps it.
+    """
+    params = {"key": lock_key(flow_id), "flow_id": flow_id, "request_path": retry_path(request_ids)}
+    pg = await _driver_connection(session)
+    begin = not pg.autocommit and pg.info.transaction_status == _IDLE
+    if begin:
+        await pg.set_autocommit(True)
+        _GROUP_AUTOCOMMIT.add(pg)
+    try:
+        async with pg.pipeline():
+            if begin:
+                await pg.execute("BEGIN")
+            await pg.execute(_GROUP_LOCK, params)
+            cursor = await pg.execute(_GROUP_HEAD_AND_RETRIES, params)
+        row = await cursor.fetchone()
+    except psycopg.Error as error:
+        raise DBAPIError.instance(_GROUP_HEAD_AND_RETRIES, params, error, psycopg.Error) from error
     if row is None:
         return None
-    retry = row.retry_rows
+    paused, latest, locked, user_id, head, has_anchor, retry = row
     if isinstance(retry, (str, bytes)):
         retry = orjson.loads(retry)
     return GroupHeadRead(
-        head=int(row.head),
-        has_anchor=bool(row.has_anchor),
+        head=int(head),
+        has_anchor=bool(has_anchor),
         retry_rows=retry,
         exists=True,
-        paused=bool(row.paused),
-        latest=int(row.latest),
-        locked=bool(row.locked),
-        user_id=row.user_id,
+        paused=bool(paused),
+        latest=int(latest),
+        locked=bool(locked),
+        user_id=user_id,
     )
 
 
@@ -475,8 +508,12 @@ class BatchRows:
     body_sha256: str
 
 
-async def append_group_rows(session: AsyncSession, flow_id: UUID, batches: list[BatchRows]) -> None:
-    """Insert every accepted batch in one statement while preserving existing log envelopes."""
+async def append_group_rows_and_commit(session: AsyncSession, flow_id: UUID, batches: list[BatchRows]) -> None:
+    """Insert every accepted batch in one statement and commit, in one round trip.
+
+    The rows keep the existing log envelopes. When the insert fails, the server skips the
+    COMMIT and the caller rolls back.
+    """
     ids: list[UUID] = []
     starts: list[int] = []
     ends: list[int] = []
@@ -499,18 +536,33 @@ async def append_group_rows(session: AsyncSession, flow_id: UUID, batches: list[
             )
             actors.append(batch.actor_id)
             request_ids.append(batch.request_id)
-    await session.execute(
-        _INSERT_GROUP_ROWS,
-        {
-            "flow_id": flow_id,
-            "ids": ids,
-            "starts": starts,
-            "ends": ends,
-            "ops": payloads,
-            "actors": actors,
-            "request_ids": request_ids,
-        },
-    )
+    params = {
+        "flow_id": flow_id,
+        "ids": ids,
+        "starts": starts,
+        "ends": ends,
+        "ops": payloads,
+        "actors": actors,
+        "request_ids": request_ids,
+    }
+    pg = await _driver_connection(session)
+    try:
+        async with pg.pipeline():
+            if ids:
+                await pg.execute(_INSERT_GROUP_ROWS, params)
+            await pg.execute("COMMIT")
+    except psycopg.Error as error:
+        raise DBAPIError.instance(_INSERT_GROUP_ROWS, params, error, psycopg.Error) from error
+    # psycopg now reports the connection idle, so this only ends SQLAlchemy's transaction.
+    await session.commit()
+
+
+async def end_group(session: AsyncSession) -> None:
+    """Restore the connection's mode after ``lock_and_read_group``, once its transaction has ended."""
+    pg = await _driver_connection(session)
+    if pg in _GROUP_AUTOCOMMIT and pg.info.transaction_status == _IDLE:
+        _GROUP_AUTOCOMMIT.discard(pg)
+        await pg.set_autocommit(False)
 
 
 async def write_flow(

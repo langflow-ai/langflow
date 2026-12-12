@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(fields.remove("transaction_finished_ns"), Some(json!(110)));
         assert_eq!(fields.remove("previous_reply_flushed_ns"), Some(json!(95)));
         let phases = fields.remove("write_phases").expect("phase metrics");
-        assert_eq!(phases["lock_head_ms"], json!(0.0));
+        assert_eq!(phases["begin_lock_head_ms"], json!(0.0));
         assert_eq!(traced, group(None));
     }
 
@@ -318,7 +318,6 @@ mod tests {
             checkpoint_atomic: false,
             trace_phases: false,
             trace_cpu_phases: false,
-            pipeline_lock_head: false,
             retention: 0,
             compaction_step: 0,
         }
