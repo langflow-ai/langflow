@@ -79,7 +79,9 @@ sudo apt-get install gcc
 
 ### Installation failure from `webrtcvad` package
 
-If you experience an error from the `webrtcvad` package, run `uv pip install webrtcvad-wheels` in your virtual environment, and then retry the Langflow installation.
+Earlier versions of the audio extra use the source-only `webrtcvad` distribution.
+Langflow 1.15 and later use `webrtcvad-wheels`, which provides prebuilt wheels for Linux, macOS, and Windows.
+To upgrade an existing voice-mode installation, run `uv pip install --upgrade "langflow[audio]"` in its virtual environment.
 
 ### `get_body_field` error after installing Langflow
 
