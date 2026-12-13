@@ -12,8 +12,8 @@ import {
 } from "@/components/ui/dialog";
 import { usePostForkFlow } from "@/controllers/API/queries/flows/use-post-fork-flow";
 import { usePostOverwriteFlow } from "@/controllers/API/queries/flows/use-post-overwrite-flow";
-import { adoptServerVersionOnCanvas } from "@/hooks/flows/adopt-version-on-canvas";
 import {
+  adoptServerVersion,
   attachTheirFlow,
   refreshConflictState,
 } from "@/hooks/flows/conflict-actions";
@@ -265,7 +265,7 @@ export function DuplicateFlowModal() {
           );
           // Onto the canvas too, not just the baseline: whatever was taken from
           // them is part of the flow now and has to be what the person sees.
-          adoptServerVersionOnCanvas(updated);
+          adoptServerVersion(updated);
           clearConflict();
           setSuccessData({ title: t("multiEdit.dialog.overwriteSucceeded") });
         },

@@ -1,4 +1,6 @@
+import { renderHook } from "@testing-library/react";
 import { api } from "@/controllers/API/api";
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
@@ -179,10 +181,7 @@ describe("conflict actions", () => {
 });
 
 describe("adopting a version onto the canvas", () => {
-  it("should put the server's graph on the canvas, not only in the baseline", async () => {
-    const { adoptServerVersionOnCanvas } = await import(
-      "../adopt-version-on-canvas"
-    );
+  it("should put the server's graph on the canvas, not only in the baseline", () => {
     const merged = {
       ...serverFlow(),
       data: {
@@ -203,7 +202,7 @@ describe("adopting a version onto the canvas", () => {
       },
     } as unknown as FlowType;
 
-    adoptServerVersionOnCanvas(merged);
+    adoptServerVersion(merged);
 
     // Leaving the canvas on the author's own graph would drop whatever they took
     // from the other person, and the next autosave would write that loss back.
@@ -211,15 +210,35 @@ describe("adopting a version onto the canvas", () => {
     expect(nodes.map((n) => n.id)).toEqual(["merged-node"]);
   });
 
-  it("should not treat an adopted version as unsaved work", async () => {
-    const { adoptServerVersionOnCanvas } = await import(
-      "../adopt-version-on-canvas"
-    );
+  it("should not treat an adopted version as unsaved work", () => {
     useFlowStore.setState({ userEditedSinceLoad: true });
 
-    adoptServerVersionOnCanvas(serverFlow());
+    adoptServerVersion(serverFlow());
 
     expect(useFlowStore.getState().userEditedSinceLoad).toBe(false);
+  });
+});
+
+describe("setting the flows list again after an adopt", () => {
+  it("keeps the adopted version and leaves nothing unsaved", () => {
+    const theirs = {
+      ...serverFlow(),
+      updated_at: "2026-09-02T10:00:00Z",
+    } as FlowType;
+    useFlowsManagerStore.setState({
+      currentFlow: undefined,
+      currentFlowId: "",
+      flows: [{ ...theirs, version_token: "token-old" }],
+    });
+
+    adoptServerVersion(theirs);
+    const { flows, setFlows } = useFlowsManagerStore.getState();
+    setFlows([...flows!, serverFlow("flow-2")]);
+
+    expect(useFlowsManagerStore.getState().currentFlow?.version_token).toBe(
+      "token-server",
+    );
+    expect(renderHook(() => useUnsavedChanges()).result.current).toBe(false);
   });
 });
 
