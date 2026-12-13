@@ -192,6 +192,7 @@ module.exports = {
             "Develop/observability-opentelemetry",
             "Develop/observability-new-relic",
             "Develop/observability-instana",
+            "Develop/observability-logbrew",
             "Develop/observability-grafana-loki",
             "Develop/traces",
             {
