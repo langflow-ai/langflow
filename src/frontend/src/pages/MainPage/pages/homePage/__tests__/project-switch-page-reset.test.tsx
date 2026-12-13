@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import HomePage from "..";
 
 const FIRST_PROJECT_ID = "first-project";
@@ -17,7 +17,10 @@ const mockFolders = [FIRST_PROJECT_ID, SECOND_PROJECT_ID].map((id) => ({
 const mockFlows = [];
 const mockNavigate = jest.fn();
 let mockFolderId: string | undefined = FIRST_PROJECT_ID;
+let mockLocation = { state: undefined, search: "", key: "first" };
 let mockPaginate: ((page: number, size: number) => void) | undefined;
+// The paginator only shows under the flows list, so this records which projects showed one.
+const mockPaginatedProjects: (string | undefined)[] = [];
 // Results are cached per (project, page) so each render sees a stable
 // reference, as React Query would return. A fresh object per render would
 // retrigger HomePage effects that depend on the query data.
@@ -51,11 +54,12 @@ jest.mock("react-i18next", () => ({
   }),
 }));
 jest.mock("react-router-dom", () => ({
-  useLocation: () => ({ state: undefined }),
+  useLocation: () => mockLocation,
   useParams: () => ({ folderId: mockFolderId }),
 }));
 jest.mock("@/components/common/paginatorComponent", () => (props) => {
   mockPaginate = props.paginate;
+  mockPaginatedProjects.push(mockFolderId);
   return <div data-testid="paginator-page">{props.pageIndex}</div>;
 });
 jest.mock("@/components/core/cardsWrapComponent", () => ({ children }) => (
@@ -113,6 +117,9 @@ jest.mock(
   () => () => null,
 );
 jest.mock("@/pages/MainPage/pages/emptyFolder", () => () => null);
+jest.mock("@/pages/MainPage/pages/harnessPage/harness-page", () => () => (
+  <div data-testid="harness-form" />
+));
 
 const lastRequestedPage = () =>
   mockUseGetFolderQuery.mock.calls.at(-1)?.[0].page;
@@ -163,5 +170,33 @@ describe("HomePage pagination across projects", () => {
     rerender(<HomePage type="flows" />);
 
     expect(lastRequestedPage()).toBe(3);
+  });
+});
+
+describe("HomePage tab from a link", () => {
+  beforeEach(() => {
+    mockFolderId = FIRST_PROJECT_ID;
+    mockLocation = { state: undefined, search: "", key: "first" };
+    mockPaginatedProjects.length = 0;
+  });
+
+  it("opens the harness tab when a link to another project asks for it", async () => {
+    const { rerender } = render(<HomePage type="flows" />);
+
+    mockFolderId = SECOND_PROJECT_ID;
+    mockLocation = { state: undefined, search: "?tab=harness", key: "second" };
+    rerender(<HomePage type="flows" />);
+
+    expect(await screen.findByTestId("harness-form")).toBeInTheDocument();
+  });
+
+  it("never shows the other project's flows list on the way to its harness tab", () => {
+    const { rerender } = render(<HomePage type="flows" />);
+
+    mockFolderId = SECOND_PROJECT_ID;
+    mockLocation = { state: undefined, search: "?tab=harness", key: "second" };
+    rerender(<HomePage type="flows" />);
+
+    expect(mockPaginatedProjects).not.toContain(SECOND_PROJECT_ID);
   });
 });

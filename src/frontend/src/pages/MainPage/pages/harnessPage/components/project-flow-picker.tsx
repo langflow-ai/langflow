@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import type { FlowBinding } from "@/pages/MainPage/entities";
 import type { FlowType } from "@/types/flow";
 import { cn } from "@/utils/utils";
 
@@ -15,7 +16,31 @@ interface ProjectFlowPickerProps {
   value: string[];
   onChange: (value: string[]) => void;
   disabled?: boolean;
+  /** Replaces the empty list's title. */
+  emptyTitle?: string;
 }
+
+/**
+ * The flows the Tools picker lists: every flow but the agent, less the flows bound to a harness
+ * slot right now, which already have a job. A flow the form made for a slot and no slot binds is a
+ * flow like any other, so it can be a tool. A selected flow stays listed whatever it is, so a
+ * saved selection reads as a tool the user can switch off, never as unavailable.
+ */
+export const toolCandidates = (
+  flows: FlowType[],
+  agentId: string | undefined,
+  bindings: Record<string, FlowBinding>,
+  selected: string[],
+) => {
+  const bound = new Set(
+    Object.values(bindings).map((binding) => binding.flow_id),
+  );
+  return flows.filter(
+    (flow) =>
+      flow.id !== agentId &&
+      (selected.includes(flow.id) || !bound.has(flow.id)),
+  );
+};
 
 /**
  * Picks flows out of the project.
@@ -31,6 +56,7 @@ export const ProjectFlowPicker = ({
   value,
   onChange,
   disabled = false,
+  emptyTitle,
 }: ProjectFlowPickerProps) => {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
@@ -89,7 +115,7 @@ export const ProjectFlowPicker = ({
           className="h-5 w-5 text-muted-foreground"
         />
         <span className="text-mmd font-medium">
-          {t("harness.noFlowsTitle")}
+          {emptyTitle ?? t("harness.noFlowsTitle")}
         </span>
         <span className="max-w-sm text-xs text-muted-foreground">
           {t("harness.noFlowsDescription")}

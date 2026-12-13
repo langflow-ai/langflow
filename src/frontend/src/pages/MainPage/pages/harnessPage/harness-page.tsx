@@ -1,5 +1,5 @@
 import "./harness-form.css";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { ParameterRenderComponent } from "@/components/core/parameterRenderComponent";
@@ -11,15 +11,25 @@ import { usePatchFolders } from "@/controllers/API/queries/folders/use-patch-fol
 import { getCustomParameterTitle } from "@/customization/components/custom-parameter";
 import useAlertStore from "@/stores/alertStore";
 import type { APIClassType, InputFieldType } from "@/types/api";
-import type { ProjectConfig, ProjectSaveResult } from "../../entities";
+import type {
+  FlowBinding,
+  ProjectConfig,
+  ProjectSaveResult,
+} from "../../entities";
 import {
   AgentFlowPicker,
   agentCandidates,
   defaultAgent,
 } from "./components/agent-flow-picker";
 import { HarnessSummary } from "./components/harness-summary";
+import { InstructionsFlowPicker } from "./components/instructions-flow-picker";
 import { LongTextField } from "./components/long-text-field";
-import { ProjectFlowPicker } from "./components/project-flow-picker";
+import {
+  ProjectFlowPicker,
+  toolCandidates,
+} from "./components/project-flow-picker";
+
+import { editorDraft } from "./editor-draft";
 
 interface HarnessPageProps {
   projectId: string;
@@ -61,7 +71,10 @@ const HarnessPage = ({
     isError: isFlowsError,
     refetch: refetchFlows,
   } = useGetProjectFlowsQuery({ projectId });
-  const { mutate: patchProject, isPending } = usePatchFolders();
+  // On the hook, not the call: a save that lands after the user left still drops the draft.
+  const { mutate: patchProject, isPending } = usePatchFolders({
+    onSuccess: (_result, { folderId }) => editorDraft.clear(folderId),
+  });
 
   const type = useMemo(
     () => projectTypes?.find((candidate) => candidate.name === projectType),
@@ -83,10 +96,30 @@ const HarnessPage = ({
     if (projectType === "agent-harness" && projectConfig?.agent_flow_id) {
       defaults.agent_flow_id = projectConfig.agent_flow_id;
     }
+    if (projectConfig?.flow_bindings)
+      defaults.flow_bindings = projectConfig.flow_bindings;
     return defaults;
   }, [type, projectConfig, projectType]);
 
-  const [edits, setEdits] = useState<ProjectConfig>({});
+  const [edits, setEdits] = useState<ProjectConfig>(() =>
+    editorDraft.get(projectId),
+  );
+  // Kept on every edit, so leaving the form any way, a tab switch included, keeps them.
+  useEffect(() => {
+    editorDraft.keep(projectId, edits);
+  }, [projectId, edits]);
+  useEffect(() => {
+    if (
+      new URLSearchParams(window.location.search).get("field") ===
+        "system_prompt" &&
+      type
+    ) {
+      document
+        .getElementById("harness-field-system_prompt")
+        ?.scrollIntoView?.({ block: "center" });
+      document.getElementById("harness-field-system_prompt")?.focus();
+    }
+  }, [type]);
   const [lastSave, setLastSave] = useState<ProjectSaveResult | null>(null);
   // A save keeps its edits until the config it replaced is gone from the props, so the form never
   // shows the config from before the save while the project is read back.
@@ -96,11 +129,19 @@ const HarnessPage = ({
     setEdits({});
   }
   const values = { ...savedValues, ...edits };
+  const bindings = (values.flow_bindings ?? {}) as Record<string, FlowBinding>;
   const isDirty = Object.keys(edits).some(
     (fieldName) =>
       JSON.stringify(edits[fieldName]) !==
       JSON.stringify(savedValues[fieldName]),
   );
+  // The kept draft lives in memory, so a reload still loses it: ask first.
+  useEffect(() => {
+    if (!isDirty) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [isDirty]);
 
   // ParameterRenderComponent takes the component a field belongs to. A project form has no node,
   // so the type itself stands in: the widgets that read it want a template and a label.
@@ -157,7 +198,9 @@ const HarnessPage = ({
   const pickedToolIds = toolsFieldName
     ? asStringList(values[toolsFieldName])
     : [];
-  const toolFlows = flows.filter((flow) => pickedToolIds.includes(flow.id));
+  const toolFlows = flows.filter(
+    (flow) => flow.id !== selectedAgentId && pickedToolIds.includes(flow.id),
+  );
 
   // The summary gives the model and the tools their own treatment, so the remaining rows are
   // everything else the form holds, read back as plain text.
@@ -355,6 +398,8 @@ const HarnessPage = ({
               {fields.map(([fieldName, field]) => (
                 <div
                   key={fieldName}
+                  id={`harness-field-${fieldName}`}
+                  tabIndex={-1}
                   className="flex min-w-0 flex-col gap-2"
                   data-testid={`harness-field-${fieldName}`}
                 >
@@ -373,25 +418,55 @@ const HarnessPage = ({
 
                   {(field as { renders?: string })?.renders ===
                   LONG_TEXT_WIDGET ? (
-                    <LongTextField
-                      name={fieldName}
-                      label={field?.display_name ?? fieldName}
-                      disabled={isPending}
-                      value={String(values[fieldName] ?? "")}
-                      placeholder={field?.placeholder ?? ""}
-                      onChange={(next) =>
-                        setEdits((current) => ({
-                          ...current,
-                          [fieldName]: next,
-                        }))
-                      }
-                    />
+                    <>
+                      {!bindings[fieldName] && (
+                        <LongTextField
+                          name={fieldName}
+                          label={field?.display_name ?? fieldName}
+                          disabled={isPending}
+                          value={String(values[fieldName] ?? "")}
+                          placeholder={field?.placeholder ?? ""}
+                          onChange={(next) =>
+                            setEdits((current) => ({
+                              ...current,
+                              [fieldName]: next,
+                            }))
+                          }
+                        />
+                      )}
+                      {(field as { supports_flow_binding?: boolean })
+                        .supports_flow_binding && (
+                        <InstructionsFlowPicker
+                          projectId={projectId}
+                          fieldName={fieldName}
+                          agentId={selectedAgentId}
+                          value={bindings[fieldName]}
+                          initialValue={String(values[fieldName] ?? "")}
+                          disabled={isPending}
+                          onChange={(binding) =>
+                            setEdits((current) => {
+                              const next = { ...bindings };
+                              if (binding) next[fieldName] = binding;
+                              else delete next[fieldName];
+                              return { ...current, flow_bindings: next };
+                            })
+                          }
+                        />
+                      )}
+                    </>
                   ) : (field as { renders?: string })?.renders ===
                     PROJECT_FLOWS_WIDGET ? (
                     <ProjectFlowPicker
-                      flows={flows.filter(
-                        (flow) => flow.id !== selectedAgentId,
-                      )}
+                      emptyTitle={
+                        flows.length
+                          ? t("harness.noOtherFlowsTitle")
+                          : undefined
+                      }
+                      // The saved selection too, so a switched-off flow keeps its row until the save.
+                      flows={toolCandidates(flows, selectedAgentId, bindings, [
+                        ...asStringList(values[fieldName]),
+                        ...asStringList(savedValues[fieldName]),
+                      ])}
                       isLoading={isLoadingFlows}
                       disabled={
                         isPending ||

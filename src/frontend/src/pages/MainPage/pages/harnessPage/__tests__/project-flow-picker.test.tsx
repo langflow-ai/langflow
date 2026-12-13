@@ -148,6 +148,15 @@ describe("ProjectFlowPicker", () => {
     expect(screen.queryByTestId("flow-picker")).not.toBeInTheDocument();
   });
 
+  it("uses the caller's title for an empty list", () => {
+    setup({ flows: [], emptyTitle: "No other flows to use as tools yet" });
+
+    expect(
+      screen.getByText("No other flows to use as tools yet"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("harness.noFlowsTitle")).not.toBeInTheDocument();
+  });
+
   it("does not claim the project is empty while the flows are still loading", () => {
     setup({ flows: [], isLoading: true });
 
