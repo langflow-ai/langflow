@@ -1,10 +1,10 @@
-import type React from "react";
-import { forwardRef } from "react";
+import { forwardRef, type SVGProps } from "react";
 import SvgWowRouter from "./WowRouterIcon";
 
-export const WowRouterIcon = forwardRef<
-  SVGSVGElement,
-  React.PropsWithChildren<{}>
->((props, ref) => {
-  return <SvgWowRouter ref={ref} {...props} />;
-});
+type WowRouterIconProps = SVGProps<SVGSVGElement> & {
+  isDark?: boolean;
+};
+
+export const WowRouterIcon = forwardRef<SVGSVGElement, WowRouterIconProps>(
+  ({ isDark: _isDark, ...props }, ref) => <SvgWowRouter ref={ref} {...props} />,
+);

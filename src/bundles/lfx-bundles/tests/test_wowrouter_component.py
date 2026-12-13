@@ -46,17 +46,23 @@ def test_discovery_reads_public_catalog(component, monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         monkeypatch.setattr("lfx_bundles.wowrouter.wowrouter.httpx.get", client.get)
         assert component.fetch_models() == [
-            {"id": "deepseek/deepseek-v4.1-flash-free", "context": 0},
+            {"id": "deepseek/deepseek-v4.1-flash-free", "context": None},
             {"id": "z-ai/glm-5.4", "context": 128000},
         ]
 
 
-@pytest.mark.parametrize("failure", [401, 500, "timeout", "empty"])
+
+
+@pytest.mark.parametrize("failure", [401, 500, "timeout", "empty", "bad-json", "bad-structure"])
 def test_failed_refresh_preserves_selection(component, build_config, monkeypatch, failure):
     def respond(request):
         if failure == "timeout":
             message = "Timed out"
             raise httpx.ReadTimeout(message, request=request)
+        if failure == "bad-json":
+            return httpx.Response(200, content=b"<html>not json</html>")
+        if failure == "bad-structure":
+            return httpx.Response(200, json={"data": {"id": "chat-model"}})
         return httpx.Response(200 if failure == "empty" else failure, json={"data": []})
 
     original = deepcopy(build_config["model_name"])
@@ -74,7 +80,9 @@ def test_refresh_recovers_and_clears_error(component, build_config, monkeypatch)
     build_config["model_name"]["info"] = MODELS_LOAD_FAILED
     with httpx.Client(
         transport=httpx.MockTransport(
-            lambda _request: httpx.Response(200, json={"data": [{"id": "chat-model", "context_length": 128000}]})
+            lambda _request: httpx.Response(
+                200, json={"data": [{"id": "chat-model", "context_length": 128000}]}
+            )
         )
     ) as client:
         monkeypatch.setattr("lfx_bundles.wowrouter.wowrouter.httpx.get", client.get)
@@ -133,3 +141,19 @@ def test_model_sends_chat_request(component, monkeypatch):
 
     monkeypatch.setattr(httpx.Client, "send", send)
     assert component.build_model().invoke("Hello").content == "Hi"
+
+
+def test_null_context_stays_selectable(component, build_config, monkeypatch):
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200, json={"data": [{"id": "chat-model", "context_length": None}]}
+            )
+        )
+    ) as client:
+        monkeypatch.setattr("lfx_bundles.wowrouter.wowrouter.httpx.get", client.get)
+        result = component.update_build_config(build_config, "chat-model", "model_name")
+
+    assert result["model_name"]["options"] == ["chat-model"]
+    assert result["model_name"]["tooltips"] == {"chat-model": "Context unavailable"}
+    assert result["model_name"]["info"] == ""

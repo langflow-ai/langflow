@@ -47,21 +47,33 @@ class WowRouterComponent(LCModelComponent):
         try:
             response = httpx.get(f"{WOWROUTER_API_BASE}/models", timeout=10.0)
             response.raise_for_status()
-            models = response.json().get("data", [])
-            return sorted(
-                [{"id": m["id"], "context": m.get("context_length", 0)} for m in models if m.get("id")],
-                key=lambda x: x["id"],
-            )
-        except (httpx.RequestError, httpx.HTTPStatusError) as e:
+            payload = response.json()
+        except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as e:
+            # ValueError covers a non-JSON body (json.JSONDecodeError).
             self.log(f"Error fetching models: {e}")
             return []
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            self.log("Error fetching models: unexpected catalog structure")
+            return []
+        models = []
+        for entry in payload["data"]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"]:
+                continue
+            context = entry.get("context_length")
+            # Null/missing/invalid context means unavailable; the model stays selectable.
+            if not isinstance(context, int) or isinstance(context, bool) or context <= 0:
+                context = None
+            models.append({"id": entry["id"], "context": context})
+        return sorted(models, key=lambda x: x["id"])
 
     def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None) -> dict:  # noqa: ARG002
         """Update model options."""
         models = self.fetch_models()
         if models:
             build_config["model_name"]["options"] = [m["id"] for m in models]
-            build_config["model_name"]["tooltips"] = {m["id"]: f"{m['context']:,} tokens" for m in models}
+            build_config["model_name"]["tooltips"] = {
+                m["id"]: f"{m['context']:,} tokens" if m["context"] else "Context unavailable" for m in models
+            }
             build_config["model_name"]["info"] = ""
         else:
             # Keep the selected model and existing options; report the failure on the field instead.
@@ -77,14 +89,10 @@ class WowRouterComponent(LCModelComponent):
             msg = "Please select a model"
             raise ValueError(msg)
 
-        kwargs = {
-            "model": self.model_name,
-            "openai_api_key": SecretStr(self.api_key).get_secret_value(),
-            "openai_api_base": WOWROUTER_API_BASE,
-            "temperature": self.temperature if self.temperature is not None else 0.7,
-        }
-
-        if self.max_tokens:
-            kwargs["max_tokens"] = int(self.max_tokens)
-
-        return ChatOpenAI(**kwargs)
+        return ChatOpenAI(
+            model=self.model_name,
+            openai_api_key=SecretStr(self.api_key).get_secret_value(),
+            openai_api_base=WOWROUTER_API_BASE,
+            temperature=self.temperature if self.temperature is not None else 0.7,
+            max_tokens=int(self.max_tokens) if self.max_tokens else None,
+        )
