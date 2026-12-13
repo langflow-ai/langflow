@@ -111,12 +111,12 @@ async def test_communicate_or_kill_finishes_reaping_when_cancelled_again():
 
 @pytest.mark.asyncio
 async def test_get_url_by_os_kills_hostname_process_when_cancelled():
+    child = await _spawn_sleeper(stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     spawned = []
 
-    async def fake_exec(*args, **kwargs):
-        proc = await _spawn_sleeper(*args, **kwargs)
-        spawned.append(proc)
-        return proc
+    async def fake_exec(*_args, **_kwargs):
+        spawned.append(child)
+        return child
 
     wsl_uname = type("Uname", (), {"release": "5.15.153.1-microsoft-standard-WSL2"})()
     with (
