@@ -95,7 +95,7 @@ class BattleTrainingMatchesComponent(Component):
         except BattleTrainingAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return [Data(text=str(exc), data={"error": str(exc)})]
+            return [Data(data={"text": str(exc), "error": str(exc)})]
 
         data = []
         for match in matches[:max_results]:
@@ -118,7 +118,8 @@ class BattleTrainingMatchesComponent(Component):
                 "replay_url": match.get("replay_url"),
                 "watch_url": match.get("watch_url"),
             }
-            data.append(Data(text=f"{row['bot_a']} vs {row['bot_b']}: {row['reason']}", data=row))
+            row["text"] = f"{row['bot_a']} vs {row['bot_b']}: {row['reason']}"
+            data.append(Data(data=row))
         self.status = data
         return data
 

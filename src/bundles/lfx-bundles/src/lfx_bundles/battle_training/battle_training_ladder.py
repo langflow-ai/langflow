@@ -82,12 +82,14 @@ class BattleTrainingLadderComponent(Component):
         except BattleTrainingAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return [Data(text=str(exc), data={"error": str(exc)})]
+            return [Data(data={"text": str(exc), "error": str(exc)})]
 
         data = [
             Data(
-                text=f"#{entry.get('rank')} {entry.get('bot')} (rating {entry.get('rating')})",
-                data={field: entry.get(field) for field in _LADDER_FIELDS},
+                data={
+                    **{field: entry.get(field) for field in _LADDER_FIELDS},
+                    "text": f"#{entry.get('rank')} {entry.get('bot')} (rating {entry.get('rating')})",
+                }
             )
             for entry in entries[:max_results]
             if isinstance(entry, dict)

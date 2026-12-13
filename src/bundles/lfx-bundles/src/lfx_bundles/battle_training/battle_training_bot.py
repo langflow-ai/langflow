@@ -70,7 +70,7 @@ class BattleTrainingBotComponent(Component):
         if not bot_name:
             error = "Enter a bot name."
             self.status = error
-            return Data(text=error, data={"error": error})
+            return Data(data={"text": error, "error": error})
 
         try:
             body = battle_training_get(
@@ -84,7 +84,7 @@ class BattleTrainingBotComponent(Component):
         except BattleTrainingAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"text": str(exc), "error": str(exc)})
 
         data = {field: body.get(field) for field in _BOT_FIELDS}
         data.update({f"version_{field}": version.get(field) for field in _VERSION_FIELDS})
@@ -94,6 +94,6 @@ class BattleTrainingBotComponent(Component):
             f"({data['version_wins']}W-{data['version_losses']}L-{data['version_draws']}D "
             f"in {data['version_games']} games)"
         )
-        result = Data(text=text, data=data)
+        result = Data(data={**data, "text": text})
         self.status = result
         return result
