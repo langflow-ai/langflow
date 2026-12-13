@@ -1,7 +1,6 @@
 ---
 title: LogBrew
 slug: /observability-logbrew
-description: Export Langflow traces, metrics, and logs to LogBrew over OTLP, find failed flow runs, and verify the data landed.
 ---
 
 [LogBrew](https://logbrew.co) is an observability platform for errors, logs, traces, and metrics. It accepts OpenTelemetry data over OTLP/HTTP, so Langflow exports to it with configuration only and no vendor code.
@@ -37,7 +36,7 @@ Keep these in mind:
 
 `OTEL_EXPORTER_OTLP_COMPRESSION=gzip` is optional. It reduces the bytes that each export sends.
 
-Restart Langflow and run a flow to generate traffic.
+Restart Langflow and run a Flow to generate traffic.
 
 ## Verify the data landed
 
@@ -59,13 +58,13 @@ An accepted export is not proof that LogBrew stored every record. When LogBrew r
 
 In the LogBrew dashboard, filter by the `langflow` service, or run these `logbrew` CLI commands:
 
-1. Confirm that spans arrive. The doctor sends a span named `lfx.observability.doctor`, and each flow run sends a `flow.execute` span:
+1. Confirm that spans arrive. The doctor sends a span named `lfx.observability.doctor`, and each Flow run sends a `flow.execute` span:
 
    ```bash
    logbrew traces --service langflow --since 1h
    ```
 
-2. Find failed flow runs. A failed run's `flow.execute` span arrives with an error status:
+2. Find failed Flow runs. A failed run's `flow.execute` span arrives with an error status:
 
    ```bash
    logbrew traces --service langflow --status error --since 24h
@@ -101,7 +100,16 @@ Run `lfx observability doctor` to confirm the endpoint accepts data with your co
 
 ### The exporter reports UNAVAILABLE or a connection error
 
-The exporter uses gRPC. Remove `OTEL_EXPORTER_OTLP_PROTOCOL`, or set it to `http/protobuf`.
+Run `lfx observability doctor`. Each line names the endpoint and protocol for its signal.
+
+If a signal uses `grpc`, LogBrew cannot accept its data. A signal-specific variable, such as `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, takes precedence over `OTEL_EXPORTER_OTLP_PROTOCOL`. Remove each of these variables that is set to `grpc`, or set it to `http/protobuf`:
+
+- `OTEL_EXPORTER_OTLP_PROTOCOL`
+- `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`
+- `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL`
+- `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`
+
+If every signal uses `http/protobuf`, check that each endpoint starts with `https://api.logbrew.co` and that the Langflow host can reach it.
 
 ### Spans appear a few seconds late
 
