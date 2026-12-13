@@ -7,11 +7,13 @@ export type FlowsManagerStoreType = {
   flows: Array<FlowType> | undefined;
   setFlows: (flows: FlowType[]) => void;
   currentFlow: FlowType | undefined;
+  flowBeforeHeaderRefresh?: FlowType;
   /**
    * Replaces the open flow's saved copy and its flows entry together, and leaves the canvas alone.
    * setFlows rebuilds the saved copy from that entry, so an entry left on an older version brings it back.
    */
   setSavedFlow: (flow: FlowType) => void;
+  clearHistory: (flowId: string) => void;
   /**
    * Puts every undo and redo step of flowId through apply, so undoing past a write this client made
    * outside the canvas does not write the old graph back.

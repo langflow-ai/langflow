@@ -160,3 +160,6 @@ class FolderUpdate(SQLModel):
     # reach it. Adding them here is required for PATCH and for the PUT upsert body.
     project_type: str | None = None
     project_config: dict | None = None
+    expected_project_config: dict | None = Field(
+        default=None, description="If supplied, require this saved config before updating the project."
+    )

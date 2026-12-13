@@ -179,6 +179,23 @@ const diffNodeFields = (
   next: AllNodeType,
   changes: FlowChange[],
 ): void => {
+  const beforeName = changeOwnerName(base);
+  const afterName = changeOwnerName(next);
+  if (beforeName !== afterName) {
+    const names = { before: beforeName, after: afterName };
+    changes.push({
+      id: `node:${next.id}:name`,
+      targetKey: `node:${next.id}`,
+      targetKind: "node",
+      targetId: next.id,
+      badge: "modified",
+      label: afterName,
+      owner: afterName,
+      sentence: { key: "multiEdit.change.nodeRenamed", params: names },
+      detail: names,
+    });
+  }
+
   // Layout is work too. Leaving it out told people who had only rearranged the
   // canvas that they had no changes, right as they were deciding what to keep.
   if (movedOnCanvas(base, next)) {
@@ -441,6 +458,9 @@ export const applySelectedChanges = (
  */
 export const isPositionOnly = (change: FlowChange): boolean =>
   change.sentence.key === "multiEdit.change.nodeMoved";
+
+export const isComponentRename = (change: FlowChange): boolean =>
+  change.sentence.key === "multiEdit.change.nodeRenamed";
 
 /** What a change leaves behind, so two of them can be compared. */
 const outcomeOf = (change: FlowChange): string =>

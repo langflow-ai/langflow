@@ -47,6 +47,8 @@ export interface AssistantMessageBodyProps {
     messageId: string,
     actionId: string,
     status: "applied" | "dismissed",
+    summary?: ProjectConfigAction["summary"],
+    rewrittenFlowIds?: string[],
   ) => void;
   onApplyFlowProposal?: (messageId: string, mode?: "replace" | "add") => void;
   onRevertFlowProposal?: (messageId: string) => void;
@@ -75,8 +77,8 @@ export function AssistantMessageBody(props: AssistantMessageBodyProps) {
         <ProjectConfigCard
           key={action.id}
           action={action}
-          onResolve={(status) =>
-            onUpdateFlowAction?.(message.id, action.id, status)
+          onResolve={(...resolution) =>
+            onUpdateFlowAction?.(message.id, action.id, ...resolution)
           }
         />
       ))}

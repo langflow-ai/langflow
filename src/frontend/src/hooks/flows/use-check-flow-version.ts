@@ -1,7 +1,13 @@
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import type { FlowType, FlowVersionState } from "@/types/flow";
-import { diffGraphs } from "@/utils/flow-diff";
+import type {
+  FlowGraph,
+  FlowType,
+  FlowVersionRead,
+  FlowVersionState,
+} from "@/types/flow";
+import { diffGraphs, isComponentRename } from "@/utils/flow-diff";
+import { sameValue } from "@/utils/stable-stringify";
 import {
   adoptServerVersion,
   attachTheirFlow,
@@ -9,11 +15,24 @@ import {
   readFlowVersionState,
   registerConflictState,
 } from "./conflict-actions";
+import { editableDraftGraph } from "./editable-draft-graph";
+import { graphOf } from "./save-payload";
+import { waitForSaveRequest } from "./save-queue";
 
 export type VersionCheck =
-  | { outcome: "current" }
+  | { outcome: "current"; state?: FlowVersionRead }
   | { outcome: "adopted"; author: string | null }
   | { outcome: "conflict" };
+
+const graphWithoutBuildVersion = (graph: FlowGraph | null) => {
+  const nodes = (graph?.nodes ?? []).map((node) => {
+    if (node.type !== "genericNode" || !node.data?.node) return node;
+    const component = { ...node.data.node };
+    delete component.lf_version;
+    return { ...node, data: { ...node.data, node: component } };
+  });
+  return graphOf({ nodes, edges: graph?.edges ?? [] });
+};
 
 /**
  * Answers "is the flow on my screen still the flow on the server?".
@@ -26,15 +45,20 @@ export type VersionCheck =
 export const checkFlowVersion = async (
   flowId: string,
   currentUserId: string | null,
+  deadline?: number,
 ): Promise<VersionCheck> => {
   const baseline = useFlowsManagerStore.getState().currentFlow;
   if (!baseline || baseline.id !== flowId || !baseline.version_token) {
     return { outcome: "current" };
   }
 
-  const state = await readFlowVersionState(flowId);
-  if (!state?.version_token || state.version_token === baseline.version_token) {
-    return { outcome: "current" };
+  const state = await waitForSaveRequest(
+    readFlowVersionState(flowId),
+    deadline,
+  );
+  if (!state?.version_token) return { outcome: "current" };
+  if (state.version_token === baseline.version_token) {
+    return { outcome: "current", state };
   }
   return settleNewerVersion(
     flowId,
@@ -42,6 +66,7 @@ export const checkFlowVersion = async (
     state,
     state.version_token,
     currentUserId,
+    deadline,
   );
 };
 
@@ -56,41 +81,36 @@ export const settleNewerVersion = async (
   author: Omit<FlowVersionState, "version_token">,
   currentToken: string,
   currentUserId: string | null,
+  deadline?: number,
 ): Promise<VersionCheck> => {
-  const theirFlow = await fetchServerFlow(flowId);
-  // Checked after the fetch: adopting a flow the person left would put it back on the canvas of the
-  // flow they opened since.
-  if (useFlowsManagerStore.getState().currentFlow?.id !== flowId) {
+  const theirFlow = await waitForSaveRequest(fetchServerFlow(flowId), deadline);
+  const manager = useFlowsManagerStore.getState();
+  if (manager.currentFlow?.id !== flowId) {
     return { outcome: "current" };
   }
   const live = useFlowStore.getState();
+  const settingsBase = manager.flowBeforeHeaderRefresh ?? baseline;
 
   // Whether the person edited, not whether the graph differs: hydration rewrites
   // nodes on every open, so a diff here turned a plain run into a conflict.
   if (!live.userEditedSinceLoad) {
-    if (theirFlow) adoptServerVersion(theirFlow);
+    if (!theirFlow && deadline !== undefined)
+      throw new Error("Cannot refresh the open flow");
+    if (theirFlow) adoptServerVersion(theirFlow, settingsBase);
     return { outcome: "adopted", author: author.last_modified_by_username };
   }
 
-  // A token can move without the graph moving with it — a save whose response
-  // never updated this client's baseline leaves the two out of step while the
-  // content on both sides is identical. Raising a conflict then produces a
-  // dialog offering a choice between nothing and nothing: "you have no unsaved
-  // changes", "no changes to choose from". There is nothing to resolve, so the
-  // newer token is simply taken.
-  const base = baseline.data ?? null;
-  const mine = { nodes: live.nodes, edges: live.edges };
-  const nothingDiffers =
-    theirFlow !== null &&
-    base !== null &&
-    diffGraphs(base, theirFlow.data ?? null).length === 0 &&
-    diffGraphs(base, mine).length === 0;
-  if (nothingDiffers) {
-    // "current", not "adopted": adopting aborts the run so the person can look at
-    // what arrived, and here nothing arrived — the graph is identical and only the
-    // token moved. Stopping would swallow a run and ask them to press it again for
-    // no reason they could see.
-    adoptServerVersion(theirFlow);
+  const draftMatchesSavedGraph = sameValue(
+    graphWithoutBuildVersion(baseline.data),
+    graphWithoutBuildVersion(editableDraftGraph()),
+  );
+  if (
+    draftMatchesSavedGraph &&
+    theirFlow?.data &&
+    baseline.data &&
+    diffGraphs(baseline.data, theirFlow.data).every(isComponentRename)
+  ) {
+    adoptServerVersion(theirFlow, settingsBase);
     return { outcome: "current" };
   }
 
@@ -102,8 +122,8 @@ export const settleNewerVersion = async (
     expectedToken: baseline.version_token ?? null,
     currentToken,
     currentUserId,
+    theirFlow,
   });
-  await attachTheirFlow(flowId);
   return { outcome: "conflict" };
 };
 

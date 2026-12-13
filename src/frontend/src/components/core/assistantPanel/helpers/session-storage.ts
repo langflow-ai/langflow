@@ -8,6 +8,45 @@ import type {
   SessionHistoryEntry,
 } from "../assistant-panel.types";
 
+const unsavedGenerations = new Map<string, string>();
+const generationKey = (scope: string) =>
+  `langflow-assistant-settings-save:${scope}`;
+
+function readGeneration(scope: string): string | null {
+  const unsaved = unsavedGenerations.get(scope);
+  if (unsaved) return unsaved;
+  try {
+    return localStorage.getItem(generationKey(scope));
+  } catch {
+    return null;
+  }
+}
+
+export function restoreGeneration(
+  projectId: string | null | undefined,
+  flowId: string,
+): string | null {
+  const project = projectId ? readGeneration(projectId) : null;
+  const flow = readGeneration(`flow:${flowId}`);
+  return flow ? JSON.stringify([project, flow]) : project;
+}
+
+export function retireRestorePoints(
+  projectId: string,
+  flowIds: Set<string>,
+  generation: string,
+): void {
+  const scopes = [projectId, ...Array.from(flowIds, (id) => `flow:${id}`)];
+  for (const scope of scopes) {
+    try {
+      localStorage.setItem(generationKey(scope), generation);
+      unsavedGenerations.delete(scope);
+    } catch {
+      unsavedGenerations.set(scope, generation);
+    }
+  }
+}
+
 export function loadSessionsFromStorage(
   storageKey: string,
 ): SessionHistoryEntry[] {

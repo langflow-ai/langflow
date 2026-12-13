@@ -176,6 +176,21 @@ async def test_version_state_reports_the_current_version_and_author(client: Asyn
     assert datetime.fromisoformat(body["updated_at"]).utcoffset() is not None
 
 
+async def test_version_state_includes_settings_that_do_not_rotate_the_token(client: AsyncClient, logged_in_headers):
+    flow = await _create_flow(client, logged_in_headers)
+    url = f"api/v1/flows/{flow['id']}"
+    changes = {"name": f"renamed-{uuid.uuid4()}", "description": "Revised", "locked": True}
+    saved = await client.patch(url, json=changes, headers=logged_in_headers)
+    assert saved.status_code == status.HTTP_200_OK
+
+    response = await client.get(f"{url}/version-state", headers=logged_in_headers)
+    assert response.status_code == status.HTTP_200_OK
+    state = response.json()
+    assert state["version_token"] == flow["version_token"]
+    assert state["settings"] == {**changes, "endpoint_name": flow["endpoint_name"], "folder_id": flow["folder_id"]}
+    assert "data" not in state
+
+
 async def test_fork_is_inert(client: AsyncClient, logged_in_headers):
     """A copy that inherited exposure would stand up a second live listener nobody asked for."""
     source = await _create_flow(

@@ -1,4 +1,9 @@
-import type { AllNodeType, EdgeType, FlowGraphChange } from "@/types/flow";
+import type {
+  AllNodeType,
+  EdgeType,
+  FlowGraph,
+  FlowGraphChange,
+} from "@/types/flow";
 import { applyGraphChange } from "../flow-graph-change";
 
 type FieldSpec = { value: unknown; display_name?: string; password?: boolean };
@@ -232,4 +237,20 @@ describe("applyGraphChange", () => {
 
     expect(applyGraphChange(once, change).graph).toEqual(once);
   });
+});
+
+const FIXTURES: Record<
+  string,
+  { before: FlowGraph; after: FlowGraph; change: FlowGraphChange }
+> = require("./fixtures/flow-rewrites.json");
+
+describe("applyGraphChange on what compose writes", () => {
+  it.each(Object.keys(FIXTURES))(
+    "turns the flow before a %s save into the flow the save wrote",
+    (kind) => {
+      const { before, after, change } = FIXTURES[kind];
+
+      expect(applyGraphChange(before, change).graph).toEqual(after);
+    },
+  );
 });

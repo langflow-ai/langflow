@@ -6,6 +6,7 @@ import ShortUniqueId from "short-unique-id";
 import {
   type AgenticFlowUpdateEvent,
   type AgenticStepType,
+  type FlowAction,
   type ProjectConfigAction,
   postAssistStream,
 } from "@/controllers/API/queries/agentic";
@@ -29,6 +30,10 @@ import {
   buildTaskFromEvent,
   inProgressTaskFromEvent,
 } from "../helpers/assistant-event-mappers";
+import {
+  restoreGeneration,
+  retireRestorePoints,
+} from "../helpers/session-storage";
 import { commandAckMessages } from "./command-ack";
 import {
   parseHistoryCommand,
@@ -94,8 +99,6 @@ export function useAssistantChat(
   canUseModelRef.current = options.canUseModel ?? (() => true);
   // After a set_flow, buffer subsequent events (mixed-run defense); reset per send.
   const proposalPendingRef = useRef<boolean>(false);
-  // Applied harness settings cards; a turn that sees this move took its restore point before the save.
-  const settingsSavesRef = useRef(0);
   // Last dismissed-not-reset plan markdown, re-injected as context by next send.
   const dismissedPlanMarkdownRef = useRef<string | null>(null);
   const [isRefiningPlan, setIsRefiningPlan] = useState<boolean>(false);
@@ -259,7 +262,8 @@ export function useAssistantChat(
       }
       setIsProcessing(true);
       proposalPendingRef.current = false;
-      const settingsSavesAtSend = settingsSavesRef.current;
+      const projectId = useFlowsManagerStore.getState().currentFlow?.folder_id;
+      const generation = restoreGeneration(projectId, currentFlowId);
 
       // Re-inject the dismissed plan once — the LLM has no server-side
       // history, and a turn that never replans must not resend a stale plan.
@@ -503,6 +507,10 @@ export function useAssistantChat(
                 }, 0);
                 return;
               }
+              const restoreVersionId =
+                generation === restoreGeneration(projectId, currentFlowId)
+                  ? event.data.restore_version_id
+                  : undefined;
               updateMessage(assistantMessageId, () => ({
                 status: "complete" as const,
                 inProgressTask: undefined,
@@ -524,10 +532,10 @@ export function useAssistantChat(
                   typeof event.data.duration_seconds === "number"
                     ? event.data.duration_seconds * 1000
                     : undefined,
-                restoreVersionId:
-                  settingsSavesRef.current === settingsSavesAtSend
-                    ? event.data.restore_version_id
-                    : undefined,
+                restoreVersionId,
+                restoreContext: restoreVersionId
+                  ? { flowId: currentFlowId, projectId, generation }
+                  : undefined,
                 // Silent model failures the turn recovered from — shown as an (i)
                 // so a background swap/retry is never invisible to the user.
                 notices: event.data.notices,
@@ -631,26 +639,44 @@ export function useAssistantChat(
       messageId: string,
       actionId: string,
       status: "applied" | "dismissed",
+      summary?: ProjectConfigAction["summary"],
+      rewrittenFlowIds?: string[],
     ) => {
+      const resolve = (action: FlowAction): FlowAction => {
+        if (action.id !== actionId) return action;
+        return action.type === "edit_project_config"
+          ? { ...action, status, summary }
+          : { ...action, status };
+      };
       updateMessage(messageId, (msg) => ({
-        flowActions: msg.flowActions?.map((a) =>
-          a.id === actionId ? { ...a, status } : a,
-        ),
+        flowActions: msg.flowActions?.map(resolve),
       }));
 
       // All resolved with >=1 applied: save (backend reads DB) then resume.
       const msg = messagesRef.current.find((m) => m.id === messageId);
-      const actions = (msg?.flowActions ?? []).map((a) =>
-        a.id === actionId ? { ...a, status } : a,
-      );
-      // An applied settings card saved the project, which rewrote the flow after every restore
-      // point taken so far. Restoring one would put the flow back while the project kept the
-      // new settings.
-      const resolved = msg?.flowActions?.find((a) => a.id === actionId);
+      const actions = (msg?.flowActions ?? []).map(resolve);
+      const original =
+        msg ?? messages.find((message) => message.id === messageId);
+      const resolved = original?.flowActions?.find((a) => a.id === actionId);
       if (status === "applied" && resolved?.type === "edit_project_config") {
-        settingsSavesRef.current += 1;
+        const affected = new Set(rewrittenFlowIds);
+        const manager = useFlowsManagerStore.getState();
+        if (manager.currentFlow?.folder_id === resolved.project_id)
+          affected.add(manager.currentFlowId);
+        retireRestorePoints(resolved.project_id, affected, uid.randomUUID(16));
         setMessages((prev) =>
-          prev.map((m) => ({ ...m, restoreVersionId: undefined })),
+          prev.map((message) =>
+            message.restoreContext?.projectId &&
+            message.restoreContext.projectId !== resolved.project_id &&
+            !affected.has(message.restoreContext.flowId)
+              ? message
+              : {
+                  ...message,
+                  restoreVersionId: undefined,
+                  restoreContext: undefined,
+                  flowProposalSnapshot: undefined,
+                },
+          ),
         );
       }
       if (actions.length === 0) return;
@@ -682,7 +708,7 @@ export function useAssistantChat(
         internal: true,
       });
     },
-    [updateMessage, saveFlow, handleSend],
+    [messages, updateMessage, saveFlow, handleSend],
   );
 
   const handleApplyFlowProposal = useCallback(
@@ -868,7 +894,24 @@ export function useAssistantChat(
 
   const loadSession = useCallback((id: string, msgs: AssistantMessage[]) => {
     abortControllerRef.current?.abort();
-    setMessages(msgs);
+    const manager = useFlowsManagerStore.getState();
+    setMessages(
+      msgs.map((message) => {
+        if (!message.restoreVersionId) return message;
+        const context = message.restoreContext;
+        const saved = restoreGeneration(
+          context?.projectId ?? manager.currentFlow?.folder_id,
+          context?.flowId ?? manager.currentFlowId,
+        );
+        return (context?.generation ?? null) === saved
+          ? message
+          : {
+              ...message,
+              restoreVersionId: undefined,
+              restoreContext: undefined,
+            };
+      }),
+    );
     setCurrentStep(null);
     setIsProcessing(false);
     dismissedPlanMarkdownRef.current = null;

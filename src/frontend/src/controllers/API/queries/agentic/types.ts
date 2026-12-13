@@ -168,6 +168,7 @@ export interface ProjectConfigAction {
   project_name: string;
   changes: ProjectConfigChange[];
   status: "pending" | "applied" | "dismissed";
+  summary?: { fields_skipped?: number; flows_locked?: number };
 }
 
 export type FlowAction = FieldEditAction | ProjectConfigAction;

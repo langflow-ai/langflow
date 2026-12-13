@@ -32,15 +32,28 @@ from langflow.services.storage.service import StorageService
 router = APIRouter(prefix="/flows", tags=["Flows"])
 
 
-@router.get("/{flow_id}/version-state", response_model=FlowVersionState, status_code=200)
+class FlowSaveSettings(BaseModel):
+    name: str
+    description: str | None
+    endpoint_name: str | None
+    folder_id: UUID | None
+    locked: bool | None
+
+
+class FlowVersionRead(FlowVersionState):
+    settings: FlowSaveSettings
+
+
+@router.get("/{flow_id}/version-state", response_model=FlowVersionRead, status_code=200)
 async def read_flow_version_state(
     *,
     session: DbSession,
     flow_id: UUID,  # noqa: ARG001
     flow: AuthorizedReadFlow,
 ):
-    """Report which version of a flow is current, and who last changed it."""
-    return await build_version_state(session, flow)
+    """Report the graph version, its author, and settings that can change without a new version."""
+    state = await build_version_state(session, flow)
+    return FlowVersionRead(**state.model_dump(), settings=FlowSaveSettings.model_validate(flow, from_attributes=True))
 
 
 @router.post("/{flow_id}/fork", response_model=FlowRead, status_code=201)

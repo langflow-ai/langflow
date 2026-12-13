@@ -62,21 +62,24 @@ export function useFlowVersionSidebar(
   const [deleteDialogEntry, setDeleteDialogEntry] =
     useState<FlowVersionEntry | null>(null);
 
-  // Capture original draft state on first render so we can restore it when
-  // switching back to "Current" or on unmount. Initialized during render (not
-  // in an effect) so the values are available before the preview layoutEffect.
-  // Falls back to empty arrays if the store is not yet initialized to prevent
-  // setting `undefined` into the store on cleanup.
-  // biome-ignore lint/suspicious/noExplicitAny: legacy
-  const originalDraftNodesRef = useRef<any[] | null>(null);
-  // biome-ignore lint/suspicious/noExplicitAny: legacy
-  const originalDraftEdgesRef = useRef<any[] | null>(null);
-  if (originalDraftNodesRef.current === null) {
-    originalDraftNodesRef.current =
-      cloneDeep(useFlowStore.getState().nodes) ?? [];
-    originalDraftEdgesRef.current =
-      cloneDeep(useFlowStore.getState().edges) ?? [];
-  }
+  const [originalDraft] = useState(() => {
+    const { nodes, edges, currentFlow } = useFlowStore.getState();
+    return {
+      version: currentFlow?.version_token,
+      graph: cloneDeep({ nodes: nodes ?? [], edges: edges ?? [] }),
+    };
+  });
+  const getDraft = useCallback(() => {
+    const draft = useFlowStore.getState().currentFlow;
+    if (
+      draft?.id === flowId &&
+      draft.data &&
+      draft.version_token !== originalDraft.version
+    ) {
+      return cloneDeep({ nodes: draft.data.nodes, edges: draft.data.edges });
+    }
+    return cloneDeep(originalDraft.graph);
+  }, [flowId, originalDraft]);
 
   const {
     data: versionResponse,
@@ -155,16 +158,13 @@ export function useFlowVersionSidebar(
       previewedSomething.current &&
       (selectedId === CURRENT_DRAFT_ID || processedPreview?.error)
     ) {
-      useFlowStore.setState({
-        nodes: cloneDeep(originalDraftNodesRef.current),
-        edges: cloneDeep(originalDraftEdgesRef.current),
-      });
+      useFlowStore.setState(getDraft());
     }
     // Fit the canvas to the new nodes after ReactFlow processes the state update.
     requestAnimationFrame(() => {
       useFlowStore.getState().reactFlowInstance?.fitView();
     });
-  }, [processedPreview, selectedId]);
+  }, [processedPreview, selectedId, getDraft]);
 
   useEffect(() => {
     if (processedPreview?.error) {
@@ -192,12 +192,8 @@ export function useFlowVersionSidebar(
         selectedEntryFull?.description ?? null,
       );
     } else if (selectedId === CURRENT_DRAFT_ID || processedPreview?.error) {
-      setPreview(
-        cloneDeep(originalDraftNodesRef.current),
-        cloneDeep(originalDraftEdgesRef.current),
-        "Current Draft",
-        null,
-      );
+      const { nodes, edges } = getDraft();
+      setPreview(nodes, edges, "Current Draft", null);
     }
   }, [
     processedPreview,
@@ -205,6 +201,7 @@ export function useFlowVersionSidebar(
     selectedEntryFull?.version_tag,
     selectedEntryFull?.description,
     setPreview,
+    getDraft,
   ]);
 
   // biome-ignore lint/suspicious/noExplicitAny: legacy
@@ -242,10 +239,7 @@ export function useFlowVersionSidebar(
           previewedSomething.current &&
           useFlowStore.getState().currentFlow?.id === flowId
         ) {
-          useFlowStore.setState({
-            nodes: cloneDeep(originalDraftNodesRef.current),
-            edges: cloneDeep(originalDraftEdgesRef.current),
-          });
+          useFlowStore.setState(getDraft());
         }
       } catch (err) {
         console.error("Version sidebar cleanup: failed to restore draft", err);
@@ -294,7 +288,7 @@ export function useFlowVersionSidebar(
         );
       }
     };
-  }, [clearPreview, flowId]);
+  }, [clearPreview, flowId, getDraft]);
 
   useLayoutEffect(() => {
     // The canvas can register its autosave after the sidebar's first layout.
@@ -365,12 +359,7 @@ export function useFlowVersionSidebar(
             // Select the next entry (triggers fetch + preview via existing
             // effects) instead of setting empty arrays into the store which
             // would cause a blank canvas flash.
-            if (nextEntry) {
-              setSelectedId(nextEntry.id);
-            } else {
-              setSelectedId(CURRENT_DRAFT_ID);
-              clearPreview();
-            }
+            setSelectedId(nextEntry?.id ?? CURRENT_DRAFT_ID);
           },
           // biome-ignore lint/suspicious/noExplicitAny: legacy
           onError: (err: any) => {
@@ -383,7 +372,7 @@ export function useFlowVersionSidebar(
         },
       );
     },
-    [flowId, versions, deleteEntry, setSuccessData, setErrorData, clearPreview],
+    [flowId, versions, deleteEntry, setSuccessData, setErrorData],
   );
 
   const isViewingDraft = selectedId === CURRENT_DRAFT_ID;

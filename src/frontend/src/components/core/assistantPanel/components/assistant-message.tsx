@@ -7,7 +7,10 @@ import { cn } from "@/utils/utils";
 import type { AssistantMessage } from "../assistant-panel.types";
 import { getRandomThinkingMessage } from "../helpers/messages";
 import { AssistantBuildTasks } from "./assistant-build-tasks";
-import { AssistantMessageBody } from "./assistant-message-body";
+import {
+  AssistantMessageBody,
+  type AssistantMessageBodyProps,
+} from "./assistant-message-body";
 import { AssistantModelNotice } from "./assistant-model-notice";
 import { AssistantRevertAction } from "./assistant-revert-action";
 import { FileContentModal } from "./file-content-modal";
@@ -15,11 +18,7 @@ import { FileContentModal } from "./file-content-modal";
 interface AssistantMessageItemProps {
   message: AssistantMessage;
   onApprove?: (messageId: string) => void;
-  onUpdateFlowAction?: (
-    messageId: string,
-    actionId: string,
-    status: "applied" | "dismissed",
-  ) => void;
+  onUpdateFlowAction?: AssistantMessageBodyProps["onUpdateFlowAction"];
   onApplyFlowProposal?: (messageId: string, mode?: "replace" | "add") => void;
   onRevertFlowProposal?: (messageId: string) => void;
   onDismissFlowProposal?: (messageId: string) => void;

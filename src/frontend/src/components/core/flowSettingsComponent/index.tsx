@@ -1,6 +1,6 @@
 import * as Form from "@radix-ui/react-form";
 import { cloneDeep } from "lodash";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useIsFlowReadOnly } from "@/contexts/permissionsContext";
@@ -50,8 +50,8 @@ const isSaveDisabled = (
   if (!flow) return true;
   const isNameChangedAndValid =
     !invalidNameList.includes(name) && flow.name !== name;
-  const isDescriptionChanged = flow.description !== description;
-  const isLockedChanged = flow.locked !== locked;
+  const isDescriptionChanged = (flow.description ?? "") !== description;
+  const isLockedChanged = (flow.locked ?? false) !== locked;
   return !(isNameChangedAndValid || isDescriptionChanged || isLockedChanged);
 };
 
@@ -75,19 +75,32 @@ const FlowSettingsComponent = ({
   const flows = useFlowsManagerStore((state) => state.flows);
   const flow = flowData ?? currentFlow;
   const isReadOnly = useIsFlowReadOnly(flow?.id);
-  const [name, setName] = useState(flow?.name ?? "");
-  const [description, setDescription] = useState(flow?.description ?? "");
-  const [locked, setLocked] = useState<boolean>(flow?.locked ?? false);
+  const [draftName, setDraftName] = useState<string>();
+  const [draftDescription, setDraftDescription] = useState<string>();
+  const [draftLocked, setDraftLocked] = useState<boolean>();
+  const name = draftName ?? flow?.name ?? "";
+  const description = draftDescription ?? flow?.description ?? "";
+  const locked = draftLocked ?? flow?.locked ?? false;
   const [isSaving, setIsSaving] = useState(false);
-  const [disableSave, setDisableSave] = useState(true);
+  const invalidNames = useMemo(
+    () => buildInvalidNameList(flows, flow?.name),
+    [flows, flow?.name],
+  );
+  const disableSave = isSaveDisabled(
+    flow,
+    invalidNames,
+    name,
+    description,
+    locked,
+  );
   const autoSaving = useFlowsManagerStore((state) => state.autoSaving);
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
-    setName(flow?.name ?? "");
-    setDescription(flow?.description ?? "");
-    setLocked(flow?.locked ?? false);
-  }, [flow?.name, flow?.description, flow?.endpoint_name, open]);
+    setDraftName(undefined);
+    setDraftDescription(undefined);
+    setDraftLocked(undefined);
+  }, [flow?.id, open]);
 
   function handleSubmit(event?: React.FormEvent<HTMLFormElement>): void {
     if (event) event.preventDefault();
@@ -127,28 +140,29 @@ const FlowSettingsComponent = ({
     formRef.current?.requestSubmit();
   };
 
-  const [nameLists, setNameList] = useState<string[]>([]);
-
-  useEffect(() => {
-    setNameList(buildInvalidNameList(flows, flow?.name));
-  }, [flows]);
-
-  useEffect(() => {
-    setDisableSave(isSaveDisabled(flow, nameLists, name, description, locked));
-  }, [nameLists, flow, description, name, locked]);
   return (
     <Form.Root onSubmit={handleSubmit} ref={formRef}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
           <EditFlowSettings
-            invalidNameList={nameLists}
+            invalidNameList={invalidNames}
             name={name}
             description={description}
-            setName={setName}
-            setDescription={setDescription}
+            setName={(value) =>
+              setDraftName(value === flow?.name ? undefined : value)
+            }
+            setDescription={(value) =>
+              setDraftDescription(
+                value === (flow?.description ?? "") ? undefined : value,
+              )
+            }
             submitForm={submitForm}
             locked={locked}
-            setLocked={setLocked}
+            setLocked={(value) =>
+              setDraftLocked(
+                value === (flow?.locked ?? false) ? undefined : value,
+              )
+            }
             readOnly={isReadOnly}
           />
         </div>

@@ -407,6 +407,24 @@ async def test_a_headless_save_sets_only_its_keys_and_refuses_a_stale_proposal(c
     assert (await stored(Folder, project)).project_config["n_messages"] == 30
 
 
+async def test_a_headless_proposal_does_not_follow_a_moved_flow(client, logged_in_headers, active_user):
+    from langflow.agentic.services import open_project
+
+    original, agent = await harness(client, logged_in_headers)
+    destination, _ = await harness(client, logged_in_headers)
+    user = str(active_user.id)
+    proposal = await open_project.update_project_config(user, agent, {"n_messages": 7}, None)
+    async with session_scope() as session:
+        flow = await session.get(Flow, UUID(agent))
+        flow.name = "Moved agent"
+        flow.folder_id = UUID(destination)
+
+    with pytest.raises(ValueError, match=PROJECT_CHANGED):
+        await open_project.save_proposal(user, agent, None, proposal)
+    for project in (original, destination):
+        assert "n_messages" not in (await stored(Folder, project)).project_config
+
+
 @pytest.mark.parametrize("headless", [False, True])
 async def test_a_caller_outside_the_project_gets_not_found_and_nothing_is_saved(
     client, logged_in_headers, open_flow, user_two, headless

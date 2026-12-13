@@ -170,6 +170,12 @@ const useAutoSaveFlow = () => {
       options?: SaveFlowOptions,
     ): Promise<void> => {
       debouncedAutoSave.flush?.();
+      if (options?.metadataOnly) {
+        const current = useFlowStore.getState().currentFlow;
+        if (current?.id === flow.id) {
+          return enqueueSave(flow, { ...options, settingsAtSubmit: current });
+        }
+      }
       return enqueueSave(flow, options);
     };
     return queuedAutoSave;

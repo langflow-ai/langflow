@@ -10,13 +10,10 @@ import type {
   ProjectConfigChange,
 } from "@/controllers/API/queries/agentic";
 import { usePatchFolders } from "@/controllers/API/queries/folders/use-patch-folders";
-import { checkFlowVersion } from "@/hooks/flows/use-check-flow-version";
-import type {
-  PaginatedFolderType,
-  ProjectSaveResult,
-} from "@/pages/MainPage/entities";
-import useAuthStore from "@/stores/authStore";
+import { saveProjectWithOpenFlow } from "@/hooks/flows/save-project-with-open-flow";
+import type { PaginatedFolderType } from "@/pages/MainPage/entities";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import {
   GHOST_PRIMARY_BUTTON,
   GHOST_SECONDARY_BUTTON,
@@ -25,6 +22,13 @@ import { formatValue } from "./assistant-flow-edit-card";
 
 export const PROJECT_CHANGED =
   "The project changed since the Assistant proposed this. Ask it again.";
+
+class ApplyRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    Object.setPrototypeOf(this, ApplyRefused.prototype);
+  }
+}
 
 // Applies run one at a time, so each card reads the project after the previous card's save settled
 // and its PATCH keeps that save's change.
@@ -89,59 +93,77 @@ export function ProjectConfigCard({
   onResolve,
 }: {
   action: ProjectConfigAction;
-  onResolve: (status: "applied" | "dismissed") => void;
+  onResolve: (
+    status: "applied" | "dismissed",
+    summary?: ProjectConfigAction["summary"],
+    rewrittenFlowIds?: string[],
+  ) => void;
 }) {
   const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
   const [isApplying, setIsApplying] = useState(false);
-  const [saved, setSaved] = useState<ProjectSaveResult | null>(null);
+  const { summary } = action;
   const { mutateAsync: saveProject } = usePatchFolders();
 
   const apply = () => {
     setIsApplying(true);
     setError(null);
-    applying = applying.then(applyChanges);
+    applying = applyChanges(applying);
   };
 
-  const applyChanges = async () => {
+  const saveChanges = async (deadline?: number) => {
+    const { data } = await api.get<PaginatedFolderType>(
+      `${getURL("PROJECTS")}/${action.project_id}`,
+      { params: { page: 1, size: 1 } },
+    );
+    const expectedConfig = data.folder.project_config ?? null;
+    const config = { ...expectedConfig };
+    if (
+      action.changes.some(
+        ({ key, before }) => !isEqual(config[key] ?? null, before ?? null),
+      )
+    ) {
+      throw new ApplyRefused(PROJECT_CHANGED);
+    }
+    if (
+      useVersionPreviewStore.getState().previewLabel !== null &&
+      useFlowsManagerStore.getState().currentFlow?.folder_id ===
+        action.project_id
+    ) {
+      throw new ApplyRefused(t("harness.closeVersionHistory"));
+    }
+    for (const change of action.changes) {
+      if (change.removed) delete config[change.key];
+      else config[change.key] = change.after;
+    }
+    return saveProject({
+      folderId: action.project_id,
+      data: { project_config: config },
+      expectedConfig,
+      deadline,
+    });
+  };
+
+  const applyChanges = async (previous: Promise<void>) => {
     try {
-      const { data } = await api.get<PaginatedFolderType>(
-        `${getURL("PROJECTS")}/${action.project_id}`,
-        { params: { page: 1, size: 1 } },
+      const reply = await saveProjectWithOpenFlow(
+        action.project_id,
+        async (deadline) => {
+          await previous;
+          return saveChanges(deadline);
+        },
       );
-      const config: Record<string, unknown> = {
-        ...data.folder.project_config,
-      };
-      if (
-        action.changes.some(
-          ({ key, before }) => !isEqual(config[key] ?? null, before ?? null),
-        )
-      ) {
-        setError(PROJECT_CHANGED);
-        return;
-      }
-      for (const change of action.changes) {
-        if (change.removed) delete config[change.key];
-        else config[change.key] = change.after;
-      }
-      setSaved(
-        await saveProject({
-          folderId: action.project_id,
-          data: { project_config: config },
-        }),
+      const { fields_skipped, flows_locked, flow_rewrites } = reply;
+      onResolve(
+        "applied",
+        { fields_skipped, flows_locked },
+        Object.keys(flow_rewrites ?? {}),
       );
-      // A save that rewrote the open flow moved its version token. The check adopts the saved
-      // version, so the next autosave does not collide with it.
-      const flowId = useFlowsManagerStore.getState().currentFlowId;
-      if (flowId) {
-        await checkFlowVersion(
-          flowId,
-          useAuthStore.getState().userData?.id ?? null,
-        );
-      }
-      onResolve("applied");
     } catch (err) {
-      setError(getAxiosErrorDetail(err, t("harness.saveFailed")));
+      if (err instanceof ApplyRefused) setError(err.message);
+      else if (err instanceof DOMException && err.name === "TimeoutError")
+        setError(t("misc.timeoutErrorDescription"));
+      else setError(getAxiosErrorDetail(err, t("harness.saveFailed")));
     } finally {
       setIsApplying(false);
     }
@@ -188,14 +210,14 @@ export function ProjectConfigCard({
               <Check className="h-3 w-3" />
               Applied
             </div>
-            {!!saved?.fields_skipped && (
+            {!!summary?.fields_skipped && (
               <p className="text-muted-foreground">
-                {t("harness.fieldsKept", { count: saved.fields_skipped })}
+                {t("harness.fieldsKept", { count: summary.fields_skipped })}
               </p>
             )}
-            {!!saved?.flows_locked && (
+            {!!summary?.flows_locked && (
               <p className="text-muted-foreground">
-                {t("harness.lockedFlows", { count: saved.flows_locked })}
+                {t("harness.lockedFlows", { count: summary.flows_locked })}
               </p>
             )}
           </div>

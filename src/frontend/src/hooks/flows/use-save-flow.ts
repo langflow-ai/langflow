@@ -1,4 +1,5 @@
 import type { ReactFlowJsonObject } from "@xyflow/react";
+import { pick } from "lodash";
 import { useTranslation } from "react-i18next";
 import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
 import { usePatchUpdateFlow } from "@/controllers/API/queries/flows/use-patch-update-flow";
@@ -9,7 +10,6 @@ import useFlowConflictStore, {
 } from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
 import { extractApiErrorMessages } from "@/utils/apiError";
 import { customStringify } from "@/utils/stable-stringify";
@@ -18,8 +18,14 @@ import {
   fetchAndAdoptServerVersion,
   registerConflictState,
 } from "./conflict-actions";
+import { editableDraftGraph } from "./editable-draft-graph";
 import { FlowSaveBlockedError } from "./save-blocked-error";
-import { buildFlowUpdatePayload, type FlowUpdatePayload } from "./save-payload";
+import {
+  buildFlowUpdatePayload,
+  type FlowUpdatePayload,
+  flowSettingKeys,
+  unchangedFlowSettings,
+} from "./save-payload";
 
 /**
  * The response to a save that sent no graph, reduced to what that save wrote.
@@ -35,8 +41,13 @@ const keepBuiltOnGraph = (
   response: FlowType,
   payload: FlowUpdatePayload,
   builtOn: FlowType | undefined,
+  latest: FlowType | undefined,
 ): FlowType => {
   if ("data" in payload || builtOn?.id !== response.id) return response;
+  if (latest?.id === response.id && latest !== builtOn) {
+    const written = flowSettingKeys.filter((key) => payload[key] !== undefined);
+    return { ...latest, ...pick(response, written) };
+  }
   return {
     ...response,
     data: builtOn.data,
@@ -48,6 +59,7 @@ const keepBuiltOnGraph = (
 export type SaveFlowOptions = {
   suppressErrorToast?: boolean;
   metadataOnly?: boolean;
+  settingsAtSubmit?: FlowType;
 };
 
 /**
@@ -61,25 +73,19 @@ const adoptSavedSettings = (
   live: FlowType,
   atSaveStart: FlowType | undefined,
   saved: FlowType,
+  latest: FlowType | undefined,
+  payload: FlowUpdatePayload,
 ): FlowType => {
-  const savedSettings = Object.fromEntries(
-    Object.entries(saved).filter(
-      ([key]) =>
-        key !== "data" &&
-        live[key as keyof FlowType] === atSaveStart?.[key as keyof FlowType],
-    ),
+  const keys = Object.keys(saved) as (keyof FlowType)[];
+  const unchanged = keys.filter(
+    (key) =>
+      key !== "data" &&
+      (live[key] === atSaveStart?.[key] ||
+        (key in payload &&
+          latest?.id === live.id &&
+          live[key] === latest[key])),
   );
-  return { ...live, ...savedSettings };
-};
-
-const editableDraftGraph = () => {
-  const { nodes, edges, currentFlow } = useFlowStore.getState();
-  if (
-    useVersionPreviewStore.getState().previewLabel === null ||
-    !currentFlow?.data
-  )
-    return { nodes, edges };
-  return { nodes: currentFlow.data.nodes, edges: currentFlow.data.edges };
+  return { ...live, ...pick(saved, unchanged) };
 };
 
 const useSaveFlow = () => {
@@ -139,8 +145,12 @@ const useSaveFlow = () => {
     options?: SaveFlowOptions,
   ): Promise<void> => {
     const currentFlow = useFlowStore.getState().currentFlow;
-    const currentSavedFlow = useFlowsManagerStore.getState().currentFlow;
+    const manager = useFlowsManagerStore.getState();
+    const currentSavedFlow = manager.currentFlow;
     const requestedFlow = flow || currentFlow;
+    const settingsBase = options?.metadataOnly
+      ? options.settingsAtSubmit
+      : (manager.flowBeforeHeaderRefresh ?? currentSavedFlow);
 
     // Saving to the original is over once refused; retrying can only fail forever.
     const conflictState = useFlowConflictStore.getState();
@@ -159,12 +169,20 @@ const useSaveFlow = () => {
       (currentSavedFlow?.id === requestedFlow?.id &&
         currentSavedFlow?.locked === true);
     const isUnlockingPersistedFlow =
-      isPersistedFlowLocked && requestedFlow?.locked === false;
+      isPersistedFlowLocked &&
+      requestedFlow?.locked === false &&
+      (!settingsBase ||
+        settingsBase.locked === true ||
+        (isCurrentEditorFlowLocked && !options?.settingsAtSubmit));
 
     // Hydrating a flow can change client-only node metadata and the viewport.
     // Do not let those differences trigger saves while the persisted flow is
     // locked. Unlocking is handled separately below.
-    if (isPersistedFlowLocked && !isUnlockingPersistedFlow) {
+    if (
+      isPersistedFlowLocked &&
+      !isUnlockingPersistedFlow &&
+      !options?.settingsAtSubmit
+    ) {
       return;
     }
 
@@ -231,6 +249,12 @@ const useSaveFlow = () => {
                 live: currentFlow?.id === id ? { nodes, edges } : undefined,
                 userEdited: useFlowStore.getState().userEditedSinceLoad,
               });
+          if (settingsBase?.id === id) {
+            for (const key of unchangedFlowSettings(flow, settingsBase)) {
+              if (key !== "locked" || !isUnlockingPersistedFlow)
+                delete updatePayload[key];
+            }
+          }
           // biome-ignore lint/suspicious/noExplicitAny: legacy
           const handleError = (e: any) => {
             const detail = e.response?.data?.detail;
@@ -251,12 +275,14 @@ const useSaveFlow = () => {
           };
           const persistFlow = () => {
             mutateAsync(updatePayload).then((response) => {
+              const { currentFlow: latest, flows } =
+                useFlowsManagerStore.getState();
               const updatedFlow = keepBuiltOnGraph(
                 response,
                 updatePayload,
                 currentSavedFlow,
+                latest,
               );
-              const flows = useFlowsManagerStore.getState().flows;
               setSaveLoading(false);
               if (flows) {
                 // updates flow in state
@@ -301,7 +327,13 @@ const useSaveFlow = () => {
                   liveFlow.id === updatedFlow.id
                 ) {
                   setCurrentFlow(
-                    adoptSavedSettings(liveFlow, currentFlow, updatedFlow),
+                    adoptSavedSettings(
+                      liveFlow,
+                      currentFlow,
+                      updatedFlow,
+                      latest !== currentSavedFlow ? latest : undefined,
+                      updatePayload,
+                    ),
                   );
                 }
                 resolve();

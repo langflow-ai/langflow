@@ -66,6 +66,7 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
     const changingFlows = (flow?.id ?? "") !== get().currentFlowId;
     set({
       currentFlow: flow,
+      flowBeforeHeaderRefresh: undefined,
       currentFlowId: flow?.id ?? "",
     });
     useFlowStore.getState().resetFlow(flow);
@@ -80,20 +81,28 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
   },
   flows: undefined,
   setFlows: (flows: FlowType[]) => {
+    const { currentFlow, currentFlowId, flowBeforeHeaderRefresh } = get();
+    const refreshed = flows.find((flow) => flow.id === currentFlowId);
     set({
       flows,
-      currentFlow: mergeRefreshedCurrentFlow(
-        get().currentFlow,
-        flows.find((flow) => flow.id === get().currentFlowId),
-      ),
+      currentFlow: mergeRefreshedCurrentFlow(currentFlow, refreshed),
+      flowBeforeHeaderRefresh:
+        refreshed && !refreshed.data && currentFlow?.id === refreshed.id
+          ? (flowBeforeHeaderRefresh ?? currentFlow)
+          : undefined,
     });
   },
   currentFlow: undefined,
   setSavedFlow: (flow: FlowType) =>
     set({
       currentFlow: flow,
+      flowBeforeHeaderRefresh: undefined,
       flows: get().flows?.map((entry) => (entry.id === flow.id ? flow : entry)),
     }),
+  clearHistory: (flowId) => {
+    delete past[flowId];
+    delete future[flowId];
+  },
   rewriteHistory: (flowId, apply) => {
     for (const steps of [past, future]) {
       if (steps[flowId]) steps[flowId] = steps[flowId].map(apply);
@@ -181,6 +190,7 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
     set({
       flows: undefined,
       currentFlow: undefined,
+      flowBeforeHeaderRefresh: undefined,
       currentFlowId: "",
       searchFlowsComponents: "",
       selectedFlowsComponentsCards: [],

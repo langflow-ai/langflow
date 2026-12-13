@@ -27,7 +27,7 @@ import getUnavailableFields from "@/stores/globalVariablesStore/utils/get-unavai
 import type { GlobalVariable } from "@/types/global_variables";
 import type { Message } from "@/types/messages";
 import { nodeWithGroupValues, walkFlowNodes } from "@/utils/grouped-nodes";
-import { clearLoadRefreshes } from "@/utils/load-refreshes";
+import { clearLoadRefreshes, endRefreshChains } from "@/utils/load-refreshes";
 import { brokenEdgeMessage } from "@/utils/utils";
 import { BuildStatus, EventDeliveryType } from "../constants/enums";
 import i18n from "../i18n";
@@ -1392,6 +1392,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
     set({ currentFlow: flow });
   },
   updateCurrentFlow: ({ nodes, edges }) => {
+    if (nodes) endRefreshChains(get().currentFlow?.id, nodes);
     set({
       currentFlow: {
         ...get().currentFlow!,

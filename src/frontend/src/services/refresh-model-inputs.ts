@@ -11,13 +11,14 @@ import useAlertStore from "@/stores/alertStore";
 import useFlowStore, { syncNodeTranslations } from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { APIClassType } from "@/types/api";
 import type { AllNodeType } from "@/types/flow";
 import {
   isCustomComponentBlockError,
   isNodeOutdated,
 } from "@/utils/customComponentGuards";
-import { recordLoadRewrite } from "@/utils/load-refreshes";
+import { recordLoadRewrite, recordRefreshChain } from "@/utils/load-refreshes";
 import {
   buildRefreshPayload,
   createUpdatedNode,
@@ -295,7 +296,8 @@ async function refreshSingleNode(
     const activeFlow = useFlowsManagerStore.getState();
     if (
       activeFlow.currentFlowId !== flowId ||
-      activeFlow.currentFlow?.folder_id !== folderId
+      activeFlow.currentFlow?.folder_id !== folderId ||
+      useVersionPreviewStore.getState().previewId !== null
     ) {
       return;
     }
@@ -344,6 +346,7 @@ async function refreshSingleNode(
       undefined,
       { autoSave: false },
     );
+    recordRefreshChain(flowId, node.id, nodeData.template, refreshedTemplate);
     if (origin === "load") {
       recordLoadRewrite(flowId, node.id, nodeData.template, refreshedTemplate);
     }

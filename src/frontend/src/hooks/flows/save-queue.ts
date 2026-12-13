@@ -12,6 +12,18 @@ const saveQueueTails = new Map<string, Promise<void>>();
 export const queueTail = (flowId: string): Promise<void> =>
   saveQueueTails.get(flowId) ?? Promise.resolve();
 
+export function waitForSaveRequest<Result>(
+  request: Promise<Result>,
+  deadline?: number,
+): Promise<Result | null> {
+  if (deadline === undefined) return request;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()));
+  });
+  return Promise.race([request, expired]).finally(() => clearTimeout(timer));
+}
+
 /** Runs task after the flow's queued saves, and holds every later save until it settles. */
 export const runInSaveQueue = <T>(
   flowId: string,

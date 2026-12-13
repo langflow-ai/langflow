@@ -1,12 +1,16 @@
-import { cloneDeep } from "lodash";
+import { cloneDeep, pick } from "lodash";
 import { api } from "@/controllers/API/api";
 import { getURL } from "@/controllers/API/helpers/constants";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import type { FlowType, FlowVersionState } from "@/types/flow";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
+import type { FlowType, FlowVersionRead } from "@/types/flow";
 import { type ConflictDraft, saveConflictDraft } from "@/utils/conflict-draft";
 import { processFlows } from "@/utils/reactflowUtils";
+import { editableDraftGraph } from "./editable-draft-graph";
+import { flowSettingKeys, unchangedFlowSettings } from "./save-payload";
+import { waitForSaveRequest } from "./save-queue";
 
 /**
  * The two things every conflict path has to do, in one place.
@@ -19,9 +23,9 @@ import { processFlows } from "@/utils/reactflowUtils";
 
 export const readFlowVersionState = async (
   flowId: string,
-): Promise<FlowVersionState | null> => {
+): Promise<FlowVersionRead | null> => {
   try {
-    const response = await api.get<FlowVersionState>(
+    const response = await api.get<FlowVersionRead>(
       `${getURL("FLOWS")}/${flowId}/version-state`,
     );
     return response.data;
@@ -38,12 +42,42 @@ export const readFlowVersionState = async (
  * on screen looking like an unsaved edit, and the next autosave pushes it back
  * over the work this was meant to preserve.
  */
-export const adoptServerVersion = (serverFlow: FlowType): void => {
+export const adoptServerVersion = (
+  serverFlow: FlowType,
+  preserveSettingsFrom?: FlowType,
+): void => {
   const adopted = cloneDeep(serverFlow);
   processFlows([adopted]);
   const manager = useFlowsManagerStore.getState();
+  const preview = useVersionPreviewStore.getState();
+  const draft = useFlowStore.getState().currentFlow;
+  manager.clearHistory(adopted.id);
   manager.setCurrentFlow(adopted);
   manager.setSavedFlow(adopted);
+  if (
+    preserveSettingsFrom &&
+    draft?.id === adopted.id &&
+    draft.version_token === preserveSettingsFrom.version_token
+  ) {
+    const unchanged = unchangedFlowSettings(draft, preserveSettingsFrom);
+    const edited = flowSettingKeys.filter((key) => !unchanged.includes(key));
+    if (edited.length) {
+      useFlowStore
+        .getState()
+        .setCurrentFlow({ ...adopted, ...pick(draft, edited) });
+    }
+  }
+  if (
+    manager.currentFlowId === adopted.id &&
+    preview.previewId !== null &&
+    preview.previewNodes &&
+    preview.previewEdges
+  ) {
+    useFlowStore.setState({
+      nodes: preview.previewNodes,
+      edges: preview.previewEdges,
+    });
+  }
 };
 
 export const fetchAndAdoptServerVersion = async (
@@ -76,15 +110,16 @@ export const registerConflictState = ({
   expectedToken,
   currentToken,
   currentUserId,
-}: ConflictAuthorship): void => {
+  theirFlow = null,
+}: ConflictAuthorship & { theirFlow?: FlowType | null }): void => {
   useFlowConflictStore.getState().setConflict({
     flowId,
     author: { id: authorId, username: authorName },
     isSelf: authorId !== null && authorId === currentUserId,
     modifiedAt,
     expectedToken,
-    currentToken,
-    theirFlow: null,
+    currentToken: theirFlow ? (theirFlow.version_token ?? null) : currentToken,
+    theirFlow,
   });
   persistConflictDraft(flowId, expectedToken, currentUserId);
 };
@@ -117,7 +152,7 @@ export const persistConflictDraft = (
     currentUserId,
     {
       ...liveFlow,
-      data: { ...liveFlow.data, nodes: live.nodes, edges: live.edges },
+      data: { ...liveFlow.data, ...editableDraftGraph() },
     } as FlowType,
     builtOnToken,
     builtOn,
@@ -144,7 +179,6 @@ export const reinstateDraftBaseline = (draft: ConflictDraft): void => {
   });
 };
 
-/** Fetch the other version so the dialog can diff against it; the dialog degrades without it. */
 /** The flow as the server currently holds it, or null if it cannot be read. */
 export const fetchServerFlow = async (
   flowId: string,
@@ -157,12 +191,22 @@ export const fetchServerFlow = async (
   }
 };
 
-export const attachTheirFlow = async (flowId: string): Promise<void> => {
-  try {
-    const fresh = await api.get<FlowType>(`${getURL("FLOWS")}/${flowId}`);
-    useFlowConflictStore.getState().setTheirFlow(fresh.data);
-  } catch {
-    // Leaves the dialog listing my changes only, which still duplicates.
+let latestConflictRead = 0;
+
+export const attachTheirFlow = async (
+  flowId: string,
+  deadline?: number,
+): Promise<void> => {
+  const { conflict, setTheirFlow } = useFlowConflictStore.getState();
+  if (conflict?.flowId !== flowId) return;
+  const read = ++latestConflictRead;
+  const fresh = await waitForSaveRequest(fetchServerFlow(flowId), deadline);
+  if (
+    fresh &&
+    read === latestConflictRead &&
+    useFlowConflictStore.getState().conflict === conflict
+  ) {
+    setTheirFlow(fresh);
   }
 };
 
@@ -171,7 +215,7 @@ export const attachTheirFlow = async (flowId: string): Promise<void> => {
  *
  * ``registerConflictState`` deliberately keeps the first conflict for a flow so a
  * dialog someone is reading does not change author mid-sentence. A refused
- * overwrite is the one case where the standing conflict is the problem: its token
+ * overwrite is a case where the standing conflict is the problem: its token
  * is the one the server just rejected.
  */
 export const refreshConflictState = (input: ConflictAuthorship): void => {

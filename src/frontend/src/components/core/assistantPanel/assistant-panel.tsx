@@ -186,10 +186,15 @@ export function AssistantPanel({ isOpen, onClose }: AssistantPanelProps) {
   const latestRestorePointId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
-      if (m.role === "assistant" && m.restoreVersionId) return m.id;
+      if (
+        m.role === "assistant" &&
+        m.restoreVersionId &&
+        (!m.restoreContext || m.restoreContext.flowId === currentFlowId)
+      )
+        return m.id;
     }
     return undefined;
-  }, [messages]);
+  }, [messages, currentFlowId]);
 
   // Sync processing state to store so the canvas can lock during assistant work
   const setAssistantProcessing = useAssistantManagerStore(

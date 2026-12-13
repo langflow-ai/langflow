@@ -128,6 +128,42 @@ KINDS = {
 }
 
 
+@pytest.mark.parametrize("initial", [None, {"n_messages": 20, "system_prompt": "Original"}])
+async def test_a_config_save_cannot_replace_a_newer_project_snapshot(client, logged_in_headers, active_user, initial):
+    project = await create_project(client, logged_in_headers, name="Project snapshot")
+    agent = await create_flow(active_user, folder_id=project, data=agent_flow_data(), name="Agent")
+    url = f"/api/v1/projects/{project}"
+    if initial is not None:
+        await save_config(client, logged_in_headers, project, initial)
+
+    async def read_config():
+        response = await client.get(url, params={"page": 1, "size": 1}, headers=logged_in_headers)
+        assert response.status_code == 200, response.text
+        return response.json()["folder"]["project_config"]
+
+    async def apply(snapshot):
+        return await client.patch(
+            url,
+            json={"expected_project_config": snapshot, "project_config": {**(snapshot or {}), "n_messages": 7}},
+            headers=logged_in_headers,
+        )
+
+    before = await read_config()
+    await save_config(client, logged_in_headers, project, {**(initial or {}), "system_prompt": "Colleague"})
+    latest = await read_config()
+    version = (await stored_flow(agent)).version_token
+
+    refused = await apply(before)
+    assert refused.status_code == 409, refused.text
+    assert await read_config() == latest
+    assert (await stored_flow(agent)).version_token == version
+
+    accepted = await apply(latest)
+    assert accepted.status_code == 200, accepted.text
+    assert (await read_config())["system_prompt"] == "Colleague"
+    assert (await stored_template(agent))["n_messages"]["value"] == 7
+
+
 async def test_the_reply_names_the_version_it_replaced_and_the_value_it_set(client, logged_in_headers, active_user):
     project = await create_project(client, logged_in_headers, name="Reply basics")
     agent = await api_flow(client, logged_in_headers, project)
