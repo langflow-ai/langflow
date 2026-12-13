@@ -17,7 +17,7 @@ import {
   isCustomComponentBlockError,
   isNodeOutdated,
 } from "@/utils/customComponentGuards";
-import { recordLoadRefresh } from "@/utils/load-refreshes";
+import { recordLoadRewrite } from "@/utils/load-refreshes";
 import {
   buildRefreshPayload,
   createUpdatedNode,
@@ -345,7 +345,7 @@ async function refreshSingleNode(
       { autoSave: false },
     );
     if (origin === "load") {
-      recordLoadRefresh(flowId, node.id, nodeData.template, refreshedTemplate);
+      recordLoadRewrite(flowId, node.id, nodeData.template, refreshedTemplate);
     }
   } catch (error) {
     console.warn(`Failed to refresh model node ${node.id}:`, error);

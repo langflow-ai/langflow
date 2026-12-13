@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { APIClassType } from "@/types/api";
-import { customStringify } from "@/utils/reactflowUtils";
+import { customStringify } from "@/utils/stable-stringify";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { useDarkStore } from "../../stores/darkStore";

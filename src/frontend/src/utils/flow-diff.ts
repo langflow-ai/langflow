@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import type { APITemplateType, InputFieldType } from "@/types/api";
-import type { AllNodeType, EdgeType } from "@/types/flow";
+import type { AllNodeType, EdgeType, FlowGraph } from "@/types/flow";
 
 /**
  * Describing a graph difference in words people can act on.
@@ -381,7 +381,7 @@ export const applySelectedChanges = (
   theirGraph: Graph,
   changes: FlowChange[],
   selectedIds: Set<string>,
-): { nodes: AllNodeType[]; edges: EdgeType[] } => {
+): FlowGraph => {
   const nodes = byId(nodeList(mine));
   const edges = byId(edgeList(mine));
   const theirNodes = byId(nodeList(theirGraph));

@@ -3,7 +3,10 @@ import type { AllNodeType } from "@/types/flow";
 import { diffGraphs } from "../flow-diff";
 import {
   clearLoadRefreshes,
-  recordLoadRefresh,
+  endRefreshChains,
+  reachedByRefreshes,
+  recordLoadRewrite,
+  recordRefreshChain,
   withoutLoadRefreshes,
 } from "../load-refreshes";
 
@@ -34,7 +37,7 @@ const graph = (fields: Record<string, unknown>) => ({
 describe("changes a flow's own opening made", () => {
   beforeEach(() => {
     clearLoadRefreshes();
-    recordLoadRefresh(
+    recordLoadRewrite(
       "flow-1",
       "model-1",
       template({ model: "", temperature: "0.1" }),
@@ -95,5 +98,55 @@ describe("changes a flow's own opening made", () => {
     expect(withoutLoadRefreshes("flow-1", diffGraphs(base, mine))).toHaveLength(
       1,
     );
+  });
+});
+
+describe("values refreshes alone reached", () => {
+  const refresh = (from: string, to: string) =>
+    recordRefreshChain(
+      "flow-1",
+      "model-1",
+      template({ model: from }),
+      template({ model: to }),
+    );
+  const reached = (value: string) =>
+    reachedByRefreshes("flow-1", "model-1", "model", value);
+
+  beforeEach(() => clearLoadRefreshes());
+
+  it("credits the value the last refresh left, whatever the field held before it", () => {
+    refresh("gpt-4o", "llama-3");
+    refresh("claude", "mistral");
+
+    expect(reached("mistral")).toBe(true);
+    expect(reached("llama-3")).toBe(false);
+  });
+
+  it("stops crediting a value once a write moved the field off it, even after it moves back", () => {
+    refresh("", "gpt-4o");
+
+    endRefreshChains("flow-1", graph({ model: "claude" }).nodes);
+    endRefreshChains("flow-1", graph({ model: "gpt-4o" }).nodes);
+
+    expect(reached("gpt-4o")).toBe(false);
+  });
+
+  it("keeps crediting a value while the write leaves the field on it", () => {
+    refresh("", "gpt-4o");
+
+    endRefreshChains(
+      "flow-1",
+      graph({ model: "gpt-4o", temperature: "1" }).nodes,
+    );
+
+    expect(reached("gpt-4o")).toBe(true);
+  });
+
+  it("keeps the chain of a node a write left out, as undoing its delete brings the value back", () => {
+    refresh("", "gpt-4o");
+
+    endRefreshChains("flow-1", []);
+
+    expect(reached("gpt-4o")).toBe(true);
   });
 });

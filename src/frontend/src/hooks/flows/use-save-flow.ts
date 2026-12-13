@@ -11,7 +11,7 @@ import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
 import { extractApiErrorMessages } from "@/utils/apiError";
-import { customStringify } from "@/utils/reactflowUtils";
+import { customStringify } from "@/utils/stable-stringify";
 import {
   attachTheirFlow,
   fetchAndAdoptServerVersion,

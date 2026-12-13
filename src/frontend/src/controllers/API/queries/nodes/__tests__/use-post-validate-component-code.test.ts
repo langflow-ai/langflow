@@ -18,10 +18,6 @@ jest.mock("@/controllers/API/helpers/constants", () => ({
   getURL: jest.fn(() => "/api/v1/custom_component"),
 }));
 
-jest.mock("@/utils/reactflowUtils", () => ({
-  customStringify: (value: unknown) => JSON.stringify(value),
-}));
-
 jest.mock("@/stores/flowsManagerStore", () => {
   const store = (selector: (state: typeof mockFlowState) => unknown) =>
     selector(mockFlowState);

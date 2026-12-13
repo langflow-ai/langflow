@@ -69,6 +69,7 @@ import {
   type MCPServerValue,
 } from "./helpers/clean-mcp-config";
 import { getFallbackGridPositions, getLayoutedNodes } from "./layoutUtils";
+import { customStringify } from "./stable-stringify";
 import { isTriggerComponent } from "./trigger-component";
 import { createRandomKey, toTitleCase } from "./utils";
 
@@ -1484,30 +1485,6 @@ export function checkOldNodesOutput(nodes: AllNodeType[]): boolean {
     (node) =>
       node.type === "genericNode" && node.data.node?.outputs === undefined,
   );
-}
-
-export function customStringify(obj: any): string {
-  if (typeof obj === "undefined") {
-    return "null";
-  }
-
-  if (obj === null || typeof obj !== "object") {
-    if (obj instanceof Date) {
-      return `"${obj.toISOString()}"`;
-    }
-    return JSON.stringify(obj);
-  }
-
-  if (Array.isArray(obj)) {
-    const arrayItems = obj.map((item) => customStringify(item)).join(",");
-    return `[${arrayItems}]`;
-  }
-
-  const keys = Object.keys(obj).sort();
-  const keyValuePairs = keys.map(
-    (key) => `"${key}":${customStringify(obj[key])}`,
-  );
-  return `{${keyValuePairs.join(",")}}`;
 }
 
 export function getMiddlePoint(nodes: Node[]) {

@@ -32,7 +32,7 @@ jest.mock("../flowStore", () => ({
   default: mockFlowStore,
 }));
 
-import type { FlowType } from "@/types/flow";
+import type { FlowGraph, FlowType } from "@/types/flow";
 import useAssistantManagerStore from "../assistantManagerStore";
 import useFlowsManagerStore from "../flowsManagerStore";
 
@@ -428,6 +428,83 @@ describe("useFlowsManagerStore", () => {
 
       // Since no current flow is set, undo should be safe to call
       expect(true).toBe(true); // Test passes if no errors are thrown
+    });
+  });
+
+  describe("a write this client made outside the canvas", () => {
+    const viewport = { x: 0, y: 0, zoom: 1 };
+    const graphAt = (n: number) =>
+      ({
+        nodes: [{ id: "node-1", data: { n } }],
+        edges: [{ id: `edge-${n}` }],
+      }) as unknown as FlowGraph;
+    const canvasHolds = (graph: FlowGraph) =>
+      mockFlowStore.getState.mockReturnValue({
+        ...graph,
+        resetFlow: mockResetFlow,
+        setNodes: mockSetNodes,
+        setEdges: mockSetEdges,
+      } as never);
+    const flowAt = (id: string, n: number) =>
+      ({
+        id,
+        name: id,
+        version_token: "token-1",
+        updated_at: "2026-12-10T00:00:01Z",
+        data: { ...graphAt(n), viewport },
+      }) as unknown as FlowType;
+    const write = (graph: FlowGraph): FlowGraph =>
+      ({
+        nodes: graph.nodes.map((node) => ({ ...node, data: { n: 7 } })),
+        edges: graph.edges.some(({ id }) => id === "edge-new")
+          ? graph.edges
+          : [...graph.edges, { id: "edge-new" }],
+      }) as unknown as FlowGraph;
+    const openWithHistory = (id: string) => {
+      const store = useFlowsManagerStore.getState();
+      canvasHolds(graphAt(1));
+      act(() => {
+        store.setCurrentFlow(flowAt(id, 1));
+        store.takeSnapshot();
+      });
+      canvasHolds(graphAt(2));
+      act(() => store.takeSnapshot());
+      canvasHolds(graphAt(3));
+      act(() => store.undo());
+    };
+    const restored = () => ({
+      nodes: mockSetNodes.mock.lastCall?.[0],
+      edges: mockSetEdges.mock.lastCall?.[0],
+    });
+
+    it("goes into every undo and redo step of the flow, and leaves its saved copy alone", () => {
+      openWithHistory("own-write");
+      const store = useFlowsManagerStore.getState();
+
+      act(() => store.rewriteHistory("own-write", write));
+
+      expect(useFlowsManagerStore.getState().currentFlow).toEqual(
+        flowAt("own-write", 1),
+      );
+      act(() => store.redo());
+      expect(restored()).toEqual(write(graphAt(3)));
+      act(() => store.undo());
+      act(() => store.undo());
+      expect(restored()).toEqual(write(graphAt(1)));
+    });
+
+    it("rewrites the history of a flow that is not open", () => {
+      openWithHistory("left-flow");
+      const open = flowAt("open-flow", 1);
+      const store = useFlowsManagerStore.getState();
+      act(() => store.setCurrentFlow(open));
+
+      act(() => store.rewriteHistory("left-flow", write));
+
+      expect(useFlowsManagerStore.getState().currentFlow).toBe(open);
+      act(() => store.setCurrentFlow(flowAt("left-flow", 1)));
+      act(() => store.undo());
+      expect(restored()).toEqual(write(graphAt(1)));
     });
   });
 

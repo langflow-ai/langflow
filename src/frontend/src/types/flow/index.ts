@@ -112,6 +112,7 @@ export type EdgeDataType = {
   targetHandle: targetHandleType;
 };
 
+export type FlowGraph = { nodes: AllNodeType[]; edges: EdgeType[] };
 /** Which version of a flow is current, and who wrote it. */
 export type FlowVersionState = {
   version_token: string | null;

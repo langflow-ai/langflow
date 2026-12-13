@@ -6,11 +6,6 @@ jest.mock("lodash", () => ({
   uniqueId: jest.fn(() => `test-id-${++idCounter}`),
 }));
 
-// Mock customStringify utility
-jest.mock("@/utils/reactflowUtils", () => ({
-  customStringify: jest.fn((obj) => JSON.stringify(obj)),
-}));
-
 import type { AlertItemType } from "@/types/alerts";
 import useAlertStore from "../alertStore";
 
