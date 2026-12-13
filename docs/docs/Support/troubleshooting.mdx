@@ -81,7 +81,15 @@ sudo apt-get install gcc
 
 Earlier versions of the audio extra use the source-only `webrtcvad` distribution.
 Langflow 1.15 and later use `webrtcvad-wheels`, which provides prebuilt wheels for Linux, macOS, and Windows.
-To upgrade an existing voice-mode installation, run `uv pip install --upgrade "langflow[audio]"` in its virtual environment.
+Both distributions install the same module files, so uninstall `webrtcvad` before upgrading.
+Run these commands in your Langflow virtual environment:
+
+```bash
+uv pip uninstall webrtcvad
+uv pip install --upgrade --reinstall-package webrtcvad-wheels "langflow[audio]>=1.15"
+```
+
+If you already installed both distributions, the same commands restore the shared files by reinstalling `webrtcvad-wheels`.
 
 ### `get_body_field` error after installing Langflow
 
