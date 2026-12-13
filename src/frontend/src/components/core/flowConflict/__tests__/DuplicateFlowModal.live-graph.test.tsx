@@ -1,6 +1,7 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "@/controllers/API/api";
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import useAlertStore from "@/stores/alertStore";
 import useAuthStore from "@/stores/authStore";
 import type { FlowConflict } from "@/stores/flowConflictStore";
@@ -230,6 +231,38 @@ describe("DuplicateFlowModal after a refused save", () => {
     const [{ data }] = mockOverwriteFlow.mock.calls[0];
     expect(textOf(data, "prompt-1")).toBe("typed after the refusal");
     expect(textOf(data, "chat-1")).toBe("base");
+  });
+
+  it("should_keep_the_version_it_wrote_when_the_flows_list_is_set_again", async () => {
+    const user = userEvent.setup();
+    useFlowsManagerStore.setState({
+      flows: [
+        {
+          ...useFlowsManagerStore.getState().currentFlow!,
+          version_token: "token-a",
+        },
+      ],
+    });
+    render(<DuplicateFlowModal />);
+    act(() => useFlowConflictStore.getState().openDialog());
+    await user.click(await screen.findByTestId("confirm-overwrite-flow"));
+    const [request, { onSuccess }] = mockOverwriteFlow.mock.calls[0];
+
+    act(() =>
+      onSuccess({
+        ...conflict().theirFlow,
+        data: request.data,
+        version_token: "token-c",
+        updated_at: "2026-09-02T10:05:00Z",
+      }),
+    );
+    const { flows, setFlows } = useFlowsManagerStore.getState();
+    act(() => setFlows([...flows!, { id: "flow-2", name: "other" } as never]));
+
+    expect(useFlowsManagerStore.getState().currentFlow?.version_token).toBe(
+      "token-c",
+    );
+    expect(renderHook(() => useUnsavedChanges()).result.current).toBe(false);
   });
 
   it.each([
