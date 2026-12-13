@@ -38,6 +38,19 @@ async def get_user_by_id(db: AsyncSession, user_id: UUID) -> User | None:
     return (await db.exec(stmt)).first()
 
 
+async def resolve_author_name(db: AsyncSession, user_id: UUID | None) -> str | None:
+    """Resolve a user id to the name shown to people.
+
+    ``User.username`` is the only human-readable identity in the schema, so it is
+    what the interface shows. A deleted author resolves to None and is rendered as
+    an unknown author rather than a blank or a crash.
+    """
+    if user_id is None:
+        return None
+    result = await db.exec(select(User.username).where(User.id == user_id))
+    return result.first()
+
+
 async def update_user(user_db: User | None, user: UserUpdate, db: AsyncSession) -> User:
     if not user_db:
         raise HTTPException(status_code=404, detail="User not found")

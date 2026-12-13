@@ -17,17 +17,13 @@ from sqlalchemy.exc import IntegrityError
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.api.utils.mcp.flow_secrets import persist_and_strip_mcp_secrets
 from langflow.api.v1.authz_route_dependencies import AuthorizedReadFlow, AuthorizedWriteFlow
-from langflow.api.v1.flow_conflict import (
-    FlowVersionState,
-    build_version_state,
-    claim_version_token,
-    parse_if_match,
-)
+from langflow.api.v1.flow_conflict import claim_version_token, parse_if_match
 from langflow.api.v1.flow_fork import FlowFork, build_fork_payload
 from langflow.api.v1.flow_validation import flow_validation_error
 from langflow.api.v1.flows import _flow_read_for_caller, _validate_catalog_policy_for_write
 from langflow.api.v1.flows_helpers import _new_flow, _patch_flow
-from langflow.services.database.models.flow.model import FlowRead, FlowUpdate
+from langflow.services.database.models.flow.model import FlowRead, FlowUpdate, FlowVersionState
+from langflow.services.database.models.flow.utils import build_version_state
 from langflow.services.database.models.flow_version.crud import create_flow_version_entry
 from langflow.services.database.models.flow_version.exceptions import FlowVersionError
 from langflow.services.deps import get_catalog_policy_service, get_storage_service

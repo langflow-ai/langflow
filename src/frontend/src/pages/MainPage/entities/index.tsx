@@ -1,5 +1,9 @@
 import type { InputFieldType } from "@/types/api";
-import type { FlowType } from "../../../types/flow";
+import type {
+  FlowGraphChange,
+  FlowType,
+  FlowVersionState,
+} from "../../../types/flow";
 
 /** What the user picked on a project's form. The values that run live in the flows. */
 export type ProjectConfig = Record<string, unknown>;
@@ -64,6 +68,15 @@ export type ProjectSaveResult = FolderType & {
   fields_skipped?: number;
   flows_locked?: number;
   restore_version_ids?: Record<string, string>;
+  flow_rewrites?: Record<string, FlowRewrite>;
+};
+
+/** A flow the save rewrote: the version it replaced, the version it wrote, and the change. */
+export type FlowRewrite = {
+  built_on: FlowVersionState;
+  version_token: string;
+  updated_at: string;
+  change: FlowGraphChange;
 };
 
 /** A reusable flow contract. Its presence does not imply a custom flow can already run. */

@@ -1,6 +1,14 @@
+from typing import TYPE_CHECKING
+
+from langflow.services.database.models.user.crud import resolve_author_name
 from langflow.utils.version import get_version_info
 
-from .model import Flow
+from .model import Flow, FlowGraphChange, FlowValueSet, FlowValueUnset, FlowVersionState
+
+if TYPE_CHECKING:
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+_ABSENT = object()
 
 
 def get_webhook_component_in_flow(flow_data: dict):
@@ -39,3 +47,44 @@ def get_outdated_components(flow: Flow):
         if value != lf_version:
             outdated_components.append(key)
     return outdated_components
+
+
+async def build_version_state(session: "AsyncSession", db_flow: Flow) -> FlowVersionState:
+    return FlowVersionState(
+        version_token=db_flow.version_token,
+        last_modified_by=db_flow.last_modified_by,
+        last_modified_by_username=await resolve_author_name(session, db_flow.last_modified_by),
+        updated_at=db_flow.updated_at,
+    )
+
+
+def _value_changes(before, after, path=()):
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key in sorted(before.keys() | after.keys()):
+            yield from _value_changes(before.get(key, _ABSENT), after.get(key, _ABSENT), (*path, key))
+    elif after is _ABSENT:
+        yield FlowValueUnset(op="unset", path=list(path))
+    elif before is _ABSENT or before != after:
+        yield FlowValueSet(op="set", path=list(path), value=after)
+
+
+def _edges_with_ids(graph: dict) -> dict[str, dict]:
+    return {edge["id"]: edge for edge in graph.get("edges", []) if edge.get("id")}
+
+
+def graph_change(before: dict, after: dict) -> FlowGraphChange:
+    old_nodes = {node["id"]: node for node in before.get("nodes", [])}
+    new_nodes = {node["id"]: node for node in after.get("nodes", [])}
+    old_edges = _edges_with_ids(before)
+    new_edges = _edges_with_ids(after)
+    return FlowGraphChange(
+        nodes_added=[node for node_id, node in new_nodes.items() if node_id not in old_nodes],
+        nodes_removed=[node_id for node_id in old_nodes if node_id not in new_nodes],
+        node_values={
+            node_id: ops
+            for node_id, node in new_nodes.items()
+            if node_id in old_nodes and (ops := list(_value_changes(old_nodes[node_id], node)))
+        },
+        edges_added=[edge for edge_id, edge in new_edges.items() if old_edges.get(edge_id) != edge],
+        edges_removed=[edge_id for edge_id, edge in old_edges.items() if new_edges.get(edge_id) != edge],
+    )
