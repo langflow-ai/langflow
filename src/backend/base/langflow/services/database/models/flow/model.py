@@ -3,7 +3,7 @@
 import re
 from datetime import datetime, timezone
 from enum import Enum
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional
 from uuid import UUID, uuid4
 
 import emoji
@@ -11,7 +11,7 @@ from emoji import purely_emoji
 from lfx.log.logger import logger
 from lfx.schema.validators import ensure_utc
 from lfx.utils.flow_code import normalize_code_for_import
-from pydantic import BaseModel, PrivateAttr, ValidationInfo, field_serializer, field_validator
+from pydantic import BaseModel, PlainSerializer, PrivateAttr, ValidationInfo, field_validator
 from sqlalchemy import Boolean, String, Text, UniqueConstraint, cast, false, func, or_, text
 from sqlalchemy import Enum as SQLEnum
 from sqlmodel import JSON, Column, Field, Relationship, SQLModel
@@ -64,11 +64,7 @@ def _normalize_flow_data_for_write(value: dict | None) -> dict | None:
 
 
 def _serialize_flow_datetime(value):
-    """Serialize a flow timestamp to whole-second ISO-8601 with an explicit offset.
-
-    Shared by ``FlowBase`` (and therefore ``FlowRead``) and ``FlowHeader`` so the
-    two shapes put the same string on the wire for the same instant.
-    """
+    """Serialize a flow timestamp to whole-second ISO-8601 with an explicit offset."""
     if isinstance(value, datetime):
         # I'm getting 2024-05-29T17:57:17.631346
         # and I want 2024-05-29T17:57:17-05:00
@@ -77,6 +73,11 @@ def _serialize_flow_datetime(value):
             value = value.replace(tzinfo=timezone.utc)
         return value.isoformat()
     return value
+
+
+# One string for one instant in every shape of a flow. The client compares its copies of a flow as text, and reads a
+# time without an offset as local time.
+FlowTimestamp = Annotated[datetime, PlainSerializer(_serialize_flow_datetime)]
 
 
 class AccessTypeEnum(str, Enum):
@@ -102,7 +103,7 @@ class FlowBase(SQLModel):
     gradient: str | None = Field(default=None, nullable=True)
     data: dict | None = Field(default=None, nullable=True)
     is_component: bool | None = Field(default=False, nullable=True)
-    updated_at: datetime | None = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=True)
+    updated_at: FlowTimestamp | None = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=True)
     webhook: bool | None = Field(default=False, nullable=True, description="Can be used on the webhook endpoint")
     endpoint_name: str | None = Field(default=None, nullable=True, index=True)
     tags: list[str] | None = None
@@ -230,11 +231,6 @@ class FlowBase(SQLModel):
 
         return v
 
-    # updated_at can be serialized to JSON
-    @field_serializer("updated_at")
-    def serialize_datetime(self, value):
-        return _serialize_flow_datetime(value)
-
     @field_validator("updated_at", mode="before")
     @classmethod
     def validate_dt(cls, v):
@@ -336,6 +332,48 @@ class FlowRead(FlowBase):
     version_token: UUID | None = Field(None, description="Token identifying the version this response carries")
 
 
+class FlowVersionState(BaseModel):
+    """Which version of a flow is current, and who wrote it.
+
+    The version-state endpoint returns it so an open editor can tell that it is stale, and a project
+    save returns it as the version each flow it rewrote was built on. It is not part of ``FlowRead``
+    because the author's name needs a lookup, which would run once per row on every list endpoint.
+    The endpoint runs that lookup once, and a project save runs it once per flow it rewrites.
+    """
+
+    version_token: UUID | None
+    last_modified_by: UUID | None
+    last_modified_by_username: str | None
+    updated_at: FlowTimestamp | None
+
+
+class FlowValueSet(BaseModel):
+    op: Literal["set"]
+    path: list[str]
+    value: Any
+
+
+class FlowValueUnset(BaseModel):
+    op: Literal["unset"]
+    path: list[str]
+
+
+FlowValueChange = Annotated[FlowValueSet | FlowValueUnset, Field(discriminator="op")]
+
+
+class FlowGraphChange(BaseModel):
+    """What a save changed in one flow, from the row it read to the row it wrote.
+
+    Dicts recurse; lists are whole values.
+    """
+
+    nodes_added: list[dict] = Field(default_factory=list)
+    nodes_removed: list[str] = Field(default_factory=list)
+    node_values: dict[str, list[FlowValueChange]] = Field(default_factory=dict)
+    edges_added: list[dict] = Field(default_factory=list)
+    edges_removed: list[str] = Field(default_factory=list)
+
+
 class FlowHeader(BaseModel):
     """Model representing a header for a flow - Without the data."""
 
@@ -357,13 +395,7 @@ class FlowHeader(BaseModel):
     a2a_card_overrides: dict | None = Field(None, description="User overrides for the served A2A agent card")
     action_name: str | None = Field(None, description="The name of the action associated with the flow")
     action_description: str | None = Field(None, description="The description of the action associated with the flow")
-    updated_at: datetime | None = Field(None, description="The timestamp of the last update to the flow")
-
-    # Serialized exactly like ``FlowBase.updated_at`` so a header and a full read
-    # of the same flow carry an identical timestamp string.
-    @field_serializer("updated_at")
-    def serialize_datetime(self, value):
-        return _serialize_flow_datetime(value)
+    updated_at: FlowTimestamp | None = Field(None, description="The timestamp of the last update to the flow")
 
     @field_validator("data", mode="before")
     @classmethod

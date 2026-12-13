@@ -7,6 +7,7 @@ lost-update hole reopen with nothing in CI to notice.
 """
 
 import uuid
+from datetime import datetime
 
 import pytest
 from fastapi import status
@@ -171,6 +172,8 @@ async def test_version_state_reports_the_current_version_and_author(client: Asyn
     body = response.json()
     assert body["version_token"] == flow["version_token"]
     assert body["last_modified_by_username"]
+    assert body["updated_at"] == flow["updated_at"]
+    assert datetime.fromisoformat(body["updated_at"]).utcoffset() is not None
 
 
 async def test_fork_is_inert(client: AsyncClient, logged_in_headers):

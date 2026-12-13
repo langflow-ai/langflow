@@ -130,6 +130,7 @@ from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deletion_hooks import VIA_REQUEST
 from langflow.services.deps import get_catalog_policy_service, get_settings_service, get_storage_service
 from langflow.services.storage.service import StorageService
+from langflow.utils.flow_secrets import flow_data_for_caller
 from langflow.utils.i18n import translate_flow_notes, translate_starter_flows
 
 # Re-export helpers so existing ``from langflow.api.v1.flows import ...`` still works.
@@ -360,8 +361,7 @@ async def _create_past_lost_name_races(create: Callable[[], Awaitable[FlowRead]]
 def _flow_read_for_caller(flow: Flow | FlowRead, caller_id: UUID) -> FlowRead:
     """Keep persisted credentials visible only to the flow owner."""
     flow_read = FlowRead.model_validate(flow, from_attributes=True)
-    if flow.user_id != caller_id:
-        flow_read.data = strip_secret_field_values(flow_read.data)
+    flow_read.data = flow_data_for_caller(flow_read.data, flow.user_id, caller_id)
     return flow_read
 
 

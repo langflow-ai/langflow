@@ -261,6 +261,17 @@ async def _write_config_through(
     return changed
 
 
+def _save_read(project: Folder, written: ProjectConfigWrite) -> FolderSaveRead:
+    # Convert while the session is still active to avoid detached instance errors.
+    saved = FolderSaveRead.model_validate(project, from_attributes=True)
+    saved.flows_updated = len(written.flows)
+    saved.fields_skipped = written.fields_skipped
+    saved.flows_locked = written.flows_locked
+    saved.restore_version_ids = written.restore_version_ids
+    saved.flow_rewrites = written.flow_rewrites
+    return saved
+
+
 async def _new_project(
     *,
     session: DbSession,
@@ -472,14 +483,7 @@ async def _new_project(
         )
 
     flows_updated = await _write_config_through(session, new_project, current_user=current_user, creating=True)
-
-    # Convert to FolderRead while session is still active to avoid detached instance errors
-    saved = FolderSaveRead.model_validate(new_project, from_attributes=True)
-    saved.flows_updated = len(flows_updated.flows)
-    saved.fields_skipped = flows_updated.fields_skipped
-    saved.flows_locked = flows_updated.flows_locked
-    saved.restore_version_ids = flows_updated.restore_version_ids
-    return saved
+    return _save_read(new_project, flows_updated)
 
 
 @router.post("/", response_model=FolderSaveRead, status_code=201)
@@ -2457,14 +2461,7 @@ async def _apply_project_update(
         if "project_config" in project.model_fields_set
         else ProjectConfigWrite()
     )
-
-    # Convert to FolderRead while session is still active to avoid detached instance errors
-    saved = FolderSaveRead.model_validate(existing_project, from_attributes=True)
-    saved.flows_updated = len(flows_updated.flows)
-    saved.fields_skipped = flows_updated.fields_skipped
-    saved.flows_locked = flows_updated.flows_locked
-    saved.restore_version_ids = flows_updated.restore_version_ids
-    return saved
+    return _save_read(existing_project, flows_updated)
 
 
 def _folder_create_to_update(project: FolderCreate) -> FolderUpdate:

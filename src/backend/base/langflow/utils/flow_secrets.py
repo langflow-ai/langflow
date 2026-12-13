@@ -136,6 +136,11 @@ def strip_secret_field_values(flow_data: dict | None) -> dict | None:
     return strip_secret_field_values_in_place(deepcopy(flow_data))
 
 
+def flow_data_for_caller(flow_data: dict | None, owner_id: UUID | None, caller_id: UUID) -> dict | None:
+    """The flow data as ``caller_id`` reads it: persisted secrets stay visible only to the flow's owner."""
+    return flow_data if owner_id == caller_id else strip_secret_field_values(flow_data)
+
+
 def restore_redacted_flow_values(incoming_data: dict, stored_data: dict | None) -> dict:
     """Restore hidden values in a shared editor's detached graph for save or run.
 

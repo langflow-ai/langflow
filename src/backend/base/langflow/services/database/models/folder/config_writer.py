@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from sqlmodel.ext.asyncio.session import AsyncSession
 
     from langflow.services.database.models.flow.model import Flow
-    from langflow.services.database.models.folder.model import Folder
+    from langflow.services.database.models.folder.model import FlowRewrite, Folder
     from langflow.services.database.models.user.model import User
 
 
@@ -29,6 +29,7 @@ class ProjectConfigWrite:
     fields_skipped: int = 0
     flows_locked: int = 0
     restore_version_ids: dict[str, str] = field(default_factory=dict)
+    flow_rewrites: dict[str, FlowRewrite] = field(default_factory=dict)
 
 
 def config_from_request(incoming: dict | None, previous: dict | None = None) -> dict | None:

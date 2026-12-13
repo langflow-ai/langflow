@@ -2,14 +2,20 @@ import re
 from typing import Optional
 from uuid import UUID, uuid4
 
-from pydantic import field_validator
+from pydantic import BaseModel, field_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import Boolean, Text, UniqueConstraint, false, text
 from sqlmodel import JSON, Column, Field, Relationship, SQLModel
 
 from langflow.schema.project_auth import ProjectAuthSettings
 from langflow.services.database.models.deployment.model import Deployment
-from langflow.services.database.models.flow.model import Flow, FlowRead
+from langflow.services.database.models.flow.model import (
+    Flow,
+    FlowGraphChange,
+    FlowRead,
+    FlowTimestamp,
+    FlowVersionState,
+)
 from langflow.services.database.models.user.model import User
 
 # Emoji blocks: emoticons, pictographs, transport, flags and supplemental symbols, plus
@@ -103,6 +109,15 @@ class FolderRead(FolderBase):
     parent_id: UUID | None = Field()
 
 
+class FlowRewrite(BaseModel):
+    """A flow a project save rewrote: the version it replaced, the version it wrote, and the change between them."""
+
+    built_on: FlowVersionState
+    version_token: UUID
+    updated_at: FlowTimestamp
+    change: FlowGraphChange
+
+
 class FolderSaveRead(FolderRead):
     """What a save returns: the project, plus what the save did beyond the project row.
 
@@ -114,6 +129,7 @@ class FolderSaveRead(FolderRead):
     fields_skipped: int = 0
     flows_locked: int = 0
     restore_version_ids: dict[str, str] = Field(default_factory=dict)
+    flow_rewrites: dict[str, FlowRewrite] = Field(default_factory=dict)
 
 
 class FolderListRead(FolderRead):

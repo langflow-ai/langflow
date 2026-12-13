@@ -23,16 +23,14 @@ say it was replaced.
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel
 from sqlmodel import select, update
 
 from langflow.services.database.models.flow.model import Flow
-from langflow.services.database.models.user.model import User
+from langflow.services.database.models.user.crud import resolve_author_name
 from langflow.services.flow_repair.retention import requires_reviewed_graph_save
 
 if TYPE_CHECKING:
@@ -62,19 +60,6 @@ def parse_if_match(raw: str | None) -> UUID | None:
         return UUID(token)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid If-Match header: expected a version token") from exc
-
-
-async def resolve_author_name(session: AsyncSession, user_id: UUID | None) -> str | None:
-    """Resolve a user id to the name shown to people.
-
-    ``User.username`` is the only human-readable identity in the schema, so it is
-    what the interface shows. A deleted author resolves to None and is rendered as
-    an unknown author rather than a blank or a crash.
-    """
-    if user_id is None:
-        return None
-    result = await session.exec(select(User.username).where(User.id == user_id))
-    return result.first()
 
 
 def build_conflict_detail(
@@ -144,29 +129,6 @@ async def ensure_version_precondition(
             author_name=author_name,
             modified_at=db_flow.updated_at,
         ),
-    )
-
-
-class FlowVersionState(BaseModel):
-    """Just enough to tell whether an open editor is looking at a stale flow.
-
-    Deliberately its own endpoint rather than fields on ``FlowRead``: the author's
-    name needs a lookup, and putting that on the shared read model would run it
-    once per row on every list endpoint.
-    """
-
-    version_token: UUID | None
-    last_modified_by: UUID | None
-    last_modified_by_username: str | None
-    updated_at: datetime | None
-
-
-async def build_version_state(session: AsyncSession, db_flow: Flow) -> FlowVersionState:
-    return FlowVersionState(
-        version_token=db_flow.version_token,
-        last_modified_by=db_flow.last_modified_by,
-        last_modified_by_username=await resolve_author_name(session, db_flow.last_modified_by),
-        updated_at=db_flow.updated_at,
     )
 
 

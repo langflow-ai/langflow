@@ -4,7 +4,7 @@ import { getURL } from "@/controllers/API/helpers/constants";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import type { FlowType } from "@/types/flow";
+import type { FlowType, FlowVersionState } from "@/types/flow";
 import { type ConflictDraft, saveConflictDraft } from "@/utils/conflict-draft";
 import { processFlows } from "@/utils/reactflowUtils";
 
@@ -16,13 +16,6 @@ import { processFlows } from "@/utils/reactflowUtils";
  * copies had already drifted apart in error handling, which is how the adopt path
  * came to advance the baseline without moving the canvas with it.
  */
-
-export type FlowVersionState = {
-  version_token: string | null;
-  last_modified_by: string | null;
-  last_modified_by_username: string | null;
-  updated_at: string | null;
-};
 
 export const readFlowVersionState = async (
   flowId: string,

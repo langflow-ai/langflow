@@ -25,11 +25,14 @@ from sqlmodel import col, select
 from langflow.services.database.lock_retry import is_database_lock_error
 from langflow.services.database.models.deployment.exceptions import araise_if_deployment_guard_error_or_skip
 from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow.utils import build_version_state, graph_change
+from langflow.services.database.models.folder.model import FlowRewrite
 from langflow.services.database.models.folder.save_context import (
     LangflowProjectSaveContext,
     project_error_http,
     public_config,
 )
+from langflow.utils.flow_secrets import flow_data_for_caller
 
 
 def _json_dict(value, label, *, nullable=False):
@@ -151,6 +154,9 @@ async def write_with_hooks(
             version = await _restore_point(session, row)
             if version:
                 result.restore_version_ids[str(row.id)] = version
+            built_on = await build_version_state(session, row)
+            before = flow_data_for_caller(row.data, row.user_id, current_user.id) or {}
+            after = flow_data_for_caller(change.data, row.user_id, current_user.id) or {}
             row.data = deepcopy(change.data)
             row.updated_at = datetime.now(timezone.utc)
             # A graph write takes the writer's turn, so an editor open on the flow cannot save over it.
@@ -158,6 +164,12 @@ async def write_with_hooks(
             row.last_modified_by = current_user.id
             session.add(row)
             result.flows.append(row)
+            result.flow_rewrites[str(row.id)] = FlowRewrite(
+                built_on=built_on,
+                version_token=row.version_token,
+                updated_at=row.updated_at,
+                change=graph_change(before, after),
+            )
         normalized = deepcopy(prepared.config)
         # An empty baseline is still a completed save. Without the marker, a flow
         # added later looks like a legacy canvas edit and misses its first write.

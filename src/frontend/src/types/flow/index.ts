@@ -112,6 +112,25 @@ export type EdgeDataType = {
   targetHandle: targetHandleType;
 };
 
+/** Which version of a flow is current, and who wrote it. */
+export type FlowVersionState = {
+  version_token: string | null;
+  last_modified_by: string | null;
+  last_modified_by_username: string | null;
+  updated_at: string | null;
+};
+export type FlowValueChange =
+  | { op: "set"; path: string[]; value: unknown }
+  | { op: "unset"; path: string[] };
+/** What a save changed in one flow. Dicts recurse; lists are whole values. */
+export type FlowGraphChange = {
+  nodes_added: AllNodeType[];
+  nodes_removed: string[];
+  node_values: Record<string, FlowValueChange[]>;
+  edges_added: EdgeType[];
+  edges_removed: string[];
+};
+
 // FlowStyleType is the type of the style object that is used to style the
 // Flow card with an emoji and a color.
 export type FlowStyleType = {
