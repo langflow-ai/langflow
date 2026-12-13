@@ -643,6 +643,7 @@ module.exports = {
             "Components/bundles-weaviate",
             "Components/bundles-whatsapp",
             "Components/bundles-wikipedia",
+            "Components/bundles-wowrouter",
             "Components/bundles-xai",
           ],
         },
