@@ -70,9 +70,11 @@ class ImportlyMetadataComponent(Component):
         except ImportlyAPIError as exc:
             await logger.aerror(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"text": str(exc), "error": str(exc)})
 
         result = as_dict(job.get("result"))
-        metadata = Data(text=str(result.get("title") or ""), data={"job_id": job.get("jobId"), **result})
+        payload = {"job_id": job.get("jobId"), **result}
+        payload.setdefault("text", str(result.get("title") or ""))
+        metadata = Data(data=payload)
         self.status = metadata
         return metadata

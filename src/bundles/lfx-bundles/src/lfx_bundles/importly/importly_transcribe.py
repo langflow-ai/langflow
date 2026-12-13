@@ -101,12 +101,13 @@ class ImportlyTranscribeComponent(Component):
         except ImportlyAPIError as exc:
             await logger.aerror(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"text": str(exc), "error": str(exc)})
 
         result = as_dict(job.get("result"))
         extra = as_dict(result.get("data"))
         data = {key: value for key, value in result.items() if key != "data"}
         data.update(job_id=job.get("jobId"), segments=extra.get("segments", []))
-        transcript = Data(text=str(result.get("text") or ""), data=data)
+        data["text"] = str(result.get("text") or "")
+        transcript = Data(data=data)
         self.status = transcript
         return transcript

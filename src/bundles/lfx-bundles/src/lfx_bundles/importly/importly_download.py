@@ -101,9 +101,11 @@ class ImportlyDownloadComponent(Component):
         except ImportlyAPIError as exc:
             await logger.aerror(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"text": str(exc), "error": str(exc)})
 
         result = as_dict(job.get("result"))
-        file = Data(text=str(result.get("mediaUrl") or ""), data={"job_id": job.get("jobId"), **result})
+        payload = {"job_id": job.get("jobId"), **result}
+        payload.setdefault("text", str(result.get("mediaUrl") or ""))
+        file = Data(data=payload)
         self.status = file
         return file
