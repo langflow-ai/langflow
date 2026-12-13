@@ -1,24 +1,21 @@
-//! [`Number`]: a JSON number as Python reads it. `1` and `1.0` stay apart.
+//! [`Number`]: this crate's
+//! representation of a deserialized
+//! number from a flow json.
 
 use std::fmt;
 use std::str::FromStr;
 
-/// A JSON number: an integer, a double, or the digits of an
-/// integer too large for an `i64`.
+/// representation of a JSON number
 #[derive(Debug, Clone)]
 pub struct Number(pub(crate) N);
 
 #[derive(Debug, Clone)]
 pub(crate) enum N {
     Int(i64),
-    /// From text with a fraction or an exponent. `1e400` is
-    /// infinite, as in Python. NaN is always `f64::NAN`.
     Float(f64),
     Big(Box<str>),
 }
 
-/// Equal when both are the same integer or the same double:
-/// `1` is not `1.0`, and NaN equals NaN.
 impl PartialEq for Number {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
@@ -105,51 +102,20 @@ number_from!(i32, u32, u64, usize);
 #[error("not a JSON number")]
 pub struct NotANumber;
 
-/// A number from its JSON text, as Python's `json` reads it.
+/// A number from its JSON text, as Python's `json` reads it, with `NaN`,
+/// `Infinity` and `-Infinity`. The grammar is not checked: callers pass
+/// text from `serde_json` or from a Python `int`.
 impl FromStr for Number {
     type Err = NotANumber;
     fn from_str(text: &str) -> Result<Self, NotANumber> {
-        if !is_json_number(text) {
-            return Err(NotANumber);
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Ok(Number(
+                text.parse().map_or_else(|_| N::Big(text.into()), N::Int),
+            ));
         }
-        Ok(Number(if text.contains(['.', 'e', 'E']) {
-            N::Float(text.parse().map_err(|_| NotANumber)?)
-        } else {
-            text.parse().map_or_else(|_| N::Big(text.into()), N::Int)
-        }))
+        text.parse().map(Number::from_f64).map_err(|_| NotANumber)
     }
-}
-
-/// Whether text has the grammar of a JSON number (RFC 8259).
-fn is_json_number(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut at = usize::from(bytes.first() == Some(&b'-'));
-    let digits = |at: &mut usize| {
-        let start = *at;
-        while bytes.get(*at).is_some_and(u8::is_ascii_digit) {
-            *at += 1;
-        }
-        *at > start
-    };
-    match bytes.get(at) {
-        Some(b'0') => at += 1,
-        Some(b'1'..=b'9') => _ = digits(&mut at),
-        _ => return false,
-    }
-    if bytes.get(at) == Some(&b'.') {
-        at += 1;
-        if !digits(&mut at) {
-            return false;
-        }
-    }
-    if matches!(bytes.get(at), Some(b'e' | b'E')) {
-        at += 1;
-        at += usize::from(matches!(bytes.get(at), Some(b'+' | b'-')));
-        if !digits(&mut at) {
-            return false;
-        }
-    }
-    at == bytes.len()
 }
 
 /// The number's JSON text: integers in full, and doubles in the
