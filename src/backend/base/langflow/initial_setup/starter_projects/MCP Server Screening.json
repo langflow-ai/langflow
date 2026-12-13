@@ -544,7 +544,7 @@
                 "name": "query_params",
                 "placeholder": "",
                 "required": false,
-                "show": true,
+                "show": false,
                 "title_case": false,
                 "type": "Data",
                 "value": null
