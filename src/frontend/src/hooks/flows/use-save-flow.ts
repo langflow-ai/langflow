@@ -9,6 +9,7 @@ import useFlowConflictStore, {
 } from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
 import { extractApiErrorMessages } from "@/utils/apiError";
 import { customStringify } from "@/utils/stable-stringify";
@@ -69,6 +70,16 @@ const adoptSavedSettings = (
     ),
   );
   return { ...live, ...savedSettings };
+};
+
+const editableDraftGraph = () => {
+  const { nodes, edges, currentFlow } = useFlowStore.getState();
+  if (
+    useVersionPreviewStore.getState().previewLabel === null ||
+    !currentFlow?.data
+  )
+    return { nodes, edges };
+  return { nodes: currentFlow.data.nodes, edges: currentFlow.data.edges };
 };
 
 const useSaveFlow = () => {
@@ -166,8 +177,7 @@ const useSaveFlow = () => {
       setSaveLoading(true);
 
       const flowData = currentFlow?.data;
-      const nodes = useFlowStore.getState().nodes;
-      const edges = useFlowStore.getState().edges;
+      const { nodes, edges } = editableDraftGraph();
       const reactFlowInstance = useFlowStore.getState().reactFlowInstance;
 
       return new Promise<void>((resolve, reject) => {
@@ -273,12 +283,15 @@ const useSaveFlow = () => {
                 // check.
                 const liveState = useFlowStore.getState();
                 const liveFlow = liveState.currentFlow;
-                const graphUnchanged =
+                const draft = editableDraftGraph();
+                const draftMatches =
+                  draft.nodes === nodes && draft.edges === edges;
+                const canvasMatches =
                   liveState.nodes === nodes && liveState.edges === edges;
                 if (
                   liveState.onFlowPage &&
                   liveFlow?.id === updatedFlow.id &&
-                  graphUnchanged &&
+                  (draftMatches || canvasMatches) &&
                   "data" in updatePayload
                 ) {
                   setCurrentFlow(updatedFlow);
