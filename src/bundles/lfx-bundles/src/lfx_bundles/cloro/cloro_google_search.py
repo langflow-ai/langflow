@@ -75,7 +75,7 @@ class CloroGoogleSearchComponent(Component):
         if not query:
             error = "Enter a search query."
             self.status = error
-            return [Data(text=error, data={"error": error})]
+            return [Data(data={"text": error, "error": error})]
 
         payload: dict[str, object] = {
             "query": query,
@@ -91,7 +91,7 @@ class CloroGoogleSearchComponent(Component):
         except CloroAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return [Data(text=str(exc), data={"error": str(exc)})]
+            return [Data(data={"text": str(exc), "error": str(exc)})]
 
         rows: list[Data] = []
         overview = result.get("aioverview")
@@ -99,8 +99,8 @@ class CloroGoogleSearchComponent(Component):
             text = str(overview["text"])
             rows.append(
                 Data(
-                    text=text,
                     data={
+                        "text": text,
                         "type": "ai_overview",
                         "position": 0,
                         "title": "AI Overview",
@@ -120,8 +120,8 @@ class CloroGoogleSearchComponent(Component):
             snippet = str(item.get("snippet") or "")
             rows.append(
                 Data(
-                    text=snippet or title,
                     data={
+                        "text": snippet or title,
                         "type": "organic",
                         "position": item.get("position"),
                         "title": title,

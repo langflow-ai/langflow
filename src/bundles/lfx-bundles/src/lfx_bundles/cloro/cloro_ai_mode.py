@@ -75,6 +75,6 @@ class CloroAIModeComponent(Component):
         except CloroAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"error": str(exc)})
+            return Data(data={"text": str(exc), "error": str(exc)})
         self.status = answer
         return answer

@@ -157,6 +157,5 @@ def fetch_answer(engine: str, path: str, *, prompt: Any, country: Any, api_key: 
         ]
         text = f"{answer}\n\nSources:\n" + "\n".join(lines)
     return Data(
-        text=text,
-        data={"engine": engine, "answer": answer, "sources": sources, "model": result.get("model")},
+        data={"text": text, "engine": engine, "answer": answer, "sources": sources, "model": result.get("model")},
     )
