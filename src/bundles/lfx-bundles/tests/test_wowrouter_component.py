@@ -51,8 +51,6 @@ def test_discovery_reads_public_catalog(component, monkeypatch):
         ]
 
 
-
-
 @pytest.mark.parametrize("failure", [401, 500, "timeout", "empty"])
 def test_failed_refresh_preserves_selection(component, build_config, monkeypatch, failure):
     def respond(request):
@@ -76,9 +74,7 @@ def test_refresh_recovers_and_clears_error(component, build_config, monkeypatch)
     build_config["model_name"]["info"] = MODELS_LOAD_FAILED
     with httpx.Client(
         transport=httpx.MockTransport(
-            lambda _request: httpx.Response(
-                200, json={"data": [{"id": "chat-model", "context_length": 128000}]}
-            )
+            lambda _request: httpx.Response(200, json={"data": [{"id": "chat-model", "context_length": 128000}]})
         )
     ) as client:
         monkeypatch.setattr("lfx_bundles.wowrouter.wowrouter.httpx.get", client.get)

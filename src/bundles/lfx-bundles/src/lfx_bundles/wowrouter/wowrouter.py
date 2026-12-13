@@ -49,11 +49,7 @@ class WowRouterComponent(LCModelComponent):
             response.raise_for_status()
             models = response.json().get("data", [])
             return sorted(
-                [
-                    {"id": m["id"], "context": m.get("context_length", 0)}
-                    for m in models
-                    if m.get("id")
-                ],
+                [{"id": m["id"], "context": m.get("context_length", 0)} for m in models if m.get("id")],
                 key=lambda x: x["id"],
             )
         except (httpx.RequestError, httpx.HTTPStatusError) as e:
