@@ -84,6 +84,32 @@ async def test_communicate_or_kill_reaps_process_when_cancelled():
 
 
 @pytest.mark.asyncio
+async def test_communicate_or_kill_finishes_reaping_when_cancelled_again():
+    proc = await _spawn_sleeper(stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    real_wait = proc.wait
+    reaped = []
+
+    async def slow_wait():
+        await asyncio.sleep(0.2)
+        code = await real_wait()
+        reaped.append(code)
+        return code
+
+    proc.wait = slow_wait
+    task = asyncio.create_task(communicate_or_kill(proc))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert reaped
+    assert proc.returncode is not None
+
+
+@pytest.mark.asyncio
 async def test_get_url_by_os_kills_hostname_process_when_cancelled():
     spawned = []
 

@@ -256,7 +256,12 @@ async def communicate_or_kill(proc: asyncio.subprocess.Process) -> tuple[bytes, 
         if proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
-            await asyncio.shield(proc.wait())
+            # Keep waiting through further cancellations so the caller never
+            # returns before the child is reaped.
+            reap = asyncio.ensure_future(proc.wait())
+            while not reap.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.shield(reap)
         raise
 
 
