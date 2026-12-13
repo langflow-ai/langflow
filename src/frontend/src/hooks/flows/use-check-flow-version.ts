@@ -1,9 +1,10 @@
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import type { FlowType, FlowVersionState } from "@/types/flow";
 import { diffGraphs } from "@/utils/flow-diff";
 import {
+  adoptServerVersion,
   attachTheirFlow,
-  fetchAndAdoptServerVersion,
   fetchServerFlow,
   readFlowVersionState,
   registerConflictState,
@@ -35,12 +36,40 @@ export const checkFlowVersion = async (
   if (!state?.version_token || state.version_token === baseline.version_token) {
     return { outcome: "current" };
   }
+  return settleNewerVersion(
+    flowId,
+    baseline,
+    state,
+    state.version_token,
+    currentUserId,
+  );
+};
+
+/**
+ * Takes a newer version of the open flow, or raises a conflict about it when the person edited. The
+ * conflict names author, and keeping mine builds on currentToken, the server's version now. baseline
+ * is the saved copy the caller compared, the version the canvas was built on.
+ */
+export const settleNewerVersion = async (
+  flowId: string,
+  baseline: FlowType,
+  author: Omit<FlowVersionState, "version_token">,
+  currentToken: string,
+  currentUserId: string | null,
+): Promise<VersionCheck> => {
+  const theirFlow = await fetchServerFlow(flowId);
+  // Checked after the fetch: adopting a flow the person left would put it back on the canvas of the
+  // flow they opened since.
+  if (useFlowsManagerStore.getState().currentFlow?.id !== flowId) {
+    return { outcome: "current" };
+  }
+  const live = useFlowStore.getState();
 
   // Whether the person edited, not whether the graph differs: hydration rewrites
   // nodes on every open, so a diff here turned a plain run into a conflict.
-  if (!useFlowStore.getState().userEditedSinceLoad) {
-    await fetchAndAdoptServerVersion(flowId);
-    return { outcome: "adopted", author: state.last_modified_by_username };
+  if (!live.userEditedSinceLoad) {
+    if (theirFlow) adoptServerVersion(theirFlow);
+    return { outcome: "adopted", author: author.last_modified_by_username };
   }
 
   // A token can move without the graph moving with it — a save whose response
@@ -49,8 +78,6 @@ export const checkFlowVersion = async (
   // dialog offering a choice between nothing and nothing: "you have no unsaved
   // changes", "no changes to choose from". There is nothing to resolve, so the
   // newer token is simply taken.
-  const theirFlow = await fetchServerFlow(flowId);
-  const live = useFlowStore.getState();
   const base = baseline.data ?? null;
   const mine = { nodes: live.nodes, edges: live.edges };
   const nothingDiffers =
@@ -63,17 +90,17 @@ export const checkFlowVersion = async (
     // what arrived, and here nothing arrived — the graph is identical and only the
     // token moved. Stopping would swallow a run and ask them to press it again for
     // no reason they could see.
-    await fetchAndAdoptServerVersion(flowId);
+    adoptServerVersion(theirFlow);
     return { outcome: "current" };
   }
 
   registerConflictState({
     flowId,
-    authorId: state.last_modified_by,
-    authorName: state.last_modified_by_username,
-    modifiedAt: state.updated_at,
-    expectedToken: baseline.version_token,
-    currentToken: state.version_token,
+    authorId: author.last_modified_by,
+    authorName: author.last_modified_by_username,
+    modifiedAt: author.updated_at,
+    expectedToken: baseline.version_token ?? null,
+    currentToken,
     currentUserId,
   });
   await attachTheirFlow(flowId);

@@ -5,6 +5,7 @@ import { useTypesStore } from "@/stores/typesStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import type { FlowType } from "@/types/flow";
 import { useDebounce } from "../../use-debounce";
+import { runInSaveQueue } from "../save-queue";
 import useAutoSaveFlow from "../use-autosave-flow";
 import useSaveFlow from "../use-save-flow";
 
@@ -297,6 +298,78 @@ describe("useAutoSaveFlow", () => {
     result.current(makeMockFlow());
 
     await waitFor(() => expect(mockSaveFlow).toHaveBeenCalledTimes(2));
+  });
+
+  describe("a task run in the flow's save queue", () => {
+    beforeEach(() => {
+      (useFlowsManagerStore as unknown as jest.Mock).mockImplementation(
+        (selector) =>
+          selector({
+            autoSaving: true,
+            autoSavingInterval: 3000,
+            currentFlowId: "queued-flow",
+          }),
+      );
+    });
+    const queuedFlow = (name: string) =>
+      ({ id: "queued-flow", name }) as FlowType;
+
+    it("waits for a queued save, and a later autosave waits for it and sees what it set", async () => {
+      let baseline = "token-1";
+      const events: string[] = [];
+      let settleFirst = () => {};
+      mockSaveFlow.mockImplementation((flow: FlowType) => {
+        events.push(`save:${flow.name}:${baseline}`);
+        if (flow.name !== "First") return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          settleFirst = resolve;
+        });
+      });
+      const { result } = renderHook(() => useAutoSaveFlow());
+      let settleTask = () => {};
+
+      result.current(queuedFlow("First"));
+      await waitFor(() => expect(mockSaveFlow).toHaveBeenCalledTimes(1));
+      const task = runInSaveQueue("queued-flow", async () => {
+        events.push("task");
+        await new Promise<void>((resolve) => {
+          settleTask = resolve;
+        });
+        baseline = "token-2";
+        return "merged";
+      });
+      result.current(queuedFlow("Later"));
+      await Promise.resolve();
+      expect(events).toEqual(["save:First:token-1"]);
+
+      act(() => settleFirst());
+      await waitFor(() => expect(events).toContain("task"));
+      expect(mockSaveFlow).toHaveBeenCalledTimes(1);
+      act(() => settleTask());
+
+      await expect(task).resolves.toBe("merged");
+      await waitFor(() =>
+        expect(events).toEqual([
+          "save:First:token-1",
+          "task",
+          "save:Later:token-2",
+        ]),
+      );
+    });
+
+    it("rejects with a failed task's error and leaves the queue usable", async () => {
+      const failure = new Error("Could not save project configuration.");
+      mockSaveFlow.mockResolvedValue(undefined);
+      const { result } = renderHook(() => useAutoSaveFlow());
+
+      await expect(
+        runInSaveQueue("queued-flow", () => Promise.reject(failure)),
+      ).rejects.toBe(failure);
+      result.current(queuedFlow("After"));
+
+      await waitFor(() => expect(mockSaveFlow).toHaveBeenCalledTimes(1));
+      await expect(result.current.flush()).resolves.toBeUndefined();
+    });
   });
 
   it("should not call saveFlow when autoSaving is disabled", () => {

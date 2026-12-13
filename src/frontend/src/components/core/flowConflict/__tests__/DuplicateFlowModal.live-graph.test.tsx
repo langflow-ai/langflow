@@ -10,7 +10,7 @@ import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { AllNodeType, FlowType } from "@/types/flow";
 import { saveConflictDraft } from "@/utils/conflict-draft";
-import { clearLoadRefreshes, recordLoadRefresh } from "@/utils/load-refreshes";
+import { clearLoadRefreshes, recordLoadRewrite } from "@/utils/load-refreshes";
 import { ConflictBanner } from "../ConflictBanner";
 import DuplicateFlowModal from "../DuplicateFlowModal";
 import RestoreDraftBanner from "../RestoreDraftBanner";
@@ -194,7 +194,7 @@ describe("DuplicateFlowModal after a refused save", () => {
   });
 
   it("should_not_list_a_load_time_refresh_as_my_change", async () => {
-    recordLoadRefresh(
+    recordLoadRewrite(
       "flow-1",
       "prompt-1",
       { text: { value: "base" } } as never,

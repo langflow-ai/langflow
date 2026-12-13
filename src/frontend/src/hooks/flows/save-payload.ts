@@ -1,6 +1,6 @@
 import type { ReactFlowJsonObject } from "@xyflow/react";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
-import { customStringify } from "@/utils/reactflowUtils";
+import { customStringify } from "@/utils/stable-stringify";
 
 type PayloadInput = {
   flow: FlowType;

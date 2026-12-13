@@ -11,6 +11,7 @@ import { useUtilityStore } from "@/stores/utilityStore";
 import type { FlowType } from "@/types/flow";
 import { useDebounce } from "../use-debounce";
 import { persistConflictDraft } from "./conflict-actions";
+import { queueTail, runInSaveQueue } from "./save-queue";
 import useSaveFlow, { type SaveFlowOptions } from "./use-save-flow";
 
 /**
@@ -59,20 +60,6 @@ const blockedComponentNames = (): string[] => {
 /** Flows already told that their stranded work has no safety net. */
 const warnedUnprotected = new Set<string>();
 
-/**
- * The last queued save per flow, shared by every editor instance.
- *
- * Memories and Traces unmount the canvas while its save can still be in flight
- * (or waiting on a transient-error retry). A queue owned by the canvas started
- * empty on return, so the next save went out on the same version token, won,
- * and the orphan's retry was then refused as a conflict with the user's own
- * edit. Keyed by flow so one flow's slow save never holds up another's.
- */
-const saveQueueTails = new Map<string, Promise<void>>();
-
-const queueTail = (flowId: string): Promise<void> =>
-  saveQueueTails.get(flowId) ?? Promise.resolve();
-
 const useAutoSaveFlow = () => {
   const { t } = useTranslation();
   const { can, isLoading } = usePermissions();
@@ -107,19 +94,8 @@ const useAutoSaveFlow = () => {
   const currentFlowId = useFlowsManagerStore((state) => state.currentFlowId);
 
   const enqueueSave = useCallback(
-    (flow?: FlowType, options?: SaveFlowOptions): Promise<void> => {
-      const flowId = flow?.id ?? currentFlowId;
-      const queuedSave = queueTail(flowId).then(() => saveFlow(flow, options));
-      // Keep the tail fulfilled after a failed save so later edits still get a
-      // chance to persist. The queuedSave returned to the immediate caller
-      // retains the original rejection while the shared barrier tracks settle.
-      const tail = queuedSave.catch(() => undefined);
-      saveQueueTails.set(flowId, tail);
-      void tail.then(() => {
-        if (saveQueueTails.get(flowId) === tail) saveQueueTails.delete(flowId);
-      });
-      return queuedSave;
-    },
+    (flow?: FlowType, options?: SaveFlowOptions): Promise<void> =>
+      runInSaveQueue(flow?.id ?? currentFlowId, () => saveFlow(flow, options)),
     [currentFlowId, saveFlow],
   );
 

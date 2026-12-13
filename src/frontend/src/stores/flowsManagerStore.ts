@@ -1,7 +1,7 @@
 import { cloneDeep } from "lodash";
 import { create } from "zustand";
 import { AUTOSAVE_DEBOUNCE_TIME } from "@/constants/constants";
-import type { FlowType } from "../types/flow";
+import type { FlowGraph, FlowType } from "../types/flow";
 import type {
   FlowsManagerStoreType,
   UseUndoRedoOptions,
@@ -14,8 +14,8 @@ const defaultOptions: UseUndoRedoOptions = {
   enableShortcuts: true,
 };
 
-const past = {};
-const future = {};
+const past: Record<string, FlowGraph[]> = {};
+const future: Record<string, FlowGraph[]> = {};
 
 /**
  * ``currentFlow`` is the persisted version of the open flow: the editor diffs
@@ -89,6 +89,16 @@ const useFlowsManagerStore = create<FlowsManagerStoreType>((set, get) => ({
     });
   },
   currentFlow: undefined,
+  setSavedFlow: (flow: FlowType) =>
+    set({
+      currentFlow: flow,
+      flows: get().flows?.map((entry) => (entry.id === flow.id ? flow : entry)),
+    }),
+  rewriteHistory: (flowId, apply) => {
+    for (const steps of [past, future]) {
+      if (steps[flowId]) steps[flowId] = steps[flowId].map(apply);
+    }
+  },
   saveLoading: false,
   setSaveLoading: (saveLoading: boolean) => set({ saveLoading }),
   isLoading: false,

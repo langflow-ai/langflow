@@ -41,13 +41,9 @@ export const readFlowVersionState = async (
 export const adoptServerVersion = (serverFlow: FlowType): void => {
   const adopted = cloneDeep(serverFlow);
   processFlows([adopted]);
-  const { flows, setCurrentFlow } = useFlowsManagerStore.getState();
-  setCurrentFlow(adopted);
-  // setFlows rebuilds the baseline from the flow's entry in the list, so an entry
-  // left on the old version would bring that version back.
-  useFlowsManagerStore.setState({
-    flows: flows?.map((entry) => (entry.id === adopted.id ? adopted : entry)),
-  });
+  const manager = useFlowsManagerStore.getState();
+  manager.setCurrentFlow(adopted);
+  manager.setSavedFlow(adopted);
 };
 
 export const fetchAndAdoptServerVersion = async (

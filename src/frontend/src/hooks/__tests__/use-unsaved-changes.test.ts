@@ -1,13 +1,13 @@
 import { renderHook } from "@testing-library/react";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import { customStringify } from "@/utils/reactflowUtils";
+import { customStringify } from "@/utils/stable-stringify";
 import { useUnsavedChanges } from "../use-unsaved-changes";
 
 // Mock the stores
 jest.mock("@/stores/flowStore");
 jest.mock("@/stores/flowsManagerStore");
-jest.mock("@/utils/reactflowUtils");
+jest.mock("@/utils/stable-stringify");
 
 describe("useUnsavedChanges", () => {
   beforeEach(() => {
