@@ -51,3 +51,13 @@ async def test_rejects_unsupported_zip_compression():
 
     with pytest.raises(ValueError, match="Unsupported compression method"):
         await zip_utils.extract_flows_from_zip(archive.getvalue())
+
+
+async def test_rejects_unsupported_compression_on_project_metadata():
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as entries:
+        entries.writestr("flow.json", b"{}")
+        entries.writestr(zip_utils.PROJECT_METADATA_FILENAME, b"{}", compress_type=zipfile.ZIP_BZIP2)
+
+    with pytest.raises(ValueError, match="Unsupported compression method"):
+        await zip_utils.extract_project_from_zip(archive.getvalue())
