@@ -1,7 +1,6 @@
 //! Serialize the types in [`crate::types`]
 
 use std::fmt;
-use std::io::Write;
 
 use crate::types::{FlowObj, FlowString, FlowValue};
 
@@ -12,7 +11,9 @@ pub(crate) fn encode_value(buf: &mut Vec<u8>, value: &FlowValue, ensure_ascii: b
         FlowValue::Bool(true) => buf.extend_from_slice(b"true"),
         FlowValue::Bool(false) => buf.extend_from_slice(b"false"),
         FlowValue::Number(number) => {
-            write!(buf, "{number}").expect("a number is written to memory");
+            number
+                .write_json(buf)
+                .expect("the number should be written to the buffer without issues");
         }
         FlowValue::String(s) if ensure_ascii => s.write_ascii(buf),
         FlowValue::String(s) => s.write(buf),
