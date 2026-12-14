@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn errors_name_the_place_that_failed() {
         assert_eq!(
-            message::<Vec<FlowString>>(flow_value!(["a", 5])),
+            message::<Vec<FlowString>>(flow_value!(["a", 5i64])),
             "root[1]: must be a string"
         );
         assert_eq!(

@@ -17,9 +17,10 @@ pub fn trials() -> Vec<Trial> {
                     Ok(violations) => flow_value!({"violations": violations.iter().map(Violation::to_value).collect::<Vec<_>>()}),
                     Err(error) => flow_value!({"error": error_json(&error)}),
                 };
-                let expected = match case.get("error") {
-                    Some(error) => flow_value!({"error": error}),
-                    None => flow_value!({"violations": &case["violations"]}),
+                let expected = if let Some(error) = case.get("error") {
+                    flow_value!({"error": error})
+                } else {
+                    flow_value!({"violations": &case["violations"]})
                 };
                 assert_json_eq("violations", &actual, &expected)
             })

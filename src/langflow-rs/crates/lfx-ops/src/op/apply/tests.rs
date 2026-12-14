@@ -91,13 +91,13 @@ fn deletion_options_preserve_cascade_order_duplicates_and_rollback() {
 #[test]
 fn an_update_error_names_the_update_and_the_segment() {
     let graph = flow_value!({
-        "nodes": [{"id": "a", "data": {"node": {"template": {"f": {"value": 1}}}}}],
+        "nodes": [{"id": "a", "data": {"node": {"template": {"f": {"value": 1i64}}}}}],
         "edges": [],
     });
     let mut state = GraphState::new(graph).unwrap();
     let write = flow_value!([{"type": "update_nodes", "updates": [
         {"id": "a", "op": "set_field", "path": ["position"], "value": {}},
-        {"id": "a", "op": "set_field", "path": ["data", "node", "template", "f", "value", {"key": "r"}], "value": {"__id__": "r", "__pos__": 1}},
+        {"id": "a", "op": "set_field", "path": ["data", "node", "template", "f", "value", {"key": "r"}], "value": {"__id__": "r", "__pos__": 1i64}},
     ]}]);
     let error = state
         .apply(operations(write), ApplyOptions::default())
@@ -187,7 +187,7 @@ fn updates(updates: Vec<FlowValue>) -> Vec<Operation> {
 }
 
 fn table_node() -> FlowValue {
-    let row = |id: &str, pos: u32| flow_value!({"__id__": id, "__pos__": pos, "v": "x"});
+    let row = |id: &str, pos: i64| flow_value!({"__id__": id, "__pos__": pos, "v": "x"});
     flow_value!({"id": "t", "data": {"node": {"template": {
         "rows": {"type": "table", "value": [row("r1", 1), row("r2", 2), row("r3", 3)]},
         "text": {"type": "str", "value": ""},
@@ -284,10 +284,10 @@ fn a_kept_table_keeps_its_index_through_writes_and_refused_batches() {
 #[test]
 fn a_field_type_written_in_the_batch_decides_whether_its_value_is_a_table() {
     let node = flow_value!({"id": "t", "data": {"node": {"template": {
-        "rows": {"type": "str", "value": [{"__id__": "r1", "__pos__": 1}]},
+        "rows": {"type": "str", "value": [{"__id__": "r1", "__pos__": 1i64}]},
     }}}});
     let graph = flow_value!({"nodes": [node], "edges": []});
-    let row = flow_value!({"__id__": "r2", "__pos__": 2});
+    let row = flow_value!({"__id__": "r2", "__pos__": 2i64});
     let refused = updates(vec![set("t", rows_path(Some("r2")), row.clone())]);
     let error = apply_flow_operations(graph.clone(), refused, ApplyOptions::default()).unwrap_err();
     assert!(
@@ -318,7 +318,7 @@ fn a_list_written_in_the_batch_is_checked_when_a_write_reads_its_items() {
     let graph = flow_value!({"nodes": [table_node()], "edges": []});
     let update = |update: FlowValue| flow_value!({"type": "update_nodes", "updates": [update]});
     let batch = operations(flow_value!([
-        update(set("t", rows_path(None), flow_value!([1, 2]))),
+        update(set("t", rows_path(None), flow_value!([1i64, 2i64]))),
         update(delete("t", rows_path(Some("r1")))),
     ]));
     let error = apply_flow_operations(graph, batch, ApplyOptions::default()).unwrap_err();
@@ -331,7 +331,7 @@ fn a_list_written_in_the_batch_is_checked_when_a_write_reads_its_items() {
 
 #[test]
 fn an_output_deleted_and_added_again_in_one_batch_takes_its_new_position() {
-    let output = |name: &str, position: u32| flow_value!({"name": name, "__pos__": position});
+    let output = |name: &str, position: i64| flow_value!({"name": name, "__pos__": position});
     let node = flow_value!({"id": "n", "data": {"node": {"template": {},
         "outputs": [output("a", 1), output("b", 2), output("c", 3)]}}});
     let outputs = |key: &str| flow_value!(["data", "node", "outputs", {"key": key}]);
@@ -362,12 +362,12 @@ fn an_output_deleted_and_added_again_in_one_batch_takes_its_new_position() {
 
 #[test]
 fn a_node_deleted_and_added_again_takes_the_writes_after_it() {
-    let node = flow_value!({"id": "n", "data": {"node": {"template": {"f": {"value": 1}}}}});
+    let node = flow_value!({"id": "n", "data": {"node": {"template": {"f": {"value": 1i64}}}}});
     let batch = flow_value!([
-        {"type": "update_nodes", "updates": [set("n", flow_value!(["data", "node", "template", "f", "value"]), flow_value!(4))]},
+        {"type": "update_nodes", "updates": [set("n", flow_value!(["data", "node", "template", "f", "value"]), flow_value!(4i64))]},
         {"type": "delete_nodes", "ids": ["n"]},
-        {"type": "add_nodes", "nodes": [{"id": "n", "data": {"node": {"template": {"g": {"value": 2}}}}}]},
-        {"type": "update_nodes", "updates": [set("n", flow_value!(["data", "node", "template", "g", "value"]), flow_value!(3))]},
+        {"type": "add_nodes", "nodes": [{"id": "n", "data": {"node": {"template": {"g": {"value": 2i64}}}}}]},
+        {"type": "update_nodes", "updates": [set("n", flow_value!(["data", "node", "template", "g", "value"]), flow_value!(3i64))]},
     ]);
     let (graph, _) = apply_flow_operations(
         flow_value!({"nodes": [node], "edges": []}),
@@ -377,7 +377,7 @@ fn a_node_deleted_and_added_again_takes_the_writes_after_it() {
     .unwrap();
     assert_eq!(
         graph["nodes"][0]["data"]["node"]["template"],
-        flow_value!({"g": {"value": 3}})
+        flow_value!({"g": {"value": 3i64}})
     );
 }
 

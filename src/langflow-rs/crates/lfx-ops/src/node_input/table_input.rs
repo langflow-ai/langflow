@@ -278,11 +278,11 @@ mod tests {
 
     #[test]
     fn assigning_row_ids_preserves_field_order_and_uses_explicit_ids() {
-        let previous = flow_value!([{"__id__": "old", "__pos__": 9, "x": 1, "y": 2}]);
+        let previous = flow_value!([{"__id__": "old", "__pos__": 9i64, "x": 1i64, "y": 2i64}]);
         let mut rows = [
-            flow_value!({"x": 1, "y": 2}),
-            flow_value!({"y": 2, "x": 1}),
-            flow_value!({"__id__": "kept", "__pos__": 3}),
+            flow_value!({"x": 1i64, "y": 2i64}),
+            flow_value!({"y": 2i64, "x": 1i64}),
+            flow_value!({"__id__": "kept", "__pos__": 3i64}),
         ];
 
         assign_row_ids(&mut rows, Some(&previous), Renumber::Never);
@@ -290,9 +290,12 @@ mod tests {
         assert!(has_table_row_ids(&rows));
         assert_ne!(rows[0]["__id__"], previous[0]["__id__"]);
         assert_ne!(rows[1]["__id__"], previous[0]["__id__"]);
-        assert_eq!(rows[0]["__pos__"], flow_value!(1));
-        assert_eq!(rows[1]["__pos__"], flow_value!(2));
-        assert_eq!(without_row_keys(&rows[1]), flow_value!({"y": 2, "x": 1}));
-        assert_eq!(rows[2], flow_value!({"__id__": "kept", "__pos__": 3}));
+        assert_eq!(rows[0]["__pos__"], flow_value!(1i64));
+        assert_eq!(rows[1]["__pos__"], flow_value!(2i64));
+        assert_eq!(
+            without_row_keys(&rows[1]),
+            flow_value!({"y": 2i64, "x": 1i64})
+        );
+        assert_eq!(rows[2], flow_value!({"__id__": "kept", "__pos__": 3i64}));
     }
 }

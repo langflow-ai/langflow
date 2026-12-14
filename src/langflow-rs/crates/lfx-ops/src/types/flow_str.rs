@@ -57,15 +57,15 @@ impl LongStr {
     }
 
     fn as_str(&self) -> &str {
-        return &self.0.slice[..self.0.header[0]];
+        &self.0.slice[..self.0.header[0]]
     }
 
     fn as_ascii_bytes(&self) -> &[u8] {
-        return &self.0.slice.as_bytes()[self.0.header[0]..self.0.header[1]];
+        &self.0.slice.as_bytes()[self.0.header[0]..self.0.header[1]]
     }
 
     fn as_json_bytes(&self) -> &[u8] {
-        return &self.0.slice.as_bytes()[self.0.header[1]..];
+        &self.0.slice.as_bytes()[self.0.header[1]..]
     }
 }
 
@@ -91,7 +91,7 @@ fn write_ascii(dst: &mut Vec<u8>, fragment: &str) -> io::Result<()> {
 /// with both non-json and
 /// non-ASCII characters escaped
 fn write_ascii_json(dst: &mut Vec<u8>, fragment: &str) -> io::Result<()> {
-    return write_ascii(dst, &serde_json::to_string(fragment)?);
+    write_ascii(dst, &serde_json::to_string(fragment)?)
 }
 
 //

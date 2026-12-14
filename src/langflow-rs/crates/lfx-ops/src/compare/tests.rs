@@ -24,12 +24,12 @@ fn canonical_graph_json(flow: &FlowValue) -> String {
 #[test]
 fn graphs_compare_their_canonical_forms() {
     let left = flow_value!({
-        "viewport": {"x": 1},
+        "viewport": {"x": 1i64},
         "description": "every top-level key but nodes and edges is view state",
         "nodes": [
             {"id": "b", "selected": true, "data": {"node": {"template": {}}}},
             {"id": "a", "data": {"node": {"last_updated": "x", "template": {
-                "rows": {"type": "table", "value": [{"__id__": "r2", "__pos__": 2}, {"__id__": "r1", "__pos__": 1}]}
+                "rows": {"type": "table", "value": [{"__id__": "r2", "__pos__": 2i64}, {"__id__": "r1", "__pos__": 1i64}]}
             }}}},
         ],
         "edges": [{"id": "e", "sourceHandle": "{œnameœ: œoutœ}", "animated": true}],
@@ -37,7 +37,7 @@ fn graphs_compare_their_canonical_forms() {
     let right = flow_value!({
         "nodes": [
             {"id": "a", "data": {"node": {"template": {
-                "rows": {"type": "table", "value": [{"__id__": "r1", "__pos__": 1}, {"__id__": "r2", "__pos__": 2}]}
+                "rows": {"type": "table", "value": [{"__id__": "r1", "__pos__": 1i64}, {"__id__": "r2", "__pos__": 2i64}]}
             }}}},
             {"id": "b", "data": {"node": {"template": {}}}},
         ],
@@ -47,7 +47,7 @@ fn graphs_compare_their_canonical_forms() {
     assert_eq!(graph_hash(&left), graph_hash(&right));
 
     let mut changed = right.clone();
-    changed["nodes"][1]["data"]["node"]["template"]["x"] = flow_value!(1);
+    changed["nodes"][1]["data"]["node"]["template"]["x"] = flow_value!(1i64);
     assert!(!graphs_equal(&left, &changed));
     assert_ne!(graph_hash(&left), graph_hash(&changed));
 }
@@ -183,7 +183,7 @@ fn graphs_equal_answers_as_the_eager_comparison() {
                 .iter()
                 .flat_map(|graph| {
                     [
-                        reshuffled(graph, hidden, &FlowValue::from(1)),
+                        reshuffled(graph, hidden, &FlowValue::from(1i64)),
                         reshuffled(graph, hidden, &FlowValue::from(f64::INFINITY)),
                         reshuffled(graph, "compared", &FlowValue::from(f64::NAN)),
                     ]

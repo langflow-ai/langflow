@@ -1,27 +1,38 @@
 //! [`FlowNumber`]: this crate's
 //! representation of a deserialized
 //! number from a flow json.
+//! When deserializing
+//! JSON text, integers above [`u64::MAX`]
+//! or below [`i64::MIN`] are decoded as [`f64`], so
+//! they can lose precision.
+//! When converting from Python ints,
+//! values outside the same range are rejected.
+//! This resembles orjson's behavior which is already
+//! used throughout Langflow.
 
 use std::fmt;
 
 /// representation of a JSON number
 #[derive(Debug, Clone)]
-pub struct FlowNumber(N);
-
-#[derive(Debug, Clone)]
-enum N {
+pub enum FlowNumber {
+    /// default for positive
+    /// and negative integers
     Int(i64),
+    /// used for
+    /// positive integers
+    /// larger than `i64::MAX`.
     Uint(u64),
+    /// floating point numbers and NaNs
     Float(f64),
 }
 
 impl PartialEq for FlowNumber {
     fn eq(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
-            (N::Int(a), N::Int(b)) => a == b,
-            (N::Uint(a), N::Uint(b)) => a == b,
-            (N::Float(a), N::Float(b)) if a.is_nan() => b.is_nan(),
-            (N::Float(a), N::Float(b)) => a == b && a.signum() == b.signum(),
+        match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Uint(a), Self::Uint(b)) => a == b,
+            (Self::Float(a), Self::Float(b)) if a.is_nan() => b.is_nan(),
+            (Self::Float(a), Self::Float(b)) => a == b && a.signum() == b.signum(),
             _ => false,
         }
     }
@@ -31,25 +42,25 @@ impl FlowNumber {
     /// A double as a number.
     #[must_use]
     pub fn from_f64(value: f64) -> FlowNumber {
-        FlowNumber(N::Float(value))
+        Self::Float(value)
     }
 
-    /// The number as an `i64`, when it is an integer that one holds.
+    /// The number as an `i64`, when stored as [`Self::Int`].
     #[must_use]
     pub fn as_i64(&self) -> Option<i64> {
-        match self.0 {
-            N::Int(int) => Some(int),
-            N::Uint(_) | N::Float(_) => None,
+        match *self {
+            Self::Int(int) => Some(int),
+            Self::Uint(_) | Self::Float(_) => None,
         }
     }
 
     /// The number as a `u64`, when it is a nonnegative integer.
     #[must_use]
     pub fn as_u64(&self) -> Option<u64> {
-        match self.0 {
-            N::Int(int) => u64::try_from(int).ok(),
-            N::Uint(int) => Some(int),
-            N::Float(_) => None,
+        match *self {
+            Self::Int(int) => u64::try_from(int).ok(),
+            Self::Uint(int) => Some(int),
+            Self::Float(_) => None,
         }
     }
 
@@ -57,47 +68,35 @@ impl FlowNumber {
     #[must_use]
     #[expect(clippy::cast_precision_loss, reason = "a double is what is asked for")]
     pub fn as_f64(&self) -> f64 {
-        match &self.0 {
-            N::Int(int) => *int as f64,
-            N::Uint(int) => *int as f64,
-            N::Float(float) => *float,
+        match *self {
+            Self::Int(int) => int as f64,
+            Self::Uint(int) => int as f64,
+            Self::Float(float) => float,
         }
     }
 
     /// Whether the number has JSON text: NaN and Infinity do not.
     #[must_use]
     pub fn is_finite(&self) -> bool {
-        !matches!(self.0, N::Float(float) if !float.is_finite())
+        !matches!(self, Self::Float(float) if !float.is_finite())
     }
 
     /// Whether the number is an integer, as a Python `int`.
     #[must_use]
     pub fn is_integer(&self) -> bool {
-        matches!(self.0, N::Int(_) | N::Uint(_))
+        matches!(self, Self::Int(_) | Self::Uint(_))
     }
 }
 
 impl From<i64> for FlowNumber {
     fn from(int: i64) -> Self {
-        FlowNumber(N::Int(int))
+        Self::Int(int)
     }
 }
 
 impl From<u64> for FlowNumber {
     fn from(int: u64) -> Self {
-        i64::try_from(int).map_or(Self(N::Uint(int)), Self::from)
-    }
-}
-
-impl From<i32> for FlowNumber {
-    fn from(int: i32) -> Self {
-        Self::from(i64::from(int))
-    }
-}
-
-impl From<u32> for FlowNumber {
-    fn from(int: u32) -> Self {
-        Self::from(i64::from(int))
+        i64::try_from(int).map_or(Self::Uint(int), Self::from)
     }
 }
 
@@ -112,10 +111,12 @@ impl From<usize> for FlowNumber {
 /// `1e300`). NaN and Infinity are `null`, as Langflow's API writes them.
 impl fmt::Display for FlowNumber {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
-            N::Int(int) => write!(f, "{int}"),
-            N::Uint(int) => write!(f, "{int}"),
-            N::Float(float) => f.write_str(&serde_json::to_string(float).map_err(|_| fmt::Error)?),
+        match self {
+            Self::Int(int) => write!(f, "{int}"),
+            Self::Uint(int) => write!(f, "{int}"),
+            Self::Float(float) => {
+                f.write_str(&serde_json::to_string(float).map_err(|_| fmt::Error)?)
+            }
         }
     }
 }

@@ -26,9 +26,10 @@ pub fn trials() -> Vec<Trial> {
                         flow_value!({"error": recorded})
                     }
                 };
-                let expected = match case.get("error") {
-                    Some(error) => flow_value!({"error": error}),
-                    None => flow_value!({"expected": &case["expected"], "fixes": &case["fixes"]}),
+                let expected = if let Some(error) = case.get("error") {
+                    flow_value!({"error": error})
+                } else {
+                    flow_value!({"expected": &case["expected"], "fixes": &case["fixes"]})
                 };
                 assert_json_matches("repair", &actual, &expected)
             })

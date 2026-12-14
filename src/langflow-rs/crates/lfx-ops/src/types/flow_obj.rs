@@ -480,13 +480,13 @@ mod tests {
             }
             let original = map.clone();
             assert_eq!(
-                map.insert("k0".into(), FlowValue::from(99)),
-                Some(FlowValue::from(0))
+                map.insert("k0".into(), FlowValue::from(99i64)),
+                Some(FlowValue::from(0i64))
             );
             assert_eq!(map.keys().next().unwrap().as_str(), "k0");
-            assert_eq!(original.get("k0"), Some(&FlowValue::from(0)));
+            assert_eq!(original.get("k0"), Some(&FlowValue::from(0i64)));
             let mut value = FlowValue::Object(map);
-            value["k0"] = FlowValue::from(100);
+            value["k0"] = FlowValue::from(100i64);
             value["added"] = FlowValue::Bool(true);
             assert_eq!(
                 serde_json::from_str::<FlowValue>(&value.to_string()).unwrap(),

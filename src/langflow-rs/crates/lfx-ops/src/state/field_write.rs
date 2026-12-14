@@ -611,22 +611,25 @@ mod tests {
         let a = vec![Segment::Key("t".into()), Segment::Key("a".into())];
         let b = vec![Segment::Key("t".into()), Segment::Key("b".into())];
         writes
-            .set(&a, FieldWrite::Set(crate::flow_value!(1)))
+            .set(&a, FieldWrite::Set(crate::flow_value!(1i64)))
             .unwrap();
         writes
-            .set(&b, FieldWrite::Set(crate::flow_value!(2)))
+            .set(&b, FieldWrite::Set(crate::flow_value!(2i64)))
             .unwrap();
         writes.drop_write(&a);
-        let mut value = crate::flow_value!({"t":{"a":0}});
+        let mut value = crate::flow_value!({"t":{"a":0i64}});
         make_writes(&mut value, writes, &mut Vec::new(), None);
-        assert_eq!(value, crate::flow_value!({"t":{"a":0,"b":2}}));
+        assert_eq!(value, crate::flow_value!({"t":{"a":0i64,"b":2i64}}));
     }
 
     #[test]
     fn a_write_at_an_ancestor_path_replaces_the_writes_below_it() {
         let mut writes = PathWrites::default();
         writes
-            .set(&path(&["t", "a", "value"]), FieldWrite::Set(flow_value!(1)))
+            .set(
+                &path(&["t", "a", "value"]),
+                FieldWrite::Set(flow_value!(1i64)),
+            )
             .unwrap();
         writes
             .set(&path(&["t", "b"]), FieldWrite::Set(flow_value!({})))
@@ -634,19 +637,19 @@ mod tests {
         writes
             .set(
                 &path(&["t", "a"]),
-                FieldWrite::Set(flow_value!({"value": 2})),
+                FieldWrite::Set(flow_value!({"value": 2i64})),
             )
             .unwrap();
         let t = writes.tree.child(&Segment::Key("t".into())).unwrap();
         let a = t.child(&Segment::Key("a".into())).unwrap();
         assert!(a.child(&Segment::Key("value".into())).is_some());
         let write = writes.write_at(&path(&["t", "a"])).unwrap();
-        assert!(matches!(write, FieldWrite::Set(value) if *value == flow_value!({"value": 2})));
+        assert!(matches!(write, FieldWrite::Set(value) if *value == flow_value!({"value": 2i64})));
 
         writes
             .edit(&path(&["t", "a", "value"]), 2, FieldWrite::Remove)
             .unwrap();
-        let mut node = flow_value!({"t": {"a": {"old": 0}}});
+        let mut node = flow_value!({"t": {"a": {"old": 0i64}}});
         make_writes(&mut node, writes, &mut Vec::new(), None);
         assert_eq!(node, flow_value!({"t": {"a": {}, "b": {}}}));
     }
@@ -655,7 +658,10 @@ mod tests {
     fn a_dropped_write_takes_the_tree_nodes_it_leaves_empty() {
         let mut writes = PathWrites::default();
         writes
-            .set(&path(&["t", "a", "value"]), FieldWrite::Set(flow_value!(1)))
+            .set(
+                &path(&["t", "a", "value"]),
+                FieldWrite::Set(flow_value!(1i64)),
+            )
             .unwrap();
         writes.drop_write(&path(&["t", "a", "value"]));
         assert!(writes.is_empty());
@@ -669,18 +675,18 @@ mod tests {
         let item = Segment::Item("row".into());
         let mut writes = PathWrites::default();
         writes
-            .set(from_ref(&key), FieldWrite::Set(flow_value!(1)))
+            .set(from_ref(&key), FieldWrite::Set(flow_value!(1i64)))
             .unwrap();
         writes
-            .set(from_ref(&item), FieldWrite::Set(flow_value!(2)))
+            .set(from_ref(&item), FieldWrite::Set(flow_value!(2i64)))
             .unwrap();
         writes.drop_write(from_ref(&key));
         assert!(writes.write_at(from_ref(&key)).is_none());
         assert!(
-            matches!(writes.write_at(from_ref(&item)), Some(FieldWrite::Set(value)) if *value == flow_value!(2))
+            matches!(writes.write_at(from_ref(&item)), Some(FieldWrite::Set(value)) if *value == flow_value!(2i64))
         );
         writes
-            .set(from_ref(&key), FieldWrite::Set(flow_value!(3)))
+            .set(from_ref(&key), FieldWrite::Set(flow_value!(3i64)))
             .unwrap();
         assert_eq!(
             writes
@@ -694,20 +700,26 @@ mod tests {
 
     #[test]
     fn a_read_of_a_value_with_writes_below_it_makes_them_in_a_copy() {
-        let node = flow_value!({"t": {"a": {"value": 1, "info": "x"}, "b": 2}});
+        let node = flow_value!({"t": {"a": {"value": 1i64, "info": "x"}, "b": 2i64}});
         let mut writes = PathWrites::default();
         writes
-            .set(&path(&["t", "a", "value"]), FieldWrite::Set(flow_value!(5)))
+            .set(
+                &path(&["t", "a", "value"]),
+                FieldWrite::Set(flow_value!(5i64)),
+            )
             .unwrap();
         writes
-            .set(&path(&["t", "c"]), FieldWrite::Set(flow_value!(3)))
+            .set(&path(&["t", "c"]), FieldWrite::Set(flow_value!(3i64)))
             .unwrap();
         writes.set(&path(&["t", "b"]), FieldWrite::Remove).unwrap();
         let at = path(&["t"]);
         let read = read(&node, Some(&writes), &at, scan(&at)).unwrap().unwrap();
         assert!(matches!(read, Cow::Owned(_)));
-        assert_eq!(*read, flow_value!({"a": {"value": 5, "info": "x"}, "c": 3}));
-        assert_eq!(node["t"]["a"]["value"], flow_value!(1));
+        assert_eq!(
+            *read,
+            flow_value!({"a": {"value": 5i64, "info": "x"}, "c": 3i64})
+        );
+        assert_eq!(node["t"]["a"]["value"], flow_value!(1i64));
         let removed = path(&["t", "b", "x"]);
         let reached = read_through(&node, Some(&writes), &removed, scan(&removed)).unwrap();
         assert_eq!(

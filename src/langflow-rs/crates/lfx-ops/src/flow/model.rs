@@ -444,7 +444,7 @@ mod tests {
             FlowModel::parse(&raw).unwrap_err(),
             "view_state.flow is missing"
         );
-        raw["view_state"]["flow"] = flow_value!({"except": [1]});
+        raw["view_state"]["flow"] = flow_value!({"except": [1i64]});
         assert_eq!(
             FlowModel::parse(&raw).unwrap_err(),
             "view_state.flow.except must be a list of strings"

@@ -215,16 +215,16 @@ fn case_rules(name: &str, document: &FlowObj) -> Result<Vec<String>, Failed> {
 /// listed rule has a case, and one checks the comparison the other runners rely on.
 pub fn trials() -> Vec<Trial> {
     let comparison = Trial::test("fixtures::comparison", || {
-        let expected = flow_value!({"a": 1.0, "b": [1, 2]});
+        let expected = flow_value!({"a": 1.0, "b": [1i64, 2i64]});
         assert_json_eq(
             "reordered keys",
-            &flow_value!({"b": [1, 2], "a": 1.0}),
+            &flow_value!({"b": [1i64, 2i64], "a": 1.0}),
             &expected,
         )?;
-        if json_eq(&flow_value!({"a": 1, "b": [1, 2]}), &expected) {
+        if json_eq(&flow_value!({"a": 1i64, "b": [1i64, 2i64]}), &expected) {
             return Err("1 and 1.0 must differ in text".into());
         }
-        if json_eq(&flow_value!({"a": 1.0, "b": [2, 1]}), &expected) {
+        if json_eq(&flow_value!({"a": 1.0, "b": [2i64, 1i64]}), &expected) {
             return Err("array order must matter".into());
         }
         Ok(())
