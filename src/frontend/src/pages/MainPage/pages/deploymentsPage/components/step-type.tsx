@@ -39,6 +39,9 @@ export default function StepType() {
     setSelectedLlm,
     selectedInstance,
     isFlyProvider,
+    isEditMode,
+    flyRegion,
+    setFlyRegion,
   } = useDeploymentStepper();
 
   const { t } = useTranslation();
@@ -255,6 +258,49 @@ export default function StepType() {
           onChange={(e) => setDeploymentDescription(e.target.value)}
         />
       </div>
+
+      {isFlyProvider && !isEditMode && (
+        <div className="flex flex-col">
+          <label
+            htmlFor="deployment-fly-region"
+            className="pb-2 text-sm font-medium"
+          >
+            {t("deployments.flyRegionLabel")}
+          </label>
+          <Input
+            id="deployment-fly-region"
+            placeholder="iad"
+            className="bg-muted"
+            value={flyRegion}
+            onChange={(e) => setFlyRegion(e.target.value)}
+            maxLength={8}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-describedby="deployment-fly-region-hint"
+          />
+          <p
+            id="deployment-fly-region-hint"
+            className="pt-2 text-xs text-muted-foreground"
+          >
+            {t("deployments.flyRegionHint")}{" "}
+            <a
+              href="https://fly.io/docs/reference/regions/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline"
+            >
+              {t("deployments.flyRegionList")}
+            </a>
+          </p>
+        </div>
+      )}
+
+      {isFlyProvider && (
+        <p className="text-xs text-muted-foreground">
+          {t("deployments.flyAvailabilityNote")}
+        </p>
+      )}
     </div>
   );
 }

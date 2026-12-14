@@ -851,6 +851,9 @@ async def sync_deployment_attachment_count_for_get(
 ) -> int:
     """Reconcile tracked attachments against provider binding state for this deployment."""
     try:
+        if deployment_mapper.snapshot_bindings_unverifiable_for_get(provider_deployment) is True:
+            # Unknown bindings are not empty bindings: keep the attachments and report them as they are.
+            return await count_deployment_attachments(db, user_id=user_id, deployment_id=deployment.id)
         bindings = deployment_mapper.extract_snapshot_bindings_for_get(
             provider_deployment,
             resource_key=deployment.resource_key,
@@ -1001,6 +1004,7 @@ async def list_deployments_synced(
     provider_bindings: list[ProviderSnapshotBinding] = []
     provider_data_by_resource_key: dict[str, dict[str, Any]] = {}
     provider_metadata_by_resource_key: dict[str, dict[str, Any]] = {}
+    unverifiable_resource_keys: set[str] = set()
     cursor = page_offset(page, size)
     max_sync_rounds = 2  # Initial pass + one refill pass.
     for _ in range(max_sync_rounds):
@@ -1030,6 +1034,7 @@ async def list_deployments_synced(
             deployment_type=deployment_type,
         )
         provider_bindings.extend(deployment_mapper.extract_snapshot_bindings(provider_view))
+        unverifiable_resource_keys.update(deployment_mapper.extract_unverifiable_resource_keys(provider_view))
         provider_data_by_resource_key.update(deployment_mapper.extract_list_item_provider_data(provider_view))
         provider_metadata_by_resource_key.update(deployment_mapper.extract_metadata_for_list(provider_view))
 
@@ -1079,7 +1084,10 @@ async def list_deployments_synced(
                     db,
                     user_id=provider_namespace_user_id,
                     provider_account_id=provider_id,
-                    deployment_ids=accepted_deployment_ids,
+                    # Unknown bindings are not empty bindings: leave those deployments' attachments alone.
+                    deployment_ids=[
+                        row.id for row, _, _ in accepted if row.resource_key not in unverifiable_resource_keys
+                    ],
                     bindings=provider_bindings,
                 )
 

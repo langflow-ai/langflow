@@ -700,6 +700,25 @@ class BaseDeploymentMapper:
         msg = "This deployment provider is not configured for syncing metadata for a deployment."
         raise NotImplementedError(msg)
 
+    def extract_unverifiable_resource_keys(self, provider_view: DeploymentListResult) -> set[str]:
+        """Return the deployments whose bindings the provider could not report this time.
+
+        ``extract_snapshot_bindings`` has no way to say "unknown": a deployment
+        with no entries reads as "no snapshots", and its attachments are deleted.
+        Deployments named here are left out of that destructive sync.
+        """
+        _ = provider_view
+        return set()
+
+    def snapshot_bindings_unverifiable_for_get(self, get_result: DeploymentGetResult) -> bool:
+        """Say whether the provider could not report this deployment's bindings this time.
+
+        The single-deployment form of ``extract_unverifiable_resource_keys``.
+        When true, the GET sync keeps the local attachments as they are.
+        """
+        _ = get_result
+        return False
+
     def extract_snapshot_bindings_for_get(
         self,
         get_result: DeploymentGetResult,

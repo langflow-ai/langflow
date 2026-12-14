@@ -16,7 +16,14 @@ from langflow.api.v1.schemas.deployments import (
     DeploymentUpdateRequest,
 )
 from langflow.services.adapters.deployment.fly.constants import FLY_DEPLOYMENT_ADAPTER_KEY
-from lfx.services.adapters.deployment.schema import BaseFlowArtifact, DeploymentUpdateResult
+from lfx.services.adapters.deployment.schema import (
+    BaseFlowArtifact,
+    DeploymentGetResult,
+    DeploymentListResult,
+    DeploymentType,
+    DeploymentUpdateResult,
+    ItemResult,
+)
 from lfx.services.adapters.schema import AdapterType
 
 
@@ -283,4 +290,50 @@ async def test_rollback_is_skipped_when_nothing_is_attached(mapper, monkeypatch)
             user_id=uuid4(), deployment_db_id=uuid4(), deployment_resource_key="lf-a-000000", db=None
         )
         is None
+    )
+
+
+def _provider_item(*, flows_readable: bool) -> dict:
+    return {
+        "display_name": "Support Bot",
+        "app_name": "lf-a-000000",
+        "url": "https://lf-a-000000.fly.dev",
+        "flows": [],
+        "flows_readable": flows_readable,
+    }
+
+
+def _item_result(app_name: str, *, flows_readable: bool) -> ItemResult:
+    return ItemResult(
+        id=app_name,
+        name=app_name,
+        type=DeploymentType.AGENT,
+        provider_data=_provider_item(flows_readable=flows_readable),
+    )
+
+
+def test_a_deployment_whose_flows_cannot_be_read_keeps_its_attachments_on_get(mapper):
+    unreadable = DeploymentGetResult(**_item_result("lf-a-000000", flows_readable=False).model_dump())
+    readable = DeploymentGetResult(**_item_result("lf-a-000000", flows_readable=True).model_dump())
+    # An empty list of bindings would make Langflow delete every attachment, so the sync is told to skip.
+    assert mapper.snapshot_bindings_unverifiable_for_get(unreadable) is True
+    assert mapper.snapshot_bindings_unverifiable_for_get(readable) is False
+
+
+def test_a_deployment_whose_flows_cannot_be_read_is_left_out_of_the_list_sync(mapper):
+    view = DeploymentListResult(
+        deployments=[
+            _item_result("lf-a-000000", flows_readable=False),
+            _item_result("lf-b-000000", flows_readable=True),
+        ]
+    )
+    assert mapper.extract_unverifiable_resource_keys(view) == {"lf-a-000000"}
+    assert mapper.extract_snapshot_bindings(view) == []
+
+
+def test_a_deployment_being_changed_elsewhere_is_reported_in_plain_words(mapper):
+    busy = "Another change to this deployment is in progress. Try again in a moment."
+    assert mapper.format_conflict_detail(busy, resource="deployment", resource_name="lf-a-000000") == busy
+    assert (
+        mapper.format_conflict_detail("raw provider text", resource="app", resource_name="lf-a") != "raw provider text"
     )

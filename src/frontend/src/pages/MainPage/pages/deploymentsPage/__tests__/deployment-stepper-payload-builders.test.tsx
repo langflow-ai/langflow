@@ -926,3 +926,34 @@ describe("Fly.io undo of a replaced version", () => {
     });
   });
 });
+
+describe("Fly.io region", () => {
+  const flyInstance = {
+    id: "prov-1",
+    name: "My Fly account",
+    provider_key: "fly",
+    created_at: null,
+    updated_at: null,
+  };
+
+  it("is left out when blank, so the server uses its default", () => {
+    const { result } = renderCreateHook({ initialInstance: flyInstance });
+    act(() => {
+      result.current.setDeploymentName("Support Bot");
+    });
+    expect(
+      result.current.buildFlyDeploymentPayload("prov-1").provider_data,
+    ).not.toHaveProperty("region");
+  });
+
+  it("is sent trimmed and in lower case", () => {
+    const { result } = renderCreateHook({ initialInstance: flyInstance });
+    act(() => {
+      result.current.setDeploymentName("Support Bot");
+      result.current.setFlyRegion(" FRA ");
+    });
+    expect(
+      result.current.buildFlyDeploymentPayload("prov-1").provider_data.region,
+    ).toBe("fra");
+  });
+});

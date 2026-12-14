@@ -68,13 +68,17 @@ from langflow.services.adapters.deployment.fly.client import (
     resolve_fly_client,
 )
 from langflow.services.adapters.deployment.fly.constants import (
+    APP_CREATE_RETRIES,
+    APP_CREATE_RETRY_SECONDS,
     FLY_APP_NAME_MAX_LENGTH,
     FLY_APP_NAME_PREFIX,
     FLY_AUTOSTOP,
     FLY_DEFAULT_REGION,
     FLY_GUEST,
     FLY_LANGFLOW_DATA_PATH,
-    FLY_LANGFLOW_IMAGE,
+    FLY_LANGFLOW_IMAGE_FALLBACK,
+    FLY_LANGFLOW_IMAGE_OVERRIDE,
+    FLY_LANGFLOW_IMAGE_REPOSITORY,
     FLY_LANGFLOW_INTERNAL_PORT,
     FLY_VOLUME_NAME,
     FLY_VOLUME_SIZE_GB,
@@ -127,7 +131,8 @@ def build_app_name(display_name: str) -> str:
     return f"{FLY_APP_NAME_PREFIX}{slugify(display_name, max_length=room, fallback='deployment')}-{suffix}"
 
 
-# One change at a time per deployment, within this process. Two workers can still race.
+# One change at a time per deployment within this process. It saves waiting on Fly for the
+# common case. The Machine lease taken inside it is what holds across workers and hosts.
 _APP_LOCKS: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
 
@@ -137,6 +142,11 @@ def _app_lock(app_name: str) -> asyncio.Lock:
         lock = asyncio.Lock()
         _APP_LOCKS[app_name] = lock
     return lock
+
+
+_UNREADABLE_FLOWS_MESSAGE = (
+    "Fly.io holds no readable record of the flows this deployment serves, so they cannot be changed safely."
+)
 
 
 def _looks_like_uuid(value: str) -> bool:
@@ -223,18 +233,26 @@ def encode_flows_metadata(flows: list[FlyFlowBinding]) -> str:
     )
 
 
-def decode_flows_metadata(app_name: str, raw: str | None) -> list[FlyFlowBinding]:
+def decode_flows_metadata(app_name: str, raw: str | None) -> list[FlyFlowBinding] | None:
+    """Read the record of loaded flows, or ``None`` when it cannot be trusted.
+
+    A deployment always serves at least one flow, so a missing, damaged or empty
+    record means "unknown". Callers must not treat it as "no flows".
+    """
     if not raw:
-        return []
+        return None
     try:
         entries = json.loads(raw)
     except ValueError:
+        entries = None
+    if not isinstance(entries, list) or not entries:
         logger.warning("Fly deployment %s has unreadable flow metadata", app_name)
-        return []
+        return None
     flows: list[FlyFlowBinding] = []
-    for entry in entries if isinstance(entries, list) else []:
+    for entry in entries:
         if not isinstance(entry, dict) or not entry.get("f") or not entry.get("e"):
-            continue
+            logger.warning("Fly deployment %s has a damaged entry in its flow metadata", app_name)
+            return None
         flows.append(
             build_flow_binding(
                 app_name,
@@ -248,8 +266,28 @@ def decode_flows_metadata(app_name: str, raw: str | None) -> list[FlyFlowBinding
     return flows
 
 
+_RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+")
+
+
+def langflow_image() -> str:
+    """Return the image to deploy: the release this Langflow runs, so flows meet the server they were built for."""
+    if FLY_LANGFLOW_IMAGE_OVERRIDE:
+        return FLY_LANGFLOW_IMAGE_OVERRIDE
+    try:
+        from langflow.utils.version import get_version_info
+
+        version = str(get_version_info().get("version") or "")
+    except Exception:  # noqa: BLE001 - the version is a nicety, never a reason to fail a deploy
+        version = ""
+    # Development and nightly builds have no image of their own.
+    if _RELEASE_VERSION.fullmatch(version):
+        return f"{FLY_LANGFLOW_IMAGE_REPOSITORY}:{version}"
+    return FLY_LANGFLOW_IMAGE_FALLBACK
+
+
 def build_machine_request(
     *,
+    image: str,
     region: str,
     volume_id: str,
     secrets_version: int | None,
@@ -266,7 +304,7 @@ def build_machine_request(
     request: dict[str, Any] = {
         "region": region,
         "config": {
-            "image": FLY_LANGFLOW_IMAGE,
+            "image": image,
             "guest": dict(FLY_GUEST),
             "env": {
                 "LANGFLOW_BACKEND_ONLY": "true",
@@ -280,7 +318,8 @@ def build_machine_request(
                 "LANGFLOW_API_KEY_SOURCE": "env",
             },
             "mounts": [{"volume": volume_id, "path": FLY_LANGFLOW_DATA_PATH}],
-            "restart": {"policy": "always"},
+            # Fly Proxy starts and suspends the Machine. "always" would also restart it after a clean exit.
+            "restart": {"policy": "on-failure"},
             "metadata": metadata,
             "services": [
                 {
@@ -325,13 +364,19 @@ def item_from_machines(app_name: str, machines: list[dict[str, Any]]) -> FlyDepl
     machine = _tagged_machine(machines)
     if machine is None:
         return FlyDeploymentItemData(
-            display_name=app_name, app_name=app_name, url=app_url(app_name), state="no-machine", healthy=False
+            display_name=app_name,
+            app_name=app_name,
+            url=app_url(app_name),
+            state="no-machine",
+            healthy=False,
+            flows_readable=False,
         )
     metadata = (machine.get("config") or {}).get("metadata") or {}
     checks = machine.get("checks") or []
     healthy = None
     if checks:
         healthy = all(str(check.get("status")) == "passing" for check in checks)
+    flows = decode_flows_metadata(app_name, metadata.get(METADATA_FLOWS))
     return FlyDeploymentItemData(
         display_name=str(metadata.get(METADATA_DISPLAY_NAME) or app_name),
         description=metadata.get(METADATA_DESCRIPTION) or None,
@@ -340,7 +385,8 @@ def item_from_machines(app_name: str, machines: list[dict[str, Any]]) -> FlyDepl
         region=machine.get("region"),
         state=machine.get("state"),
         healthy=healthy,
-        flows=decode_flows_metadata(app_name, metadata.get(METADATA_FLOWS)),
+        flows=flows or [],
+        flows_readable=flows is not None,
     )
 
 
@@ -422,13 +468,7 @@ class FlyDeploymentService(BaseDeploymentService):
         app_created = False
         try:
             logger.info("Creating Fly deployment app=%s region=%s", app_name, region)
-            try:
-                await client.create_app(app_name)
-            except (DeploymentTimeoutError, ServiceUnavailableError):
-                # No answer does not mean no app. The name is ours alone (it ends in a
-                # random suffix), so removing it cannot touch an app that existed before.
-                app_created = True
-                raise
+            await self._create_app(client, app_name)
             app_created = True
             await client.assign_ip(app_name, "shared_v4")
             await client.assign_ip(app_name, "v6")
@@ -445,15 +485,14 @@ class FlyDeploymentService(BaseDeploymentService):
                     "compute": dict(FLY_GUEST),
                 },
             )
-            machine = await client.create_machine(
+            machine = await self._create_machine(
+                client,
                 app_name,
-                machine=build_machine_request(
-                    region=region,
-                    volume_id=str(volume["id"]),
-                    secrets_version=secrets_version,
-                    display_name=create_payload.display_name,
-                    description=description,
-                ),
+                region=region,
+                volume_id=str(volume["id"]),
+                secrets_version=secrets_version,
+                display_name=create_payload.display_name,
+                description=description,
             )
             flows = await self._load_flows(app_name=app_name, api_key=api_key, flows=create_payload.flows)
             await client.update_metadata(app_name, str(machine["id"]), {METADATA_FLOWS: encode_flows_metadata(flows)})
@@ -522,6 +561,85 @@ class FlyDeploymentService(BaseDeploymentService):
                     )
                 )
         return bindings
+
+    @staticmethod
+    async def _create_app(client: FlyMachinesClient, app_name: str) -> None:
+        """Create the app, and find out for certain whether it exists when Fly does not answer.
+
+        Every try carries the same idempotency key. Fly then answers a repeat
+        with the app the first try made, instead of "name taken", so a lost
+        answer is not mistaken for an app that belongs to someone else.
+        """
+        idempotency_key = str(uuid4())
+        for attempt in range(APP_CREATE_RETRIES + 1):
+            try:
+                await client.create_app(app_name, idempotency_key=idempotency_key)
+            except (DeploymentTimeoutError, ServiceUnavailableError):
+                if attempt == APP_CREATE_RETRIES:
+                    # Still no answer. Remove the app only if it is there and empty, which is all a
+                    # create of ours could have left. Anything more was not made by this request.
+                    await FlyDeploymentService._delete_app_if_empty(client, app_name)
+                    raise
+                await asyncio.sleep(APP_CREATE_RETRY_SECONDS * (attempt + 1))
+            else:
+                return
+
+    @staticmethod
+    async def _delete_app_if_empty(client: FlyMachinesClient, app_name: str) -> None:
+        try:
+            app = await client.get_app(app_name)
+            if app.get("machine_count") or app.get("volume_count"):
+                logger.warning("Fly app %s is not empty; leaving it in place", app_name)
+                return
+            await client.delete_app(app_name)
+        except Exception:  # noqa: BLE001 - cleanup must not hide the original error
+            logger.warning("Could not check or clean up Fly app %s after a failed create", app_name, exc_info=True)
+
+    @staticmethod
+    async def _create_machine(
+        client: FlyMachinesClient,
+        app_name: str,
+        *,
+        region: str,
+        volume_id: str,
+        secrets_version: int | None,
+        display_name: str,
+        description: str,
+    ) -> dict[str, Any]:
+        image = langflow_image()
+
+        def request(with_image: str) -> dict[str, Any]:
+            return build_machine_request(
+                image=with_image,
+                region=region,
+                volume_id=volume_id,
+                secrets_version=secrets_version,
+                display_name=display_name,
+                description=description,
+            )
+
+        try:
+            return await client.create_machine(app_name, machine=request(image))
+        except InvalidContentError as exc:
+            # A release can be installed before its image is published. Only the automatic choice falls back.
+            if FLY_LANGFLOW_IMAGE_OVERRIDE or image == FLY_LANGFLOW_IMAGE_FALLBACK or "manifest" not in str(exc):
+                raise
+            logger.warning("Image %s is not published; deploying %s instead", image, FLY_LANGFLOW_IMAGE_FALLBACK)
+            return await client.create_machine(app_name, machine=request(FLY_LANGFLOW_IMAGE_FALLBACK))
+
+    @staticmethod
+    async def _owns_app(client: FlyMachinesClient, app_name: str) -> bool:
+        """Say whether the Fly app of this name is the one this adapter created.
+
+        A name alone is not proof: an app can be deleted outside Langflow and the
+        name used again. The Machine carries the adapter's mark. An app whose
+        Machine was removed by hand still has the adapter's volume.
+        """
+        machines = await client.list_machines(app_name)
+        if machines:
+            return _tagged_machine(machines) is not None
+        volumes = await client.list_volumes(app_name)
+        return any(volume.get("name") == FLY_VOLUME_NAME for volume in volumes)
 
     @staticmethod
     async def _delete_app_quietly(client: FlyMachinesClient, app_name: str) -> None:
@@ -657,15 +775,27 @@ class FlyDeploymentService(BaseDeploymentService):
                 machines = await client.list_machines(app_name)
             except ResourceNotFoundError as exc:
                 raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
+            machine_id = str(_managed_machine(app_name, machines)["id"])
+            # The lock every worker respects. What was read before it may be stale, so read again.
+            await client.acquire_lease(app_name, machine_id)
+            machines = await client.list_machines(app_name)
             machine = _managed_machine(app_name, machines)
-            machine_id = str(machine["id"])
             item = item_from_machines(app_name, machines)
+            if (
+                not item.flows_readable
+                and not changes.replace_flows
+                and (changes.upsert_flows or changes.remove_flow_ids)
+            ):
+                # Writing the record now would drop every flow this update does not name.
+                raise InvalidDeploymentOperationError(_UNREADABLE_FLOWS_MESSAGE)
             flows = {flow.flow_id: flow for flow in item.flows}
 
             upsert_ids = [str(flow.flow_id) for flow in changes.upsert_flows]
             wanted_out = [*flows] if changes.replace_flows else changes.remove_flow_ids
             remove_ids = [flow_id for flow_id in dict.fromkeys(wanted_out) if flow_id not in upsert_ids]
-            if not (set(flows) - set(remove_ids)) | set(upsert_ids):
+            flows_known = item.flows_readable or changes.replace_flows
+            # With an unreadable record the flows are unknown, and this update does not touch them.
+            if flows_known and not (set(flows) - set(remove_ids)) | set(upsert_ids):
                 msg = "A deployment needs at least one flow. Delete the deployment instead."
                 raise InvalidDeploymentOperationError(msg)
 
@@ -722,15 +852,12 @@ class FlyDeploymentService(BaseDeploymentService):
                 description = item.description
                 if payload.spec is not None and "description" in payload.spec.model_fields_set:
                     description = (payload.spec.description or "").strip() or None
-                await client.update_metadata(
-                    app_name,
-                    machine_id,
-                    {
-                        METADATA_DISPLAY_NAME: display_name,
-                        METADATA_DESCRIPTION: description or "",
-                        METADATA_FLOWS: encode_flows_metadata(list(flows.values())),
-                    },
-                )
+                metadata = {METADATA_DISPLAY_NAME: display_name, METADATA_DESCRIPTION: description or ""}
+                if flows_known:
+                    metadata[METADATA_FLOWS] = encode_flows_metadata(list(flows.values()))
+                # Otherwise the record of flows is left exactly as it is. A rename must not replace a
+                # record it could not read with an empty one. Fly keeps the keys a change does not name.
+                await client.update_metadata(app_name, machine_id, metadata)
             except BaseException:
                 if previous:
                     # Flows changed but the update did not finish: put the server back as it was,
@@ -786,6 +913,11 @@ class FlyDeploymentService(BaseDeploymentService):
         logger.info("Deleting Fly deployment app=%s", app_name)
         client = await self._get_client(user_id=user_id, db=db)
         try:
+            if not await self._owns_app(client, app_name):
+                # The deployment Langflow knew is gone, and the name now belongs to something else.
+                # Langflow forgets its record. The app is not this adapter's to destroy.
+                logger.warning("Fly app %s was not created by Langflow; it is left in place", app_name)
+                raise DeploymentNotFoundError(deployment_id=app_name)
             await client.delete_app(app_name)
         except ResourceNotFoundError as exc:
             raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
@@ -832,7 +964,8 @@ class FlyDeploymentService(BaseDeploymentService):
             machine = _managed_machine(app_name, machines)
             machine_id = str(machine["id"])
             # The key is read inside the Machine, which Fly Proxy suspends while the deployment is idle.
-            if machine.get("state") != MACHINE_STATE_STARTED:
+            woken = machine.get("state") != MACHINE_STATE_STARTED
+            if woken:
                 await client.start_machine(app_name, machine_id)
             api_key = await client.read_api_key(app_name, machine_id)
         finally:
@@ -849,6 +982,10 @@ class FlyDeploymentService(BaseDeploymentService):
         if run_input.tweaks:
             request["tweaks"] = run_input.tweaks
         async with self._server_client(app_name=app_name, api_key=api_key) as server:
+            if woken:
+                # "started" is the Machine, not Langflow. Fly can drop a suspend snapshot,
+                # and the server then boots from cold, which takes about a minute.
+                await server.wait_until_healthy()
             run_result = await server.run_flow(flow=flow.endpoint_name, payload=request)
 
         result = FlyExecutionResultData(
@@ -901,46 +1038,55 @@ class FlyDeploymentService(BaseDeploymentService):
         flow_artifact: BaseFlowArtifact,
     ) -> SnapshotUpdateResult:
         client = await self._get_client(user_id=user_id, db=db)
+        previous: dict[str, dict[str, Any] | None] = {}
+        api_key = ""
         try:
             try:
                 machines = await client.list_machines(app_name)
             except ResourceNotFoundError as exc:
                 raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
+            machine_id = str(_managed_machine(app_name, machines)["id"])
+            # The lock every worker respects. What was read before it may be stale, so read again.
+            await client.acquire_lease(app_name, machine_id)
+            machines = await client.list_machines(app_name)
+            machine = _managed_machine(app_name, machines)
             item = item_from_machines(app_name, machines)
             bound = next((flow for flow in item.flows if flow.snapshot_id == snapshot_id), None)
             if bound is None or bound.flow_id != str(flow_artifact.id):
                 msg = f"The deployment does not serve the flow of snapshot '{snapshot_id}'."
                 raise InvalidContentError(msg)
-            machine = _managed_machine(app_name, machines)
-            machine_id = str(machine["id"])
             if machine.get("state") != MACHINE_STATE_STARTED:
                 await client.start_machine(app_name, machine_id)
             api_key = await client.read_api_key(app_name, machine_id)
+            async with self._server_client(app_name=app_name, api_key=api_key) as server:
+                await server.wait_until_healthy()
+                # Remember what is served now, to put it back if this update fails part-way.
+                previous[bound.flow_id] = await server.get_flow(flow_id=bound.flow_id)
+                await server.upsert_flow(
+                    flow_id=bound.flow_id,
+                    flow={
+                        "name": flow_artifact.name,
+                        "description": flow_artifact.description,
+                        "data": flow_artifact.data,
+                        "endpoint_name": bound.endpoint_name,
+                    },
+                )
+            source_ref = str((flow_artifact.provider_data or {}).get("source_ref") or "") or None
+            if source_ref and source_ref != bound.source_ref:
+                # Record which version is now served. The snapshot id stays the same.
+                flows = [
+                    flow.model_copy(update={"source_ref": source_ref}) if flow.snapshot_id == snapshot_id else flow
+                    for flow in item.flows
+                ]
+                await client.update_metadata(app_name, machine_id, {METADATA_FLOWS: encode_flows_metadata(flows)})
+        except BaseException:
+            if previous:
+                # The new content is live but the update did not finish: serve the old version again,
+                # so the deployment still matches its record on Fly and the attachment in Langflow.
+                await asyncio.shield(self._restore_flows(app_name=app_name, api_key=api_key, previous=previous))
+            raise
         finally:
             await client.aclose()
-        async with self._server_client(app_name=app_name, api_key=api_key) as server:
-            await server.wait_until_healthy()
-            await server.upsert_flow(
-                flow_id=bound.flow_id,
-                flow={
-                    "name": flow_artifact.name,
-                    "description": flow_artifact.description,
-                    "data": flow_artifact.data,
-                    "endpoint_name": bound.endpoint_name,
-                },
-            )
-        source_ref = str((flow_artifact.provider_data or {}).get("source_ref") or "") or None
-        if source_ref and source_ref != bound.source_ref:
-            # Record which version is now served. The snapshot id stays the same.
-            flows = [
-                flow.model_copy(update={"source_ref": source_ref}) if flow.snapshot_id == snapshot_id else flow
-                for flow in item.flows
-            ]
-            client = await self._get_client(user_id=user_id, db=db)
-            try:
-                await client.update_metadata(app_name, machine_id, {METADATA_FLOWS: encode_flows_metadata(flows)})
-            finally:
-                await client.aclose()
         return SnapshotUpdateResult(snapshot_id=snapshot_id)
 
     @staticmethod
@@ -1002,6 +1148,10 @@ class FlyDeploymentService(BaseDeploymentService):
                     item = await self._read_item(client, app_name)
                 except DeploymentNotFoundError:
                     continue
+                if not item.flows_readable:
+                    # An empty answer would tell Langflow the flows are gone, and it would drop its attachments.
+                    msg = f"The flows of Fly.io deployment '{app_name}' could not be read."
+                    raise DeploymentError(msg, error_code="deployment_error")
                 snapshots.extend(
                     {"id": flow.snapshot_id, "name": flow.name, "provider_data": flow.model_dump(mode="json")}
                     for flow in item.flows

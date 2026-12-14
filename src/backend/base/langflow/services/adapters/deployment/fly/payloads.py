@@ -110,6 +110,13 @@ class FlyDeploymentItemData(BaseModel):
     state: str | None = Field(default=None, description="State of the Fly Machine, such as started or stopped.")
     healthy: bool | None = Field(default=None, description="Whether the health check of the Machine passes.")
     flows: list[FlyFlowBinding] = Field(default_factory=list)
+    flows_readable: bool = Field(
+        default=True,
+        description=(
+            "False when the record of loaded flows is missing or damaged. The flows are then unknown, "
+            "not absent: a deployment always serves at least one."
+        ),
+    )
 
     @property
     def snapshot_ids(self) -> list[str]:

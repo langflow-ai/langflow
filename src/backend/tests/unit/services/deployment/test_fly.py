@@ -15,6 +15,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from langflow.services.adapters.deployment.fly import client as fly_client
+from langflow.services.adapters.deployment.fly import service as fly_service
 from langflow.services.adapters.deployment.fly.client import (
     DeployedLangflowClient,
     FlyMachinesClient,
@@ -35,6 +36,7 @@ from langflow.services.adapters.deployment.fly.service import (
 from lfx.services.adapters.deployment.exceptions import (
     AuthenticationError,
     AuthorizationError,
+    DeploymentError,
     DeploymentNotFoundError,
     DeploymentTimeoutError,
     InvalidContentError,
@@ -68,7 +70,11 @@ class FakeFly:
         self.valid_token = "Bearer good-token"  # noqa: S105 - a fake token for the fake API
         self.fail_machine_create = False
         self.rate_limit_next = 0
-        self.lose_app_create_response = False
+        self.lose_app_create_response = 0
+        self.app_create_bodies: list[dict[str, Any]] = []
+        self.lease_holder: str | None = None
+        self.unpublished_images: set[str] = set()
+        self.lease_requests: list[tuple[str, str | None]] = []
         self.app_list_queries: list[dict[str, str]] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -83,11 +89,23 @@ class FakeFly:
             self.app_list_queries.append(dict(request.url.params))
             return httpx.Response(200, json={"apps": [{"name": name} for name in self.apps]})
         if parts == ["apps"] and request.method == "POST":
-            if body["name"] in self.apps:
+            self.app_create_bodies.append(body)
+            existing = self.apps.get(body["name"])
+            replay = existing is not None and existing["key"] and existing["key"] == body.get("idempotency_key")
+            if existing is not None and not replay:
                 return httpx.Response(422, json={"error": "Name has already been taken"})
-            self.apps[body["name"]] = {"org": body["org_slug"], "secrets": {}, "machines": [], "ips": []}
+            if existing is None:
+                self.apps[body["name"]] = {
+                    "org": body["org_slug"],
+                    "key": body.get("idempotency_key"),
+                    "secrets": {},
+                    "machines": [],
+                    "volumes": [],
+                    "ips": [],
+                }
             if self.lose_app_create_response:
                 # The app exists, but the caller never hears back.
+                self.lose_app_create_response -= 1
                 message = "no answer"
                 raise httpx.ReadTimeout(message, request=request)
             return httpx.Response(201, json={})
@@ -95,6 +113,11 @@ class FakeFly:
         app = self.apps.get(parts[1]) if len(parts) > 1 else None
         if app is None:
             return httpx.Response(404, json={"error": "app not found"})
+        if len(parts) == 2 and request.method == "GET":
+            return httpx.Response(
+                200,
+                json={"name": parts[1], "machine_count": len(app["machines"]), "volume_count": len(app["volumes"])},
+            )
         if len(parts) == 2 and request.method == "DELETE":
             del self.apps[parts[1]]
             return httpx.Response(202, json={})
@@ -104,11 +127,16 @@ class FakeFly:
         if parts[2:] == ["secrets"]:
             app["secrets"].update(body["values"])
             return httpx.Response(200, json={"version": 7})
+        if parts[2:] == ["volumes"] and request.method == "GET":
+            return httpx.Response(200, json=app["volumes"])
         if parts[2:] == ["volumes"]:
+            app["volumes"].append({"id": "vol_1", "name": body["name"]})
             return httpx.Response(201, json={"id": "vol_1"})
         if parts[2:] == ["machines"] and request.method == "POST":
             if self.fail_machine_create:
                 return httpx.Response(500, json={"error": "no capacity"})
+            if body["config"]["image"] in self.unpublished_images:
+                return httpx.Response(400, json={"error": "failed to get manifest: MANIFEST_UNKNOWN: unknown tag"})
             machine = {
                 "id": "m1",
                 "state": "started",
@@ -121,6 +149,20 @@ class FakeFly:
             return httpx.Response(200, json=machine)
         if parts[2:] == ["machines"] and request.method == "GET":
             return httpx.Response(200, json=app["machines"])
+        nonce = request.headers.get("fly-machine-lease-nonce")
+        if parts[2:] == ["machines", "m1", "lease"]:
+            self.lease_requests.append((request.method, nonce))
+            if self.lease_holder is not None and nonce != self.lease_holder:
+                return httpx.Response(409, json={"message": "machine ID m1 lease currently held by someone"})
+            if request.method == "DELETE":
+                self.lease_holder = None
+                return httpx.Response(200, json={"status": "success"})
+            self.lease_holder = self.lease_holder or f"nonce-{len(self.lease_requests)}"
+            return httpx.Response(201, json={"status": "success", "data": {"nonce": self.lease_holder}})
+        gated = parts[2:4] == ["machines", "m1"] and parts[4:] in (["start"], ["exec"])
+        if gated and self.lease_holder is not None and nonce != self.lease_holder:
+            # Fly refuses these to anyone but the holder of the lease. Metadata is not covered by it.
+            return httpx.Response(409, json={"error": "aborted: machine ID m1 lease currently held by someone"})
         if parts[2:] == ["machines", "m1", "metadata"]:
             if self.rate_limit_next:
                 self.rate_limit_next -= 1
@@ -216,6 +258,9 @@ def _fast_boot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fly_client, "BOOT_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr(fly_client, "BOOT_POLL_INTERVAL_SECONDS", 0.01)
     monkeypatch.setattr(fly_client, "RATE_LIMIT_BACKOFF_SECONDS", 0.001)
+    monkeypatch.setattr(fly_client, "LEASE_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(fly_client, "LEASE_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(fly_service, "APP_CREATE_RETRY_SECONDS", 0.001)
     defaults = (0.05, 0.01)
     monkeypatch.setattr(
         DeployedLangflowClient.wait_until_healthy,
@@ -383,10 +428,49 @@ async def test_create_rejects_unknown_provider_data(service):
 
 
 async def test_create_removes_the_app_when_fly_never_answers_the_create_call(service, fly):
-    fly.lose_app_create_response = True
+    fly.lose_app_create_response = 10
     with pytest.raises(DeploymentTimeoutError):
         await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
     assert fly.apps == {}
+
+
+async def test_a_lost_answer_to_create_is_retried_with_the_same_key(service, fly):
+    fly.lose_app_create_response = 1
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    # The second try got the app the first one made, not "name taken", and nothing was made twice.
+    assert list(fly.apps) == [str(created.id)]
+    keys = [body["idempotency_key"] for body in fly.app_create_bodies]
+    assert len(keys) == 2
+    assert keys[0] == keys[1]
+    assert keys[0]
+
+
+async def test_create_never_removes_an_app_that_was_already_there(service, fly, monkeypatch):
+    theirs = {"org": "acme", "key": None, "secrets": {}, "machines": [], "volumes": [], "ips": []}
+    monkeypatch.setattr(fly_service, "build_app_name", lambda _name: "lf-taken-000000")
+    fly.apps["lf-taken-000000"] = theirs
+    with pytest.raises(ResourceConflictError):
+        await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    assert fly.apps == {"lf-taken-000000": theirs}
+
+
+async def test_an_app_fly_never_confirmed_is_only_removed_when_it_is_empty(service, fly, monkeypatch):
+    monkeypatch.setattr(fly_service, "build_app_name", lambda _name: "lf-unsure-000000")
+    fly.lose_app_create_response = 10
+
+    original = fly.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        app = fly.apps.get("lf-unsure-000000")
+        if app is not None and not app["volumes"]:
+            # Someone else's work shows up in the app before the cleanup looks at it.
+            app["volumes"].append({"id": "vol_x", "name": "theirs"})
+        return original(request)
+
+    fly.handler = handler
+    with pytest.raises(DeploymentTimeoutError):
+        await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    assert "lf-unsure-000000" in fly.apps
 
 
 def test_an_endpoint_name_never_looks_like_a_flow_id():
@@ -399,7 +483,14 @@ async def test_an_untagged_machine_is_never_read_or_written(service, fly):
     app_name = str(created.id)
     stranger = {"id": "m0", "state": "started", "region": "iad", "config": {"metadata": {}}, "checks": []}
     fly.apps[app_name]["machines"].insert(0, stranger)
-    fly.apps["lf-manual"] = {"org": "personal", "secrets": {}, "machines": [dict(stranger)], "ips": []}
+    fly.apps["lf-manual"] = {
+        "org": "personal",
+        "key": None,
+        "secrets": {},
+        "machines": [dict(stranger)],
+        "volumes": [],
+        "ips": [],
+    }
 
     listed = await service.list(user_id=USER, db=None)
     assert [deployment.id for deployment in listed.deployments] == [app_name]
@@ -748,6 +839,32 @@ async def test_delete_removes_the_app_and_a_second_delete_is_not_found(service, 
         await service.delete(user_id=USER, deployment_id=str(created.id), db=None)
 
 
+async def test_delete_leaves_an_app_of_the_same_name_that_langflow_did_not_create(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    # The app was deleted outside Langflow and its name was used again for something else.
+    stranger = {"id": "m9", "state": "started", "region": "iad", "config": {"metadata": {}}, "checks": []}
+    fly.apps[app_name] = {"org": "acme", "key": None, "secrets": {}, "machines": [stranger], "volumes": [], "ips": []}
+    # Langflow is told its deployment is gone, so it drops its record. The app is not touched.
+    with pytest.raises(DeploymentNotFoundError):
+        await service.delete(user_id=USER, deployment_id=app_name, db=None)
+    assert app_name in fly.apps
+
+    fly.apps[app_name]["machines"] = []
+    with pytest.raises(DeploymentNotFoundError):
+        await service.delete(user_id=USER, deployment_id=app_name, db=None)
+    assert app_name in fly.apps
+
+
+async def test_delete_removes_its_app_even_after_the_machine_was_destroyed_by_hand(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    fly.apps[app_name]["machines"] = []
+    # The volume the adapter made is still there, and is still billed: the app is ours to remove.
+    await service.delete(user_id=USER, deployment_id=app_name, db=None)
+    assert fly.apps == {}
+
+
 async def test_verify_credentials_checks_the_token_against_the_organization(fly, server):
     service = _Service(fly, server)
 
@@ -849,3 +966,221 @@ async def test_two_updates_at_once_cannot_remove_the_last_two_flows(service, ser
     results = await asyncio.gather(remove(first), remove(second), return_exceptions=True)
     assert sum(isinstance(result, InvalidDeploymentOperationError) for result in results) == 1
     assert len(server.flows) == 1
+
+
+# --- reads that cannot be trusted, cold starts, toolbar rollback -----------------------------------
+
+
+@pytest.mark.parametrize("damaged", [None, "", "not json", "{}", "[]", '[{"n":"no id or endpoint"}]'])
+async def test_a_missing_or_damaged_flow_record_reads_as_unknown_not_empty(service, fly, damaged):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    metadata = fly.apps[app_name]["machines"][0]["config"]["metadata"]
+    if damaged is None:
+        del metadata[METADATA_FLOWS]
+    else:
+        metadata[METADATA_FLOWS] = damaged
+
+    item = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    assert item.provider_data["flows"] == []
+    assert item.provider_data["flows_readable"] is False
+    listed = await service.list(user_id=USER, db=None)
+    assert [deployment.provider_data["flows_readable"] for deployment in listed.deployments] == [False]
+    # Langflow drops the attachments of snapshots this call does not return, so it must not answer "none".
+    with pytest.raises(DeploymentError):
+        await service.list_snapshots(user_id=USER, db=None, params=SnapshotListParams(deployment_ids=[app_name]))
+
+
+async def test_flows_are_not_changed_while_their_record_is_unreadable(service, server, fly):
+    kept = _flow("One", "one")
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(kept))
+    app_name = str(created.id)
+    fly.apps[app_name]["machines"][0]["config"]["metadata"][METADATA_FLOWS] = "not json"
+    with pytest.raises(InvalidDeploymentOperationError):
+        await service.update(
+            user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(upsert_flows=[_flow("Two", "two")])
+        )
+    assert set(server.flows) == {kept["flow_id"]}
+    # A rollback names every flow, so it may rebuild the record.
+    await service.update(
+        user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(replace_flows=True, upsert_flows=[kept])
+    )
+    item = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    assert item.provider_data["flows_readable"] is True
+
+
+async def test_run_waits_for_the_server_after_waking_the_machine(service, fly, server):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    fly.apps[app_name]["machines"][0]["state"] = "suspended"
+    # The Machine starts, but Langflow inside it never answers its health check.
+    server.healthy = False
+    with pytest.raises(DeploymentTimeoutError):
+        await service.create_execution(
+            user_id=USER, db=None, payload=ExecutionCreate(deployment_id=app_name, provider_data={"input_value": "hi"})
+        )
+    assert server.runs == []
+
+
+async def test_a_failed_toolbar_update_puts_the_old_version_back(service, server, fly):
+    flow = _flow()
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(flow))
+    snapshot_id = created.provider_result["flows"][0]["snapshot_id"]
+    before = dict(server.flows[flow["flow_id"]])
+    artifact = BaseFlowArtifact(
+        id=flow["flow_id"],
+        name="Echo",
+        description=None,
+        data={"nodes": [{"id": "new"}], "edges": []},
+        provider_data={"source_ref": str(uuid4())},
+    )
+    # Fly refuses to record the new version, the last step, on every try.
+    fly.rate_limit_next = 10
+    with pytest.raises(RateLimitError):
+        await service.update_snapshot(user_id=USER, db=None, snapshot_id=snapshot_id, flow_artifact=artifact)
+    assert server.flows[flow["flow_id"]] == before
+    item = await service.get(user_id=USER, deployment_id=str(created.id), db=None)
+    assert [bound["source_ref"] for bound in item.provider_data["flows"]] == [flow["source_ref"]]
+
+
+# --- one change at a time across workers, restart policy, image ------------------------------------
+
+
+async def test_an_update_holds_the_fly_lease_while_it_runs_and_gives_it_back(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    fly.apps[app_name]["machines"][0]["state"] = "suspended"
+    await service.update(
+        user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(upsert_flows=[_flow("Two", "two")])
+    )
+    # Taken first, given back last. Waking the Machine and reading its key went through, so they carried the lease.
+    assert [method for method, _nonce in fly.lease_requests] == ["POST", "DELETE"]
+    assert fly.lease_requests[-1][1]
+    assert fly.lease_holder is None
+    assert fly.apps[app_name]["machines"][0]["state"] == "started"
+
+
+async def test_a_failed_update_gives_the_lease_back(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    with pytest.raises(InvalidDeploymentOperationError):
+        await service.update(
+            user_id=USER,
+            deployment_id=str(created.id),
+            db=None,
+            payload=_update_payload(remove_flow_ids=[created.provider_result["flows"][0]["flow_id"]]),
+        )
+    assert fly.lease_holder is None
+
+
+async def test_a_deployment_another_worker_is_changing_is_not_changed(service, fly):
+    flow = _flow()
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(flow))
+    app_name = str(created.id)
+    before = dict(fly.apps[app_name]["machines"][0]["config"]["metadata"])
+    # Another Langflow worker, in another process, holds the lease.
+    fly.lease_holder = "another-worker"
+    with pytest.raises(ResourceConflictError, match="Another change"):
+        await service.update(user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(display_name="X"))
+    artifact = BaseFlowArtifact(id=flow["flow_id"], name="Echo", description=None, data={"nodes": [], "edges": []})
+    with pytest.raises(ResourceConflictError, match="Another change"):
+        await service.update_snapshot(
+            user_id=USER,
+            db=None,
+            snapshot_id=created.provider_result["flows"][0]["snapshot_id"],
+            flow_artifact=artifact,
+        )
+    assert fly.apps[app_name]["machines"][0]["config"]["metadata"] == before
+    assert fly.lease_holder == "another-worker"
+
+
+async def test_a_change_waits_for_a_lease_that_is_about_to_be_free(service, fly, monkeypatch):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    monkeypatch.setattr(fly_client, "LEASE_WAIT_SECONDS", 5)
+    fly.lease_holder = "another-worker"
+
+    async def other_worker_finishes() -> None:
+        await asyncio.sleep(0.03)
+        fly.lease_holder = None
+
+    finishing = asyncio.create_task(other_worker_finishes())
+    await service.update(user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(display_name="Mine"))
+    await finishing
+    item = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    assert item.provider_data["display_name"] == "Mine"
+
+
+async def test_the_machine_restarts_on_failure_only(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    (machine,) = fly.apps[str(created.id)]["machines"]
+    assert machine["config"]["restart"] == {"policy": "on-failure"}
+
+
+async def test_the_deployed_image_is_the_release_this_langflow_runs(service, fly, monkeypatch):
+    monkeypatch.setattr("langflow.utils.version.get_version_info", lambda: {"version": "1.2.3"})
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    assert fly.apps[str(created.id)]["machines"][0]["config"]["image"] == "langflowai/langflow:1.2.3"
+
+
+@pytest.mark.parametrize("version", ["1.2.3.dev4", "", "1.2.3rc1"])
+def test_a_build_with_no_image_of_its_own_deploys_latest(monkeypatch, version):
+    monkeypatch.setattr("langflow.utils.version.get_version_info", lambda: {"version": version})
+    assert fly_service.langflow_image() == "langflowai/langflow:latest"
+
+
+async def test_a_release_whose_image_is_not_published_yet_deploys_latest(service, fly, monkeypatch):
+    monkeypatch.setattr("langflow.utils.version.get_version_info", lambda: {"version": "9.9.9"})
+    fly.unpublished_images = {"langflowai/langflow:9.9.9"}
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    assert fly.apps[str(created.id)]["machines"][0]["config"]["image"] == "langflowai/langflow:latest"
+
+
+async def test_an_image_chosen_by_the_operator_is_never_swapped(service, fly, monkeypatch):
+    monkeypatch.setattr(fly_service, "FLY_LANGFLOW_IMAGE_OVERRIDE", "registry.example.com/langflow:custom")
+    fly.unpublished_images = {"registry.example.com/langflow:custom"}
+    with pytest.raises(InvalidContentError):
+        await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    assert fly.apps == {}
+
+
+async def test_a_rename_leaves_an_unreadable_flow_record_as_it_is(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    metadata = fly.apps[app_name]["machines"][0]["config"]["metadata"]
+    damaged = metadata[METADATA_FLOWS][:-5]
+    metadata[METADATA_FLOWS] = damaged
+    await service.update(user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(display_name="New"))
+    assert metadata[METADATA_FLOWS] == damaged
+    assert metadata["langflow_display_name"] == "New"
+
+
+async def test_a_long_change_keeps_renewing_its_lease(service, fly, server, monkeypatch):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    monkeypatch.setattr(fly_client, "LEASE_RENEW_SECONDS", 0.01)
+    original = server.handler
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            # Loading the flow outlasts several renewal intervals.
+            await asyncio.sleep(0.08)
+        return original(request)
+
+    monkeypatch.setattr(
+        service,
+        "_server_client",
+        lambda *, app_name, api_key: DeployedLangflowClient(
+            base_url=f"https://{app_name}.fly.dev", api_key=api_key, transport=httpx.MockTransport(slow)
+        ),
+    )
+    await service.update(
+        user_id=USER,
+        deployment_id=str(created.id),
+        db=None,
+        payload=_update_payload(upsert_flows=[_flow("Two", "two")]),
+    )
+    renewals = [nonce for method, nonce in fly.lease_requests[1:] if method == "POST"]
+    assert len(renewals) >= 2
+    # A renewal names the lease it extends. Without the nonce Fly would treat it as a rival and refuse it.
+    assert set(renewals) == {fly.lease_requests[-1][1]}
+    assert fly.lease_requests[-1][0] == "DELETE"
+    assert fly.lease_holder is None

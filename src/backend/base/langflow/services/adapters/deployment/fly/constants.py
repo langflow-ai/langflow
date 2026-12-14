@@ -16,9 +16,11 @@ FLY_MACHINES_API_URL = "https://api.machines.dev"
 FLY_DEFAULT_ORG_SLUG = "personal"
 FLY_DEFAULT_REGION = "iad"
 
-# The deployed server is the stock Langflow image. Override the tag to pin the
-# server to the version of the Langflow that builds the flows.
-FLY_LANGFLOW_IMAGE = os.getenv("LANGFLOW_FLY_DEPLOYMENT_IMAGE", "langflowai/langflow:latest")
+# The deployed server is the stock Langflow image, at the version of the Langflow
+# that builds the flows. Set LANGFLOW_FLY_DEPLOYMENT_IMAGE to use another image.
+FLY_LANGFLOW_IMAGE_REPOSITORY = "langflowai/langflow"
+FLY_LANGFLOW_IMAGE_FALLBACK = f"{FLY_LANGFLOW_IMAGE_REPOSITORY}:latest"
+FLY_LANGFLOW_IMAGE_OVERRIDE = os.getenv("LANGFLOW_FLY_DEPLOYMENT_IMAGE", "").strip() or None
 FLY_LANGFLOW_INTERNAL_PORT = 7860
 FLY_LANGFLOW_DATA_PATH = "/app/data"
 FLY_VOLUME_NAME = "langflow_data"
@@ -54,3 +56,15 @@ REQUEST_TIMEOUT_SECONDS = 60
 RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_BACKOFF_SECONDS = 1.5
 RUN_TIMEOUT_SECONDS = 300
+# A Machine lease is the lock on a deployment while it is changed. Every Langflow
+# worker asks Fly for it, so it holds across processes and hosts. It is renewed
+# while the change runs and runs out by itself if the worker dies.
+LEASE_TTL_SECONDS = 60
+LEASE_RENEW_SECONDS = 20
+# How long a call waits for a lease held by someone else before it gives up.
+LEASE_WAIT_SECONDS = 30
+LEASE_POLL_SECONDS = 2
+LEASE_NONCE_HEADER = "fly-machine-lease-nonce"
+# Lost answers to "create app" are retried with the same idempotency key.
+APP_CREATE_RETRIES = 2
+APP_CREATE_RETRY_SECONDS = 2

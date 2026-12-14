@@ -196,6 +196,7 @@ export function buildFlyDeploymentPayload({
   isDeploymentNameValid,
   projectId,
   providerId,
+  region,
   removedFlowIds,
   selectedVersionByFlow,
 }: {
@@ -205,6 +206,8 @@ export function buildFlyDeploymentPayload({
   isDeploymentNameValid: boolean;
   projectId?: string;
   providerId: string;
+  /** Fly.io region code. Blank lets the server pick its default. */
+  region?: string;
   removedFlowIds: Set<string>;
   selectedVersionByFlow: Map<string, SelectedFlowVersion>;
 }): FlyDeploymentCreateRequest {
@@ -222,6 +225,7 @@ export function buildFlyDeploymentPayload({
     provider_data: {
       display_name: deploymentName.trim(),
       flow_version_ids: flowVersionIds,
+      ...(region?.trim() ? { region: region.trim().toLowerCase() } : {}),
     },
   };
 }

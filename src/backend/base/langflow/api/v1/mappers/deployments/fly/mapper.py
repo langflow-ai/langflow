@@ -509,6 +509,27 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
             )
         return bindings
 
+    def format_conflict_detail(
+        self,
+        raw_message: str,
+        *,
+        resource: str | None = None,
+        resource_name: str | None = None,
+    ) -> str:
+        if resource == "deployment":
+            # The adapter's own wording: another worker is changing this deployment right now.
+            return raw_message
+        return super().format_conflict_detail(raw_message, resource=resource, resource_name=resource_name)
+
+    def extract_unverifiable_resource_keys(self, provider_view: DeploymentListResult) -> set[str]:
+        return {
+            str(deployment.id)
+            for deployment in provider_view.deployments
+            if not self._parse_item(
+                deployment.provider_data, operation="reading deployment list item metadata"
+            ).flows_readable
+        }
+
     def extract_list_item_provider_data(self, provider_view: DeploymentListResult) -> dict[str, dict[str, Any]]:
         return {
             str(deployment.id): self._item_provider_data(
@@ -523,6 +544,10 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
             item = self._parse_item(deployment.provider_data, operation="reading deployment list item metadata")
             metadata[str(deployment.id)] = {"display_name": item.display_name, "description": item.description}
         return metadata
+
+    def snapshot_bindings_unverifiable_for_get(self, get_result: DeploymentGetResult) -> bool:
+        item = self._parse_item(get_result.provider_data, operation="reading deployment metadata")
+        return not item.flows_readable
 
     def extract_snapshot_bindings_for_get(
         self,

@@ -125,6 +125,39 @@ def _mock_async_db() -> MagicMock:
 
 
 @pytest.mark.asyncio
+@patch(f"{MODULE}.count_deployment_attachments", new_callable=AsyncMock, return_value=2)
+@patch(f"{MODULE}.delete_unbound_attachments", new_callable=AsyncMock, return_value=0)
+async def test_get_sync_keeps_attachments_when_the_provider_could_not_report_bindings(mock_delete_unbound, mock_count):
+    """Unknown bindings are not empty bindings: nothing is deleted, and the session is not rolled back."""
+    from langflow.api.v1.mappers.deployments.helpers import sync_deployment_attachment_count_for_get
+
+    class _Unverifiable(_NoSnapshotBindingMapper):
+        def snapshot_bindings_unverifiable_for_get(self, get_result) -> bool:
+            _ = get_result
+            return True
+
+        def extract_snapshot_bindings_for_get(self, get_result, *, resource_key) -> list[Any]:
+            _ = (get_result, resource_key)
+            return []
+
+    db = _mock_async_db()
+    db.rollback = AsyncMock()
+    count = await sync_deployment_attachment_count_for_get(
+        deployment_mapper=_Unverifiable(),
+        provider_deployment=SimpleNamespace(provider_data={}),
+        deployment=_mock_deployment_row("rk-1"),
+        provider_key="fly",
+        user_id=uuid4(),
+        db=db,
+    )
+
+    assert count == 2
+    mock_delete_unbound.assert_not_awaited()
+    db.rollback.assert_not_awaited()
+    mock_count.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 @patch(f"{MODULE}.update_deployment_metadata", new_callable=AsyncMock)
 async def test_sync_deployment_display_metadata_passes_provider_metadata(mock_update_metadata):
     from langflow.api.v1.mappers.deployments.helpers import sync_deployment_display_metadata
@@ -395,6 +428,54 @@ class TestListDeploymentsSynced:
         assert total == 2
         assert provider_data_by_resource_key == {}
         mock_delete_unbound.assert_awaited_once()
+        mock_count.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @patch(f"{MODULE}.count_deployments_by_provider", new_callable=AsyncMock, return_value=2)
+    @patch(f"{MODULE}.count_attachments_by_deployment_ids", new_callable=AsyncMock)
+    @patch(f"{MODULE}.delete_unbound_attachments", new_callable=AsyncMock, return_value=0)
+    @patch(f"{MODULE}.fetch_provider_resource_keys", new_callable=AsyncMock)
+    @patch(f"{MODULE}.list_deployments_page", new_callable=AsyncMock)
+    async def test_leaves_attachments_alone_when_the_provider_could_not_report_bindings(
+        self,
+        mock_list,
+        mock_fetch,
+        mock_delete_unbound,
+        mock_count_attachments,
+        mock_count,
+    ):
+        """Unknown bindings are not empty bindings: that deployment is left out of the stale-attachment delete."""
+        owner_id = uuid4()
+        row1 = _mock_deployment_row("rk-1", user_id=owner_id)
+        row2 = _mock_deployment_row("rk-2", user_id=owner_id)
+        mock_list.side_effect = [[(row1, 1, []), (row2, 1, [])], []]
+        mock_fetch.return_value = (
+            {"rk-1", "rk-2"},
+            _mock_provider_view([SimpleNamespace(id="rk-1"), SimpleNamespace(id="rk-2")]),
+        )
+        mock_count_attachments.return_value = {row1.id: 1, row2.id: 1}
+
+        class _Rk2Unverifiable(_NoSnapshotBindingMapper):
+            def extract_unverifiable_resource_keys(self, provider_view):
+                _ = provider_view
+                return {"rk-2"}
+
+        from langflow.api.v1.mappers.deployments.helpers import list_deployments_synced
+
+        accepted, _, _ = await list_deployments_synced(
+            deployment_adapter=AsyncMock(),
+            deployment_mapper=_Rk2Unverifiable(),
+            user_id=(_uid := uuid4()),
+            row_owner_id=_uid,
+            provider_id=uuid4(),
+            db=_mock_async_db(),
+            page=1,
+            size=10,
+            deployment_type=None,
+        )
+
+        assert [row for row, _, _ in accepted] == [row1, row2]
+        assert mock_delete_unbound.await_args.kwargs["deployment_ids"] == [row1.id]
         mock_count.assert_awaited_once()
 
     @pytest.mark.asyncio

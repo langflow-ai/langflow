@@ -92,6 +92,9 @@ interface DeploymentStepperContextType {
   isDeploymentNameValid: boolean;
   hasDeploymentNameFormatError: boolean;
   deploymentDescription: string;
+  /** Fly.io only: region code for a new deployment. Blank means the default. */
+  flyRegion: string;
+  setFlyRegion: (region: string) => void;
   setDeploymentDescription: (description: string) => void;
   selectedLlm: string;
   setSelectedLlm: (llm: string) => void;
@@ -167,6 +170,7 @@ export function DeploymentStepperProvider({
   const [deploymentDescription, setDeploymentDescription] = useState(
     editingDeployment?.description ?? "",
   );
+  const [flyRegion, setFlyRegion] = useState("");
   const [selectedLlm, setSelectedLlm] = useState(
     initialState?.initialLlm ?? "",
   );
@@ -448,6 +452,7 @@ export function DeploymentStepperProvider({
         isDeploymentNameValid,
         projectId: initialState?.projectId,
         providerId,
+        region: flyRegion,
         removedFlowIds,
         selectedVersionByFlow,
       }),
@@ -455,6 +460,7 @@ export function DeploymentStepperProvider({
       deploymentDescription,
       deploymentName,
       deploymentType,
+      flyRegion,
       initialState?.projectId,
       isDeploymentNameValid,
       removedFlowIds,
@@ -541,6 +547,8 @@ export function DeploymentStepperProvider({
       hasDeploymentNameFormatError,
       deploymentDescription,
       setDeploymentDescription,
+      flyRegion,
+      setFlyRegion,
       selectedLlm,
       setSelectedLlm,
       initialFlowId: initialState?.initialFlowId ?? null,
@@ -585,6 +593,7 @@ export function DeploymentStepperProvider({
       isDeploymentNameValid,
       hasDeploymentNameFormatError,
       deploymentDescription,
+      flyRegion,
       selectedLlm,
       connections,
       selectedVersionByFlow,

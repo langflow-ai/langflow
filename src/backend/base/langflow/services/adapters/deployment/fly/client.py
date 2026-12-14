@@ -7,6 +7,8 @@ talks to the Langflow server that runs inside a deployment.
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
@@ -15,6 +17,7 @@ from lfx.services.adapters.deployment.exceptions import (
     AuthorizationError,
     CredentialResolutionError,
     DeploymentError,
+    DeploymentServiceError,
     DeploymentTimeoutError,
     InvalidContentError,
     RateLimitError,
@@ -30,6 +33,11 @@ from langflow.services.adapters.deployment.fly.constants import (
     FLY_DEFAULT_ORG_SLUG,
     FLY_MACHINES_API_URL,
     HEALTH_CHECK_PATH,
+    LEASE_NONCE_HEADER,
+    LEASE_POLL_SECONDS,
+    LEASE_RENEW_SECONDS,
+    LEASE_TTL_SECONDS,
+    LEASE_WAIT_SECONDS,
     MACHINE_STATE_STARTED,
     RATE_LIMIT_BACKOFF_SECONDS,
     RATE_LIMIT_RETRIES,
@@ -47,6 +55,8 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlmodel.ext.asyncio.session import AsyncSession as SQLModelAsyncSession
     from typing_extensions import Self
+
+logger = logging.getLogger(__name__)
 
 HTTP_UNAUTHORIZED = 401
 HTTP_FORBIDDEN = 403
@@ -73,6 +83,13 @@ def _error_text(response: httpx.Response) -> str:
     return str(body)[:300]
 
 
+_LEASE_HELD_MARKER = "lease currently held"
+
+
+def _lease_is_held(response: httpx.Response) -> bool:
+    return response.status_code == HTTP_CONFLICT and _LEASE_HELD_MARKER in _error_text(response).lower()
+
+
 def raise_for_fly_response(response: httpx.Response, *, action: str, resource: str | None = None) -> None:
     """Translate a failed HTTP response into the framework's deployment errors."""
     status_code = response.status_code
@@ -89,6 +106,9 @@ def raise_for_fly_response(response: httpx.Response, *, action: str, resource: s
     if status_code == HTTP_NOT_FOUND:
         raise ResourceNotFoundError(message, resource_id=resource)
     lowered = detail.lower()
+    if status_code == HTTP_CONFLICT and _LEASE_HELD_MARKER in lowered:
+        message = "Another change to this deployment is in progress. Try again in a moment."
+        raise ResourceConflictError(message, resource="deployment", resource_name=resource)
     if status_code == HTTP_CONFLICT or any(marker in lowered for marker in _NAME_TAKEN_MARKERS):
         raise ResourceConflictError(message, resource="app", resource_name=resource)
     if status_code == HTTP_TOO_MANY_REQUESTS:
@@ -124,8 +144,11 @@ class FlyMachinesClient:
             timeout=REQUEST_TIMEOUT_SECONDS,
             transport=transport,
         )
+        self._lease: tuple[str, str, str] | None = None
+        self._lease_keeper: asyncio.Task[None] | None = None
 
     async def aclose(self) -> None:
+        await self.release_lease()
         await self._client.aclose()
 
     async def __aenter__(self) -> Self:
@@ -144,18 +167,29 @@ class FlyMachinesClient:
         json: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> Any:
-        for attempt in range(RATE_LIMIT_RETRIES + 1):
+        headers = None
+        if self._lease is not None and f"/machines/{self._lease[1]}" in path:
+            headers = {LEASE_NONCE_HEADER: self._lease[2]}
+        attempt = 0
+        lease_deadline = time.monotonic() + LEASE_WAIT_SECONDS
+        while True:
             try:
-                response = await self._client.request(method, path, json=json, params=params)
+                response = await self._client.request(method, path, json=json, params=params, headers=headers)
             except httpx.TimeoutException as exc:
                 msg = f"Fly.io timed out while {action}."
                 raise DeploymentTimeoutError(msg, cause=exc) from exc
             except httpx.HTTPError as exc:
                 msg = f"Could not reach Fly.io while {action}."
                 raise ServiceUnavailableError(msg, cause=exc) from exc
-            if response.status_code != HTTP_TOO_MANY_REQUESTS or attempt == RATE_LIMIT_RETRIES:
-                break
-            await asyncio.sleep(RATE_LIMIT_BACKOFF_SECONDS * (attempt + 1))
+            if response.status_code == HTTP_TOO_MANY_REQUESTS and attempt < RATE_LIMIT_RETRIES:
+                attempt += 1
+                await asyncio.sleep(RATE_LIMIT_BACKOFF_SECONDS * attempt)
+                continue
+            if _lease_is_held(response) and time.monotonic() < lease_deadline:
+                # Another worker is changing this deployment. Changes are short, so wait for it.
+                await asyncio.sleep(LEASE_POLL_SECONDS)
+                continue
+            break
         raise_for_fly_response(response, action=action, resource=resource)
         if not response.content.strip():
             return None
@@ -174,11 +208,15 @@ class FlyMachinesClient:
         )
         return list((body or {}).get("apps") or [])
 
-    async def create_app(self, name: str) -> dict[str, Any]:
+    async def create_app(self, name: str, *, idempotency_key: str | None = None) -> dict[str, Any]:
+        """Create the app. With a key, sending the same call again returns the app the first one made."""
+        body = {"name": name, "org_slug": self.org_slug}
+        if idempotency_key:
+            body["idempotency_key"] = idempotency_key
         return await self._request(
             "POST",
             "/apps",
-            json={"name": name, "org_slug": self.org_slug},
+            json=body,
             action="creating the app",
             resource=name,
         )
@@ -217,6 +255,65 @@ class FlyMachinesClient:
         return await self._request(
             "POST", f"/apps/{name}/machines", json=machine, action="creating the Machine", resource=name
         )
+
+    async def list_volumes(self, name: str) -> list[dict[str, Any]]:
+        return list(await self._request("GET", f"/apps/{name}/volumes", action="listing volumes", resource=name) or [])
+
+    async def acquire_lease(self, name: str, machine_id: str) -> None:
+        """Take the lock on a deployment. It is held until ``release_lease`` or ``aclose``.
+
+        Fly gives one caller at a time a lease on a Machine and refuses the
+        others, whichever worker or host they run on. A lease held by someone
+        else is waited for, then reported as a conflict.
+        """
+        body = await self._request(
+            "POST",
+            f"/apps/{name}/machines/{machine_id}/lease",
+            json={"ttl": LEASE_TTL_SECONDS, "description": "Langflow is changing this deployment"},
+            action="locking the deployment",
+            resource=name,
+        )
+        nonce = str(((body or {}).get("data") or {}).get("nonce") or "")
+        if not nonce:
+            msg = "Fly.io did not return a lease for the deployment."
+            raise DeploymentError(msg, error_code="deployment_error")
+        self._lease = (name, machine_id, nonce)
+        self._lease_keeper = asyncio.create_task(self._keep_lease(name, machine_id))
+
+    async def _keep_lease(self, name: str, machine_id: str) -> None:
+        """Renew the lease while the change runs, so a short lease is enough and a dead worker frees it soon."""
+        while True:
+            await asyncio.sleep(LEASE_RENEW_SECONDS)
+            try:
+                await self._request(
+                    "POST",
+                    f"/apps/{name}/machines/{machine_id}/lease",
+                    json={"ttl": LEASE_TTL_SECONDS},
+                    action="renewing the lock on the deployment",
+                    resource=name,
+                )
+            except DeploymentServiceError:
+                logger.warning("Could not renew the lease on Fly deployment %s", name, exc_info=True)
+
+    async def release_lease(self) -> None:
+        if self._lease_keeper is not None:
+            self._lease_keeper.cancel()
+            self._lease_keeper = None
+        if self._lease is None:
+            return
+        name, machine_id, _nonce = self._lease
+        try:
+            await self._request(
+                "DELETE",
+                f"/apps/{name}/machines/{machine_id}/lease",
+                action="unlocking the deployment",
+                resource=name,
+            )
+        except DeploymentServiceError:
+            # It runs out by itself within LEASE_TTL_SECONDS.
+            logger.warning("Could not release the lease on Fly deployment %s", name, exc_info=True)
+        finally:
+            self._lease = None
 
     async def list_machines(self, name: str) -> list[dict[str, Any]]:
         return list(
