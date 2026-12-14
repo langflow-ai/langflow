@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from lfx.services.adapters.deployment.exceptions import (
@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlmodel.ext.asyncio.session import AsyncSession as SQLModelAsyncSession
     from typing_extensions import Self
 
 HTTP_UNAUTHORIZED = 401
@@ -372,7 +373,8 @@ async def resolve_fly_client(*, user_id: UUID | str, db: AsyncSession) -> FlyMac
         raise CredentialResolutionError(message=msg)
     try:
         provider_account = await get_provider_account_by_id(
-            db,
+            # The adapter interface is typed with SQLAlchemy's session; Langflow passes SQLModel's subclass.
+            cast("SQLModelAsyncSession", db),
             provider_id=request_context.provider_id,
             user_id=user_id,
         )

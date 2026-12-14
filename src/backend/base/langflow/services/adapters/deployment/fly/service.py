@@ -101,6 +101,8 @@ from langflow.services.adapters.deployment.fly.payloads import (
 )
 
 if TYPE_CHECKING:
+    import builtins
+
     from lfx.services.adapters.deployment.schema import BaseFlowArtifact
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -460,8 +462,8 @@ class FlyDeploymentService(BaseDeploymentService):
         *,
         app_name: str,
         api_key: str,
-        flows: list[FlyFlowPayload],
-    ) -> list[FlyFlowBinding]:
+        flows: builtins.list[FlyFlowPayload],
+    ) -> builtins.list[FlyFlowBinding]:
         """Wait for the server to boot, then load each flow under its own id."""
         bindings: list[FlyFlowBinding] = []
         async with self._server_client(app_name=app_name, api_key=api_key) as server:
@@ -884,7 +886,7 @@ class FlyDeploymentService(BaseDeploymentService):
     ) -> SnapshotListResult:
         """List the flows loaded in the given deployments."""
         app_names = [str(deployment_id) for deployment_id in (params.deployment_ids or [])] if params else []
-        wanted_ids = set(params.snapshot_ids or []) if params else set()
+        wanted_ids = {str(snapshot_id) for snapshot_id in (params.snapshot_ids or [])} if params else set()
         # A snapshot id starts with the name of the app that holds it.
         app_names.extend(snapshot_id.split(":", 1)[0] for snapshot_id in wanted_ids if ":" in snapshot_id)
         app_names = list(dict.fromkeys(app_names))
