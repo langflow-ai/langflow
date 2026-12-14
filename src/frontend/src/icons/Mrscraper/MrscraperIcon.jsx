@@ -1,4 +1,7 @@
-const SvgMrscraperLogo = ({ isDark = false, ...props }) => {
+import { useDarkStore } from "@/stores/darkStore";
+
+const SvgMrscraperLogo = (props) => {
+  const isDark = useDarkStore((state) => state.dark);
   const fillColor = isDark ? "#5BE3F7" : "#1BD0EF";
 
   return (

@@ -24,6 +24,9 @@ const markdownEsmPackages = [
   "parse5",
   "property-information",
   "react-markdown",
+  // Prism AST generator behind react-syntax-highlighter; ESM-only and built on
+  // the same hastscript/parse-entities packages listed here.
+  "refractor",
   "rehype-(?:raw|sanitize)",
   "remark-(?:parse|rehype)",
   "space-separated-tokens",
@@ -60,7 +63,7 @@ module.exports = {
   ],
   testPathIgnorePatterns: ["/node_modules/", "test-utils.tsx"],
   transform: {
-    "^.+\\.(ts|tsx)$": "<rootDir>/transform-import-meta.js",
+    "^.+\\.(ts|tsx|jsx)$": "<rootDir>/transform-import-meta.js",
     // The unified/Markdown pipeline packages are ESM-only, so compile their
     // explicit dependency allowlist to CJS. This lets the sanitizer schema and
     // SanitizedMarkdown integration tests run the real pipeline rather than
