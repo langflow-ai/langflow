@@ -102,7 +102,7 @@ def set_value(value: object) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize(
-    "value", [1, 1.0, -0.0, 12345678901234567890123, 0.1, math.nan, math.inf, -math.inf, "é", None, True], ids=repr
+    "value", [1, 1.0, -0.0, -(2**63), 2**64 - 1, 0.1, math.nan, math.inf, -math.inf, "é", None, True], ids=repr
 )
 def test_values_come_back_as_given(value):
     state = ops.GraphState(FLOW)
@@ -115,9 +115,17 @@ def test_values_come_back_as_given(value):
 
 
 def test_numbers_come_back_as_json_loads_reads_their_text():
-    flow = b'{"nodes": [], "edges": [], "a": 1e2, "b": 1, "c": 1.0, "d": 123456789012345678901234567890}'
+    flow = b'{"nodes": [], "edges": [], "a": 1e2, "b": 1, "c": 1.0, "d": 18446744073709551615}'
     assert ops.GraphState(flow).to_dict() == json.loads(flow)
     assert [type(value) for value in ops.GraphState(flow).to_dict().values()][2:] == [float, int, float, int]
+
+
+@pytest.mark.parametrize("value", [-(2**63) - 1, 2**64])
+def test_python_integers_outside_the_64_bit_range_are_refused(value):
+    state = ops.GraphState(FLOW)
+    with pytest.raises(ops.EngineError, match="Use a string to keep its exact digits"):
+        state.apply(set_value(value))
+    assert state.to_dict() == FLOW
 
 
 def test_text_and_objects_give_the_same_results():

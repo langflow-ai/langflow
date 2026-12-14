@@ -10,8 +10,8 @@ repository.workspace = true
 
 [dependencies]
 serde = "1"
-# Parses JSON and prints doubles. arbitrary_precision keeps a number's exact text.
-serde_json = { version = "1", features = ["arbitrary_precision"] }
+# Preserve double precision when reading the engine's JSON output.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 indexmap = "2"
 hashbrown = { version = "0.17", default-features = false }

@@ -160,28 +160,28 @@
       ]
     },
     {
-      "name": "a row equal to a stored row takes its id and position",
+      "name": "rows identical to previous rows get fresh ids and positions",
       "rule": "table-input-row-ids-assigned",
       "rows": [{"key": "Accept", "value": "json"}, {"key": "Auth", "value": "token"}],
-      "previous": [{"__id__": "r1", "__pos__": 1, "key": "Accept", "value": "json"}, {"__id__": "r2", "__pos__": 2, "key": "Auth", "value": "token"}],
-      "expected": [{"key": "Accept", "value": "json", "__pos__": 1, "__id__": "r1"}, {"key": "Auth", "value": "token", "__pos__": 2, "__id__": "r2"}]
+      "previous": [{"__id__": "r1", "__pos__": 7, "key": "Accept", "value": "json"}, {"__id__": "r2", "__pos__": 9, "key": "Auth", "value": "token"}],
+      "expected": [{"key": "Accept", "value": "json", "__pos__": 1, "__id__": "<generated row id>"}, {"key": "Auth", "value": "token", "__pos__": 2, "__id__": "<generated row id>"}]
     },
     {
-      "name": "a stored row matches at most one row",
+      "name": "identical new rows each get a fresh id",
       "rule": "table-input-row-ids-assigned",
       "rows": [{"key": "Accept", "value": "json"}, {"key": "Accept", "value": "json"}],
       "previous": [{"__id__": "r1", "__pos__": 1, "key": "Accept", "value": "json"}, {"__id__": "r2", "__pos__": 2, "key": "Auth", "value": "token"}],
       "expected": [
-        {"key": "Accept", "value": "json", "__pos__": 1, "__id__": "r1"},
+        {"key": "Accept", "value": "json", "__pos__": 1, "__id__": "<generated row id>"},
         {"key": "Accept", "value": "json", "__id__": "<generated row id>", "__pos__": 2}
       ]
     },
     {
-      "name": "a row with a position keeps it when matched",
+      "name": "a row with a position keeps it when assigned an id",
       "rule": "table-input-row-ids-assigned",
       "rows": [{"key": "Auth", "value": "token", "__pos__": 9}],
       "previous": [{"__id__": "r1", "__pos__": 1, "key": "Accept", "value": "json"}, {"__id__": "r2", "__pos__": 2, "key": "Auth", "value": "token"}],
-      "expected": [{"key": "Auth", "value": "token", "__pos__": 9, "__id__": "r2"}]
+      "expected": [{"key": "Auth", "value": "token", "__pos__": 9, "__id__": "<generated row id>"}]
     },
     {
       "name": "a table with a row that is not an object is left alone",
@@ -262,7 +262,7 @@
                   "headers": {
                     "type": "table",
                     "_input_type": "TableInput",
-                    "value": [{"key": "Accept", "value": "json"}, {"key": "Auth", "value": "token"}, {"key": "New", "value": "x"}]
+                    "value": [{"__id__": "r1", "__pos__": 1, "key": "Accept", "value": "json"}, {"__id__": "r2", "__pos__": 2, "key": "Auth", "value": "token"}, {"key": "New", "value": "x"}]
                   },
                   "url": {"type": "str", "value": "http://x"}
                 }

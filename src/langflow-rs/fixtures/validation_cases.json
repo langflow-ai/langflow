@@ -1574,20 +1574,6 @@
       ]
     },
     {
-      "name": "a position must be finite",
-      "rule": "table-input-row-keys",
-      "flow_json": "{\"nodes\": [{\"id\": \"api\", \"data\": {\"node\": {\"template\": {\"headers\": {\"type\": \"table\", \"_input_type\": \"TableInput\", \"value\": [{\"__id__\": \"r1\", \"__pos__\": 1e400, \"key\": \"Accept\", \"value\": \"json\"}]}, \"url\": {\"type\": \"str\", \"value\": \"http://x\"}}}}}], \"edges\": []}",
-      "base": {"nodes": [], "edges": []},
-      "violations": [
-        {
-          "code": "TABLE_ROW_POS_INVALID",
-          "path": ["nodes", 0, "data", "node", "template", "headers", "value", 0, "__pos__"],
-          "message": "table row must have a finite numeric __pos__",
-          "resolution": "auto"
-        }
-      ]
-    },
-    {
       "name": "a row must be an object",
       "rule": "table-input-row-keys",
       "flow": {

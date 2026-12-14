@@ -9,6 +9,8 @@ The server and the editor use the same engine, through two thin bindings:
 
 The bindings hold no rules. Each binding function calls one function of `lfx_ops::bindings`, which takes JSON text or an already read value and returns a value. The browser binding takes and returns JSON text. The Python binding takes Python values, with `bytes` as JSON text, and returns Python values.
 
+The engine preserves integers from −2⁶³ through 2⁶⁴−1 exactly. On JSON input, integers outside that range round to doubles, a bare `-0` reads as `-0.0`, and numbers that overflow a double are rejected. The Python binding rejects `int` values outside the exact range. Quote oversized integers as strings to preserve their exact digits.
+
 ## Layout
 
 ```text
