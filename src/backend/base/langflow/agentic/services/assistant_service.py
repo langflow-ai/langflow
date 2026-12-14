@@ -42,6 +42,7 @@ from langflow.agentic.helpers.error_handling import (
 )
 from langflow.agentic.helpers.input_sanitization import sanitize_input
 from langflow.agentic.helpers.sse import (
+    format_action_proposal_event,
     format_cancelled_event,
     format_complete_event,
     format_error_event,
@@ -54,6 +55,7 @@ from langflow.agentic.helpers.sse import (
 )
 from langflow.agentic.helpers.streaming_retry import emit_execution_retry_events
 from langflow.agentic.helpers.validation import validate_component_code, validate_component_runtime
+from langflow.agentic.services.action_events import drain_action_events, reset_action_events
 from langflow.agentic.services.agent_run_context import (
     reset_agent_run_iterations,
     reset_agent_run_model,
@@ -726,6 +728,7 @@ async def execute_flow_with_validation_streaming(
     # Reset per-request state before any tool can run or the canvas is read.
     reset_working_flow()
     reset_file_events()
+    reset_action_events()
     reset_component_events()
     reset_tool_cache()
 
@@ -788,6 +791,9 @@ async def execute_flow_with_validation_streaming(
     # not go through the plan gate nor the no-action build guard. It shares
     # the FlowBuilderAssistant toolkit only because that's where run_flow lives.
     is_run_request = intent_result.intent == "run_flow"
+    # Workspace reads and approved actions (traces, versions, new flow, API key) share the
+    # flow-builder toolkit but never edit the canvas, so they skip the plan gate and the no-action guard.
+    is_workspace_request = intent_result.intent == "workspace"
     logger.info(f"Intent classification: {intent_result.intent}")
 
     # Inject current flow context for all intents so the agent
@@ -937,7 +943,7 @@ async def execute_flow_with_validation_streaming(
     # Build-flow and manage_files both route to the FlowBuilderAssistant —
     # they share the same toolkit (canvas tools + filesystem). The step label
     # and the SSE drain semantics differ but the underlying agent does not.
-    if is_flow_request or is_document_request or is_run_request:
+    if is_flow_request or is_document_request or is_run_request or is_workspace_request:
         flow_filename = FLOW_BUILDER_ASSISTANT_FLOW
 
     # Canvas-mutating turn: snapshot the flow BEFORE the agent runs so the user
@@ -1034,6 +1040,7 @@ async def execute_flow_with_validation_streaming(
                 is_component_request=is_component_request,
                 is_document_request=is_document_request,
                 is_run_request=is_run_request,
+                is_workspace_request=is_workspace_request,
                 is_flow_request=is_flow_request,
                 is_compound=is_compound,
                 original_user_input=original_user_input,
@@ -1134,6 +1141,8 @@ async def execute_flow_with_validation_streaming(
                                         size=file_event["size"],
                                         content=file_event.get("content"),
                                     )
+                                for action_event in drain_action_events():
+                                    yield format_action_proposal_event(action_event)
                                 # Drain component-generation failures: a swallowed
                                 # generate_component sub-task becomes an honest
                                 # validation_failed signal, never buried in prose.
@@ -1371,6 +1380,8 @@ async def execute_flow_with_validation_streaming(
                     size=file_event["size"],
                     content=file_event.get("content"),
                 )
+            for action_event in drain_action_events():
+                yield format_action_proposal_event(action_event)
             # Same for a generate_component failure that landed in the trailing batch.
             for comp_event in drain_component_events():
                 component_failures.append(comp_event.get("error", ""))

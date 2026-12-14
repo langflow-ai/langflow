@@ -1,4 +1,6 @@
 export type {
+  AgenticActionKind,
+  AgenticActionProposalEvent,
   AgenticAssistRequest,
   AgenticCancelledEvent,
   AgenticCompleteData,

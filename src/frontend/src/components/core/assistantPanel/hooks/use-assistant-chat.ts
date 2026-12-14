@@ -18,6 +18,7 @@ import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { APIClassType } from "@/types/api";
 import type {
+  AssistantActionStatus,
   AssistantMessage,
   AssistantModel,
 } from "../assistant-panel.types";
@@ -453,6 +454,20 @@ export function useAssistantChat(
                 inProgressTask: inProgressTaskFromEvent(event),
               }));
             },
+            onActionProposal: (event) => {
+              // The card runs the action on the person's click; the agent never does.
+              updateMessage(assistantMessageId, (msg) => ({
+                actionProposals: [
+                  ...(msg.actionProposals ?? []),
+                  {
+                    id: event.id,
+                    kind: event.kind,
+                    payload: event.payload,
+                    status: "pending",
+                  },
+                ],
+              }));
+            },
             onFileWritten: (event) => {
               // One WrittenFile entry per successful write/edit, in arrival order.
               updateMessage(assistantMessageId, (msg) => ({
@@ -755,6 +770,17 @@ export function useAssistantChat(
     [updateMessage],
   );
 
+  const handleResolveAction = useCallback(
+    (messageId: string, proposalId: string, status: AssistantActionStatus) => {
+      updateMessage(messageId, (msg) => ({
+        actionProposals: (msg.actionProposals ?? []).map((proposal) =>
+          proposal.id === proposalId ? { ...proposal, status } : proposal,
+        ),
+      }));
+    },
+    [updateMessage],
+  );
+
   const handleDismissPlan = useCallback((messageId: string) => {
     // Dismiss = "refining": stash the markdown for re-injection on the next
     // handleSend; the user stays in control (nothing auto-sends here).
@@ -859,6 +885,7 @@ export function useAssistantChat(
     toggleSkipAll,
     handleRetry,
     handleMarkReverted,
+    handleResolveAction,
     handleStopGeneration,
     handleClearHistory,
     loadSession,
