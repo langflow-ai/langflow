@@ -164,6 +164,42 @@ The `run_assistant` tool sends one instruction to Langflow Assistant, and Langfl
 
 For more information, see [Call Langflow Assistant with `lfx-mcp`](/langflow-assistant#call-langflow-assistant-with-lfx-mcp).
 
+## Manage your workspace from the agent
+
+Besides building flows, `lfx-mcp` can work on what surrounds a flow: projects, saved versions, run traces, files, knowledge bases, schedules, evaluations, and API keys.
+The tools come in groups, and only `builder` and `core` load by default, so the agent's context stays small.
+
+| Group | Tools | Loaded by default |
+|---|---|---|
+| `builder` | The flow-building tools described above | Yes |
+| `core` | `create_project`, `save_flow_version`, `list_flow_versions`, `restore_flow_version`, `get_flow_trace`, `list_models`, `list_variable_names` | Yes |
+| `data` | `upload_file`, `list_files`, `read_file`, `create_knowledge_base`, `get_knowledge_base` | No |
+| `automation` | `schedule_flow`, `list_triggers`, `pause_trigger` | No |
+| `evals` | `create_dataset`, `run_evaluation`, `get_evaluation_results` | No |
+| `access` | `create_api_key` | No |
+
+To choose the groups, set `LANGFLOW_MCP_TOOLSETS` in the server's environment to `default`, `all`, or a comma-separated list such as `default,data,evals`.
+An unknown group name stops the server with a message that lists the valid names.
+For example, in Claude Code:
+
+```bash
+claude mcp add langflow \
+  -e LANGFLOW_SERVER_URL=http://localhost:7860 \
+  -e LANGFLOW_API_KEY=<YOUR_LANGFLOW_API_KEY> \
+  -e LANGFLOW_MCP_TOOLSETS=all \
+  -- uvx --from lfx lfx-mcp
+```
+
+A few rules apply to these tools:
+
+* **Undo:** An ordinary save creates no version. The agent calls `save_flow_version` before a large edit, and `restore_flow_version` returns to it. Langflow saves the current state as a new version before it restores. If someone saved the flow after the agent read its versions, the restore fails with a conflict and nothing is overwritten.
+* **Secrets:** `list_variable_names` returns names only. To use a secret, the agent binds a component field to a global variable with the `use_variable` option of `configure_component`, so the value never passes through the agent.
+* **Files:** `upload_file` accepts a local file path only on the local `lfx-mcp` server. Over the HTTP endpoint, it accepts text content instead. Hidden files and folders, such as `.ssh` and `.env`, and private key files are never uploaded.
+* **Evaluations:** The `evals` tools are hidden when the server runs with `LANGFLOW_FEATURE_EVALS=false`. `run_evaluation` starts the run in the background; `get_evaluation_results` reports its progress and scores.
+* **API keys:** `create_api_key` creates a key that always expires, from 1 to 365 days, and returns it once. Claude Code asks you before every call. The tool is available only on the local `lfx-mcp` server, not over the HTTP endpoint.
+
+The HTTP endpoint at `/api/v1/agentic/mcp` serves the same groups. There, the Langflow server's own `LANGFLOW_MCP_TOOLSETS` value decides which groups it serves.
+
 ## See also
 
 * [Langflow MCP Client for coding agents](./langflow-mcp-client)
