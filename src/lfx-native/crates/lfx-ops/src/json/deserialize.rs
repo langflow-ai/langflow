@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::de::{Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use crate::json::{FlowObj, FlowStr, FlowValue, Interner};
+use crate::json::{FlowObj, FlowString, FlowValue, Interner};
 use crate::types::{Entries, entries_of, small_and_unique};
 
 impl<'de> Deserialize<'de> for FlowValue {
@@ -14,20 +14,20 @@ impl<'de> Deserialize<'de> for FlowValue {
     }
 }
 
-/// Reads a JSON string as a [`FlowStr`] shared through a [`Interner`].
+/// Reads a JSON string as a [`FlowString`] shared through a [`Interner`].
 pub(crate) struct StringSeed<'a>(pub(crate) &'a mut Interner);
 impl<'de> DeserializeSeed<'de> for StringSeed<'_> {
-    type Value = FlowStr;
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<FlowStr, D::Error> {
+    type Value = FlowString;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<FlowString, D::Error> {
         deserializer.deserialize_str(self)
     }
 }
 impl Visitor<'_> for StringSeed<'_> {
-    type Value = FlowStr;
+    type Value = FlowString;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a string")
     }
-    fn visit_str<E>(self, text: &str) -> Result<FlowStr, E> {
+    fn visit_str<E>(self, text: &str) -> Result<FlowString, E> {
         Ok(self.0.intern(text))
     }
 }
@@ -38,7 +38,7 @@ impl Visitor<'_> for StringSeed<'_> {
 #[derive(Debug, Default)]
 pub(crate) struct Builder {
     pub(crate) strings: Interner,
-    entries: Vec<(FlowStr, FlowValue)>,
+    entries: Vec<(FlowString, FlowValue)>,
     items: Vec<FlowValue>,
 }
 

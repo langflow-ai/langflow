@@ -5,20 +5,20 @@ use ahash::RandomState as State;
 use std::ops::Index;
 use std::sync::Arc;
 
-use super::{FlowStr, FlowValue};
+use super::{FlowString, FlowValue};
 
 type IndexMap<K, V> = indexmap::IndexMap<K, V, State>;
 
 /// The most keys of a small object. A larger object uses a hash
 /// map.
 const SMALL_OBJECT_KEYS: usize = 32;
-pub(crate) type Row = (FlowStr, FlowValue);
+pub(crate) type Row = (FlowString, FlowValue);
 /// The keys and values of an object, in insertion order.
 #[derive(Debug, Clone)]
 pub(crate) enum Entries {
     /// At most [`SMALL_OBJECT_KEYS`] keys, in one allocation.
     Small(Arc<[Row]>),
-    Indexed(Arc<IndexMap<FlowStr, FlowValue>>),
+    Indexed(Arc<IndexMap<FlowString, FlowValue>>),
 }
 impl Default for Entries {
     fn default() -> Self {
@@ -134,7 +134,7 @@ impl FlowObj {
     /// An object of these keys and values. A repeated key keeps
     /// its first position and its last value.
     #[must_use]
-    pub fn from_entries(rows: Vec<(FlowStr, FlowValue)>) -> Self {
+    pub fn from_entries(rows: Vec<(FlowString, FlowValue)>) -> Self {
         Self {
             entries: entries_of(rows),
         }
@@ -189,7 +189,7 @@ impl FlowObj {
 
     /// Insert a key whose text can be shared with other
     /// objects.
-    pub fn insert_shared(&mut self, key: FlowStr, value: FlowValue) -> Option<FlowValue> {
+    pub fn insert_shared(&mut self, key: FlowString, value: FlowValue) -> Option<FlowValue> {
         let v = match &mut self.entries {
             Entries::Small(v) => v,
             Entries::Indexed(v) => return Arc::make_mut(v).insert(key, value),
@@ -263,7 +263,7 @@ impl FlowObj {
     }
 
     /// The keys, in order.
-    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &FlowStr> + ExactSizeIterator {
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &FlowString> + ExactSizeIterator {
         self.iter().map(|(key, _)| key)
     }
 
@@ -321,26 +321,26 @@ macro_rules! entries_iter {
 entries_iter!(
     /// Borrowed keys and values.
     #[derive(Clone)]
-    Iter<'m>(std::slice::Iter<'m, Row>, indexmap::map::Iter<'m, FlowStr, FlowValue>)
-        -> (&'m FlowStr, &'m FlowValue),
+    Iter<'m>(std::slice::Iter<'m, Row>, indexmap::map::Iter<'m, FlowString, FlowValue>)
+        -> (&'m FlowString, &'m FlowValue),
     |(key, value)| (key, value)
 );
 
 entries_iter!(
     /// Borrowed keys with values to change.
-    IterMut<'m>(std::slice::IterMut<'m, Row>, indexmap::map::IterMut<'m, FlowStr, FlowValue>)
-        -> (&'m FlowStr, &'m mut FlowValue),
+    IterMut<'m>(std::slice::IterMut<'m, Row>, indexmap::map::IterMut<'m, FlowString, FlowValue>)
+        -> (&'m FlowString, &'m mut FlowValue),
     |row| (&row.0, &mut row.1)
 );
 
 entries_iter!(
     /// Owned keys and values.
-    IntoIter(std::vec::IntoIter<Row>, indexmap::map::IntoIter<FlowStr, FlowValue>) -> Row,
+    IntoIter(std::vec::IntoIter<Row>, indexmap::map::IntoIter<FlowString, FlowValue>) -> Row,
     std::convert::identity
 );
 
 impl<'m> IntoIterator for &'m FlowObj {
-    type Item = (&'m FlowStr, &'m FlowValue);
+    type Item = (&'m FlowString, &'m FlowValue);
     type IntoIter = Iter<'m>;
     fn into_iter(self) -> Iter<'m> {
         self.iter()
@@ -348,7 +348,7 @@ impl<'m> IntoIterator for &'m FlowObj {
 }
 
 impl<'m> IntoIterator for &'m mut FlowObj {
-    type Item = (&'m FlowStr, &'m mut FlowValue);
+    type Item = (&'m FlowString, &'m mut FlowValue);
     type IntoIter = IterMut<'m>;
     fn into_iter(self) -> IterMut<'m> {
         self.iter_mut()
@@ -366,7 +366,7 @@ impl IntoIterator for FlowObj {
     }
 }
 
-impl<K: Into<FlowStr>> FromIterator<(K, FlowValue)> for FlowObj {
+impl<K: Into<FlowString>> FromIterator<(K, FlowValue)> for FlowObj {
     fn from_iter<T: IntoIterator<Item = (K, FlowValue)>>(entries: T) -> Self {
         Self::from_entries(
             entries
@@ -495,7 +495,7 @@ mod tests {
             assert_eq!(value.as_object().unwrap().iter().len(), size + 1);
             let mut map = value.as_object().unwrap().clone();
             map.shift_remove("k0");
-            let keys: Vec<_> = map.keys().map(FlowStr::as_str).collect();
+            let keys: Vec<_> = map.keys().map(FlowString::as_str).collect();
             let expected: Vec<_> = (1..size)
                 .map(|i| format!("k{i}"))
                 .chain(["added".to_owned()])

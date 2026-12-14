@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue};
 use crate::flow::edge::Edge;
@@ -73,7 +73,7 @@ impl Deref for NodePath {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldUpdate {
     /// The node written.
-    pub id: FlowStr,
+    pub id: FlowString,
     /// Where it is written.
     pub path: NodePath,
     /// The write.
@@ -89,7 +89,7 @@ impl FieldUpdate {
 
     /// A `set_field` of `value` at `path`.
     #[must_use]
-    pub fn set(id: FlowStr, path: NodePath, value: FlowValue) -> Self {
+    pub fn set(id: FlowString, path: NodePath, value: FlowValue) -> Self {
         Self {
             id,
             path,
@@ -99,7 +99,7 @@ impl FieldUpdate {
 
     /// A `delete_field` at `path`.
     #[must_use]
-    pub fn delete(id: FlowStr, path: NodePath) -> Self {
+    pub fn delete(id: FlowString, path: NodePath) -> Self {
         Self {
             id,
             path,
@@ -116,11 +116,11 @@ pub enum Operation {
     /// Write fields of existing nodes.
     UpdateNodes(Vec<FieldUpdate>),
     /// Delete nodes, and the edges at them.
-    DeleteNodes(Vec<FlowStr>),
+    DeleteNodes(Vec<FlowString>),
     /// Add edges. An edge changes by being deleted and added again.
     AddEdges(Vec<Edge>),
     /// Delete edges.
-    DeleteEdges(Vec<FlowStr>),
+    DeleteEdges(Vec<FlowString>),
 }
 
 /// An operation's `type`, without its payload.

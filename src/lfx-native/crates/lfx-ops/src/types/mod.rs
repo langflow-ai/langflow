@@ -8,7 +8,7 @@ mod number;
 
 pub use flow_obj::FlowObj;
 pub(crate) use flow_obj::{Entries, entries_of, small_and_unique};
-pub use flow_str::FlowStr;
+pub use flow_str::FlowString;
 pub use flow_value::{FlowValue, FlowValueIndex};
 pub use intern::Interner;
-pub use number::Number;
+pub use number::FlowNumber;

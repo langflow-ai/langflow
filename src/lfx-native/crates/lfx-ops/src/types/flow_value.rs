@@ -2,7 +2,7 @@
 
 use std::ops::{Index, IndexMut};
 
-use super::{FlowObj, FlowStr, Number};
+use super::{FlowNumber, FlowObj, FlowString};
 
 /// A JSON value.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -13,9 +13,9 @@ pub enum FlowValue {
     /// `true` or `false`.
     Bool(bool),
     /// A number.
-    Number(Number),
+    Number(FlowNumber),
     /// A string.
-    String(FlowStr),
+    String(FlowString),
     /// An array.
     Array(Vec<FlowValue>),
     /// An object, its keys in insertion order.
@@ -77,7 +77,7 @@ impl FlowValue {
 
     /// The number, when the value is one.
     #[must_use]
-    pub fn as_number(&self) -> Option<&Number> {
+    pub fn as_number(&self) -> Option<&FlowNumber> {
         match self {
             FlowValue::Number(number) => Some(number),
             _ => None,
@@ -88,20 +88,20 @@ impl FlowValue {
     /// holds.
     #[must_use]
     pub fn as_i64(&self) -> Option<i64> {
-        self.as_number().and_then(Number::as_i64)
+        self.as_number().and_then(FlowNumber::as_i64)
     }
 
     /// The number as a `u64`, when it is an integer that one
     /// holds.
     #[must_use]
     pub fn as_u64(&self) -> Option<u64> {
-        self.as_number().and_then(Number::as_u64)
+        self.as_number().and_then(FlowNumber::as_u64)
     }
 
     /// The number as a double.
     #[must_use]
     pub fn as_f64(&self) -> Option<f64> {
-        self.as_number().map(Number::as_f64)
+        self.as_number().map(FlowNumber::as_f64)
     }
 
     /// The array, when the value is one.
@@ -289,7 +289,7 @@ value_from! {
 
 impl From<f64> for FlowValue {
     fn from(float: f64) -> Self {
-        FlowValue::Number(Number::from_f64(float))
+        FlowValue::Number(FlowNumber::from_f64(float))
     }
 }
 

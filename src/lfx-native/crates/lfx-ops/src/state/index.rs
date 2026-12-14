@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 use crate::map::hash::{HashMap, IndexSet};
 use crate::map::pending::PendingMap;
 
@@ -21,7 +21,7 @@ use crate::violation::error::Result;
 /// The ids of the edges at each node.
 #[derive(Debug)]
 pub(crate) struct EdgesAt {
-    by_node: PendingMap<IndexSet<FlowStr>>,
+    by_node: PendingMap<IndexSet<FlowString>>,
 }
 
 impl EdgesAt {
@@ -84,12 +84,12 @@ pub(crate) struct Graph {
 impl Graph {
     /// The ids of the edges at a node.
     pub fn edges_at(&self, node_id: &str) -> impl Iterator<Item = &str> {
-        self.edge_keys_at(node_id).map(FlowStr::as_str)
+        self.edge_keys_at(node_id).map(FlowString::as_str)
     }
 
     /// The shared ids of the edges at a node, in the same order
     /// as `edges_at`.
-    pub(crate) fn edge_keys_at(&self, node_id: &str) -> impl Iterator<Item = &FlowStr> {
+    pub(crate) fn edge_keys_at(&self, node_id: &str) -> impl Iterator<Item = &FlowString> {
         self.edges_at.by_node.get(node_id).into_iter().flatten()
     }
 

@@ -1,4 +1,4 @@
-//! Defines [`FlowStr`]:
+//! Defines [`FlowString`]:
 //! the rust string type
 //! this crate uses. This
 //! commonly represents strings
@@ -14,7 +14,7 @@ use triomphe::{Arc, HeaderSlice};
 /// The longest text held inline
 pub(super) const INLINE: usize = std::mem::size_of::<String>();
 
-/// The number of sections in [`FlowStr::Long`]'s string slice.
+/// The number of sections in [`FlowString::Long`]'s string slice.
 const BUF_COUNT: usize = 3;
 
 /// The number of quotes needed to enclose two strings.
@@ -27,7 +27,7 @@ const QUOTE_COUNT: usize = 4;
 /// in a heap allocated
 /// string slice.
 #[derive(Debug, Clone)]
-pub enum FlowStr {
+pub enum FlowString {
     /// when <= 24 bytes
     Inline(compact_str::CompactString),
     /// when > 24 bytes
@@ -98,20 +98,20 @@ fn write_ascii_json(dst: &mut Vec<u8>, fragment: &str) -> io::Result<()> {
 // ----------------- impls -------------------
 //
 
-impl PartialEq for FlowStr {
+impl PartialEq for FlowString {
     fn eq(&self, other: &Self) -> bool {
         matches!((self, other), (Self::Long(a), Self::Long(b)) if Arc::ptr_eq(&a.0, &b.0))
             || self.as_str() == other.as_str()
     }
 }
-impl Eq for FlowStr {}
-impl std::hash::Hash for FlowStr {
+impl Eq for FlowString {}
+impl std::hash::Hash for FlowString {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.as_str().hash(state);
     }
 }
 
-impl FlowStr {
+impl FlowString {
     /// The text, borrowed.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -142,29 +142,29 @@ impl FlowStr {
     }
 }
 
-impl Default for FlowStr {
+impl Default for FlowString {
     fn default() -> Self {
         Self::Inline(compact_str::CompactString::default())
     }
 }
 
-impl std::ops::Deref for FlowStr {
+impl std::ops::Deref for FlowString {
     type Target = str;
     fn deref(&self) -> &str {
         self.as_str()
     }
 }
-impl Borrow<str> for FlowStr {
+impl Borrow<str> for FlowString {
     fn borrow(&self) -> &str {
         self.as_str()
     }
 }
-impl AsRef<str> for FlowStr {
+impl AsRef<str> for FlowString {
     fn as_ref(&self) -> &str {
         self.as_str()
     }
 }
-impl From<&str> for FlowStr {
+impl From<&str> for FlowString {
     fn from(text: &str) -> Self {
         if text.len() <= INLINE {
             return Self::Inline(compact_str::CompactString::new(text));
@@ -187,22 +187,22 @@ impl From<&str> for FlowStr {
         Self::Long(LongStr::from(&[text.len(), utf8_start], slice))
     }
 }
-impl From<String> for FlowStr {
+impl From<String> for FlowString {
     fn from(text: String) -> Self {
         Self::from(text.as_str())
     }
 }
-impl fmt::Display for FlowStr {
+impl fmt::Display for FlowString {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self)
     }
 }
-impl PartialEq<str> for FlowStr {
+impl PartialEq<str> for FlowString {
     fn eq(&self, other: &str) -> bool {
         self.as_str() == other
     }
 }
-impl PartialEq<&str> for FlowStr {
+impl PartialEq<&str> for FlowString {
     fn eq(&self, other: &&str) -> bool {
         self.as_str() == *other
     }
@@ -217,10 +217,10 @@ mod tests {
     #[test]
     fn inline_cutoff_counts_utf8_bytes() {
         let text = format!("{}é", "x".repeat(INLINE - 2));
-        let inline = FlowStr::from(text.as_str());
-        assert!(matches!(inline, FlowStr::Inline(_)));
+        let inline = FlowString::from(text.as_str());
+        assert!(matches!(inline, FlowString::Inline(_)));
         assert_eq!(inline.as_str(), text);
-        assert!(matches!(FlowStr::from(text + "!"), FlowStr::Long(_)));
+        assert!(matches!(FlowString::from(text + "!"), FlowString::Long(_)));
     }
 
     #[test]
@@ -234,7 +234,7 @@ mod tests {
         };
         let b = a.clone();
         assert_eq!(a.as_str(), text);
-        assert_eq!(a, FlowStr::from(text.clone()));
+        assert_eq!(a, FlowString::from(text.clone()));
         let hash = std::collections::hash_map::RandomState::new();
         assert_eq!(hash.hash_one(&a), hash.hash_one(text.as_str()));
         let thread = std::thread::spawn(move || {
@@ -250,14 +250,14 @@ mod tests {
     #[test]
     fn ascii_text_has_one_escaped_form() {
         let text = "\"".repeat(INLINE + 1);
-        let flow_str = FlowStr::from(text.as_str());
-        let FlowStr::Long(long) = &flow_str else {
+        let flow_str = FlowString::from(text.as_str());
+        let FlowString::Long(long) = &flow_str else {
             panic!("expected long text");
         };
         let expected = serde_json::to_string(&text).unwrap();
         assert_eq!(long.0.header, [text.len(), text.len() + expected.len()]);
         assert_eq!(&long.0.slice[text.len()..], expected.repeat(2));
-        for write in [FlowStr::write, FlowStr::write_ascii] {
+        for write in [FlowString::write, FlowString::write_ascii] {
             let mut buf = Vec::new();
             write(&flow_str, &mut buf);
             assert_eq!(buf, expected.as_bytes());

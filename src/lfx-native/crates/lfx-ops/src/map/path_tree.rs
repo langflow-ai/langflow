@@ -12,7 +12,7 @@
 use std::hash::Hash;
 
 use super::ordered::OrderedMap;
-use crate::types::{FlowStr, FlowValue};
+use crate::types::{FlowString, FlowValue};
 
 /// A tree node. Its `value` is
 /// either a scalar or a collection
@@ -68,7 +68,7 @@ impl<K, D> Default for Node<K, D> {
     }
 }
 
-impl<K: Eq + Hash + From<FlowStr>, D: From<FlowValue>> From<FlowValue> for Node<K, D> {
+impl<K: Eq + Hash + From<FlowString>, D: From<FlowValue>> From<FlowValue> for Node<K, D> {
     /// Build a subtree, preserving object key order.
     fn from(value: FlowValue) -> Self {
         let FlowValue::Object(object) = value else {

@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 
 use crate::json::serialize;
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 use crate::map::ordered::OrderedMap;
 use crate::map::pending::{PendingMap, Write};
 
@@ -423,7 +423,7 @@ fn values<V>(map: &OrderedMap<V>) -> impl Iterator<Item = &V> {
     map.iter().map(|(_, value)| value)
 }
 
-fn staged_entries<V>(map: &PendingMap<V>) -> impl Iterator<Item = (&FlowStr, &V)> {
+fn staged_entries<V>(map: &PendingMap<V>) -> impl Iterator<Item = (&FlowString, &V)> {
     let kept = map
         .base
         .iter()
@@ -446,7 +446,7 @@ fn removed_values<V: Clone>(map: &PendingMap<V>) -> impl Iterator<Item = V> {
     })
 }
 
-fn id_key(item: &FlowObj) -> FlowStr {
+fn id_key(item: &FlowObj) -> FlowString {
     let Some(FlowValue::String(id)) = item.get("id") else {
         unreachable!("a checked graph item has a string id");
     };

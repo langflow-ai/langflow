@@ -1,7 +1,7 @@
 //! Operations → JSON: as a value, and as text without building the value.
 
 use crate::flow_value;
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 
 use crate::flow::edge::Edge;
 use crate::flow::node::Node;
@@ -66,7 +66,7 @@ fn objects<T>(objects: Vec<T>, into_map: fn(T) -> FlowObj) -> FlowValue {
     )
 }
 
-fn strings(strings: Vec<FlowStr>) -> FlowValue {
+fn strings(strings: Vec<FlowString>) -> FlowValue {
     FlowValue::Array(strings.into_iter().map(FlowValue::String).collect())
 }
 
