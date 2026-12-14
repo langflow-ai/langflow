@@ -1,0 +1,56 @@
+---
+title: NeoMundi
+slug: /bundles-neomundi
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **NeoMundi** bundle.
+
+[NeoMundi](https://neomundi.io) measures the behaviour of a model call (token use, latency, answer shape) and returns a signed, verifiable record of it: a `request_id`, a governance `decision`, and a stability score.
+
+The component works without an API key, in a free local mode that sends nothing.
+To submit measurements, enter a NeoMundi API key in the **NeoMundi API Key** field, or store it in a [global variable](/configuration-global-variables) named `NEOMUNDI_API_KEY` and select that variable in the **NeoMundi API Key** field.
+Keys are granted by the NeoMundi team: [request access](https://neomundi.io/contact-us/).
+
+With a key, Langflow sends requests to `api.neomundi.io` only.
+Each submitted measurement is billed by NeoMundi.
+Calls that are not submitted (no key, **Send Measurement** off, outside the sample, or refused) are free.
+
+## NeoMundi Measured Model Call
+
+This component calls the connected language model once, measures that call, and returns both the model's answer and the measurement.
+
+It reads the token count that the model provider reported, with the same usage extraction as Langflow's model components.
+A count is never estimated: if the provider reports no usage, the measurement is refused by name and nothing is sent.
+Langflow does not attach a latency to the messages a flow can read, so the component times its own call to the model.
+
+The component has two outputs:
+
+* **Model Response**: a [`Message`](/data-types#message) with the model's answer, unchanged.
+* **Measurement**: a [`Data`](/data-types#json) object with `status`, `submitted`, `request_id`, `decision`, `decision_basis`, `measurement_status`, `stability_score`, `measurement_context_id`, `token_count`, `latency_ms`, and a one-line `summary`.
+
+The model is called once for both outputs.
+A measurement failure never stops the flow: it comes back as a named `status`, such as `not_submitted_no_token_count` or `not_submitted_transport_error`.
+Without a key, or with **Send Measurement** off, a call that passes the checks (a token count, an answer) and is in the sample gets `status` `prepared_not_submitted`, and the data includes the `payload` that would be sent.
+A call that fails a check, or is outside the sample, gets its own `status` and no payload.
+
+### NeoMundi Measured Model Call parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Language Model (`llm`) | LanguageModel | Input parameter. The model to call and measure. |
+| Input (`input_value`) | String | Input parameter. The prompt sent to the model. |
+| System Message (`system_message`) | String | Input parameter. Optional system instruction sent with the prompt. It is not submitted to NeoMundi. |
+| NeoMundi API Key (`neomundi_api_key`) | SecretString | Input parameter. Optional. Without a key, nothing is sent. |
+| Send Measurement (`send_measurement`) | Boolean | Input parameter. If `false`, the payload is prepared locally and nothing is sent. Default: `true`. |
+| Sample Rate (`sample_rate`) | Float | Input parameter. Share of runs measured, from `0` to `1`. Default: `1`. |
+| Run Id (`run_id`) | String | Input parameter. Sampling key. The same id always gets the same sampling decision. Without one, each call is drawn at random at the **Sample Rate**. |
