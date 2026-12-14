@@ -75,7 +75,7 @@ impl FlowNumber {
         }
     }
 
-    /// Whether the number has JSON text: NaN and Infinity do not.
+    /// Whether the number is finite
     #[must_use]
     pub fn is_finite(&self) -> bool {
         !matches!(self, Self::Float(float) if !float.is_finite())
