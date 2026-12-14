@@ -17,6 +17,7 @@ from mcp.types import ToolAnnotations
 @dataclass(frozen=True)
 class ToolMeta:
     title: str
+    toolset: str = "builder"
     read_only: bool = False
     destructive: bool = False
     idempotent: bool = False
@@ -24,8 +25,8 @@ class ToolMeta:
     ask_every_time: bool = False
 
 
-def _read_only_tool(title: str) -> ToolMeta:
-    return ToolMeta(title, read_only=True, idempotent=True)
+def _read_only_tool(title: str, toolset: str = "builder") -> ToolMeta:
+    return ToolMeta(title, toolset, read_only=True, idempotent=True)
 
 
 TOOL_META: dict[str, ToolMeta] = {
@@ -64,25 +65,25 @@ TOOL_META: dict[str, ToolMeta] = {
     "notify_done": ToolMeta("Signal agent edits done"),
     "run_assistant": ToolMeta("Ask the Langflow Assistant", destructive=True, open_world=True),
     "batch": ToolMeta("Run several tools in order", destructive=True, open_world=True),
-    "create_project": ToolMeta("Create project"),
-    "save_flow_version": ToolMeta("Save flow version"),
-    "list_flow_versions": _read_only_tool("List flow versions"),
-    "restore_flow_version": ToolMeta("Restore flow version", destructive=True),
-    "get_flow_trace": _read_only_tool("Get flow run trace"),
-    "list_models": _read_only_tool("List models"),
-    "list_variable_names": _read_only_tool("List global variable names"),
-    "upload_file": ToolMeta("Upload file"),
-    "list_files": _read_only_tool("List files"),
-    "read_file": _read_only_tool("Read file"),
-    "create_knowledge_base": ToolMeta("Create knowledge base"),
-    "get_knowledge_base": _read_only_tool("Get knowledge base"),
-    "schedule_flow": ToolMeta("Schedule flow"),
-    "list_triggers": _read_only_tool("List triggers and schedules"),
-    "pause_trigger": ToolMeta("Pause trigger", idempotent=True),
-    "create_dataset": ToolMeta("Create eval dataset"),
-    "run_evaluation": ToolMeta("Run evaluation", open_world=True),
-    "get_evaluation_results": _read_only_tool("Get evaluation results"),
-    "create_api_key": ToolMeta("Create Langflow API key", ask_every_time=True),
+    "create_project": ToolMeta("Create project", "core"),
+    "save_flow_version": ToolMeta("Save flow version", "core"),
+    "list_flow_versions": _read_only_tool("List flow versions", "core"),
+    "restore_flow_version": ToolMeta("Restore flow version", "core", destructive=True),
+    "get_flow_trace": _read_only_tool("Get flow run trace", "core"),
+    "list_models": _read_only_tool("List models", "core"),
+    "list_variable_names": _read_only_tool("List global variable names", "core"),
+    "upload_file": ToolMeta("Upload file", "data"),
+    "list_files": _read_only_tool("List files", "data"),
+    "read_file": _read_only_tool("Read file", "data"),
+    "create_knowledge_base": ToolMeta("Create knowledge base", "data"),
+    "get_knowledge_base": _read_only_tool("Get knowledge base", "data"),
+    "schedule_flow": ToolMeta("Schedule flow", "automation"),
+    "list_triggers": _read_only_tool("List triggers and schedules", "automation"),
+    "pause_trigger": ToolMeta("Pause trigger", "automation", idempotent=True),
+    "create_dataset": ToolMeta("Create eval dataset", "evals"),
+    "run_evaluation": ToolMeta("Run evaluation", "evals", open_world=True),
+    "get_evaluation_results": _read_only_tool("Get evaluation results", "evals"),
+    "create_api_key": ToolMeta("Create Langflow API key", "access", ask_every_time=True),
 }
 
 

@@ -14,8 +14,11 @@ import httpx
 
 from lfx.log.logger import logger
 from lfx.mcp.tools.evals import EVAL_TOOLS
+from lfx.mcp.toolsets import parse_toolsets, tools_outside
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mcp.server.fastmcp import FastMCP
 
 _CONFIG_TIMEOUT_SECONDS = 5.0
@@ -44,3 +47,17 @@ def disabled_feature_tools(config: dict[str, Any] | None) -> set[str]:
 def remove_tools(server: FastMCP, names: set[str]) -> None:
     for name in sorted(names):
         server.remove_tool(name)
+
+
+def hidden_tools(
+    raw_toolsets: str | None, fetch_config: Callable[[], dict[str, Any] | None] = fetch_server_config
+) -> set[str]:
+    """Tools to remove: those outside the selected toolsets, and eval tools when evals are off.
+
+    Raises ``ToolsetError`` for an unknown toolset name. The server is only asked for
+    its config when an eval tool would otherwise be served.
+    """
+    hidden = tools_outside(parse_toolsets(raw_toolsets))
+    if not set(EVAL_TOOLS) <= hidden:
+        hidden |= disabled_feature_tools(fetch_config())
+    return hidden

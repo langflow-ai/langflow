@@ -22,7 +22,9 @@ while the gate is off, since it is the only tool that reaches the assistant's
 code-generating endpoints.
 """
 
+import os
 from contextvars import ContextVar
+from functools import lru_cache
 from http.cookies import SimpleCookie
 from typing import Any
 
@@ -34,6 +36,7 @@ from lfx.mcp.server import client_scope
 from lfx.mcp.server import mcp as lfx_mcp
 from lfx.mcp.tool_meta import server_version
 from lfx.mcp.tools.evals import EVAL_TOOLS
+from lfx.mcp.toolsets import DEFAULT_TOOLSETS, TOOLSETS_ENV_VAR, ToolsetError, parse_toolsets, tools_outside
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
 from lfx.utils.ssrf_transport import pin_host_for_url
 from mcp import types
@@ -56,6 +59,17 @@ _HTTP_EXCLUDED_TOOLS = frozenset({"login", "create_api_key"})
 _AGENTIC_GATED_TOOLS = frozenset({"run_assistant"})
 
 
+@lru_cache(maxsize=4)
+def _tools_outside_toolsets(raw: str | None) -> frozenset[str]:
+    """Tools whose group ``LANGFLOW_MCP_TOOLSETS`` leaves off; a bad value serves the default groups."""
+    try:
+        selected = parse_toolsets(raw)
+    except ToolsetError as exc:
+        logger.warning("%s; serving the default toolsets", exc)
+        selected = DEFAULT_TOOLSETS
+    return frozenset(tools_outside(selected))
+
+
 def _disabled_feature_tools() -> frozenset[str]:
     """Tools whose Langflow feature is turned off on this server."""
     return frozenset() if FEATURE_FLAGS.evals else frozenset(EVAL_TOOLS)
@@ -63,7 +77,9 @@ def _disabled_feature_tools() -> frozenset[str]:
 
 def _excluded_tools() -> frozenset[str]:
     """Tools hidden from this transport for the current request."""
-    excluded = _HTTP_EXCLUDED_TOOLS | _disabled_feature_tools()
+    excluded = (
+        _HTTP_EXCLUDED_TOOLS | _disabled_feature_tools() | _tools_outside_toolsets(os.environ.get(TOOLSETS_ENV_VAR))
+    )
     if get_settings_service().settings.agentic_experience:
         return excluded
     return excluded | _AGENTIC_GATED_TOOLS
@@ -147,6 +163,9 @@ async def handle_list_tools() -> list[types.Tool]:
 def _ensure_tool_allowed(name: str) -> None:
     if name in _HTTP_EXCLUDED_TOOLS:
         msg = f"Tool '{name}' is not available over HTTP"
+        raise ValueError(msg)
+    if name in _tools_outside_toolsets(os.environ.get(TOOLSETS_ENV_VAR)):
+        msg = f"Tool '{name}' is in a toolset this server does not serve ({TOOLSETS_ENV_VAR})"
         raise ValueError(msg)
     if name in _disabled_feature_tools():
         msg = f"Tool '{name}' needs evals, which are turned off on this server (LANGFLOW_FEATURE_EVALS)"
