@@ -18,6 +18,7 @@ from lfx.services.variable.request_scope import is_env_fallback_disabled
 from lfx.utils.async_helpers import run_until_complete
 from lfx.utils.env_var_security import safe_getenv
 from lfx.utils.secrets import secret_value_to_str
+from lfx.utils.ssrf_httpx import ssrf_protected_openai_clients_for_url, ssrf_safe_httpx_get
 from lfx.utils.ssrf_protection import validate_connector_url_for_ssrf
 
 from .provider_queries import (
@@ -29,6 +30,8 @@ from .provider_queries import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from lfx.services.model_provider_policy import ModelProviderPolicySnapshot
 
 MODEL_STATUS_KEY_SEPARATOR = "::"
@@ -231,9 +234,17 @@ def provider_variable_from_env(var_key: str) -> str | None:
 
 
 def get_all_variables_for_provider(
-    user_id: UUID | str | None, provider: str, *, include_secrets: bool = True
+    user_id: UUID | str | None,
+    provider: str,
+    *,
+    include_secrets: bool = True,
+    exclude: Collection[str] = (),
 ) -> dict[str, str]:
-    """Get configured provider variables, optionally resolving only non-secret settings."""
+    """Get configured provider variables, optionally resolving only non-secret settings.
+
+    ``exclude`` names variables the caller is about to replace: they are never read, so a stored
+    value that can no longer be decrypted doesn't block saving a new one.
+    """
     result: dict[str, str] = {}
     account_absences: set[str] = set()
 
@@ -241,6 +252,8 @@ def get_all_variables_for_provider(
     provider_vars = get_provider_all_variables(provider)
     if not include_secrets:
         provider_vars = [variable for variable in provider_vars if not variable.get("is_secret")]
+    if exclude:
+        provider_vars = [variable for variable in provider_vars if variable.get("variable_key") not in exclude]
     if not provider_vars:
         return result
 
@@ -595,6 +608,11 @@ def validate_model_provider_key(
     # provider and follows the same rule.
     # Provider IDs such as "typesafe" and display names reach the same decision checks.
     decision_provider = _canonical_provider_name(provider)
+    if decision_provider == "OpenRouter":
+        provider = decision_provider
+        if model_type == "decision" and not secret_value_to_str(variables.get("OPENROUTER_API_KEY"), strip=True):
+            msg = "Enter the OpenRouter API key."
+            raise ValueError(msg)
     if model_type is None and model_name and _is_decision_only_model(decision_provider, model_name):
         # An untyped request for a model that exists only as a decision model, such as a legacy
         # status update, must not be validated as a chat completion.
@@ -610,11 +628,21 @@ def validate_model_provider_key(
         purpose=ModelProviderPolicyPurpose.USE,
         attributes=policy_attributes,
     )
-    if model_type == "decision" or decision_provider in DECISION_ONLY_PROVIDERS:
+    if (model_type == "decision" and decision_provider != "OpenRouter") or decision_provider in DECISION_ONLY_PROVIDERS:
         from lfx.base.models.decision_constants import DECISION_MODELS_DETAILED
         from lfx.base.models.decisions.providers import validate_decision_provider_key
 
         offered = [row["name"] for row in DECISION_MODELS_DETAILED if row["provider"] == decision_provider]
+        if decision_provider == "TypeSafe":
+            from lfx.base.models.decisions.typesafe import get_models
+
+            # Explicit/pinned IDs are validated by System One; discover a default only when needed.
+            policy.require(decision_provider)
+            key = secret_value_to_str(variables.get("TYPESAFE_API_KEY"), strip=True)
+            if model_name:
+                offered = [model_name]
+            elif key:
+                offered = [row["name"] for row in get_models(key)]
         if not model_name and not offered:
             msg = f"{decision_provider} has no decision models."
             raise ValueError(msg)
@@ -703,15 +731,39 @@ def validate_model_provider_key(
             api_key = variables.get("OPENAI_API_KEY")
             if not api_key:
                 return
-            llm_kwargs = {"api_key": api_key, "model_name": validation_model}
+            llm_kwargs: dict[str, Any] = {"api_key": api_key, "model_name": validation_model}
             if not is_reasoning_model:
                 llm_kwargs["max_tokens"] = 1
             base_url = variables.get("OPENAI_BASE_URL")
+            if not base_url:
+                if is_env_fallback_disabled():
+                    base_url = "https://api.openai.com/v1"
+                else:
+                    try:
+                        from langchain_openai.chat_models.base import _resolve_gateway_config
+                    except ImportError:
+                        # Older SDKs do not route through the LangSmith gateway.
+                        base_url = os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL")
+                    else:
+                        # Use the SDK's resolver before construction so its gateway
+                        # destination receives the same credential policy check.
+                        base_url = _resolve_gateway_config(
+                            base_url=None,
+                            api_key=api_key,
+                            provider_path="openai/v1",
+                            base_url_env="OPENAI_API_BASE",
+                            api_key_env="OPENAI_API_KEY",  # pragma: allowlist secret
+                        ).base_url or os.getenv("OPENAI_BASE_URL")
             if base_url:
                 from lfx.utils.util import transform_localhost_url
 
                 transformed_base_url = transform_localhost_url(base_url)
-                validate_connector_url_for_ssrf(transformed_base_url)
+                ensure_credential_endpoint_allowed(
+                    api_key,
+                    transformed_base_url,
+                    default_url="https://api.openai.com/v1",
+                    sdk_env_fallback="OPENAI_API_KEY",
+                )
                 # A key from the server's environment may only go to OpenAI's own endpoint or an
                 # operator-allowlisted host, as for a flow's OpenAI components: a user's saved base URL
                 # must not receive it when they switch a model on without a key of their own.
@@ -719,8 +771,13 @@ def validate_model_provider_key(
                     api_key, transformed_base_url, default_url="https://api.openai.com/v1"
                 )
                 llm_kwargs["base_url"] = transformed_base_url
-            llm = ChatOpenAI(**llm_kwargs)
-            llm.invoke("test")
+                llm_kwargs.update(ssrf_protected_openai_clients_for_url(transformed_base_url))
+            with contextlib.ExitStack() as stack:
+                if "http_client" in llm_kwargs:
+                    stack.enter_context(llm_kwargs["http_client"])
+                    stack.callback(run_until_complete, llm_kwargs["http_async_client"].aclose())
+                llm = ChatOpenAI(**llm_kwargs)
+                llm.invoke("test")
 
         elif provider == "Anthropic":
             from langchain_anthropic import ChatAnthropic  # type: ignore  # noqa: PGH003
@@ -741,11 +798,14 @@ def validate_model_provider_key(
             llm.invoke("test")
 
         elif provider == "IBM WatsonX":
+            from lfx.base.models.model_utils import ensure_watsonx_credential_endpoint_allowed
+
             api_key = variables.get("WATSONX_APIKEY")
             project_id = variables.get("WATSONX_PROJECT_ID")
             url = variables.get("WATSONX_URL") or "https://us-south.ml.cloud.ibm.com"
             if not api_key or not project_id:
                 return
+            ensure_watsonx_credential_endpoint_allowed(api_key, url)
             validate_connector_url_for_ssrf(url)
 
             if not validation_model:
@@ -837,8 +897,6 @@ def validate_model_provider_key(
                 raise ValueError(msg) from None
 
         elif provider == "Ollama":
-            import requests
-
             base_url = variables.get("OLLAMA_BASE_URL")
             if not base_url:
                 msg = "Invalid Ollama base URL"
@@ -847,9 +905,7 @@ def validate_model_provider_key(
 
             base_url = base_url.rstrip("/")
             tags_url = f"{base_url}/api/tags"
-            # OLLAMA_BASE_URL is tenant-controlled: block SSRF to internal/cloud-metadata hosts.
-            validate_connector_url_for_ssrf(tags_url)
-            response = requests.get(tags_url, timeout=5, allow_redirects=False)
+            response = ssrf_safe_httpx_get(tags_url, timeout=5, follow_redirects=False)
             response.raise_for_status()
 
             data = response.json()

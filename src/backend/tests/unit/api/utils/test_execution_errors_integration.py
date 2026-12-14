@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import pytest
+from ag_ui.core import RunErrorEvent
 from fastapi import HTTPException
 from langflow.api.utils.execution_errors import (
     SAFE_INTEGRATION_ERROR_MESSAGE,
@@ -39,10 +40,11 @@ from lfx.integrations.errors import (
     ScopeMissingError,
 )
 from lfx.io import ConnectionRefInput, MessageTextInput, Output
-from lfx.schema.message import Message
+from lfx.schema.message import ErrorMessage, Message
 from lfx.services.authorization.base import ExecutionPrincipal
 from lfx.services.integration_policy import IntegrationPolicyError, IntegrationPolicyPurpose, IntegrationPolicyService
 from lfx.services.policy_bundle import PolicyBundleService, PolicyBundleSnapshot
+from lfx.workflow.agui_translator import AGUITranslator
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -181,6 +183,39 @@ def test_error_for_client_returns_the_provider_status_not_a_generic_500() -> Non
         assert client_error.status_code == status
         assert client_error.detail["error_code"] == error.code
         assert client_error.detail["message"] == SAFE_INTEGRATION_ERROR_MESSAGE
+
+
+@pytest.mark.parametrize("expose_details", [True, False])
+@pytest.mark.parametrize(
+    "error",
+    [
+        IntegrationPolicyError("github", IntegrationPolicyPurpose.USE),
+        AuthExpiredError(provider="github"),
+        InvalidRequestError(provider="github"),
+        RateLimitedError(provider="github", retry_after=12.0),
+    ],
+)
+def test_build_error_event_renders_the_typed_body_as_message_and_hint(error, expose_details) -> None:
+    """The build loop's terminal error event shows the sentence, not the typed body's repr.
+
+    ``error_for_client`` answers with an HTTP error whose ``detail`` is the typed
+    body. The build loop hands that to ``ErrorMessage`` for its ``error`` event,
+    and the AG-UI translator turns the event into the ``RUN_ERROR`` the canvas
+    shows as its build failure message.
+    """
+    client_error = error_for_client(error, expose_details=expose_details)
+    message = SAFE_INTEGRATION_ERROR_MESSAGE if not expose_details else error.safe_message
+
+    event_data = json.loads(
+        ErrorMessage(exception=client_error, session_id="session", include_traceback=False).model_dump_json()
+    )
+    [run_error] = AGUITranslator(run_id="run", thread_id="thread").translate("error", event_data)
+
+    assert event_data["text"] == message + "\n"
+    assert isinstance(run_error, RunErrorEvent)
+    assert run_error.message == f"{message}\n\n{error.hint}"
+    assert run_error.code == error.code
+    assert "error_code" not in run_error.message
 
 
 def test_non_integration_errors_are_unchanged() -> None:

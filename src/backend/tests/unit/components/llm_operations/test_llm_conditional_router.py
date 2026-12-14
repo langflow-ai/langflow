@@ -5,6 +5,7 @@ import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from lfx.base.models.decisions.schema import DecisionConfigurationError, DecisionEvaluationError, DecisionResult
 from lfx.components.llm_operations.llm_conditional_router import SmartRouterComponent, assign_route_ids
+from lfx.custom.utils import update_rebuilt_node
 from lfx.schema.dotdict import dotdict
 from lfx.schema.message import Message
 from lfx.schema.properties import Usage
@@ -218,6 +219,46 @@ class TestSmartRouterComponent(ComponentTestBaseWithoutClient):
         assert result1 == "Positive"
         assert result2 == "Positive"
         assert mock_llm.invoke.call_count == 1  # LLM only called once due to caching
+
+    @staticmethod
+    def _router_with_custom_prompt(custom_prompt, input_text="Great product!"):
+        component = SmartRouterComponent()
+        component.routes = [{"route_category": "Positive", "route_description": "", "output_value": ""}]
+        component.input_text = input_text
+        component.custom_prompt = custom_prompt
+        component.model = [{"name": "test-model", "provider": "Test"}]
+        component._user_id = "test-user"
+        component.api_key = "test-key"  # pragma: allowlist secret
+        return component
+
+    def test_custom_prompt_replaces_input_text_and_routes(self):
+        component = self._router_with_custom_prompt("Classify {input_text!r} as one of {routes}. Reply as {{json}}.")
+        mock_llm = MagicMock()
+        mock_llm.invoke.return_value = MagicMock(content="Positive")
+
+        with patch("lfx.components.llm_operations.llm_conditional_router.get_llm", return_value=mock_llm):
+            component._get_categorization()
+
+        prompt = mock_llm.invoke.call_args.args[0]
+        assert prompt.endswith(
+            "Additional Instructions:\nClassify 'Great product!' as one of \"Positive\". Reply as {json}."
+        )
+
+    @pytest.mark.parametrize(
+        "custom_prompt",
+        ["{input_text.__class__}", "{input_text.text}", "{routes[0]}", "{routes:{input_text.sender}}"],
+    )
+    def test_custom_prompt_rejects_nested_fields(self, custom_prompt):
+        component = self._router_with_custom_prompt(custom_prompt, input_text=Message(text="Great product!"))
+        mock_llm = MagicMock()
+
+        with (
+            patch("lfx.components.llm_operations.llm_conditional_router.get_llm", return_value=mock_llm),
+            pytest.raises(ValueError, match=r"Templates only support top-level field names\."),
+        ):
+            component._get_categorization()
+
+        mock_llm.invoke.assert_not_called()
 
     @pytest.mark.parametrize("value", [None, "", "  ", -0.1, 1.1, float("nan"), float("inf")])
     def test_decision_threshold_has_no_implicit_zero(self, value):
@@ -790,6 +831,26 @@ class TestSmartRouterUpdate:
             "category_3_result",
         ]
         assert template["last_route_number"]["value"] == 3
+
+    async def test_rebuild_keeps_legacy_route_handles_after_refreshing_saved_fields(self):
+        router = SmartRouterComponent()
+        rebuilt = router.to_frontend_node()["data"]["node"]
+        rows = [{"route_category": name} for name in ("Positive", "Negative", "Neutral")]
+        saved_template = {
+            "code": rebuilt["template"]["code"],
+            "routes": {"type": "table", "value": rows},
+            "enable_else_output": {"type": "bool", "value": True},
+        }
+        handles = ["category_1_result", "category_2_result", "category_3_result", "default_result"]
+        saved = {"template": saved_template, "outputs": [{"name": name} for name in handles]}
+
+        updated = await update_rebuilt_node(router, rebuilt, saved)
+
+        assert [output["name"] for output in updated["outputs"]] == handles
+        assert [row["route_id"] for row in updated["template"]["routes"]["value"]] == handles[:-1]
+        assert updated["template"]["last_route_number"]["value"] == 3
+        assert "last_route_number" not in saved_template
+        assert all("route_id" not in row for row in rows)
 
 
 def test_else_help_says_what_it_gets_for_each_type():

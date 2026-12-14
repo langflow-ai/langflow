@@ -1,5 +1,6 @@
 import type {
   TriggerAction,
+  TriggerBulkRequest,
   TriggerEventRead,
   TriggerRead,
   TriggerReason,
@@ -8,20 +9,41 @@ import type {
 
 /**
  * Blocked configuration needs attention, while ordinary pending setup is busy.
- * Dead triggers share the Error treatment.
+ * So does an armed trigger with no listener process to feed it: it must not
+ * read as Active. Dead triggers share the Error treatment.
  */
 export type TriggerBadgeState =
   | Exclude<TriggerState, "dead">
   | "blocked"
   | "ready_to_resume";
 
+const isScheduleBlock = (reason?: TriggerReason | null): boolean =>
+  reason === "config_invalid" || reason === "run_at_passed";
+
+const isSetupBlocked = (
+  state: TriggerState,
+  reason?: TriggerRead["reason"],
+): boolean => state === "pending" && isScheduleBlock(reason);
+
+/** Armed, but no listener process is running to feed it. */
+const isUnheard = (
+  state: TriggerState,
+  reason?: TriggerRead["reason"],
+): boolean => state === "active" && reason === "listener_unavailable";
+
+const isBlocked = (
+  state: TriggerState,
+  reason?: TriggerRead["reason"],
+): boolean => isSetupBlocked(state, reason) || isUnheard(state, reason);
+
 export const badgeStateOf = (
   state: TriggerState,
   reason?: TriggerRead["reason"],
 ): TriggerBadgeState =>
-  state === "needs_reconnect" && reason === "ready_to_resume"
+  (state === "needs_reconnect" || state === "pending") &&
+  reason === "ready_to_resume"
     ? "ready_to_resume"
-    : state === "pending" && reason === "config_invalid"
+    : isBlocked(state, reason)
       ? "blocked"
       : state === "dead"
         ? "error"
@@ -83,6 +105,16 @@ export const reasonKey = (trigger: Pick<TriggerRead, "reason">): string =>
 /** Tooltip for an action the server refused. */
 export const blockedReasonKey = (reason: TriggerReason): string =>
   `triggers.blocked.${reason}`;
+
+/** An admin pause keeps its own reason, so what else blocks the resume is shown beside it. */
+export const scheduleBlockKey = (
+  trigger: Pick<TriggerRead, "reason" | "blocked_actions">,
+): string | null => {
+  const block = trigger.blocked_actions?.resume;
+  return trigger.reason === "paused_by_admin" && block && isScheduleBlock(block)
+    ? blockedReasonKey(block)
+    : null;
+};
 
 export const actionLabelKey = (action: TriggerAction): string =>
   `triggers.actions.${action}`;
@@ -174,6 +206,7 @@ export const transportOf = (
     if (PUSH_MECHANISMS.has(mechanism)) return "push";
     if (SOCKET_MECHANISMS.has(mechanism)) return "socket";
   }
+  if (trigger.config?.delivery_mode === "push") return "push";
   return "poll";
 };
 
@@ -184,6 +217,28 @@ export const sourceKeyOf = (
   trigger.provider
     ? `triggers.provider.${trigger.provider}`
     : `triggers.kind.${trigger.kind === "inbound_webhook" ? "webhook" : trigger.kind}`;
+
+/** No provider name can contain a colon, so a kind is never read as a provider. */
+const KIND_PREFIX = "kind:";
+
+/** A trigger's entry in the operator's provider filter: its provider, or a core trigger's kind. */
+export const providerFilterIdOf = (
+  trigger: Pick<TriggerRead, "kind" | "provider">,
+): string => trigger.provider || `${KIND_PREFIX}${trigger.kind}`;
+
+/** What the bulk routes select for an entry of that filter. */
+export const bulkSelectionOf = (
+  id: string,
+): Pick<TriggerBulkRequest, "kind" | "provider"> =>
+  id.startsWith(KIND_PREFIX)
+    ? { kind: id.slice(KIND_PREFIX.length) }
+    : { provider: id };
+
+/** Names an entry of that filter. */
+export const providerFilterKey = (id: string): string => {
+  const { kind = "", provider = null } = bulkSelectionOf(id);
+  return sourceKeyOf({ kind, provider });
+};
 
 export const sourceIconOf = (
   trigger: Pick<TriggerRead, "kind" | "provider">,
@@ -200,18 +255,19 @@ export const sourceIconOf = (
     case "gitlab":
       return "Gitlab";
     case "whatsapp":
+      return "WhatsApp";
     case "discord":
-      return "MessageCircle";
+      return "discord";
     case "telegram":
-      return "Send";
+      return "Telegram";
     case "salesforce":
-      return "Cloud";
+      return "Salesforce";
     case "servicenow":
-      return "Server";
+      return "ServiceNow";
     case "jira":
       return "Jira";
     case "confluence":
-      return "BookOpen";
+      return "Confluence";
     default:
       return trigger.kind === "inbound_webhook" ? "Webhook" : "Clock";
   }
@@ -221,7 +277,7 @@ export const sourceIconOf = (
 export const needsAttention = (
   trigger: Pick<TriggerRead, "state"> & Partial<Pick<TriggerRead, "reason">>,
 ): boolean =>
-  (trigger.state === "pending" && trigger.reason === "config_invalid") ||
+  isBlocked(trigger.state, trigger.reason) ||
   trigger.state === "needs_reconnect" ||
   trigger.state === "error" ||
   trigger.state === "dead" ||
@@ -250,11 +306,12 @@ export const eventOriginOf = (
   return "event";
 };
 
-/** claimed and dispatched are both in flight; the UI calls it Running. */
+/** A claim is queued; dispatch confirms submission, not execution start. */
 export type TriggerEventDisplayState =
   | "queued"
-  | "running"
+  | "submitted"
   | "completed"
+  | "skipped"
   | "failed"
   | "dead";
 
@@ -263,10 +320,10 @@ export const eventDisplayStateOf = (
 ): TriggerEventDisplayState => {
   switch (event.state) {
     case "pending":
-      return "queued";
     case "claimed":
+      return "queued";
     case "dispatched":
-      return "running";
+      return "submitted";
     default:
       return event.state;
   }
@@ -281,10 +338,13 @@ const KNOWN_EVENT_ERRORS = new Set([
   "owner_inactive",
   "connection_not_authorized",
   "lease_expired",
+  "sender_not_allowed",
 ]);
 
 export const eventErrorKeyOf = (error: string | null): string | null => {
   if (!error) return null;
+  if (error === "connection_unusable")
+    return "triggers.serverError.connection_unusable";
   if (KNOWN_EVENT_ERRORS.has(error)) return `triggers.eventError.${error}`;
   if (error.startsWith("job_")) return "triggers.eventError.job";
   if (error.startsWith("submit_failed")) return "triggers.eventError.submit";

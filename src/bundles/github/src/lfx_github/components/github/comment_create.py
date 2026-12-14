@@ -13,7 +13,14 @@ class GitHubCreateCommentComponent(GitHubActionComponent):
     inputs = [
         connection_input("github.comment_create"),
         repository_input(),
-        IntInput(name="number", display_name="Issue or Pull Request Number", required=True, value=1),
-        MultilineInput(name="body", display_name="Body", value="", info="At most 60,000 UTF-8 bytes."),
+        IntInput(
+            name="number",
+            display_name="Issue or Pull Request Number",
+            required=True,
+            value=1,
+            input_types=["Message"],
+            tool_mode=True,
+        ),
+        MultilineInput(name="body", display_name="Body", value="", info="At most 60,000 UTF-8 bytes.", tool_mode=True),
     ]
     outputs = [Output(display_name="Result", name="result", method="build_result")]

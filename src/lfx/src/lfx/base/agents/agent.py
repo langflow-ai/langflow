@@ -12,7 +12,12 @@ from langchain_core.runnables import Runnable
 from lfx.base.agents.callback import AgentAsyncHandler
 from lfx.base.agents.events import ExceptionWithMessageError, process_agent_events
 from lfx.base.agents.token_callback import TokenUsageCallbackHandler
-from lfx.base.agents.utils import get_chat_output_sender_name, resolve_agent_verbose
+from lfx.base.agents.utils import (
+    get_chat_output_sender_name,
+    history_item_to_lc_message,
+    resolve_agent_verbose,
+    system_messages_first,
+)
 from lfx.custom.custom_component.component import Component, _get_component_toolkit
 from lfx.field_typing import Tool
 from lfx.inputs.inputs import InputTypes
@@ -22,6 +27,7 @@ from lfx.memory import delete_message
 from lfx.schema.data import Data
 from lfx.schema.log import OnTokenFunctionType
 from lfx.schema.message import Message
+from lfx.services.tracing.base import callback_invocation_scope
 from lfx.template.field.base import Output
 from lfx.utils.constants import MESSAGE_SENDER_AI
 
@@ -142,6 +148,10 @@ class LCAgentComponent(Component):
 
         Note: added to fix issue with certain providers failing when given empty text as input.
         """
+        # The XML and OpenAI Tools agents render an empty system message for a blank prompt, and
+        # Anthropic refuses it once a stored rule is merged into it, so they keep the old mapping.
+        system_prompt = getattr(self, "_effective_system_prompt", None) or getattr(self, "system_prompt", None)
+        restore_rules = isinstance(system_prompt, str) and bool(system_prompt.strip())
         messages = []
         for value in data:
             # Only skip if the message has a text attribute that is empty/whitespace
@@ -150,10 +160,10 @@ class LCAgentComponent(Component):
                 # Skip only messages with empty/whitespace-only text strings
                 continue
 
-            lc_message = value.to_lc_message()
+            lc_message = history_item_to_lc_message(value) if restore_rules else value.to_lc_message()
             messages.append(lc_message)
 
-        return messages
+        return system_messages_first(messages)
 
     async def run_agent(
         self,
@@ -281,25 +291,27 @@ class LCAgentComponent(Component):
             on_token_callback = cast("OnTokenFunctionType", self._event_manager.on_token)
 
         token_usage_handler = TokenUsageCallbackHandler()
+        callbacks = [
+            AgentAsyncHandler(self.log),
+            token_usage_handler,
+            *self._get_shared_callbacks(),
+        ]
 
         try:
-            result = await process_agent_events(
-                runnable.astream_events(
-                    input_dict,
-                    # here we use the shared callbacks because the AgentExecutor uses the tools
-                    config={
-                        "callbacks": [
-                            AgentAsyncHandler(self.log),
-                            token_usage_handler,
-                            *self._get_shared_callbacks(),
-                        ]
-                    },
-                    version="v2",
-                ),
-                agent_message,
-                cast("SendMessageFunctionType", self.send_message),
-                on_token_callback,
-            )
+            # Keep the lexical tracing scope open while process_agent_events
+            # consumes the full astream_events iterator.
+            with callback_invocation_scope(callbacks):
+                result = await process_agent_events(
+                    runnable.astream_events(
+                        input_dict,
+                        # here we use the shared callbacks because the AgentExecutor uses the tools
+                        config={"callbacks": callbacks},
+                        version="v2",
+                    ),
+                    agent_message,
+                    cast("SendMessageFunctionType", self.send_message),
+                    on_token_callback,
+                )
         except ExceptionWithMessageError as e:
             # Only delete message from database if it has an ID (was stored)
             if hasattr(e, "agent_message"):

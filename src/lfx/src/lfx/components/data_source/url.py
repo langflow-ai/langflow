@@ -17,6 +17,7 @@ from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
 from lfx.services.deps import get_settings_service
 from lfx.utils.request_utils import get_user_agent
+from lfx.utils.secrets import is_credential_header_name, unwrap_secret_value
 from lfx.utils.ssrf_protection import SSRFProtectionError, is_ssrf_protection_enabled, validate_and_resolve_url
 from lfx.utils.ssrf_transport import create_ssrf_protected_client, pin_host_for_url
 
@@ -208,9 +209,15 @@ class URLComponent(Component):
                     "display_name": "Value",
                     "type": "str",
                     "description": "Header value",
+                    # Lets a row bind this cell to a global variable instead of holding the
+                    # literal. Packaging then keeps the variable name and declares it, so a
+                    # deploy is refused until the target has it. Rows default to off.
+                    "load_from_db": True,
                 },
             ],
-            value=[{"key": "User-Agent", "value": USER_AGENT}],
+            # Marked literal: a plain value is name-shaped, and an unmarked row would be read as a
+            # variable reference wherever no owner manifest exists (serving re-deriving a deploy).
+            value=[{"key": "User-Agent", "value": USER_AGENT, "__load_from_db_fields": {"value": False}}],
             advanced=True,
             input_types=["DataFrame", "Table"],
         ),
@@ -378,8 +385,17 @@ class URLComponent(Component):
         )
         if same_origin or https_upgrade:
             return headers
-        sensitive = {"authorization", "proxy-authorization", "cookie"}
-        return {k: v for k, v in headers.items() if k.lower() not in sensitive}
+        # Any credential-named header, not only Authorization: a header bound to a variable
+        # carries the real value, and ``X-API-Key`` is as much the caller's secret.
+        return {k: v for k, v in headers.items() if not is_credential_header_name(k)}
+
+    def _without_credentials_across_origins(self, request: httpx.Request, previous_url: str) -> httpx.Request:
+        """Apply ``_headers_for_redirect`` to a hop httpx built; it keeps ``X-API-Key`` across origins."""
+        allowed = self._headers_for_redirect(dict(request.headers), previous_url, str(request.url)) or {}
+        for name in list(request.headers.keys()):
+            if name not in allowed:
+                del request.headers[name]
+        return request
 
     @staticmethod
     def _resolve_byte_limit(env_var: str, setting_name: str, fallback: int) -> int:
@@ -658,7 +674,7 @@ class URLComponent(Component):
                     try:
                         if not (self.follow_redirects and response.next_request):
                             return await self._process_response(response)
-                        request = response.next_request
+                        request = self._without_credentials_across_origins(response.next_request, str(request.url))
                     finally:
                         await response.aclose()
             msg = "Exceeded maximum allowed redirects."
@@ -751,8 +767,11 @@ class URLComponent(Component):
                     # Validate and crawl the linked URL
                     try:
                         _, link_validated_ips = self.ensure_url(absolute_url)
+                        # Credentials go only where they were sent: a page reached through a
+                        # redirect, or a link to another origin, gets the request without them.
+                        link_headers = self._headers_for_redirect(headers, start_url, absolute_url)
                         sub_docs = await self._crawl_recursive(
-                            absolute_url, link_validated_ips, headers, visited, depth + 1
+                            absolute_url, link_validated_ips, link_headers, visited, depth + 1
                         )
                         documents.extend(sub_docs)
                     except (ValueError, SSRFProtectionError) as e:
@@ -828,7 +847,12 @@ class URLComponent(Component):
                 raise ValueError(msg)
 
             # Prepare headers
-            headers_dict = {header["key"]: header["value"] for header in self.headers if header["value"] is not None}
+            # A value set on the component directly can be a SecretStr; see APIRequestComponent.
+            headers_dict = {
+                header["key"]: unwrap_secret_value(header["value"])
+                for header in self.headers
+                if header["value"] is not None
+            }
 
             # Crawl all URLs
             all_docs = []

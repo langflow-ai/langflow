@@ -42,6 +42,7 @@ from langflow.api.utils import (
 )
 from langflow.api.utils.mcp import (
     auto_configure_starter_projects_mcp,
+    communicate_or_kill,
     get_composer_streamable_http_url,
     get_project_local_sse_url,
     get_project_local_streamable_http_url,
@@ -50,19 +51,28 @@ from langflow.api.utils.mcp import (
     get_url_by_os,
     project_mcp_server_name_candidates,
 )
-from langflow.api.v1.auth_helpers import handle_auth_settings_update
-from langflow.api.v1.mcp import ResponseNoOp
+from langflow.api.v1.auth_helpers import get_default_project_auth_settings, handle_auth_settings_update
+from langflow.api.v1.mcp import ResponseNoOp, _bind_mcp_transport_user
 from langflow.api.v1.mcp_utils import (
     authenticated_caller_ctx,
+    bind_mcp_operation_context,
+    composer_authenticated_project_ctx,
     current_request_headers_ctx,
     current_request_variables_ctx,
     current_user_ctx,
+    ensure_project_reachable,
+    filter_mcp_flows,
+    get_active_project_owner,
     handle_call_tool,
     handle_list_resources,
     handle_list_tools_result,
     handle_mcp_errors,
     handle_read_resource,
+    project_flow_owner,
+    protect_mcp_operation_handlers,
+    raise_if_mcp_server_disabled,
     raise_if_sse_disabled,
+    snapshot_mcp_metadata,
 )
 from langflow.api.v1.schemas import (
     AuthSettings,
@@ -72,6 +82,7 @@ from langflow.api.v1.schemas import (
     MCPProjectUpdateRequest,
     MCPSettings,
 )
+from langflow.schema.project_auth import stored_project_auth_type
 from langflow.services.audit import vocabulary as audit_vocab
 from langflow.services.audit.operations import (
     audited_permission,
@@ -79,11 +90,13 @@ from langflow.services.audit.operations import (
     stage_flow_succeeded,
     stage_project_succeeded,
 )
+from langflow.services.audit.represented import bind_represented_identity
 from langflow.services.auth.constants import AUTO_LOGIN_ERROR, AUTO_LOGIN_WARNING
 from langflow.services.auth.context import (
     AUTH_METHOD_AUTO_LOGIN,
     AuthCredentialContext,
     clear_current_auth_context,
+    get_current_auth_context,
     set_current_auth_context,
 )
 from langflow.services.auth.mcp_encryption import decrypt_auth_settings, encrypt_auth_settings
@@ -106,6 +119,13 @@ _PROJECT_URL_ID_PATTERN = re.compile(r"/api/v1/mcp/project/([0-9a-fA-F-]{36})")
 router = APIRouter(prefix="/mcp/project", tags=["mcp_projects"])
 
 
+def _transport_auth_type(project: Folder) -> str | None:
+    auth_type = stored_project_auth_type(project.auth_settings)
+    if auth_type not in {None, "none", "apikey", "oauth"}:
+        raise HTTPException(status_code=403, detail="Unsupported project authentication mode")
+    return auth_type
+
+
 async def verify_project_auth(
     project_id: UUID,
     query_param: str | None,
@@ -121,6 +141,7 @@ async def verify_project_auth(
     # later branch (e.g. the composer-token fast path) never inherits stale context from a prior call.
     clear_current_auth_context()
     authenticated_caller_ctx.set(None)
+    composer_authenticated_project_ctx.set(None)
     # Defensive invariant: drop any stale external access ceiling so it can't carry into MCP project auth.
     clear_current_external_access_context()
 
@@ -133,9 +154,8 @@ async def verify_project_auth(
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
         project_user_id = project.user_id
-        auth_settings = AuthSettings(**project.auth_settings) if project.auth_settings else None
+        project_auth_type = _transport_auth_type(project)
 
-    project_auth_type = auth_settings.auth_type if auth_settings else None
     if project_auth_type == "oauth" and composer_backend_token:
         mcp_composer_service: MCPComposerService = cast(
             MCPComposerService, get_service(ServiceType.MCP_COMPOSER_SERVICE)
@@ -143,17 +163,19 @@ async def verify_project_auth(
         if mcp_composer_service.validate_backend_auth_token(str(project_id), composer_backend_token):
             if project_user_id:
                 async with session_scope() as db:
-                    project_user = await db.get(User, project_user_id)
+                    project_user = await get_active_project_owner(db, project_user_id)
                     if project_user:
+                        # Composer authenticates the OAuth hop without establishing the owner's identity.
+                        composer_authenticated_project_ctx.set(project_id)
                         return project_user
             raise HTTPException(status_code=404, detail="Project owner not found")
 
-    # Public MCP projects execute as their owning principal, never as the
-    # instance-wide superuser used by the legacy single-user fallback.
-    if project_auth_type == "none":
+    api_key = query_param or header_param
+    # A public project uses its owner as the execution principal for a keyless request.
+    if project_auth_type == "none" and not api_key:
         if project_user_id:
             async with session_scope() as db:
-                project_user = await db.get(User, project_user_id)
+                project_user = await get_active_project_owner(db, project_user_id)
                 if project_user:
                     return project_user
         raise HTTPException(status_code=404, detail="Project owner not found")
@@ -163,7 +185,7 @@ async def verify_project_auth(
     # Composer subprocess from another loopback peer behind a reverse proxy or sidecar. The
     # composer-to-Langflow hop should be authenticated explicitly once mcp-composer can forward
     # a project-scoped backend credential; until then, direct backend access requires a key.
-    requires_api_key = (not auth_settings and not settings_service.auth_settings.AUTO_LOGIN) or (
+    requires_api_key = (project_auth_type is None and not settings_service.auth_settings.AUTO_LOGIN) or (
         project_auth_type in {"apikey", "oauth"}
     )
 
@@ -172,7 +194,6 @@ async def verify_project_auth(
     # False; without this, a key minted by ``/install`` would be ignored and the caller would
     # fall through to the (now-rejecting) superuser fallback. Callers presenting NO credential
     # still reach ``_superuser_fallback`` and get 403 AUTO_LOGIN_ERROR.
-    api_key = query_param or header_param
     if requires_api_key or api_key:
         if not api_key:
             if project_auth_type == "oauth":
@@ -193,12 +214,12 @@ async def verify_project_auth(
         api_key_result = await authenticate_api_key(api_key)
         if not api_key_result:
             raise HTTPException(status_code=401, detail="Invalid API key")
-        set_current_auth_context(AuthCredentialContext.from_api_key_result(api_key_result))
         user = api_key_result.user
 
-        # Verify user has access to the project
-        if project_user_id != user.id:
-            raise HTTPException(status_code=404, detail="Project not found")
+        # The credential context goes first: the reachability check below may consult the
+        # authorization plugin, which reads it for API-key scopes.
+        set_current_auth_context(AuthCredentialContext.from_api_key_result(api_key_result))
+        await ensure_project_reachable(user, project_id, project_user_id)
 
         set_authenticated_telemetry_user(user)
         authenticated_caller_ctx.set(user.id)
@@ -262,12 +283,14 @@ async def verify_project_auth_conditional(
 
     # The composer path performs its own short project-policy read before auth.
     if get_settings_service().settings.mcp_composer_enabled:
-        return await verify_project_auth(
+        user = await verify_project_auth(
             project_id,
             api_key_query_value,
             api_key_header_value,
             composer_backend_token,
         )
+        bind_represented_identity(request)
+        return user
 
     # Preserve the existing not-found-before-auth behavior, but close this read
     # scope before API-key authentication opens its owned transaction.
@@ -276,11 +299,13 @@ async def verify_project_auth_conditional(
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
         project_user_id = project.user_id
+        project_auth_type = _transport_auth_type(project)
 
     # For all other cases, use standard MCP authentication (allows JWT + API keys).
     # This session has not executed a query before API-key authentication.
     from langflow.services.auth.utils import get_current_user_mcp
 
+    clear_current_auth_context()
     async with session_scope() as session:
         user = await get_current_user_mcp(
             request=request,
@@ -290,8 +315,12 @@ async def verify_project_auth_conditional(
             db=session,
         )
 
-    if project_user_id != user.id:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await ensure_project_reachable(user, project_id, project_user_id)
+
+    if project_auth_type == "apikey":
+        credential = get_current_auth_context()
+        if credential is None or credential.method == AUTH_METHOD_AUTO_LOGIN:
+            raise HTTPException(status_code=401, detail="Credentials required for this project")
 
     authenticated_caller_ctx.set(user.id)
     return user
@@ -328,11 +357,7 @@ async def _build_project_tools_response(
         async with session_scope() as session:
             # Fetch the project first to verify it exists and belongs to the current user
             project = (
-                await session.exec(
-                    select(Folder)
-                    .options(selectinload(Folder.flows))
-                    .where(Folder.id == project_id, Folder.user_id == current_user.id)
-                )
+                await session.exec(select(Folder).where(Folder.id == project_id, Folder.user_id == current_user.id))
             ).first()
 
             if not project:
@@ -349,49 +374,61 @@ async def _build_project_tools_response(
             if mcp_enabled:
                 flows_query = flows_query.where(Flow.mcp_enabled == True)  # noqa: E712
 
-            flows = (await session.exec(flows_query)).all()
+            project = snapshot_mcp_metadata(project)
+            flows = [snapshot_mcp_metadata(flow) for flow in (await session.exec(flows_query)).all()]
 
-            for flow in flows:
-                if flow.user_id is None:
-                    continue
+        await ensure_project_permission(
+            current_user,
+            ProjectAction.READ,
+            project_id=project.id,
+            project_user_id=project.user_id,
+            workspace_id=project.workspace_id,
+        )
 
-                # Format the flow name according to MCP conventions (snake_case)
-                flow_name = sanitize_mcp_name(flow.name)
+        flows = await filter_mcp_flows(current_user, flows)
 
-                # Use action_name and action_description if available, otherwise use defaults
-                name = sanitize_mcp_name(flow.action_name) if flow.action_name else flow_name
-                description = flow.action_description or (
-                    flow.description if flow.description else f"Tool generated from flow: {flow_name}"
+        for flow in flows:
+            if flow.user_id is None:
+                continue
+
+            # Format the flow name according to MCP conventions (snake_case)
+            flow_name = sanitize_mcp_name(flow.name)
+
+            # Use action_name and action_description if available, otherwise use defaults
+            name = sanitize_mcp_name(flow.action_name) if flow.action_name else flow_name
+            description = flow.action_description or (
+                flow.description if flow.description else f"Tool generated from flow: {flow_name}"
+            )
+            try:
+                tool = MCPSettings(
+                    id=flow.id,
+                    action_name=name,
+                    action_description=description,
+                    mcp_enabled=flow.mcp_enabled,
+                    # inputSchema=json_schema_from_flow(flow),
+                    name=flow.name,
+                    description=flow.description,
                 )
-                try:
-                    tool = MCPSettings(
-                        id=flow.id,
-                        action_name=name,
-                        action_description=description,
-                        mcp_enabled=flow.mcp_enabled,
-                        # inputSchema=json_schema_from_flow(flow),
-                        name=flow.name,
-                        description=flow.description,
-                    )
-                    tools.append(tool)
-                except Exception as e:  # noqa: BLE001
-                    msg = f"Error in listing project tools: {e!s} from flow: {name}"
-                    await logger.awarning(msg)
-                    continue
+                tools.append(tool)
+            except Exception as e:  # noqa: BLE001
+                msg = f"Error in listing project tools: {e!s} from flow: {name}"
+                await logger.awarning(msg)
+                continue
 
-            # Get project-level auth settings but mask sensitive fields for security
-            auth_settings = None
-            if project.auth_settings:
-                # Decrypt to get the settings structure
-                decrypted_settings = decrypt_auth_settings(project.auth_settings)
-                if decrypted_settings:
-                    # Mask sensitive fields before sending to frontend
-                    masked_settings = decrypted_settings.copy()
-                    if masked_settings.get("oauth_client_secret"):
-                        masked_settings["oauth_client_secret"] = "*******"  # noqa: S105
-                    if masked_settings.get("api_key"):
-                        masked_settings["api_key"] = "*******"
-                    auth_settings = AuthSettings(**masked_settings)
+        # Get project-level auth settings but mask sensitive fields for security
+        auth_settings = None
+        if project.auth_settings is not None:
+            # Decrypt to get the settings structure
+            decrypted_settings = decrypt_auth_settings(project.auth_settings)
+            if decrypted_settings is not None:
+                # Mask sensitive fields before sending to frontend
+                masked_settings = decrypted_settings.copy()
+                masked_settings["auth_type"] = stored_project_auth_type(decrypted_settings)
+                if masked_settings.get("oauth_client_secret"):
+                    masked_settings["oauth_client_secret"] = "*******"  # noqa: S105
+                if masked_settings.get("api_key"):
+                    masked_settings["api_key"] = "*******"
+                auth_settings = AuthSettings(**masked_settings)
 
     except HTTPException:
         # A missing project is a 404, not a 500
@@ -416,6 +453,11 @@ async def list_project_tools(
     return JSONResponse(content=metadata.model_dump(mode="json"))
 
 
+# The transport routes below list the server flag guard first. Route dependencies run before
+# project lookup and authentication, so with the MCP server off every transport path answers
+# 404 to any caller, whether or not the project exists. The project settings routes in this
+# router are plain REST endpoints for the UI and are not governed by the flag.
+
 ########################################################
 # legacy SSE transport routes
 ########################################################
@@ -424,7 +466,11 @@ async def list_project_tools(
 @router.head(
     "/{project_id}/sse",
     response_class=HTMLResponse,
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def im_alive(project_id: str):  # noqa: ARG001
@@ -434,7 +480,11 @@ async def im_alive(project_id: str):  # noqa: ARG001
 @router.get(
     "/{project_id}/sse",
     response_class=HTMLResponse,
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def handle_project_sse(
@@ -444,8 +494,11 @@ async def handle_project_sse(
 ):
     """Handle SSE connections for a specific project."""
     async with session_scope() as session:
+        # The same owner scope tools/list uses: the caller's own, or the project owner's
+        # when auth admitted a non-owner through a cross-user authorization plugin.
+        owner_id = await project_flow_owner(session, project_id, current_user.id)
         project = (
-            await session.exec(select(Folder).where(Folder.id == project_id, Folder.user_id == current_user.id))
+            await session.exec(select(Folder).where(Folder.id == project_id, Folder.user_id == owner_id))
         ).first()
 
     if not project:
@@ -459,6 +512,13 @@ async def handle_project_sse(
     project_token = current_project_ctx.set(project_id)
     variables = extract_global_variables_from_headers(request.headers, include_auth_headers=True)
     req_vars_token = current_request_variables_ctx.set(variables or None)
+    _bind_mcp_transport_user(request, current_user)
+    bind_mcp_operation_context(
+        request,
+        current_user,
+        caller_user_id=authenticated_caller_ctx.get(),
+        composer_project_id=composer_authenticated_project_ctx.get(),
+    )
 
     try:
         async with sse.connect_sse(request.scope, request.receive, request._send) as streams:  # noqa: SLF001
@@ -500,6 +560,13 @@ async def _handle_project_sse_messages(
     project_token = current_project_ctx.set(project_id)
     variables = extract_global_variables_from_headers(request.headers, include_auth_headers=True)
     req_vars_token = current_request_variables_ctx.set(variables or None)
+    _bind_mcp_transport_user(request, current_user)
+    bind_mcp_operation_context(
+        request,
+        current_user,
+        caller_user_id=authenticated_caller_ctx.get(),
+        composer_project_id=composer_authenticated_project_ctx.get(),
+    )
 
     try:
         sse = get_project_sse(project_id)
@@ -515,12 +582,20 @@ async def _handle_project_sse_messages(
 
 @router.post(
     "/{project_id}",
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 @router.post(
     "/{project_id}/",
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def handle_project_messages(
@@ -537,7 +612,11 @@ async def handle_project_messages(
 ########################################################
 
 
-@router.head("/{project_id}/streamable", include_in_schema=False)
+@router.head(
+    "/{project_id}/streamable",
+    dependencies=[Depends(raise_if_mcp_server_disabled)],
+    include_in_schema=False,
+)
 async def streamable_health(project_id: UUID):  # noqa: ARG001
     return Response()
 
@@ -560,6 +639,13 @@ async def _dispatch_project_streamable_http(
     # Carry the raw request headers into the deep tool dispatch so an MCP-triggered run
     # scopes to the serving end-user identity (resolve_serving_scope) like /run does.
     request_headers_token = current_request_headers_ctx.set(request.headers)
+    _bind_mcp_transport_user(request, current_user)
+    bind_mcp_operation_context(
+        request,
+        current_user,
+        caller_user_id=authenticated_caller_ctx.get(),
+        composer_project_id=composer_authenticated_project_ctx.get(),
+    )
 
     try:
         await project_server.session_manager.handle_request(request.scope, request.receive, request._send)  # noqa: SLF001
@@ -577,9 +663,10 @@ async def _dispatch_project_streamable_http(
     return ResponseNoOp(status_code=200)
 
 
-streamable_http_route_config = {
+streamable_http_route_config: dict[str, Any] = {
     "methods": ["GET", "POST", "DELETE"],
     "response_class": ResponseNoOp,
+    "dependencies": [Depends(raise_if_mcp_server_disabled)],
     "include_in_schema": False,
 }
 
@@ -916,25 +1003,13 @@ async def install_mcp_config(
         # Check if project requires API key authentication and generate if needed
         generated_api_key = None
 
-        # Determine if we need to generate an API key
-        should_generate_api_key = False
-        if not get_settings_service().settings.mcp_composer_enabled:
-            # When MCP_COMPOSER is disabled, check auth settings or fallback to auto_login setting
-            settings_service = get_settings_service()
-            if project.auth_settings:
-                # Project has auth settings - check if it requires API key
-                if project.auth_settings.get("auth_type") == "apikey":
-                    should_generate_api_key = True
-            elif not settings_service.auth_settings.AUTO_LOGIN:
-                # No project auth settings but auto_login is disabled - generate API key
-                should_generate_api_key = True
-        elif project.auth_settings:
-            # When MCP_COMPOSER is enabled, only generate if auth_type is "apikey"
-            if project.auth_settings.get("auth_type") == "apikey":
-                should_generate_api_key = True
-
-        # Get settings service to build the SSE URL
         settings_service = get_settings_service()
+        project_auth_type = stored_project_auth_type(project.auth_settings)
+        should_generate_api_key = project_auth_type == "apikey" or (
+            project_auth_type is None
+            and not settings_service.settings.mcp_composer_enabled
+            and not settings_service.auth_settings.AUTO_LOGIN
+        )
         if settings_service.auth_settings.AUTO_LOGIN and not (
             settings_service.auth_settings.skip_auth_auto_login and settings_service.auth_settings.SUPERUSER
         ):
@@ -1336,7 +1411,7 @@ async def get_config_path(client: str) -> Path:
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                     )
-                    stdout, _stderr = await proc.communicate()
+                    stdout, _stderr = await communicate_or_kill(proc)
 
                     if proc.returncode == 0 and stdout.strip():
                         windows_username = stdout.decode().strip()
@@ -1495,6 +1570,8 @@ class ProjectMCPServer:
                 project_id=self.project_id,
                 is_action=True,
             )
+
+        protect_mcp_operation_handlers(self.server)
 
     async def ensure_session_manager_running(self) -> None:
         """Start the project's Streamable HTTP manager if needed."""
@@ -1678,6 +1755,7 @@ def _get_startup_project_auth_settings(
     *,
     auto_login: bool,
     mcp_composer_enabled: bool,
+    default_auth: dict[str, str],
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Return the auth state startup should enforce for this project.
 
@@ -1686,14 +1764,16 @@ def _get_startup_project_auth_settings(
         - target auth settings used for MCP reconciliation and optional persistence
         - a reason string when the project auth settings should be persisted
     """
-    auth_type = project.auth_settings.get("auth_type") if project.auth_settings else None
+    auth_type = stored_project_auth_type(project.auth_settings)
 
     if not auto_login and auth_type in {None, "none"}:
         return {"auth_type": "apikey"}, "auto_enable_apikey"
 
+    if project.auth_settings is None:
+        return default_auth, "auto_enable_apikey" if default_auth["auth_type"] == "apikey" else None
+
     if not mcp_composer_enabled and auth_type == "oauth":
-        fallback_auth_type = "apikey" if not auto_login else "none"
-        return {"auth_type": fallback_auth_type}, "oauth_fallback"
+        return default_auth, "oauth_fallback"
 
     if auth_type in {"apikey", "none"}:
         return {"auth_type": auth_type}, None
@@ -1710,11 +1790,19 @@ async def init_mcp_servers():
             projects = (await session.exec(select(Folder))).all()
 
             for project in projects:
+                # Captured before the savepoint below: a rollback (e.g. a denied
+                # API key issuance) expires project's attributes, and reading
+                # project.id afterward would lazy-load outside the greenlet
+                # context and raise MissingGreenlet instead of logging the
+                # original error.
+                project_id = project.id
                 try:
+                    project_user = await session.get(User, project.user_id) if project.user_id is not None else None
                     target_auth_settings, persist_reason = _get_startup_project_auth_settings(
                         project,
                         auto_login=settings_service.auth_settings.AUTO_LOGIN,
                         mcp_composer_enabled=settings_service.settings.mcp_composer_enabled,
+                        default_auth=get_default_project_auth_settings(settings_service.auth_settings, project_user),
                     )
                     reconciled_mcp_server = False
 
@@ -1733,7 +1821,6 @@ async def init_mcp_servers():
                         if should_reconcile_project_server:
                             from langflow.api.v1.projects_mcp_helpers import register_mcp_servers_for_project
 
-                            project_user = await session.get(User, project.user_id)
                             if project_user is not None:
                                 reconciled_mcp_server = await register_mcp_servers_for_project(
                                     project,
@@ -1749,7 +1836,7 @@ async def init_mcp_servers():
                     if persist_reason == "auto_enable_apikey":
                         await logger.ainfo(
                             f"Auto-enabled API key authentication for existing project {project.name} "
-                            f"({project.id}) due to AUTO_LOGIN=false"
+                            f"({project.id}) to match MCP authentication requirements"
                         )
                     elif persist_reason == "oauth_fallback" and target_auth_settings is not None:
                         fallback_auth_type = target_auth_settings["auth_type"]
@@ -1779,7 +1866,7 @@ async def init_mcp_servers():
                             await register_project_with_composer(project)
 
                 except Exception as e:  # noqa: BLE001
-                    msg = f"Failed to initialize MCP server for project {project.id}: {e}"
+                    msg = f"Failed to initialize MCP server for project {project_id}: {e}"
                     await logger.aexception(msg)
                     # Continue to next project even if this one fails
 

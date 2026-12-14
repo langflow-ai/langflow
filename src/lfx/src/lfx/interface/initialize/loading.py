@@ -16,6 +16,7 @@ from lfx.services.session import NoopSession
 from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.env_var_security import safe_getenv
 from lfx.utils.flow_validation import is_protected_tweak_field
+from lfx.utils.secrets import unwrap_secret_value
 
 TABLE_LOAD_FROM_DB_FIELDS = "__load_from_db_fields"
 
@@ -57,7 +58,7 @@ def instantiate_class(
         public_execution=str(user_id) == str(PUBLIC_ANONYMOUS_ACTOR_ID),
     )
     class_object: type[CustomComponent | Component] = eval_custom_component_code(
-        code, class_name=_component_class_name(vertex)
+        code, class_name=_component_class_name(vertex), reuse_class=True
     )
     custom_component: CustomComponent | Component = class_object(
         _user_id=user_id,
@@ -111,11 +112,13 @@ async def get_instance_results(
     from lfx.memory.flow_context import (
         coerce_flow_id,
         reset_current_flow_id,
+        reset_current_message_execution_principal,
         reset_current_message_executor_id,
         reset_current_message_owner_id,
         reset_messages_persist,
         resolve_message_owner_id,
         set_current_flow_id,
+        set_current_message_execution_principal,
         set_current_message_executor_id,
         set_current_message_owner_id,
         set_messages_persist,
@@ -131,6 +134,7 @@ async def get_instance_results(
     owner_id = resolve_message_owner_id(graph)
     owner_scope_token = set_current_message_owner_id(owner_id)
     executor_scope_token = set_current_message_executor_id(coerce_flow_id(getattr(graph, "user_id", None)))
+    principal_scope_token = set_current_message_execution_principal(getattr(graph, "execution_principal", None))
     # Bind the run's message-persistence flag here too (defaults True) so
     # astore_message can skip the DB write for an anonymous serving run. Reading it
     # off the graph and binding in the component's own task sidesteps any
@@ -158,6 +162,7 @@ async def get_instance_results(
         reset_current_flow_id(flow_scope_token)
         reset_current_message_owner_id(owner_scope_token)
         reset_current_message_executor_id(executor_scope_token)
+        reset_current_message_execution_principal(principal_scope_token)
         reset_messages_persist(persist_token)
 
 
@@ -194,9 +199,85 @@ def convert_kwargs(params):
     return params
 
 
-def load_from_env_vars(params, load_from_db_fields, context=None, *, component_type: str | None = None):
+def cell_load_from_db(row_metadata: Any, column_name: str) -> bool | None:
+    """A row's own ``load_from_db`` choice for one column; None when the row records none."""
+    if isinstance(row_metadata, dict):
+        return bool(row_metadata[column_name]) if column_name in row_metadata else None
+    if isinstance(row_metadata, list):
+        return column_name in row_metadata
+    return None
+
+
+def _no_env_fallback(custom_component) -> bool:
+    """Whether the running graph forbids resolving a variable from process-wide os.environ."""
+    graph = getattr(custom_component, "graph", None)
+    context = getattr(graph, "context", None) if graph is not None else None
+    return bool(context and context.get("no_env_fallback"))
+
+
+def _bound_value_without_database(name: str, context, *, no_env_fallback: bool):
+    """A bound table cell's or dict entry's value from the request, else the environment."""
+    request_variables = (context or {}).get("request_variables") or {}
+    if name in request_variables:
+        return request_variables[name]
+    return None if no_env_fallback else safe_getenv(name)
+
+
+def _load_structured_from_env_vars(params, field: str, context, *, no_env_fallback: bool, custom_component=None):
+    """Resolve the cells a saved flow bound in a table or dict field when no database is configured.
+
+    Saving a flow moves a typed credential into a variable and leaves its name in the cell, so
+    without this the name itself would be sent as the header value.
+    """
+    kind, _, field_name = field.partition(":")
+    if kind == "table":
+        columns = params.pop(f"{field_name}_load_from_db_columns", [])
+        rows = params.get(field_name)
+        if not isinstance(rows, list):
+            return params
+        resolved_rows = []
+        for row in rows:
+            if not isinstance(row, dict):
+                resolved_rows.append(row)
+                continue
+            updated = dict(row)
+            row_fields = updated.pop(TABLE_LOAD_FROM_DB_FIELDS, None)
+            for column in columns:
+                bound = cell_load_from_db(row_fields, column)
+                name = updated.get(column)
+                if bound is False or not isinstance(name, str) or not name:
+                    continue
+                value = _bound_value_without_database(name, context, no_env_fallback=no_env_fallback)
+                if value is not None:
+                    updated[column] = _unwrap_bound_secret(custom_component, value)
+                elif bound is True:
+                    updated[column] = None
+            resolved_rows.append(updated)
+        params[field_name] = resolved_rows
+    elif kind == "dict":
+        keys = params.pop(f"{field_name}_load_from_db_keys", [])
+        entries = params.get(field_name)
+        if isinstance(entries, dict):
+            resolved = dict(entries)
+            for key in keys:
+                name = resolved.get(key)
+                if isinstance(name, str) and name:
+                    value = _bound_value_without_database(name, context, no_env_fallback=no_env_fallback)
+                    resolved[key] = _unwrap_bound_secret(custom_component, value)
+            params[field_name] = resolved
+    return params
+
+
+def load_from_env_vars(
+    params, load_from_db_fields, context=None, *, component_type: str | None = None, custom_component=None
+):
     no_env_fallback = bool(context and context.get("no_env_fallback"))
     for field in load_from_db_fields:
+        if field.startswith(("table:", "dict:")):
+            params = _load_structured_from_env_vars(
+                params, field, context, no_env_fallback=no_env_fallback, custom_component=custom_component
+            )
+            continue
         if field not in params or not params[field]:
             continue
         variable_name = params[field]
@@ -229,6 +310,18 @@ def load_from_env_vars(params, load_from_db_fields, context=None, *, component_t
     return params
 
 
+def _unwrap_bound_secret(custom_component: CustomComponent | None, value: Any) -> Any:
+    # Every value a binding resolves is registered for masking: the environment and the
+    # request hand back a plain str, not SecretStr, and a credential is no less one for that.
+    raw_value = unwrap_secret_value(value)
+    if isinstance(raw_value, str) and raw_value:
+        from lfx.custom.custom_component.component import Component
+
+        if isinstance(custom_component, Component):
+            custom_component.register_secret_value(raw_value)
+    return raw_value
+
+
 async def update_table_params_with_load_from_db_fields(
     custom_component: CustomComponent,
     params: dict,
@@ -244,13 +337,6 @@ async def update_table_params_with_load_from_db_fields(
 
     if not table_data or not load_from_db_columns:
         return params
-
-    def cell_load_from_db(row_metadata: Any, column_name: str) -> bool | None:
-        if isinstance(row_metadata, dict):
-            return bool(row_metadata[column_name]) if column_name in row_metadata else None
-        if isinstance(row_metadata, list):
-            return column_name in row_metadata
-        return None
 
     # Extract context once for use throughout the function
     context = None
@@ -345,12 +431,52 @@ async def update_table_params_with_load_from_db_fields(
                             "Setting it to None."
                         )
                 else:
-                    updated_row[column_name] = key
+                    # Revealed here, not at the component: a deployed flow runs the component code it
+                    # was saved with, and code older than this binding sends the cell as-is, so a
+                    # SecretStr would reach the HTTP client and fail. Register the value for redaction.
+                    updated_row[column_name] = _unwrap_bound_secret(custom_component, key)
 
             updated_table_data.append(updated_row)
 
         params[table_field_name] = updated_table_data
         return params
+
+
+async def update_dict_params_with_load_from_db_keys(
+    custom_component: CustomComponent,
+    params: dict,
+    dict_field_name: str,
+    session,
+    *,
+    fallback_to_env_vars: bool = False,
+) -> dict:
+    """Resolve the dict entries a saved flow bound to a variable, as table cells are resolved."""
+    keys = params.pop(f"{dict_field_name}_load_from_db_keys", [])
+    entries = params.get(dict_field_name)
+    if not isinstance(entries, dict) or not keys:
+        return params
+    resolved = dict(entries)
+    for key in keys:
+        name = resolved.get(key)
+        if not isinstance(name, str) or not name:
+            continue
+        try:
+            value = await custom_component.get_variable(name=name, field=f"{dict_field_name}.{key}", session=session)
+        except RuntimeVariableError:
+            raise
+        except ValueError as e:
+            if "User id is not set" in str(e):
+                raise
+            logger.debug(str(e))
+            value = None
+        if value is None and fallback_to_env_vars and not _no_env_fallback(custom_component):
+            value = safe_getenv(name)
+        if value is None:
+            logger.warning(f"Could not get value for {name} in dict entry {dict_field_name}.{key}. Setting it to None.")
+        # Revealed for the same reason as a table cell; see update_table_params_with_load_from_db_fields.
+        resolved[key] = _unwrap_bound_secret(custom_component, value)
+    params[dict_field_name] = resolved
+    return params
 
 
 async def update_params_with_load_from_db_fields(
@@ -359,6 +485,7 @@ async def update_params_with_load_from_db_fields(
     load_from_db_fields,
     *,
     fallback_to_env_vars=False,
+    allow_missing: bool = False,
 ):
     async with session_scope() as session:
         settings_service = get_settings_service()
@@ -371,11 +498,19 @@ async def update_params_with_load_from_db_fields(
             if hasattr(custom_component, "graph") and hasattr(custom_component.graph, "context"):
                 context = custom_component.graph.context
             return load_from_env_vars(
-                params, load_from_db_fields, context=context, component_type=type(custom_component).__name__
+                params,
+                load_from_db_fields,
+                context=context,
+                component_type=type(custom_component).__name__,
+                custom_component=custom_component,
             )
         for field in load_from_db_fields:
             # Check if this is a table field (using our naming convention)
-            if field.startswith("table:"):
+            if field.startswith("dict:"):
+                params = await update_dict_params_with_load_from_db_keys(
+                    custom_component, params, field[5:], session, fallback_to_env_vars=fallback_to_env_vars
+                )
+            elif field.startswith("table:"):
                 table_field_name = field[6:]  # Remove "table:" prefix
                 params = await update_table_params_with_load_from_db_fields(
                     custom_component,
@@ -395,7 +530,7 @@ async def update_params_with_load_from_db_fields(
                 except ValueError as e:
                     if "User id is not set" in str(e):
                         raise
-                    if "variable not found." in str(e) and not fallback_to_env_vars:
+                    if "variable not found." in str(e) and not fallback_to_env_vars and not allow_missing:
                         raise
                     logger.debug(str(e))
                     key = None

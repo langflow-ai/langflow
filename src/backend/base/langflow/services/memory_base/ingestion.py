@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import uuid
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from lfx.log.logger import logger
+from lfx.workflow.end_user_identity import ANONYMOUS_SESSION_PREFIX
 from sqlmodel import col, func, select
 
 from langflow.api.utils.kb_helpers import (
@@ -154,7 +156,11 @@ async def on_flow_output(
     1. Record the workflow run in the tracking table (inside _maybe_trigger).
     2. Count uncovered WORKFLOW runs for this session.
     3. If count >= threshold, fire ingestion task.
+
+    An anonymous serving run is never captured: its ``anon::`` session is a throwaway that persists nothing.
     """
+    if session_id.startswith(ANONYMOUS_SESSION_PREFIX):
+        return
     async with session_scope() as db:
         stmt = (
             select(MemoryBase).where(MemoryBase.flow_id == flow_id).where(MemoryBase.auto_capture == True)  # noqa: E712
@@ -606,7 +612,12 @@ async def cancel_active_jobs(*, memory_base_id: uuid.UUID, db: AsyncSession) -> 
             # would contend with this transaction's own write lock under SQLite
             # (the caller is mid flow-deletion transaction), timing out and
             # aborting this loop before later jobs are cancelled.
-            await crud_update_job_status(db, job.job_id, JobStatus.CANCELLED)
+            # Stamp the finish time with the status: retention dates an
+            # unstamped terminal row from its creation, which deletes a
+            # long-running job the moment it is cancelled.
+            await crud_update_job_status(
+                db, job.job_id, JobStatus.CANCELLED, finished_timestamp=datetime.now(timezone.utc)
+            )
             await logger.ainfo("Cancelled job %s for memory_base %s", job.job_id, memory_base_id)
         except (RuntimeError, ValueError, OSError):
             await logger.awarning(

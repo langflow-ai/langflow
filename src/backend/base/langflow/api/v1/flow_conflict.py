@@ -29,10 +29,11 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlmodel import select, update
+from sqlmodel import col, select, update
 
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
+from langflow.services.flow_repair.retention import requires_reviewed_graph_save
 
 if TYPE_CHECKING:
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -100,6 +101,20 @@ def build_conflict_detail(
     }
 
 
+async def _require_repaired_flow_token(session: AsyncSession, db_flow: Flow, expected: UUID | None) -> None:
+    if (expected is None or db_flow.version_token is None) and await requires_reviewed_graph_save(session, db_flow.id):
+        raise HTTPException(
+            status_code=428,
+            detail={
+                "code": "flow_version_required",
+                "message": (
+                    "This flow was repaired. Reload it and send its current If-Match token before saving the graph."
+                ),
+                "flow_id": str(db_flow.id),
+            },
+        )
+
+
 async def ensure_version_precondition(
     session: AsyncSession,
     db_flow: Flow,
@@ -112,6 +127,7 @@ async def ensure_version_precondition(
     legacy row must not become unsaveable just because the client learned to
     send a precondition.
     """
+    await _require_repaired_flow_token(session, db_flow, expected)
     if expected is None or db_flow.version_token is None:
         return
     if db_flow.version_token == expected:
@@ -171,20 +187,30 @@ async def claim_version_token(
     Returns the newly claimed token, or None when there was nothing to claim
     (no precondition sent, or a legacy row that has no token to compare).
     """
+    await _require_repaired_flow_token(session, db_flow, expected)
     if expected is None or db_flow.version_token is None:
         return None
 
     claimed = uuid4()
+    # Callers assign *claimed* on success; syncing would also copy it onto a refused caller's cached row.
     result = await session.exec(
-        update(Flow).where(Flow.id == db_flow.id, Flow.version_token == expected).values(version_token=claimed)
+        update(Flow)
+        .where(col(Flow.id) == db_flow.id, col(Flow.version_token) == expected)
+        .values(version_token=claimed)
+        .execution_options(synchronize_session=False)
     )
     if result.rowcount == 0:
         # No rollback here: rowcount 0 means nothing was written, and rolling back
         # expires the caller's ORM objects — a later attribute access then raised
         # MissingGreenlet and a loser got an opaque 500 instead of its conflict.
-        refreshed = (await session.exec(select(Flow).where(Flow.id == db_flow.id))).first()
-        current = refreshed.version_token if refreshed else None
-        author_id = refreshed.last_modified_by if refreshed else None
+
+        # Columns, not the cached Flow: it still holds the token this caller read, not the winner's.
+        row = (
+            await session.exec(
+                select(Flow.version_token, Flow.last_modified_by, Flow.updated_at).where(Flow.id == db_flow.id)
+            )
+        ).first()
+        current, author_id, modified_at = row if row else (None, None, None)
         raise HTTPException(
             status_code=409,
             detail=build_conflict_detail(
@@ -193,7 +219,7 @@ async def claim_version_token(
                 current=current,
                 author_id=author_id,
                 author_name=await resolve_author_name(session, author_id),
-                modified_at=refreshed.updated_at if refreshed else None,
+                modified_at=modified_at,
             ),
         )
     return claimed
