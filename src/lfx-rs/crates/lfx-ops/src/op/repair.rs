@@ -18,7 +18,7 @@ use crate::flow::model::EntryExt;
 use crate::flow::model::{FLOW_MODEL, KeyedList, NODE_OBJECT_PATHS};
 use crate::json::pointer::resolve_mut;
 use crate::json::pointer::{GraphPath, PathPart};
-use crate::node_input::table_input::match_row_ids;
+use crate::node_input::table_input::assign_missing_row_ids;
 use crate::rule::edge::find_edge_violations;
 use crate::rule::list::{changed_keyed_lists, changed_tables};
 use crate::state::plain::GraphPlain;
@@ -422,17 +422,13 @@ fn repair_table(
         .filter(|index| !rows[*index].get(position_key).is_some_and(is_row_position))
         .collect();
     let mut seen = HashSet::default();
-    for (index, row) in rows.iter_mut().enumerate() {
+    for (index, row) in rows.iter().enumerate() {
         let Some(code) = id_fault(row, id_key, &mut seen, ROW_ID_FAULTS) else {
             continue;
         };
         fixes.add(code, row_path(index, Some(id_key)));
-        // match_row_ids gives this row the id of an identical stored row, or a new id.
-        if let Some(row) = row.as_object_mut() {
-            row.shift_remove(id_key);
-        }
     }
-    match_row_ids(rows, previous);
+    assign_missing_row_ids(rows, previous);
     for index in missing {
         fixes.add(
             ViolationCode::TableRowPosInvalid,

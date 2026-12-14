@@ -2,14 +2,10 @@
 
 use std::fmt;
 
-use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use crate::json::{FlowObj, FlowStr, FlowValue, Interner, Number};
+use crate::json::{FlowObj, FlowStr, FlowValue, Interner};
 use crate::types::{Entries, entries_of, small_and_unique};
-
-/// The key of the one-key map that holds a number's text
-/// (`arbitrary_precision`).
-const NUMBER_TOKEN: &str = "$serde_json::private::Number";
 
 impl<'de> Deserialize<'de> for FlowValue {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<FlowValue, D::Error> {
@@ -114,11 +110,6 @@ impl<'de> Visitor<'de> for FlowValueVisitor<'_> {
         let builder = self.0;
         let start = builder.entries.len();
         while let Some(key) = access.next_key_seed(StringSeed(&mut builder.strings))? {
-            if builder.entries.len() == start && key == NUMBER_TOKEN {
-                let text: String = access.next_value()?;
-                let number: Number = text.parse().map_err(de::Error::custom)?;
-                return Ok(FlowValue::Number(number));
-            }
             let value = access.next_value_seed(FlowValueVisitor(&mut *builder))?;
             builder.entries.push((key, value));
         }

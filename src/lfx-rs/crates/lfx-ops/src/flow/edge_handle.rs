@@ -9,8 +9,8 @@ pub const HANDLE_QUOTE: char = 'œ';
 /// The keys of an edge's two handles.
 pub const HANDLE_KEYS: [&str; 2] = ["sourceHandle", "targetHandle"];
 
-/// The object a handle string encodes, or `None`. Like `JSON.parse`, it
-/// refuses `NaN` and `Infinity`.
+/// The object a handle string encodes, or `None` for invalid JSON or a
+/// number outside the finite double range.
 #[must_use]
 pub fn parse_handle(handle: &FlowValue) -> Option<FlowObj> {
     let text = handle.as_str()?.replace(HANDLE_QUOTE, "\"");
@@ -154,7 +154,9 @@ mod tests {
             &object(r#"{"name": "aœb"}"#)
         ));
         // A number that is not finite has no JSON text.
-        assert!(!handle_spells("{œnœ: 1e400}", &object(r#"{"n": 1e400}"#)));
+        let mut infinite = FlowObj::new();
+        infinite.insert("n".into(), FlowValue::from(f64::INFINITY));
+        assert!(!handle_spells("{œnœ: null}", &infinite));
     }
 
     #[test]

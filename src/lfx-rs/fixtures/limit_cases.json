@@ -2,6 +2,12 @@
   "description": "JSON text the engine refuses or accepts, whichever runtime calls it. These rules are decided by the docs: a lone surrogate cannot be held in a Rust string and cannot be stored through the flows API (rust-flow-engine-investigation, \"Lone surrogates\"), and one depth limit, 127 levels of nesting, holds in every runtime (rust-flow-engine-plan, \"Deep flows\"). A case gives JSON text; reading it as a value (canonical_json) must fail with the error, or succeed with the canonical text. Each case names the rule it checks in `rule`; README.md lists the rules. The expected outputs are reviewed data that every engine must meet.",
   "refused": [
     {
+      "name": "a number outside the finite double range",
+      "rule": "canonical-numbers",
+      "json": "1e400",
+      "error": {"error": "FlowDataValidationError", "code": "FLOW_GRAPH_INVALID"}
+    },
+    {
       "name": "a lone high surrogate",
       "rule": "lone-surrogates",
       "json": "{\"name\": \"\\ud800\"}",

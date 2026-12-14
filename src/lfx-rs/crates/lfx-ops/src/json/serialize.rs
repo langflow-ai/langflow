@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn values_are_written_compact_in_their_order() {
-        let text = r#"{"b":[1,-2,1.0,1e+300,12345678901234567890123,null,true,false,{}],"a":"é\n","a key longer than inline 😀":"a value longer than inline é\n","":[]}"#;
+        let text = r#"{"b":[1,-2,1.0,1e+300,9223372036854775807,null,true,false,{}],"a":"é\n","a key longer than inline 😀":"a value longer than inline é\n","":[]}"#;
         let value: FlowValue = serde_json::from_str(text).unwrap();
         assert_eq!(value.to_string(), text);
         assert_eq!(

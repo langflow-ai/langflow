@@ -146,11 +146,7 @@ fn graphs<'v>(value: &'v FlowValue, out: &mut Vec<&'v FlowValue>) {
 
 /// The graph with its nodes in reverse order, and `number` under `key`
 /// on each node.
-fn reshuffled(graph: &FlowValue, key: &str, number: &str) -> FlowValue {
-    let number = match number {
-        "NaN" => FlowValue::from(f64::NAN),
-        text => serde_json::from_str(text).unwrap(),
-    };
+fn reshuffled(graph: &FlowValue, key: &str, number: &FlowValue) -> FlowValue {
     let mut graph = graph.clone();
     if let Some(FlowValue::Array(nodes)) = graph.get_mut("nodes") {
         nodes.reverse();
@@ -187,9 +183,9 @@ fn graphs_equal_answers_as_the_eager_comparison() {
                 .iter()
                 .flat_map(|graph| {
                     [
-                        reshuffled(graph, hidden, "1"),
-                        reshuffled(graph, hidden, "1e400"),
-                        reshuffled(graph, "compared", "NaN"),
+                        reshuffled(graph, hidden, &FlowValue::from(1)),
+                        reshuffled(graph, hidden, &FlowValue::from(f64::INFINITY)),
+                        reshuffled(graph, "compared", &FlowValue::from(f64::NAN)),
                     ]
                 })
                 .collect();
