@@ -191,3 +191,11 @@ it("classifies SocialScrape as a sidebar bundle", () => {
     icon: "Share2",
   });
 });
+
+it("classifies Roam as a sidebar bundle with its own logo", () => {
+  expect(SIDEBAR_BUNDLES).toContainEqual({
+    display_name: "Roam",
+    name: "roam",
+    icon: "Roam",
+  });
+});
