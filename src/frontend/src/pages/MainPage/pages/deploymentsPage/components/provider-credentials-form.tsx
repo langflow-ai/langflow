@@ -55,6 +55,11 @@ export default function ProviderCredentialsForm({
           })
         }
       />
+      {!urlReadOnly && (
+        <span className="pt-2 text-xs text-muted-foreground">
+          {t("deployments.flyOrganizationHint")}
+        </span>
+      )}
     </div>
   );
 
@@ -144,7 +149,14 @@ export default function ProviderCredentialsForm({
         </div>
         {!apiKeyRequired && (
           <span className="pt-2 text-xs text-muted-foreground">
-            {t("deployments.leaveBlankCredential")}
+            {isFly
+              ? t("deployments.flyLeaveBlankToken")
+              : t("deployments.leaveBlankCredential")}
+          </span>
+        )}
+        {isFly && apiKeyRequired && (
+          <span className="pt-2 text-xs text-muted-foreground">
+            {t("deployments.flyApiTokenHint")}
           </span>
         )}
       </div>

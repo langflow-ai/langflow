@@ -66,6 +66,7 @@ from langflow.services.adapters.deployment.fly.client import (
 from langflow.services.adapters.deployment.fly.constants import (
     FLY_APP_NAME_MAX_LENGTH,
     FLY_APP_NAME_PREFIX,
+    FLY_AUTOSTOP,
     FLY_DEFAULT_REGION,
     FLY_GUEST,
     FLY_LANGFLOW_DATA_PATH,
@@ -74,6 +75,7 @@ from langflow.services.adapters.deployment.fly.constants import (
     FLY_VOLUME_NAME,
     FLY_VOLUME_SIZE_GB,
     HEALTH_CHECK_PATH,
+    MACHINE_STATE_STARTED,
     METADATA_DESCRIPTION,
     METADATA_DISPLAY_NAME,
     METADATA_FLOWS,
@@ -219,7 +221,7 @@ def build_machine_request(
                 {
                     "protocol": "tcp",
                     "internal_port": FLY_LANGFLOW_INTERNAL_PORT,
-                    "autostop": "off",
+                    "autostop": FLY_AUTOSTOP,
                     "autostart": True,
                     "ports": [
                         {"port": 80, "handlers": ["http"], "force_https": True},
@@ -276,10 +278,10 @@ def item_from_machines(app_name: str, machines: list[dict[str, Any]]) -> FlyDepl
     )
 
 
-def _managed_machine_id(app_name: str, machines: list[dict[str, Any]]) -> str:
+def _managed_machine(app_name: str, machines: list[dict[str, Any]]) -> dict[str, Any]:
     for machine in machines:
         if machine.get("id"):
-            return str(machine["id"])
+            return machine
     msg = f"The Fly app '{app_name}' has no Machine."
     raise InvalidDeploymentOperationError(msg)
 
@@ -634,7 +636,12 @@ class FlyDeploymentService(BaseDeploymentService):
                 raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
             item = item_from_machines(app_name, machines)
             flow = self._select_flow(item, run_input.flow)
-            api_key = await client.read_api_key(app_name, _managed_machine_id(app_name, machines))
+            machine = _managed_machine(app_name, machines)
+            machine_id = str(machine["id"])
+            # The key is read inside the Machine, which Fly Proxy suspends while the deployment is idle.
+            if machine.get("state") != MACHINE_STATE_STARTED:
+                await client.start_machine(app_name, machine_id)
+            api_key = await client.read_api_key(app_name, machine_id)
         finally:
             await client.aclose()
 

@@ -111,7 +111,14 @@ class FakeFly:
         if parts[2:] == ["machines", "m1", "metadata"]:
             app["machines"][0]["config"]["metadata"].update(body["metadata"])
             return httpx.Response(204)
+        if parts[2:] == ["machines", "m1", "start"]:
+            app["machines"][0]["state"] = "started"
+            return httpx.Response(200, json={"ok": True})
+        if parts[2:] == ["machines", "m1", "wait"]:
+            return httpx.Response(200, json={"ok": True})
         if parts[2:] == ["machines", "m1", "exec"]:
+            if app["machines"][0]["state"] != "started":
+                return httpx.Response(412, json={"error": "machine not running"})
             assert body["command"] == ["printenv", SECRET_API_KEY]
             return httpx.Response(200, json={"stdout": app["secrets"][SECRET_API_KEY] + "\n", "exit_code": 0})
         return httpx.Response(404, json={"error": f"no route {request.method} {path}"})
@@ -408,6 +415,36 @@ async def test_run_reads_the_key_from_the_machine_and_calls_the_flow(service, se
     # Each run without a session gets its own, so separate chats do not share memory.
     assert run["session_id"]
     assert result.provider_result["thread_id"] == run["session_id"]
+
+
+async def test_new_deployments_sleep_when_idle(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    (machine,) = fly.apps[str(created.id)]["machines"]
+    (http_service,) = machine["config"]["services"]
+    assert http_service["autostop"] == "suspend"
+    assert http_service["autostart"] is True
+
+
+async def test_run_wakes_a_sleeping_deployment_first(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    fly.apps[app_name]["machines"][0]["state"] = "suspended"
+    fly.calls.clear()
+    result = await service.create_execution(
+        user_id=USER, db=None, payload=ExecutionCreate(deployment_id=app_name, provider_data={"input_value": "hi"})
+    )
+    assert result.provider_result["output_text"] == "echo: hi"
+    posts = [path.rsplit("/", 1)[-1] for method, path in fly.calls if method == "POST"]
+    assert posts == ["start", "exec"]
+
+
+async def test_run_does_not_wake_a_started_deployment(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    fly.calls.clear()
+    await service.create_execution(
+        user_id=USER, db=None, payload=ExecutionCreate(deployment_id=str(created.id), provider_data={"input": "hi"})
+    )
+    assert not [path for _method, path in fly.calls if path.endswith("/start")]
 
 
 async def test_run_accepts_the_test_chat_field_names_and_keeps_the_thread(service, server):

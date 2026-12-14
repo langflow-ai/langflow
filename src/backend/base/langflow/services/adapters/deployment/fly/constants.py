@@ -44,5 +44,10 @@ SECRET_API_KEY = "LANGFLOW_API_KEY"  # noqa: S105  # pragma: allowlist secret
 HEALTH_CHECK_PATH = "/health_check"
 BOOT_TIMEOUT_SECONDS = 300
 BOOT_POLL_INTERVAL_SECONDS = 5
+# Fly Proxy suspends the Machine when no request is in flight and resumes it on
+# the next one, so an idle deployment costs storage only.
+FLY_AUTOSTOP = "suspend"
+MACHINE_STATE_STARTED = "started"
+WAKE_TIMEOUT_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 60
 RUN_TIMEOUT_SECONDS = 300

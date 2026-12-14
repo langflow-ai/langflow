@@ -1,17 +1,43 @@
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { Badge } from "@/components/ui/badge";
-import { decorateWxoUrl } from "@/utils/decorate-wxo-url";
-import { getDeploymentProviderByKey, type ProviderAccount } from "../types";
+import {
+  type DeploymentProvider,
+  FLY_PROVIDER_KEY,
+  getDeploymentProviderByKey,
+  type ProviderAccount,
+} from "../types";
+import ProviderHelpText from "./provider-help-text";
+import ProviderPicker from "./provider-picker";
 
 interface ProviderModalIntroProps {
+  /** The account being edited. Leave empty when adding a new one. */
   provider?: ProviderAccount | null;
+  /** When adding: the provider the new account is for. */
+  selectedProvider?: DeploymentProvider;
+  onSelectProvider?: (provider: DeploymentProvider) => void;
 }
 
 export default function ProviderModalIntro({
   provider,
+  selectedProvider,
+  onSelectProvider,
 }: ProviderModalIntroProps) {
   const { t } = useTranslation();
+
+  if (!provider && selectedProvider && onSelectProvider) {
+    return (
+      <div className="flex flex-col gap-3">
+        <ProviderPicker
+          name="add-environment-provider"
+          selectedProviderId={selectedProvider.id}
+          onSelect={onSelectProvider}
+        />
+        <ProviderHelpText providerType={selectedProvider.type} />
+      </div>
+    );
+  }
+
   const knownProvider = getDeploymentProviderByKey(provider?.provider_key);
   return (
     <div className="flex flex-col gap-3">
@@ -27,39 +53,15 @@ export default function ProviderModalIntro({
           Beta
         </Badge>
       </div>
-      <p className="text-sm text-muted-foreground">
-        {provider ? (
-          t("deployments.updateEnvironmentDescription")
-        ) : (
-          <>
-            {t("deployments.wxoConfigureCredentials")}{" "}
-            <a
-              href={decorateWxoUrl(
-                "https://www.ibm.com/products/watsonx-orchestrate#pricing",
-                "signup-pricing",
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary hover:underline"
-            >
-              {t("deployments.wxoSignUp")}
-            </a>
-            . {t("deployments.wxoAlreadyHaveAccount")}{" "}
-            <a
-              href={decorateWxoUrl(
-                "https://www.ibm.com/docs/en/watsonx/watson-orchestrate/base?topic=api-getting-started",
-                "docs-credentials",
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary hover:underline"
-            >
-              {t("deployments.wxoFindCredentials")}
-            </a>
-            .
-          </>
-        )}
-      </p>
+      {provider ? (
+        <p className="text-sm text-muted-foreground">
+          {provider.provider_key === FLY_PROVIDER_KEY
+            ? t("deployments.flyUpdateEnvironmentDescription")
+            : t("deployments.updateEnvironmentDescription")}
+        </p>
+      ) : (
+        <ProviderHelpText providerType="watsonx" />
+      )}
     </div>
   );
 }

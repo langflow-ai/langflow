@@ -10,7 +10,11 @@ import {
 import Loading from "@/components/ui/loading";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/utils/utils";
-import type { ProviderAccount } from "../types";
+import {
+  FLY_PROVIDER_KEY,
+  getDeploymentProviderByKey,
+  type ProviderAccount,
+} from "../types";
 
 interface ProviderCardProps {
   provider: ProviderAccount;
@@ -52,7 +56,13 @@ export default function ProviderCard({
   onConfigure,
   onDelete,
 }: ProviderCardProps) {
-  const endpoint = getProviderEndpoint(provider);
+  const knownProvider = getDeploymentProviderByKey(provider.provider_key);
+  const isFly = provider.provider_key === FLY_PROVIDER_KEY;
+  const flyOrganization =
+    typeof provider.provider_data?.org_slug === "string"
+      ? provider.provider_data.org_slug
+      : "—";
+  const endpoint = isFly ? flyOrganization : getProviderEndpoint(provider);
   const lastUpdated = formatDate(provider.updated_at ?? provider.created_at);
 
   return (
@@ -67,14 +77,15 @@ export default function ProviderCard({
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted">
             <ForwardedIconComponent
-              name="Cloud"
+              name={isFly ? "Fly" : "Cloud"}
               className="h-5 w-5 text-foreground"
             />
           </div>
           <div className="min-w-0">
             <CardTitle className="truncate text-xl">{provider.name}</CardTitle>
             <p className="pt-1 text-sm text-muted-foreground">
-              {formatProviderLabel(provider.provider_key)}
+              {knownProvider?.name ??
+                formatProviderLabel(provider.provider_key)}
             </p>
           </div>
         </div>
@@ -82,7 +93,9 @@ export default function ProviderCard({
 
       <CardContent className="space-y-4">
         <div className="space-y-1">
-          <p className="text-sm text-muted-foreground">Endpoint</p>
+          <p className="text-sm text-muted-foreground">
+            {isFly ? "Organization" : "Endpoint"}
+          </p>
           <p className="break-all text-sm text-foreground" title={endpoint}>
             {endpoint}
           </p>

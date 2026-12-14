@@ -31,9 +31,11 @@ from langflow.services.adapters.deployment.fly.constants import (
     FLY_DEFAULT_ORG_SLUG,
     FLY_MACHINES_API_URL,
     HEALTH_CHECK_PATH,
+    MACHINE_STATE_STARTED,
     REQUEST_TIMEOUT_SECONDS,
     RUN_TIMEOUT_SECONDS,
     SECRET_API_KEY,
+    WAKE_TIMEOUT_SECONDS,
 )
 from langflow.services.auth import utils as auth_utils
 from langflow.services.database.models.deployment_provider_account.crud import get_provider_account_by_id
@@ -213,6 +215,19 @@ class FlyMachinesClient:
     async def list_machines(self, name: str) -> list[dict[str, Any]]:
         return list(
             await self._request("GET", f"/apps/{name}/machines", action="listing Machines", resource=name) or []
+        )
+
+    async def start_machine(self, name: str, machine_id: str) -> None:
+        """Wake a suspended or stopped Machine and wait until it is started."""
+        await self._request(
+            "POST", f"/apps/{name}/machines/{machine_id}/start", action="waking the Machine", resource=name
+        )
+        await self._request(
+            "GET",
+            f"/apps/{name}/machines/{machine_id}/wait",
+            params={"state": MACHINE_STATE_STARTED, "timeout": WAKE_TIMEOUT_SECONDS},
+            action="waiting for the Machine to wake",
+            resource=name,
         )
 
     async def update_metadata(self, name: str, machine_id: str, metadata: dict[str, str]) -> None:

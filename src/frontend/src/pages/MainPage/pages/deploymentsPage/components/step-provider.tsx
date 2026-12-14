@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import ForwardedIconComponent from "@/components/common/genericIconComponent";
-import { Badge } from "@/components/ui/badge";
 import { useGetProviderAccounts } from "@/controllers/API/queries/deployment-provider-accounts/use-get-provider-accounts";
-import { decorateWxoUrl } from "@/utils/decorate-wxo-url";
 import { cn } from "@/utils/utils";
 import { useDeploymentStepper } from "../contexts/deployment-stepper-context";
 import {
@@ -14,6 +11,8 @@ import {
 } from "../types";
 import { handleTabListKeyDown } from "../utils/tab-keyboard-navigation";
 import ProviderCredentialsForm from "./provider-credentials-form";
+import ProviderHelpText from "./provider-help-text";
+import ProviderPicker from "./provider-picker";
 import { RadioSelectItem } from "./radio-select-item";
 
 const PROVIDERS: DeploymentProvider[] = DEPLOYMENT_PROVIDERS;
@@ -160,86 +159,11 @@ export default function StepProvider() {
       <h2 className="text-lg font-semibold">{t("deployments.provider")}</h2>
 
       <div className="flex flex-col gap-3">
-        <div
-          role="radiogroup"
-          aria-label={t("deployments.provider")}
-          className="grid grid-cols-2 gap-3"
-        >
-          {PROVIDERS.map((option) => {
-            const isSelected = option.id === provider.id;
-            return (
-              <label
-                key={option.id}
-                data-testid={`deployment-provider-${option.id}`}
-                className={cn(
-                  "flex cursor-pointer items-center gap-3 rounded-lg border bg-muted p-3 transition-colors",
-                  isSelected
-                    ? "border-2 border-foreground"
-                    : "border-border hover:border-muted-foreground",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="deployment-provider"
-                  value={option.id}
-                  checked={isSelected}
-                  onChange={() => setSelectedProvider(option)}
-                  className="sr-only"
-                />
-                <ForwardedIconComponent
-                  name={option.icon}
-                  className="h-8 w-8 text-foreground"
-                />
-                <span className="text-sm font-medium">{option.name}</span>
-                <Badge variant="purpleStatic" size="xq" className="shrink-0">
-                  Beta
-                </Badge>
-              </label>
-            );
-          })}
-        </div>
-        {isFly ? (
-          <p className="text-sm text-muted-foreground">
-            {t("deployments.flyConfigureCredentials")}{" "}
-            <a
-              href="https://fly.io/docs/security/tokens/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary hover:underline"
-            >
-              {t("deployments.flyCreateToken")}
-            </a>
-            .
-          </p>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            {t("deployments.wxoConfigureCredentials")}{" "}
-            <a
-              href={decorateWxoUrl(
-                "https://www.ibm.com/products/watsonx-orchestrate#pricing",
-                "signup-pricing",
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary hover:underline"
-            >
-              {t("deployments.wxoSignUp")}
-            </a>
-            . {t("deployments.wxoAlreadyHaveAccount")}{" "}
-            <a
-              href={decorateWxoUrl(
-                "https://www.ibm.com/docs/en/watsonx/watson-orchestrate/base?topic=api-getting-started",
-                "docs-credentials",
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary hover:underline"
-            >
-              {t("deployments.wxoFindCredentials")}
-            </a>
-            .
-          </p>
-        )}
+        <ProviderPicker
+          selectedProviderId={provider.id}
+          onSelect={setSelectedProvider}
+        />
+        <ProviderHelpText providerType={provider.type} />
       </div>
 
       {hasEnvironments ? (
