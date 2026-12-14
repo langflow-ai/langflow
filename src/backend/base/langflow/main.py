@@ -5,9 +5,10 @@ import re
 import sys
 import tempfile
 import warnings
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from http import HTTPStatus
+from inspect import isawaitable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlencode
@@ -114,11 +115,13 @@ _enterprise_lifespan_hooks: dict[str, list[Callable[[], Awaitable[None]]]] = {
 }
 
 
-async def _run_enterprise_lifespan_hooks(phase: str) -> None:
+async def _run_enterprise_lifespan_hooks(phase: str, app_hooks: Iterable[Callable[[], object]] = ()) -> None:
     """Run registered enterprise lifecycle hooks and isolate failures between hooks."""
-    for hook in list(_enterprise_lifespan_hooks.get(phase, [])):
+    for hook in (*_enterprise_lifespan_hooks.get(phase, ()), *app_hooks):
         try:
-            await hook()
+            result = hook()
+            if isawaitable(result):
+                await result
         except Exception as e:  # noqa: BLE001
             hook_name = getattr(hook, "__name__", getattr(hook, "__qualname__", type(hook).__name__))
             await logger.awarning(f"Enterprise lifespan {phase} hook {hook_name} failed: {e}")
@@ -219,9 +222,11 @@ def warn_about_future_cors_changes(settings):
         )
 
 
-def get_lifespan(*, fix_migration=False, version=None):
+def get_lifespan(*, fix_migration=False, version=None, plugin_hooks=None):
     """Build the application startup and shutdown context for services and background workers."""
     initialize_settings_service()
+    if plugin_hooks is None:
+        plugin_hooks = {"startup": [], "shutdown": []}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -775,7 +780,7 @@ def get_lifespan(*, fix_migration=False, version=None):
 
             # Enterprise startup hooks run last: every service they may touch
             # is initialized by this point.
-            await _run_enterprise_lifespan_hooks("startup")
+            await _run_enterprise_lifespan_hooks("startup", plugin_hooks["startup"])
 
             yield
         except asyncio.CancelledError:
@@ -841,7 +846,7 @@ def get_lifespan(*, fix_migration=False, version=None):
             # still flush through live services. Also reached when startup
             # failed before the hooks ran — enterprise stop() paths must (and
             # do) tolerate never having started.
-            await _run_enterprise_lifespan_hooks("shutdown")
+            await _run_enterprise_lifespan_hooks("shutdown", plugin_hooks["shutdown"])
             from langflow.services.knowledge_base_storage.coordinator import stop_upgrade
 
             try:
@@ -1071,7 +1076,9 @@ def create_app():
 
     __version__ = get_version_info()["version"]
     configure()
-    lifespan = get_lifespan(version=__version__)
+    # Each app owns the handlers its plugin entry points register during construction.
+    plugin_hooks: dict[str, list[Callable[[], object]]] = {"startup": [], "shutdown": []}
+    lifespan = get_lifespan(version=__version__, plugin_hooks=plugin_hooks)
 
     settings = get_settings_service().settings
 
@@ -1081,6 +1088,7 @@ def create_app():
         lifespan=lifespan,
         root_path=settings.root_path,
     )
+    app.state.plugin_lifespan_hooks = plugin_hooks
     # Registered first so it sits innermost: the BaseHTTPMiddleware layers above turn every
     # response into a stream, and a streamed response carries no Content-Length to test.
     app.add_middleware(
