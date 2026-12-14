@@ -166,12 +166,21 @@ class TensorustRouterComponent(Component):
         self._route_if_stale()
         return Data(data=self._decision)
 
+    def _run_id(self) -> str | None:
+        """The id of the current graph run, or None outside a graph (a standalone component)."""
+        vertex = getattr(self, "_vertex", None)
+        graph = getattr(vertex, "graph", None)
+        return getattr(graph, "_run_id", None) or None
+
     def _route_key(self) -> tuple[Any, ...]:
         text = self.input_value.text if isinstance(self.input_value, Message) else self.input_value
-        return (text, self.system_message, tuple(str(get_model_name(m)) for m in self.models or []))
+        return (self._run_id(), text, self.system_message, tuple(str(get_model_name(m)) for m in self.models or []))
 
     def _route_if_stale(self) -> None:
-        """Route when only Selected Model or Routing Decision is connected, at most once per input."""
+        """Route when only Selected Model or Routing Decision is connected, at most once per run and input.
+
+        The key includes the graph run id, so a new run never reuses an earlier run's decision.
+        """
         if self._routed_key != self._route_key():
             self._route()
 

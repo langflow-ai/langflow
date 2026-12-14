@@ -214,6 +214,18 @@ class TestTensorustRouter:
         ]
         assert routing_messages(Message(text=""), None) == []
 
+    def test_attached_images_are_not_sent_to_the_router(self) -> None:
+        message = Message(text="Describe the chart", files=["chart.png"])
+        big = NamedFake(responses=[], model_name="gpt-4o")
+        small = NamedFake(responses=[], model_name="gpt-4o-mini")
+        calls, handler = _router_api()
+        component = _router([big, small], input_value=message)
+        with patch("httpx.Client.request", autospec=True, side_effect=handler):
+            component.get_selected_model()
+        route = next(c for c in calls if c["url"].endswith("/v1/route"))
+        assert route["json"]["messages"] == [{"role": "user", "content": "Describe the chart"}]
+        assert "chart.png" not in str(route["json"])
+
     def test_prompt_with_a_system_message_reaches_the_model(self) -> None:
         prompt = ChatPromptTemplate.from_messages([SystemMessage(content="Be terse."), HumanMessage(content="2 + 2?")])
         message = Message(text="2 + 2?")
@@ -255,6 +267,21 @@ class TestTensorustRouter:
             assert component.get_decision().data["model"] == "openai/gpt-4o-mini"
         # One routing decision serves both outputs.
         assert len([c for c in calls if c["url"].endswith("/v1/route")]) == 1
+
+    def test_metadata_outputs_route_again_in_a_new_run(self) -> None:
+        big = NamedFake(responses=[], model_name="gpt-4o")
+        small = NamedFake(responses=[], model_name="gpt-4o-mini")
+        calls, handler = _router_api()
+        component = _router([big, small])
+        graph = type("Graph", (), {"_run_id": "run-1"})()
+        component._vertex = type("Vertex", (), {"graph": graph})()
+        with patch("httpx.Client.request", autospec=True, side_effect=handler):
+            component.get_selected_model()
+            component.get_decision()
+            graph._run_id = "run-2"
+            # Same input text, new run: the earlier run's decision is not reused.
+            component.get_decision()
+        assert len([c for c in calls if c["url"].endswith("/v1/route")]) == 2
 
 
 def _grounding(**values) -> TensorustGroundingCheckComponent:
@@ -415,6 +442,18 @@ class TestTensorustBusinessScreen:
         rows = frame.to_dict(orient="records")
         assert [(r["name"], r["decision"]) for r in rows] == [("A", "error"), ("B", "error")]
         assert "returned 1 results for 2 names" in rows[0]["reasons"]
+
+    def test_null_results_are_errors_not_dropped(self) -> None:
+        def handler(*_args, **_kwargs):
+            result = {"query": {"name": "A"}, "decision": "clear", "reasons": []}
+            return _response(json_body={"count": 2, "results": [result, None]})
+
+        component = TensorustBusinessScreenComponent()
+        component.set(names="A\nB", api_key="")
+        with patch("httpx.Client.request", autospec=True, side_effect=handler):
+            frame = component.screen_businesses()
+        rows = frame.to_dict(orient="records")
+        assert [(r["name"], r["decision"]) for r in rows] == [("A", "error"), ("B", "error")]
 
     def test_a_failed_batch_keeps_the_completed_one(self) -> None:
         names = [f"Company {i}" for i in range(30)]
