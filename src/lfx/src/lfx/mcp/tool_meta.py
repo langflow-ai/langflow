@@ -78,6 +78,9 @@ TOOL_META: dict[str, ToolMeta] = {
     "schedule_flow": ToolMeta("Schedule flow"),
     "list_triggers": _read_only_tool("List triggers and schedules"),
     "pause_trigger": ToolMeta("Pause trigger", idempotent=True),
+    "create_dataset": ToolMeta("Create eval dataset"),
+    "run_evaluation": ToolMeta("Run evaluation", open_world=True),
+    "get_evaluation_results": _read_only_tool("Get evaluation results"),
 }
 
 

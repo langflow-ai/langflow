@@ -303,3 +303,35 @@ class TestAgenticMcpToolDelegation:
         assert client.server_url == "http://localhost:7860"
         assert client._headers()["Authorization"] == "Bearer tok-123"
         assert client.api_key is None
+
+
+@pytest.fixture
+def evals_disabled(monkeypatch):
+    from lfx.services.settings.feature_flags import FEATURE_FLAGS
+
+    monkeypatch.setattr(FEATURE_FLAGS, "evals", False)
+
+
+class TestEvalToolsFollowTheEvalsFlag:
+    async def test_should_list_eval_tools_while_evals_are_on(self):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert {"create_dataset", "run_evaluation", "get_evaluation_results"} <= tool_names
+
+    @pytest.mark.usefixtures("evals_disabled")
+    async def test_should_hide_eval_tools_while_evals_are_off(self):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert not {"create_dataset", "run_evaluation", "get_evaluation_results"} & tool_names
+        assert {"create_project", "upload_file"} <= tool_names
+
+    @pytest.mark.usefixtures("evals_disabled")
+    async def test_should_refuse_an_eval_tool_call_while_evals_are_off(self):
+        from langflow.api.v1 import agentic_mcp
+
+        with pytest.raises(ValueError, match="LANGFLOW_FEATURE_EVALS"):
+            await agentic_mcp.handle_call_tool("run_evaluation", {})

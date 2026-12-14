@@ -33,6 +33,8 @@ from lfx.mcp.client import LangflowClient
 from lfx.mcp.server import client_scope
 from lfx.mcp.server import mcp as lfx_mcp
 from lfx.mcp.tool_meta import server_version
+from lfx.mcp.tools.evals import EVAL_TOOLS
+from lfx.services.settings.feature_flags import FEATURE_FLAGS
 from lfx.utils.ssrf_transport import pin_host_for_url
 from mcp import types
 from mcp.server import Server
@@ -53,11 +55,17 @@ _HTTP_EXCLUDED_TOOLS = frozenset({"login"})
 _AGENTIC_GATED_TOOLS = frozenset({"run_assistant"})
 
 
+def _disabled_feature_tools() -> frozenset[str]:
+    """Tools whose Langflow feature is turned off on this server."""
+    return frozenset() if FEATURE_FLAGS.evals else frozenset(EVAL_TOOLS)
+
+
 def _excluded_tools() -> frozenset[str]:
     """Tools hidden from this transport for the current request."""
+    excluded = _HTTP_EXCLUDED_TOOLS | _disabled_feature_tools()
     if get_settings_service().settings.agentic_experience:
-        return _HTTP_EXCLUDED_TOOLS
-    return _HTTP_EXCLUDED_TOOLS | _AGENTIC_GATED_TOOLS
+        return excluded
+    return excluded | _AGENTIC_GATED_TOOLS
 
 
 current_loopback_client_ctx: ContextVar[LangflowClient | None] = ContextVar("current_loopback_client_ctx", default=None)
@@ -138,6 +146,9 @@ async def handle_list_tools() -> list[types.Tool]:
 def _ensure_tool_allowed(name: str) -> None:
     if name in _HTTP_EXCLUDED_TOOLS:
         msg = f"Tool '{name}' is not available over HTTP"
+        raise ValueError(msg)
+    if name in _disabled_feature_tools():
+        msg = f"Tool '{name}' needs evals, which are turned off on this server (LANGFLOW_FEATURE_EVALS)"
         raise ValueError(msg)
     if name in _excluded_tools():
         msg = (

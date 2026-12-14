@@ -11,9 +11,11 @@ Environment variables:
 """
 
 from lfx.mcp.server import mcp
+from lfx.mcp.startup import disabled_feature_tools, fetch_server_config, remove_tools
 
 
 def main():
+    remove_tools(mcp, disabled_feature_tools(fetch_server_config()))
     mcp.run()
 
 
