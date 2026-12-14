@@ -4031,27 +4031,9 @@
         "lineCount": 1
       },
       {
-        "rule": "missing-union-attribute",
-        "startColumn": 45,
-        "endColumn": 70,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-attribute",
         "startColumn": 71,
         "endColumn": 101,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 32,
-        "endColumn": 57,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 23,
-        "endColumn": 48,
         "lineCount": 1
       },
       {
