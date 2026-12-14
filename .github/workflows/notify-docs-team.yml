@@ -24,11 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
-      issues: write
       pull-requests: write
     steps:
       - name: Download the triggering pull request number
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: docs-pull-number
           path: ${{ runner.temp }}/docs-pull-number
@@ -43,34 +42,54 @@ jobs:
             const fs = require("node:fs");
             const run = context.payload.workflow_run;
             const headRepository = run.head_repository;
-            if (!headRepository?.id || !run.head_branch || !run.head_sha) return;
+            // Every skip is logged so a green run with no notice explains itself.
+            // The messages never echo the artifact text, which a fork controls.
+            const skip = (reason) => core.info(`Skipped the docs notice: ${reason}`);
+            if (!headRepository?.id || !run.head_branch || !run.head_sha) {
+              skip("the triggering run has no head repository, branch, or commit.");
+              return;
+            }
 
             const pullNumberText = fs.readFileSync(process.env.DOCS_PULL_NUMBER_FILE, "utf8").trim();
-            if (!/^\d+$/.test(pullNumberText)) return;
+            if (!/^\d+$/.test(pullNumberText)) {
+              skip("the recorded pull request number is not a number.");
+              return;
+            }
             const pullNumber = Number(pullNumberText);
-            if (!Number.isSafeInteger(pullNumber) || pullNumber < 1) return;
-            const workflowPull = (run.pull_requests ?? []).find((pull) => pull.number === pullNumber) ?? {
-              number: pullNumber,
-              head: {
-                sha: run.head_sha,
-                ref: run.head_branch,
-                repo: { id: headRepository.id },
-              },
-            };
+            if (!Number.isSafeInteger(pullNumber) || pullNumber < 1) {
+              skip("the recorded pull request number is out of range.");
+              return;
+            }
+
+            // The artifact comes from a run a fork can control, so the number is
+            // trusted only when the pull request's current head matches the run.
             const { data: pullRequest } = await github.rest.pulls.get({
               ...context.repo,
               pull_number: pullNumber,
             });
+            if (pullRequest.state !== "open") {
+              skip(`#${pullNumber} is not open.`);
+              return;
+            }
             if (
-              pullRequest.state !== "open" ||
               pullRequest.number !== pullNumber ||
               pullRequest.head.sha !== run.head_sha ||
               pullRequest.head.ref !== run.head_branch ||
-              pullRequest.head.repo?.id !== headRepository.id ||
-              workflowPull.head?.sha !== run.head_sha ||
-              workflowPull.head?.ref !== run.head_branch ||
-              workflowPull.head?.repo?.id !== headRepository.id
+              pullRequest.head.repo?.id !== headRepository.id
             ) {
+              skip(`the head of #${pullNumber} no longer matches the triggering run.`);
+              return;
+            }
+            // Runs from forks list no pull requests, so this second check applies
+            // only when GitHub attached the pull request to the run.
+            const workflowPull = (run.pull_requests ?? []).find((pull) => pull.number === pullNumber);
+            if (
+              workflowPull &&
+              (workflowPull.head?.sha !== run.head_sha ||
+                workflowPull.head?.ref !== run.head_branch ||
+                workflowPull.head?.repo?.id !== headRepository.id)
+            ) {
+              skip(`the run's own record of #${pullNumber} does not match its head.`);
               return;
             }
 
@@ -96,7 +115,10 @@ jobs:
                 file.filename.startsWith("docs/") ||
                 file.previous_filename?.startsWith("docs/"),
             );
-            if (docsFiles.length === 0) return;
+            if (docsFiles.length === 0) {
+              skip(`#${pullNumber} has no files under docs/.`);
+              return;
+            }
             const listed = docsFiles.slice(0, 40).map((file) => `- \`${file.filename}\` (${file.status})`);
             if (docsFiles.length > listed.length) {
               listed.push(`- …and ${docsFiles.length - listed.length} more`);

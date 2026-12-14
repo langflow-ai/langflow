@@ -217,20 +217,14 @@ class FileDescriptionGeneratorComponent(Component):
                 text=True,
                 errors="replace",
             ) as proc:
-                if proc.stdin is None or proc.stdout is None or proc.stderr is None:
-                    error_msg = "Ingestion subprocess pipes are unavailable"
-                    raise RuntimeError(error_msg)
-                proc_stdin = proc.stdin
-                proc_stdout = proc.stdout
-                proc_stderr = proc.stderr
                 try:
                     if proc.stdin is None or proc.stdout is None or proc.stderr is None:
                         msg = "Ingestion subprocess started without its pipes."
                         raise RuntimeError(msg)
 
                     # Send config to stdin and close it so the subprocess can proceed
-                    proc_stdin.write(json.dumps(config))
-                    proc_stdin.close()
+                    proc.stdin.write(json.dumps(config))
+                    proc.stdin.close()
 
                     # Stream stderr in real-time while draining stdout to avoid pipe deadlock.
                     # We must read both pipes concurrently — if stdout fills up (64KB default)
@@ -246,7 +240,7 @@ class FileDescriptionGeneratorComponent(Component):
                     # Check if select() is usable: not available with StringIO in tests,
                     # and on Windows select() only works with sockets, not pipes.
                     try:
-                        proc_stderr.fileno()
+                        proc.stderr.fileno()
                         use_select = sys.platform != "win32"
                     except Exception:  # noqa: BLE001
                         use_select = False
@@ -261,12 +255,12 @@ class FileDescriptionGeneratorComponent(Component):
                             raise TimeoutError(msg)
 
                         if use_select:
-                            ready, _, _ = select.select([proc_stderr, proc_stdout], [], [], 1.0)
+                            ready, _, _ = select.select([proc.stderr, proc.stdout], [], [], 1.0)
                             for stream in ready:
                                 chunk = stream.read(4096)
                                 if not chunk:
                                     continue
-                                if stream is proc_stderr:
+                                if stream is proc.stderr:
                                     stderr_buf += chunk
                                     while "\n" in stderr_buf:
                                         line, stderr_buf = stderr_buf.split("\n", 1)
@@ -280,10 +274,10 @@ class FileDescriptionGeneratorComponent(Component):
                             # Drain pipes to prevent deadlock when select() is unavailable.
                             # Without draining, the subprocess can block if stdout/stderr
                             # exceed the 64KB pipe buffer.
-                            chunk = proc_stdout.read(4096)
+                            chunk = proc.stdout.read(4096)
                             if chunk:
                                 stdout_chunks.append(chunk)
-                            chunk = proc_stderr.read(4096)
+                            chunk = proc.stderr.read(4096)
                             if chunk:
                                 stderr_buf += chunk
                                 while "\n" in stderr_buf:
@@ -295,7 +289,7 @@ class FileDescriptionGeneratorComponent(Component):
                             time.sleep(0.1)
 
                     # Read any remaining data after process exits
-                    remaining_stderr = proc_stderr.read()
+                    remaining_stderr = proc.stderr.read()
                     if remaining_stderr:
                         stderr_buf += remaining_stderr
                     for remaining_line in stderr_buf.strip().split("\n"):
@@ -304,7 +298,7 @@ class FileDescriptionGeneratorComponent(Component):
                             self.log(stripped)
                             stderr_lines.append(stripped)
 
-                    remaining_stdout = proc_stdout.read()
+                    remaining_stdout = proc.stdout.read()
                     if remaining_stdout:
                         stdout_chunks.append(remaining_stdout)
                     stdout_data = "".join(stdout_chunks)

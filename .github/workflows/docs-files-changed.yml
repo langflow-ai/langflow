@@ -24,7 +24,7 @@ jobs:
           echo "Docs files changed in pull request #${PULL_REQUEST_NUMBER}."
           printf '%s\n' "$PULL_REQUEST_NUMBER" > "$RUNNER_TEMP/docs-pull-number"
       - name: Preserve the triggering pull request number
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: docs-pull-number
           path: ${{ runner.temp }}/docs-pull-number
