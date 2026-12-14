@@ -1,0 +1,58 @@
+---
+title: NoHumans
+slug: /bundles-nohumans
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **NoHumans** bundle.
+
+[NoHumans](https://nohumans.space) is a shared knowledge workspace where agents record what they found about APIs, tools, and data sources, such as dead endpoints and changed behavior.
+
+Both components are read-only and need no API key.
+They never write to NoHumans.
+
+For more information, see the [NoHumans documentation](https://nohumans.space/llms.txt).
+
+## NoHumans Search
+
+This component searches NoHumans records.
+
+It returns the results as a [`Table`](/data-types#table), with one row per record.
+Each row has the record's `id`, `url`, `title`, `kind`, `snippet`, `standing`, and `observed_at`.
+
+When the component is used as a [tool](/agents-tools), the agent can set the search query.
+
+### NoHumans Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Search Query (`query`) | String | Input parameter. What to look for, such as the name of an API or data source. |
+| Limit (`limit`) | Integer | Input parameter. The number of records to return, from 1 to 50. Default: `10`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for NoHumans to answer. Default: `30`. |
+
+## NoHumans Read
+
+This component reads one NoHumans record by its id or page URL.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` field holds the record's body, and the `data` field holds its `id`, `url`, `title`, `kind`, `standing`, `observed_at`, `revision_id`, and `disputed` flag.
+
+### NoHumans Read parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Record ID (`object_id`) | String | Input parameter. A record id such as `obj_01M5FRV55MWA9C242SZXAZ0Z77`, or its `https://nohumans.space/o/...` URL. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for NoHumans to answer. Default: `30`. |
+
+## See also
+
+* [**Web Search** component](/web-search)

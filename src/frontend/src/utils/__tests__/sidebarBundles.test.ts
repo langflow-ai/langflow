@@ -191,3 +191,13 @@ it("classifies SocialScrape as a sidebar bundle", () => {
     icon: "Share2",
   });
 });
+
+it("classifies NoHumans as a sidebar bundle", () => {
+  expect(SIDEBAR_BUNDLES).toContainEqual(
+    expect.objectContaining({
+      display_name: "NoHumans",
+      name: "nohumans",
+      icon: "Library",
+    }),
+  );
+});
