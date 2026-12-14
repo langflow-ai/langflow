@@ -133,18 +133,56 @@ class TestPluginAppWrapper:
         assert ("/api/v1/sso/login", "GET") in keys_after
 
     def test_on_event_delegates_without_conflict_check(self):
-        """on_event is delegated to the real app and does not check route conflicts."""
-        app = FastAPI()
-        reserved = _get_route_keys(app)
-        wrapper = _PluginAppWrapper(app, reserved)
-        called = []
+        """on_event registers startup and shutdown handlers on enterprise lifespan hooks."""
+        from contextlib import asynccontextmanager
 
-        @wrapper.on_event("startup")
-        def on_startup():
-            called.append(True)
+        from fastapi.testclient import TestClient
+        from langflow.plugin_routes import _enterprise_lifespan_hooks, _run_enterprise_lifespan_hooks
 
-        # Trigger lifespan startup to ensure handler is registered
-        assert hasattr(wrapper._app, "router")
+        orig_startup = list(_enterprise_lifespan_hooks["startup"])
+        orig_shutdown = list(_enterprise_lifespan_hooks["shutdown"])
+        _enterprise_lifespan_hooks["startup"].clear()
+        _enterprise_lifespan_hooks["shutdown"].clear()
+
+        try:
+
+            @asynccontextmanager
+            async def lifespan(_app: FastAPI):
+                await _run_enterprise_lifespan_hooks("startup")
+                yield
+                await _run_enterprise_lifespan_hooks("shutdown")
+
+            app = FastAPI(lifespan=lifespan)
+            reserved = _get_route_keys(app)
+            wrapper = _PluginAppWrapper(app, reserved)
+            events: list[str] = []
+
+            @wrapper.on_event("startup")
+            async def async_startup():
+                events.append("async_startup")
+
+            @wrapper.on_event("startup")
+            def sync_startup():
+                events.append("sync_startup")
+
+            @wrapper.on_event("shutdown")
+            async def async_shutdown():
+                events.append("async_shutdown")
+
+            @wrapper.on_event("shutdown")
+            def sync_shutdown():
+                events.append("sync_shutdown")
+
+            with pytest.raises(ValueError, match="Unsupported event type"):
+                wrapper.on_event("invalid")
+
+            with TestClient(app):
+                assert events == ["async_startup", "sync_startup"]
+
+            assert events == ["async_startup", "sync_startup", "async_shutdown", "sync_shutdown"]
+        finally:
+            _enterprise_lifespan_hooks["startup"][:] = orig_startup
+            _enterprise_lifespan_hooks["shutdown"][:] = orig_shutdown
 
     def test_second_plugin_cannot_overwrite_first_plugin_route(self):
         """Reserved set is cumulative; second plugin cannot register same path."""
