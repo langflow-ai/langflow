@@ -15,9 +15,10 @@ fn restore(case: &FlowValue) -> Result<(), Failed> {
         Ok(graph) => flow_value!({"expected": graph}),
         Err(error) => flow_value!({"error": error_json(&error)}),
     };
-    let expected = match case.get("error") {
-        Some(error) => flow_value!({"error": error}),
-        None => flow_value!({"expected": &case["expected"]}),
+    let expected = if let Some(error) = case.get("error") {
+        flow_value!({"error": error})
+    } else {
+        flow_value!({"expected": &case["expected"]})
     };
     assert_json_eq("restored revision", &actual, &expected)
 }

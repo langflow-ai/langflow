@@ -284,7 +284,7 @@ macro_rules! value_from {
 }
 value_from! {
     String: &str, String;
-    Number: i64, u64, i32, u32, usize;
+    Number: i64, u64, usize;
 }
 
 impl From<f64> for FlowValue {
@@ -326,7 +326,7 @@ impl<T: Into<FlowValue>> FromIterator<T> for FlowValue {
 }
 
 /// A [`FlowValue`] written in JSON syntax, built directly.
-/// Example: `flow_value!({"id": "a", "tags": ["x", 1, null]})`.
+/// Example: `flow_value!({"id": "a", "tags": ["x", 1i64, null]})`.
 /// A value can also be a Rust expression converted with `FlowValue::from`.
 #[macro_export]
 macro_rules! flow_value {
@@ -398,9 +398,9 @@ mod tests {
     fn indexing_reads_null_when_missing_and_adds_when_written() {
         let mut value = FlowValue::Null;
         assert!(value["a"]["b"].is_null());
-        value["a"] = flow_value!({"b": [1, 2]});
+        value["a"] = flow_value!({"b": [1i64, 2i64]});
         value["a"]["c"] = flow_value!(true);
-        assert_eq!(value["a"]["b"][1], flow_value!(2));
+        assert_eq!(value["a"]["b"][1], flow_value!(2i64));
         assert_eq!(value.to_string(), r#"{"a":{"b":[1,2],"c":true}}"#);
     }
 }

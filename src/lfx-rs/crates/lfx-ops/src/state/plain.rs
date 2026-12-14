@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn a_check_that_passed_is_not_run_again() {
-        let plain = GraphPlain::new(graph(&flow_value!(1)));
+        let plain = GraphPlain::new(graph(&flow_value!(1i64)));
         assert!(!plain.passed());
         assert_eq!(plain.violations(None).unwrap(), []);
         assert!(plain.passed());
@@ -189,14 +189,14 @@ mod tests {
 
     fn legacy_table() -> FlowValue {
         flow_value!({"nodes":[{"id":"n","data":{"node":{"template":{"t":{
-            "type":"table", "_input_type":"TableInput", "value":[{"v":1}]
+            "type":"table", "_input_type":"TableInput", "value":[{"v":1i64}]
         }}}}}],"edges":[]})
     }
 
     fn reserved_columns() -> FlowValue {
         let mut value = legacy_table();
         value["nodes"][0]["data"]["node"]["template"]["t"]["value"] =
-            flow_value!([{"__id__":"row", "__pos__":1, "v":1}]);
+            flow_value!([{"__id__":"row", "__pos__":1i64, "v":1i64}]);
         value["nodes"][0]["data"]["node"]["template"]["t"]["table_schema"] =
             flow_value!([{"name":"__pos__"}, {"name":"__id__"}]);
         value
@@ -204,8 +204,8 @@ mod tests {
 
     #[test]
     fn full_validation_against_the_same_base_makes_repair_a_shared_copy() {
-        let base = GraphPlain::new(graph(&flow_value!(0)));
-        let target = GraphPlain::new(graph(&flow_value!(1)));
+        let base = GraphPlain::new(graph(&flow_value!(0i64)));
+        let target = GraphPlain::new(graph(&flow_value!(1i64)));
         assert_eq!(target.violations(Some(&base)).unwrap(), []);
         assert!(target.passed_against(Some(&base)));
         let (repaired, fixes) = target.repair(Some(&base)).unwrap();
@@ -300,7 +300,7 @@ mod tests {
         let target = GraphPlain::new(reserved_columns());
         let a = GraphPlain::new(reserved_columns());
         let mut changed_view = reserved_columns();
-        changed_view["zoom"] = flow_value!(2);
+        changed_view["zoom"] = flow_value!(2i64);
         let c = GraphPlain::new(changed_view);
         let invalid = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
         let barrier = std::sync::Barrier::new(3);
@@ -412,11 +412,11 @@ mod tests {
         assert_eq!(target.violations(Some(&base)).unwrap(), []);
         let (alias, _) = base.repair(None).unwrap();
         let mut value = alias.into_value();
-        value["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"] = flow_value!(2);
+        value["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"] = flow_value!(2i64);
         // A live original is protected by copy-on-write.
         assert_eq!(
             base.as_value()["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"],
-            flow_value!(1)
+            flow_value!(1i64)
         );
         let changed = GraphPlain::new(value);
         assert!(!Arc::ptr_eq(&base.identity, &changed.identity));
@@ -427,7 +427,7 @@ mod tests {
         assert!(weak_graph.upgrade().is_none());
         // A changed value gets a new identity, even from the last owner.
         let mut value = last_alias.into_value();
-        value["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"] = flow_value!(3);
+        value["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"] = flow_value!(3i64);
         let replacement = GraphPlain::new(value);
         assert!(!target.passed_against(Some(&replacement)));
         assert_eq!(target.repair(Some(&replacement)).unwrap().1.len(), 2);

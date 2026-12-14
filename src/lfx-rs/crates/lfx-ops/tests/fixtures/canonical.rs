@@ -97,9 +97,10 @@ fn limit_trials() -> Vec<Trial> {
                             flow_value!({"error": {"error": error.kind(), "code": error.code()}})
                         }
                     };
-                    let expected = match case.get("error") {
-                        Some(error) => flow_value!({"error": error}),
-                        None => flow_value!({"canonical": &case["canonical"]}),
+                    let expected = if let Some(error) = case.get("error") {
+                        flow_value!({"error": error})
+                    } else {
+                        flow_value!({"canonical": &case["canonical"]})
                     };
                     assert_json_eq("reading the text", &actual, &expected)
                 },
