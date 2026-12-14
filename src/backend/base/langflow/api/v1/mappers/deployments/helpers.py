@@ -943,12 +943,14 @@ async def get_deployment_synced(
         ) from exc
 
     provider_metadata = deployment_mapper.extract_metadata_for_get(provider_deployment)
-    deployment = await sync_deployment_display_metadata(
-        db,
-        deployment=deployment,
-        provider_metadata=provider_metadata,
-        user_id=user_id,
-    )
+    # An empty result means the provider could not report the metadata this time: keep what is stored.
+    if provider_metadata:
+        deployment = await sync_deployment_display_metadata(
+            db,
+            deployment=deployment,
+            provider_metadata=provider_metadata,
+            user_id=user_id,
+        )
     attached_count = await sync_deployment_attachment_count_for_get(
         deployment_mapper=deployment_mapper,
         provider_deployment=provider_deployment,
@@ -1063,6 +1065,9 @@ async def list_deployments_synced(
         metadata_updates: list[DeploymentMetadataUpdate] = []
         for row, _attached_count, _matched in accepted:
             provider_metadata = provider_metadata_by_resource_key[row.resource_key]
+            if not provider_metadata:
+                # The provider could not report the metadata this time: keep what is stored.
+                continue
             metadata_updates.append(
                 DeploymentMetadataUpdate(
                     langflow_db_row=row,

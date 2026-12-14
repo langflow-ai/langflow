@@ -686,7 +686,11 @@ class BaseDeploymentMapper:
         self,
         provider_view: DeploymentListResult,
     ) -> dict[str, dict[str, Any]]:
-        """Resolve resource_key -> CRUD kwargs for local metadata sync."""
+        """Resolve resource_key -> CRUD kwargs for local metadata sync.
+
+        An empty dict for a resource key means its metadata could not be read
+        this time, and the sync leaves that row as it is.
+        """
         _ = provider_view
         msg = "This deployment provider is not configured for syncing metadata for multiple deployments."
         raise NotImplementedError(msg)
@@ -695,7 +699,11 @@ class BaseDeploymentMapper:
         self,
         get_result: DeploymentGetResult,
     ) -> dict[str, Any]:
-        """Resolve CRUD kwargs for local metadata sync from a provider GET result."""
+        """Resolve CRUD kwargs for local metadata sync from a provider GET result.
+
+        An empty dict means the metadata could not be read this time, and the
+        sync leaves the row as it is.
+        """
         _ = get_result
         msg = "This deployment provider is not configured for syncing metadata for a deployment."
         raise NotImplementedError(msg)

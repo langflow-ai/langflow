@@ -76,6 +76,7 @@ class FakeFly:
         self.unpublished_images: set[str] = set()
         self.lease_requests: list[tuple[str, str | None]] = []
         self.app_list_queries: list[dict[str, str]] = []
+        self.wait_queries: list[dict[str, str]] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/v1")
@@ -173,6 +174,9 @@ class FakeFly:
             app["machines"][0]["state"] = "started"
             return httpx.Response(200, json={"ok": True})
         if parts[2:] == ["machines", "m1", "wait"]:
+            # The wait returns once the Machine is in the state asked for.
+            self.wait_queries.append(dict(request.url.params))
+            app["machines"][0]["state"] = request.url.params.get("state", "started")
             return httpx.Response(200, json={"ok": True})
         if parts[2:] == ["machines", "m1", "exec"]:
             if app["machines"][0]["state"] != "started":
@@ -1184,3 +1188,126 @@ async def test_a_long_change_keeps_renewing_its_lease(service, fly, server, monk
     assert set(renewals) == {fly.lease_requests[-1][1]}
     assert fly.lease_requests[-1][0] == "DELETE"
     assert fly.lease_holder is None
+
+
+class _Session:
+    """Stands in for the request's database session, and notes when its transaction is ended."""
+
+    def __init__(self, fly: FakeFly) -> None:
+        self.fly = fly
+        self.fly_calls_at_commit: list[int] = []
+
+    async def commit(self) -> None:
+        self.fly_calls_at_commit.append(len(self.fly.calls))
+
+
+async def test_long_calls_release_the_database_connection_before_waiting_on_fly(service, fly):
+    # A deploy blocks for minutes. The transaction of the reads before it must not stay open that long.
+    first, second = _flow("One", "one"), _flow("Two", "two")
+    session = _Session(fly)
+    created = await service.create(user_id=USER, db=session, payload=_create_payload(first))
+    app_name = str(created.id)
+    assert session.fly_calls_at_commit == [0]
+
+    for call in (
+        lambda db: service.create_execution(
+            user_id=USER, db=db, payload=ExecutionCreate(deployment_id=app_name, provider_data={"input_value": "hi"})
+        ),
+        lambda db: service.update(
+            user_id=USER, deployment_id=app_name, db=db, payload=_update_payload(upsert_flows=[second])
+        ),
+        lambda db: service.update_snapshot(
+            user_id=USER,
+            db=db,
+            snapshot_id=created.provider_result["flows"][0]["snapshot_id"],
+            flow_artifact=BaseFlowArtifact(
+                id=first["flow_id"], name="One", description=None, data={"nodes": [], "edges": []}
+            ),
+        ),
+    ):
+        session = _Session(fly)
+        fly.calls.clear()
+        await call(session)
+        assert session.fly_calls_at_commit == [0]
+
+
+async def test_delete_removes_its_app_when_the_machine_was_replaced_by_hand(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    # The Machine was destroyed and made again with flyctl, so the new one does not carry Langflow's mark.
+    replacement = {"id": "m9", "state": "started", "region": "iad", "config": {"metadata": {}}, "checks": []}
+    fly.apps[app_name]["machines"] = [replacement]
+    # The volume the adapter made is still there. Forgetting the deployment would leave the app running.
+    await service.delete(user_id=USER, deployment_id=app_name, db=None)
+    assert fly.apps == {}
+
+
+async def test_a_deployment_whose_name_record_is_missing_says_its_metadata_is_unreadable(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    item = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    assert item.provider_data["metadata_readable"] is True
+
+    machine = fly.apps[app_name]["machines"][0]
+    del machine["config"]["metadata"]["langflow_display_name"]
+    item = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    # The app name is only a stand-in. It must not replace the name Langflow has stored.
+    assert item.provider_data["display_name"] == app_name
+    assert item.provider_data["metadata_readable"] is False
+
+    fly.apps[app_name]["machines"] = []
+    item = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    assert item.provider_data["metadata_readable"] is False
+
+
+@pytest.mark.parametrize(
+    ("state", "waits", "starts"),
+    [
+        ("suspending", ["suspended", "started"], 1),
+        ("stopping", ["stopped", "started"], 1),
+        ("starting", ["started"], 0),
+    ],
+)
+async def test_run_lets_a_machine_finish_changing_state_before_it_wakes_it(service, fly, state, waits, starts):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    # Fly Proxy is in the middle of suspending, stopping or starting the Machine when the run arrives.
+    fly.apps[app_name]["machines"][0].update(state=state, instance_id="01HMVXC16ED6SHK9452AF029Y7")
+    fly.calls.clear()
+    result = await service.create_execution(
+        user_id=USER, db=None, payload=ExecutionCreate(deployment_id=app_name, provider_data={"input_value": "hi"})
+    )
+    assert result.provider_result["output_text"] == "echo: hi"
+    assert [query["state"] for query in fly.wait_queries] == waits
+    # Fly needs the Machine version to wait for "stopped", and only then.
+    assert [query.get("instance_id") for query in fly.wait_queries] == [
+        "01HMVXC16ED6SHK9452AF029Y7" if waited == "stopped" else None for waited in waits
+    ]
+    calls = [path.rsplit("/", 1)[-1] for _method, path in fly.calls]
+    assert calls.count("start") == starts
+    if starts:
+        # The start is sent only after the state change is over.
+        assert calls.index("wait") < calls.index("start")
+
+
+async def test_a_rollback_gives_a_restored_flow_the_endpoint_it_had(service, server):
+    first, second = _flow("Summarize", "summarize"), _flow("Two", "two")
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(first, second))
+    app_name = str(created.id)
+    await service.update(
+        user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(remove_flow_ids=[first["flow_id"]])
+    )
+    assert set(server.flows) == {second["flow_id"]}
+
+    # Langflow's commit failed, so the same request rolls the deployment back. The flow was renamed
+    # since it was deployed, and the mapper can only offer an endpoint built from the new name.
+    renamed = {**first, "name": "Summarizer", "endpoint_name": "summarizer"}
+    result = await service.update(
+        user_id=USER,
+        deployment_id=app_name,
+        db=None,
+        payload=_update_payload(replace_flows=True, upsert_flows=[renamed, second]),
+    )
+    assert server.flows[first["flow_id"]]["endpoint_name"] == "summarize"
+    endpoints = {bound["flow_id"]: bound["endpoint_name"] for bound in result.provider_result["flows"]}
+    assert endpoints == {first["flow_id"]: "summarize", second["flow_id"]: "two"}

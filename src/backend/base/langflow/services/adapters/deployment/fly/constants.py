@@ -50,6 +50,13 @@ BOOT_POLL_INTERVAL_SECONDS = 5
 # the next one, so an idle deployment costs storage only.
 FLY_AUTOSTOP = "suspend"
 MACHINE_STATE_STARTED = "started"
+MACHINE_STATE_STOPPED = "stopped"
+# States Fly passes through on its own, and the state each one settles in.
+MACHINE_TRANSITIONAL_STATES = {
+    "starting": MACHINE_STATE_STARTED,
+    "stopping": MACHINE_STATE_STOPPED,
+    "suspending": "suspended",
+}
 WAKE_TIMEOUT_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 60
 # Fly limits how often one Machine can be changed. Back-to-back changes are retried.

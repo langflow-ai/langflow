@@ -9,6 +9,7 @@ key that is stored as a secret of the Fly app.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import re
@@ -83,7 +84,6 @@ from langflow.services.adapters.deployment.fly.constants import (
     FLY_VOLUME_NAME,
     FLY_VOLUME_SIZE_GB,
     HEALTH_CHECK_PATH,
-    MACHINE_STATE_STARTED,
     METADATA_DESCRIPTION,
     METADATA_DISPLAY_NAME,
     METADATA_FLOWS,
@@ -142,6 +142,38 @@ def _app_lock(app_name: str) -> asyncio.Lock:
         lock = asyncio.Lock()
         _APP_LOCKS[app_name] = lock
     return lock
+
+
+# The endpoint each flow had before the updates of this request, per app. When Langflow's own commit
+# fails, the rollback runs in the same request, and a flow the failed update took out has to come back
+# under the endpoint its callers already use. The record on Fly no longer names it by then.
+_ENDPOINTS_BEFORE_UPDATE: contextvars.ContextVar[dict[str, dict[str, str]] | None] = contextvars.ContextVar(
+    "fly_endpoints_before_update", default=None
+)
+
+
+def _remember_endpoints(app_name: str, flows: dict[str, FlyFlowBinding]) -> None:
+    by_app = dict(_ENDPOINTS_BEFORE_UPDATE.get() or {})
+    # The first update of the request saw the state to go back to. A rollback must not replace it.
+    by_app.setdefault(app_name, {flow_id: flow.endpoint_name for flow_id, flow in flows.items()})
+    _ENDPOINTS_BEFORE_UPDATE.set(by_app)
+
+
+def _remembered_endpoint(app_name: str, flow_id: str) -> str | None:
+    return ((_ENDPOINTS_BEFORE_UPDATE.get() or {}).get(app_name) or {}).get(flow_id)
+
+
+async def _release_db_transaction(db: AsyncSession | None) -> None:
+    """End the request's read transaction before a long wait on Fly.
+
+    A deploy blocks for minutes. Left open, the transaction of the reads before it pins a pooled
+    connection for that whole time, and on PostgreSQL a nonzero ``idle_in_transaction_session_timeout``
+    kills it mid-deploy. Committing returns the connection; later work on the session starts a new
+    transaction. Same reasoning as ``langflow.api.utils.release_db_transaction``.
+    """
+    # A caller with no session has nothing to release.
+    if db is not None:
+        await db.commit()
 
 
 _UNREADABLE_FLOWS_MESSAGE = (
@@ -370,6 +402,7 @@ def item_from_machines(app_name: str, machines: list[dict[str, Any]]) -> FlyDepl
             state="no-machine",
             healthy=False,
             flows_readable=False,
+            metadata_readable=False,
         )
     metadata = (machine.get("config") or {}).get("metadata") or {}
     checks = machine.get("checks") or []
@@ -387,6 +420,8 @@ def item_from_machines(app_name: str, machines: list[dict[str, Any]]) -> FlyDepl
         healthy=healthy,
         flows=flows or [],
         flows_readable=flows is not None,
+        # Without the name key the name above is only a stand-in, and the description is unknown too.
+        metadata_readable=bool(metadata.get(METADATA_DISPLAY_NAME)),
     )
 
 
@@ -467,6 +502,7 @@ class FlyDeploymentService(BaseDeploymentService):
         client = await self._get_client(user_id=user_id, db=db)
         app_created = False
         try:
+            await _release_db_transaction(db)
             logger.info("Creating Fly deployment app=%s region=%s", app_name, region)
             await self._create_app(client, app_name)
             app_created = True
@@ -633,11 +669,13 @@ class FlyDeploymentService(BaseDeploymentService):
 
         A name alone is not proof: an app can be deleted outside Langflow and the
         name used again. The Machine carries the adapter's mark. An app whose
-        Machine was removed by hand still has the adapter's volume.
+        Machine was removed or replaced by hand still has the adapter's volume,
+        so the volume counts whether or not other Machines exist. Otherwise a
+        delete would forget the deployment and leave its app running.
         """
         machines = await client.list_machines(app_name)
-        if machines:
-            return _tagged_machine(machines) is not None
+        if _tagged_machine(machines) is not None:
+            return True
         volumes = await client.list_volumes(app_name)
         return any(volume.get("name") == FLY_VOLUME_NAME for volume in volumes)
 
@@ -771,6 +809,7 @@ class FlyDeploymentService(BaseDeploymentService):
     ) -> DeploymentUpdateResult:
         client = await self._get_client(user_id=user_id, db=db)
         try:
+            await _release_db_transaction(db)
             try:
                 machines = await client.list_machines(app_name)
             except ResourceNotFoundError as exc:
@@ -789,6 +828,8 @@ class FlyDeploymentService(BaseDeploymentService):
                 # Writing the record now would drop every flow this update does not name.
                 raise InvalidDeploymentOperationError(_UNREADABLE_FLOWS_MESSAGE)
             flows = {flow.flow_id: flow for flow in item.flows}
+            if item.flows_readable:
+                _remember_endpoints(app_name, flows)
 
             upsert_ids = [str(flow.flow_id) for flow in changes.upsert_flows]
             wanted_out = [*flows] if changes.replace_flows else changes.remove_flow_ids
@@ -804,8 +845,7 @@ class FlyDeploymentService(BaseDeploymentService):
             try:
                 if changes.upsert_flows or remove_ids:
                     # Flows are changed through the server, which Fly Proxy suspends while the deployment is idle.
-                    if machine.get("state") != MACHINE_STATE_STARTED:
-                        await client.start_machine(app_name, machine_id)
+                    await client.ensure_started(app_name, machine)
                     api_key = await client.read_api_key(app_name, machine_id)
                     async with self._server_client(app_name=app_name, api_key=api_key) as server:
                         await server.wait_until_healthy()
@@ -819,9 +859,9 @@ class FlyDeploymentService(BaseDeploymentService):
                             current = flows.get(flow_id)
                             # A flow that is already served keeps its endpoint, so callers' URLs do not change.
                             taken = {bound.endpoint_name for bound in flows.values()}
-                            endpoint_name = (
-                                current.endpoint_name if current else _free_endpoint_name(flow.endpoint_name, taken)
-                            )
+                            # So does a flow a rollback puts back after this request took it out.
+                            wanted = _remembered_endpoint(app_name, flow_id) or flow.endpoint_name
+                            endpoint_name = current.endpoint_name if current else _free_endpoint_name(wanted, taken)
                             await server.upsert_flow(
                                 flow_id=flow_id,
                                 flow={
@@ -955,6 +995,7 @@ class FlyDeploymentService(BaseDeploymentService):
         run_input: FlyExecutionInput = self._parse("execution_input", payload.provider_data or {})
         client = await self._get_client(user_id=user_id, db=db)
         try:
+            await _release_db_transaction(db)
             try:
                 machines = await client.list_machines(app_name)
             except ResourceNotFoundError as exc:
@@ -964,9 +1005,7 @@ class FlyDeploymentService(BaseDeploymentService):
             machine = _managed_machine(app_name, machines)
             machine_id = str(machine["id"])
             # The key is read inside the Machine, which Fly Proxy suspends while the deployment is idle.
-            woken = machine.get("state") != MACHINE_STATE_STARTED
-            if woken:
-                await client.start_machine(app_name, machine_id)
+            woken = await client.ensure_started(app_name, machine)
             api_key = await client.read_api_key(app_name, machine_id)
         finally:
             await client.aclose()
@@ -1041,6 +1080,7 @@ class FlyDeploymentService(BaseDeploymentService):
         previous: dict[str, dict[str, Any] | None] = {}
         api_key = ""
         try:
+            await _release_db_transaction(db)
             try:
                 machines = await client.list_machines(app_name)
             except ResourceNotFoundError as exc:
@@ -1055,8 +1095,7 @@ class FlyDeploymentService(BaseDeploymentService):
             if bound is None or bound.flow_id != str(flow_artifact.id):
                 msg = f"The deployment does not serve the flow of snapshot '{snapshot_id}'."
                 raise InvalidContentError(msg)
-            if machine.get("state") != MACHINE_STATE_STARTED:
-                await client.start_machine(app_name, machine_id)
+            await client.ensure_started(app_name, machine)
             api_key = await client.read_api_key(app_name, machine_id)
             async with self._server_client(app_name=app_name, api_key=api_key) as server:
                 await server.wait_until_healthy()

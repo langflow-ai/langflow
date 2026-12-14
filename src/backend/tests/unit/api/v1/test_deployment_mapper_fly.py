@@ -337,3 +337,33 @@ def test_a_deployment_being_changed_elsewhere_is_reported_in_plain_words(mapper)
     assert (
         mapper.format_conflict_detail("raw provider text", resource="app", resource_name="lf-a") != "raw provider text"
     )
+
+
+def test_metadata_fly_could_not_report_is_left_out_of_the_sync(mapper):
+    # With no Machine, or no name record on it, the item reads back under its app name with no description.
+    unreadable = ItemResult(
+        id="lf-a-000000",
+        name="lf-a-000000",
+        type=DeploymentType.AGENT,
+        provider_data={
+            **_provider_item(flows_readable=False),
+            "display_name": "lf-a-000000",
+            "metadata_readable": False,
+        },
+    )
+    readable = ItemResult(
+        id="lf-b-000000",
+        name="lf-b-000000",
+        type=DeploymentType.AGENT,
+        provider_data={**_provider_item(flows_readable=True), "description": "Answers support questions"},
+    )
+    # Syncing the stand-in would replace the stored name and clear the description, so nothing is offered.
+    assert mapper.extract_metadata_for_list(DeploymentListResult(deployments=[unreadable, readable])) == {
+        "lf-a-000000": {},
+        "lf-b-000000": {"display_name": "Support Bot", "description": "Answers support questions"},
+    }
+    assert mapper.extract_metadata_for_get(DeploymentGetResult(**unreadable.model_dump())) == {}
+    assert mapper.extract_metadata_for_get(DeploymentGetResult(**readable.model_dump())) == {
+        "display_name": "Support Bot",
+        "description": "Answers support questions",
+    }

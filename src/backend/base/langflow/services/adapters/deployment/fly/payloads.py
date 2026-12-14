@@ -117,6 +117,13 @@ class FlyDeploymentItemData(BaseModel):
             "not absent: a deployment always serves at least one."
         ),
     )
+    metadata_readable: bool = Field(
+        default=True,
+        description=(
+            "False when the Machine or its name record is missing. The name shown is then a stand-in "
+            "and the description is unknown, so neither may replace what Langflow has stored."
+        ),
+    )
 
     @property
     def snapshot_ids(self) -> list[str]:

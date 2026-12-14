@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,6 +57,7 @@ export default function ProviderCard({
   onConfigure,
   onDelete,
 }: ProviderCardProps) {
+  const { t } = useTranslation();
   const knownProvider = getDeploymentProviderByKey(provider.provider_key);
   const isFly = provider.provider_key === FLY_PROVIDER_KEY;
   const flyOrganization =
@@ -94,7 +96,7 @@ export default function ProviderCard({
       <CardContent className="space-y-4">
         <div className="space-y-1">
           <p className="text-sm text-muted-foreground">
-            {isFly ? "Organization" : "Endpoint"}
+            {isFly ? t("deployments.flyFieldOrganization") : "Endpoint"}
           </p>
           <p className="break-all text-sm text-foreground" title={endpoint}>
             {endpoint}

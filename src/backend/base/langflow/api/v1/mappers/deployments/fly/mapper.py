@@ -542,8 +542,19 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
         metadata: dict[str, dict[str, Any]] = {}
         for deployment in provider_view.deployments:
             item = self._parse_item(deployment.provider_data, operation="reading deployment list item metadata")
-            metadata[str(deployment.id)] = {"display_name": item.display_name, "description": item.description}
+            metadata[str(deployment.id)] = self._item_metadata(item)
         return metadata
+
+    @staticmethod
+    def _item_metadata(item: FlyDeploymentItemData) -> dict[str, Any]:
+        """Return what to sync into the Langflow row, or nothing when Fly could not report it.
+
+        An app whose Machine or name record is missing reads back under its app name with no
+        description. Syncing that would replace the stored name and clear the description.
+        """
+        if not item.metadata_readable:
+            return {}
+        return {"display_name": item.display_name, "description": item.description}
 
     def snapshot_bindings_unverifiable_for_get(self, get_result: DeploymentGetResult) -> bool:
         item = self._parse_item(get_result.provider_data, operation="reading deployment metadata")
@@ -563,7 +574,7 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
 
     def extract_metadata_for_get(self, get_result: DeploymentGetResult) -> dict[str, Any]:
         item = self._parse_item(get_result.provider_data, operation="reading deployment metadata")
-        return {"display_name": item.display_name, "description": item.description}
+        return self._item_metadata(item)
 
     def shape_deployment_get_data(
         self,

@@ -158,6 +158,34 @@ async def test_get_sync_keeps_attachments_when_the_provider_could_not_report_bin
 
 
 @pytest.mark.asyncio
+@patch(f"{MODULE}.sync_deployment_attachment_count_for_get", new_callable=AsyncMock, return_value=1)
+@patch(f"{MODULE}.sync_deployment_display_metadata", new_callable=AsyncMock)
+async def test_get_sync_keeps_stored_metadata_when_the_provider_could_not_report_it(mock_sync_metadata, mock_count):
+    from langflow.api.v1.mappers.deployments.helpers import get_deployment_synced
+
+    class _NoMetadata(_NoSnapshotBindingMapper):
+        def extract_metadata_for_get(self, get_result) -> dict[str, Any]:
+            _ = get_result
+            return {}
+
+    row = _mock_deployment_row("rk-1")
+    adapter = AsyncMock()
+    synced, _, attached_count = await get_deployment_synced(
+        deployment_adapter=adapter,
+        deployment_mapper=_NoMetadata(),
+        deployment=row,
+        provider_key="fly",
+        user_id=row.user_id,
+        db=_mock_async_db(),
+    )
+
+    assert synced is row
+    assert attached_count == 1
+    mock_sync_metadata.assert_not_awaited()
+    mock_count.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 @patch(f"{MODULE}.update_deployment_metadata", new_callable=AsyncMock)
 async def test_sync_deployment_display_metadata_passes_provider_metadata(mock_update_metadata):
     from langflow.api.v1.mappers.deployments.helpers import sync_deployment_display_metadata
@@ -647,6 +675,57 @@ class TestListDeploymentsSynced:
             "rk-2": {"environments": ["live"]},
         }
         mock_delete.assert_awaited_once()
+        mock_delete_unbound.assert_awaited_once()
+        mock_count.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @patch(f"{MODULE}.count_deployments_by_provider", new_callable=AsyncMock, return_value=2)
+    @patch(f"{MODULE}.count_attachments_by_deployment_ids", new_callable=AsyncMock)
+    @patch(f"{MODULE}.delete_unbound_attachments", new_callable=AsyncMock, return_value=0)
+    @patch(f"{MODULE}.update_deployment_metadata_batch", new_callable=AsyncMock)
+    @patch(f"{MODULE}.fetch_provider_resource_keys", new_callable=AsyncMock)
+    @patch(f"{MODULE}.list_deployments_page", new_callable=AsyncMock)
+    async def test_keeps_stored_metadata_when_the_provider_could_not_report_it(
+        self,
+        mock_list,
+        mock_fetch,
+        mock_update_metadata_batch,
+        mock_delete_unbound,
+        mock_count_attachments,
+        mock_count,
+    ):
+        """A row whose provider metadata is unknown is left out of the batch metadata sync."""
+
+        class _Rk1NoMetadata(_NoSnapshotBindingMapper):
+            def extract_metadata_for_list(self, provider_view) -> dict[str, dict[str, Any]]:
+                _ = provider_view
+                return {"rk-1": {}, "rk-2": {"display_name": "Provider Name", "description": None}}
+
+        row1, row2 = _mock_deployment_row("rk-1"), _mock_deployment_row("rk-2")
+        mock_list.side_effect = [[(row1, 0, []), (row2, 0, [])], []]
+        mock_fetch.return_value = (
+            {"rk-1", "rk-2"},
+            _mock_provider_view([SimpleNamespace(id="rk-1"), SimpleNamespace(id="rk-2")]),
+        )
+        mock_count_attachments.return_value = {row1.id: 0, row2.id: 0}
+
+        from langflow.api.v1.mappers.deployments.helpers import list_deployments_synced
+
+        accepted, _, _ = await list_deployments_synced(
+            deployment_adapter=AsyncMock(),
+            deployment_mapper=_Rk1NoMetadata(),
+            user_id=(_uid := uuid4()),
+            row_owner_id=_uid,
+            provider_id=uuid4(),
+            db=_mock_async_db(),
+            page=1,
+            size=10,
+            deployment_type=None,
+        )
+
+        assert [row for row, _, _ in accepted] == [row1, row2]
+        updates = mock_update_metadata_batch.call_args.kwargs["deployment_updates"]
+        assert [update.langflow_db_row for update in updates] == [row2]
         mock_delete_unbound.assert_awaited_once()
         mock_count.assert_awaited_once()
 

@@ -39,6 +39,8 @@ from langflow.services.adapters.deployment.fly.constants import (
     LEASE_TTL_SECONDS,
     LEASE_WAIT_SECONDS,
     MACHINE_STATE_STARTED,
+    MACHINE_STATE_STOPPED,
+    MACHINE_TRANSITIONAL_STATES,
     RATE_LIMIT_BACKOFF_SECONDS,
     RATE_LIMIT_RETRIES,
     REQUEST_TIMEOUT_SECONDS,
@@ -320,18 +322,49 @@ class FlyMachinesClient:
             await self._request("GET", f"/apps/{name}/machines", action="listing Machines", resource=name) or []
         )
 
+    async def _wait_for_state(self, name: str, machine_id: str, state: str, *, instance_id: str | None = None) -> None:
+        params: dict[str, Any] = {"state": state, "timeout": WAKE_TIMEOUT_SECONDS}
+        if instance_id:
+            # Fly requires the Machine version when the state waited for is "stopped".
+            params["instance_id"] = instance_id
+        await self._request(
+            "GET",
+            f"/apps/{name}/machines/{machine_id}/wait",
+            params=params,
+            action="waiting for the Machine to wake",
+            resource=name,
+        )
+
     async def start_machine(self, name: str, machine_id: str) -> None:
         """Wake a suspended or stopped Machine and wait until it is started."""
         await self._request(
             "POST", f"/apps/{name}/machines/{machine_id}/start", action="waking the Machine", resource=name
         )
-        await self._request(
-            "GET",
-            f"/apps/{name}/machines/{machine_id}/wait",
-            params={"state": MACHINE_STATE_STARTED, "timeout": WAKE_TIMEOUT_SECONDS},
-            action="waiting for the Machine to wake",
-            resource=name,
-        )
+        await self._wait_for_state(name, machine_id, MACHINE_STATE_STARTED)
+
+    async def ensure_started(self, name: str, machine: dict[str, Any]) -> bool:
+        """Bring the Machine to "started". Return whether it had to be woken or waited for.
+
+        Fly Proxy starts and suspends the Machine on its own, so a call can arrive in the middle of
+        a state change. Fly does not document its answer to a start sent then, so the change is
+        waited for first: a Machine that is starting needs no start, and one that is stopping or
+        suspending is started once it has settled.
+        """
+        machine_id = str(machine["id"])
+        state = machine.get("state")
+        if state == MACHINE_STATE_STARTED:
+            return False
+        settles_in = MACHINE_TRANSITIONAL_STATES.get(str(state))
+        if settles_in:
+            await self._wait_for_state(
+                name,
+                machine_id,
+                settles_in,
+                instance_id=machine.get("instance_id") if settles_in == MACHINE_STATE_STOPPED else None,
+            )
+        if settles_in != MACHINE_STATE_STARTED:
+            await self.start_machine(name, machine_id)
+        return True
 
     async def update_metadata(self, name: str, machine_id: str, metadata: dict[str, str]) -> None:
         await self._request(
