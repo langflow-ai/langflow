@@ -269,6 +269,11 @@ class KnowledgeComponent(Component):
         elif isinstance(knowledge_value, str) and knowledge_value.strip():
             mode = effective_parameters.get("mode", getattr(self, "mode", MODE_INGEST))
             metadata = await self._get_kb_metadata(knowledge_value.strip(), mode=mode)
+            if not metadata:
+                # No row this run may read, e.g. another user's KB in a shared playground.
+                unknown_provider = "unknown"
+                message = f"Knowledge base '{knowledge_value.strip()}' is not available to this run."
+                raise ModelProviderPolicyError(unknown_provider, purpose, message=message)
             provider = self._embedding_provider_from_selection(metadata.get("model_selection"))
             if provider is None:
                 legacy_provider = metadata.get("embedding_provider")
@@ -652,10 +657,20 @@ class KnowledgeComponent(Component):
                     field_value.get("03_knowledge_backend")
                 )
                 ensure_storage_routing_allowed(backend_config, is_superuser=bool(current_user.is_superuser))
-                new_kb_name = field_value["01_new_kb_name"]
-                from langflow.api.utils.kb_helpers import local_chroma_rejection_reason, validate_kb_name
+                from langflow.api.utils.kb_helpers import (
+                    local_chroma_rejection_reason,
+                    normalize_kb_name,
+                    validate_kb_name,
+                )
+
+                new_kb_name = normalize_kb_name(field_value["01_new_kb_name"])
 
                 validate_kb_name(new_kb_name)
+                # The name is normalized, so "Support Docs" may already exist as "Support_Docs": say so before the
+                # embedding check, in the API's words, instead of failing on the database's unique name.
+                if await self._knowledge_base_exists(user_id=self.user_id, name=new_kb_name):
+                    msg = f"Knowledge base '{new_kb_name}' already exists"
+                    raise ValueError(msg)
                 rejection = local_chroma_rejection_reason(backend_type, backend_config)
                 if rejection:
                     raise ValueError(rejection)
@@ -680,7 +695,7 @@ class KnowledgeComponent(Component):
                 build_config["knowledge_base"]["value"] = new_kb_name
                 await self._create_knowledge_base_record(
                     user_id=self.user_id,
-                    name=field_value["01_new_kb_name"],
+                    name=new_kb_name,
                     model_selection=model_selection,
                     backend_type=backend_type,
                     backend_config=backend_config,
@@ -919,6 +934,14 @@ class KnowledgeComponent(Component):
             return backend_type, backend_config
         msg = "Chroma is retired. Choose SQLite, pgVector, or OpenSearch for a new knowledge base."
         raise ValueError(msg)
+
+    async def _knowledge_base_exists(self, *, user_id: Any, name: str) -> bool:
+        """Whether this user already has a knowledge base of that name."""
+        from uuid import UUID
+
+        from langflow.api.utils import knowledge_base_service
+
+        return await knowledge_base_service.get_by_user_and_name(UUID(str(user_id)), name) is not None
 
     async def _create_knowledge_base_record(
         self,

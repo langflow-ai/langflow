@@ -102,7 +102,7 @@ async def test_resource_pre_hook_refuses_deletion_before_cleanup(
         raise HTTPException(status_code=409, detail="in use")
 
     deletion_registry.register_pre_deletion_hook(resource, refuse)
-    with patch("langflow.api.v1.projects.cleanup_mcp_on_delete", new=AsyncMock()) as cleanup:
+    with patch("langflow.api.v1.projects.delete_project_mcp_registration", new=AsyncMock()) as cleanup:
         response = await client.delete(route, headers=logged_in_headers)
     assert response.status_code == status.HTTP_409_CONFLICT, response.text
     cleanup.assert_not_awaited()

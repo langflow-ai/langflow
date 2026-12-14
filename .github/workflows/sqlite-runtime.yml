@@ -6,6 +6,12 @@ on:
     paths:
       - .github/workflows/sqlite-runtime.yml
       - .github/workflows/release.yml
+      - .github/workflows/release-inventory-gate.yml
+      - .github/workflows/backend-unit-tests.yml
+      - .github/workflows/python_test.yml
+      - scripts/ci/check_python_exclusion.py
+      - scripts/ci/test_python_exclusion.py
+      - scripts/ci/test_python_support.py
       - scripts/ci/test_release_inventory.py
       - scripts/ci/test_release_workflow.py
       - scripts/ci/check_sqlite_runtime.py
@@ -152,6 +158,8 @@ jobs:
         run: |
           uv run --no-sync pytest -q \
             scripts/ci/test_release_workflow.py \
+            scripts/ci/test_python_support.py \
+            scripts/ci/test_python_exclusion.py \
             scripts/ci/test_release_inventory.py
       - name: Test saved component source and exported dependency compatibility
         run: |
@@ -173,7 +181,7 @@ jobs:
       - name: Check the complete application dependency graph
         run: uv run --no-project scripts/ci/check_chroma_removal.py
   native-wheels:
-    name: Native SQLite - ${{ matrix.runner }} Python ${{ matrix.python }}
+    name: ${{ matrix.python == '3.15' && 'Experimental / ' || '' }}Native SQLite - ${{ matrix.runner }} Python ${{ matrix.python }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     continue-on-error: ${{ matrix.python == '3.15' }}

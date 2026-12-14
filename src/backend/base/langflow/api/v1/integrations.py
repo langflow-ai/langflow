@@ -66,6 +66,13 @@ class ManualTokenProfileRead(BaseModel):
     requires_expiry: bool = False
 
 
+class AuthProfileRead(BaseModel):
+    """The scopes an auth profile's registration needs whichever actions it serves."""
+
+    id: str
+    default_scopes: list[str]
+
+
 class IntegrationProviderRead(BaseModel):
     """One loaded integration provider and the caller's effective access to it."""
 
@@ -82,6 +89,10 @@ class IntegrationProviderRead(BaseModel):
     )
     connection_count: int
     capabilities: list[IntegrationCapabilityRead]
+    auth_profiles: list[AuthProfileRead] = Field(
+        default_factory=list,
+        description="The auth profiles the listed capabilities use, so a registration form can prefill their scopes.",
+    )
     manual_token_profiles: list[ManualTokenProfileRead] = Field(default_factory=list)
 
 
@@ -196,6 +207,7 @@ async def list_integrations(
             # a picker could offer, so do not advertise the provider either.
             continue
         connection_count = counts.get(provider_id, 0)
+        listed_profiles = {item.auth_profile_id for item in capabilities}
         from langflow.services.triggers.providers.registry import get_provider
 
         runtime = get_provider(provider_id)
@@ -228,6 +240,11 @@ async def list_integrations(
                 enabled=approved and connection_count > 0,
                 connection_count=connection_count,
                 capabilities=capabilities,
+                auth_profiles=[
+                    AuthProfileRead(id=profile.id, default_scopes=list(profile.default_scopes))
+                    for profile in manifest.auth_profiles
+                    if profile.id in listed_profiles
+                ],
                 manual_token_profiles=manual_profiles,
             )
         )

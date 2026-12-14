@@ -352,7 +352,7 @@ describe("KnowledgeBasesTab", () => {
   });
 
   describe("Error handling", () => {
-    it("calls setErrorData when the query fails", () => {
+    it("calls setErrorData when the query fails", async () => {
       const error = new Error("Fetch failed");
       mockGetKnowledgeBases.mockReturnValue({
         isLoading: false,
@@ -363,8 +363,10 @@ describe("KnowledgeBasesTab", () => {
       render(<KnowledgeBasesTab {...defaultProps} />, {
         wrapper: createWrapper(),
       });
-      expect(mockSetErrorData).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Failed to load knowledge bases" }),
+      await waitFor(() =>
+        expect(mockSetErrorData).toHaveBeenCalledWith(
+          expect.objectContaining({ title: "Failed to load knowledge bases" }),
+        ),
       );
     });
   });

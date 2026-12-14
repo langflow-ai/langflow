@@ -5,9 +5,10 @@ import re
 import sys
 import tempfile
 import warnings
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from http import HTTPStatus
+from inspect import isawaitable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlencode
@@ -15,7 +16,7 @@ from urllib.parse import urlencode
 import anyio
 import httpx
 import sqlalchemy
-from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -32,6 +33,7 @@ from lfx.observability import (
 )
 from pydantic import PydanticDeprecatedSince20
 from pydantic_core import PydanticSerializationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
@@ -113,11 +115,13 @@ _enterprise_lifespan_hooks: dict[str, list[Callable[[], Awaitable[None]]]] = {
 }
 
 
-async def _run_enterprise_lifespan_hooks(phase: str) -> None:
+async def _run_enterprise_lifespan_hooks(phase: str, app_hooks: Iterable[Callable[[], object]] = ()) -> None:
     """Run registered enterprise lifecycle hooks and isolate failures between hooks."""
-    for hook in list(_enterprise_lifespan_hooks.get(phase, [])):
+    for hook in (*_enterprise_lifespan_hooks.get(phase, ()), *app_hooks):
         try:
-            await hook()
+            result = hook()
+            if isawaitable(result):
+                await result
         except Exception as e:  # noqa: BLE001
             hook_name = getattr(hook, "__name__", getattr(hook, "__qualname__", type(hook).__name__))
             await logger.awarning(f"Enterprise lifespan {phase} hook {hook_name} failed: {e}")
@@ -218,9 +222,11 @@ def warn_about_future_cors_changes(settings):
         )
 
 
-def get_lifespan(*, fix_migration=False, version=None):
+def get_lifespan(*, fix_migration=False, version=None, plugin_hooks=None):
     """Build the application startup and shutdown context for services and background workers."""
     initialize_settings_service()
+    if plugin_hooks is None:
+        plugin_hooks = {"startup": [], "shutdown": []}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -362,6 +368,13 @@ def get_lifespan(*, fix_migration=False, version=None):
                 await audit_event_cleanup_worker.start()
             except Exception as exc:  # noqa: BLE001
                 await logger.awarning(f"Failed to start audit event cleanup worker: {exc}")
+            # Shareable-playground visitors can upload without signing in; this frees their expired files.
+            try:
+                from langflow.services.task.temp_flow_cleanup import visitor_upload_cleanup_worker
+
+                await visitor_upload_cleanup_worker.start()
+            except Exception as exc:  # noqa: BLE001
+                await logger.awarning(f"Failed to start visitor upload cleanup worker: {exc}")
             from langflow.services.audit.exclusions import warn_about_ignored_exclusions
 
             await warn_about_ignored_exclusions()
@@ -737,12 +750,17 @@ def get_lifespan(*, fix_migration=False, version=None):
             else:
                 await logger.adebug("models.dev refresh disabled via LANGFLOW_MODELS_DEV_REFRESH")
 
-            # v1 and project MCP server context managers
-            from langflow.api.v1.mcp import start_streamable_http_manager
-            from langflow.api.v1.mcp_projects import start_project_task_group
+            # v1 and project MCP server context managers. With the MCP server off the
+            # transports answer 404, so nothing would ever use them; the matching stop
+            # calls at shutdown are no-ops when these never started.
+            if get_settings_service().settings.mcp_server_enabled:
+                from langflow.api.v1.mcp import start_streamable_http_manager
+                from langflow.api.v1.mcp_projects import start_project_task_group
 
-            await start_streamable_http_manager()
-            await start_project_task_group()
+                await start_streamable_http_manager()
+                await start_project_task_group()
+            else:
+                await logger.adebug("MCP server disabled; skipping MCP session managers (mcp_server_enabled=False)")
 
             # Started in the lifespan rather than with the rest of the telemetry setup: it
             # needs the running loop, and under gunicorn the services are initialized in the
@@ -762,7 +780,7 @@ def get_lifespan(*, fix_migration=False, version=None):
 
             # Enterprise startup hooks run last: every service they may touch
             # is initialized by this point.
-            await _run_enterprise_lifespan_hooks("startup")
+            await _run_enterprise_lifespan_hooks("startup", plugin_hooks["startup"])
 
             yield
         except asyncio.CancelledError:
@@ -828,7 +846,7 @@ def get_lifespan(*, fix_migration=False, version=None):
             # still flush through live services. Also reached when startup
             # failed before the hooks ran — enterprise stop() paths must (and
             # do) tolerate never having started.
-            await _run_enterprise_lifespan_hooks("shutdown")
+            await _run_enterprise_lifespan_hooks("shutdown", plugin_hooks["shutdown"])
             from langflow.services.knowledge_base_storage.coordinator import stop_upgrade
 
             try:
@@ -907,6 +925,12 @@ def get_lifespan(*, fix_migration=False, version=None):
                         await audit_event_cleanup_worker.stop()
                     except Exception as e:  # noqa: BLE001
                         await logger.aerror(f"Failed to stop audit event cleanup worker: {e}")
+                    try:
+                        from langflow.services.task.temp_flow_cleanup import visitor_upload_cleanup_worker
+
+                        await visitor_upload_cleanup_worker.stop()
+                    except Exception as e:  # noqa: BLE001
+                        await logger.aerror(f"Failed to stop visitor upload cleanup worker: {e}")
                     try:
                         from langflow.services.task.model_provider_policy_refresh import (
                             model_provider_policy_refresh_worker,
@@ -1010,6 +1034,30 @@ def get_lifespan(*, fix_migration=False, version=None):
     return lifespan
 
 
+# The Workflow API's documented error shape is a top-level {error, code, message}.
+_WORKFLOW_API_PATH = "/api/v2/workflows"
+
+
+async def backend_only_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Give a Workflow API 404 its documented top-level shape when no frontend is served.
+
+    When the frontend is served, ``setup_static_files`` replaces this handler with one that
+    unwraps a dict detail for every /api path. Here only the Workflow API's dict detail goes to
+    the top level, and it is kept under ``detail`` too, because backend-only clients read
+    ``body["detail"]["code"]``. Every other 404 keeps FastAPI's ``{"detail": ...}``.
+    """
+    # Starlette's base class, so a StaticFiles or mounted-app 404 keeps its own message.
+    detail = exc.detail if isinstance(exc, StarletteHTTPException) else "Not Found"
+    headers = getattr(exc, "headers", None)
+    path = request.url.path
+    root_path = request.scope.get("root_path", "").rstrip("/")
+    if root_path and path.startswith(f"{root_path}/"):
+        path = path[len(root_path) :]
+    if isinstance(detail, dict) and (path == _WORKFLOW_API_PATH or path.startswith(f"{_WORKFLOW_API_PATH}/")):
+        return JSONResponse(status_code=HTTPStatus.NOT_FOUND, content={**detail, "detail": detail}, headers=headers)
+    return JSONResponse(status_code=HTTPStatus.NOT_FOUND, content={"detail": detail}, headers=headers)
+
+
 def create_app():
     """Create the FastAPI app and include the router."""
     from langflow.services.triggers.listeners.guard import is_listener_process
@@ -1028,7 +1076,9 @@ def create_app():
 
     __version__ = get_version_info()["version"]
     configure()
-    lifespan = get_lifespan(version=__version__)
+    # Each app owns the handlers its plugin entry points register during construction.
+    plugin_hooks: dict[str, list[Callable[[], object]]] = {"startup": [], "shutdown": []}
+    lifespan = get_lifespan(version=__version__, plugin_hooks=plugin_hooks)
 
     settings = get_settings_service().settings
 
@@ -1038,6 +1088,7 @@ def create_app():
         lifespan=lifespan,
         root_path=settings.root_path,
     )
+    app.state.plugin_lifespan_hooks = plugin_hooks
     # Registered first so it sits innermost: the BaseHTTPMiddleware layers above turn every
     # response into a stream, and a streamed response carries no Content-Length to test.
     app.add_middleware(
@@ -1103,42 +1154,6 @@ def create_app():
         """
         with execution_client(request.headers.get(EXECUTION_CLIENT_HEADER)):
             return await call_next(request)
-
-    @app.middleware("http")
-    async def check_boundary(request: Request, call_next):
-        """Require a multipart boundary for file-upload requests."""
-        if "/api/v1/files/upload" in request.url.path:
-            content_type = request.headers.get("Content-Type")
-
-            if not content_type or "multipart/form-data" not in content_type or "boundary=" not in content_type:
-                return JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    content={"detail": "Content-Type header must be 'multipart/form-data' with a boundary parameter."},
-                )
-
-            boundary = content_type.split("boundary=")[-1].strip()
-
-            if not re.match(r"^[\w\-]{1,70}$", boundary):
-                return JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    content={"detail": "Invalid boundary format"},
-                )
-
-            body = await request.body()
-
-            boundary_start = f"--{boundary}".encode()
-            # The multipart/form-data spec doesn't require a newline after the boundary, however many clients do
-            # implement it that way
-            boundary_end = f"--{boundary}--\r\n".encode()
-            boundary_end_no_newline = f"--{boundary}--".encode()
-
-            if not body.startswith(boundary_start) or not body.endswith((boundary_end, boundary_end_no_newline)):
-                return JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    content={"detail": "Invalid multipart formatting"},
-                )
-
-        return await call_next(request)
 
     @app.middleware("http")
     async def forwarded_prefix_middleware(request: Request, call_next):
@@ -1231,6 +1246,8 @@ def create_app():
     # Replaces FastAPI's default 422 handler, which echoes each submitted value
     # (credentials included) back in the error body.
     app.add_exception_handler(RequestValidationError, request_validation_exception_handler)
+
+    app.add_exception_handler(404, backend_only_not_found_handler)
 
     @app.exception_handler(AuditIdentityError)
     async def audit_identity_exception_handler(_request: Request, exc: AuditIdentityError):

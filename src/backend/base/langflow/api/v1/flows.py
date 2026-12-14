@@ -6,7 +6,7 @@ import threading
 import zipfile
 from collections.abc import Awaitable, Callable, Collection
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import orjson
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile, status
@@ -387,6 +387,7 @@ async def create_flow(
         # Extract once, outside the retries. The in-place rewrite of flow.data survives a
         # rollback while the staged rows do not, so re-extracting on a later attempt would
         # find only the reference it wrote itself and stage nothing.
+        flow.id = flow.id or uuid4()
         masked_targets: list[MCPSecretTarget] = []
         carried_secrets, secret_variables = extract_and_strip_mcp_secrets(
             flow.data, masked_targets=masked_targets, flow_id=flow.id

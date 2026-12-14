@@ -64,14 +64,16 @@ def get_blocked_ip_ranges() -> list[ipaddress.IPv4Network | ipaddress.IPv6Networ
         ipaddress.ip_network("240.0.0.0/4"),  # Reserved
         ipaddress.ip_network("255.255.255.255/32"),  # Broadcast
         # IPv6 ranges
-        ipaddress.ip_network("::1/128"),  # Loopback
-        ipaddress.ip_network("::/128"),  # Unspecified address
+        ipaddress.ip_network("::/96"),  # IPv4-compatible, including loopback and unspecified
         ipaddress.ip_network("::ffff:0:0/96"),  # IPv4-mapped IPv6 addresses
+        ipaddress.ip_network("::ffff:0:0:0/96"),  # IPv4-translated addresses
+        ipaddress.ip_network("64:ff9b:1::/48"),  # Local-use IPv4/IPv6 translation
         ipaddress.ip_network("100::/64"),  # Discard prefix
         ipaddress.ip_network("2001::/23"),  # IETF Protocol Assignments
         ipaddress.ip_network("2001:db8::/32"),  # Documentation
         ipaddress.ip_network("fc00::/7"),  # Unique local addresses (ULA)
         ipaddress.ip_network("fe80::/10"),  # Link-local
+        ipaddress.ip_network("fec0::/10"),  # Deprecated site-local
         ipaddress.ip_network("ff00::/8"),  # Multicast
     ]
 
@@ -229,7 +231,7 @@ def is_ip_blocked(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
         if embedded is not None:
             return is_ip_blocked(embedded)
 
-    return False
+    return not ip_obj.is_global
 
 
 def resolve_hostname(hostname: str) -> list[str]:
@@ -1002,6 +1004,14 @@ def validate_git_repository_url(url: str) -> None:
     # Network transports: host SSRF validation only applies when SSRF protection is enabled.
     if not is_ssrf_protection_enabled():
         return
+
+    if scheme:
+        _validate_raw_url_authority(url)
+        # Git interprets URL escapes independently. Require a literal authority
+        # so the host checked here matches the transport's destination.
+        if "%" in parsed.netloc:
+            msg = "Percent-encoding in the Git repository URL authority is not permitted."
+            raise SSRFProtectionError(msg)
 
     # scp-like syntax (git@host:path) has no scheme; the host is before the first ':'.
     hostname = (url.split("@", 1)[-1].split(":", 1)[0] or None) if scheme == "" else parsed.hostname

@@ -21,6 +21,10 @@ on:
       - 'src/backend/tests/unit/services/database/models/flow_version/**'
       - 'src/backend/tests/unit/services/database/models/api_key/**'
       - 'src/backend/tests/unit/services/jobs/**'
+      - 'src/backend/base/langflow/services/utils.py'
+      - 'src/backend/base/langflow/services/telemetry_writer/service.py'
+      - 'src/backend/tests/unit/services/database/test_startup_retention.py'
+      - 'src/backend/tests/unit/services/telemetry_writer/test_service.py'
 
 permissions:
   contents: read
@@ -73,7 +77,9 @@ jobs:
           uv run pytest \
             src/backend/tests/unit/alembic/test_migration_revision_discovery.py \
             src/backend/tests/unit/alembic/test_migration_execution.py \
-            src/backend/tests/unit/alembic/test_message_history_index_migration.py -x -v
+            src/backend/tests/unit/alembic/test_message_history_index_migration.py \
+            src/backend/tests/unit/alembic/test_flow_description_index_migration.py \
+            src/backend/tests/unit/alembic/test_variable_lookup_index_migration.py -x -v
 
       - name: Check transaction flow indexes and retention on PostgreSQL
         env:
@@ -81,13 +87,20 @@ jobs:
         run: |
           uv run pytest \
             src/backend/tests/unit/alembic/test_transaction_flow_index_migration.py \
-            src/backend/tests/unit/alembic/test_transaction_flow_index_parity.py -x -v
+            src/backend/tests/unit/alembic/test_transaction_flow_index_parity.py \
+            src/backend/tests/unit/services/database/test_startup_retention.py -x -v
 
       - name: Check flow version deletion and attachment concurrency
         env:
           LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
         run: |
           uv run pytest -c pyproject.toml src/backend/tests/unit/services/database/models/flow_version/test_delete_attachment_concurrency.py -x -v
+
+      - name: Check flow trace deletion on PostgreSQL
+        env:
+          LANGFLOW_TEST_DATABASE_URI: "postgresql://langflow:langflow@localhost:5432/langflow"  # pragma: allowlist secret
+        run: |
+          uv run pytest -m real_services src/backend/tests/unit/services/database/models/flow_version/test_delete_trace_history.py -x -v
 
       - name: Check idempotent job creation concurrency
         env:

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import type { Page } from "@playwright/test";
 import type {
   RepairPreview,
   ReportDetail,
@@ -12,6 +13,16 @@ import { TIMEOUTS } from "../utils/constants/timeouts";
 
 // Run only against an isolated backend. This journey enables shared maintenance.
 const routePath = "/settings/upgrade-reports";
+
+// Auto-login returns its tokens only as cookies, which land on the page's context.
+async function autoLoginHeaders(page: Page) {
+  const login = await page.request.get("/api/v1/auto_login");
+  expect(login.ok()).toBeTruthy();
+  const cookies = await page.context().cookies();
+  const token = cookies.find(({ name }) => name === "access_token_lf")?.value;
+  expect(token).toBeTruthy();
+  return { Authorization: `Bearer ${token}` };
+}
 
 test(
   "distinguishes report imports and explains running-version history",
@@ -120,11 +131,7 @@ test(
   "restores a playground draft when maintenance refuses the send",
   { tag: ["@release", "@workspace", "@api"] },
   async ({ page }) => {
-    const login = await page.request.get("/api/v1/auto_login");
-    expect(login.ok()).toBeTruthy();
-    const headers = {
-      Authorization: `Bearer ${(await login.json()).access_token}`,
-    };
+    const headers = await autoLoginHeaders(page);
     const index: { entries: [string, Record<string, APIClassType>][] } =
       JSON.parse(
         await readFile(
@@ -225,11 +232,7 @@ test(
   "repairs a stored flow through the real report workflow",
   { tag: ["@release", "@database"] },
   async ({ page }) => {
-    const login = await page.request.get("/api/v1/auto_login");
-    expect(login.ok()).toBeTruthy();
-    const headers = {
-      Authorization: `Bearer ${(await login.json()).access_token}`,
-    };
+    const headers = await autoLoginHeaders(page);
     const index: { entries: [string, Record<string, APIClassType>][] } =
       JSON.parse(
         await readFile(
@@ -291,6 +294,9 @@ test(
         },
       ];
       await page.goto(routePath);
+      await page
+        .getByRole("button", { name: "Import report", exact: true })
+        .click();
       await page.getByLabel("Checker report file").setInputFiles({
         name: "real-repair-report.json",
         mimeType: "application/json",
@@ -302,6 +308,7 @@ test(
           response.request().method() === "POST",
       );
       await page
+        .getByRole("dialog")
         .getByRole("button", { name: "Import report", exact: true })
         .click();
       const importedResponse = await imported;
@@ -313,7 +320,7 @@ test(
         }),
       ).toBeVisible();
       await page
-        .getByText("How to enable maintenance", { exact: true })
+        .getByText("Manage maintenance from the terminal", { exact: true })
         .click();
       await expect(
         page.getByRole("link", { name: "Maintenance instructions" }),
@@ -333,7 +340,7 @@ test(
         fullPage: true,
       });
       await page
-        .getByText("How to enable maintenance", { exact: true })
+        .getByText("Manage maintenance from the terminal", { exact: true })
         .click();
       await page
         .getByRole("checkbox", { name: `Select ${flow.name} for preview` })
@@ -353,11 +360,11 @@ test(
       });
       expect((await unchanged.json()).data).toEqual(graph);
       await page.setViewportSize({ width: 320, height: 800 });
-      const toggle = page.getByRole("button", { name: "Turn maintenance on" });
+      const toggle = page.getByRole("button", { name: "Enable maintenance" });
       await toggle.focus();
       await toggle.press("Enter");
       const enableDialog = page.getByRole("dialog", {
-        name: "Turn maintenance on",
+        name: "Enable database maintenance?",
       });
       const bounds = await enableDialog.boundingBox();
       expect(bounds).toBeTruthy();
@@ -371,12 +378,14 @@ test(
         .getByLabel("Reason (optional)")
         .fill("Disposable upgrade workflow test");
       await enableDialog
-        .getByRole("button", { name: "Turn maintenance on" })
+        .getByRole("button", { name: "Enable maintenance" })
         .click();
       await expect(enableDialog).toBeHidden();
-      await expect(page.getByText("No jobs are running.")).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "Turn maintenance off" }),
+        page.getByText("Maintenance requirements met", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Disable maintenance" }),
       ).toBeFocused();
       await page.setViewportSize({ width: 1280, height: 900 });
       await page
@@ -435,12 +444,12 @@ test(
         "href",
         `/flow/${flow.id}?version=${recoveryId}`,
       );
-      await page.getByRole("button", { name: "Turn maintenance off" }).click();
+      await page.getByRole("button", { name: "Disable maintenance" }).click();
       const disableDialog = page.getByRole("dialog", {
-        name: "Turn maintenance off",
+        name: "Disable database maintenance?",
       });
       await disableDialog
-        .getByRole("button", { name: "Turn maintenance off" })
+        .getByRole("button", { name: "Disable maintenance" })
         .click();
       await expect(disableDialog).toBeHidden();
       await expect(page.getByTestId("changes-paused-notice")).toBeEmpty({
@@ -554,11 +563,7 @@ test(
   "shows retirement guidance on the canvas without the Chroma bundle",
   { tag: ["@release", "@database"] },
   async ({ page }) => {
-    const login = await page.request.get("/api/v1/auto_login");
-    expect(login.ok()).toBeTruthy();
-    const headers = {
-      Authorization: `Bearer ${(await login.json()).access_token}`,
-    };
+    const headers = await autoLoginHeaders(page);
     const historical = JSON.parse(
       await readFile(
         path.resolve(

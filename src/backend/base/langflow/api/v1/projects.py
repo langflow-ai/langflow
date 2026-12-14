@@ -43,10 +43,11 @@ from langflow.api.v1.mappers.deployments.sync import (
 from langflow.api.v1.mcp_projects import register_project_with_composer
 from langflow.api.v1.projects_files import download_project_flows, upload_project_flows
 from langflow.api.v1.projects_mcp_helpers import (
-    cleanup_mcp_on_delete,
+    delete_project_mcp_registration,
     handle_mcp_server_rename,
     reconcile_mcp_server_for_auth_update,
     register_mcp_servers_for_project,
+    stop_deleted_project_composer,
 )
 from langflow.api.v1.schemas.deployment_snapshot import (
     DeploymentSnapshot,
@@ -87,6 +88,7 @@ from langflow.services.authorization import (
     restrict_to_owned_or_visible_scope,
     visible_scope_prefilter,
 )
+from langflow.services.authorization.audit import audit_decision, collect_guard_decisions, stage_audit_decision
 from langflow.services.authorization.fetch import (
     authorized_or_owner_scoped,
     deny_to_404,
@@ -1050,6 +1052,12 @@ async def _read_replacement_receipt(
     ).first()
 
 
+async def _commit_replacement_with_guard_decisions(session: DbSession, decisions: list[dict[str, Any]]) -> None:
+    unstaged = [decision for decision in decisions if not stage_audit_decision(session=session, **decision)]
+    await session.commit()
+    decisions[:] = unstaged
+
+
 @router.put(
     "/{project_id}/replacement-operations/{operation_id}",
     response_model=ProjectReplacementResult,
@@ -1080,19 +1088,27 @@ async def replace_project_operation(
             operation=audit_vocab.AuditOperation.CREATE,
         )
     for attempt in range(_REPLACEMENT_MAX_ATTEMPTS):
+        decisions: list[dict[str, Any]] = []
         try:
-            # Save helpers mutate the body. Each aborted transaction must start
-            # from the original graph and its original receipt digest.
-            async with activation_attempt(session):
-                with batch_audit_events(session):
-                    return await _replace_project_operation_once(
-                        session=session,
-                        project_id=project_id,
-                        operation_id=operation_id,
-                        request_body=request_body.model_copy(deep=True),
-                        current_user=current_user,
-                        storage_service=storage_service,
-                    )
+            try:
+                # Save helpers mutate the body. Each aborted transaction must start
+                # from the original graph and its original receipt digest.
+                async with activation_attempt(session):
+                    with batch_audit_events(session):
+                        return await _replace_project_operation_once(
+                            session=session,
+                            project_id=project_id,
+                            operation_id=operation_id,
+                            request_body=request_body.model_copy(deep=True),
+                            current_user=current_user,
+                            storage_service=storage_service,
+                            decisions=decisions,
+                        )
+            finally:
+                # The commit removes durable rows from this list. If the attempt
+                # fails, activation_attempt releases the lock before we write them.
+                for decision in decisions:
+                    await audit_decision(**decision)
         except DBAPIError as exc:
             # Replacement locks the project's Folder row and then its existing
             # Flow rows (see the ``with_for_update()`` loads below). A concurrent
@@ -1133,6 +1149,7 @@ async def _replace_project_operation_once(
     request_body: ProjectReplacementRequest,
     current_user: User,
     storage_service: StorageService,
+    decisions: list[dict[str, Any]],
 ):
     """Apply one replacement attempt, committing its content and receipt together."""
     request_digest = _replacement_request_digest(request_body)
@@ -1153,15 +1170,16 @@ async def _replace_project_operation_once(
                 # its digest) survives as a tombstone so a retry can be told the
                 # receipt is gone, but replaying it - even with a matching digest -
                 # must never silently re-execute and overwrite newer content.
-                await _authorize_replacement_receipt_project_only(
-                    current_user=current_user,
-                    project_id=project_id,
-                    project_user_id=receipt.project_user_id,
-                    workspace_id=receipt.workspace_id,
-                    project_action=ProjectAction.WRITE,
-                    denied_detail="Project not found",
-                    denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
-                )
+                with collect_guard_decisions(decisions):
+                    await _authorize_replacement_receipt_project_only(
+                        current_user=current_user,
+                        project_id=project_id,
+                        project_user_id=receipt.project_user_id,
+                        workspace_id=receipt.workspace_id,
+                        project_action=ProjectAction.WRITE,
+                        denied_detail="Project not found",
+                        denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
+                    )
                 if (audited := current_operation()) is not None:
                     name = receipt.project_name
                     if name is None:
@@ -1210,25 +1228,27 @@ async def _replace_project_operation_once(
                     headers={ERROR_CODE_HEADER: _REPLACEMENT_RECEIPT_EXPIRED_CODE},
                 )
             saved_result = ProjectReplacementResult.model_validate(receipt.result)
-            await _authorize_replacement_result(
-                current_user=current_user,
-                result=saved_result,
-                project_user_id=receipt.project_user_id,
-                workspace_id=receipt.workspace_id,
-                project_action=ProjectAction.WRITE,
-                denied_detail="Project not found",
-                denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
-            )
+            with collect_guard_decisions(decisions):
+                await _authorize_replacement_result(
+                    current_user=current_user,
+                    result=saved_result,
+                    project_user_id=receipt.project_user_id,
+                    workspace_id=receipt.workspace_id,
+                    project_action=ProjectAction.WRITE,
+                    denied_detail="Project not found",
+                    denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
+                )
             if receipt.request_digest != request_digest:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Operation ID already used with a different request",
                     headers={ERROR_CODE_HEADER: "replacement_operation_id_conflict"},
                 )
-            if registered_replacement_committed_hooks():
-                # Nothing was written, but the project lock is still held. Release it before the hooks, which open
-                # their own sessions (SQLite would otherwise refuse their writes). Without hooks nothing changes.
-                await session.commit()
+            has_committed_hooks = bool(registered_replacement_committed_hooks())
+            if decisions or has_committed_hooks:
+                # Persist replay decisions and release the project lock before any hooks.
+                await _commit_replacement_with_guard_decisions(session, decisions)
+            if has_committed_hooks:
                 mark_committed()
                 await run_replacement_committed_hooks(
                     ReplacementCommittedContext(
@@ -1290,9 +1310,10 @@ async def _replace_project_operation_once(
                     headers={ERROR_CODE_HEADER: "replacement_flows_span_multiple_workspaces"},
                 )
             workspace_id = next(iter(workspace_ids), None)
-            await audited_permission(
-                ensure_project_permission(current_user, ProjectAction.CREATE, workspace_id=workspace_id),
-            )
+            with collect_guard_decisions(decisions):
+                await audited_permission(
+                    ensure_project_permission(current_user, ProjectAction.CREATE, workspace_id=workspace_id),
+                )
             await enforce_pre_creation(
                 PreCreationContext(
                     resource=RESOURCE_PROJECT,
@@ -1354,16 +1375,17 @@ async def _replace_project_operation_once(
                     )
         else:
             try:
-                await audited_permission(
-                    ensure_project_permission(
-                        current_user,
-                        ProjectAction.WRITE,
-                        project_id=project_id,
-                        project_user_id=project.user_id,
-                        workspace_id=project.workspace_id,
-                    ),
-                    resource_name=project.name,
-                )
+                with collect_guard_decisions(decisions):
+                    await audited_permission(
+                        ensure_project_permission(
+                            current_user,
+                            ProjectAction.WRITE,
+                            project_id=project_id,
+                            project_user_id=project.user_id,
+                            workspace_id=project.workspace_id,
+                        ),
+                        resource_name=project.name,
+                    )
             except HTTPException as exc:
                 raise _deny_to_404_with_code(
                     exc, detail="Project not found", code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE
@@ -1470,28 +1492,30 @@ async def _replace_project_operation_once(
         # instead of one plugin round-trip per flow.
         if stale_flows:
             try:
-                await ensure_flows_permission(
-                    current_user,
-                    FlowAction.DELETE,
-                    flow_ids=[flow.id for flow in stale_flows],
-                    flow_user_id=project.user_id,
-                    workspace_id=project.workspace_id,
-                    folder_id=project_id,
-                )
+                with collect_guard_decisions(decisions):
+                    await ensure_flows_permission(
+                        current_user,
+                        FlowAction.DELETE,
+                        flow_ids=[flow.id for flow in stale_flows],
+                        flow_user_id=project.user_id,
+                        workspace_id=project.workspace_id,
+                        folder_id=project_id,
+                    )
             except HTTPException as exc:
                 raise _deny_to_404_with_code(
                     exc, detail="Project not found", code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE
                 ) from exc
         if updated_flows:
             try:
-                await ensure_flows_permission(
-                    current_user,
-                    FlowAction.WRITE,
-                    flow_ids=[flow.id for flow in updated_flows],
-                    flow_user_id=project.user_id,
-                    workspace_id=project.workspace_id,
-                    folder_id=project_id,
-                )
+                with collect_guard_decisions(decisions):
+                    await ensure_flows_permission(
+                        current_user,
+                        FlowAction.WRITE,
+                        flow_ids=[flow.id for flow in updated_flows],
+                        flow_user_id=project.user_id,
+                        workspace_id=project.workspace_id,
+                        folder_id=project_id,
+                    )
             except HTTPException as exc:
                 raise _deny_to_404_with_code(
                     exc, detail="Project not found", code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE
@@ -1502,13 +1526,14 @@ async def _replace_project_operation_once(
             # the same project, so the CREATE decision is identical for all of
             # them. One check suffices.
             try:
-                await ensure_flow_permission(
-                    current_user,
-                    FlowAction.CREATE,
-                    workspace_id=project.workspace_id,
-                    folder_id=project_id,
-                    folder_user_id=project.user_id,
-                )
+                with collect_guard_decisions(decisions):
+                    await ensure_flow_permission(
+                        current_user,
+                        FlowAction.CREATE,
+                        workspace_id=project.workspace_id,
+                        folder_id=project_id,
+                        folder_user_id=project.user_id,
+                    )
             except HTTPException as exc:
                 raise _deny_to_404_with_code(
                     exc, detail="Project not found", code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE
@@ -1697,15 +1722,16 @@ async def _replace_project_operation_once(
             flows=result_flows,
             dependencies=request_body.dependencies,
         )
-        await _authorize_replacement_result(
-            current_user=current_user,
-            result=result,
-            project_user_id=project.user_id,
-            workspace_id=project.workspace_id,
-            project_action=ProjectAction.READ,
-            denied_detail="Project not found",
-            denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
-        )
+        with collect_guard_decisions(decisions):
+            await _authorize_replacement_result(
+                current_user=current_user,
+                result=result,
+                project_user_id=project.user_id,
+                workspace_id=project.workspace_id,
+                project_action=ProjectAction.READ,
+                denied_detail="Project not found",
+                denied_error_code=_REPLACEMENT_PROJECT_NOT_FOUND_CODE,
+            )
         result_json = result.model_dump(mode="json")
         if result.dependencies is None:
             # Keep newly written no-dependency receipts compatible with the
@@ -1784,7 +1810,7 @@ async def _replace_project_operation_once(
             flows_after=flows_after,
         )
         await flush_audit_event_batch(session)
-        await session.commit()
+        await _commit_replacement_with_guard_decisions(session, decisions)
         mark_activation_committed()
         mark_committed()
     except (HTTPException, DBAPIError):
@@ -2447,7 +2473,6 @@ async def delete_project(
     from langflow.services.memory_base.flow_cleanup import FlowMemoryBaseCleanup, finalize_flow_memory_base_cleanup
 
     memory_base_cleanups: list[FlowMemoryBaseCleanup] = []
-    deleted_project: Folder | None = None
 
     def _make_delete_operation(target: Folder, context: DeletionContext):
         async def _delete_project_operation() -> None:
@@ -2496,9 +2521,7 @@ async def delete_project(
     # precedes it expires every instance loaded so far. The user and the row are
     # therefore re-read with awaits — a plain attribute read on expired state
     # would lazy-load outside the greenlet context and raise MissingGreenlet.
-    async def _delete_attempt(attempt: int) -> None:
-        nonlocal deleted_project
-        deleted_project = None
+    async def _delete_attempt(attempt: int) -> str | None:
         # LE-2020 follow-up: a prior attempt may have populated memory_base_cleanups
         # before hitting a lock error. If this attempt short-circuits below (target
         # is None — the project was already deleted by a concurrent request), the
@@ -2514,7 +2537,7 @@ async def delete_project(
                 await session.refresh(current_user)
             target = await _load_project()
         if target is None:
-            return
+            return None
         context = DeletionContext(
             resource=RESOURCE_PROJECT,
             resource_id=project_id,
@@ -2524,22 +2547,26 @@ async def delete_project(
         )
         await run_pre_deletion_hooks(context)
         await begin_flow_deletion_transaction(session)
+        target_name = target.name
+        uses_composer = target.auth_settings and target.auth_settings.get("auth_type") == "oauth"
         await retry_project_operation_on_deployment_guard(
             db=session,
             user_id=project_owner_id,
             project_id=project_id,
             operation=_make_delete_operation(target, context),
         )
-        deleted_project = target
+        await delete_project_mcp_registration(target_name, project_id, current_user, session)
+        # Commit before best-effort external teardown.
+        await session.commit()
+        return target_name if uses_composer else None
 
     try:
-        await run_with_lock_retry(_delete_attempt, session=session, description=f"delete_project {project_id}")
-        # Commit the deletions before the best-effort external teardown so a
-        # Memory Base's remote collection is dropped only for flows that are gone.
-        await session.commit()
+        composer_project_name = await run_with_lock_retry(
+            _delete_attempt, session=session, description=f"delete_project {project_id}"
+        )
         mark_committed()
-        if deleted_project is not None:
-            await cleanup_mcp_on_delete(deleted_project, project_id, current_user, session)
+        if composer_project_name is not None:
+            await stop_deleted_project_composer(project_id, composer_project_name)
         await finalize_flow_memory_base_cleanup(memory_base_cleanups)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except HTTPException:

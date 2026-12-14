@@ -33,6 +33,7 @@ from bundle_release_plan import (
     bump_version,
     check_plan_against_index,
     ensure_unpublished_bundles_fit_lfx_line,
+    prepare_lfx_bundle_extras,
     publish_artifacts,
     read_wheel,
     restamp_nightly_bundles,
@@ -331,6 +332,33 @@ def test_bundle_update_preserves_a_tightened_lfx_floor(tmp_path: Path) -> None:
 
     assert all(not entry.errors for entry in plan)
     assert '"lfx>=1.11.0,<2.0.0"' in pyproject.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("lfx_version", "suffix"),
+    [("1.13.5", ""), ("1.13.5rc1", ".dev0"), ("1.13.5.dev2", ".dev0")],
+)
+def test_bundle_extras_admit_prereleases_only_in_preview_wheels(tmp_path: Path, lfx_version: str, suffix: str) -> None:
+    path = tmp_path / "src" / "lfx" / "pyproject.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        f"""[project]
+name = "lfx"
+version = "{lfx_version}"
+
+[project.optional-dependencies]
+toolguard = ["lfx-toolguard>=0.2.5,<1.0.0"]
+bundles = ["lfx-bundles[all]>=1.2.13,<2.0"]
+""",
+        encoding="utf-8",
+    )
+
+    prepare_lfx_bundle_extras(base_dir=tmp_path)
+    prepared = path.read_text(encoding="utf-8")
+    assert f'"lfx-toolguard>=0.2.5{suffix},<1.0.0"' in prepared
+    assert f'"lfx-bundles[all]>=1.2.13{suffix},<2.0"' in prepared
+    prepare_lfx_bundle_extras(base_dir=tmp_path)
+    assert path.read_text(encoding="utf-8") == prepared
 
 
 def test_prerelease_versions_share_the_requested_restamp() -> None:

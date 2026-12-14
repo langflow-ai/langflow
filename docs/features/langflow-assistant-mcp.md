@@ -138,7 +138,7 @@ Terms below extend the glossary in `langflow-assistant.md`. Where a term overlap
 | **flow_proposal_ready** | The progress step the backend emits *only* when at least one `set_flow` was observed during the run. The frontend uses it to render the Continue/Dismiss card. | `format_progress_event("flow_proposal_ready", ...)`, `saw_set_flow` flag |
 | **flow_preview event** | SSE event carrying the full flow JSON + node/edge counts + ASCII graph, used to render the mini-canvas preview. Distinct from `flow_update`. | `format_flow_preview_event`, `AgenticFlowPreviewEvent` |
 | **Tail Updates** | Defensive buffer for `flow_update` events that arrive *after* a `set_flow` in the same run. Per prompt this shouldn't happen, but if it does they replay on Continue. | `PendingFlowProposal.tailUpdates` |
-| **MCP Server (lfx)** | The FastMCP-based server in `lfx/mcp/server.py` exposing REST-backed tools (create_flow, run_flow, build_flow, batch). Talks to the Langflow HTTP API. | `lfx/mcp/server.py`, `LangflowClient` |
+| **MCP Server (lfx)** | The FastMCP-based server in `lfx/mcp/server.py` exposing REST-backed tools (create_flow, run_flow, build_flow, batch). Flows can be placed in a project. Talks to the Langflow HTTP API. | `lfx/mcp/server.py`, `LangflowClient` |
 | **MCP Server (agentic)** | A second FastMCP server in `langflow/agentic/mcp/server.py` exposing template/component search and flow visualization tools directly against the database. | `langflow/agentic/mcp/server.py` |
 | **MCPToolPayload** | Telemetry event logged for every MCP tool invocation (tool name, success, duration, error type). | `_tracked` decorator in `lfx/mcp/server.py` |
 | **batch action** | An MCP tool that executes multiple actions sequentially, with `$N.field` reference resolution for chaining outputs to inputs. | `batch()` in `lfx/mcp/server.py` |
@@ -2683,7 +2683,7 @@ Three independent layers of defense:
 
 1. **Prompt** (`LangflowAssistant.json` system prompt): a new "Agent Tool Compatibility" section teaches the generator (a) action `verb_noun` method naming, (b) class-level `description` as LLM-facing tool description, (c) `tool_mode=True` discipline + clear `info=`, (d) NEVER use the reserved `component_as_tool`/`to_toolkit` names. With worked WRONG vs CORRECT examples.
 2. **Generator-time validator** (`agentic/helpers/validation.py`): `validate_component_code` returns `ValidationResult(is_valid=False, ...)` with an actionable error if the code declares `Output(name="component_as_tool", ...)` (`_RESERVED_OUTPUT_NAME`) or `method="to_toolkit"` (`_RESERVED_OUTPUT_METHOD`). The retry loop produces a correctly-named output instead of silently failing at runtime.
-3. **Toolkit runtime** (`lfx/base/tools/component_tool.py`): 
+3. **Toolkit runtime** (`lfx/base/tools/component_tool.py`):
    - `_GENERIC_OUTPUT_METHOD_NAMES = {"output", "process", "build_output", "run", "execute", "main", "handler", "build_result"}`.
    - `_class_name_to_tool_name(class_name)` — acronym-preserving CamelCase → snake_case (`HTTPClient` → `http_client`, `S3Bucket` → `s3_bucket`).
    - `_derive_tool_name(component, output_method, outputs)` — when there's exactly ONE tool-exposed output AND the method is generic, the tool name is the snake_cased class name. Multi-output components keep method-derived names so tools don't collapse.
@@ -2868,7 +2868,7 @@ Event: `progress` with new step types
   "step": "generating_flow | flow_proposal_ready | searching_components | building_flow | flow_built | flow_build_failed",
   "attempt": 1,
   "max_attempts": 4,
-  "message": "Generating flow..." 
+  "message": "Generating flow..."
 }
 ```
 
