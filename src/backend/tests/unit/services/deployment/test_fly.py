@@ -156,6 +156,9 @@ class FakeLangflowServer:
         if request.headers.get("x-api-key") != app["secrets"][SECRET_API_KEY]:
             return httpx.Response(403, json={"detail": "bad key"})
         body = json.loads(request.content) if request.content else {}
+        if request.method == "GET" and request.url.path.startswith("/api/v1/flows/"):
+            held = self.flows.get(request.url.path.rsplit("/", 1)[-1])
+            return httpx.Response(200, json=held) if held else httpx.Response(404, json={})
         if request.method == "DELETE" and request.url.path.startswith("/api/v1/flows/"):
             removed = self.flows.pop(request.url.path.rsplit("/", 1)[-1], None)
             return httpx.Response(200 if removed else 404, json={})
@@ -786,3 +789,63 @@ async def test_operations_that_are_not_built_say_so(service):
         await service.duplicate(user_id=USER, deployment_id="lf-x", db=None)
     with pytest.raises(OperationNotSupportedError):
         await service.get_execution(user_id=USER, execution_id="x", db=None)
+
+
+# --- update: failure, rollback and concurrency ---------------------------------------------------
+
+
+async def test_a_failed_update_puts_the_served_flows_back(service, server, fly):
+    kept, dropped = _flow("One", "one"), _flow("Two", "two")
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(kept, dropped))
+    before = {flow_id: dict(flow) for flow_id, flow in server.flows.items()}
+    newer = {**kept, "source_ref": str(uuid4()), "data": {"nodes": [{"id": "new"}], "edges": []}}
+    added = _flow("Three", "three")
+    # Fly refuses the metadata save, the last step of the update, on every try.
+    fly.rate_limit_next = 10
+    with pytest.raises(RateLimitError):
+        await service.update(
+            user_id=USER,
+            deployment_id=str(created.id),
+            db=None,
+            payload=_update_payload(upsert_flows=[newer, added], remove_flow_ids=[dropped["flow_id"]]),
+        )
+    assert server.flows == before
+
+
+async def test_a_rollback_serves_exactly_the_given_flows_under_their_old_snapshot_ids(service, server):
+    first, second = _flow("One", "one"), _flow("Two", "two")
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(first))
+    original_id = created.provider_result["flows"][0]["snapshot_id"]
+    await service.update(
+        user_id=USER,
+        deployment_id=str(created.id),
+        db=None,
+        payload=_update_payload(upsert_flows=[second], remove_flow_ids=[first["flow_id"]]),
+    )
+    assert set(server.flows) == {second["flow_id"]}
+
+    result = await service.update(
+        user_id=USER,
+        deployment_id=str(created.id),
+        db=None,
+        payload=_update_payload(replace_flows=True, upsert_flows=[{**first, "snapshot_id": original_id}]),
+    )
+    assert set(server.flows) == {first["flow_id"]}
+    assert [bound["snapshot_id"] for bound in result.provider_result["flows"]] == [original_id]
+
+
+async def test_two_updates_at_once_cannot_remove_the_last_two_flows(service, server):
+    first, second = _flow("One", "one"), _flow("Two", "two")
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(first, second))
+
+    def remove(flow: dict[str, Any]):
+        return service.update(
+            user_id=USER,
+            deployment_id=str(created.id),
+            db=None,
+            payload=_update_payload(remove_flow_ids=[flow["flow_id"]]),
+        )
+
+    results = await asyncio.gather(remove(first), remove(second), return_exceptions=True)
+    assert sum(isinstance(result, InvalidDeploymentOperationError) for result in results) == 1
+    assert len(server.flows) == 1

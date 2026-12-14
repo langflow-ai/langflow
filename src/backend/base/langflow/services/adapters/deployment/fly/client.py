@@ -359,6 +359,13 @@ class DeployedLangflowClient:
         except ResourceNotFoundError:
             return
 
+    async def get_flow(self, *, flow_id: str) -> dict[str, Any] | None:
+        """Read a flow as the server holds it, or ``None`` when it is not there."""
+        try:
+            return await self._request("GET", f"/api/v1/flows/{flow_id}", action="reading a flow")
+        except ResourceNotFoundError:
+            return None
+
     async def upsert_flow(self, *, flow_id: str, flow: dict[str, Any]) -> dict[str, Any]:
         """Create or replace a flow under a fixed id, so its URL survives redeploys."""
         return await self._request("PUT", f"/api/v1/flows/{flow_id}", json=flow, action="loading a flow")

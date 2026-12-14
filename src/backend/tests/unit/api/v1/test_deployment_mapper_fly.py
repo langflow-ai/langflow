@@ -123,7 +123,12 @@ async def test_update_request_with_only_a_name_and_description(mapper):
         payload=DeploymentUpdateRequest(description="changed", provider_data={"display_name": "Renamed"}),
     )
     assert update.spec.description == "changed"
-    assert update.provider_data == {"display_name": "Renamed", "upsert_flows": [], "remove_flow_ids": []}
+    assert update.provider_data == {
+        "display_name": "Renamed",
+        "upsert_flows": [],
+        "remove_flow_ids": [],
+        "replace_flows": False,
+    }
 
 
 async def test_update_request_rejects_unknown_fields(mapper):
@@ -234,3 +239,48 @@ def test_a_toolbar_update_tells_the_adapter_which_version_it_is(mapper):
         deployment=None,
     )
     assert artifact.provider_data == {"source_ref": str(version_id)}
+
+
+async def test_rollback_rebuilds_the_deployment_from_what_langflow_records(mapper, monkeypatch):
+    flow_id, version_id = uuid4(), uuid4()
+
+    async def fake_deployment(*_args, **_kwargs):
+        return SimpleNamespace(display_name="Support Bot", description="Answers questions")
+
+    async def fake_rows(*_args, **_kwargs):
+        attachment = SimpleNamespace(provider_snapshot_id=f"lf-a-000000:{flow_id}:{version_id}")
+        return [(attachment, SimpleNamespace(id=version_id, flow_id=flow_id), "Echo")]
+
+    async def fake_artifacts(*, flow_version_ids, **_kwargs):
+        return [(version, 1, uuid4(), _artifact(flow_id)) for version in flow_version_ids]
+
+    monkeypatch.setattr(fly_mapper_module, "get_deployment", fake_deployment)
+    monkeypatch.setattr(fly_mapper_module, "list_deployment_attachments_with_versions", fake_rows)
+    monkeypatch.setattr(fly_mapper_module, "build_flow_artifacts_from_flow_versions", fake_artifacts)
+
+    rollback = await mapper.resolve_rollback_update(
+        user_id=uuid4(), deployment_db_id=uuid4(), deployment_resource_key="lf-a-000000", db=None
+    )
+    assert rollback.spec.description == "Answers questions"
+    assert rollback.provider_data["display_name"] == "Support Bot"
+    assert rollback.provider_data["replace_flows"] is True
+    assert [(flow["source_ref"], flow["snapshot_id"]) for flow in rollback.provider_data["upsert_flows"]] == [
+        (str(version_id), f"lf-a-000000:{flow_id}:{version_id}")
+    ]
+
+
+async def test_rollback_is_skipped_when_nothing_is_attached(mapper, monkeypatch):
+    async def fake_deployment(*_args, **_kwargs):
+        return SimpleNamespace(display_name="Support Bot", description=None)
+
+    async def no_rows(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(fly_mapper_module, "get_deployment", fake_deployment)
+    monkeypatch.setattr(fly_mapper_module, "list_deployment_attachments_with_versions", no_rows)
+    assert (
+        await mapper.resolve_rollback_update(
+            user_id=uuid4(), deployment_db_id=uuid4(), deployment_resource_key="lf-a-000000", db=None
+        )
+        is None
+    )

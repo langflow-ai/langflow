@@ -32,6 +32,9 @@ class FlyFlowPayload(BaseModel):
     description: str | None = None
     endpoint_name: NonEmptyStr = Field(description="URL-safe name the flow is called by.")
     data: dict[str, Any]
+    snapshot_id: NonEmptyStr | None = Field(
+        default=None, description="Keep this snapshot id instead of making a new one. Used to roll back."
+    )
 
 
 class FlyDeploymentCreatePayload(BaseModel):
@@ -54,6 +57,9 @@ class FlyDeploymentUpdatePayload(BaseModel):
         default_factory=list, description="Flow versions to load. A flow already loaded is replaced."
     )
     remove_flow_ids: list[str] = Field(default_factory=list, description="Flows to take out of the deployment.")
+    replace_flows: bool = Field(
+        default=False, description="Serve exactly upsert_flows and take every other flow out. Used to roll back."
+    )
 
 
 class FlyFlowBinding(BaseModel):

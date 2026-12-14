@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import secrets
+import weakref
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -124,6 +125,18 @@ def build_app_name(display_name: str) -> str:
     suffix = secrets.token_hex(3)
     room = FLY_APP_NAME_MAX_LENGTH - len(FLY_APP_NAME_PREFIX) - len(suffix) - 1
     return f"{FLY_APP_NAME_PREFIX}{slugify(display_name, max_length=room, fallback='deployment')}-{suffix}"
+
+
+# One change at a time per deployment, within this process. Two workers can still race.
+_APP_LOCKS: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+def _app_lock(app_name: str) -> asyncio.Lock:
+    lock = _APP_LOCKS.get(app_name)
+    if lock is None:
+        lock = asyncio.Lock()
+        _APP_LOCKS[app_name] = lock
+    return lock
 
 
 def _looks_like_uuid(value: str) -> bool:
@@ -625,6 +638,19 @@ class FlyDeploymentService(BaseDeploymentService):
         self._require_supported_type(deployment_type)
         app_name = str(deployment_id).strip()
         changes: FlyDeploymentUpdatePayload = self._parse("deployment_update", payload.provider_data or {})
+        # The lock is taken before the current flows are read, so the last-flow check sees settled state.
+        async with _app_lock(app_name):
+            return await self._update(user_id=user_id, app_name=app_name, changes=changes, payload=payload, db=db)
+
+    async def _update(
+        self,
+        *,
+        user_id: IdLike,
+        app_name: str,
+        changes: FlyDeploymentUpdatePayload,
+        payload: DeploymentUpdate,
+        db: AsyncSession,
+    ) -> DeploymentUpdateResult:
         client = await self._get_client(user_id=user_id, db=db)
         try:
             try:
@@ -637,65 +663,80 @@ class FlyDeploymentService(BaseDeploymentService):
             flows = {flow.flow_id: flow for flow in item.flows}
 
             upsert_ids = [str(flow.flow_id) for flow in changes.upsert_flows]
-            remove_ids = [flow_id for flow_id in changes.remove_flow_ids if flow_id not in upsert_ids]
+            wanted_out = [*flows] if changes.replace_flows else changes.remove_flow_ids
+            remove_ids = [flow_id for flow_id in dict.fromkeys(wanted_out) if flow_id not in upsert_ids]
             if not (set(flows) - set(remove_ids)) | set(upsert_ids):
                 msg = "A deployment needs at least one flow. Delete the deployment instead."
                 raise InvalidDeploymentOperationError(msg)
 
-            if changes.upsert_flows or remove_ids:
-                # Flows are changed through the server, which Fly Proxy suspends while the deployment is idle.
-                if machine.get("state") != MACHINE_STATE_STARTED:
-                    await client.start_machine(app_name, machine_id)
-                api_key = await client.read_api_key(app_name, machine_id)
-                async with self._server_client(app_name=app_name, api_key=api_key) as server:
-                    await server.wait_until_healthy()
-                    for flow in changes.upsert_flows:
-                        flow_id = str(flow.flow_id)
-                        current = flows.get(flow_id)
-                        # A flow that is already served keeps its endpoint, so callers' URLs do not change.
-                        taken = {bound.endpoint_name for bound in flows.values()}
-                        endpoint_name = (
-                            current.endpoint_name if current else _free_endpoint_name(flow.endpoint_name, taken)
-                        )
-                        await server.upsert_flow(
-                            flow_id=flow_id,
-                            flow={
-                                "name": flow.name,
-                                "description": flow.description,
-                                "data": flow.data,
-                                "endpoint_name": endpoint_name,
-                            },
-                        )
-                        # A new binding gets an id of its own. The plain id can already be taken
-                        # when the flow's content was replaced in place since it was loaded.
-                        snapshot_id = snapshot_id_for(app_name, flow_id, flow.source_ref)
-                        if current and current.snapshot_id.startswith(snapshot_id):
-                            snapshot_id = f"{snapshot_id}:{secrets.token_hex(3)}"
-                        flows[flow_id] = build_flow_binding(
-                            app_name,
-                            flow_id=flow_id,
-                            name=flow.name,
-                            endpoint_name=endpoint_name,
-                            source_ref=flow.source_ref,
-                            snapshot_id=snapshot_id,
-                        )
-                    for flow_id in remove_ids:
-                        await server.delete_flow(flow_id=flow_id)
-                        flows.pop(flow_id, None)
+            previous: dict[str, dict[str, Any] | None] = {}
+            api_key = ""
+            try:
+                if changes.upsert_flows or remove_ids:
+                    # Flows are changed through the server, which Fly Proxy suspends while the deployment is idle.
+                    if machine.get("state") != MACHINE_STATE_STARTED:
+                        await client.start_machine(app_name, machine_id)
+                    api_key = await client.read_api_key(app_name, machine_id)
+                    async with self._server_client(app_name=app_name, api_key=api_key) as server:
+                        await server.wait_until_healthy()
+                        # Remember what is served now, to put it back if this update fails part-way.
+                        before = {
+                            flow_id: await server.get_flow(flow_id=flow_id) for flow_id in [*upsert_ids, *remove_ids]
+                        }
+                        previous.update(before)
+                        for flow in changes.upsert_flows:
+                            flow_id = str(flow.flow_id)
+                            current = flows.get(flow_id)
+                            # A flow that is already served keeps its endpoint, so callers' URLs do not change.
+                            taken = {bound.endpoint_name for bound in flows.values()}
+                            endpoint_name = (
+                                current.endpoint_name if current else _free_endpoint_name(flow.endpoint_name, taken)
+                            )
+                            await server.upsert_flow(
+                                flow_id=flow_id,
+                                flow={
+                                    "name": flow.name,
+                                    "description": flow.description,
+                                    "data": flow.data,
+                                    "endpoint_name": endpoint_name,
+                                },
+                            )
+                            # A new binding gets an id of its own. The plain id can already be taken
+                            # when the flow's content was replaced in place since it was loaded.
+                            snapshot_id = flow.snapshot_id or snapshot_id_for(app_name, flow_id, flow.source_ref)
+                            if not flow.snapshot_id and current and current.snapshot_id.startswith(snapshot_id):
+                                snapshot_id = f"{snapshot_id}:{secrets.token_hex(3)}"
+                            flows[flow_id] = build_flow_binding(
+                                app_name,
+                                flow_id=flow_id,
+                                name=flow.name,
+                                endpoint_name=endpoint_name,
+                                source_ref=flow.source_ref,
+                                snapshot_id=snapshot_id,
+                            )
+                        for flow_id in remove_ids:
+                            await server.delete_flow(flow_id=flow_id)
+                            flows.pop(flow_id, None)
 
-            display_name = changes.display_name or item.display_name
-            description = item.description
-            if payload.spec is not None and "description" in payload.spec.model_fields_set:
-                description = (payload.spec.description or "").strip() or None
-            await client.update_metadata(
-                app_name,
-                machine_id,
-                {
-                    METADATA_DISPLAY_NAME: display_name,
-                    METADATA_DESCRIPTION: description or "",
-                    METADATA_FLOWS: encode_flows_metadata(list(flows.values())),
-                },
-            )
+                display_name = changes.display_name or item.display_name
+                description = item.description
+                if payload.spec is not None and "description" in payload.spec.model_fields_set:
+                    description = (payload.spec.description or "").strip() or None
+                await client.update_metadata(
+                    app_name,
+                    machine_id,
+                    {
+                        METADATA_DISPLAY_NAME: display_name,
+                        METADATA_DESCRIPTION: description or "",
+                        METADATA_FLOWS: encode_flows_metadata(list(flows.values())),
+                    },
+                )
+            except BaseException:
+                if previous:
+                    # Flows changed but the update did not finish: put the server back as it was,
+                    # so it still matches the metadata on Fly and the attachments in Langflow.
+                    await asyncio.shield(self._restore_flows(app_name=app_name, api_key=api_key, previous=previous))
+                raise
         finally:
             await client.aclose()
         result = FlyDeploymentUpdateResultData(
@@ -820,6 +861,21 @@ class FlyDeploymentService(BaseDeploymentService):
         )
         return ExecutionCreateResult(deployment_id=app_name, provider_result=result.model_dump(mode="json"))
 
+    async def _restore_flows(self, *, app_name: str, api_key: str, previous: dict[str, dict[str, Any] | None]) -> None:
+        """Best effort: give the deployed server back the flows it had before a failed update."""
+        try:
+            async with self._server_client(app_name=app_name, api_key=api_key) as server:
+                for flow_id, flow in previous.items():
+                    if flow is None:
+                        await server.delete_flow(flow_id=flow_id)
+                        continue
+                    await server.upsert_flow(
+                        flow_id=flow_id,
+                        flow={key: flow.get(key) for key in ("name", "description", "data", "endpoint_name")},
+                    )
+        except Exception:  # noqa: BLE001 - the original error is the one to report
+            logger.warning("Could not restore the flows of Fly deployment %s after a failed update", app_name)
+
     async def update_snapshot(
         self,
         *,
@@ -830,6 +886,20 @@ class FlyDeploymentService(BaseDeploymentService):
     ) -> SnapshotUpdateResult:
         """Replace the content of one loaded flow. Its endpoint, the URL and the API key stay the same."""
         app_name = snapshot_id.split(":", 1)[0].strip()
+        async with _app_lock(app_name):
+            return await self._update_snapshot(
+                user_id=user_id, db=db, app_name=app_name, snapshot_id=snapshot_id, flow_artifact=flow_artifact
+            )
+
+    async def _update_snapshot(
+        self,
+        *,
+        user_id: IdLike,
+        db: AsyncSession,
+        app_name: str,
+        snapshot_id: str,
+        flow_artifact: BaseFlowArtifact,
+    ) -> SnapshotUpdateResult:
         client = await self._get_client(user_id=user_id, db=db)
         try:
             try:

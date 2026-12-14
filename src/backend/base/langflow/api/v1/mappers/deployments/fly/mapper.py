@@ -52,6 +52,7 @@ from langflow.services.adapters.deployment.fly.payloads import (
     FlyFlowPayload,
 )
 from langflow.services.adapters.deployment.fly.service import build_endpoint_names
+from langflow.services.database.models.deployment.crud import get_deployment
 from langflow.services.database.models.deployment.model import Deployment
 from langflow.services.database.models.deployment_provider_account.model import DeploymentProviderAccount
 from langflow.services.database.models.deployment_provider_account.utils import check_provider_url_allowed
@@ -304,6 +305,58 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
             limit=1000,
         )
         return {version.id: version.flow_id for _, version, _ in rows}
+
+    async def resolve_rollback_update(
+        self,
+        *,
+        user_id: UUID,
+        deployment_db_id: UUID,
+        deployment_resource_key: str,
+        db: AsyncSession,
+    ) -> AdapterDeploymentUpdate | None:
+        """Rebuild the deployment from what Langflow still records, after its own commit failed.
+
+        The Fly app is told to serve exactly the attached flow versions, under the
+        snapshot ids Langflow holds, with the stored name and description.
+        """
+        _ = deployment_resource_key
+        session = cast("SQLModelAsyncSession", db)
+        deployment = await get_deployment(session, user_id=user_id, deployment_id=deployment_db_id)
+        if deployment is None:
+            return None
+        rows = await list_deployment_attachments_with_versions(
+            session, user_id=user_id, deployment_id=deployment_db_id, offset=0, limit=1000
+        )
+        snapshot_ids = {version.id: attachment.provider_snapshot_id for attachment, version, _ in rows}
+        if not snapshot_ids:
+            return None
+        artifacts = await build_flow_artifacts_from_flow_versions(
+            db=db,
+            user_id=user_id,
+            deployment_db_id=deployment_db_id,
+            flow_version_ids=list(snapshot_ids),
+        )
+        endpoint_names = build_endpoint_names([artifact.name for _, _, _, artifact in artifacts])
+        provider_payload = FlyDeploymentUpdatePayload(
+            display_name=deployment.display_name,
+            replace_flows=True,
+            upsert_flows=[
+                FlyFlowPayload(
+                    source_ref=str(flow_version_id),
+                    flow_id=artifact.id,
+                    name=artifact.name,
+                    description=artifact.description,
+                    endpoint_name=endpoint_name,
+                    data=artifact.data,
+                    snapshot_id=snapshot_ids.get(flow_version_id) or None,
+                )
+                for (flow_version_id, _, _, artifact), endpoint_name in zip(artifacts, endpoint_names, strict=True)
+            ],
+        )
+        return AdapterDeploymentUpdate(
+            spec=BaseDeploymentDataUpdate(description=deployment.description or None),
+            provider_data=provider_payload.model_dump(mode="json"),
+        )
 
     def resolve_snapshot_update_artifact(
         self,
