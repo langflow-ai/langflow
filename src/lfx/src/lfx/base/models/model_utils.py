@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 from uuid import UUID
 
 import httpx
-import requests
 from cachetools import TTLCache
 
 from lfx.base.models.decision_constants import DECISION_CAPABILITIES, LIVE_DECISION_PROVIDERS, is_decision_row
@@ -382,10 +381,7 @@ def get_watsonx_llm_models(
             "version": "2024-09-16",
             "filters": "function_text_chat,!lifecycle_withdrawn",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -417,10 +413,7 @@ def get_watsonx_embedding_models(
             "version": "2024-09-16",
             "filters": "function_embedding,!lifecycle_withdrawn:and",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
