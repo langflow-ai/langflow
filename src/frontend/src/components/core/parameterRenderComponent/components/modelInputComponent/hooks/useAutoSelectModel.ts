@@ -5,6 +5,7 @@ import type { ModelType } from "@/types/models";
 import { isUserOwnedModelKind } from "@/utils/model-kind";
 import { matchesModelIdentity } from "../helpers/model-option-identity";
 import { providerNamesMatch } from "../helpers/provider-identity";
+import { recoverModelOption } from "../helpers/recover-model-option";
 import {
   isSavedDecisionModelSwitchedOff,
   isSavedModelUnavailable,
@@ -77,7 +78,8 @@ export function useAutoSelectModel({
 
     let isSavedValueStale = false;
     if (!isEmpty) {
-      const saved = value[0];
+      // The options and the trigger read the recovered identity, so this must too.
+      const saved = recoverModelOption(value[0]) ?? value[0];
       const inOptions = flatOptions.some((option) =>
         matchesModelIdentity(option, saved),
       );
