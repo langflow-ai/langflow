@@ -10,8 +10,6 @@
 //! This resembles orjson's behavior which is already
 //! used throughout Langflow.
 
-use std::fmt;
-
 /// representation of a JSON number
 #[derive(Debug, Clone)]
 pub enum FlowNumber {
@@ -86,6 +84,15 @@ impl FlowNumber {
     pub fn is_integer(&self) -> bool {
         matches!(self, Self::Int(_) | Self::Uint(_))
     }
+
+    /// Writes JSON, preserving `1.0` as a float and encoding non-finite values as `null`.
+    pub(crate) fn write_json(&self, buf: &mut Vec<u8>) -> serde_json::Result<()> {
+        match self {
+            Self::Int(int) => serde_json::to_writer(buf, int),
+            Self::Uint(int) => serde_json::to_writer(buf, int),
+            Self::Float(float) => serde_json::to_writer(buf, float),
+        }
+    }
 }
 
 impl From<i64> for FlowNumber {
@@ -103,21 +110,6 @@ impl From<u64> for FlowNumber {
 impl From<usize> for FlowNumber {
     fn from(int: usize) -> Self {
         Self::from(int as u64)
-    }
-}
-
-/// The number's JSON text: integers in full, and doubles in the
-/// shortest form that reads back as the same double (`1.0`,
-/// `1e300`). NaN and Infinity are `null`, as Langflow's API writes them.
-impl fmt::Display for FlowNumber {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Int(int) => write!(f, "{int}"),
-            Self::Uint(int) => write!(f, "{int}"),
-            Self::Float(float) => {
-                f.write_str(&serde_json::to_string(float).map_err(|_| fmt::Error)?)
-            }
-        }
     }
 }
 

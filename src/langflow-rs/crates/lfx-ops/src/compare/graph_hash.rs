@@ -76,9 +76,10 @@ fn write_canonical(value: &FlowValue, out: &mut HashWriter) {
         FlowValue::Null => out.put(b"null"),
         FlowValue::Bool(true) => out.put(b"true"),
         FlowValue::Bool(false) => out.put(b"false"),
-        // NaN and Infinity are `NaN` and `inf`, so they do not hash as `null`.
         FlowValue::Number(number) if number.is_finite() => {
-            write!(out.buf, "{number}").expect("in memory");
+            number
+                .write_json(&mut out.buf)
+                .expect("the number should be written to the buffer without issue");
         }
         FlowValue::Number(number) => write!(out.buf, "{}", number.as_f64()).expect("in memory"),
         FlowValue::String(string) => write_string(string, out),
