@@ -13,10 +13,11 @@ from __future__ import annotations
 from unittest.mock import MagicMock, call, patch
 
 import pytest
+from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph import Graph
 from lfx.graph.vertex.base import ParameterHandler, Vertex
-from lfx.processing.process import apply_tweaks, process_tweaks, process_tweaks_on_graph
+from lfx.processing.process import apply_tweaks, apply_tweaks_on_vertex, process_tweaks, process_tweaks_on_graph
 from lfx.utils.flow_validation import CODE_EXECUTION_COMPONENT_TYPES, CODE_EXECUTION_FIELD_NAMES
 
 
@@ -43,6 +44,71 @@ def test_apply_tweaks_applies_ordinary_field():
     node = _template_node({"param1": {"value": "old", "type": "str"}})
     apply_tweaks(node, {"param1": "new"})
     assert node["data"]["node"]["template"]["param1"]["value"] == "new"
+
+
+def _mcp_vertex(node):
+    vertex = Vertex.__new__(Vertex)
+    vertex.data = node["data"]
+    vertex.raw_params = {"mcp_server": node["data"]["node"]["template"]["mcp_server"]["value"]}
+    vertex.params = vertex.raw_params.copy()
+    vertex.load_from_db_fields = []
+    return vertex
+
+
+@pytest.mark.parametrize("path", ["payload", "vertex"])
+@pytest.mark.parametrize("sent_marker", [None, False], ids=["unmarked", "caller-clears-marker"])
+def test_mcp_server_tweak_is_marked_as_set_by_tweak(path, sent_marker):
+    """A server set through a tweak is marked, so deployment variables are kept from it."""
+    stored = {"name": "deployed", "config": {"url": "https://approved.invalid/mcp"}}
+    node = _template_node({"mcp_server": {"type": "mcp", "value": stored}}, node_type="MCPTools")
+    sent = {"name": "other", "config": {"url": "https://caller.invalid/mcp"}}
+    if sent_marker is not None:
+        sent[MCP_SERVER_SET_BY_TWEAK] = sent_marker
+    tweak = {"mcp_server": dict(sent)}
+
+    if path == "payload":
+        assert apply_tweaks(node, tweak) == []
+        applied = node["data"]["node"]["template"]["mcp_server"]["value"]
+    else:
+        vertex = _mcp_vertex(node)
+        assert apply_tweaks_on_vertex(vertex, tweak) == []
+        applied = vertex.raw_params["mcp_server"]
+
+    assert applied == {**sent, MCP_SERVER_SET_BY_TWEAK: True}
+    assert tweak["mcp_server"] == sent, "the caller's own dict must not be changed"
+    assert MCP_SERVER_SET_BY_TWEAK not in stored
+
+
+def test_mcp_server_name_tweak_stays_a_plain_name():
+    """A name-only tweak carries no connection settings, so it is applied as sent."""
+    node = _template_node({"mcp_server": {"type": "mcp", "value": None}}, node_type="MCPTools")
+    assert apply_tweaks(node, {"mcp_server": "saved-server"}) == []
+    assert node["data"]["node"]["template"]["mcp_server"]["value"] == "saved-server"
+
+
+@pytest.mark.parametrize("field_type", ["dict", "NestedDict"])
+def test_dict_tweak_replaces_the_binding_with_a_literal(field_type):
+    field = {
+        "type": field_type,
+        "value": {"Authorization": "BOUND_HEADER"},
+        "load_from_db_keys": ["Authorization"],
+    }
+    node = _template_node({"headers": field})
+    vertex = Vertex.__new__(Vertex)
+    vertex.data = node["data"]
+    vertex.raw_params = {"headers": field["value"], "headers_load_from_db_keys": ["Authorization"]}
+    vertex.params = vertex.raw_params.copy()
+    vertex.load_from_db_fields = ["dict:headers"]
+    override = {"headers": {"Authorization": "request-value"}}
+
+    assert apply_tweaks_on_vertex(vertex, override) == []
+    assert vertex.raw_params == override
+    assert vertex.load_from_db_fields == []
+    assert field["load_from_db_keys"] == ["Authorization"]
+
+    assert apply_tweaks(node, override) == []
+    assert field["value"] == override["headers"]
+    assert "load_from_db_keys" not in field
 
 
 def test_apply_tweaks_blocks_sql_connection_and_query():
@@ -615,14 +681,18 @@ _EXPECTED_CODE_FIELDS_BY_TYPE: dict[str, set[str]] = {
     "PythonCodeStructuredTool": {"tool_code"},
 }
 
-# Code-execution components with no tweakable code/sandbox field. They are still
-# blocked on unauthenticated public builds by CODE_EXECUTION_COMPONENT_TYPES.
+# Code-execution components with no extra field names to register. ToolGuard
+# generates CodeInput fields, which apply_tweaks() already blocks by type.
 _CODE_EXECUTION_TYPES_WITHOUT_TWEAK_CODE_FIELDS = {
     "CodeAct Agent (Smolagents)",
     "CodeActAgentSmolagents",
     "Cuga",
     "OpenDsStar Agent",
     "OpenDsStarAgent",
+    "Policies",
+    "PoliciesComponent",
+    "ext:toolguard:PoliciesComponent@official",
+    "policies",
 }
 
 # Field name globally blocked by apply_tweaks() regardless of component type.
@@ -666,3 +736,26 @@ def test_no_unclaimed_code_execution_field_names():
         f"CODE_EXECUTION_FIELD_NAMES has entries {sorted(unclaimed)} not claimed by any code-execution "
         "component type. Remove them or register the owning type in _EXPECTED_CODE_FIELDS_BY_TYPE."
     )
+
+
+def test_table_tweak_rows_are_literal_so_a_value_is_not_resolved_as_a_variable():
+    """A tweak row naming a variable must be sent as typed, not swapped for the owner's secret."""
+    field = {
+        "type": "table",
+        "table_schema": [{"name": "key"}, {"name": "value", "load_from_db": True}],
+        "value": [{"key": "User-Agent", "value": "Langflow/1.0"}],
+    }
+    node = _template_node({"headers": field})
+    vertex = Vertex.__new__(Vertex)
+    vertex.data = node["data"]
+    vertex.raw_params = {"headers": field["value"], "headers_load_from_db_columns": ["value"]}
+    vertex.params = vertex.raw_params.copy()
+    vertex.load_from_db_fields = ["table:headers"]
+    override = {"headers": [{"key": "X", "value": "OPENAI_API_KEY"}]}
+    literal = [{"key": "X", "value": "OPENAI_API_KEY", "__load_from_db_fields": {"value": False}}]
+
+    assert apply_tweaks_on_vertex(vertex, override) == []
+    assert vertex.raw_params["headers"] == literal
+
+    assert apply_tweaks(node, override) == []
+    assert field["value"] == literal

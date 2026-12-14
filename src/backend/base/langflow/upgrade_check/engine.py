@@ -7,7 +7,8 @@ rule then compares the rebuilt node with the saved one, so a node is breaking on
 would actually lose a connection, a value, a field, or an output.
 
 A dry run executes component code. Python network and process-launch audit events are refused while
-it runs, apart from exact local system metadata probes. It has a time limit, and anything it raises
+it runs, apart from exact local system metadata probes and the loopback connect of an event loop's
+socket pair on Windows. It has a time limit, and anything it raises
 is recorded on that node instead of stopping the check. This audit guard is not an OS sandbox.
 
 Each node also gets ``runs``: what the upgraded server executes for it under the target's settings
@@ -19,6 +20,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import functools
+import inspect
+import ipaddress
+import socket
 import sys
 import textwrap
 import threading
@@ -27,12 +31,20 @@ from typing import TYPE_CHECKING, Any
 
 from lfx.custom import Component
 from lfx.custom.utils import build_custom_component_template, update_rebuilt_node
+from lfx.extension.loader import SLOT_EXTRA
 from lfx.extension.migration import migrate_flow_payload
 from lfx.extension.migration.loader import load_migration_table
 from lfx.interface.components import ComponentCache
 from lfx.services.catalog_policy import CatalogPolicySnapshot
-from lfx.upgrade.checker import breaking_reasons, build_registry_lookup, classify_node, iter_flow_nodes
+from lfx.upgrade.checker import (
+    breaking_reasons,
+    build_registry_lookup,
+    can_replace_empty_field,
+    classify_node,
+    iter_flow_nodes,
+)
 from lfx.upgrade.registry import UpgradeRegistryError
+from lfx.upgrade.retired import replacement_label, retirement_lookup
 from lfx.utils.flow_code import normalize_code_for_import
 from lfx.utils.flow_validation import (
     CustomComponentValidationError,
@@ -47,6 +59,7 @@ from langflow.upgrade_check.isolation import is_local_metadata_probe
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
+    from types import FrameType
 
     from lfx.custom.schema import ComponentUpdateWarning
     from lfx.extension.migration.schema import MigrationTable
@@ -56,7 +69,7 @@ if TYPE_CHECKING:
     from langflow.upgrade_check.usage import FlowUsage
 
 DRY_RUN_SECONDS = 30.0
-REGISTRY_SECONDS = 30.0
+REGISTRY_SECONDS = 300.0
 
 # A node in one of these states makes its flow fail.
 _FAILING = frozenset({"outdated_breaking", "retired", "blocked"})
@@ -89,6 +102,15 @@ _PROCESS_EVENTS = frozenset(
         "pty.spawn",
     }
 )
+# Windows has no native socketpair, so socket.socketpair is a pure-Python fallback there. It
+# connects a socket to a listener it just opened on the loopback address, and every asyncio event
+# loop calls it for its self-pipe. That connect is local plumbing, not a network call. Patch
+# releases before the 2024 socketpair fix define the fallback as socket.socketpair itself.
+_SOCKETPAIR_CODES = frozenset(
+    function.__code__
+    for function in (getattr(socket, "_fallback_socketpair", None), socket.socketpair)
+    if inspect.isfunction(function)
+)
 # One process-wide gate covers registry callbacks and dry runs. The command runs alone, and callbacks
 # calls can come from any thread (asyncio resolves names in its executor). If the check ever runs
 # inside a server (the admin page), this would also refuse the server's own calls during a dry run;
@@ -102,8 +124,9 @@ class ComponentDiscoveryError(RuntimeError):
     """The complete target registry could not be discovered offline."""
 
 
-def discover_offline(callback: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+def discover_offline(callback: Callable[[], dict[str, Any]], *, timeout_seconds: float | None = None) -> dict[str, Any]:
     """Bound discovery and reject partial registries after a refused network callback."""
+    timeout_seconds = REGISTRY_SECONDS if timeout_seconds is None else timeout_seconds
     _install_network_guard()
     outcome: dict[str, Any] = {}
     _refused_calls.clear()
@@ -119,9 +142,12 @@ def discover_offline(callback: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
     worker = threading.Thread(target=run, name="upgrade-check-registry", daemon=True)
     worker.start()
-    worker.join(REGISTRY_SECONDS)
+    worker.join(timeout_seconds)
     if worker.is_alive():
-        msg = f"component discovery did not finish in {REGISTRY_SECONDS:g} seconds"
+        msg = (
+            f"component discovery did not finish in {timeout_seconds:g} seconds. "
+            "On a busy machine or with many installed components, rerun with a larger --discovery-timeout."
+        )
         raise ComponentDiscoveryError(msg)
     if _refused_calls:
         msg = (
@@ -148,7 +174,7 @@ class TargetSettings:
     allow_custom_components: bool = True
     substitute_outdated_component_code: bool = True
     block_code_interpreter_components: bool = False
-    custom_component_admin_only: bool = False
+    custom_component_admin_only: bool = True
     allow_components_paths_override: bool = True
     components_path: tuple[str, ...] = ()
 
@@ -299,6 +325,10 @@ def target_lookup(all_types: Mapping[str, Any]) -> dict[str, dict]:
     table rewrites when a flow loads finds the component it is rewritten to, when that is installed.
     """
     lookup = build_registry_lookup(all_types)
+    # Retirement guidance must survive removal of an optional bundle. These entries are only
+    # for reporting: Target.components still contains exactly what the runtime can discover.
+    for component_type, entry in retirement_lookup().items():
+        lookup.setdefault(component_type, entry)
     for entry in _migration_table().entries:
         if entry.target in lookup:
             lookup.setdefault(entry.legacy_value, lookup[entry.target])
@@ -321,7 +351,20 @@ def check_nodes(
         status = classify_node(node, target.lookup, connected_fields)
         if status is None:
             continue
-        runs, refusal = _runs(node, target, is_superuser=is_superuser)
+        runs, refusal = (
+            ("refused", None) if status.status == "retired" else _runs(node, target, is_superuser=is_superuser)
+        )
+        # Inline components have no editor update prompt. Their implementation still
+        # matters when the target substitutes its own code for the saved class.
+        if status.component_type == "CustomComponent" and runs != "saved_code":
+            saved = node["data"]["node"]
+            trusted = target.lookup.get(status.component_type, {})
+            trusted_code = trusted.get("template", {}).get("code", {}).get("value")
+            trusted_methods = {output.get("method") for output in trusted.get("outputs", [])}
+            if saved["template"]["code"]["value"] != trusted_code or any(
+                output.get("method") and output["method"] not in trusted_methods for output in saved.get("outputs", [])
+            ):
+                status.status = "customized"
         if status.status == "ok" and refusal is None:
             ok_nodes += 1
             continue
@@ -365,11 +408,18 @@ def _node_result(
         result.reasons = [
             _reason("bundle_not_installed", None, f"the {result.bundle} bundle is not installed")
             if result.bundle
-            else _reason("custom_type_missing", None, f"{status.component_type} is not a component of this release")
+            else _reason(
+                "custom_type_missing",
+                None,
+                f"{status.component_type} is a missing custom component; pass its folder with --components-path",
+            )
         ]
     elif status.status == "retired":
         result.replacement = status.replacement or None
-        result.reasons = [_reason("retired", None, f"retired in {status.retired_in}")]
+        replacement = (
+            f". Replace with {', '.join(map(replacement_label, result.replacement))}" if result.replacement else ""
+        )
+        result.reasons = [_reason("retired", None, f"retired in {status.retired_in}{replacement}")]
     elif status.status == "customized":
         result.reasons = [_reason("customized", None, "the saved code was edited")]
     elif status.status != "ok":
@@ -438,18 +488,16 @@ def _saved_value_reasons(rebuilt_node: dict, saved_node: dict) -> list[dict[str,
         if name == "code" or not isinstance(saved_field, dict) or not isinstance(rebuilt_field, dict):
             # The structural rule already reports fields the update removes.
             continue
+        if can_replace_empty_field(saved_field, rebuilt_field):
+            continue
         if saved_field.get("file_path") and saved_field["file_path"] != rebuilt_field.get("file_path"):
             # The isolated checker cannot prove whether the source installation's upload exists.
             reasons.append(
                 _reason("could_not_verify", name, f"the update could not verify {name}'s saved file reference")
             )
-        elif (
-            "value" in saved_field
-            and saved_field["value"] is not None
-            and (
-                saved_field["value"] != rebuilt_field.get("value")
-                or bool(saved_field.get("load_from_db")) != bool(rebuilt_field.get("load_from_db"))
-            )
+        elif (saved_field.get("value") is not None or saved_field.get("type") != rebuilt_field.get("type")) and (
+            saved_field.get("value") != rebuilt_field.get("value")
+            or bool(saved_field.get("load_from_db")) != bool(rebuilt_field.get("load_from_db"))
         ):
             reasons.append(
                 _reason("value_dropped", name, f"the update does not preserve {name}'s saved value or reference")
@@ -593,9 +641,25 @@ def _refuse_network(event: str, args: tuple[Any, ...]) -> None:
     if _dry_run_threads and event in _NETWORK_EVENTS:
         # connect and sendto get (socket, address); the lookups get the host first.
         target = args[1] if event in {"socket.connect", "socket.sendto", "socket.sendmsg"} else args[0]
+        # The caller of a C socket method is the frame right above this hook.
+        hook = inspect.currentframe()
+        if event == "socket.connect" and _is_local_socketpair(hook.f_back if hook else None, target):
+            return
         _refused_calls.append(f"{event} {target!r}")
         msg = f"the upgrade check refuses network calls ({event} {target!r})"
         raise ConnectionRefusedError(msg)
+
+
+def _is_local_socketpair(caller: FrameType | None, address: object) -> bool:
+    """Whether a connect is the standard library's socketpair fallback reaching its own loopback listener."""
+    if caller is None or caller.f_code not in _SOCKETPAIR_CODES or caller.f_globals is not vars(socket):
+        return False
+    if not isinstance(address, tuple) or not address or not isinstance(address[0], str):
+        return False
+    try:
+        return ipaddress.ip_address(address[0]).is_loopback
+    except ValueError:
+        return False
 
 
 @functools.cache
@@ -613,7 +677,13 @@ def _missing_bundle(component_type: str, node_info: Mapping[str, Any]) -> str | 
     table = _migration_table()
     metadata = node_info.get("metadata")
     module = metadata.get("module") if isinstance(metadata, dict) else None
-    for value in (component_type, node_info.get("namespaced_id"), module):
+    values = (component_type, node_info.get("namespaced_id"), module)
+    # A saved canonical address takes precedence over a legacy class name. In particular,
+    # @extra means a loose custom folder, even if its class name matches a shipped bundle.
+    for value in values:
+        if isinstance(value, str) and value.startswith("ext:"):
+            return None if _is_custom_address(value) else value.split(":")[1]
+    for value in values:
         if not isinstance(value, str):
             continue
         entry = table.lookup_bare(value) or table.lookup_import_path(value) or table.lookup_legacy_slot(value)
@@ -621,6 +691,13 @@ def _missing_bundle(component_type: str, node_info: Mapping[str, Any]) -> str | 
         if address.startswith("ext:"):
             return address.split(":")[1]
     return None
+
+
+def _is_custom_address(value: Any) -> bool:
+    if not isinstance(value, str) or not value.startswith("ext:"):
+        return False
+    slot = value.rpartition("@")[2]
+    return slot == SLOT_EXTRA or slot.startswith(f"{SLOT_EXTRA}-")
 
 
 def _migration_table() -> MigrationTable:

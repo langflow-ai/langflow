@@ -508,6 +508,36 @@ class TestBuildCodeHashLookups:
             type_to_current_hash=type_to_current_hash,
         )
 
+    def test_mcp_sidebar_node_type_resolves_to_builtin_mcp_tools(self):
+        # The MCP sidebar saves its node as type "MCP" with the built-in MCP Tools code.
+        # Without the alias, every non-admin run of such a flow is blocked as custom code.
+        current_code = "current_mcp_tools_code"
+        all_types_dict = {
+            "models_and_agents": {
+                "MCPTools": {
+                    "metadata": {"code_hash": _hash(current_code)},
+                    "display_name": "MCP Tools",
+                    "template": {"_type": "Component", "code": {"value": current_code}},
+                }
+            }
+        }
+
+        type_to_current_hash, _ = collect_component_hash_lookups(all_types_dict)
+
+        assert type_to_current_hash["MCP"] == {_hash(current_code)}
+        check_flow_and_raise(
+            {"nodes": [_make_node(code=current_code, node_type="MCP", display_name="MCP Tools")]},
+            allow_custom_components=False,
+            type_to_current_hash=type_to_current_hash,
+        )
+        # The alias trusts only the built-in code: other code under type "MCP" is still refused.
+        with pytest.raises(CustomComponentValidationError):
+            check_flow_and_raise(
+                {"nodes": [_make_node(code="attacker_code", node_type="MCP", display_name="MCP Tools")]},
+                allow_custom_components=False,
+                type_to_current_hash=type_to_current_hash,
+            )
+
     def test_non_dict_values_in_all_types_dict_skipped(self):
         from lfx.interface.components import ComponentCache, _build_code_hash_lookups
 

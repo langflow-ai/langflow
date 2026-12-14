@@ -17,6 +17,7 @@ from lfx.utils.constants import DIRECT_TYPES
 from lfx.utils.file_path_security import (
     LocalFileAccessError,
     StorageNamespaceError,
+    authorized_extra_file_scopes,
     enforce_local_file_access,
     enforce_storage_key_scope,
     flow_storage_scope,
@@ -452,7 +453,7 @@ class ParameterHandler:
         authorized_legacy = getattr(graph, "authorized_legacy_flow_ids", frozenset())
         if not isinstance(authorized_legacy, frozenset):
             authorized_legacy = frozenset()
-        for candidate in sorted(authorized_legacy):
+        for candidate in (*sorted(authorized_legacy), *authorized_extra_file_scopes(graph)):
             scope = str(candidate).strip()
             if scope and scope not in scopes:
                 scopes.append(scope)
@@ -504,6 +505,7 @@ class ParameterHandler:
             params = self._handle_code_field(field_name, val, params)
         elif field.get("type") in {"dict", "NestedDict"}:
             params = self._handle_dict_field(field_name, val, params)
+            self._track_dict_load_from_db_keys(field_name, field, params, load_from_db_fields)
         elif field.get("type") == "table":
             params = self._handle_table_field(field_name, val, params, load_from_db_fields)
         else:
@@ -595,6 +597,21 @@ class ParameterHandler:
             logger.debug("Error evaluating code for %s", field_name)
             params[field_name] = val
         return params
+
+    def _track_dict_load_from_db_keys(
+        self, field_name: str, field: dict, params: dict[str, Any], load_from_db_fields: list[str]
+    ) -> None:
+        """Record the dict entries a saved flow bound to a variable, for the loading phase to resolve.
+
+        Mirrors ``_handle_table_field``'s column metadata: the field lists the entry keys
+        whose value is a variable name, set when the flow was saved.
+        """
+        keys = field.get("load_from_db_keys")
+        if not isinstance(keys, list) or not keys:
+            return
+        params[f"{field_name}_load_from_db_keys"] = [key for key in keys if isinstance(key, str)]
+        load_from_db_fields.append(f"dict:{field_name}")
+        self.load_from_db_fields.append(f"dict:{field_name}")
 
     def _handle_dict_field(self, field_name: str, val: Any, params: dict[str, Any]) -> dict[str, Any]:
         """Handle dictionary field type."""

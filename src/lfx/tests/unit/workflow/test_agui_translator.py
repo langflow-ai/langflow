@@ -522,10 +522,11 @@ def test_end_vertex_success_emits_step_finished_and_state_delta():
         {"build_data": {"id": "node-x", "valid": True, "data": {"outputs": {"out": "hello"}}}},
     )
 
-    assert isinstance(out[0], StepFinishedEvent)
-    assert out[0].step_name == "node-x"
-    assert isinstance(out[1], StateDeltaEvent)
-    op = out[1].delta[0]
+    finished = [e for e in out if isinstance(e, StepFinishedEvent)]
+    assert finished
+    assert finished[0].step_name == "node-x"
+    assert isinstance(out[-1], StateDeltaEvent)
+    op = out[-1].delta[0]
     assert op["op"] == "add"
     assert op["path"] == "/nodes/node-x"
     assert op["value"] == {"status": "success", "output": {"outputs": {"out": "hello"}}}
@@ -537,7 +538,7 @@ def test_end_vertex_failure_sets_error_status():
 
     out = t.translate("end_vertex", {"build_data": {"id": "node-x", "valid": False, "data": None}})
 
-    op = out[1].delta[0]
+    op = out[-1].delta[0]
     assert op["value"]["status"] == "error"
 
 
@@ -564,7 +565,7 @@ def test_end_vertex_marks_inactivated_vertices_inactive():
         },
     )
 
-    ops = out[1].delta
+    ops = out[-1].delta
     assert ops[0]["path"] == "/nodes/branch"
     assert ops[0]["value"]["status"] == "success"
     inactive = {op["path"]: op["value"]["status"] for op in ops[1:]}
@@ -594,7 +595,7 @@ def test_inactivated_vertex_is_emitted_once_across_end_vertices():
     )
 
     def inactive_paths(out):
-        return [op["path"] for op in out[1].delta if op["value"]["status"] == "inactive"]
+        return [op["path"] for op in out[-1].delta if op["value"]["status"] == "inactive"]
 
     assert inactive_paths(first) == ["/nodes/node-b"]
     assert inactive_paths(second) == []  # already emitted, not repeated
@@ -609,7 +610,7 @@ def test_reactivated_vertex_can_emit_inactive_again():
         "end_vertex",
         {"build_data": {"id": "router", "valid": True, "data": None, "inactivated_vertices": ["node-b"]}},
     )
-    assert [op["path"] for op in excluded[1].delta if op["value"]["status"] == "inactive"] == ["/nodes/node-b"]
+    assert [op["path"] for op in excluded[-1].delta if op["value"]["status"] == "inactive"] == ["/nodes/node-b"]
 
     # node-b actually runs on a later pass, then gets excluded again.
     t.translate("build_start", {"id": "node-b"})
@@ -617,7 +618,7 @@ def test_reactivated_vertex_can_emit_inactive_again():
         "end_vertex",
         {"build_data": {"id": "router", "valid": True, "data": None, "inactivated_vertices": ["node-b"]}},
     )
-    assert [op["path"] for op in again[1].delta if op["value"]["status"] == "inactive"] == ["/nodes/node-b"]
+    assert [op["path"] for op in again[-1].delta if op["value"]["status"] == "inactive"] == ["/nodes/node-b"]
 
 
 def test_node_state_deltas_use_add_so_they_apply_without_vertices_sorted():
@@ -1190,6 +1191,43 @@ def test_full_sequence_ending_in_error_is_well_formed():
     assert "the agent crashed" in out[-1].message
 
 
+def test_end_after_error_emits_no_run_finished():
+    """RUN_ERROR is terminal: the build loop's trailing ``end`` must not add RUN_FINISHED."""
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    t.start()
+
+    errored = t.translate("error", {"error": "qa forced failure"})
+    after = t.translate("end", {})
+
+    assert isinstance(errored[-1], RunErrorEvent)
+    assert after == []
+
+
+def test_events_after_error_are_dropped():
+    """No event may follow RUN_ERROR, including a cancel or a second error."""
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    t.start()
+    t.translate("error", {"error": "qa forced failure"})
+
+    assert t.translate("error", {"error": "again"}) == []
+    assert t.translate("warning", {"message": "late"}) == []
+    assert t.translate("token", {"id": "m1", "chunk": "late"}) == []
+    assert t.cancel("Workflow run cancelled.") == []
+
+
+def test_pause_after_error_still_emits_human_input_marker():
+    """A sibling branch can pause after another failed; the runners detect a suspend from this frame."""
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    t.start()
+    t.translate("error", {"error": "qa forced failure"})
+
+    out = t.translate("human_input_required", {"request_id": "req-1"})
+
+    assert len(out) == 1
+    assert isinstance(out[0], CustomEvent)
+    assert out[0].name == "langflow.human_input_required"
+
+
 def test_user_add_message_emits_no_text_message():
     """A user-sender add_message must emit no events (else AG-UI shows a stray empty bubble)."""
     t = AGUITranslator(run_id="r1", thread_id="t1")
@@ -1478,6 +1516,87 @@ def test_warning_survives_opt_out():
     assert [e.name for e in events] == ["langflow.warning"]
 
 
+_FAILED_VERTEX = {
+    "build_data": {
+        "id": "Knowledge-y8gm2",
+        "valid": False,
+        "data": {
+            "outputs": {
+                "dataframe_output": {
+                    "message": {"errorMessage": "Workflow execution failed.", "stackTrace": ""},
+                    "type": "error",
+                }
+            }
+        },
+    }
+}
+
+
+def test_failed_component_ends_a_shared_playground_stream_with_run_error():
+    """A visitor's stream has no node status, so a failed run must not read as success."""
+    translator = AGUITranslator(
+        run_id="run-1", thread_id="session-1", expose_graph_state=False, fail_run_on_component_error=True
+    )
+    events = translator.start()
+    events += translator.translate("end_vertex", _FAILED_VERTEX)
+    events += translator.translate("end", {})
+
+    assert not [e for e in events if isinstance(e, RunFinishedEvent)]
+    assert isinstance(events[-1], RunErrorEvent)
+    assert events[-1].message == "Workflow execution failed."
+    assert "Knowledge-y8gm2" not in "\n".join(e.model_dump_json(by_alias=True) for e in events)
+
+
+def test_failed_component_keeps_finishing_other_conversation_only_streams():
+    """Background and API runs keep their outcome contract; only the shared playground opts in."""
+    translator = AGUITranslator(run_id="run-1", thread_id="session-1", expose_graph_state=False)
+    translator.start()
+    translator.translate("end_vertex", _FAILED_VERTEX)
+    events = translator.translate("end", {})
+
+    assert isinstance(events[-1], RunFinishedEvent)
+
+
+def test_run_error_from_a_failed_component_keeps_the_integration_code():
+    """The code drives the visitor's 'reconnect' call to action, so it must survive."""
+    translator = AGUITranslator(
+        run_id="run-1", thread_id="session-1", expose_graph_state=False, fail_run_on_component_error=True
+    )
+    translator.start()
+    failed = {
+        "build_data": {
+            "id": "Gmail-1",
+            "valid": False,
+            "data": {
+                "outputs": {
+                    "out": {
+                        "message": {
+                            "errorMessage": "This flow could not use one of its connections.",
+                            "integrationError": {"error_code": "auth-expired"},
+                        }
+                    }
+                }
+            },
+        }
+    }
+    translator.translate("end_vertex", failed)
+    events = translator.translate("end", {})
+
+    assert isinstance(events[-1], RunErrorEvent)
+    assert events[-1].code == "auth-expired"
+    assert events[-1].message == "This flow could not use one of its connections."
+
+
+def test_failed_component_still_finishes_a_stream_with_graph_state():
+    """The canvas renders the failure from the node status, so its run keeps finishing as before."""
+    translator = AGUITranslator(run_id="run-1", thread_id="session-1")
+    translator.start()
+    translator.translate("end_vertex", _FAILED_VERTEX)
+    events = translator.translate("end", {})
+
+    assert isinstance(events[-1], RunFinishedEvent)
+
+
 def test_end_vertex_sends_the_router_and_taken_outputs_of_each_skipped_vertex():
     """Each skipped vertex names its own router, even with two routers in one delta."""
     t = AGUITranslator(run_id="r1", thread_id="t1")
@@ -1499,8 +1618,40 @@ def test_end_vertex_sends_the_router_and_taken_outputs_of_each_skipped_vertex():
         },
     )
 
-    values = {op["path"]: op["value"] for op in out[1].delta}
+    values = {op["path"]: op["value"] for op in out[-1].delta}
     assert values["/nodes/skipped-by-a"]["skipped_by"] == "router-a"
     assert values["/nodes/skipped-by-a"]["taken_outputs"] == ["true_result"]
     assert values["/nodes/skipped-by-b"]["skipped_by"] == "router-b"
     assert values["/nodes/loop-body"] == {"status": "inactive", "output": None}
+
+
+def _step_types(events: list) -> list[str]:
+    """Names of STEP_STARTED / STEP_FINISHED events in order."""
+    out = []
+    for e in events:
+        if isinstance(e, StepStartedEvent):
+            out.append(f"START:{e.step_name}")
+        elif isinstance(e, StepFinishedEvent):
+            out.append(f"FINISH:{e.step_name}")
+    return out
+
+
+def test_end_vertex_without_build_start_synthesizes_step_started():
+    """A STEP_FINISHED must be preceded by a STEP_STARTED, even if build_start never fired (BUG-02).
+
+    On the v2 workflow path a per-node ``build_start`` does not always precede
+    ``end_vertex``; the AG-UI verifier aborts on a STEP_FINISHED whose step was
+    never started. The translator must synthesize the missing STEP_STARTED.
+    """
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    events = t.translate("end_vertex", {"build_data": {"id": "ChatInput-1", "valid": True}})
+    assert _step_types(events) == ["START:ChatInput-1", "FINISH:ChatInput-1"]
+
+
+def test_build_start_then_end_vertex_emits_a_single_step_started():
+    """A real build_start supplies the STEP_STARTED; end_vertex must not add a second."""
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    started = t.translate("build_start", {"id": "ChatInput-1"})
+    finished = t.translate("end_vertex", {"build_data": {"id": "ChatInput-1", "valid": True}})
+    assert _step_types(started) == ["START:ChatInput-1"]
+    assert _step_types(finished) == ["FINISH:ChatInput-1"]

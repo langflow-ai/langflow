@@ -101,12 +101,36 @@ async def test_provider_ceiling_blocks_an_explicitly_approved_trigger_kind(polic
     )
     service = TriggerService()
     service.authorize_trigger = AsyncMock()
-    with pytest.raises(TriggerPolicyError):
+    with pytest.raises(TriggerPolicyError, match="outside the approved integration set") as raised:
         await require_trigger_allowed(
             TriggerPolicyContext(user_id=trigger_owner, kind="google.gmail", purpose=TriggerPolicyPurpose.ENABLE),
             service=service,
         )
     service.authorize_trigger.assert_not_awaited()
+    from langflow.services.triggers.error_codes import last_error_code, refusal_detail
+
+    assert refusal_detail(raised.value)["code"] == "governance_blocked"
+    assert last_error_code(str(raised.value)) is None
+
+
+async def test_provider_policy_refusal_preserves_the_provider_explanation(policy, trigger_owner, monkeypatch):
+    from langflow.services.triggers.policy import (
+        TriggerPolicyContext,
+        TriggerPolicyError,
+        TriggerPolicyPurpose,
+        require_trigger_policy,
+    )
+    from lfx.services.integration_policy import IntegrationPolicyError, IntegrationPolicyPurpose
+
+    policy.publish(PolicyBundleSnapshot(revision=2, approved_trigger_kinds=frozenset({"google.calendar"})))
+    refusal = IntegrationPolicyError("google", IntegrationPolicyPurpose.USE)
+    monkeypatch.setattr("langflow.services.triggers.policy.aresolve_integration_policy", AsyncMock(side_effect=refusal))
+    with pytest.raises(TriggerPolicyError, match="outside the approved integration set") as raised:
+        await require_trigger_policy(
+            TriggerPolicyContext(user_id=trigger_owner, kind="google.calendar", purpose=TriggerPolicyPurpose.ENABLE)
+        )
+    assert str(raised.value) == str(refusal)
+    assert raised.value.code == "governance_blocked"
 
 
 async def test_discovery_hides_unapproved_kinds_without_mutating_the_cached_palette(policy, trigger_owner):
@@ -165,7 +189,9 @@ async def test_enterprise_hook_can_narrow_but_cannot_bypass_the_shared_ceiling(m
 
 
 async def test_policy_refresh_pauses_blocked_rows_and_keeps_approved_rows(make_trigger, policy):
+    from langflow.services.database.models.auth.authz import AuthzAuditLog
     from langflow.services.triggers.policy import pause_disallowed_triggers
+    from sqlmodel import select
 
     allowed_id = await make_trigger(kind="schedule")
     denied_id = await make_trigger(kind="google.gmail", provider="google")
@@ -178,6 +204,19 @@ async def test_policy_refresh_pauses_blocked_rows_and_keeps_approved_rows(make_t
         assert denied.state == "paused"
         assert "Blocked by trigger policy" in denied.last_error
         assert await pause_disallowed_triggers(session) == 0
+        denial = (
+            await session.exec(select(AuthzAuditLog).where(AuthzAuditLog.action == "trigger:policy_denied"))
+        ).one()
+        assert denial.user_id is None
+        assert denial.actor_type == "system"
+        assert denial.actor_id is not None
+        assert denial.resource_id == denied_id
+        assert denial.result == "deny"
+        assert denial.details == {
+            "kind": "google.gmail",
+            "purpose": "policy_refresh",
+            "flow_id": str(denied.flow_id),
+        }
 
 
 async def test_operator_resume_records_the_policy_denial(make_trigger, policy, trigger_owner):
@@ -202,4 +241,7 @@ async def test_operator_resume_records_the_policy_denial(make_trigger, policy, t
             await session.exec(select(AuthzAuditLog).where(AuthzAuditLog.action == "trigger:policy_denied"))
         ).one()
         assert denial.user_id == trigger_owner
+        assert denial.actor_type == "user"
+        assert denial.actor_id == trigger_owner
         assert denial.result == "deny"
+        assert denial.details["purpose"] == "enable"

@@ -115,6 +115,7 @@ class ComponentTraceContext:
         metadata: dict[str, dict] | None = None,
     ):
         self.trace_id: str = trace_id
+        self.native_span_id: str | None = None
         self.trace_name: str = trace_name
         self.trace_type: str = trace_type
         self.vertex: Vertex | None = vertex
@@ -408,12 +409,13 @@ class TracingService(Service):
         inputs = self._cleanup_inputs(component_trace_context.inputs)
         component_trace_context.inputs = inputs
         component_trace_context.inputs_metadata = component_trace_context.inputs_metadata or {}
-        for tracer in trace_context.tracers.values():
+        for tracer_name, tracer in trace_context.tracers.items():
             if not tracer.ready:
                 continue
+            span_id = component_trace_context.native_span_id if tracer_name == "native" else None
             try:
                 tracer.add_trace(
-                    component_trace_context.trace_id,
+                    span_id or component_trace_context.trace_id,
                     component_trace_context.trace_name,
                     component_trace_context.trace_type,
                     inputs,
@@ -456,13 +458,16 @@ class TracingService(Service):
         trace_context: TraceContext,
         error: Exception | None = None,
     ) -> None:
-        for tracer in trace_context.tracers.values():
+        trace_name = component_trace_context.trace_name
+        for tracer_name, tracer in trace_context.tracers.items():
             if tracer.ready:
+                span_id = component_trace_context.native_span_id if tracer_name == "native" else None
+                outputs = component_trace_context.outputs if span_id else trace_context.all_outputs
                 try:
                     tracer.end_trace(
-                        trace_id=component_trace_context.trace_id,
-                        trace_name=component_trace_context.trace_name,
-                        outputs=trace_context.all_outputs[component_trace_context.trace_name],
+                        trace_id=span_id or component_trace_context.trace_id,
+                        trace_name=trace_name,
+                        outputs=outputs[trace_name],
                         error=error,
                         logs=component_trace_context.logs[component_trace_context.trace_name],
                     )
@@ -494,26 +499,36 @@ class TracingService(Service):
         trace_type = component.trace_type
         inputs = self._cleanup_inputs(inputs)
         component_trace_context = ComponentTraceContext(trace_id, trace_name, trace_type, vertex, inputs, metadata)
-        component_context_var.set(component_trace_context)
         trace_context = trace_context_var.get()
         if trace_context is None:
-            msg = "called trace_component but no trace context found"
-            logger.warning(msg)
+            logger.warning("called trace_component but no trace context found")
             yield self
             return
+
+        from langflow.services.tracing.native import NativeTracer
+
+        native_tracer = trace_context.tracers.get("native")
+        if isinstance(native_tracer, NativeTracer) and native_tracer.ready:
+            component_trace_context.native_span_id = native_tracer.reserve_component_span(trace_id)
         trace_context.all_inputs[trace_name] |= inputs or {}
-        await trace_context.traces_queue.put((self._start_component_traces, (component_trace_context, trace_context)))
+        token = component_context_var.set(component_trace_context)
         try:
-            yield self
-        except Exception as e:
             await trace_context.traces_queue.put(
-                (self._end_component_traces, (component_trace_context, trace_context, e))
+                (self._start_component_traces, (component_trace_context, trace_context))
             )
-            raise
-        else:
-            await trace_context.traces_queue.put(
-                (self._end_component_traces, (component_trace_context, trace_context, None))
-            )
+            try:
+                yield self
+            except Exception as e:
+                await trace_context.traces_queue.put(
+                    (self._end_component_traces, (component_trace_context, trace_context, e))
+                )
+                raise
+            else:
+                await trace_context.traces_queue.put(
+                    (self._end_component_traces, (component_trace_context, trace_context, None))
+                )
+        finally:
+            component_context_var.reset(token)
 
     @property
     def project_name(self):

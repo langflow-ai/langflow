@@ -127,7 +127,7 @@ jobs:
           path: sdk-dist
 
   test-install:
-    name: Install Smoke Test - ${{ matrix.os }} ${{ matrix.python-version }}
+    name: ${{ matrix.python-version == '3.15' && 'Experimental / ' || '' }}Install Smoke Test - ${{ matrix.os }} ${{ matrix.python-version }}
     needs: [build-bundles]
     if: needs.build-bundles.outputs.bundles-found == '1'
     runs-on: ${{ matrix.runner }}

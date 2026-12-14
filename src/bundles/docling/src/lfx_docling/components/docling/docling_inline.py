@@ -285,28 +285,35 @@ class DoclingInlineComponent(BaseFileComponent):
         # parent - which only reads *after* the child exits - waits forever.
         import tempfile
 
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-            proc = subprocess.Popen(  # noqa: S603
+        with (
+            tempfile.TemporaryFile() as stdout_file,
+            tempfile.TemporaryFile() as stderr_file,
+            subprocess.Popen(  # noqa: S603
                 [sys.executable, "-u", "-c", self._CHILD_SCRIPT],
                 stdin=subprocess.PIPE,
                 stdout=stdout_file,
                 stderr=stderr_file,
-            )
-            proc.stdin.write(json.dumps(args).encode("utf-8"))
-            proc.stdin.close()
+            ) as proc,
+        ):
+            try:
+                proc.stdin.write(json.dumps(args).encode("utf-8"))
+                proc.stdin.close()
 
-            start = time.monotonic()
-            while proc.poll() is None:
-                elapsed = time.monotonic() - start
-                if elapsed >= docling_timeout:
-                    proc.kill()
-                    proc.wait()
-                    msg = (
-                        f"Docling processing timed out after {docling_timeout}s. Try processing fewer or smaller files."
-                    )
-                    raise TimeoutError(msg)
-                self.log(f"Docling processing in progress ({int(elapsed)}s elapsed)...")
-                time.sleep(poll_interval)
+                start = time.monotonic()
+                while proc.poll() is None:
+                    elapsed = time.monotonic() - start
+                    if elapsed >= docling_timeout:
+                        msg = (
+                            f"Docling processing timed out after {docling_timeout}s. "
+                            "Try processing fewer or smaller files."
+                        )
+                        raise TimeoutError(msg)
+                    self.log(f"Docling processing in progress ({int(elapsed)}s elapsed)...")
+                    time.sleep(poll_interval)
+            except BaseException:
+                proc.kill()
+                proc.wait()
+                raise
 
             stdout_file.seek(0)
             stderr_file.seek(0)

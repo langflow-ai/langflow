@@ -73,8 +73,7 @@ class TestErrorEventsFallback:
 
     ``_stream_event_frames`` calls ``adapter.error_events(exc)`` whenever the
     translator's own error path fails or no error event reached it. It must
-    always return at least one ``RUN_ERROR`` frame carrying ``str(exc)``, for
-    every exception type.
+    always return a terminal ``RUN_ERROR`` frame, even if the exception has no message.
     """
 
     def test_error_events_returns_non_empty_sequence(self):
@@ -108,6 +107,12 @@ class TestErrorEventsFallback:
         payload = json.loads(events[0].data_json)
         # ``str(KeyError("k"))`` is ``"'k'"`` (extra quotes); compare against str(exc).
         assert payload["message"] == str(exc)
+
+    def test_empty_exception_still_emits_run_error(self):
+        adapter = get_stream_adapter("agui", _ctx())
+        [event] = adapter.error_events(RuntimeError())
+        assert event.type == "RUN_ERROR"
+        assert json.loads(event.data_json)["message"] == "Unknown error"
 
     def test_error_events_does_not_consume_translator_state(self):
         """The fallback path must work even before ``initial_events`` has been drained.

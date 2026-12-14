@@ -14,6 +14,7 @@ from fastapi.security.utils import get_authorization_scheme_param
 from lfx.log.logger import logger
 from lfx.services.deps import injectable_session_scope, session_scope
 from lfx.services.settings.constants import DEFAULT_SUPERUSER, MINIMUM_SECRET_KEY_LENGTH
+from starlette.requests import HTTPConnection  # noqa: TC002 - FastAPI reads the __call__ annotation at runtime
 
 from langflow.services.auth.cookies import auth_cookie_name
 from langflow.services.auth.exceptions import (
@@ -61,7 +62,7 @@ class OAuth2PasswordBearerCookie(OAuth2PasswordBearer):
     is consulted last so the native JWT path is always tried first.
     """
 
-    async def __call__(self, request: Request) -> str | None:
+    async def __call__(self, request: HTTPConnection) -> str | None:
         # First, check for explicit Authorization header (for backward compatibility and testing)
         authorization = request.headers.get("Authorization")
         scheme, param = get_authorization_scheme_param(authorization)
@@ -213,6 +214,7 @@ async def get_current_user(
     header_param: Annotated[str | None, Security(api_key_header)],
     db: AsyncSession = Depends(injectable_session_scope, scope="function"),
 ) -> User:
+    """Authenticate through the registered service, then bind asserted audit identity."""
     # Keep the native token (resolved by oauth2_login, which may already have
     # collapsed to the external credential) separate from a freshly-extracted
     # external credential so native verification never forwards a native token
@@ -225,6 +227,9 @@ async def get_current_user(
     except AuthenticationError as e:
         raise _auth_error_to_http(e) from e
     else:
+        from langflow.services.audit.represented import bind_represented_identity
+
+        bind_represented_identity(request)
         set_authenticated_telemetry_user(user)
         return user
 
@@ -561,6 +566,7 @@ async def get_current_user_mcp(
     header_param: Annotated[str | None, Security(api_key_header)],
     db: AsyncSession = Depends(injectable_session_scope, scope="function"),
 ) -> User:
+    """Authenticate the MCP caller before binding represented audit identity."""
     external_token = _get_external_token(request.headers, request.cookies)
     service = _auth_service()
     external_kwargs = {}
@@ -574,9 +580,14 @@ async def get_current_user_mcp(
         if supports_external_token:
             external_kwargs["external_token"] = external_token
     try:
-        return await service.get_current_user_mcp(token, query_param, header_param, db, **external_kwargs)
+        user = await service.get_current_user_mcp(token, query_param, header_param, db, **external_kwargs)
     except AuthenticationError as e:
         raise _auth_error_to_http(e) from e
+    else:
+        from langflow.services.audit.represented import bind_represented_identity
+
+        bind_represented_identity(request)
+        return user
 
 
 async def get_current_active_user_mcp(user: User = Depends(get_current_user_mcp)) -> User:

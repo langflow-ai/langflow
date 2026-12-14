@@ -7,6 +7,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from lfx.utils.secrets import is_credential_header_name
 from lfx.utils.ssrf_protection import (
     SSRFProtectionError,
     is_connector_ssrf_validation_enabled,
@@ -208,10 +209,12 @@ def _headers_for_redirect(headers: Any, previous_url: str, next_url: str) -> htt
 
     # Match httpx's safe HTTP-to-HTTPS authorization exception, while never
     # replaying caller-supplied cookies or proxy credentials across origins.
-    if not _is_safe_https_upgrade(previous_url, next_url):
-        redirect_headers.pop("Authorization", None)
-    redirect_headers.pop("Cookie", None)
-    redirect_headers.pop("Proxy-Authorization", None)
+    # A custom credential header (``X-API-Key``) is as much the caller's secret as
+    # ``Authorization``, and a header bound to a variable now carries the real value.
+    upgrade = _is_safe_https_upgrade(previous_url, next_url)
+    for name in list(redirect_headers.keys()):
+        if name.lower() in {"cookie", "proxy-authorization"} or (not upgrade and is_credential_header_name(name)):
+            del redirect_headers[name]
     return redirect_headers
 
 

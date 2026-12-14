@@ -32,6 +32,7 @@ from lfx.extension import bundle_registry, load_extension
 from lfx.extension.bundle_registry import BundleRecord
 from lfx.integrations.errors import ConnectionNotAuthorizedError, IntegrationPolicyBlockedError
 from lfx.services.deps import get_integration_policy_service, get_policy_bundle_service
+from lfx_whatsapp._messages import SERVER_CONFIGURATION_HINT
 from sqlmodel import select
 
 from .support import DEBUG, PHONES, operator
@@ -262,6 +263,62 @@ async def test_noninteractive_consent_is_required_before_callback_creation(insta
         with pytest.raises((ValueError, ConnectionNotAuthorizedError), match=r".+"):
             await TriggerService().enable_and_activate(session, row=row)
     assert installed["callback"] is None
+
+
+async def test_token_less_connection_cannot_reserve_the_app_receiver(installed, trigger_owner, owned_flow):
+    """A phone and WABA the client typed in were never verified with Meta."""
+    from langflow.services.database.models.trigger.model import TriggerSubscription
+
+    async with session_scope() as session:
+        owner = await session.get(User, trigger_owner)
+        forged = await DatabaseConnectionResolverService().create(
+            session,
+            user=owner,
+            payload=ConnectionCreate(
+                provider_key="whatsapp",
+                name="business",
+                display_name="forged",
+                granted_scopes=DEBUG["data"]["scopes"],
+                executing_identity={"identity": "service", "account": {"id": "333", "tenant_id": "111:222"}},
+                allow_non_interactive=True,
+            ),
+        )
+        assert not forged.has_credentials
+    trigger = await reconcile(owned_flow, trigger_owner)
+    async with session_scope() as session:
+        row = await session.get(Trigger, trigger.id)
+        with pytest.raises(SourceConfigurationError, match="no verified credential"):
+            await TriggerService().enable_and_activate(session, row=row)
+    async with session_scope() as session:
+        assert not (await session.exec(select(TriggerSubscription))).all()
+    assert installed["callback"] is None
+    assert installed["requests"] == []
+
+
+async def test_enable_without_server_settings_is_refused_not_failed(
+    installed, active_user, logged_in_headers, client, monkeypatch
+):
+    """A server without its WhatsApp settings refuses the enable like every other refusal."""
+    await connection(active_user.id)
+    async with session_scope() as session:
+        flow = Flow(
+            name=f"whatsapp-settings-{uuid4().hex[:6]}", user_id=active_user.id, data={"nodes": [], "edges": []}
+        )
+        session.add(flow)
+        await session.flush()
+        flow_id = flow.id
+    trigger = await reconcile(flow_id, active_user.id)
+    for key in ("APP_ID", "WABA_ID", "PHONE_ID", "GRAPH_VERSION", "APP_SECRET"):
+        monkeypatch.delenv("LANGFLOW_WHATSAPP_" + key)
+
+    response = await client.post(f"api/v1/triggers/{trigger.id}/enable", headers=logged_in_headers)
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["message"] == SERVER_CONFIGURATION_HINT
+    assert installed["callback"] is None
+    async with session_scope() as session:
+        row = await session.get(Trigger, trigger.id)
+        assert row.state == trigger.state
 
 
 async def test_revoke_stops_ingress_and_marks_trigger_before_reconciliation(

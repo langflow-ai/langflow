@@ -3,12 +3,14 @@
 import asyncio
 import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import mcp.client.stdio
 import pytest
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
+from langflow.api.utils.mcp import discovery
 from langflow.api.utils.mcp.discovery import MAX_CONCURRENT_CHECKS
 from langflow.api.v2.mcp import get_servers, router
 from langflow.services.auth import utils as auth_utils
@@ -98,6 +100,59 @@ async def _register(session, script, count, *, is_superuser=False):
 
 def _manager_tasks():
     return {task for task in asyncio.all_tasks() if "MCPSessionManager" in task.get_coro().__qualname__}
+
+
+async def test_action_count_only_resolves_variables_for_managed_servers(discovery_db, monkeypatch):
+    from langflow.services.auth.utils import encrypt_api_key
+    from langflow.services.database.models.variable.model import Variable
+
+    user = SimpleNamespace(id=uuid4())
+    config = {"url": "https://mcp.example.invalid/mcp", "headers": {"X-Region": "REGION"}}
+    discovery_db.add_all(
+        [
+            MCPServer(user_id=user.id, name="flow-saved", config=config),
+            MCPServer(user_id=user.id, name="managed", config=config, transport="streamable-http"),
+            Variable(user_id=user.id, name="REGION", value=encrypt_api_key("test-region"), type="Credential"),
+        ]
+    )
+    await discovery_db.commit()
+    discover = AsyncMock(return_value=("Streamable_HTTP", [object()], {}))
+    monkeypatch.setattr("langflow.api.v2.mcp.update_tools", discover)
+
+    results = await get_servers(user, discovery_db, None, get_settings_service(), action_count=True)
+
+    assert {result["name"]: result["toolsCount"] for result in results} == {"flow-saved": 1, "managed": 1}
+    calls = {call.kwargs["server_name"]: call.kwargs for call in discover.call_args_list}
+    assert calls["flow-saved"]["request_variables"] is None
+    assert calls["flow-saved"]["url_variables"] is None
+    assert calls["managed"]["request_variables"] == {"REGION": "test-region"}
+    assert calls["managed"]["url_variables"] == {"REGION": "test-region"}
+
+
+async def test_action_count_resolves_flow_saved_server_for_bound_account(discovery_db, monkeypatch):
+    """A deployment policy's approved variables reach every server of the account it governs."""
+    from langflow.services.variable import runtime_policy
+
+    user = SimpleNamespace(id=uuid4())
+    config = {"url": "{{DEPLOY_MCP_URL}}", "headers": {"X-Api-Key": "{{DEPLOY_MCP_KEY}}"}}
+    approved = {"DEPLOY_MCP_URL": "https://mcp.example.invalid/mcp", "DEPLOY_MCP_KEY": "approved-key"}
+    discovery_db.add(MCPServer(user_id=user.id, name="flow-saved", config=config))
+    await discovery_db.commit()
+
+    async def resolve_account(**_context):
+        """Return the variables the deployment policy approved for this account."""
+        return dict(approved)
+
+    monkeypatch.setattr(runtime_policy, "_bulk_resolver", resolve_account)
+    discover = AsyncMock(return_value=("Streamable_HTTP", [object()], {}))
+    monkeypatch.setattr("langflow.api.v2.mcp.update_tools", discover)
+
+    results = await get_servers(user, discovery_db, None, get_settings_service(), action_count=True)
+
+    assert [(result["name"], result["toolsCount"]) for result in results] == [("flow-saved", 1)]
+    assert discover.call_args.kwargs["request_variables"] == approved
+    assert discover.call_args.kwargs["url_variables"] == approved
+    assert discover.call_args.kwargs["strict_variables"] is True
 
 
 async def test_plain_listing_does_not_start_processes(discovery_db, server_scripts, processes):
@@ -208,18 +263,53 @@ async def test_successful_counts_reap_processes_and_manager_tasks(discovery_db, 
     assert _manager_tasks() <= before
 
 
+@pytest.mark.parametrize("startup_delay", [0, 2.1], ids=["ready", "slow-start"])
 async def test_timeout_limits_real_processes_and_reaps_uninitialized_sessions(
-    discovery_db, server_scripts, processes, monkeypatch
+    discovery_db, server_scripts, processes, monkeypatch, startup_delay
 ):
     user = await _register(discovery_db, server_scripts[1], 12, is_superuser=True)
     settings = get_settings_service()
-    monkeypatch.setattr(settings.settings, "mcp_server_timeout", 2)
+    # Startup may consume the entire discovery deadline on a busy runner. Wait
+    # for real children before timing out so this test always exercises reaping
+    # of interrupted handshakes, not merely cancellation before process creation.
+    monkeypatch.setattr(settings.settings, "mcp_server_timeout", 30)
+    original_wait_for = asyncio.wait_for
+    create_process = mcp.client.stdio._create_platform_compatible_process
+
+    async def delayed_process(*args, **kwargs):
+        await asyncio.sleep(startup_delay)
+        return await create_process(*args, **kwargs)
+
+    monkeypatch.setattr(mcp.client.stdio, "_create_platform_compatible_process", delayed_process)
+
+    async def timeout_after_processes_start(awaitable, timeout):
+        assert timeout == 30
+        try:
+            await original_wait_for(
+                asyncio.gather(*(processes[1].get() for _ in range(MAX_CONCURRENT_CHECKS))),
+                timeout=10,
+            )
+        except asyncio.TimeoutError:
+            pytest.fail("MCP discovery did not start four subprocesses within 10 seconds")
+        return await original_wait_for(awaitable, timeout=0.05)
+
+    class DiscoveryAsyncio:
+        wait_for = staticmethod(timeout_after_processes_start)
+
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+    # Patch only discovery's deadline; SDK connection timers and cleanup are real.
+    monkeypatch.setattr(discovery, "asyncio", DiscoveryAsyncio())
     before = _manager_tasks()
 
     results = await get_servers(user, discovery_db, None, settings, action_count=True)
 
     assert len(results) == 12
-    assert all(result["toolsCount"] is None and "error" in result for result in results)
+    assert all(
+        result["toolsCount"] is None and result.get("error") == "Timeout when checking server tools"
+        for result in results
+    )
     assert len(processes[0]) == MAX_CONCURRENT_CHECKS
     assert all(process.returncode is not None for process in processes[0])
     assert _manager_tasks() <= before
