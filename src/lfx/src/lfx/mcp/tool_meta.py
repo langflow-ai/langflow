@@ -21,6 +21,7 @@ class ToolMeta:
     destructive: bool = False
     idempotent: bool = False
     open_world: bool = False
+    ask_every_time: bool = False
 
 
 def _read_only_tool(title: str) -> ToolMeta:
@@ -81,13 +82,14 @@ TOOL_META: dict[str, ToolMeta] = {
     "create_dataset": ToolMeta("Create eval dataset"),
     "run_evaluation": ToolMeta("Run evaluation", open_world=True),
     "get_evaluation_results": _read_only_tool("Get evaluation results"),
+    "create_api_key": ToolMeta("Create Langflow API key", ask_every_time=True),
 }
 
 
 def tool_kwargs(name: str) -> dict[str, Any]:
     """Return the ``title`` and ``annotations`` keyword arguments for ``FastMCP.tool``."""
     meta = TOOL_META[name]
-    return {
+    kwargs: dict[str, Any] = {
         "title": meta.title,
         "annotations": ToolAnnotations(
             title=meta.title,
@@ -97,6 +99,10 @@ def tool_kwargs(name: str) -> dict[str, Any]:
             openWorldHint=meta.open_world,
         ),
     }
+    if meta.ask_every_time:
+        # Claude Code prompts on every call of such a tool, even when the user allows tools without asking.
+        kwargs["meta"] = {"anthropic/requiresUserInteraction": True}
+    return kwargs
 
 
 def server_version() -> str | None:

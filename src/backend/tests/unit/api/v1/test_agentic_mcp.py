@@ -335,3 +335,18 @@ class TestEvalToolsFollowTheEvalsFlag:
 
         with pytest.raises(ValueError, match="LANGFLOW_FEATURE_EVALS"):
             await agentic_mcp.handle_call_tool("run_evaluation", {})
+
+
+class TestCreateApiKeyStaysStdioOnly:
+    async def test_should_not_list_create_api_key_over_http(self):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert "create_api_key" not in tool_names
+
+    async def test_should_refuse_a_create_api_key_call_over_http(self):
+        from langflow.api.v1 import agentic_mcp
+
+        with pytest.raises(ValueError, match="not available over HTTP"):
+            await agentic_mcp.handle_call_tool("create_api_key", {})

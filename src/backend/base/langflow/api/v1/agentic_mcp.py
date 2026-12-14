@@ -49,7 +49,8 @@ router = APIRouter(prefix="/agentic/mcp", tags=["agentic-mcp"], include_in_schem
 
 # login() would accept credentials and an arbitrary server_url from tool
 # arguments; the route already authenticates the caller, so keep it stdio-only.
-_HTTP_EXCLUDED_TOOLS = frozenset({"login"})
+# create_api_key mints a credential: stdio-only until this mount checks Origin.
+_HTTP_EXCLUDED_TOOLS = frozenset({"login", "create_api_key"})
 
 # run_assistant drives the assistant's codegen endpoints, which agentic_experience gates.
 _AGENTIC_GATED_TOOLS = frozenset({"run_assistant"})

@@ -1895,6 +1895,7 @@ async def batch(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 # Registered last: these modules import ``mcp`` and the client helpers defined above.
+from lfx.mcp.tools import access as _access_tools  # noqa: E402, F401
 from lfx.mcp.tools import automation as _automation_tools  # noqa: E402, F401
 from lfx.mcp.tools import catalog as _catalog_tools  # noqa: E402, F401
 from lfx.mcp.tools import evals as _eval_tools  # noqa: E402, F401
