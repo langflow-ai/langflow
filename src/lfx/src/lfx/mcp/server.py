@@ -184,6 +184,11 @@ async def client_scope(client: LangflowClient):
             _client_var.reset(client_token)
 
 
+def in_http_request() -> bool:
+    """True while a host mount (the HTTP endpoint) serves the call, where tool code runs on the server."""
+    return _request_scope_var.get()
+
+
 async def _get_registry() -> dict[str, dict]:
     registry = _registry_var.get()
     if registry is not None:
@@ -1891,6 +1896,8 @@ async def batch(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 # Registered last: these modules import ``mcp`` and the client helpers defined above.
 from lfx.mcp.tools import catalog as _catalog_tools  # noqa: E402, F401
+from lfx.mcp.tools import files as _file_tools  # noqa: E402, F401
+from lfx.mcp.tools import knowledge as _knowledge_tools  # noqa: E402, F401
 from lfx.mcp.tools import projects as _project_tools  # noqa: E402, F401
 from lfx.mcp.tools import traces as _trace_tools  # noqa: E402, F401
 from lfx.mcp.tools import versions as _version_tools  # noqa: E402, F401

@@ -70,6 +70,11 @@ TOOL_META: dict[str, ToolMeta] = {
     "get_flow_trace": _read_only_tool("Get flow run trace"),
     "list_models": _read_only_tool("List models"),
     "list_variable_names": _read_only_tool("List global variable names"),
+    "upload_file": ToolMeta("Upload file"),
+    "list_files": _read_only_tool("List files"),
+    "read_file": _read_only_tool("Read file"),
+    "create_knowledge_base": ToolMeta("Create knowledge base"),
+    "get_knowledge_base": _read_only_tool("Get knowledge base"),
 }
 
 
