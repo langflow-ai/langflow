@@ -270,6 +270,8 @@ asyncio.run(main())
 NO_OTEL_PROBE = """
 import asyncio, json, sys
 
+import fastapi  # FastAPI imports opentelemetry when it loads, so load it before hiding opentelemetry from lfx
+
 sys.modules["opentelemetry"] = None
 sys.modules["opentelemetry.trace"] = None
 
