@@ -133,7 +133,7 @@ pub(crate) fn changed_tables<'a>(base: &FlowValue, target: &'a FlowValue) -> Vec
                 .and_then(FlowValue::as_object)
                 .and_then(|field| field.get("value"));
             if let Some(stored_value) = stored_value
-                && values_equal(stored_value, &field["value"])
+                && stored_value == &field["value"]
             {
                 continue;
             }

@@ -121,14 +121,13 @@ fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut Interner) -> PyRe
         if let Ok(int) = object.extract::<i64>() {
             return Ok(FlowValue::Number(int.into()));
         }
-        // An int too large for 64 bits keeps its digits, as
-        // JSON text does.
-        let digits = object.str()?;
-        return digits
-            .to_str()?
-            .parse::<Number>()
-            .map(FlowValue::Number)
-            .map_err(|error| PyValueError::new_err(error.to_string()));
+        if let Ok(int) = object.extract::<u64>() {
+            return Ok(FlowValue::from(int));
+        }
+        return Err(not_json(
+            object,
+            "integer exceeds the 64-bit range. Use a string to keep its exact digits",
+        ));
     }
     if let Ok(float) = object.cast::<PyFloat>() {
         return Ok(FlowValue::from(float.value()));
@@ -348,9 +347,8 @@ fn number_to_python<'py>(py: Python<'py>, number: &Number) -> PyResult<Bound<'py
     if let Some(int) = number.as_i64() {
         return Ok(int.into_pyobject(py)?.into_any());
     }
-    if number.is_integer() {
-        // An integer too large for 64 bits keeps its digits.
-        return py.get_type::<PyInt>().call1((number.to_string(),));
+    if let Some(int) = number.as_u64() {
+        return Ok(int.into_pyobject(py)?.into_any());
     }
     Ok(PyFloat::new(py, number.as_f64()).into_any())
 }

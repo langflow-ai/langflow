@@ -1714,40 +1714,6 @@
       "code": "FLOW_OPERATION_INVALID"
     },
     {
-      "name": "list item: a row written with a __pos__ too large for a double is rejected",
-      "rule": "table-input-row-keys",
-      "base": {
-        "nodes": [
-          {
-            "id": "t",
-            "data": {
-              "node": {"template": {"rows": {"type": "table", "value": [{"__id__": "r1", "__pos__": 1, "v": "x"}, {"__id__": "r2", "__pos__": 2, "v": "y"}]}}}
-            }
-          }
-        ],
-        "edges": []
-      },
-      "operations": [
-        {
-          "type": "update_nodes",
-          "updates": [
-            {
-              "id": "t",
-              "op": "set_field",
-              "path": ["data", "node", "template", "rows", "value", {"key": "r3"}],
-              "value": {
-                "__id__": "r3",
-                "__pos__": 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,
-                "v": "z"
-              }
-            }
-          ]
-        }
-      ],
-      "error": "FlowOperationValidationError",
-      "code": "FLOW_OPERATION_INVALID"
-    },
-    {
       "name": "list item: a row's __pos__ cannot be deleted",
       "rule": "table-input-row-keys",
       "base": {

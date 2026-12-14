@@ -95,7 +95,7 @@ impl FlowValue {
     /// holds.
     #[must_use]
     pub fn as_u64(&self) -> Option<u64> {
-        self.as_i64().and_then(|int| u64::try_from(int).ok())
+        self.as_number().and_then(Number::as_u64)
     }
 
     /// The number as a double.
