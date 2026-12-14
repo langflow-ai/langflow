@@ -14,7 +14,7 @@ import logging
 import re
 import secrets
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from lfx.services.adapters.deployment.base import BaseDeploymentService
 from lfx.services.adapters.deployment.exceptions import (
@@ -24,10 +24,12 @@ from lfx.services.adapters.deployment.exceptions import (
     DeploymentNotFoundError,
     DeploymentServiceError,
     DeploymentSupportError,
+    DeploymentTimeoutError,
     InvalidContentError,
     InvalidDeploymentOperationError,
     OperationNotSupportedError,
     ResourceNotFoundError,
+    ServiceUnavailableError,
 )
 from lfx.services.adapters.deployment.schema import (
     ConfigListParams,
@@ -124,12 +126,23 @@ def build_app_name(display_name: str) -> str:
     return f"{FLY_APP_NAME_PREFIX}{slugify(display_name, max_length=room, fallback='deployment')}-{suffix}"
 
 
+def _looks_like_uuid(value: str) -> bool:
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
 def build_endpoint_names(names: list[str]) -> list[str]:
     """Return one URL-safe, unique endpoint name per flow name, in order."""
     taken: set[str] = set()
     endpoint_names: list[str] = []
     for name in names:
         base = slugify(name, max_length=48, fallback="flow")
+        if _looks_like_uuid(base):
+            # Langflow's run route reads a UUID as a flow id and never looks it up as an endpoint name.
+            base = f"flow-{base}"
         candidate = base
         counter = 2
         while candidate in taken:
@@ -285,17 +298,18 @@ def build_machine_request(
     return request
 
 
+def _tagged_machine(machines: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the Machine this adapter created. Reads and writes both go through it."""
+    for machine in machines:
+        metadata = (machine.get("config") or {}).get("metadata") or {}
+        if machine.get("id") and metadata.get(METADATA_MANAGED_BY) == METADATA_MANAGED_BY_VALUE:
+            return machine
+    return None
+
+
 def item_from_machines(app_name: str, machines: list[dict[str, Any]]) -> FlyDeploymentItemData:
     """Build the provider view of a deployment from its Machines."""
-    machine = next(
-        (
-            candidate
-            for candidate in machines
-            if ((candidate.get("config") or {}).get("metadata") or {}).get(METADATA_MANAGED_BY)
-            == METADATA_MANAGED_BY_VALUE
-        ),
-        machines[0] if machines else None,
-    )
+    machine = _tagged_machine(machines)
     if machine is None:
         return FlyDeploymentItemData(
             display_name=app_name, app_name=app_name, url=app_url(app_name), state="no-machine", healthy=False
@@ -328,10 +342,10 @@ def _free_endpoint_name(wanted: str, taken: set[str]) -> str:
 
 
 def _managed_machine(app_name: str, machines: list[dict[str, Any]]) -> dict[str, Any]:
-    for machine in machines:
-        if machine.get("id"):
-            return machine
-    msg = f"The Fly app '{app_name}' has no Machine."
+    machine = _tagged_machine(machines)
+    if machine is not None:
+        return machine
+    msg = f"The Fly app '{app_name}' has no Machine created by Langflow."
     raise InvalidDeploymentOperationError(msg)
 
 
@@ -395,7 +409,13 @@ class FlyDeploymentService(BaseDeploymentService):
         app_created = False
         try:
             logger.info("Creating Fly deployment app=%s region=%s", app_name, region)
-            await client.create_app(app_name)
+            try:
+                await client.create_app(app_name)
+            except (DeploymentTimeoutError, ServiceUnavailableError):
+                # No answer does not mean no app. The name is ours alone (it ends in a
+                # random suffix), so removing it cannot touch an app that existed before.
+                app_created = True
+                raise
             app_created = True
             await client.assign_ip(app_name, "shared_v4")
             await client.assign_ip(app_name, "v6")
@@ -839,6 +859,18 @@ class FlyDeploymentService(BaseDeploymentService):
                     "endpoint_name": bound.endpoint_name,
                 },
             )
+        source_ref = str((flow_artifact.provider_data or {}).get("source_ref") or "") or None
+        if source_ref and source_ref != bound.source_ref:
+            # Record which version is now served. The snapshot id stays the same.
+            flows = [
+                flow.model_copy(update={"source_ref": source_ref}) if flow.snapshot_id == snapshot_id else flow
+                for flow in item.flows
+            ]
+            client = await self._get_client(user_id=user_id, db=db)
+            try:
+                await client.update_metadata(app_name, machine_id, {METADATA_FLOWS: encode_flows_metadata(flows)})
+            finally:
+                await client.aclose()
         return SnapshotUpdateResult(snapshot_id=snapshot_id)
 
     @staticmethod

@@ -698,6 +698,7 @@
   "deployments.flyDeployingDescription": "Eine Fly.io-App wird gestartet und Ihre Flows werden geladen. Das dauert etwa zwei Minuten.",
   "deployments.flyDetailsTitle": "Bereitstellungsdetails",
   "deployments.flyCopied": "Kopiert",
+  "deployments.flyCopyFailed": "Kopieren fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn.",
   "deployments.flyCopyApiKey": "API-Schlüssel kopieren",
   "deployments.flyCopyCommand": "Befehl kopieren",
   "deployments.flyManageApp": "App bei Fly.io verwalten",

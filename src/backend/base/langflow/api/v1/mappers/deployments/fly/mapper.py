@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import HTTPException, status
 from lfx.services.adapters.deployment.schema import (
@@ -55,11 +55,16 @@ from langflow.services.adapters.deployment.fly.service import build_endpoint_nam
 from langflow.services.database.models.deployment.model import Deployment
 from langflow.services.database.models.deployment_provider_account.model import DeploymentProviderAccount
 from langflow.services.database.models.deployment_provider_account.utils import check_provider_url_allowed
+from langflow.services.database.models.flow_version_deployment_attachment.crud import (
+    list_deployment_attachments_with_versions,
+)
 
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from lfx.services.adapters.deployment.schema import BaseFlowArtifact
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlmodel.ext.asyncio.session import AsyncSession as SQLModelAsyncSession
 
     from langflow.api.v1.schemas.deployments import (
         DeploymentCreateRequest,
@@ -67,6 +72,8 @@ if TYPE_CHECKING:
         DeploymentProviderAccountUpdateRequest,
         DeploymentUpdateRequest,
     )
+    from langflow.services.database.models.flow.model import Flow
+    from langflow.services.database.models.flow_version.model import FlowVersion
 
 
 @register_mapper(AdapterType.DEPLOYMENT, FLY_DEPLOYMENT_ADAPTER_KEY)
@@ -228,6 +235,34 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
             deployment_db_id=deployment_db_id,
             flow_version_ids=api_payload.remove_flow_version_ids,
         )
+        attached = (
+            await self._attached_flow_versions(db=db, user_id=user_id, deployment_db_id=deployment_db_id)
+            if api_payload.add_flow_version_ids or api_payload.remove_flow_version_ids
+            else {}
+        )
+        not_attached = [version_id for version_id in api_payload.remove_flow_version_ids if version_id not in attached]
+        if not_attached:
+            # Removing works by flow on the deployed server, so the version named must be the one served.
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Flow version '{not_attached[0]}' is not attached to this deployment.",
+            )
+        removed_ids = set(api_payload.remove_flow_version_ids)
+        for _, _, _, artifact in added:
+            left_behind = [
+                version_id
+                for version_id, flow_id in attached.items()
+                if flow_id == artifact.id and version_id not in removed_ids
+            ]
+            if left_behind:
+                # Loading a version replaces the one served, so its attachment has to go with it.
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=(
+                        f"Flow '{artifact.name}' is already served from version '{left_behind[0]}'. "
+                        "List that version in remove_flow_version_ids to replace it."
+                    ),
+                )
         added_flow_ids = [artifact.id for _, _, _, artifact in added]
         if len(set(added_flow_ids)) != len(added_flow_ids):
             raise HTTPException(
@@ -256,6 +291,32 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
             else None
         )
         return AdapterDeploymentUpdate(spec=spec, provider_data=provider_payload.model_dump(mode="json"))
+
+    @staticmethod
+    async def _attached_flow_versions(*, db: AsyncSession, user_id: UUID, deployment_db_id: UUID) -> dict[UUID, UUID]:
+        """Map each flow version attached to the deployment to its flow."""
+        rows = await list_deployment_attachments_with_versions(
+            # The mapper interface is typed with SQLAlchemy's session; Langflow passes SQLModel's subclass.
+            cast("SQLModelAsyncSession", db),
+            user_id=user_id,
+            deployment_id=deployment_db_id,
+            offset=0,
+            limit=1000,
+        )
+        return {version.id: version.flow_id for _, version, _ in rows}
+
+    def resolve_snapshot_update_artifact(
+        self,
+        *,
+        flow_version: FlowVersion,
+        flow_row: Flow | None,
+        deployment: Deployment,
+    ) -> BaseFlowArtifact:
+        artifact = super().resolve_snapshot_update_artifact(
+            flow_version=flow_version, flow_row=flow_row, deployment=deployment
+        )
+        # Tell the adapter which version this is, so the deployment records what it now serves.
+        return artifact.model_copy(update={"provider_data": {"source_ref": str(flow_version.id)}})
 
     def _parse_update_result(self, result: DeploymentUpdateResult, *, operation: str) -> Any:
         return self.parse_adapter_slot(

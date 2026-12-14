@@ -881,3 +881,48 @@ describe("buildFlyDeploymentUpdatePayload", () => {
     });
   });
 });
+
+describe("Fly.io undo of a replaced version", () => {
+  it("restores the attached version and drops its replacement", () => {
+    const key = (flowId: string, versionId: string) => `${flowId}:${versionId}`;
+    const { result } = renderCreateHook({
+      editingDeployment: { ...mockDeployment, provider_key: "fly" },
+      initialInstance: {
+        id: "prov-1",
+        name: "My Fly account",
+        provider_key: "fly",
+        created_at: null,
+        updated_at: null,
+      },
+      selectedVersionByFlow: new Map([
+        [
+          key("flow-a", "a-v1"),
+          {
+            key: key("flow-a", "a-v1"),
+            flowId: "flow-a",
+            flowName: "flow-a",
+            versionId: "a-v1",
+            versionTag: "v1",
+          },
+        ],
+      ]),
+    });
+    act(() => {
+      result.current.handleSelectVersion({
+        flowId: "flow-a",
+        flowName: "flow-a",
+        versionId: "a-v2",
+        versionTag: "v2",
+      });
+    });
+    act(() => {
+      result.current.handleUndoRemoveFlow(key("flow-a", "a-v1"));
+    });
+    expect(Array.from(result.current.selectedVersionByFlow.keys())).toEqual([
+      key("flow-a", "a-v1"),
+    ]);
+    expect(result.current.buildFlyDeploymentUpdatePayload()).toEqual({
+      deployment_id: "deploy-1",
+    });
+  });
+});

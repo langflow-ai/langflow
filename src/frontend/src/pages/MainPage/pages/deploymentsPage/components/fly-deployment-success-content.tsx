@@ -33,6 +33,7 @@ function CopyButton({
 }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   return (
     <Button
       variant="outline"
@@ -41,7 +42,15 @@ function CopyButton({
       data-testid={testId}
       aria-label={label}
       onClick={async () => {
-        await navigator.clipboard.writeText(value);
+        try {
+          await navigator.clipboard.writeText(value);
+        } catch {
+          // The browser refused clipboard access. The text is on screen to copy by hand.
+          setFailed(true);
+          setTimeout(() => setFailed(false), 4000);
+          return;
+        }
+        setFailed(false);
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
       }}
@@ -50,7 +59,11 @@ function CopyButton({
         name={copied ? "Check" : "Copy"}
         className="h-3.5 w-3.5"
       />
-      {copied ? t("deployments.flyCopied") : t("deployments.flyCopy")}
+      {failed
+        ? t("deployments.flyCopyFailed")
+        : copied
+          ? t("deployments.flyCopied")
+          : t("deployments.flyCopy")}
     </Button>
   );
 }

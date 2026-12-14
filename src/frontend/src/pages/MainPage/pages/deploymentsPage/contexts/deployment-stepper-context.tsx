@@ -246,18 +246,40 @@ export function DeploymentStepperProvider({
     [preExistingFlowIds, selectedVersionByFlow],
   );
 
-  const handleUndoRemoveFlow = useCallback((attachmentKey: string) => {
-    setRemovedFlowIds((prev) => {
-      const next = new Set(prev);
-      next.delete(attachmentKey);
-      return next;
-    });
-  }, []);
-
   const isFlyProvider = isFlyDeploymentTarget(
     selectedProvider,
     selectedInstance,
   );
+
+  const handleUndoRemoveFlow = useCallback(
+    (attachmentKey: string) => {
+      setRemovedFlowIds((prev) => {
+        const next = new Set(prev);
+        next.delete(attachmentKey);
+        return next;
+      });
+      if (!isFlyProvider) return;
+      // Fly.io serves one version of a flow: restoring this one drops the
+      // version that was picked to replace it.
+      const restored = selectedVersionByFlow.get(attachmentKey);
+      if (!restored) return;
+      setSelectedVersionByFlow((prev) => {
+        const next = new Map(prev);
+        for (const entry of Array.from(prev.values())) {
+          if (
+            entry.flowId === restored.flowId &&
+            entry.key !== attachmentKey &&
+            !preExistingFlowIds.has(entry.key)
+          ) {
+            next.delete(entry.key);
+          }
+        }
+        return next;
+      });
+    },
+    [isFlyProvider, preExistingFlowIds, selectedVersionByFlow],
+  );
+
   // Fly.io needs a token only; watsonx Orchestrate also needs its instance URL.
   const hasValidCredentials =
     credentials.name.trim() !== "" &&

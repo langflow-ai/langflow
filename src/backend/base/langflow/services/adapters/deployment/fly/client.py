@@ -7,7 +7,6 @@ talks to the Langflow server that runs inside a deployment.
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
@@ -304,18 +303,23 @@ class DeployedLangflowClient:
         poll_interval_seconds: float = BOOT_POLL_INTERVAL_SECONDS,
     ) -> None:
         """Poll the health check until the server answers. Langflow takes about a minute to boot."""
-        deadline = time.monotonic() + timeout_seconds
-        while True:
-            try:
-                response = await self._client.get(HEALTH_CHECK_PATH, timeout=10)
-                if response.status_code == httpx.codes.OK:
-                    return
-            except httpx.HTTPError:
-                pass
-            if time.monotonic() >= deadline:
-                msg = f"The deployment did not become healthy within {int(timeout_seconds)} seconds."
-                raise DeploymentTimeoutError(msg)
-            await asyncio.sleep(poll_interval_seconds)
+
+        async def poll() -> None:
+            while True:
+                try:
+                    response = await self._client.get(HEALTH_CHECK_PATH, timeout=10)
+                    if response.status_code == httpx.codes.OK:
+                        return
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(poll_interval_seconds)
+
+        try:
+            # One wall-clock limit for the whole wait, probes and pauses included.
+            await asyncio.wait_for(poll(), timeout=timeout_seconds)
+        except asyncio.TimeoutError as exc:
+            msg = f"The deployment did not become healthy within {int(timeout_seconds)} seconds."
+            raise DeploymentTimeoutError(msg, cause=exc) from exc
 
     async def _request(
         self,

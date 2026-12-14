@@ -2686,6 +2686,7 @@
   "deployments.flyDeployingDescription": "Bir Fly.io uygulaması başlatılıyor ve akışlarınız yükleniyor. Bu işlem yaklaşık iki dakika sürer.",
   "deployments.flyDetailsTitle": "Dağıtım ayrıntıları",
   "deployments.flyCopied": "Kopyalandı",
+  "deployments.flyCopyFailed": "Kopyalanamadı. Metni seçip kopyalayın.",
   "deployments.flyCopyApiKey": "API anahtarını kopyala",
   "deployments.flyCopyCommand": "Komutu kopyala",
   "deployments.flyManageApp": "Uygulamayı Fly.io'da yönet",

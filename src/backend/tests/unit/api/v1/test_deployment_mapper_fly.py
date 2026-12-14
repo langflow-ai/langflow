@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 from langflow.api.v1.mappers.deployments import get_mapper
 from langflow.api.v1.mappers.deployments.fly import FlyDeploymentMapper
+from langflow.api.v1.mappers.deployments.fly import mapper as fly_mapper_module
 from langflow.api.v1.schemas.deployments import (
     DeploymentCreateRequest,
     DeploymentProviderAccountCreateRequest,
     DeploymentUpdateRequest,
 )
 from langflow.services.adapters.deployment.fly.constants import FLY_DEPLOYMENT_ADAPTER_KEY
-from lfx.services.adapters.deployment.schema import DeploymentUpdateResult
+from lfx.services.adapters.deployment.schema import BaseFlowArtifact, DeploymentUpdateResult
 from lfx.services.adapters.schema import AdapterType
 
 
@@ -156,3 +158,79 @@ def test_update_result_gives_bindings_and_row_metadata(mapper):
     bindings = mapper.util_update_snapshot_bindings(result=result)
     assert bindings.to_source_ref_map() == {version_id: f"lf-a-000000:f1:{version_id}"}
     assert mapper.resolve_kwargs_for_metadata_update(result) == {"display_name": "Renamed", "description": None}
+
+
+# --- update: which versions may be added and removed ---------------------------------------------
+
+
+def _patch_update_lookups(monkeypatch, mapper, *, attached: dict, artifacts: dict):
+    """Stand in for the database: ``attached`` maps version id to flow id, ``artifacts`` version id to a flow."""
+
+    async def fake_artifacts(*, flow_version_ids, **_kwargs):
+        return [(version_id, 1, uuid4(), artifacts[version_id]) for version_id in flow_version_ids]
+
+    async def fake_attached(**_kwargs):
+        return attached
+
+    monkeypatch.setattr(fly_mapper_module, "build_flow_artifacts_from_flow_versions", fake_artifacts)
+    monkeypatch.setattr(mapper, "_attached_flow_versions", fake_attached)
+
+
+def _artifact(flow_id, name="Echo"):
+    return BaseFlowArtifact(id=flow_id, name=name, description=None, data={"nodes": [], "edges": []})
+
+
+async def _resolve_update(mapper, **provider_data):
+    return await mapper.resolve_deployment_update(
+        user_id=uuid4(),
+        deployment_db_id=uuid4(),
+        db=None,
+        payload=DeploymentUpdateRequest(
+            provider_data={key: [str(v) for v in value] for key, value in provider_data.items()}
+        ),
+    )
+
+
+async def test_update_refuses_a_version_that_is_both_added_and_removed(mapper):
+    version = uuid4()
+    with pytest.raises(HTTPException) as error:
+        await _resolve_update(mapper, add_flow_version_ids=[version], remove_flow_version_ids=[version])
+    assert error.value.status_code == 422
+
+
+async def test_update_swaps_a_version_when_the_old_one_is_removed(mapper, monkeypatch):
+    flow_id, v1, v2 = uuid4(), uuid4(), uuid4()
+    _patch_update_lookups(
+        monkeypatch, mapper, attached={v1: flow_id}, artifacts={v1: _artifact(flow_id), v2: _artifact(flow_id)}
+    )
+    update = await _resolve_update(mapper, add_flow_version_ids=[v2], remove_flow_version_ids=[v1])
+    assert [flow["source_ref"] for flow in update.provider_data["upsert_flows"]] == [str(v2)]
+    assert update.provider_data["remove_flow_ids"] == [str(flow_id)]
+
+
+async def test_update_refuses_a_new_version_that_would_leave_the_old_attachment_behind(mapper, monkeypatch):
+    flow_id, v1, v2 = uuid4(), uuid4(), uuid4()
+    _patch_update_lookups(monkeypatch, mapper, attached={v1: flow_id}, artifacts={v2: _artifact(flow_id)})
+    with pytest.raises(HTTPException) as error:
+        await _resolve_update(mapper, add_flow_version_ids=[v2])
+    assert error.value.status_code == 422
+    assert str(v1) in error.value.detail
+
+
+async def test_update_refuses_to_remove_a_version_that_is_not_the_one_served(mapper, monkeypatch):
+    flow_id, v1, v2 = uuid4(), uuid4(), uuid4()
+    _patch_update_lookups(monkeypatch, mapper, attached={v2: flow_id}, artifacts={v1: _artifact(flow_id)})
+    with pytest.raises(HTTPException) as error:
+        await _resolve_update(mapper, remove_flow_version_ids=[v1])
+    assert error.value.status_code == 422
+    assert "not attached" in error.value.detail
+
+
+def test_a_toolbar_update_tells_the_adapter_which_version_it_is(mapper):
+    version_id, flow_id = uuid4(), uuid4()
+    artifact = mapper.resolve_snapshot_update_artifact(
+        flow_version=SimpleNamespace(id=version_id, flow_id=flow_id, data={"nodes": [], "edges": []}),
+        flow_row=SimpleNamespace(name="Echo", description=None),
+        deployment=None,
+    )
+    assert artifact.provider_data == {"source_ref": str(version_id)}

@@ -2686,6 +2686,7 @@
   "deployments.flyDeployingDescription": "Fly.io 앱을 시작하고 플로우를 불러오는 중입니다. 약 2분 정도 걸립니다.",
   "deployments.flyDetailsTitle": "배포 세부 정보",
   "deployments.flyCopied": "복사됨",
+  "deployments.flyCopyFailed": "복사하지 못했습니다. 텍스트를 선택하여 복사하세요.",
   "deployments.flyCopyApiKey": "API 키 복사",
   "deployments.flyCopyCommand": "명령 복사",
   "deployments.flyManageApp": "Fly.io에서 앱 관리",

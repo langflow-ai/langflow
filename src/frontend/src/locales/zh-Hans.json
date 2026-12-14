@@ -698,6 +698,7 @@
   "deployments.flyDeployingDescription": "正在启动 Fly.io 应用并加载您的流程。这大约需要两分钟。",
   "deployments.flyDetailsTitle": "部署详细信息",
   "deployments.flyCopied": "已复制",
+  "deployments.flyCopyFailed": "复制失败。请选中文本后手动复制。",
   "deployments.flyCopyApiKey": "复制 API 密钥",
   "deployments.flyCopyCommand": "复制命令",
   "deployments.flyManageApp": "在 Fly.io 上管理应用",

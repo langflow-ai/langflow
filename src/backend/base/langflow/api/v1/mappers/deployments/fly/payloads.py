@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from langflow.services.adapters.deployment.fly.constants import FLY_DEFAULT_ORG_SLUG, FLY_MACHINES_API_URL
 from langflow.services.database.models.deployment_provider_account.utils import validate_provider_url
@@ -84,6 +84,13 @@ class FlyApiDeploymentUpdatePayload(BaseModel):
     @classmethod
     def dedupe_flow_version_ids(cls, value: list[UUID]) -> list[UUID]:
         return list(dict.fromkeys(value))
+
+    @model_validator(mode="after")
+    def refuse_a_version_that_is_both_added_and_removed(self) -> FlyApiDeploymentUpdatePayload:
+        if set(self.add_flow_version_ids) & set(self.remove_flow_version_ids):
+            msg = "A flow version cannot be both added and removed."
+            raise ValueError(msg)
+        return self
 
 
 class FlyApiDeploymentListItemProviderData(BaseModel):

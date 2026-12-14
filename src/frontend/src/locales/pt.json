@@ -698,6 +698,7 @@
   "deployments.flyDeployingDescription": "Iniciando um aplicativo Fly.io e carregando seus fluxos. Isso leva cerca de dois minutos.",
   "deployments.flyDetailsTitle": "Detalhes da implantação",
   "deployments.flyCopied": "Copiado",
+  "deployments.flyCopyFailed": "Falha ao copiar. Selecione o texto e copie-o.",
   "deployments.flyCopyApiKey": "Copiar chave de API",
   "deployments.flyCopyCommand": "Copiar comando",
   "deployments.flyManageApp": "Gerenciar o aplicativo no Fly.io",

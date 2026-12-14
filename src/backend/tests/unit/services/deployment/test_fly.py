@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any
 from uuid import uuid4
 
@@ -67,6 +68,8 @@ class FakeFly:
         self.valid_token = "Bearer good-token"  # noqa: S105 - a fake token for the fake API
         self.fail_machine_create = False
         self.rate_limit_next = 0
+        self.lose_app_create_response = False
+        self.app_list_queries: list[dict[str, str]] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/v1")
@@ -77,11 +80,16 @@ class FakeFly:
         parts = [part for part in path.split("/") if part]
 
         if parts == ["apps"] and request.method == "GET":
+            self.app_list_queries.append(dict(request.url.params))
             return httpx.Response(200, json={"apps": [{"name": name} for name in self.apps]})
         if parts == ["apps"] and request.method == "POST":
             if body["name"] in self.apps:
                 return httpx.Response(422, json={"error": "Name has already been taken"})
             self.apps[body["name"]] = {"org": body["org_slug"], "secrets": {}, "machines": [], "ips": []}
+            if self.lose_app_create_response:
+                # The app exists, but the caller never hears back.
+                message = "no answer"
+                raise httpx.ReadTimeout(message, request=request)
             return httpx.Response(201, json={})
 
         app = self.apps.get(parts[1]) if len(parts) > 1 else None
@@ -365,10 +373,54 @@ async def test_create_with_a_bad_token_is_an_authentication_error(fly, server):
 async def test_create_rejects_unknown_provider_data(service):
     payload = DeploymentCreate(
         spec=BaseDeploymentData(description="", type=DeploymentType.AGENT),
-        provider_data={"display_name": "x", "flows": [], "llm": "gpt"},
+        provider_data={"display_name": "x", "flows": [_flow()], "llm": "gpt"},
     )
-    with pytest.raises(InvalidContentError):
+    with pytest.raises(InvalidContentError, match="llm"):
         await service.create(user_id=USER, db=None, payload=payload)
+
+
+async def test_create_removes_the_app_when_fly_never_answers_the_create_call(service, fly):
+    fly.lose_app_create_response = True
+    with pytest.raises(DeploymentTimeoutError):
+        await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    assert fly.apps == {}
+
+
+def test_an_endpoint_name_never_looks_like_a_flow_id():
+    flow_name = str(uuid4())
+    assert build_endpoint_names([flow_name, "Echo"]) == [f"flow-{flow_name}", "echo"]
+
+
+async def test_an_untagged_machine_is_never_read_or_written(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    stranger = {"id": "m0", "state": "started", "region": "iad", "config": {"metadata": {}}, "checks": []}
+    fly.apps[app_name]["machines"].insert(0, stranger)
+    fly.apps["lf-manual"] = {"org": "personal", "secrets": {}, "machines": [dict(stranger)], "ips": []}
+
+    listed = await service.list(user_id=USER, db=None)
+    assert [deployment.id for deployment in listed.deployments] == [app_name]
+    item = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    assert item.provider_data["display_name"] == "Support Bot"
+    with pytest.raises(InvalidDeploymentOperationError):
+        await service.update(
+            user_id=USER, deployment_id="lf-manual", db=None, payload=_update_payload(display_name="Mine now")
+        )
+
+
+async def test_the_boot_wait_stops_at_its_deadline():
+    async def never_healthy(_request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.05)
+        return httpx.Response(503)
+
+    client = fly_client.DeployedLangflowClient(
+        base_url="https://lf-x.fly.dev", api_key="k", transport=httpx.MockTransport(never_healthy)
+    )
+    started = time.monotonic()
+    with pytest.raises(DeploymentTimeoutError):
+        await client.wait_until_healthy(timeout_seconds=0.12, poll_interval_seconds=1)
+    assert time.monotonic() - started < 0.6
+    await client.aclose()
 
 
 # --- read ----------------------------------------------------------------------------------------
@@ -519,6 +571,25 @@ async def test_reloading_the_same_version_gets_a_new_snapshot_id_that_survives_a
         user_id=USER, db=None, params=SnapshotListParams(deployment_ids=[str(created.id)])
     )
     assert [snapshot.id for snapshot in snapshots.snapshots] == [second_id]
+
+
+async def test_update_snapshot_records_the_new_version_and_keeps_the_snapshot_id(service):
+    flow = _flow()
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(flow))
+    snapshot_id = created.provider_result["flows"][0]["snapshot_id"]
+    new_version = str(uuid4())
+    artifact = BaseFlowArtifact(
+        id=flow["flow_id"],
+        name="Echo",
+        description=None,
+        data={"nodes": [], "edges": []},
+        provider_data={"source_ref": new_version},
+    )
+    await service.update_snapshot(user_id=USER, db=None, snapshot_id=snapshot_id, flow_artifact=artifact)
+    item = await service.get(user_id=USER, deployment_id=str(created.id), db=None)
+    assert [(bound["snapshot_id"], bound["source_ref"]) for bound in item.provider_data["flows"]] == [
+        (snapshot_id, new_version)
+    ]
 
 
 async def test_update_snapshot_refuses_a_flow_the_deployment_does_not_serve(service):
@@ -696,6 +767,7 @@ async def test_verify_credentials_checks_the_token_against_the_organization(fly,
             ),
         )
         assert result.provider_result == {"org_slug": "acme"}
+        assert fly.app_list_queries[-1] == {"org_slug": "acme"}
         with pytest.raises(AuthenticationError):
             await service.verify_credentials(
                 user_id=USER,

@@ -32,6 +32,7 @@ export default function ProviderPicker({
             data-testid={`deployment-provider-${option.id}`}
             className={cn(
               "flex cursor-pointer items-center gap-3 rounded-lg border bg-muted p-3 transition-colors",
+              "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background",
               isSelected
                 ? "border-2 border-foreground"
                 : "border-border hover:border-muted-foreground",

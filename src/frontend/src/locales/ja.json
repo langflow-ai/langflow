@@ -698,6 +698,7 @@
   "deployments.flyDeployingDescription": "Fly.io アプリを起動し、フローを読み込んでいます。約 2 分かかります。",
   "deployments.flyDetailsTitle": "デプロイメントの詳細",
   "deployments.flyCopied": "コピーしました",
+  "deployments.flyCopyFailed": "コピーできませんでした。テキストを選択してコピーしてください。",
   "deployments.flyCopyApiKey": "API キーをコピー",
   "deployments.flyCopyCommand": "コマンドをコピー",
   "deployments.flyManageApp": "Fly.io でアプリを管理",

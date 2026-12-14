@@ -160,7 +160,15 @@ export default function AddProviderModal({
           <ProviderModalIntro
             provider={provider}
             selectedProvider={newProvider}
-            onSelectProvider={setNewProvider}
+            onSelectProvider={(next) => {
+              if (next.id === newProvider.id) return;
+              // Credentials belong to one provider. Never carry a key over to another.
+              setCredentials((prev) => ({
+                ...EMPTY_CREDENTIALS,
+                name: prev.name,
+              }));
+              setNewProvider(next);
+            }}
           />
 
           <ProviderCredentialsForm

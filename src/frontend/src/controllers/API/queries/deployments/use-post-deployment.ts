@@ -71,6 +71,9 @@ export const usePostDeployment: useMutationFunctionType<
   };
 
   return mutate(["usePostDeployment"], fn, {
+    // Creating a deployment is not idempotent: a retry after a lost response
+    // would provision a second one.
+    retry: false,
     ...options,
     onSuccess: () => {
       return queryClient.refetchQueries({ queryKey: ["useGetDeployments"] });
