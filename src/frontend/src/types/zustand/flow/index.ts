@@ -87,6 +87,7 @@ export type AutoSaveFlowType = ((flow?: FlowType) => void) & {
 };
 
 export type FlowStoreType = {
+  draftGeneration: number;
   /** True once a user-originated mutation has landed since this flow was loaded. */
   userEditedSinceLoad: boolean;
   dismissedNodes: string[];

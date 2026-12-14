@@ -54,7 +54,7 @@ import InspectionPanel from "@/pages/FlowPage/components/InspectionPanel";
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
 import { nodeColorsName } from "@/utils/styleUtils";
-import { isSupportedNodeTypes } from "@/utils/utils";
+import { cn, isSupportedNodeTypes } from "@/utils/utils";
 import ExportModal from "../../../../modals/exportModal";
 import useAlertStore from "../../../../stores/alertStore";
 import useFlowStore from "../../../../stores/flowStore";
@@ -85,6 +85,10 @@ import SelectionMenu from "../SelectionMenuComponent";
 import UpdateAllComponents from "../UpdateAllComponents";
 import { CanvasBadge } from "./components/CanvasBanner";
 import HelperLines from "./components/helper-lines";
+import VersionPreviewCanvas, {
+  previewEdgeProps,
+  previewNodeProps,
+} from "./components/VersionPreviewCanvas";
 import VersionPreviewOverlay from "./components/VersionPreviewOverlay";
 import {
   getHelperLines,
@@ -136,6 +140,9 @@ export default function Page({
   const nodes = useFlowStore((state) => state.nodes);
   const edges = useFlowStore((state) => state.edges);
   const isEmptyFlow = useRef(nodes.length === 0);
+  const isPreviewActive = useVersionPreviewStore(
+    (state) => state.previewLabel !== null,
+  );
 
   const nodesWithAriaLabel = useMemo(() => {
     // Labels are derived from the whole list at once: same-type nodes would
@@ -143,6 +150,7 @@ export default function Page({
     const ariaLabels = getNodeAriaLabels(nodes, t);
     return nodes.map((node, index) => ({
       ...node,
+      ...(isPreviewActive && previewNodeProps),
       ariaLabel: ariaLabels[index],
       // Nodes are tabbable, so a plain "group" (ReactFlow's fallback)
       // fails IBM element_tabbable_role_valid — but every widget role with
@@ -153,7 +161,7 @@ export default function Page({
       // node), permits interactive descendants, and scans clean.
       ariaRole: "application" as const,
     }));
-  }, [nodes, t]);
+  }, [nodes, t, isPreviewActive]);
 
   const getNode = useFlowStore((state) => state.getNode);
   // ReactFlow's built-in screen-reader strings (node/edge instructions via
@@ -186,16 +194,19 @@ export default function Page({
     () =>
       edges.map((edge) => ({
         ...edge,
+        ...(isPreviewActive && previewEdgeProps),
         ariaLabel: getEdgeAriaLabel(edge, getNode, t),
         // Same widget-role requirement as nodes; the edge wrapper is a
         // tabbable <g> whose ReactFlow fallback role is "group".
         ariaRole: "button" as const,
       })),
-    [edges, getNode, t],
+    [edges, getNode, t, isPreviewActive],
   );
 
-  const previewLabel = useVersionPreviewStore((s) => s.previewLabel);
-  const isPreviewActive = previewLabel !== null;
+  const previewId = useVersionPreviewStore((state) => state.previewId);
+  const previewNodes = useVersionPreviewStore((state) => state.previewNodes);
+  const previewEdges = useVersionPreviewStore((state) => state.previewEdges);
+  const showingArchive = Boolean(previewId && previewNodes && previewEdges);
   const isWelcomeOpen = useFlowBuilderWelcomeStore((state) => state.isOpen);
   const onNodesChange = useFlowStore((state) => state.onNodesChange);
   const onEdgesChange = useFlowStore((state) => state.onEdgesChange);
@@ -241,7 +252,11 @@ export default function Page({
     (state) => state.isAssistantProcessing,
   );
   const effectiveLocked =
-    isLocked || isPermissionReadOnly || isAgentWorking || isAssistantProcessing;
+    isLocked ||
+    isPermissionReadOnly ||
+    isAgentWorking ||
+    isAssistantProcessing ||
+    isPreviewActive;
 
   // Keep banner mounted during exit animation, preserve last text
   const [bannerVisible, setBannerVisible] = useState(false);
@@ -437,8 +452,6 @@ export default function Page({
   useEffect(() => {
     useFlowStore.setState({ autoSaveFlow });
     return () => {
-      // An unmounted editor no longer owns the flow being shown. Leave an
-      // autosave the version sidebar or a newer editor registered.
       if (useFlowStore.getState().autoSaveFlow === autoSaveFlow) {
         useFlowStore.setState({ autoSaveFlow: undefined });
       }
@@ -446,7 +459,7 @@ export default function Page({
   }, [autoSaveFlow]);
 
   function handleUndo(e: KeyboardEvent) {
-    if (isPreviewActive || effectiveLocked) return;
+    if (effectiveLocked) return;
     if (!isWrappedWithClass(e, "noflow")) {
       e.preventDefault();
       (e as unknown as Event).stopImmediatePropagation();
@@ -455,7 +468,7 @@ export default function Page({
   }
 
   function handleRedo(e: KeyboardEvent) {
-    if (isPreviewActive || effectiveLocked) return;
+    if (effectiveLocked) return;
     if (!isWrappedWithClass(e, "noflow")) {
       e.preventDefault();
       (e as unknown as Event).stopImmediatePropagation();
@@ -464,7 +477,7 @@ export default function Page({
   }
 
   function handleGroup(e: KeyboardEvent) {
-    if (isPreviewActive || effectiveLocked) return;
+    if (effectiveLocked) return;
     if (selectionMenuVisible) {
       e.preventDefault();
       (e as unknown as Event).stopImmediatePropagation();
@@ -473,7 +486,7 @@ export default function Page({
   }
 
   function handleDuplicate(e: KeyboardEvent) {
-    if (isPreviewActive || effectiveLocked) return;
+    if (effectiveLocked) return;
     e.preventDefault();
     e.stopPropagation();
     (e as unknown as Event).stopImmediatePropagation();
@@ -514,7 +527,7 @@ export default function Page({
   }
 
   function handleCut(e: KeyboardEvent) {
-    if (isPreviewActive || effectiveLocked) return;
+    if (effectiveLocked) return;
     if (!isWrappedWithClass(e, "noflow")) {
       e.preventDefault();
       (e as unknown as Event).stopImmediatePropagation();
@@ -525,7 +538,7 @@ export default function Page({
   }
 
   function handlePaste(e: KeyboardEvent) {
-    if (isPreviewActive || effectiveLocked) return;
+    if (effectiveLocked) return;
     if (!isWrappedWithClass(e, "noflow")) {
       e.preventDefault();
       (e as unknown as Event).stopImmediatePropagation();
@@ -543,7 +556,6 @@ export default function Page({
   }
 
   function handleDelete(e: KeyboardEvent) {
-    if (isPreviewActive) return;
     if (effectiveLocked) return;
     if (!isWrappedWithClass(e, "nodelete") && lastSelection) {
       e.preventDefault();
@@ -1020,12 +1032,12 @@ export default function Page({
         <>
           <div id="react-flow-id" className="h-full w-full bg-canvas relative">
             {!isWelcomeOpen && <MemoizedSidebarTrigger />}
-            {!view && !isWelcomeOpen && (
+            {!view && !isWelcomeOpen && !showingArchive && (
               <>
                 <MemoizedCanvasControls
                   selectedNode={selectedNode}
                   isAgentWorking={isAgentWorking}
-                  isReadOnly={isPermissionReadOnly}
+                  isReadOnly={isPermissionReadOnly || isPreviewActive}
                 />
                 {!isPreviewActive && <FlowToolbar />}
                 {inspectionPanelVisible && !effectiveLocked && (
@@ -1045,69 +1057,42 @@ export default function Page({
               edges={edgesWithAriaLabel}
               onNodesChange={onNodesChangeWithKeyboardPersistence}
               onEdgesChange={onEdgesChange}
-              onConnect={
-                effectiveLocked || isPreviewActive ? undefined : onConnectMod
-              }
+              onConnect={effectiveLocked ? undefined : onConnectMod}
               disableKeyboardA11y={false}
               ariaLabelConfig={ariaLabelConfig}
-              nodesFocusable={!effectiveLocked && !isPreviewActive}
-              edgesFocusable={!effectiveLocked && !isPreviewActive}
-              nodesDraggable={!isPreviewActive && !effectiveLocked}
-              nodesConnectable={!isPreviewActive && !effectiveLocked}
-              elementsSelectable={!isPreviewActive && !effectiveLocked}
+              nodesFocusable={!effectiveLocked}
+              edgesFocusable={!effectiveLocked}
+              nodesDraggable={!effectiveLocked}
+              nodesConnectable={!effectiveLocked}
+              elementsSelectable={!effectiveLocked}
               onInit={setReactFlowInstance}
               nodeTypes={nodeTypes}
-              onReconnect={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdate
-              }
-              onReconnectStart={
-                effectiveLocked || isPreviewActive
-                  ? undefined
-                  : onEdgeUpdateStart
-              }
-              onReconnectEnd={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdateEnd
-              }
-              onNodeDrag={
-                isPreviewActive || effectiveLocked ? undefined : onNodeDrag
-              }
-              onNodeDragStart={
-                isPreviewActive || effectiveLocked ? undefined : onNodeDragStart
-              }
+              onReconnect={effectiveLocked ? undefined : onEdgeUpdate}
+              onReconnectStart={effectiveLocked ? undefined : onEdgeUpdateStart}
+              onReconnectEnd={effectiveLocked ? undefined : onEdgeUpdateEnd}
+              onNodeDrag={effectiveLocked ? undefined : onNodeDrag}
+              onNodeDragStart={effectiveLocked ? undefined : onNodeDragStart}
               onSelectionDragStart={
-                isPreviewActive || effectiveLocked
-                  ? undefined
-                  : onSelectionDragStart
+                effectiveLocked ? undefined : onSelectionDragStart
               }
               onSelectionDragStop={
-                isPreviewActive || effectiveLocked
-                  ? undefined
-                  : onSelectionDragStop
+                effectiveLocked ? undefined : onSelectionDragStop
               }
               elevateEdgesOnSelect={false}
-              onSelectionEnd={
-                isPreviewActive || effectiveLocked ? undefined : onSelectionEnd
-              }
-              onSelectionStart={
-                isPreviewActive || effectiveLocked
-                  ? undefined
-                  : onSelectionStart
-              }
+              onSelectionEnd={effectiveLocked ? undefined : onSelectionEnd}
+              onSelectionStart={effectiveLocked ? undefined : onSelectionStart}
               connectionRadius={30}
               edgeTypes={edgeTypes}
               connectionLineComponent={ConnectionLineComponent}
-              onDragOver={
-                isPreviewActive || effectiveLocked ? undefined : onDragOver
-              }
-              onNodeDragStop={
-                isPreviewActive || effectiveLocked ? undefined : onNodeDragStop
-              }
-              onDrop={isPreviewActive || effectiveLocked ? undefined : onDrop}
+              onDragOver={effectiveLocked ? undefined : onDragOver}
+              onNodeDragStop={effectiveLocked ? undefined : onNodeDragStop}
+              onDrop={effectiveLocked ? undefined : onDrop}
               onSelectionChange={onSelectionChange}
               deleteKeyCode={[]}
               fitView={isEmptyFlow.current ? false : true}
               fitViewOptions={FIT_VIEW_OPTIONS}
-              className="theme-attribution"
+              className={cn("theme-attribution", showingArchive && "opacity-0")}
+              inert={showingArchive}
               tabIndex={effectiveLocked ? -1 : undefined}
               minZoom={MIN_ZOOM}
               maxZoom={MAX_ZOOM}
@@ -1132,6 +1117,14 @@ export default function Page({
               </div>
               {helperLineEnabled && <HelperLines helperLines={helperLines} />}
             </ReactFlow>
+            {previewId && previewNodes && previewEdges && (
+              <VersionPreviewCanvas
+                key={previewId}
+                nodes={previewNodes}
+                edges={previewEdges}
+                showControls={!view && !isWelcomeOpen}
+              />
+            )}
             <FlowBuildingComponent />
             {bannerVisible && (
               <div

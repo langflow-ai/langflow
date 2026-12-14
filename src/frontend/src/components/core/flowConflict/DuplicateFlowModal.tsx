@@ -18,7 +18,6 @@ import {
   attachTheirFlow,
   refreshConflictState,
 } from "@/hooks/flows/conflict-actions";
-import { editableDraftGraph } from "@/hooks/flows/editable-draft-graph";
 import { useTakeLatestVersion } from "@/hooks/flows/use-take-latest-version";
 import useAlertStore from "@/stores/alertStore";
 import useAuthStore from "@/stores/authStore";
@@ -115,8 +114,9 @@ export function DuplicateFlowModal() {
   const { theirChanges, myGroups, theirGroups, contested, theirGraph } =
     useMemo(() => {
       const baseFlow = useFlowsManagerStore.getState().currentFlow;
+      const live = useFlowStore.getState();
       const base = baseFlow?.data ?? null;
-      const mine = editableDraftGraph();
+      const mine = { nodes: live.nodes, edges: live.edges };
       const theirs = conflict?.theirFlow?.data ?? null;
       const flowId = conflict?.flowId;
 
@@ -233,15 +233,18 @@ export function DuplicateFlowModal() {
   };
 
   const buildMerged = () => {
+    const { nodes, edges, reactFlowInstance } = useFlowStore.getState();
     const merged = applySelectedChanges(
-      editableDraftGraph(),
+      { nodes, edges },
       theirGraph,
       theirChanges,
       selected,
     );
-    const viewport = useFlowStore
-      .getState()
-      .reactFlowInstance?.getViewport() ?? { x: 0, y: 0, zoom: 1 };
+    const viewport = reactFlowInstance?.getViewport() ?? {
+      x: 0,
+      y: 0,
+      zoom: 1,
+    };
     return { ...merged, viewport };
   };
 

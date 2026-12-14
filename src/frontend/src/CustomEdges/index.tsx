@@ -88,23 +88,29 @@ export const DefaultEdge = memo(function DefaultEdge({
     }
   });
 
+  const path = targetHandleObject.output_types ? edgePathLoop : edgePath;
+  const edge = (
+    <BaseEdge
+      path={path}
+      strokeDasharray={targetHandleObject.output_types ? "5 5" : "0"}
+      {...domSafeProps}
+      data-animated={animated ? "true" : "false"}
+      data-selectable={selectable ? "true" : "false"}
+      data-deletable={deletable ? "true" : "false"}
+      data-selected={selected ? "true" : "false"}
+    />
+  );
+
+  if (deletable === false) return edge;
+
   return (
     <>
-      <BaseEdge
-        path={targetHandleObject.output_types ? edgePathLoop : edgePath}
-        strokeDasharray={targetHandleObject.output_types ? "5 5" : "0"}
-        {...domSafeProps}
-        data-animated={animated ? "true" : "false"}
-        data-selectable={selectable ? "true" : "false"}
-        data-deletable={deletable ? "true" : "false"}
-        data-selected={selected ? "true" : "false"}
-      />
-
+      {edge}
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <path
             className="react-flow__edge-interaction"
-            d={targetHandleObject.output_types ? edgePathLoop : edgePath}
+            d={path}
             strokeOpacity={0}
             strokeWidth={20}
             fill="none"

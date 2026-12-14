@@ -546,6 +546,24 @@ describe("a flow moved into the project after this tab opened it", () => {
     openFlow();
   });
 
+  it("retries an edit refused by our own project rewrite without another keystroke", async () => {
+    server.settings.folder_id = "project-1";
+    const applying = applyHeld();
+    await applying.whileSaving();
+    typeIntoPrompt("Mine");
+    await saveNow();
+    expect(useFlowConflictStore.getState().conflict?.currentToken).toBe(
+      token(),
+    );
+
+    await applying.release();
+
+    await waitFor(() => expect(onServer("Prompt-1", "template")).toBe("Mine"));
+    expect(onServer("Agent-1", "n_messages")).toBe(7);
+    expect(server.settings.folder_id).toBe("project-1");
+    noConflict();
+  });
+
   it("keeps the new setting through the next save", async () => {
     server.settings.folder_id = "project-1";
     await apply();

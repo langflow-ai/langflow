@@ -6,7 +6,6 @@ import useAuthStore from "@/stores/authStore";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type {
   AllNodeType,
   FlowGraph,
@@ -130,14 +129,12 @@ const mergeIntoDraft = (
         (node, path) => isKept(node, path) && !!keepsEdit?.(node, path),
       ).graph,
   );
-  if (useVersionPreviewStore.getState().previewId === null) {
-    const { graph } = applyGraphChange(
-      { nodes: live.nodes, edges: live.edges },
-      rewrite.change,
-      isKept,
-    );
-    live.setNodesAndEdges(graph.nodes, graph.edges, { autoSave: false });
-  }
+  const { graph } = applyGraphChange(
+    { nodes: live.nodes, edges: live.edges },
+    rewrite.change,
+    isKept,
+  );
+  live.setNodesAndEdges(graph.nodes, graph.edges, { autoSave: false });
   const beforeRefresh = manager.flowBeforeHeaderRefresh;
   const refreshedSettings = beforeRefresh
     ? pick(baseline, unchangedFlowSettings(draft, beforeRefresh))
@@ -185,14 +182,15 @@ const settleRewrite = async (
   const currentUserId = useAuthStore.getState().userData?.id ?? null;
   const { conflict, clearConflict } = useFlowConflictStore.getState();
   const baselineToken = baseline.version_token ?? null;
-  if (conflict?.flowId === flowId) {
-    const isOwnWrite =
-      conflict.currentToken === rewrite.version_token &&
-      (conflict.expectedToken ?? null) === baselineToken;
-    if (!isOwnWrite) {
-      await attachTheirFlow(flowId, deadline);
-      return 0;
-    }
+  const refusedByRewrite =
+    conflict?.flowId === flowId &&
+    conflict.currentToken === rewrite.version_token &&
+    (conflict.expectedToken ?? null) === baselineToken;
+  if (conflict?.flowId === flowId && !refusedByRewrite) {
+    await attachTheirFlow(flowId, deadline);
+    return 0;
+  }
+  if (refusedByRewrite) {
     clearConflict();
     clearConflictDraft(currentUserId, flowId);
   }
@@ -214,6 +212,15 @@ const settleRewrite = async (
   const check = await checkFlowVersion(flowId, currentUserId, deadline);
   if (check.outcome === "current") {
     mergeFlowSettings(baseline, applied, check.state);
+    const live = useFlowStore.getState();
+    if (
+      refusedByRewrite &&
+      live.userEditedSinceLoad &&
+      live.currentFlow?.id === flowId &&
+      live.currentFlow.version_token === rewrite.version_token
+    ) {
+      live.autoSaveFlow?.();
+    }
   }
   return keptFields;
 };

@@ -10,7 +10,10 @@ jest.mock("lodash", () => ({
 
 jest.mock("@/stores/flowStore", () => ({
   __esModule: true,
-  default: jest.fn(),
+  default: Object.assign(
+    (selector: (state: unknown) => unknown) => selector({ draftGeneration: 1 }),
+    { getState: () => ({ draftGeneration: 1 }) },
+  ),
 }));
 
 import useHandleNodeClass from "../use-handle-node-class";

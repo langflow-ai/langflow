@@ -18,7 +18,6 @@ import {
   fetchAndAdoptServerVersion,
   registerConflictState,
 } from "./conflict-actions";
-import { editableDraftGraph } from "./editable-draft-graph";
 import { FlowSaveBlockedError } from "./save-blocked-error";
 import {
   buildFlowUpdatePayload,
@@ -195,8 +194,7 @@ const useSaveFlow = () => {
       setSaveLoading(true);
 
       const flowData = currentFlow?.data;
-      const { nodes, edges } = editableDraftGraph();
-      const reactFlowInstance = useFlowStore.getState().reactFlowInstance;
+      const { nodes, edges, reactFlowInstance } = useFlowStore.getState();
 
       return new Promise<void>((resolve, reject) => {
         if (currentFlow) {
@@ -309,15 +307,12 @@ const useSaveFlow = () => {
                 // check.
                 const liveState = useFlowStore.getState();
                 const liveFlow = liveState.currentFlow;
-                const draft = editableDraftGraph();
-                const draftMatches =
-                  draft.nodes === nodes && draft.edges === edges;
                 const canvasMatches =
                   liveState.nodes === nodes && liveState.edges === edges;
                 if (
                   liveState.onFlowPage &&
                   liveFlow?.id === updatedFlow.id &&
-                  (draftMatches || canvasMatches) &&
+                  canvasMatches &&
                   "data" in updatePayload
                 ) {
                   setCurrentFlow(updatedFlow);

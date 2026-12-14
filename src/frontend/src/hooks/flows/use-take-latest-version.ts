@@ -7,7 +7,6 @@ import useAuthStore from "@/stores/authStore";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import { clearConflictDraft } from "@/utils/conflict-draft";
-import { editableDraftGraph } from "./editable-draft-graph";
 
 /**
  * Give up your own edits and take the server's version, keeping yours recoverable.
@@ -28,7 +27,8 @@ export function useTakeLatestVersion() {
   const captureMyCanvas = () => {
     const live = useFlowStore.getState();
     return {
-      ...editableDraftGraph(),
+      nodes: live.nodes,
+      edges: live.edges,
       viewport: live.reactFlowInstance?.getViewport() ?? {
         x: 0,
         y: 0,

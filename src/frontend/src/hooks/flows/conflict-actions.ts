@@ -4,11 +4,9 @@ import { getURL } from "@/controllers/API/helpers/constants";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { FlowType, FlowVersionRead } from "@/types/flow";
 import { type ConflictDraft, saveConflictDraft } from "@/utils/conflict-draft";
 import { processFlows } from "@/utils/reactflowUtils";
-import { editableDraftGraph } from "./editable-draft-graph";
 import { flowSettingKeys, unchangedFlowSettings } from "./save-payload";
 import { waitForSaveRequest } from "./save-queue";
 
@@ -49,7 +47,6 @@ export const adoptServerVersion = (
   const adopted = cloneDeep(serverFlow);
   processFlows([adopted]);
   const manager = useFlowsManagerStore.getState();
-  const preview = useVersionPreviewStore.getState();
   const draft = useFlowStore.getState().currentFlow;
   manager.clearHistory(adopted.id);
   manager.setCurrentFlow(adopted);
@@ -66,17 +63,6 @@ export const adoptServerVersion = (
         .getState()
         .setCurrentFlow({ ...adopted, ...pick(draft, edited) });
     }
-  }
-  if (
-    manager.currentFlowId === adopted.id &&
-    preview.previewId !== null &&
-    preview.previewNodes &&
-    preview.previewEdges
-  ) {
-    useFlowStore.setState({
-      nodes: preview.previewNodes,
-      edges: preview.previewEdges,
-    });
   }
 };
 
@@ -152,7 +138,7 @@ export const persistConflictDraft = (
     currentUserId,
     {
       ...liveFlow,
-      data: { ...liveFlow.data, ...editableDraftGraph() },
+      data: { ...liveFlow.data, nodes: live.nodes, edges: live.edges },
     } as FlowType,
     builtOnToken,
     builtOn,

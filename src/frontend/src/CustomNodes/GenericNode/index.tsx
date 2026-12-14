@@ -342,17 +342,21 @@ function GenericNode({
     return { shownOutputs, hiddenOutputs };
   }, [data.node?.outputs]);
 
-  const [selectedOutput, setSelectedOutput] = useState<OutputFieldType | null>(
-    () =>
-      data.node?.outputs?.find(
-        (output) => output.name === data?.selected_output,
-      ) || null,
-  );
+  const selectedOutput = useMemo(() => {
+    const outputs = data.node?.outputs ?? [];
+    if (data.selected_output) {
+      return outputs.find((output) => output.name === data.selected_output);
+    }
+    const choices = outputs.filter((output) => !output.group_outputs);
+    if (choices.length > 1) {
+      return outputs.find((output) => output.selected) ?? choices[0];
+    }
+    return null;
+  }, [data.node?.outputs, data.selected_output]);
 
   const handleSelectOutput = useCallback(
     (output: OutputFieldType | null) => {
       if (isReadOnly || !output) return;
-      setSelectedOutput(output);
 
       setEdges((eds) => {
         return eds.map((edge) => {
@@ -411,33 +415,10 @@ function GenericNode({
   );
 
   useEffect(() => {
-    if (
-      data?.selected_output ||
-      (data?.node?.outputs?.filter((output) => !output.group_outputs)?.length ??
-        0) <= 1
-    )
-      return;
-    const defaultOutput =
-      data.node?.outputs?.find((output) => output.selected) ??
-      data.node?.outputs?.find((output) => !output.group_outputs) ??
-      null;
-    handleSelectOutput(defaultOutput);
-  }, [data.node?.outputs, data?.selected_output, handleSelectOutput]);
-
-  // Sync local `selectedOutput` state when `data.selected_output` is mutated
-  // from outside the component (e.g. the agentic flow_builder updating the
-  // dropdown after wiring a non-default output). Without this the local state
-  // stays at the initial value captured by `useState(...)` and the dropdown
-  // never reflects programmatic changes.
-  useEffect(() => {
-    const newSelected =
-      data.node?.outputs?.find(
-        (output) => output.name === data?.selected_output,
-      ) || null;
-    if (newSelected?.name !== selectedOutput?.name) {
-      setSelectedOutput(newSelected);
+    if (!data.selected_output && selectedOutput && !isReadOnly) {
+      handleSelectOutput(selectedOutput);
     }
-  }, [data?.selected_output, data.node?.outputs, selectedOutput?.name]);
+  }, [data.selected_output, selectedOutput, isReadOnly, handleSelectOutput]);
 
   const [hasChangedNodeDescription, setHasChangedNodeDescription] =
     useState(false);
@@ -833,4 +814,28 @@ function GenericNode({
   );
 }
 
-export default memo(GenericNode);
+const MemoizedGenericNode = memo(GenericNode);
+
+export function CanvasGenericNode({
+  id,
+  selected,
+}: {
+  id: string;
+  selected: boolean;
+}) {
+  const draftGeneration = useFlowStore((state) => state.draftGeneration);
+  const data = useFlowStore((state) => {
+    const node = state.getNode(id);
+    return node?.type === "genericNode" ? node.data : null;
+  });
+  if (!data) return null;
+  return (
+    <MemoizedGenericNode
+      key={draftGeneration}
+      data={data}
+      selected={selected}
+    />
+  );
+}
+
+export default MemoizedGenericNode;

@@ -10,6 +10,7 @@ import { refreshAllModelInputs } from "@/services/refresh-model-inputs";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { EdgeType } from "@/types/flow";
 import { readConflictDraft } from "@/utils/conflict-draft";
 import { scapedJSONStringfy } from "@/utils/reactflowUtils";
@@ -27,6 +28,7 @@ import {
   component,
   connection,
   editWithUndoStep,
+  fieldOf,
   flowReads,
   holdNext,
   load,
@@ -669,9 +671,14 @@ describe("version history previewed while the project save runs", () => {
     });
   };
 
+  const onPreview = (id: string, field: string) =>
+    fieldOf(useVersionPreviewStore.getState().previewNodes ?? [], id, field);
   const previewV1 = async (history: ReturnType<typeof openHistory>) => {
     act(() => history.result.current.handleSelectEntry("v1"));
-    await waitFor(() => expect(onCanvas("Prompt-1", "template")).toBe("Old"));
+    await waitFor(() =>
+      expect(useVersionPreviewStore.getState().previewId).toBe("v1"),
+    );
+    expect(onPreview("Prompt-1", "template")).toBe("Old");
   };
   const openHistory = () =>
     renderHook(() => useFlowVersionSidebar("agent"), {
@@ -721,7 +728,9 @@ describe("version history previewed while the project save runs", () => {
 
       await save.release();
       await act(() => queueTail("agent"));
-      expect(onCanvas("Agent-1", "n_messages")).toBe(3);
+      expect(onPreview("Agent-1", "n_messages")).toBe(3);
+      expect(onCanvas("Agent-1", "n_messages")).toBe(7);
+      expect(onCanvas("Prompt-1", "template")).toBe("Hello");
       history.unmount();
 
       await landed("Hello");
@@ -749,7 +758,8 @@ describe("version history previewed while the project save runs", () => {
 
     await save.release();
 
-    expect(onCanvas("Prompt-1", "template")).toBe("Old");
+    expect(onPreview("Prompt-1", "template")).toBe("Old");
+    expect(onCanvas("Prompt-1", "template")).toBe("Theirs");
     act(() => history.result.current.handleSelectEntry(CURRENT_DRAFT_ID));
     expect(onCanvas("Prompt-1", "template")).toBe("Theirs");
     history.unmount();
@@ -768,7 +778,8 @@ describe("version history previewed while the project save runs", () => {
 
     await save.release();
 
-    expect(onCanvas("Prompt-1", "template")).toBe("Old");
+    expect(onPreview("Prompt-1", "template")).toBe("Old");
+    expect(onCanvas("Prompt-1", "template")).toBe("Mine");
     expect(useFlowConflictStore.getState().conflict?.currentToken).toBe(
       token(),
     );
@@ -798,7 +809,10 @@ describe("version history previewed while the project save runs", () => {
     await act(async () => {
       history.result.current.handleDelete(history.result.current.versions![0]);
     });
-    await waitFor(() => expect(onCanvas("Prompt-1", "template")).toBe("Hello"));
+    await waitFor(() =>
+      expect(useVersionPreviewStore.getState().previewId).toBeNull(),
+    );
+    expect(onCanvas("Prompt-1", "template")).toBe("Hello");
     expect(onCanvas("Agent-1", "n_messages")).toBe(7);
     history.unmount();
 
@@ -827,7 +841,7 @@ describe("version history previewed while the project save runs", () => {
   );
 
   it.each(["before", "during"])(
-    "saves the draft when a model refresh starts %s a preview and finishes in it",
+    "refreshes only the draft when a model request starts %s preview and finishes in it",
     async (timing) => {
       const provider = component("Model-1", "model", model("OpenAI"));
       nodeData([provider], "Model-1").template.model.type = "model";
@@ -847,17 +861,23 @@ describe("version history previewed while the project save runs", () => {
 
       offerModels(model("Groq"));
       const reply = holdNext("post", /\/custom_component\/update/, "after");
-      const refresh = refreshAllModelInputs(undefined, { silent: true });
+      const refresh = refreshAllModelInputs(undefined, {
+        silent: true,
+        origin: "load",
+      });
       await reply.held;
       if (timing === "before") await previewV1(history);
       reply.release();
-      await refresh;
+      await act(() => refresh);
+      expect(onCanvas("Model-1", "model")).toEqual(model("Groq"));
+      expect(onPreview("Model-1", "model")).toEqual(model("OpenAI"));
       await act(() => save());
-      expect(onCanvas("Prompt-1", "template")).toBe("Old");
+      expect(onPreview("Prompt-1", "template")).toBe("Old");
+      expect(onCanvas("Prompt-1", "template")).toBe("Typed");
       history.unmount();
 
       await landed("Typed");
-      expect(onServer("Model-1", "model")).toEqual(model("OpenAI"));
+      expect(onServer("Model-1", "model")).toEqual(model("Groq"));
     },
   );
 

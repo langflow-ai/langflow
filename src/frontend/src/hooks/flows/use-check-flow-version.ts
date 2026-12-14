@@ -15,7 +15,6 @@ import {
   readFlowVersionState,
   registerConflictState,
 } from "./conflict-actions";
-import { editableDraftGraph } from "./editable-draft-graph";
 import { graphOf } from "./save-payload";
 import { waitForSaveRequest } from "./save-queue";
 
@@ -102,7 +101,7 @@ export const settleNewerVersion = async (
 
   const draftMatchesSavedGraph = sameValue(
     graphWithoutBuildVersion(baseline.data),
-    graphWithoutBuildVersion(editableDraftGraph()),
+    graphWithoutBuildVersion(live),
   );
   if (
     draftMatchesSavedGraph &&

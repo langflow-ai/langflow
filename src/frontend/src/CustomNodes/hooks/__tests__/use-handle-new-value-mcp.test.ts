@@ -27,8 +27,11 @@ jest.mock("@/stores/flowsManagerStore", () => ({
 }));
 jest.mock("@/stores/flowStore", () => ({
   __esModule: true,
-  default: (selector: (state: unknown) => unknown) =>
-    selector({ setNode: mockSetNode }),
+  default: Object.assign(
+    (selector: (state: unknown) => unknown) =>
+      selector({ setNode: mockSetNode, draftGeneration: 1 }),
+    { getState: () => ({ draftGeneration: 1 }) },
+  ),
 }));
 
 import useHandleOnNewValue from "../use-handle-new-value";

@@ -11,6 +11,7 @@ import i18n from "../../i18n";
 import { updateHiddenOutputs } from "./update-hidden-outputs";
 
 const debouncedFunctions = new Map<string, ReturnType<typeof debounce>>();
+let refreshGeneration: number | undefined;
 
 const getNodeTemplate = (nodeId: string): APITemplateType | undefined => {
   const currentNode = useFlowStore
@@ -137,6 +138,13 @@ export const mutateTemplate = async (
   toolMode?: boolean,
   isRefresh?: boolean,
 ) => {
+  const { draftGeneration } = useFlowStore.getState();
+  if (refreshGeneration !== draftGeneration) {
+    for (const pending of debouncedFunctions.values()) pending.cancel();
+    debouncedFunctions.clear();
+    lastAppliedValues.clear();
+    refreshGeneration = draftGeneration;
+  }
   // Per-parameter keys keep one field's refresh from cancelling another's on mount.
   const debounceKey = parameterName ? `${nodeId}-${parameterName}` : nodeId;
   if (!debouncedFunctions.has(debounceKey)) {
@@ -159,6 +167,8 @@ export const mutateTemplate = async (
           toolMode?: boolean,
           isRefresh?: boolean,
         ) => {
+          if (draftGeneration !== useFlowStore.getState().draftGeneration)
+            return;
           try {
             const newNode = cloneDeep(node);
             const newTemplate = await postTemplateValue.mutateAsync({
@@ -168,6 +178,8 @@ export const mutateTemplate = async (
               tool_mode: toolMode ?? node.tool_mode,
               is_refresh: isRefresh ?? false,
             });
+            if (draftGeneration !== useFlowStore.getState().draftGeneration)
+              return;
             if (newTemplate && !isStaleForNode(nodeId, node)) {
               newNode.template = keepUserEdits(
                 nodeId,
@@ -193,6 +205,8 @@ export const mutateTemplate = async (
             }
             callback?.();
           } catch (e) {
+            if (draftGeneration !== useFlowStore.getState().draftGeneration)
+              return;
             const error = e as ResponseErrorDetailAPI;
             // LE-2045: the fallback below identifies nothing, so a client-side
             // throw is otherwise indistinguishable from a failed request.
