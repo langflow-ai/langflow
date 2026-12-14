@@ -620,6 +620,7 @@ module.exports = {
             "Components/bundles-perplexity",
             "Components/bundles-pgvector",
             "Components/bundles-pinecone",
+            "Components/bundles-pipeworx",
             "Components/bundles-plivo",
             "Components/bundles-popnow",
             "Components/bundles-qdrant",

@@ -521,6 +521,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Perplexity", name: "perplexity", icon: "Perplexity" },
   { display_name: "pgvector", name: "pgvector", icon: "cpu" },
   { display_name: "Pinecone", name: "pinecone", icon: "Pinecone" },
+  { display_name: "Pipeworx", name: "pipeworx", icon: "Plug" },
   { display_name: "Plivo", name: "plivo", icon: "Plivo" },
   { display_name: "PopNow", name: "popnow", icon: "PopNow" },
   { display_name: "Qdrant", name: "qdrant", icon: "Qdrant" },
