@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 
 use crate::json::serialize;
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 use sha2::{Digest, Sha256};
 
 use crate::flow::edge_handle::{HANDLE_KEYS, parse_handle};
@@ -67,7 +67,7 @@ impl HashWriter {
 }
 
 /// Write a stored string as JSON text.
-fn write_string(value: &FlowStr, out: &mut HashWriter) {
+fn write_string(value: &FlowString, out: &mut HashWriter) {
     value.write(&mut out.buf);
 }
 
@@ -84,7 +84,7 @@ fn write_canonical(value: &FlowValue, out: &mut HashWriter) {
         FlowValue::String(string) => write_string(string, out),
         FlowValue::Array(items) => write_list(out, (b'[', b']'), items, write_canonical),
         FlowValue::Object(map) => {
-            let write_entry = |(key, value): (&FlowStr, &FlowValue), out: &mut HashWriter| {
+            let write_entry = |(key, value): (&FlowString, &FlowValue), out: &mut HashWriter| {
                 write_string(key, out);
                 out.put(b":");
                 write_canonical(value, out);
@@ -93,7 +93,7 @@ fn write_canonical(value: &FlowValue, out: &mut HashWriter) {
             if map.keys().is_sorted_by(|a, b| a.as_str() < b.as_str()) {
                 write_list(out, (b'{', b'}'), map.iter(), write_entry);
             } else {
-                let mut entries: Vec<(&FlowStr, &FlowValue)> = map.iter().collect();
+                let mut entries: Vec<(&FlowString, &FlowValue)> = map.iter().collect();
                 entries.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
                 write_list(out, (b'{', b'}'), entries, write_entry);
             }
@@ -130,7 +130,7 @@ pub(super) enum HashPart<'a> {
 }
 
 /// An object's members in canonical form, in no order.
-type HashParts<'a> = Vec<(FlowStr, HashPart<'a>)>;
+type HashParts<'a> = Vec<(FlowString, HashPart<'a>)>;
 
 /// An edge as a graph holds it: an item of its list, or a loaded edge's object.
 #[derive(Debug, Clone, Copy)]

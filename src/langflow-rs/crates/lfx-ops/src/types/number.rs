@@ -1,4 +1,4 @@
-//! [`Number`]: this crate's
+//! [`FlowNumber`]: this crate's
 //! representation of a deserialized
 //! number from a flow json.
 
@@ -6,7 +6,7 @@ use std::fmt;
 
 /// representation of a JSON number
 #[derive(Debug, Clone)]
-pub struct Number(N);
+pub struct FlowNumber(N);
 
 #[derive(Debug, Clone)]
 enum N {
@@ -15,7 +15,7 @@ enum N {
     Float(f64),
 }
 
-impl PartialEq for Number {
+impl PartialEq for FlowNumber {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (N::Int(a), N::Int(b)) => a == b,
@@ -27,11 +27,11 @@ impl PartialEq for Number {
     }
 }
 
-impl Number {
+impl FlowNumber {
     /// A double as a number.
     #[must_use]
-    pub fn from_f64(value: f64) -> Number {
-        Number(N::Float(value))
+    pub fn from_f64(value: f64) -> FlowNumber {
+        FlowNumber(N::Float(value))
     }
 
     /// The number as an `i64`, when it is an integer that one holds.
@@ -77,31 +77,31 @@ impl Number {
     }
 }
 
-impl From<i64> for Number {
+impl From<i64> for FlowNumber {
     fn from(int: i64) -> Self {
-        Number(N::Int(int))
+        FlowNumber(N::Int(int))
     }
 }
 
-impl From<u64> for Number {
+impl From<u64> for FlowNumber {
     fn from(int: u64) -> Self {
         i64::try_from(int).map_or(Self(N::Uint(int)), Self::from)
     }
 }
 
-impl From<i32> for Number {
+impl From<i32> for FlowNumber {
     fn from(int: i32) -> Self {
         Self::from(i64::from(int))
     }
 }
 
-impl From<u32> for Number {
+impl From<u32> for FlowNumber {
     fn from(int: u32) -> Self {
         Self::from(i64::from(int))
     }
 }
 
-impl From<usize> for Number {
+impl From<usize> for FlowNumber {
     fn from(int: usize) -> Self {
         Self::from(int as u64)
     }
@@ -110,7 +110,7 @@ impl From<usize> for Number {
 /// The number's JSON text: integers in full, and doubles in the
 /// shortest form that reads back as the same double (`1.0`,
 /// `1e300`). NaN and Infinity are `null`, as Langflow's API writes them.
-impl fmt::Display for Number {
+impl fmt::Display for FlowNumber {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
             N::Int(int) => write!(f, "{int}"),

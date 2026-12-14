@@ -4,7 +4,7 @@
 use std::str::FromStr;
 
 use crate::json::pointer::{PathPart, resolve};
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 use crate::map::hash::HashSet;
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue, missing, read, unexpected};
@@ -86,7 +86,7 @@ impl FromFlowValue for Operation {
 /// Fail when an id repeats in one operation. For example, the
 /// second of two nodes `a` fails with
 /// `[1].id: repeats the id 'a'`.
-fn no_repeated_ids<'a>(ids: impl Iterator<Item = &'a FlowStr>) -> Result<(), DeserializeError> {
+fn no_repeated_ids<'a>(ids: impl Iterator<Item = &'a FlowString>) -> Result<(), DeserializeError> {
     let mut seen = HashSet::default();
     for (index, id) in ids.enumerate() {
         if !seen.insert(id) {
@@ -139,7 +139,7 @@ impl FromFlowValue for FieldUpdate {
                 return Err(DeserializeError::new("must be set_field or delete_field").at_key("op"));
             }
         };
-        let mut id: Option<FlowStr> = None;
+        let mut id: Option<FlowString> = None;
         let mut path: Option<NodePath> = None;
         let mut written = None;
         for (name, value) in object {
@@ -231,7 +231,7 @@ mod text {
         no_repeated_ids, no_repeated_paths,
     };
     use crate::flow::deserialize::FromFlowValue;
-    use crate::json::{Builder, FlowStr, FlowValue, FlowValueVisitor};
+    use crate::json::{Builder, FlowString, FlowValue, FlowValueVisitor};
     use crate::json::{Interner, deserialize::StringSeed};
 
     /// Any failure: the caller reads the text the general way.
@@ -464,10 +464,10 @@ mod text {
 
     struct Ids;
     impl<'de> DeserializeSeed<'de> for Ids {
-        type Value = Vec<FlowStr>;
-        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<FlowStr>, D::Error> {
+        type Value = Vec<FlowString>;
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<FlowString>, D::Error> {
             d.deserialize_seq(List(|reader: &mut dyn ItemReader<'de>| {
-                reader.text().map(FlowStr::from)
+                reader.text().map(FlowString::from)
             }))
         }
     }
@@ -558,7 +558,9 @@ mod text {
                     _ => return Err(bail()),
                 }
             }
-            let id = id.filter(|id: &FlowStr| !id.is_empty()).ok_or_else(bail)?;
+            let id = id
+                .filter(|id: &FlowString| !id.is_empty())
+                .ok_or_else(bail)?;
             let path = NodePath::try_from(path.ok_or_else(bail)?).map_err(|_| bail())?;
             let change = match (op.as_deref(), value) {
                 (Some("set_field"), Some(value)) => Change::Set(value),

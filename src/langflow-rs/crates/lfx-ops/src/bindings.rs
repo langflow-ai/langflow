@@ -5,7 +5,7 @@
 
 use crate::flow_value;
 use crate::json::serialize;
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 
 use crate::compare;
 use crate::flow::deserialize::FromFlowValue;
@@ -465,7 +465,7 @@ pub fn edge_fixes(read: Input<'_>, shown: Input<'_>) -> BindingResult<FlowValue>
 ///
 /// The inputs do not parse, or `edge_ids` is not a list of strings.
 pub fn fixes_for_edges(fixes: Input<'_>, edge_ids: Input<'_>) -> BindingResult<FlowValue> {
-    let ids: Vec<FlowStr> = list(edge_ids, "edge_ids")?;
+    let ids: Vec<FlowString> = list(edge_ids, "edge_ids")?;
     Ok(operations_json(restore::fixes_for_edges(
         &operations(fixes)?,
         &ids,

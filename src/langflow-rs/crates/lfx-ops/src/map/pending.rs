@@ -1,7 +1,7 @@
 //! [`PendingMap`]:
 
 use super::ordered::OrderedMap;
-use crate::types::FlowStr;
+use crate::types::FlowString;
 
 /// When `GraphState` commits or discards a batch of node and edge
 /// operations, [`PendingMap`] empties `pending` and `PendingFieldWrites`
@@ -109,7 +109,7 @@ impl<V: Clone> PendingMap<V> {
     }
 
     /// Add a value, or replace the value of the same key.
-    pub fn insert<K: AsRef<str> + Into<FlowStr>>(&mut self, key: K, value: V) {
+    pub fn insert<K: AsRef<str> + Into<FlowString>>(&mut self, key: K, value: V) {
         self.pending.insert(key.into(), Write::Set(value));
     }
 

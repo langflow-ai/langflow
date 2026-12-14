@@ -12,7 +12,7 @@
 
 mod field;
 
-use crate::json::{FlowStr, FlowValue};
+use crate::json::{FlowString, FlowValue};
 use crate::map::hash::IndexSet;
 
 use crate::flow::edge::Edge;
@@ -173,7 +173,7 @@ impl GraphState {
         &mut self,
         update: &FieldUpdate,
         before: Option<&FlowValue>,
-    ) -> Result<IndexSet<FlowStr>> {
+    ) -> Result<IndexSet<FlowString>> {
         let node_id = update.id.as_str();
         let graph = &self.graph;
         let removed = removed_endpoints(
@@ -194,8 +194,8 @@ impl GraphState {
             .collect())
     }
 
-    fn delete_nodes(&mut self, ids: &[FlowStr], report: &mut Report) -> Result<()> {
-        let ids: IndexSet<&FlowStr> = ids.iter().collect();
+    fn delete_nodes(&mut self, ids: &[FlowString], report: &mut Report) -> Result<()> {
+        let ids: IndexSet<&FlowString> = ids.iter().collect();
         for id in &ids {
             if !self.is_base_node(id) {
                 bail!(
@@ -213,9 +213,9 @@ impl GraphState {
     /// edges, which stay: apply removes them, and replay does not.
     pub(crate) fn remove_nodes(
         &mut self,
-        ids: &IndexSet<&FlowStr>,
+        ids: &IndexSet<&FlowString>,
         report: &mut Report,
-    ) -> IndexSet<FlowStr> {
+    ) -> IndexSet<FlowString> {
         let mut removed = Vec::new();
         let mut changed = false;
         let mut removed_nodes = Vec::new();
@@ -294,7 +294,7 @@ impl GraphState {
     }
 
     /// Delete the edges among `ids` that exist.
-    pub(crate) fn delete_edges(&mut self, ids: &[FlowStr], report: &mut Report) {
+    pub(crate) fn delete_edges(&mut self, ids: &[FlowString], report: &mut Report) {
         self.remove_edges(ids, report);
     }
 
@@ -302,7 +302,7 @@ impl GraphState {
     /// a `delete_edges`.
     fn remove_edges<'i>(
         &mut self,
-        ids: impl IntoIterator<Item = &'i FlowStr>,
+        ids: impl IntoIterator<Item = &'i FlowString>,
         report: &mut Report,
     ) {
         let mut removed = Vec::new();

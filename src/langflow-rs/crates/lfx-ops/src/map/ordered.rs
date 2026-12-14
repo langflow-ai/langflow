@@ -17,13 +17,13 @@ use hashbrown::HashTable;
 use hashbrown::hash_table;
 
 use crate::map::hash::State;
-use crate::types::FlowStr;
+use crate::types::FlowString;
 
 /// Map preserving insert order.
 /// Deleted `Entry`s stay in `data`
 /// until they outnumber non-deleted `Entry`s.
 #[derive(Debug, Clone)]
-pub(crate) struct OrderedMap<V, K = FlowStr> {
+pub(crate) struct OrderedMap<V, K = FlowString> {
     /// The map's actual data
     data: Vec<Entry<V, K>>,
     /// Stores values
@@ -212,8 +212,8 @@ impl<V, K> OrderedMap<V, K> {
     }
 }
 
-impl<V> FromIterator<(FlowStr, V)> for OrderedMap<V> {
-    fn from_iter<I: IntoIterator<Item = (FlowStr, V)>>(entries: I) -> Self {
+impl<V> FromIterator<(FlowString, V)> for OrderedMap<V> {
+    fn from_iter<I: IntoIterator<Item = (FlowString, V)>>(entries: I) -> Self {
         let mut positions = Self::new();
         for (key, value) in entries {
             positions.insert(key, value);
@@ -229,11 +229,11 @@ mod tests {
     #[test]
     fn compaction_keeps_small_maps_indexed_and_preserves_insertion_order() {
         let mut map = OrderedMap::new();
-        map.insert(FlowStr::from("a"), 1);
+        map.insert(FlowString::from("a"), 1);
         assert_eq!(map.index.len(), 1);
-        map.insert(FlowStr::from("b"), 2);
+        map.insert(FlowString::from("b"), 2);
         assert_eq!(map.remove("a"), Some(1));
-        map.insert(FlowStr::from("a"), 3);
+        map.insert(FlowString::from("a"), 3);
         assert!(map.iter().map(|(_, value)| *value).eq([2, 3]));
 
         assert_eq!(map.remove("b"), Some(2));
@@ -260,7 +260,7 @@ mod tests {
                 let position = reference.iter().position(|(k, _)| *k == key);
                 assert_eq!(removed, position.map(|at| reference.remove(at).1));
             } else {
-                positions.insert(FlowStr::from(key.as_str()), step);
+                positions.insert(FlowString::from(key.as_str()), step);
                 match reference.iter_mut().find(|(k, _)| *k == key) {
                     Some(entry) => entry.1 = step,
                     None => reference.push((key, step)),

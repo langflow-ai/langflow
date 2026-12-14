@@ -16,7 +16,7 @@ use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{LazyLock, PoisonError, RwLock, RwLockWriteGuard, TryLockError};
 
 use lfx_ops::bindings::{self, BindingError, BindingResult, Input};
-use lfx_ops::json::{FlowObj, FlowValue, Interner, Number};
+use lfx_ops::json::{FlowNumber, FlowObj, FlowValue, Interner};
 use lfx_ops::{
     Applied, ApplyOptions, Change, Entry, Error, FieldUpdate, Operation, ReplayOptions, Segment,
 };
@@ -343,7 +343,7 @@ impl<'py, 'v> Builder<'py, 'v> {
     }
 }
 
-fn number_to_python<'py>(py: Python<'py>, number: &Number) -> PyResult<Bound<'py, PyAny>> {
+fn number_to_python<'py>(py: Python<'py>, number: &FlowNumber) -> PyResult<Bound<'py, PyAny>> {
     if let Some(int) = number.as_i64() {
         return Ok(int.into_pyobject(py)?.into_any());
     }

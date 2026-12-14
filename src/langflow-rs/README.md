@@ -37,7 +37,7 @@ The dependency order starts with `types` and `json::serialize` in the same layer
 
 | Folder | What it holds |
 | --- | --- |
-| `types/` | the engine's value types, including `FlowValue`, `FlowObj`, `FlowStr`, and `Number` |
+| `types/` | the engine's value types, including `FlowValue`, `FlowObj`, `FlowString`, and `Number` |
 | `map/` | ordered maps, pending batch writes and path trees |
 | `json/` | JSON parsing, serialization and pointers into values |
 | `flow/` | what a flow looks like: `model` (`model.json`: view state and keyed lists), `node`, `edge`, `path`, `deserialize`, `list` (every keyed list: lookup by key and `__pos__` order), `edge_handle`, `id` |

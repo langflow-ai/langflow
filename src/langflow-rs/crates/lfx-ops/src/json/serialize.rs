@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io::Write;
 
-use crate::types::{FlowObj, FlowStr, FlowValue};
+use crate::types::{FlowObj, FlowString, FlowValue};
 
 /// Encode a [`FlowValue`] for JSON serialization.
 pub(crate) fn encode_value(buf: &mut Vec<u8>, value: &FlowValue, ensure_ascii: bool) {
@@ -54,14 +54,14 @@ pub(crate) fn encode_seq<T>(
 /// Encode keys and values as a JSON object
 pub(crate) fn encode_entries<'a, V>(
     buf: &mut Vec<u8>,
-    entries: impl IntoIterator<Item = (&'a FlowStr, V)>,
+    entries: impl IntoIterator<Item = (&'a FlowString, V)>,
     mut encode_value: impl FnMut(&mut Vec<u8>, V),
     ensure_ascii: bool,
 ) {
     let write = if ensure_ascii {
-        FlowStr::write_ascii
+        FlowString::write_ascii
     } else {
-        FlowStr::write
+        FlowString::write
     };
     buf.push(b'{');
     for (index, (key, value)) in entries.into_iter().enumerate() {
@@ -162,7 +162,7 @@ mod tests {
             "œ", "😀", "\u{2028}", "\u{fffd}", "/",
         ];
         for ensure_ascii in [false, true] {
-            let write = [FlowStr::write, FlowStr::write_ascii][usize::from(ensure_ascii)];
+            let write = [FlowString::write, FlowString::write_ascii][usize::from(ensure_ascii)];
             let reference = |text: &str| {
                 let json = serde_json::to_string(text).unwrap();
                 if ensure_ascii && !text.is_ascii() {
@@ -181,14 +181,14 @@ mod tests {
                         let text =
                             format!("{}{piece}{}{piece}", "x".repeat(before), "y".repeat(after));
                         let mut out = Vec::new();
-                        write(&FlowStr::from(text.as_str()), &mut out);
+                        write(&FlowString::from(text.as_str()), &mut out);
                         assert_eq!(into_string(out), reference(&text), "{text:?}");
                     }
                 }
             }
             let dense: String = pieces.concat().repeat(9);
             let mut out = Vec::new();
-            write(&FlowStr::from(dense.as_str()), &mut out);
+            write(&FlowString::from(dense.as_str()), &mut out);
             assert_eq!(into_string(out), reference(&dense));
         }
     }

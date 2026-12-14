@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 
 use crate::flow::list::is_row_position;
 use crate::flow::path::{AsKey, PathExt};
@@ -380,7 +380,7 @@ fn named_list(entry: &FlowValue, path: &str) -> Result<(Vec<String>, KeyedList),
 
 // --- Reading nodes, edges and rows --------------------------------------------------------
 
-static NO_ID: FlowStr = FlowStr::Inline(compact_str::CompactString::const_new(""));
+static NO_ID: FlowString = FlowString::Inline(compact_str::CompactString::const_new(""));
 
 /// What the engine reads from a node, an edge or a table row.
 pub(crate) trait EntryExt {
@@ -388,7 +388,7 @@ pub(crate) trait EntryExt {
     fn non_empty_str(&self, key: &str) -> Option<&str>;
 
     /// The id, or `""` when there is no string id.
-    fn id(&self) -> &FlowStr;
+    fn id(&self) -> &FlowString;
 
     /// A node's template: `data.node.template`.
     fn template(&self) -> Option<&FlowObj>;
@@ -404,7 +404,7 @@ impl EntryExt for FlowObj {
         self.get(key)?.as_str().filter(|text| !text.is_empty())
     }
 
-    fn id(&self) -> &FlowStr {
+    fn id(&self) -> &FlowString {
         match self.get("id") {
             Some(FlowValue::String(id)) => id,
             _ => &NO_ID,
@@ -421,7 +421,7 @@ impl EntryExt for FlowValue {
         self.as_object()?.non_empty_str(key)
     }
 
-    fn id(&self) -> &FlowStr {
+    fn id(&self) -> &FlowString {
         self.as_object().map_or(&NO_ID, EntryExt::id)
     }
 

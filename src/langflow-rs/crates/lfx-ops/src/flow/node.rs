@@ -1,6 +1,6 @@
 //! [`Node`]: a node object that passed its checks, and [`NodeRef`].
 
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue};
 use crate::flow::model::EntryExt;
@@ -25,7 +25,7 @@ pub struct Node(FlowValue);
 impl Node {
     /// The node's id.
     #[must_use]
-    pub fn id(&self) -> &FlowStr {
+    pub fn id(&self) -> &FlowString {
         self.0.id()
     }
 

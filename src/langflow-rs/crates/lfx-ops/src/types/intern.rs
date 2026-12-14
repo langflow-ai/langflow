@@ -1,11 +1,11 @@
-use super::flow_str::{FlowStr, INLINE};
+use super::flow_str::{FlowString, INLINE};
 use ahash::RandomState as State;
 use hashbrown::HashSet;
 /// re-use string allocations
 #[derive(Debug, Default)]
 pub struct Interner {
-    small: [FlowStr; 16],
-    large: Option<HashSet<FlowStr, State>>,
+    small: [FlowString; 16],
+    large: Option<HashSet<FlowString, State>>,
 }
 
 impl Interner {
@@ -18,13 +18,13 @@ impl Interner {
     /// only for small strings (<24 bytes),
     /// it is an [`triomphe::Arc`] pointer
     /// for long strings.
-    /// See [`FlowStr`]'s definition.
-    pub fn intern(&mut self, s: &str) -> FlowStr {
+    /// See [`FlowString`]'s definition.
+    pub fn intern(&mut self, s: &str) -> FlowString {
         if s.len() <= INLINE {
-            return FlowStr::from(s);
+            return FlowString::from(s);
         }
         if let Some(set) = &mut self.large {
-            return set.get_or_insert_with(s, |x| FlowStr::from(x)).clone();
+            return set.get_or_insert_with(s, |x| FlowString::from(x)).clone();
         }
 
         let Some(flow_str) = self.intern_small(s) else {
@@ -36,17 +36,17 @@ impl Interner {
             let mut set = HashSet::with_capacity_and_hasher(self.small.len() * 2, State::default());
             set.extend(self.small.iter_mut().map(std::mem::take));
 
-            let flow_str: FlowStr = set.get_or_insert_with(s, |x| FlowStr::from(x)).clone();
+            let flow_str: FlowString = set.get_or_insert_with(s, |x| FlowString::from(x)).clone();
             self.large = Some(set);
             return flow_str;
         };
         return flow_str.clone();
     }
 
-    fn intern_small(&mut self, s: &str) -> Option<FlowStr> {
+    fn intern_small(&mut self, s: &str) -> Option<FlowString> {
         for item in &mut self.small {
             if item.is_empty() {
-                *item = FlowStr::from(s);
+                *item = FlowString::from(s);
             }
             if item.as_str() == s {
                 return Some(item.clone());
