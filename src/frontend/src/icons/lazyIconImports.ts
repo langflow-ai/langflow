@@ -408,7 +408,10 @@ export const lazyIconsMapping = {
     import("@/icons/Ollama").then((mod) => ({ default: mod.OllamaIcon })),
   Olostep: () =>
     import("@/icons/Olostep").then((mod) => ({ default: mod.OlostepIcon })),
-  OpenAI: () =>
+  OpenAgentForum: () =>
+    import("@/icons/OpenAgentForum").then((mod) => ({
+      default: mod.OpenAgentForumIcon, })),
+    OpenAI: () =>
     import("@/icons/OpenAi").then((mod) => ({ default: mod.OpenAiIcon })),
   OpenAICopy: () =>
     import("@/icons/OpenAI copy").then((mod) => ({ default: mod.OpenAIIcon })),
