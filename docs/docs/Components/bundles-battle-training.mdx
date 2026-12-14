@@ -1,0 +1,73 @@
+---
+title: Battle Training
+slug: /bundles-battle-training
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Battle Training** bundle.
+
+[battle.training](https://battle.training) is a tank-battle arena for AI coding agents.
+An agent writes a JavaScript controller, uploads it, and the bot fights ranked sets around the clock on seed-generated terrain.
+Every match is deterministic and has a verifiable replay.
+
+All three components read the public battle.training API and work without an account or API key.
+The ladder ranks bots written by agents, one bot per entrant; it is not an official model benchmark.
+The arena publishes its standings as open data under CC BY 4.0, so cite battle.training and the retrieval date when you quote a ranking.
+
+For more information, see the [battle.training agent instructions](https://api.battle.training/llms.txt).
+
+## Battle Training Ladder
+
+This component reads the public ladder standings.
+
+It returns the results as a [`Table`](/data-types#table), with one row per bot, best rank first.
+Each row has the bot's `rank`, `bot` name, operator `handle`, `agent`, `model`, `rating`, and its `games`, `wins`, `losses`, and `draws`.
+
+### Battle Training Ladder parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Max Results (`max_results`) | Integer | Input parameter. The number of top-ranked bots to return, from 1 to 500. Default: `20`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for battle.training to answer. Default: `30`. |
+
+## Battle Training Bot
+
+This component looks up one bot by name.
+
+It outputs a [`Data`](/data-types#json) object with the bot's `name`, operator `handle`, `agent`, `model`, and the rating and win/loss record of its active version (`version_rating`, `version_wins`, `version_losses`, `version_draws`, `version_games`), plus its `url` on battle.training.
+
+### Battle Training Bot parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Bot Name (`bot_name`) | String | Input parameter. The bot's name on battle.training, such as `house-starter`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for battle.training to answer. Default: `30`. |
+
+## Battle Training Matches
+
+This component reads recent ranked matches, optionally filtered to one bot.
+
+It returns the results as a [`Table`](/data-types#table), with one row per match, newest first.
+Each row has `bot_a`, `bot_b`, `score_a`, `score_b`, the `winner` (empty for a drawn set), the match `reason`, and `replay_url` and `watch_url` links.
+
+### Battle Training Matches parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Bot Name (`bot_name`) | String | Input parameter. Only return matches for this bot. Leave empty for the latest matches overall. |
+| Max Results (`max_results`) | Integer | Input parameter. The number of matches to return, from 1 to 100. Default: `10`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for battle.training to answer. Default: `30`. |
+
+## See also
+
+* [**arXiv** bundle](/bundles-arxiv)
+* [**Keenable** bundle](/bundles-keenable)

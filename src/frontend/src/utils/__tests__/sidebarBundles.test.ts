@@ -103,6 +103,18 @@ describe("SIDEBAR_BUNDLES", () => {
     );
   });
 
+  it("classifies Battle Training as a sidebar bundle", () => {
+    expect(SIDEBAR_BUNDLES).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          display_name: "Battle Training",
+          icon: "BattleTraining",
+          name: "battle_training",
+        }),
+      ]),
+    );
+  });
+
   it("classifies Keenable as a sidebar bundle", () => {
     expect(SIDEBAR_BUNDLES).toEqual(
       expect.arrayContaining([
