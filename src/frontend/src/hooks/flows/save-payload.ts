@@ -1,6 +1,32 @@
 import type { ReactFlowJsonObject } from "@xyflow/react";
-import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
+import type {
+  AllNodeType,
+  EdgeType,
+  FlowGraph,
+  FlowSaveSettings,
+  FlowType,
+} from "@/types/flow";
 import { customStringify } from "@/utils/stable-stringify";
+
+export const flowSettingKeys = [
+  "name",
+  "description",
+  "folder_id",
+  "endpoint_name",
+  "locked",
+] as const satisfies readonly (keyof FlowSaveSettings)[];
+
+export const unchangedFlowSettings = (
+  flow: FlowSaveSettings,
+  base: FlowSaveSettings,
+) =>
+  flowSettingKeys.filter((key) => {
+    if (key === "description")
+      return (flow.description ?? "") === (base.description ?? "");
+    if (key === "locked")
+      return (flow.locked ?? false) === (base.locked ?? false);
+    return flow[key] === base[key];
+  });
 
 type PayloadInput = {
   flow: FlowType;
@@ -43,7 +69,7 @@ const withoutUiState = (items: unknown[]) =>
  * into one: selecting a node sent the whole graph, took the writer's turn, and
  * refused everyone else's save for a change nobody had made.
  */
-const graphOf = (data: FlowType["data"]) => ({
+export const graphOf = (data: FlowGraph | null) => ({
   nodes: withoutUiState(data?.nodes ?? []),
   edges: withoutUiState(data?.edges ?? []),
 });

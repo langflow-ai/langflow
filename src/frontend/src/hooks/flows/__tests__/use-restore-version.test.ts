@@ -35,18 +35,21 @@ jest.mock("@/stores/alertStore", () => ({
 }));
 
 const clearPreviewMock = jest.fn();
-const setPreviewStateMock = jest.fn();
-jest.mock("@/stores/versionPreviewStore", () => {
-  const store = Object.assign(
-    (selector: (state: Record<string, unknown>) => unknown) =>
-      selector({ clearPreview: clearPreviewMock }),
-    {
-      getState: () => ({ clearPreview: clearPreviewMock, didRestore: false }),
-      setState: (...args: unknown[]) => setPreviewStateMock(...args),
-    },
-  );
-  return { __esModule: true, default: store };
-});
+const clearHistoryMock = jest.fn();
+jest.mock("@/stores/flowsManagerStore", () => ({
+  __esModule: true,
+  default: { getState: () => ({ clearHistory: clearHistoryMock }) },
+}));
+const flowState = { currentFlow: { id: "flow-1" }, draftGeneration: 1 };
+jest.mock("@/stores/flowStore", () => ({
+  __esModule: true,
+  default: { getState: () => flowState },
+}));
+jest.mock("@/stores/versionPreviewStore", () => ({
+  __esModule: true,
+  default: (selector: (state: Record<string, unknown>) => unknown) =>
+    selector({ clearPreview: clearPreviewMock }),
+}));
 
 // ---------------------------------------------------------------------------
 // Import hook AFTER all mocks are set up
@@ -61,7 +64,44 @@ import useRestoreVersion from "../use-restore-version";
 describe("useRestoreVersion", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    flowState.currentFlow.id = "flow-1";
+    flowState.draftGeneration = 1;
   });
+
+  it.each([
+    { nextId: "flow-2", completions: 0 },
+    { nextId: "flow-1", completions: 1 },
+  ])(
+    "preserves the newer draft in $nextId and only finishes Restore for the original flow",
+    async ({ nextId, completions }) => {
+      const onSuccess = jest.fn();
+      let deliver = () => {};
+      apiPostMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            deliver = () =>
+              resolve({
+                data: { id: "flow-1", data: { nodes: [], edges: [] } },
+              });
+          }),
+      );
+      const { result } = renderHook(() => useRestoreVersion("flow-1"));
+      await act(async () => {
+        const pending = result.current.restore("entry-1", { onSuccess });
+        flowState.currentFlow.id = nextId;
+        flowState.draftGeneration++;
+        deliver();
+        await pending;
+      });
+      expect(invalidateQueriesMock).toHaveBeenCalled();
+      expect(applyFlowToCanvasMock).not.toHaveBeenCalled();
+      expect(clearHistoryMock).not.toHaveBeenCalled();
+      expect(clearPreviewMock).toHaveBeenCalledTimes(completions);
+      expect(setSuccessDataMock).toHaveBeenCalledTimes(completions);
+      expect(onSuccess).toHaveBeenCalledTimes(completions);
+      expect(result.current.isRestoring).toBe(false);
+    },
+  );
 
   it("calls activate endpoint, applies flow, clears preview, and shows success", async () => {
     const flowData = {
@@ -90,9 +130,7 @@ describe("useRestoreVersion", () => {
 
     // Should apply the flow to canvas (without ?? [] fallback — uses real data)
     expect(applyFlowToCanvasMock).toHaveBeenCalledWith(flowData);
-
-    // Should signal didRestore before clearing preview
-    expect(setPreviewStateMock).toHaveBeenCalledWith({ didRestore: true });
+    expect(clearHistoryMock).toHaveBeenCalledWith("flow-1");
 
     // Should clear the preview
     expect(clearPreviewMock).toHaveBeenCalled();

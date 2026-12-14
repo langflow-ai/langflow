@@ -120,6 +120,13 @@ export type FlowVersionState = {
   last_modified_by_username: string | null;
   updated_at: string | null;
 };
+export type FlowSaveSettings = Pick<
+  FlowType,
+  "name" | "description" | "endpoint_name" | "folder_id" | "locked"
+>;
+export type FlowVersionRead = FlowVersionState & {
+  settings?: FlowSaveSettings;
+};
 export type FlowValueChange =
   | { op: "set"; path: string[]; value: unknown }
   | { op: "unset"; path: string[] };

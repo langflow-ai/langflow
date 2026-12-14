@@ -1,4 +1,7 @@
-import type { AgenticStepType } from "@/controllers/API/queries/agentic";
+import type {
+  AgenticStepType,
+  ProjectConfigAction,
+} from "@/controllers/API/queries/agentic";
 import type {
   AssistantMessage,
   AssistantModel,
@@ -19,6 +22,8 @@ export interface UseAssistantChatReturn {
     messageId: string,
     actionId: string,
     status: "applied" | "dismissed",
+    summary?: ProjectConfigAction["summary"],
+    rewrittenFlowIds?: string[],
   ) => Promise<void>;
   handleApplyFlowProposal: (
     messageId: string,

@@ -158,6 +158,46 @@ describe("conflict actions", () => {
   });
 
   describe("attaching their version for the diff", () => {
+    it.each(["before", "after"])(
+      "keeps the reviewed graph and token together if the first read lands %s the Apply read",
+      async (order) => {
+        registerConflictState(conflictInput());
+        const startRead = (data: FlowType) => {
+          let respond!: () => void;
+          mockGet.mockReturnValueOnce(
+            new Promise((resolve) => {
+              respond = () => resolve({ data });
+            }),
+          );
+          const reading = attachTheirFlow("flow-1");
+          return () => {
+            respond();
+            return reading;
+          };
+        };
+        const applied = {
+          ...serverFlow(),
+          name: "Applied",
+          version_token: "token-c",
+        };
+        const finishFirst = startRead(serverFlow());
+        const finishApply = startRead(applied);
+        if (order === "before") {
+          await finishFirst();
+          expect(
+            useFlowConflictStore.getState().conflict?.theirFlow,
+          ).toBeNull();
+        }
+        await finishApply();
+        if (order === "after") await finishFirst();
+
+        expect(useFlowConflictStore.getState().conflict).toMatchObject({
+          currentToken: "token-c",
+          theirFlow: applied,
+        });
+      },
+    );
+
     it("should store what the server returns", async () => {
       registerConflictState(conflictInput());
       mockGet.mockResolvedValueOnce({ data: serverFlow() });

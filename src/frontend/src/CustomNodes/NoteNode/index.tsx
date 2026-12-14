@@ -67,9 +67,13 @@ function isCustomColor(color: string | undefined): boolean {
 function NoteNode({
   data,
   selected,
+  width,
+  height,
 }: {
   data: NoteDataType;
   selected?: boolean;
+  width?: number;
+  height?: number;
 }) {
   const { t } = useTranslation();
   const nodeRef = useRef<HTMLDivElement>(null);
@@ -116,8 +120,9 @@ function NoteNode({
     () => currentFlow?.data?.nodes.find((node) => node.id === data.id),
     [currentFlow, data.id],
   );
-  const nodeWidth = nodeData?.measured?.width ?? NOTE_NODE_MIN_WIDTH;
-  const nodeHeight = nodeData?.measured?.height ?? NOTE_NODE_MIN_HEIGHT;
+  const nodeWidth = nodeData?.measured?.width ?? (width || NOTE_NODE_MIN_WIDTH);
+  const nodeHeight =
+    nodeData?.measured?.height ?? (height || NOTE_NODE_MIN_HEIGHT);
 
   // Debounced resize handler to avoid excessive state updates during drag
   const debouncedResize = useMemo(

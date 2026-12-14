@@ -128,7 +128,13 @@ const seedStores = () => {
   useFlowStore.setState({ nodes: mine, edges: [] });
   useFlowConflictStore.setState({
     conflict: conflict({
-      theirFlow: { id: "flow-1", name: "probe", description: "", data: theirs },
+      theirFlow: {
+        id: "flow-1",
+        name: "probe",
+        description: "",
+        version_token: "token-b",
+        data: theirs,
+      },
     }),
     dialogOpen: true,
     abandonedFlowIds: new Set<string>(),

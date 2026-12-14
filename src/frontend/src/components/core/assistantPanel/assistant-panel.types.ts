@@ -94,6 +94,11 @@ export interface AssistantMessage {
   /** Flow version snapshotted BEFORE this turn's canvas edits (additive
    * ``restore_version_id`` on the SSE complete event) — fuels Revert. */
   restoreVersionId?: string;
+  restoreContext?: {
+    flowId: string;
+    projectId?: string | null;
+    generation: string | null;
+  };
   /** True once the user reverted the flow to this message's restore point;
    * the action then renders as a disabled "Reverted" state. */
   reverted?: boolean;

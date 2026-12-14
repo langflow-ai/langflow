@@ -37,9 +37,6 @@ export default function RestoreVersionButton({
     await restore(versionId, {
       saveDraft,
       onSuccess: () => {
-        // Switch sidebar away from "versions" to trigger the version sidebar's
-        // unmount cleanup, which re-enables auto-save and restores the
-        // inspection panel.
         setActiveSection("components");
       },
     });

@@ -136,7 +136,6 @@ jest.mock("@/stores/versionPreviewStore", () => {
     previewLabel: null,
     previewId: null,
     isPreviewLoading: false,
-    didRestore: false,
     setPreview: setPreviewMock,
     clearPreview: clearPreviewMock,
     setPreviewLoading: setPreviewLoadingMock,
@@ -252,23 +251,18 @@ describe("FlowVersionSidebarContent store behavior", () => {
     resetStoreState();
   });
 
-  it("disables auto-save on mount and restores on unmount", () => {
-    const fakeAutoSave = jest.fn();
+  it("flushes pending edits and leaves draft autosave registered", () => {
+    const fakeAutoSave = Object.assign(jest.fn(), { flush: jest.fn() });
     storeState.autoSaveFlow = fakeAutoSave;
 
     const { unmount } = render(<FlowVersionSidebarContent flowId="flow-1" />);
 
-    // Auto-save should be disabled on mount
-    expect(setStateMock).toHaveBeenCalledWith(
-      expect.objectContaining({ autoSaveFlow: undefined }),
-    );
+    expect(fakeAutoSave.flush).toHaveBeenCalledTimes(1);
+    expect(storeState.autoSaveFlow).toBe(fakeAutoSave);
 
     unmount();
 
-    // Auto-save should be restored on unmount
-    expect(setStateMock).toHaveBeenCalledWith(
-      expect.objectContaining({ autoSaveFlow: fakeAutoSave }),
-    );
+    expect(storeState.autoSaveFlow).toBe(fakeAutoSave);
   });
 
   it("hides inspection panel on mount and restores on unmount", () => {
@@ -319,7 +313,7 @@ describe("FlowVersionSidebarContent store behavior", () => {
     expect(rewroteTheCanvas).toBe(false);
   });
 
-  it("restores the draft on unmount once a version has been previewed", () => {
+  it("leaves the draft untouched when closing a version preview", () => {
     entryQueryData = {
       id: "entry-1",
       version_tag: "v1",
@@ -337,15 +331,19 @@ describe("FlowVersionSidebarContent store behavior", () => {
       });
     }
 
+    expect(setPreviewMock).toHaveBeenCalledWith(
+      entryQueryData.data.nodes,
+      entryQueryData.data.edges,
+      "v1",
+      "entry-1",
+      null,
+    );
     setStateMock.mockClear();
     unmount();
 
-    expect(setStateMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        nodes: [{ id: "draft-node" }],
-        edges: [{ id: "draft-edge" }],
-      }),
-    );
+    expect(
+      setStateMock.mock.calls.some(([arg]) => arg.nodes || arg.edges),
+    ).toBe(false);
   });
 
   it("clears preview store on unmount", () => {
@@ -356,7 +354,7 @@ describe("FlowVersionSidebarContent store behavior", () => {
     expect(clearPreviewMock).toHaveBeenCalled();
   });
 
-  it("syncs preview nodes/edges to flow store when entry data is available", () => {
+  it("publishes the selected graph only to the preview store", () => {
     const versionNodes = [{ id: "version-node" }];
     const versionEdges = [{ id: "version-edge" }];
     entryQueryData = {
@@ -367,8 +365,6 @@ describe("FlowVersionSidebarContent store behavior", () => {
 
     render(<FlowVersionSidebarContent flowId="flow-1" />);
 
-    // Click on a version entry to trigger selection
-    const user = userEvent.setup();
     const entryRow = screen.getByText("v1").closest("[class*=cursor-pointer]");
     if (entryRow) {
       act(() => {
@@ -376,17 +372,16 @@ describe("FlowVersionSidebarContent store behavior", () => {
       });
     }
 
-    // The processedPreview should trigger store sync
-    // Since the mock useGetFlowVersionEntry always returns entryQueryData,
-    // and we clicked the entry (setting selectedId), processedPreview should
-    // be non-null and the store should be updated.
-    expect(setStateMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        nodes: expect.arrayContaining([
-          expect.objectContaining({ id: "version-node" }),
-        ]),
-      }),
+    expect(setPreviewMock).toHaveBeenCalledWith(
+      versionNodes,
+      versionEdges,
+      "v1",
+      "entry-1",
+      null,
     );
+    expect(
+      setStateMock.mock.calls.some(([arg]) => arg.nodes || arg.edges),
+    ).toBe(false);
   });
 
   it("does NOT sync error state to flow store or preview store", () => {
@@ -454,7 +449,7 @@ describe("FlowVersionSidebarContent store behavior", () => {
     ).toBeTruthy();
   });
 
-  it("restores original draft when Current is clicked after previewing a version", () => {
+  it("returns to Current without copying the original draft over later edits", () => {
     entryQueryData = {
       id: "entry-1",
       version_tag: "v1",
@@ -463,7 +458,6 @@ describe("FlowVersionSidebarContent store behavior", () => {
 
     render(<FlowVersionSidebarContent flowId="flow-1" />);
 
-    // Click version entry — this sets store nodes to version-node via layoutEffect
     const entryRow = screen.getByText("v1").closest("[class*=cursor-pointer]");
     if (entryRow) {
       act(() => {
@@ -473,6 +467,7 @@ describe("FlowVersionSidebarContent store behavior", () => {
 
     setStateMock.mockClear();
     clearPreviewMock.mockClear();
+    setPreviewMock.mockClear();
 
     // Click Current row
     const draftRow = screen
@@ -484,19 +479,12 @@ describe("FlowVersionSidebarContent store behavior", () => {
       });
     }
 
-    // Should restore original draft nodes/edges (captured at mount), not the
-    // preview data that was set into the store.
-    expect(setStateMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        nodes: [{ id: "draft-node" }],
-        edges: [{ id: "draft-edge" }],
-      }),
-    );
-
-    // Should show draft in preview overlay with null id
+    expect(
+      setStateMock.mock.calls.some(([arg]) => arg.nodes || arg.edges),
+    ).toBe(false);
     expect(setPreviewMock).toHaveBeenCalledWith(
-      [{ id: "draft-node" }],
-      [{ id: "draft-edge" }],
+      null,
+      null,
       "Current Draft",
       null,
     );
@@ -572,7 +560,7 @@ describe("FlowVersionSidebarContent store behavior", () => {
     );
   });
 
-  it("pauses an autosave registered after the version sidebar mounted", () => {
+  it("keeps autosave registered after the version sidebar mounted", () => {
     const { rerender, unmount } = render(
       <FlowVersionSidebarContent flowId="flow-1" />,
     );
@@ -581,7 +569,7 @@ describe("FlowVersionSidebarContent store behavior", () => {
 
     rerender(<FlowVersionSidebarContent flowId="flow-1" />);
 
-    expect(storeState.autoSaveFlow).toBeUndefined();
+    expect(storeState.autoSaveFlow).toBe(lateAutoSave);
     unmount();
     expect(storeState.autoSaveFlow).toBe(lateAutoSave);
   });

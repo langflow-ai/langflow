@@ -5,6 +5,8 @@ import { api } from "@/controllers/API/api";
 import { getURL } from "@/controllers/API/helpers/constants";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useAlertStore from "@/stores/alertStore";
+import useFlowStore from "@/stores/flowStore";
+import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import useVersionPreviewStore from "@/stores/versionPreviewStore";
 
 /** One beat, then try again: long enough for the competing write to commit. */
@@ -28,6 +30,7 @@ export default function useRestoreVersion(
       options?: { saveDraft?: boolean; onSuccess?: () => void },
     ) => {
       const saveDraft = options?.saveDraft ?? true;
+      const { draftGeneration } = useFlowStore.getState();
       setIsRestoring(true);
       try {
         // --- Phase 1: API call + canvas application ---
@@ -62,7 +65,15 @@ export default function useRestoreVersion(
         }
 
         queryClient.invalidateQueries({ queryKey: ["useGetFlowVersions"] });
-        applyFlowToCanvas(updatedFlow);
+        const current = useFlowStore.getState();
+        if (current.currentFlow?.id !== flowId) {
+          setIsRestoring(false);
+          return;
+        }
+        if (current.draftGeneration === draftGeneration) {
+          applyFlowToCanvas(updatedFlow);
+          useFlowsManagerStore.getState().clearHistory(flowId);
+        }
         // biome-ignore lint/suspicious/noExplicitAny: legacy
       } catch (err: any) {
         const apiDetail = err?.response?.data?.detail;
@@ -86,7 +97,6 @@ export default function useRestoreVersion(
       // The restore succeeded. Errors here are logged but should not
       // undo the restore or show a misleading "failed to restore" toast.
       try {
-        useVersionPreviewStore.setState({ didRestore: true });
         clearPreview();
         setSuccessData({ title: t("success.versionRestored") });
         options?.onSuccess?.();

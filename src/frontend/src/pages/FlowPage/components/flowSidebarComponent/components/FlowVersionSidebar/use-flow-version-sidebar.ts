@@ -62,22 +62,6 @@ export function useFlowVersionSidebar(
   const [deleteDialogEntry, setDeleteDialogEntry] =
     useState<FlowVersionEntry | null>(null);
 
-  // Capture original draft state on first render so we can restore it when
-  // switching back to "Current" or on unmount. Initialized during render (not
-  // in an effect) so the values are available before the preview layoutEffect.
-  // Falls back to empty arrays if the store is not yet initialized to prevent
-  // setting `undefined` into the store on cleanup.
-  // biome-ignore lint/suspicious/noExplicitAny: legacy
-  const originalDraftNodesRef = useRef<any[] | null>(null);
-  // biome-ignore lint/suspicious/noExplicitAny: legacy
-  const originalDraftEdgesRef = useRef<any[] | null>(null);
-  if (originalDraftNodesRef.current === null) {
-    originalDraftNodesRef.current =
-      cloneDeep(useFlowStore.getState().nodes) ?? [];
-    originalDraftEdgesRef.current =
-      cloneDeep(useFlowStore.getState().edges) ?? [];
-  }
-
   const {
     data: versionResponse,
     isLoading,
@@ -136,36 +120,6 @@ export function useFlowVersionSidebar(
     }
   }, [selectedId, selectedEntryFull?.data]);
 
-  // Whether the canvas was ever swapped away from the draft. Restoring is only
-  // meaningful after that: writing the draft back over itself replaces every
-  // node with a clone of equal content but new identity, and the autosave that
-  // follows records the person as having edited a flow they only looked at —
-  // which is enough to turn the next version check into a conflict dialog about
-  // changes they never made.
-  const previewedSomething = useRef(false);
-
-  useLayoutEffect(() => {
-    if (processedPreview && !processedPreview.error) {
-      previewedSomething.current = true;
-      useFlowStore.setState({
-        nodes: processedPreview.nodes,
-        edges: processedPreview.edges,
-      });
-    } else if (
-      previewedSomething.current &&
-      (selectedId === CURRENT_DRAFT_ID || processedPreview?.error)
-    ) {
-      useFlowStore.setState({
-        nodes: cloneDeep(originalDraftNodesRef.current),
-        edges: cloneDeep(originalDraftEdgesRef.current),
-      });
-    }
-    // Fit the canvas to the new nodes after ReactFlow processes the state update.
-    requestAnimationFrame(() => {
-      useFlowStore.getState().reactFlowInstance?.fitView();
-    });
-  }, [processedPreview, selectedId]);
-
   useEffect(() => {
     if (processedPreview?.error) {
       setErrorData({
@@ -177,7 +131,7 @@ export function useFlowVersionSidebar(
     }
   }, [processedPreview?.error, processedPreview?.errorMessage, setErrorData]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       processedPreview &&
       !processedPreview.error &&
@@ -192,12 +146,7 @@ export function useFlowVersionSidebar(
         selectedEntryFull?.description ?? null,
       );
     } else if (selectedId === CURRENT_DRAFT_ID || processedPreview?.error) {
-      setPreview(
-        cloneDeep(originalDraftNodesRef.current),
-        cloneDeep(originalDraftEdgesRef.current),
-        "Current Draft",
-        null,
-      );
+      setPreview(null, null, "Current Draft", null);
     }
   }, [
     processedPreview,
@@ -207,107 +156,24 @@ export function useFlowVersionSidebar(
     setPreview,
   ]);
 
-  // biome-ignore lint/suspicious/noExplicitAny: legacy
-  const autoSaveFnRef = useRef<any>(null);
-  const registeredAutoSave = useFlowStore((s) => s.autoSaveFlow);
-  const inspectionPanelWasVisible = useRef(false);
   useLayoutEffect(() => {
-    // biome-ignore lint/suspicious/noExplicitAny: legacy
-    const currentAutoSave = useFlowStore.getState().autoSaveFlow as any;
-    if (currentAutoSave) {
-      if (typeof currentAutoSave.flush === "function") {
-        currentAutoSave.flush();
-      }
-      autoSaveFnRef.current = currentAutoSave;
-      useFlowStore.setState({ autoSaveFlow: undefined });
-    }
-
-    inspectionPanelWasVisible.current =
-      useFlowStore.getState().inspectionPanelVisible;
-    if (inspectionPanelWasVisible.current) {
+    const { autoSaveFlow, inspectionPanelVisible } = useFlowStore.getState();
+    autoSaveFlow?.flush?.();
+    if (inspectionPanelVisible) {
       useFlowStore.setState({ inspectionPanelVisible: false });
     }
 
     return () => {
-      // Each cleanup step is isolated so a failure in one does not skip
-      // the rest. Auto-save restoration is especially critical — if it is
-      // skipped the user silently loses all future saves until page refresh.
-
-      try {
-        const wasRestored = useVersionPreviewStore.getState().didRestore;
-        // Same reason as the effect above: with nothing previewed there is
-        // nothing to put back, and putting it back anyway looks like an edit.
-        if (
-          !wasRestored &&
-          previewedSomething.current &&
-          useFlowStore.getState().currentFlow?.id === flowId
-        ) {
-          useFlowStore.setState({
-            nodes: cloneDeep(originalDraftNodesRef.current),
-            edges: cloneDeep(originalDraftEdgesRef.current),
-          });
-        }
-      } catch (err) {
-        console.error("Version sidebar cleanup: failed to restore draft", err);
-      }
-
       try {
         clearPreview();
       } catch (err) {
         console.error("Version sidebar cleanup: failed to clear preview", err);
       }
-
-      try {
-        useVersionPreviewStore.setState({ didRestore: false });
-      } catch (err) {
-        console.error(
-          "Version sidebar cleanup: failed to reset didRestore",
-          err,
-        );
-      }
-
-      try {
-        if (
-          autoSaveFnRef.current &&
-          useFlowStore.getState().currentFlow?.id === flowId &&
-          !useFlowStore.getState().autoSaveFlow
-        ) {
-          useFlowStore.setState({ autoSaveFlow: autoSaveFnRef.current });
-        }
-        autoSaveFnRef.current = null;
-      } catch (err) {
-        console.error(
-          "Version sidebar cleanup: CRITICAL — failed to restore autoSaveFlow",
-          err,
-        );
-      }
-
-      try {
-        if (inspectionPanelWasVisible.current) {
-          useFlowStore.setState({ inspectionPanelVisible: true });
-          inspectionPanelWasVisible.current = false;
-        }
-      } catch (err) {
-        console.error(
-          "Version sidebar cleanup: failed to restore inspection panel",
-          err,
-        );
+      if (inspectionPanelVisible) {
+        useFlowStore.setState({ inspectionPanelVisible: true });
       }
     };
   }, [clearPreview, flowId]);
-
-  useLayoutEffect(() => {
-    // The canvas can register its autosave after the sidebar's first layout.
-    // Keep it paused for the entire preview, including a direct version link.
-    if (
-      !registeredAutoSave ||
-      useFlowStore.getState().autoSaveFlow !== registeredAutoSave
-    )
-      return;
-    registeredAutoSave.flush?.();
-    autoSaveFnRef.current = registeredAutoSave;
-    useFlowStore.setState({ autoSaveFlow: undefined });
-  }, [registeredAutoSave]);
 
   const handleSelectEntry = useCallback((entryId: string) => {
     setSelectedId(entryId);
@@ -365,12 +231,7 @@ export function useFlowVersionSidebar(
             // Select the next entry (triggers fetch + preview via existing
             // effects) instead of setting empty arrays into the store which
             // would cause a blank canvas flash.
-            if (nextEntry) {
-              setSelectedId(nextEntry.id);
-            } else {
-              setSelectedId(CURRENT_DRAFT_ID);
-              clearPreview();
-            }
+            setSelectedId(nextEntry?.id ?? CURRENT_DRAFT_ID);
           },
           // biome-ignore lint/suspicious/noExplicitAny: legacy
           onError: (err: any) => {
@@ -383,7 +244,7 @@ export function useFlowVersionSidebar(
         },
       );
     },
-    [flowId, versions, deleteEntry, setSuccessData, setErrorData, clearPreview],
+    [flowId, versions, deleteEntry, setSuccessData, setErrorData],
   );
 
   const isViewingDraft = selectedId === CURRENT_DRAFT_ID;

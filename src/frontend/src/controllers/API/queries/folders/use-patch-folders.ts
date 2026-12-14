@@ -1,5 +1,6 @@
 import type {
   AddFolderType,
+  ProjectConfig,
   ProjectSaveResult,
 } from "@/pages/MainPage/entities";
 import type { useMutationFunctionType } from "@/types/api";
@@ -14,6 +15,8 @@ interface IPatchPatchFolders {
    */
   data: Partial<AddFolderType>;
   folderId: string;
+  expectedConfig?: ProjectConfig | null;
+  deadline?: number;
 }
 
 export const usePatchFolders: useMutationFunctionType<
@@ -48,12 +51,22 @@ export const usePatchFolders: useMutationFunctionType<
       ...(Object.hasOwn(newFolder.data, "project_config")
         ? { project_config: newFolder.data.project_config }
         : {}),
+      ...(newFolder.expectedConfig !== undefined
+        ? { expected_project_config: newFolder.expectedConfig }
+        : {}),
     };
 
-    const res = await api.patch(
-      `${getURL("PROJECTS")}/${newFolder.folderId}`,
-      payload,
-    );
+    const url = `${getURL("PROJECTS")}/${newFolder.folderId}`;
+    const timeout =
+      newFolder.deadline === undefined
+        ? undefined
+        : newFolder.deadline - Date.now();
+    if (timeout !== undefined && timeout <= 0)
+      throw new DOMException("Project save timed out", "TimeoutError");
+    const res =
+      timeout === undefined
+        ? await api.patch(url, payload)
+        : await api.patch(url, payload, { timeout });
     return res.data;
   };
 

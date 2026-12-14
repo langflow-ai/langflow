@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 
 type FooterProps = {
   isPending: boolean;
+  canOverwrite: boolean;
   /** How many contested components still have no answer. */
   unresolvedConflicts: number;
   isForking: boolean;
@@ -25,6 +26,7 @@ type FooterProps = {
  */
 export function ConflictDialogFooter({
   isPending,
+  canOverwrite,
   unresolvedConflicts,
   isForking,
   isOverwriting,
@@ -133,7 +135,7 @@ export function ConflictDialogFooter({
             variant="conflictPrimary"
             size="dialogAction"
             onClick={onOverwrite}
-            disabled={isPending || blocked}
+            disabled={isPending || blocked || !canOverwrite}
             // Named rather than left to the reader to infer from a dead button.
             title={
               blocked

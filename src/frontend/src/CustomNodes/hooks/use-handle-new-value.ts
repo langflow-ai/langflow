@@ -3,6 +3,7 @@ import { cloneDeep, debounce } from "lodash";
 import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { DEBOUNCE_FIELD_LIST } from "@/constants/constants";
+import { useIsVersionCanvas } from "@/contexts/versionCanvasContext";
 import { usePostTemplateValue } from "@/controllers/API/queries/nodes/use-post-template-value";
 import { track } from "@/customization/utils/analytics";
 import useAlertStore from "@/stores/alertStore";
@@ -12,7 +13,7 @@ import type { APIClassType, InputFieldType } from "@/types/api";
 import type { AllNodeType } from "@/types/flow";
 import { mutateTemplate } from "../helpers/mutate-template";
 
-const DEBOUNCE_TIME_1_SECOND = 1000;
+export const DEBOUNCE_TIME_1_SECOND = 1000;
 
 // Must match ALL_OPERATION_FIELDS in data_operations.py
 const DATA_OPERATIONS_OPERATION_FIELDS = [
@@ -73,6 +74,8 @@ const useHandleOnNewValue = ({
   ) => void;
 }) => {
   const { t } = useTranslation();
+  const isVersionCanvas = useIsVersionCanvas();
+  const draftGeneration = useFlowStore((state) => state.draftGeneration);
   const takeSnapshot = useFlowsManagerStore((state) => state.takeSnapshot);
   const setNode = setNodeExternal ?? useFlowStore((state) => state.setNode);
   const updateNodeInternals = useUpdateNodeInternals();
@@ -118,6 +121,11 @@ const useHandleOnNewValue = ({
 
   const handleOnNewValue: handleOnNewValueType = useCallback(
     async (changes, options?) => {
+      if (
+        isVersionCanvas ||
+        draftGeneration !== useFlowStore.getState().draftGeneration
+      )
+        return;
       const newNode = cloneDeep(node);
       const template = newNode.template;
 
@@ -180,12 +188,15 @@ const useHandleOnNewValue = ({
         if (!debouncedMutateRef.current) {
           debouncedMutateRef.current = debounce(
             async (
+              generation: number,
               value,
               node,
               setNodeClassFn,
               postTemplateFn,
               setErrorDataFn,
             ) => {
+              if (generation !== useFlowStore.getState().draftGeneration)
+                return;
               await mutateTemplate(
                 value,
                 nodeId,
@@ -199,6 +210,7 @@ const useHandleOnNewValue = ({
           );
         }
         debouncedMutateRef.current(
+          draftGeneration,
           changes.value,
           withPreviousMcpServer(newNode, node, name),
           setNodeClass,
@@ -210,6 +222,8 @@ const useHandleOnNewValue = ({
       updateNodeState(newNode);
     },
     [
+      isVersionCanvas,
+      draftGeneration,
       node,
       nodeId,
       name,

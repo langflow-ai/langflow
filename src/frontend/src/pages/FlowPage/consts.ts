@@ -1,5 +1,5 @@
 import { DefaultEdge } from "@/CustomEdges";
-import GenericNode from "@/CustomNodes/GenericNode";
+import { CanvasGenericNode } from "@/CustomNodes/GenericNode";
 import NoteNode from "@/CustomNodes/NoteNode";
 
 /**
@@ -7,7 +7,7 @@ import NoteNode from "@/CustomNodes/NoteNode";
  * (PageComponent).
  */
 export const nodeTypes = {
-  genericNode: GenericNode,
+  genericNode: CanvasGenericNode,
   noteNode: NoteNode,
 };
 

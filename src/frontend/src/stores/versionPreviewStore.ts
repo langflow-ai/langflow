@@ -11,13 +11,10 @@ interface VersionPreviewState {
   previewDescription: string | null;
   /** True while the sidebar is fetching a version entry to display. */
   isPreviewLoading: boolean;
-  /** True after a version was activated via the restore hook. The sidebar
-   *  unmount cleanup reads this to avoid overwriting the restored flow. */
-  didRestore: boolean;
   setPreviewLoading: (loading: boolean) => void;
   setPreview: (
-    nodes: AllNodeType[],
-    edges: EdgeType[],
+    nodes: AllNodeType[] | null,
+    edges: EdgeType[] | null,
     label: string,
     id?: string | null,
     description?: string | null,
@@ -32,7 +29,6 @@ const useVersionPreviewStore = create<VersionPreviewState>((set) => ({
   previewId: null,
   previewDescription: null,
   isPreviewLoading: false,
-  didRestore: false,
   setPreviewLoading: (loading) => set({ isPreviewLoading: loading }),
   setPreview: (nodes, edges, label, id = null, description = null) =>
     set({
@@ -50,8 +46,6 @@ const useVersionPreviewStore = create<VersionPreviewState>((set) => ({
       previewId: null,
       previewDescription: null,
       isPreviewLoading: false,
-      // NOTE: didRestore is intentionally NOT reset here. It is read and
-      // reset by the sidebar unmount cleanup, which runs after clearPreview.
     }),
 }));
 

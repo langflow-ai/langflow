@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -82,6 +83,12 @@ export function DuplicateFlowModal() {
   const [decided, setDecided] = useState<Map<string, "mine" | "theirs">>(
     new Map(),
   );
+  const [reviewing, setReviewing] = useState(conflict);
+  if (reviewing !== conflict) {
+    setReviewing(conflict);
+    setSelected(new Set());
+    setDecided(new Map());
+  }
   // Rebuilding after a refusal is asynchronous, and until it lands the dialog is
   // still describing the version that was just refused. Leaving the actions live
   // through it lets a second click resend the same stale token.
@@ -133,10 +140,16 @@ export function DuplicateFlowModal() {
         contested: contestedTargetKeys(mineDiff, theirsDiff),
         theirGraph: theirs,
       };
-    }, [conflict?.theirFlow, dialogOpen]);
+    }, [conflict, dialogOpen]);
 
   if (!conflict) return null;
 
+  const reviewedToken =
+    theirGraph &&
+    conflict.theirFlow?.id === conflict.flowId &&
+    conflict.theirFlow.version_token === conflict.currentToken
+      ? conflict.currentToken
+      : null;
   const authorName = conflict.author.username || t("multiEdit.unknownAuthor");
 
   // Components whose contested decision currently sits with them. My own changes
@@ -220,16 +233,18 @@ export function DuplicateFlowModal() {
   };
 
   const buildMerged = () => {
-    const live = useFlowStore.getState();
+    const { nodes, edges, reactFlowInstance } = useFlowStore.getState();
     const merged = applySelectedChanges(
-      { nodes: live.nodes, edges: live.edges },
+      { nodes, edges },
       theirGraph,
       theirChanges,
       selected,
     );
-    const viewport = useFlowStore
-      .getState()
-      .reactFlowInstance?.getViewport() ?? { x: 0, y: 0, zoom: 1 };
+    const viewport = reactFlowInstance?.getViewport() ?? {
+      x: 0,
+      y: 0,
+      zoom: 1,
+    };
     return { ...merged, viewport };
   };
 
@@ -242,8 +257,21 @@ export function DuplicateFlowModal() {
     }
   };
 
+  const reloadComparison = async () => {
+    setIsRebuilding(true);
+    try {
+      await attachTheirFlow(conflict.flowId);
+    } finally {
+      setIsRebuilding(false);
+    }
+  };
+
   const onOverwrite = () => {
-    if (!conflict.currentToken) {
+    if (
+      !reviewedToken ||
+      unresolved > 0 ||
+      useFlowConflictStore.getState().conflict !== conflict
+    ) {
       setErrorData({ title: t("multiEdit.dialog.overwriteFailed") });
       return;
     }
@@ -254,7 +282,7 @@ export function DuplicateFlowModal() {
         data: buildMerged(),
         // The version shown in this dialog. If the flow moved again while it was
         // open the server refuses, rather than discarding whoever moved it.
-        reviewedVersionToken: conflict.currentToken,
+        reviewedVersionToken: reviewedToken,
       },
       {
         onSuccess: (updated) => {
@@ -300,7 +328,6 @@ export function DuplicateFlowModal() {
       });
       return;
     }
-    setIsRebuilding(true);
     refreshConflictState({
       flowId: conflict.flowId,
       authorId: detail.modified_by?.id ?? null,
@@ -310,13 +337,7 @@ export function DuplicateFlowModal() {
       currentToken: detail.current_version_token ?? null,
       currentUserId: useAuthStore.getState().userData?.id ?? null,
     });
-    try {
-      await attachTheirFlow(conflict.flowId);
-    } finally {
-      setIsRebuilding(false);
-    }
-    setSelected(new Set());
-    setDecided(new Map());
+    await reloadComparison();
     openDialog();
     setErrorData({ title: t("multiEdit.dialog.overwriteMovedAgain") });
   };
@@ -433,15 +454,31 @@ export function DuplicateFlowModal() {
             </section>
           )}
 
-          {theirGroups.length === 0 && (
-            <p className="text-[13px] leading-[19.5px] text-muted-foreground">
-              {t("multiEdit.dialog.noTheirChanges")}
-            </p>
+          {!reviewedToken ? (
+            <div className="flex items-center justify-between gap-2">
+              <p role="status" className="text-[13px] text-muted-foreground">
+                {t("multiEdit.dialog.comparisonUnavailable")}
+              </p>
+              <Button
+                variant="link"
+                disabled={isPending}
+                onClick={reloadComparison}
+              >
+                {t("common.retry")}
+              </Button>
+            </div>
+          ) : (
+            theirGroups.length === 0 && (
+              <p className="text-[13px] leading-[19.5px] text-muted-foreground">
+                {t("multiEdit.dialog.noTheirChanges")}
+              </p>
+            )
           )}
         </div>
 
         <ConflictDialogFooter
           isPending={isPending}
+          canOverwrite={!!reviewedToken}
           unresolvedConflicts={unresolved}
           isForking={isForking}
           isOverwriting={isOverwriting}

@@ -14,6 +14,7 @@
 
 import { keepPreviousData } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { useIsVersionCanvas } from "@/contexts/versionCanvasContext";
 import { useGetEffectivePermissions } from "@/controllers/API/queries/permissions";
 import type {
   PermissionAction,
@@ -61,7 +62,10 @@ export function usePermissions(): PermissionsContextValue {
  */
 export function useIsFlowReadOnly(flowId: string | undefined | null): boolean {
   const { can, isLoading } = usePermissions();
-  return Boolean(flowId) && (isLoading || !can(flowId, "write"));
+  const isVersionCanvas = useIsVersionCanvas();
+  return (
+    isVersionCanvas || (Boolean(flowId) && (isLoading || !can(flowId, "write")))
+  );
 }
 
 /**

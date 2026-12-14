@@ -98,7 +98,12 @@ it("sends the draft, not the version history shows, from a save queued behind a 
     wrapper,
   });
   act(() => history.result.current.handleSelectEntry("v1"));
-  await waitFor(() => expect(onCanvas()).toBe("Old"));
+  await waitFor(() =>
+    expect(
+      textOf(useVersionPreviewStore.getState().previewNodes ?? undefined),
+    ).toBe("Old"),
+  );
+  expect(onCanvas()).toBe("Mine");
 
   await act(async () => {
     finishSlowSave();

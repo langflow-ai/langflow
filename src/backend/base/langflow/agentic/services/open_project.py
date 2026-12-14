@@ -319,6 +319,8 @@ async def save_proposal(
             # FOR UPDATE locks the row on Postgres until this save commits. SQLite ignores it and serializes saves
             # at the route's write.
             await session.refresh(project, with_for_update=True)
+            if str(project.id) != proposal["project_id"]:
+                raise HTTPException(status_code=409, detail=PROJECT_CHANGED)
             saved = project.project_config or {}
             if any(saved.get(change["key"]) != change["before"] for change in proposal["changes"]):
                 raise HTTPException(status_code=409, detail=PROJECT_CHANGED)
@@ -327,7 +329,7 @@ async def save_proposal(
             result = await update_project(
                 session=session,
                 project_id=project.id,  # ty: ignore[invalid-argument-type]  # a saved Folder always has an id
-                project=FolderUpdate(project_config=config),
+                project=FolderUpdate(project_config=config, expected_project_config=project.project_config),
                 current_user=caller,
                 background_tasks=tasks,
             )

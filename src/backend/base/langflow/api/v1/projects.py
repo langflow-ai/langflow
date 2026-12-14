@@ -2171,7 +2171,7 @@ async def _apply_project_update(
 
     Raises on deployment-guard errors; callers map those to their own status.
     """
-    if {"project_config", "project_type"} & project.model_fields_set:
+    if {"project_config", "project_type", "expected_project_config"} & project.model_fields_set:
         # Capture previous config only after acquiring the write transaction. The
         # no-op update provides the same serialization on SQLite as a row lock.
         try:
@@ -2181,6 +2181,11 @@ async def _apply_project_update(
                 raise HTTPException(409, "The project changed during save. Reload and try again.") from exc
             raise
         await session.refresh(existing_project)
+        if (
+            "expected_project_config" in project.model_fields_set
+            and project.expected_project_config != existing_project.project_config
+        ):
+            raise HTTPException(409, "The project changed during save. Reload and try again.")
     if (
         project.name is not None
         and project.name != existing_project.name

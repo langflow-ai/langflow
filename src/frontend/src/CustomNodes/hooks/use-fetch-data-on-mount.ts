@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { useIsVersionCanvas } from "@/contexts/versionCanvasContext";
+import useFlowStore from "@/stores/flowStore";
 import type { APIClassType } from "@/types/api";
 import useAlertStore from "../../stores/alertStore";
 import { mutateTemplate } from "../helpers/mutate-template";
@@ -11,9 +13,12 @@ const useFetchDataOnMount = (
   postTemplateValue: Parameters<typeof mutateTemplate>[4],
 ) => {
   const setErrorData = useAlertStore((state) => state.setErrorData);
+  const isVersionCanvas = useIsVersionCanvas();
+  const draftGeneration = useFlowStore((state) => state.draftGeneration);
 
   useEffect(() => {
-    async function fetchData() {
+    if (isVersionCanvas) return;
+    function fetchData() {
       const template = node.template[name];
       if (!template) return;
 
@@ -67,7 +72,7 @@ const useFetchDataOnMount = (
       }
     }
     fetchData();
-  }, []);
+  }, [draftGeneration, isVersionCanvas]);
 };
 
 export default useFetchDataOnMount;

@@ -1,4 +1,10 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "@/controllers/API/api";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
@@ -83,6 +89,7 @@ const conflict = (): FlowConflict => ({
   currentToken: "token-b",
   theirFlow: {
     id: "flow-1",
+    version_token: "token-b",
     name: "probe",
     description: "",
     data: {
@@ -169,6 +176,84 @@ describe("DuplicateFlowModal after a refused save", () => {
     seedRefusedSave();
   });
 
+  it("blocks overwriting an unread version until a retry loads its graph and token", async () => {
+    const user = userEvent.setup();
+    useFlowConflictStore.setState({
+      conflict: { ...conflict(), theirFlow: null },
+      dialogOpen: true,
+    });
+    const get = jest
+      .spyOn(api, "get")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({
+        data: { ...conflict().theirFlow!, version_token: "token-c" },
+      });
+    try {
+      render(<DuplicateFlowModal />);
+      const overwrite = screen.getByTestId("confirm-overwrite-flow");
+      expect(overwrite).toBeDisabled();
+      expect(
+        screen.queryByText(/No changes to choose/),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("confirm-duplicate-flow")).toBeEnabled();
+      expect(screen.getByTestId("dialog-load-latest-button")).toBeEnabled();
+      const retry = screen.getByRole("button", { name: "Retry" });
+      await user.click(retry);
+      await user.click(overwrite);
+      expect(mockOverwriteFlow).not.toHaveBeenCalled();
+      await user.click(retry);
+      expect(
+        await screen.findByTestId("conflict-change-theirs-node:chat-1"),
+      ).toBeVisible();
+      await user.click(overwrite);
+      expect(mockOverwriteFlow.mock.calls[0][0].reviewedVersionToken).toBe(
+        "token-c",
+      );
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it("asks again when the server replaces the graph under review", async () => {
+    const user = userEvent.setup();
+    const version = (token: string) => ({
+      ...conflict().theirFlow!,
+      version_token: token,
+      data: {
+        ...conflict().theirFlow!.data!,
+        nodes: [
+          node("prompt-1", "Prompt Template", token),
+          node("chat-1", "Chat Input", token),
+        ],
+      },
+    });
+    useFlowStore.setState({
+      nodes: [
+        node("prompt-1", "Prompt Template", "base"),
+        node("chat-1", "Chat Input", "mine"),
+      ],
+    });
+    const store = useFlowConflictStore.getState();
+    store.setTheirFlow(version("token-b"));
+    store.openDialog();
+    render(<DuplicateFlowModal />);
+    const additional = () =>
+      within(
+        screen.getByTestId("conflict-change-theirs-node:prompt-1"),
+      ).getByRole("checkbox");
+    await user.click(additional());
+    expect(additional()).toBeChecked();
+    await user.click(screen.getByTestId("conflict-toggle-node:chat-1"));
+    await user.click(screen.getByRole("radio", { name: /keep my version/i }));
+    expect(screen.getByTestId("confirm-overwrite-flow")).toBeEnabled();
+
+    act(store.closeDialog);
+    act(() => store.setTheirFlow(version("token-c")));
+    act(store.openDialog);
+    expect(screen.getByTestId("confirm-overwrite-flow")).toBeDisabled();
+    expect(additional()).not.toBeChecked();
+  });
+
   it("should_list_an_edit_made_after_the_refusal_when_the_dialog_opens", async () => {
     render(<DuplicateFlowModal />);
     editAfterRefusal();
@@ -236,6 +321,7 @@ describe("DuplicateFlowModal after a refused save", () => {
   it("should_keep_the_version_it_wrote_when_the_flows_list_is_set_again", async () => {
     const user = userEvent.setup();
     useFlowsManagerStore.setState({
+      currentFlowId: "flow-1",
       flows: [
         {
           ...useFlowsManagerStore.getState().currentFlow!,
@@ -243,6 +329,8 @@ describe("DuplicateFlowModal after a refused save", () => {
         },
       ],
     });
+    useFlowsManagerStore.getState().takeSnapshot();
+    editAfterRefusal();
     render(<DuplicateFlowModal />);
     act(() => useFlowConflictStore.getState().openDialog());
     await user.click(await screen.findByTestId("confirm-overwrite-flow"));
@@ -258,7 +346,11 @@ describe("DuplicateFlowModal after a refused save", () => {
     );
     const { flows, setFlows } = useFlowsManagerStore.getState();
     act(() => setFlows([...flows!, { id: "flow-2", name: "other" } as never]));
+    act(() => useFlowsManagerStore.getState().undo());
 
+    expect(textOf(useFlowStore.getState(), "prompt-1")).toBe(
+      "typed after the refusal",
+    );
     expect(useFlowsManagerStore.getState().currentFlow?.version_token).toBe(
       "token-c",
     );

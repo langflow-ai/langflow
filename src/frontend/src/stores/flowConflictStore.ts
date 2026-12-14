@@ -63,23 +63,29 @@ export const useFlowConflictStore = create<FlowConflictStoreType>(
     setConflict: (conflict) => {
       // Keep the first conflict. A later one carries the same verdict and replacing it
       // would swap the author's name out from under a dialog someone is reading.
-      // Deliberately overwriting a newer version is the exception -- see refreshConflict.
+      // A write that moves the flow past the conflict's token is the exception: see refreshConflict.
       if (get().conflict?.flowId === conflict.flowId) return;
       if (get().abandonedFlowIds.has(conflict.flowId)) return;
       set({ conflict, dialogOpen: false });
     },
     refreshConflict: (conflict) => {
-      // The one case that must replace a standing conflict: an overwrite was
-      // refused because the flow moved again, so the token the dialog would send
-      // is stale. Keeping the first conflict here would leave the person retrying
-      // a write the server can only ever refuse.
+      // Replaces a standing conflict once the flow moved past its token: an
+      // overwrite refused because the flow moved again, or a project save that
+      // wrote the flow. Keeping the first conflict here would leave the person
+      // retrying a write the server can only ever refuse.
       if (get().abandonedFlowIds.has(conflict.flowId)) return;
       set({ conflict });
     },
     setTheirFlow: (flow) => {
       const current = get().conflict;
-      if (!current) return;
-      set({ conflict: { ...current, theirFlow: flow } });
+      if (current?.flowId !== flow.id) return;
+      set({
+        conflict: {
+          ...current,
+          theirFlow: flow,
+          currentToken: flow.version_token ?? null,
+        },
+      });
     },
     openDialog: () => set({ dialogOpen: true }),
     closeDialog: () => set({ dialogOpen: false }),

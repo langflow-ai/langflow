@@ -1,5 +1,6 @@
 import { useUpdateNodeInternals } from "@xyflow/react";
 import { cloneDeep } from "lodash";
+import { useIsVersionCanvas } from "@/contexts/versionCanvasContext";
 import useFlowStore from "@/stores/flowStore";
 import type { AllNodeType } from "@/types/flow";
 import type { FlowMutationOptions } from "@/types/zustand/flow";
@@ -14,6 +15,8 @@ const useHandleNodeClass = (
     options?: FlowMutationOptions,
   ) => void,
 ) => {
+  const isVersionCanvas = useIsVersionCanvas();
+  const draftGeneration = useFlowStore((state) => state.draftGeneration);
   const setNode = setMyNode ?? useFlowStore((state) => state.setNode);
   const updateNodeInternals = useUpdateNodeInternals();
 
@@ -22,6 +25,11 @@ const useHandleNodeClass = (
     type?: string,
     options?: FlowMutationOptions,
   ) => {
+    if (
+      isVersionCanvas ||
+      draftGeneration !== useFlowStore.getState().draftGeneration
+    )
+      return;
     setNode(
       nodeId,
       (oldNode) => {

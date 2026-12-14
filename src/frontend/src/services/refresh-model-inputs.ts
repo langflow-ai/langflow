@@ -17,7 +17,7 @@ import {
   isCustomComponentBlockError,
   isNodeOutdated,
 } from "@/utils/customComponentGuards";
-import { recordLoadRewrite } from "@/utils/load-refreshes";
+import { recordLoadRewrite, recordRefreshChain } from "@/utils/load-refreshes";
 import {
   buildRefreshPayload,
   createUpdatedNode,
@@ -58,8 +58,11 @@ export async function refreshAllModelInputs(
   const showNotifications = !options?.silent;
 
   try {
-    const allNodes = useFlowStore.getState().nodes;
-    const setNode = useFlowStore.getState().setNode;
+    const {
+      nodes: allNodes,
+      setNode,
+      draftGeneration,
+    } = useFlowStore.getState();
     const flowId = useFlowsManagerStore.getState().currentFlowId;
     const folderId = useFlowsManagerStore.getState().currentFlow?.folder_id;
 
@@ -105,6 +108,7 @@ export async function refreshAllModelInputs(
         flowId,
         folderId,
         setNode,
+        draftGeneration,
         providerConfiguration,
         options?.origin,
       ),
@@ -216,6 +220,7 @@ async function refreshSingleNode(
   flowId: string | undefined,
   folderId: string | undefined,
   setNode: ReturnType<typeof useFlowStore.getState>["setNode"],
+  draftGeneration: number,
   providerConfiguration?: ProviderConfiguration,
   origin?: RefreshOptions["origin"],
 ): Promise<void> {
@@ -242,6 +247,7 @@ async function refreshSingleNode(
     let refreshedTemplate = nodeData.template;
     let refreshedOutputs: APIClassType["outputs"] | undefined;
     for (const modelFieldKey of modelFieldKeys) {
+      if (draftGeneration !== useFlowStore.getState().draftGeneration) return;
       const requestPayload = buildRefreshPayload(
         refreshedTemplate,
         flowId,
@@ -295,6 +301,7 @@ async function refreshSingleNode(
     const activeFlow = useFlowsManagerStore.getState();
     if (
       activeFlow.currentFlowId !== flowId ||
+      draftGeneration !== useFlowStore.getState().draftGeneration ||
       activeFlow.currentFlow?.folder_id !== folderId
     ) {
       return;
@@ -344,6 +351,7 @@ async function refreshSingleNode(
       undefined,
       { autoSave: false },
     );
+    recordRefreshChain(flowId, node.id, nodeData.template, refreshedTemplate);
     if (origin === "load") {
       recordLoadRewrite(flowId, node.id, nodeData.template, refreshedTemplate);
     }

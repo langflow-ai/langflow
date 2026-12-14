@@ -1,18 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
+import useFlowStore from "@/stores/flowStore";
 
 import type { AssistantMessage } from "../../assistant-panel.types";
 import { useAssistantChat } from "../use-assistant-chat";
 import { useSessionHistory } from "../use-session-history";
-
-/**
- * Restore points and harness settings cards.
- *
- * Each flow-request turn carries the flow version the backend saved before it
- * ran, and the panel offers "Revert this edit" on the latest one. Applying a
- * harness settings card saves the project, which rewrites the flow. Restoring a
- * version saved before that would put the flow back while the project kept the
- * new settings, so no message may keep such a restore point.
- */
 
 jest.mock("@xyflow/react", () => ({
   useUpdateNodeInternals: () => () => {},
@@ -39,10 +30,16 @@ jest.mock("@/hooks/flows/use-save-flow", () => ({
   default: () => jest.fn(),
 }));
 
+let mockProjectId = "project-1";
+let mockFlowId = "flow-1";
 jest.mock("@/stores/flowsManagerStore", () => {
-  const fn = (selector: (state: { currentFlowId: string }) => unknown) =>
-    selector({ currentFlowId: "test-flow-id" });
-  fn.getState = () => ({ currentFlowId: "test-flow-id" });
+  const getState = () => ({
+    currentFlowId: mockFlowId,
+    currentFlow: { folder_id: mockProjectId },
+  });
+  const fn = (selector: (state: ReturnType<typeof getState>) => unknown) =>
+    selector(getState());
+  fn.getState = getState;
   return { __esModule: true, default: fn };
 });
 
@@ -91,7 +88,6 @@ function complete(callbacks: Callbacks, restoreVersionId: string) {
   });
 }
 
-/** One flow-request turn whose restore point the backend saved before it ran. */
 function mockTurn(restoreVersionId: string, withSettingsCard = false) {
   mockPostAssistStream.mockImplementationOnce(
     async (_req: unknown, callbacks: Callbacks) => {
@@ -124,6 +120,8 @@ async function send(result: Chat, content: string) {
 async function resolveSettingsCard(
   result: Chat,
   status: "applied" | "dismissed",
+  summary?: { fields_skipped: number; flows_locked: number },
+  rewrittenFlowIds?: string[],
 ) {
   const withCard = result.current.chat.messages.find((m) =>
     m.flowActions?.some((a) => a.id === SETTINGS_CARD.id),
@@ -133,6 +131,8 @@ async function resolveSettingsCard(
       withCard.id,
       SETTINGS_CARD.id,
       status,
+      summary,
+      rewrittenFlowIds,
     );
   });
 }
@@ -147,7 +147,9 @@ describe("useAssistantChat — restore points after a harness settings card", ()
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
-    mockPostAssistStream.mockResolvedValue(undefined);
+    mockProjectId = "project-1";
+    mockFlowId = "flow-1";
+    mockPostAssistStream.mockReset().mockResolvedValue(undefined);
   });
 
   it("drops the restore point of the turn whose settings card was applied", async () => {
@@ -217,6 +219,45 @@ describe("useAssistantChat — restore points after a harness settings card", ()
     expect(restorePoints(result.current.chat.messages)).toEqual(["ver-1"]);
   });
 
+  it.each([
+    ["applied", 0],
+    ["dismissed", 1],
+  ] as const)(
+    "reverts an older canvas proposal only if settings were not applied (%s)",
+    async (status, calls) => {
+      mockTurn("ver-1");
+      mockTurn("ver-2", true);
+      const { result } = renderChat();
+      await send(result, "add a prompt component");
+      await send(result, "keep 7 history messages");
+      const { messages, sessionId, loadSession } = result.current.chat;
+      const older = messages.find(
+        (message) => message.restoreVersionId === "ver-1",
+      )!;
+      const snapshot = { nodes: [], edges: [] };
+      act(() =>
+        loadSession(
+          sessionId,
+          messages.map((message) =>
+            message === older
+              ? { ...message, flowProposalSnapshot: snapshot }
+              : message,
+          ),
+        ),
+      );
+      const restore = jest
+        .spyOn(useFlowStore.getState(), "setNodesAndEdges")
+        .mockImplementation(() => {});
+      try {
+        await resolveSettingsCard(result, status);
+        act(() => result.current.chat.handleRevertFlowProposal(older.id));
+        expect(restore).toHaveBeenCalledTimes(calls);
+      } finally {
+        restore.mockRestore();
+      }
+    },
+  );
+
   it("keeps the restore point when a field edit card is applied", async () => {
     mockPostAssistStream.mockImplementationOnce(
       async (_req: unknown, callbacks: Callbacks) => {
@@ -264,13 +305,14 @@ describe("useAssistantChat — restore points after a harness settings card", ()
     expect(restorePoints(result.current.chat.messages)).toEqual(["ver-2"]);
   });
 
-  it("keeps the dropped restore points dropped after a reload", async () => {
+  it("keeps the save counts but not the old restore points after a reload", async () => {
     mockTurn("ver-1", true);
     mockTurn("ver-2");
     const first = renderChat();
     await send(first.result, "keep 7 history messages");
     await send(first.result, "add a prompt component");
-    await resolveSettingsCard(first.result, "applied");
+    const summary = { fields_skipped: 2, flows_locked: 1 };
+    await resolveSettingsCard(first.result, "applied", summary);
     const { sessionId } = first.result.current.chat;
     first.unmount();
 
@@ -278,9 +320,115 @@ describe("useAssistantChat — restore points after a harness settings card", ()
     act(() => result.current.history.switchSession(sessionId));
 
     const messages = result.current.chat.messages;
-    expect(
-      messages.flatMap((m) => m.flowActions ?? []).map((a) => a.status),
-    ).toEqual(["applied"]);
+    expect(messages.flatMap((m) => m.flowActions ?? [])).toEqual([
+      expect.objectContaining({ status: "applied", summary }),
+    ]);
     expect(restorePoints(messages)).toEqual([]);
   });
+
+  it("retires older conversations' restore points without retiring later turns", async () => {
+    mockTurn("old");
+    mockTurn("settings", true);
+    mockTurn("new");
+    const first = renderChat();
+    await send(first.result, "add a prompt");
+    const earlier = first.result.current.chat.sessionId;
+    act(() => first.result.current.chat.handleClearHistory());
+    await send(first.result, "keep 7 history messages");
+    await resolveSettingsCard(first.result, "applied");
+    const applied = first.result.current.chat.sessionId;
+    act(() => first.result.current.history.switchSession(earlier));
+    expect(restorePoints(first.result.current.chat.messages)).toEqual([]);
+    await send(first.result, "add a model");
+    act(() => first.result.current.history.switchSession(applied));
+    first.unmount();
+
+    const { result } = renderChat();
+    act(() => result.current.history.switchSession(earlier));
+    expect(restorePoints(result.current.chat.messages)).toEqual(["new"]);
+  });
+
+  it("retires restore points even if the user changes chat before Apply finishes", async () => {
+    mockTurn("old");
+    mockTurn("settings", true);
+    const { result } = renderChat();
+    await send(result, "add a prompt");
+    const earlier = result.current.chat.sessionId;
+    act(() => result.current.chat.handleClearHistory());
+    await send(result, "keep 7 history messages");
+    const { messages, handleUpdateFlowAction, sessionId } = result.current.chat;
+    const card = messages.find((message) => message.flowActions?.length)!;
+    act(() => result.current.history.switchSession(earlier));
+    await act(() =>
+      handleUpdateFlowAction(card.id, SETTINGS_CARD.id, "applied"),
+    );
+    expect(restorePoints(result.current.chat.messages)).toEqual([]);
+    act(() => result.current.history.switchSession(sessionId));
+    expect(restorePoints(result.current.chat.messages)).toEqual([]);
+  });
+
+  it("retires saved conversations only in the affected project across reloads", async () => {
+    mockTurn("other");
+    mockTurn("old");
+    mockTurn("settings", true);
+    mockProjectId = "project-2";
+    mockFlowId = "flow-2";
+    const other = renderChat();
+    await send(other.result, "add a model");
+    const unrelated = other.result.current.chat.sessionId;
+    other.unmount();
+
+    mockProjectId = "project-1";
+    mockFlowId = "flow-1";
+    const first = renderChat();
+    await send(first.result, "add a prompt");
+    const earlier = first.result.current.chat.sessionId;
+    act(() => first.result.current.chat.handleClearHistory());
+    await send(first.result, "keep 7 history messages");
+    await resolveSettingsCard(first.result, "applied");
+    first.unmount();
+
+    const reopened = renderChat();
+    act(() => reopened.result.current.history.switchSession(earlier));
+    expect(restorePoints(reopened.result.current.chat.messages)).toEqual([]);
+    reopened.unmount();
+
+    mockProjectId = "project-2";
+    mockFlowId = "flow-2";
+    const { result } = renderChat();
+    act(() => result.current.history.switchSession(unrelated));
+    expect(restorePoints(result.current.chat.messages)).toEqual(["other"]);
+  });
+
+  it.each(["flow-1", "flow-2"])(
+    "retires an earlier project's restore point for a moved flow when Apply runs on %s",
+    async (openFlowId) => {
+      mockTurn("before-move");
+      mockTurn("settings", true);
+      mockTurn("after-apply");
+      mockProjectId = "project-2";
+      const original = renderChat();
+      await send(original.result, "add a prompt");
+      const earlier = original.result.current.chat.sessionId;
+      original.unmount();
+
+      mockProjectId = "project-1";
+      mockFlowId = openFlowId;
+      const settings = renderChat();
+      await send(settings.result, "keep 7 history messages");
+      await resolveSettingsCard(settings.result, "applied", undefined, [
+        "flow-1",
+      ]);
+      settings.unmount();
+
+      mockFlowId = "flow-1";
+      const { result } = renderChat();
+      act(() => result.current.history.switchSession(earlier));
+      expect(restorePoints(result.current.chat.messages)).toEqual([]);
+      await send(result, "add a model");
+      expect(restorePoints(result.current.chat.messages)).toEqual([
+        "after-apply",
+      ]);
+    },
+  );
 });

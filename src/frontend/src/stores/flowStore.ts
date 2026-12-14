@@ -7,14 +7,16 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { cloneDeep } from "lodash";
+import { useContext } from "react";
 import { v5 as uuidv5 } from "uuid";
-import { create } from "zustand";
+import { createStore, type StateCreator, useStore } from "zustand";
 import {
   blockedStopsExecution,
   checkCodeValidity,
   connectedFieldsByNode,
 } from "@/CustomNodes/helpers/check-code-validity";
 import { queryClient } from "@/contexts";
+import { VersionCanvasContext } from "@/contexts/versionCanvasContext";
 import {
   runFlowAGUI,
   runFlowHITL,
@@ -27,7 +29,7 @@ import getUnavailableFields from "@/stores/globalVariablesStore/utils/get-unavai
 import type { GlobalVariable } from "@/types/global_variables";
 import type { Message } from "@/types/messages";
 import { nodeWithGroupValues, walkFlowNodes } from "@/utils/grouped-nodes";
-import { clearLoadRefreshes } from "@/utils/load-refreshes";
+import { clearLoadRefreshes, endRefreshChains } from "@/utils/load-refreshes";
 import { brokenEdgeMessage } from "@/utils/utils";
 import { BuildStatus, EventDeliveryType } from "../constants/enums";
 import i18n from "../i18n";
@@ -144,8 +146,7 @@ function retiredComponentMessage(component: ComponentsToUpdateType): string {
   );
 }
 
-// this is our useStore hook that we can use in our components to get parts of the store and call actions
-const useFlowStore = create<FlowStoreType>((set, get) => ({
+const initializeFlowStore: StateCreator<FlowStoreType> = (set, get) => ({
   playgroundPage: false,
   setPlaygroundPage: (playgroundPage) => {
     set({ playgroundPage });
@@ -394,6 +395,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
   setPending: (isPending) => {
     set({ isPending });
   },
+  draftGeneration: 0,
   userEditedSinceLoad: false,
   resetFlow: (flow) => {
     // Abandonment silences the stale token of a flow being walked away from. It
@@ -432,6 +434,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       useTweaksStore.getState().initialSetup(nodes, flow?.id);
     }
     set({
+      draftGeneration: get().draftGeneration + 1,
       nodes,
       edges: newEdges,
       flowState: undefined,
@@ -1392,6 +1395,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
     set({ currentFlow: flow });
   },
   updateCurrentFlow: ({ nodes, edges }) => {
+    if (nodes) endRefreshChains(get().currentFlow?.id, nodes);
     set({
       currentFlow: {
         ...get().currentFlow!,
@@ -1427,6 +1431,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
   },
   resetFlowState: () => {
     set({
+      draftGeneration: get().draftGeneration + 1,
       nodes: [],
       edges: [],
       flowState: undefined,
@@ -1499,7 +1504,33 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
   setStopNodeId: (nodeId: string | undefined) => {
     set({ stopNodeId: nodeId });
   },
-}));
+});
+
+const draftStore = createStore(initializeFlowStore);
+
+export function createVersionCanvasStore(
+  nodes: AllNodeType[],
+  edges: EdgeType[],
+) {
+  const store = createStore(initializeFlowStore);
+  store.setState({ nodes, edges, inspectionPanelVisible: false });
+  return store;
+}
+
+function useCanvasState(): FlowStoreType;
+function useCanvasState<Selected>(
+  selector: (state: FlowStoreType) => Selected,
+  equal?: (left: Selected, right: Selected) => boolean,
+): Selected;
+function useCanvasState(
+  selector: (state: FlowStoreType) => unknown = (state) => state,
+  equal?: (left: unknown, right: unknown) => boolean,
+) {
+  const store = useContext(VersionCanvasContext) ?? draftStore;
+  return useStore(store, selector, equal);
+}
+
+const useFlowStore = Object.assign(useCanvasState, draftStore);
 
 export function recomputeComponentsToUpdateIfNeeded(): void {
   const { nodes, updateComponentsToUpdate } = useFlowStore.getState();
