@@ -8,7 +8,7 @@ import asyncio
 import contextlib
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -371,7 +371,7 @@ async def assist(
 
 
 @contextlib.asynccontextmanager
-async def _workspace_client(http_request: Request) -> AsyncIterator[None]:
+async def _workspace_client(http_request: Request) -> AsyncGenerator[None]:
     """Bind a REST client with the caller's own credentials for the assistant's workspace tools.
 
     Those tools call the REST API in loopback, like the MCP HTTP mount, so the
