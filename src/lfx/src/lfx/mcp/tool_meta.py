@@ -63,6 +63,13 @@ TOOL_META: dict[str, ToolMeta] = {
     "notify_done": ToolMeta("Signal agent edits done"),
     "run_assistant": ToolMeta("Ask the Langflow Assistant", destructive=True, open_world=True),
     "batch": ToolMeta("Run several tools in order", destructive=True, open_world=True),
+    "create_project": ToolMeta("Create project"),
+    "save_flow_version": ToolMeta("Save flow version"),
+    "list_flow_versions": _read_only_tool("List flow versions"),
+    "restore_flow_version": ToolMeta("Restore flow version", destructive=True),
+    "get_flow_trace": _read_only_tool("Get flow run trace"),
+    "list_models": _read_only_tool("List models"),
+    "list_variable_names": _read_only_tool("List global variable names"),
 }
 
 

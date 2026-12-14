@@ -836,9 +836,10 @@ def _coerce_param_value(value: Any, field_type: str | None) -> Any:
 async def configure_component(
     flow_id: str,
     component_id: str,
-    params: dict[str, Any],
+    params: dict[str, Any] | None = None,
+    use_variable: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Set parameter values on a component.
+    """Set parameter values on a component, or bind fields to global variables by name.
 
     Some fields trigger server-side template updates
     (e.g. changing model_name may update available options) -- the response
@@ -848,7 +849,13 @@ async def configure_component(
         flow_id: The flow UUID.
         component_id: The component ID.
         params: Dict of parameter names to values (e.g. {"model_name": "gpt-4o", "temperature": 0.5}).
+        use_variable: Dict of field names to global variable names (e.g. {"api_key": "OPENAI_API_KEY"}).
+            The field stores the name and the value is resolved at run time, so the secret is never sent here.
     """
+    params = params or {}
+    if not params and not use_variable:
+        msg = "Pass params, use_variable, or both"
+        raise ValueError(msg)
     client = _get_client()
     flow = await _get_flow(flow_id)
 
@@ -865,6 +872,9 @@ async def configure_component(
         raise ValueError(msg)
 
     template = node["data"].get("node", {}).get("template", {})
+    bindings: dict[str, str] = {}
+    if use_variable:
+        bindings = await check_variable_bindings(template, use_variable, set(params))
 
     # Separate dynamic fields from static ones
     static_params = {}
@@ -951,10 +961,14 @@ async def configure_component(
     # Apply static params
     if static_params:
         fb_configure(flow, component_id, static_params)
+    if bindings:
+        apply_variable_bindings(node["data"]["node"]["template"], bindings)
 
     await _patch_flow(flow_id, flow)
     await _get_client().post_event(flow_id, "component_configured", f"Configured {component_id}")
-    result: dict[str, Any] = {"component_id": component_id, "configured": list(params.keys())}
+    result: dict[str, Any] = {"component_id": component_id, "configured": [*params.keys(), *bindings.keys()]}
+    if bindings:
+        result["bound_variables"] = bindings
     if warnings:
         result["warnings"] = warnings
     return result
@@ -1873,3 +1887,11 @@ async def batch(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         results.append(result if isinstance(result, dict) else {"result": result})
 
     return results
+
+
+# Registered last: these modules import ``mcp`` and the client helpers defined above.
+from lfx.mcp.tools import catalog as _catalog_tools  # noqa: E402, F401
+from lfx.mcp.tools import projects as _project_tools  # noqa: E402, F401
+from lfx.mcp.tools import traces as _trace_tools  # noqa: E402, F401
+from lfx.mcp.tools import versions as _version_tools  # noqa: E402, F401
+from lfx.mcp.tools.variables import apply_variable_bindings, check_variable_bindings  # noqa: E402
