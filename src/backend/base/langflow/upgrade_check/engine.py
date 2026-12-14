@@ -7,7 +7,8 @@ rule then compares the rebuilt node with the saved one, so a node is breaking on
 would actually lose a connection, a value, a field, or an output.
 
 A dry run executes component code. Python network and process-launch audit events are refused while
-it runs, apart from exact local system metadata probes. It has a time limit, and anything it raises
+it runs, apart from exact local system metadata probes and the loopback connect of an event loop's
+socket pair on Windows. It has a time limit, and anything it raises
 is recorded on that node instead of stopping the check. This audit guard is not an OS sandbox.
 
 Each node also gets ``runs``: what the upgraded server executes for it under the target's settings
@@ -19,6 +20,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import functools
+import inspect
+import ipaddress
+import socket
 import sys
 import textwrap
 import threading
@@ -55,6 +59,7 @@ from langflow.upgrade_check.isolation import is_local_metadata_probe
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
+    from types import FrameType
 
     from lfx.custom.schema import ComponentUpdateWarning
     from lfx.extension.migration.schema import MigrationTable
@@ -96,6 +101,15 @@ _PROCESS_EVENTS = frozenset(
         "os.startfile/2",
         "pty.spawn",
     }
+)
+# Windows has no native socketpair, so socket.socketpair is a pure-Python fallback there. It
+# connects a socket to a listener it just opened on the loopback address, and every asyncio event
+# loop calls it for its self-pipe. That connect is local plumbing, not a network call. Patch
+# releases before the 2024 socketpair fix define the fallback as socket.socketpair itself.
+_SOCKETPAIR_CODES = frozenset(
+    function.__code__
+    for function in (getattr(socket, "_fallback_socketpair", None), socket.socketpair)
+    if inspect.isfunction(function)
 )
 # One process-wide gate covers registry callbacks and dry runs. The command runs alone, and callbacks
 # calls can come from any thread (asyncio resolves names in its executor). If the check ever runs
@@ -627,9 +641,25 @@ def _refuse_network(event: str, args: tuple[Any, ...]) -> None:
     if _dry_run_threads and event in _NETWORK_EVENTS:
         # connect and sendto get (socket, address); the lookups get the host first.
         target = args[1] if event in {"socket.connect", "socket.sendto", "socket.sendmsg"} else args[0]
+        # The caller of a C socket method is the frame right above this hook.
+        hook = inspect.currentframe()
+        if event == "socket.connect" and _is_local_socketpair(hook.f_back if hook else None, target):
+            return
         _refused_calls.append(f"{event} {target!r}")
         msg = f"the upgrade check refuses network calls ({event} {target!r})"
         raise ConnectionRefusedError(msg)
+
+
+def _is_local_socketpair(caller: FrameType | None, address: object) -> bool:
+    """Whether a connect is the standard library's socketpair fallback reaching its own loopback listener."""
+    if caller is None or caller.f_code not in _SOCKETPAIR_CODES or caller.f_globals is not vars(socket):
+        return False
+    if not isinstance(address, tuple) or not address or not isinstance(address[0], str):
+        return False
+    try:
+        return ipaddress.ip_address(address[0]).is_loopback
+    except ValueError:
+        return False
 
 
 @functools.cache

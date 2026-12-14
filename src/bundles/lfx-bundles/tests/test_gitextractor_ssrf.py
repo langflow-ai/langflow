@@ -58,6 +58,60 @@ async def test_gitloader_blocks_dangerous_clone_url():
         assert mock_loader.call_count == 0
 
 
+@pytest.mark.usefixtures("ssrf_on")
+@pytest.mark.parametrize("component_name", ["GitExtractor", "GitLoader"])
+async def test_http_clones_use_approved_addresses(component_name, monkeypatch):
+    import git
+    from lfx.components.git.git import GitLoaderComponent
+    from lfx.components.git.gitextractor import GitExtractorComponent
+
+    url = "https://example.com:8443/project.git"
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setattr("lfx.utils.ssrf_protection.resolve_hostname", lambda _: ["8.8.8.8", "2606:4700:4700::1111"])
+    with patch.object(git.Repo, "clone_from") as clone:
+        if component_name == "GitLoader":
+            component = GitLoaderComponent(repo_source="Remote", clone_url=url, branch="main")
+            loader = await component.build_gitloader()
+            list(loader.lazy_load())
+        else:
+            component = GitExtractorComponent(repository_url=url)
+            async with component.temp_git_repo():
+                pass
+
+    assert clone.call_args.args[0] == url
+    assert clone.call_args.kwargs["env"] == {
+        "GIT_CONFIG_COUNT": "4",
+        "GIT_CONFIG_KEY_1": "http.followRedirects",
+        "GIT_CONFIG_VALUE_1": "false",
+        "GIT_CONFIG_KEY_2": "http.proxy",
+        "GIT_CONFIG_VALUE_2": "",
+        "GIT_CONFIG_KEY_3": "http.curloptResolve",
+        "GIT_CONFIG_VALUE_3": "example.com:8443:8.8.8.8,[2606:4700:4700::1111]",
+    }
+
+
+@pytest.mark.usefixtures("ssrf_on")
+def test_http_clone_requires_git_with_dns_pinning(monkeypatch):
+    from lfx_bundles.git._clone import Git, git_clone_environment
+
+    monkeypatch.setattr(Git, "version_info", (2, 36, 0))
+    monkeypatch.setattr("lfx.utils.ssrf_protection.resolve_hostname", lambda _: ["8.8.8.8"])
+    with pytest.raises(ValueError, match=r"Git 2\.37"):
+        git_clone_environment("http://example.com/project.git")
+
+
+@pytest.mark.usefixtures("ssrf_on")
+def test_older_git_can_clone_a_validated_ip_literal(monkeypatch):
+    from lfx_bundles.git._clone import Git, git_clone_environment
+
+    monkeypatch.setattr(Git, "version_info", (2, 36, 0))
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    env = git_clone_environment("http://8.8.8.8/project.git")
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_KEY_0"] == "http.followRedirects"
+    assert env["GIT_CONFIG_VALUE_0"] == "false"
+
+
 class TestGitExtractorComponent:
     @pytest.fixture
     def component_class(self):
