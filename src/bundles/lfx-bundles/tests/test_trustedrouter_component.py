@@ -142,8 +142,17 @@ def test_unusable_context_length_is_treated_as_unset(component, build_config, mo
         result = component.update_build_config(build_config, "x/y", "model_name")
 
     assert result["model_name"]["options"] == ["x/y"]
-    assert result["model_name"]["tooltips"] == {"x/y": "0 tokens"}
+    assert result["model_name"]["tooltips"] == {"x/y": "Unknown context length"}
     assert result["model_name"]["info"] == ""
+
+
+def test_missing_context_length_shows_unknown(component, build_config, monkeypatch):
+    body = {"data": [{"id": "x/y", "architecture": TEXT_MODEL}]}
+    with httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=body))) as client:
+        monkeypatch.setattr("lfx_bundles.trustedrouter.trustedrouter.httpx.get", client.get)
+        result = component.update_build_config(build_config, "x/y", "model_name")
+
+    assert result["model_name"]["tooltips"] == {"x/y": "Unknown context length"}
 
 
 def test_numeric_string_context_is_formatted(component, build_config, monkeypatch):
@@ -199,6 +208,11 @@ def test_build_preserves_generation_settings(component, temperature):
     assert model.openai_api_key.get_secret_value() == API_KEY
     assert model.temperature == temperature
     assert model.max_tokens == 42
+
+
+def test_build_leaves_max_tokens_unset_by_default(component):
+    model = component.build_model()
+    assert model.max_tokens is None
 
 
 def test_model_sends_chat_request(component, monkeypatch):

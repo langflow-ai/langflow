@@ -6,7 +6,7 @@ from lfx.base.models.model import LCModelComponent
 from lfx.field_typing import LanguageModel
 from lfx.field_typing.range_spec import RangeSpec
 from lfx.inputs.inputs import DropdownInput, IntInput, SecretStrInput, SliderInput
-from pydantic.v1 import SecretStr
+from pydantic import SecretStr
 
 TRUSTEDROUTER_API_BASE = "https://api.trustedrouter.com/v1"
 DEFAULT_MODEL = "trustedrouter/auto"
@@ -28,6 +28,11 @@ def _context_length(value) -> int:
     if not math.isfinite(number) or not 0 <= number <= MAX_CONTEXT_LENGTH:
         return 0
     return int(number)
+
+
+def _context_tooltip(context: int) -> str:
+    """Describe a model's context length for the model dropdown tooltip."""
+    return f"{context:,} tokens" if context else "Unknown context length"
 
 
 class TrustedRouterComponent(LCModelComponent):
@@ -85,7 +90,7 @@ class TrustedRouterComponent(LCModelComponent):
         models = self.fetch_models()
         if models:
             build_config["model_name"]["options"] = [m["id"] for m in models]
-            build_config["model_name"]["tooltips"] = {m["id"]: f"{m['context']:,} tokens" for m in models}
+            build_config["model_name"]["tooltips"] = {m["id"]: _context_tooltip(m["context"]) for m in models}
             build_config["model_name"]["info"] = ""
         else:
             # Keep the selected model and existing options; report the failure on the field instead.
@@ -101,14 +106,10 @@ class TrustedRouterComponent(LCModelComponent):
             msg = "Please select a model"
             raise ValueError(msg)
 
-        kwargs = {
-            "model": self.model_name,
-            "openai_api_key": SecretStr(self.api_key).get_secret_value(),
-            "openai_api_base": TRUSTEDROUTER_API_BASE,
-            "temperature": self.temperature if self.temperature is not None else 0.7,
-        }
-
-        if self.max_tokens:
-            kwargs["max_tokens"] = int(self.max_tokens)
-
-        return ChatOpenAI(**kwargs)
+        return ChatOpenAI(
+            model=self.model_name,
+            api_key=SecretStr(self.api_key),
+            base_url=TRUSTEDROUTER_API_BASE,
+            temperature=self.temperature if self.temperature is not None else 0.7,
+            max_tokens=int(self.max_tokens) if self.max_tokens else None,
+        )
