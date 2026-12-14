@@ -37,7 +37,8 @@ Rows that fail, such as videos without captions or private or removed videos, ar
 | **Stonebridge YouTube Video Details** | $0.0015 per video, plus $0.002 per transcript when **Include Transcripts** is on. |
 | **Stonebridge YouTube Channel** | $0.001 per channel. The latest videos are included at no extra cost. |
 
-Each run is stopped after 290 seconds, so a run cannot keep going after Langflow stops waiting for it.
+Langflow asks Apify to stop each run after 290 seconds, which is before Apify's 300-second wait for the result ends.
+If the connection drops earlier, Langflow stops waiting, and the run still ends at the 290-second limit.
 For large requests, such as many channels with 100 videos each, split the work across several runs.
 
 ## Stonebridge YouTube Transcript

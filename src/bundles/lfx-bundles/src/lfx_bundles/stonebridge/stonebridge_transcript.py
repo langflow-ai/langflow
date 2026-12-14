@@ -121,8 +121,9 @@ class StonebridgeYouTubeTranscriptComponent(Component):
     ]
 
     def _pre_run_setup(self) -> None:
-        """Drop the rows kept from an earlier run, so every run reads the videos again."""
+        """Drop the rows or failure kept from an earlier run, so every run reads the videos again."""
         self._rows_key = None
+        self._rows_error = None
 
     async def _fetch_rows(self) -> list[dict[str, Any]]:
         """Run the Actor once per run and inputs; both outputs read the same rows."""
@@ -139,14 +140,20 @@ class StonebridgeYouTubeTranscriptComponent(Component):
             actor_input["language"] = language
         key = repr(sorted(actor_input.items()))
         if getattr(self, "_rows_key", None) == key:
+            # A failure is kept too, so the second output does not start another run.
+            if self._rows_error is not None:
+                raise StonebridgeAPIError(self._rows_error)
             return self._rows
-        items = await run_actor(TRANSCRIPT_ACTOR, actor_input, api_token=self.apify_token)
-        rows = [{field: item[field] for field in KEEP_FIELDS if field in item} for item in items]
-        if not rows:
-            msg = "No videos were found for this input."
-            raise StonebridgeAPIError(msg)
-        self._rows = rows
-        self._rows_key = key
+        try:
+            items = await run_actor(TRANSCRIPT_ACTOR, actor_input, api_token=self.apify_token)
+            rows = [{field: item[field] for field in KEEP_FIELDS if field in item} for item in items]
+            if not rows:
+                msg = "No videos were found for this input."
+                raise StonebridgeAPIError(msg)
+        except StonebridgeAPIError as exc:
+            self._rows, self._rows_error, self._rows_key = [], str(exc), key
+            raise
+        self._rows, self._rows_error, self._rows_key = rows, None, key
         return rows
 
     async def get_transcripts(self) -> DataFrame:

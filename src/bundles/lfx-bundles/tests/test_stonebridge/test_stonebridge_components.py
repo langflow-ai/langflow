@@ -214,6 +214,8 @@ class TestApifyClient:
         assert split_inputs(" a, b\nc,,a ") == ["a", "b", "c"]
         assert split_inputs(["a ", "a", " b"]) == ["a", "b"]
         assert split_inputs(None) == []
+        many = ",".join(f"id{i}" for i in range(20_000))
+        assert len(split_inputs(many)) == 20_000
 
 
 @pytest.mark.unit
@@ -312,6 +314,28 @@ class TestTranscript:
         assert list(results["transcripts"]["videoId"]) == ["jNQXAC9IVRw"]
         assert "Me at the zoo" in results["transcript_text"].text
         assert post.await_count == 1
+
+    async def test_a_failure_is_shared_by_both_outputs(self) -> None:
+        component = _transcript()
+        with patch("httpx.AsyncClient.post", return_value=_error(500, "internal", "Try later")) as post:
+            results, _ = await component._build_results()
+
+        assert "Apify API error (500)" in results["transcripts"].iloc[0]["error"]
+        assert "Apify API error (500)" in results["transcript_text"].text
+        assert post.await_count == 1
+
+    async def test_a_new_run_retries_after_a_failure(self) -> None:
+        component = _transcript()
+        with patch(
+            "httpx.AsyncClient.post",
+            side_effect=[_error(500, "internal", "Try later"), _response(json_body=[TRANSCRIPT_OK])],
+        ) as post:
+            await component._build_results()
+            component.reset_all_output_values()
+            results, _ = await component._build_results()
+
+        assert "Me at the zoo" in results["transcript_text"].text
+        assert post.await_count == 2
 
     async def test_a_new_run_fetches_again(self) -> None:
         component = _transcript()

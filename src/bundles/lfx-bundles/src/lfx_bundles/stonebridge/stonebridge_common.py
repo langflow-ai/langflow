@@ -61,12 +61,8 @@ def secret_value(value: Any) -> str:
 def split_inputs(value: Any) -> list[str]:
     """Split links, IDs or handles separated by commas or new lines; drop blanks and repeats."""
     parts = [str(item) for item in value] if isinstance(value, (list, tuple)) else re.split(r"[\n,]+", str(value or ""))
-    items: list[str] = []
-    for part in parts:
-        item = part.strip()
-        if item and item not in items:
-            items.append(item)
-    return items
+    # dict.fromkeys keeps the first occurrence of each item, in order.
+    return list(dict.fromkeys(item for item in (part.strip() for part in parts) if item))
 
 
 def require_inputs(value: Any, what: str) -> list[str]:
