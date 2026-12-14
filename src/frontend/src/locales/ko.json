@@ -2544,6 +2544,7 @@
   "assistant.action.createFlow.open": "플로우 열기",
   "assistant.action.restore.title": "버전 {{version}} 복원",
   "assistant.action.restore.button": "복원",
+  "assistant.action.restore.otherFlow": "이 버전은 다른 플로우에 속합니다.",
   "assistant.action.apiKey.title": "새 API 키",
   "assistant.action.apiKey.detail": "{{name}}, {{days}}일 후 만료",
   "assistant.action.apiKey.button": "키 만들기",

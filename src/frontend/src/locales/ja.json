@@ -179,6 +179,7 @@
   "assistant.action.createFlow.open": "フローを開く",
   "assistant.action.restore.title": "バージョン {{version}} を復元",
   "assistant.action.restore.button": "復元",
+  "assistant.action.restore.otherFlow": "このバージョンは別のフローのものです。",
   "assistant.action.apiKey.title": "新しい API キー",
   "assistant.action.apiKey.detail": "{{name}}、{{days}} 日後に期限切れ",
   "assistant.action.apiKey.button": "キーを作成",

@@ -50,6 +50,10 @@ export function AssistantActionCard({
   const [copied, setCopied] = useState(false);
   const { kind, payload, status } = proposal;
   const folderId = currentFlow?.folder_id ?? "";
+  // Session history is shared across flows, so a restore card can outlive the flow it was made for.
+  const isOtherFlow =
+    kind === "restore_flow_version" &&
+    asText(payload.flow_id) !== (currentFlow?.id ?? "");
 
   const content = {
     create_flow: {
@@ -141,9 +145,19 @@ export function AssistantActionCard({
       {content.detail && (
         <p className="text-muted-foreground">{content.detail}</p>
       )}
+      {status === "pending" && isOtherFlow && (
+        <p className="text-muted-foreground">
+          {t("assistant.action.restore.otherFlow")}
+        </p>
+      )}
       {status === "pending" && (
         <div className="flex gap-2">
-          <Button size="sm" onClick={run} loading={isRunning}>
+          <Button
+            size="sm"
+            onClick={run}
+            loading={isRunning}
+            disabled={isOtherFlow}
+          >
             {content.button}
           </Button>
           <Button

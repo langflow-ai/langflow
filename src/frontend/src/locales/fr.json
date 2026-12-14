@@ -179,6 +179,7 @@
   "assistant.action.createFlow.open": "Ouvrir le flux",
   "assistant.action.restore.title": "Restaurer la version {{version}}",
   "assistant.action.restore.button": "Restaurer",
+  "assistant.action.restore.otherFlow": "Cette version appartient à un autre flux.",
   "assistant.action.apiKey.title": "Nouvelle clé API",
   "assistant.action.apiKey.detail": "{{name}}, expire dans {{days}} jours",
   "assistant.action.apiKey.button": "Créer la clé",

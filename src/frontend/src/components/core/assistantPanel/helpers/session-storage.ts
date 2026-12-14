@@ -3,10 +3,24 @@
  */
 
 import type {
+  AssistantActionProposal,
   AssistantMessage,
   SerializedAssistantMessage,
   SessionHistoryEntry,
 } from "../assistant-panel.types";
+
+// A reloaded card must never run again (a second API key, a second flow), and a
+// proposed flow's data is a full canvas that can blow the storage quota.
+function serializeActionProposal(
+  proposal: AssistantActionProposal,
+): AssistantActionProposal {
+  const { data: _data, ...payload } = proposal.payload;
+  return {
+    ...proposal,
+    payload,
+    status: proposal.status === "pending" ? "dismissed" : proposal.status,
+  };
+}
 
 export function loadSessionsFromStorage(
   storageKey: string,
@@ -58,6 +72,11 @@ export function serializeMessages(
     };
     if (result) {
       serialized.result = result;
+    }
+    if (msg.actionProposals) {
+      serialized.actionProposals = msg.actionProposals.map(
+        serializeActionProposal,
+      );
     }
     // The spinner row is transient — persisting it stuck restored sessions.
     // Error messages keep it on purpose (frozen "where it stopped" row).

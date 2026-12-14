@@ -124,7 +124,11 @@ describe("AssistantActionCard", () => {
       <AssistantActionCard
         proposal={proposal({
           kind: "restore_flow_version",
-          payload: { version_id: "v1", version_number: 3 },
+          payload: {
+            flow_id: "open-flow",
+            version_id: "v1",
+            version_number: 3,
+          },
         })}
         onResolve={onResolve}
       />,
@@ -137,6 +141,30 @@ describe("AssistantActionCard", () => {
     expect(onResolve).not.toHaveBeenCalled();
     mockRevert.mock.calls[0][1].onSuccess();
     expect(onResolve).toHaveBeenCalledWith("done");
+  });
+
+  it("should_not_restore_a_version_of_another_flow", () => {
+    render(
+      <AssistantActionCard
+        proposal={proposal({
+          kind: "restore_flow_version",
+          payload: {
+            flow_id: "other-flow",
+            version_id: "v1",
+            version_number: 3,
+          },
+        })}
+        onResolve={jest.fn()}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: /^Restore$/i });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mockRevert).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("This version belongs to another flow."),
+    ).toBeInTheDocument();
   });
 
   it("should_dismiss_without_running_anything", () => {

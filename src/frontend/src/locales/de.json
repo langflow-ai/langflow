@@ -179,6 +179,7 @@
   "assistant.action.createFlow.open": "Flow öffnen",
   "assistant.action.restore.title": "Version {{version}} wiederherstellen",
   "assistant.action.restore.button": "Wiederherstellen",
+  "assistant.action.restore.otherFlow": "Diese Version gehört zu einem anderen Flow.",
   "assistant.action.apiKey.title": "Neuer API-Schlüssel",
   "assistant.action.apiKey.detail": "{{name}}, läuft in {{days}} Tagen ab",
   "assistant.action.apiKey.button": "Schlüssel erstellen",

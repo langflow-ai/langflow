@@ -179,6 +179,7 @@
   "assistant.action.createFlow.open": "Abrir flow",
   "assistant.action.restore.title": "Restaurar a versão {{version}}",
   "assistant.action.restore.button": "Restaurar",
+  "assistant.action.restore.otherFlow": "Esta versão pertence a outro flow.",
   "assistant.action.apiKey.title": "Nova chave de API",
   "assistant.action.apiKey.detail": "{{name}}, expira em {{days}} dias",
   "assistant.action.apiKey.button": "Criar chave",

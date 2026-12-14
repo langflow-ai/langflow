@@ -179,6 +179,7 @@
   "assistant.action.createFlow.open": "打开流程",
   "assistant.action.restore.title": "恢复版本 {{version}}",
   "assistant.action.restore.button": "恢复",
+  "assistant.action.restore.otherFlow": "此版本属于另一个流程。",
   "assistant.action.apiKey.title": "新 API 密钥",
   "assistant.action.apiKey.detail": "{{name}}，{{days}} 天后过期",
   "assistant.action.apiKey.button": "创建密钥",

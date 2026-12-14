@@ -2544,6 +2544,7 @@
   "assistant.action.createFlow.open": "Open flow",
   "assistant.action.restore.title": "Restore version {{version}}",
   "assistant.action.restore.button": "Restore",
+  "assistant.action.restore.otherFlow": "This version belongs to another flow.",
   "assistant.action.apiKey.title": "New API key",
   "assistant.action.apiKey.detail": "{{name}}, expires in {{days}} days",
   "assistant.action.apiKey.button": "Create key",
