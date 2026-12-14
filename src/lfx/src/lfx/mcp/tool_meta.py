@@ -1,0 +1,89 @@
+"""Titles and MCP behavior hints for every tool the Langflow MCP server registers.
+
+Clients use the hints to decide when to ask the person before a call, so each
+tool declares one risk level. ``open_world`` marks tools that build or run a
+flow: a run can reach whatever external service the flow's components call.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, version
+from typing import Any
+
+from mcp.types import ToolAnnotations
+
+
+@dataclass(frozen=True)
+class ToolMeta:
+    title: str
+    read_only: bool = False
+    destructive: bool = False
+    idempotent: bool = False
+    open_world: bool = False
+
+
+def _read_only_tool(title: str) -> ToolMeta:
+    return ToolMeta(title, read_only=True, idempotent=True)
+
+
+TOOL_META: dict[str, ToolMeta] = {
+    "login": ToolMeta("Log in to Langflow", open_world=True),
+    "create_flow": ToolMeta("Create flow"),
+    "create_flow_from_spec": ToolMeta("Create flow from spec", open_world=True),
+    "list_flows": _read_only_tool("List flows"),
+    "get_flow_info": _read_only_tool("Get flow info"),
+    "delete_flow": ToolMeta("Delete flow", destructive=True, idempotent=True),
+    "duplicate_flow": ToolMeta("Duplicate flow"),
+    "list_starter_projects": _read_only_tool("List starter projects"),
+    "use_starter_project": ToolMeta("Create flow from starter project"),
+    "list_projects": _read_only_tool("List projects"),
+    "add_component": ToolMeta("Add component"),
+    "remove_component": ToolMeta("Remove component", destructive=True, idempotent=True),
+    "configure_component": ToolMeta("Configure component", idempotent=True),
+    "list_components": _read_only_tool("List components in flow"),
+    "get_component_info": _read_only_tool("Get component info"),
+    "search_component_types": _read_only_tool("Search component types"),
+    "describe_component_type": _read_only_tool("Describe component type"),
+    "components": _read_only_tool("Look up component types"),
+    "connect_components": ToolMeta("Connect components", idempotent=True),
+    "disconnect_components": ToolMeta("Disconnect components", destructive=True, idempotent=True),
+    "run_flow": ToolMeta("Run flow", open_world=True),
+    "build_flow": ToolMeta("Build flow", open_world=True),
+    "get_build_results": _read_only_tool("Get build results"),
+    "get_component_output": _read_only_tool("Get component output"),
+    "validate_flow": ToolMeta("Validate flow", open_world=True),
+    "rename_flow": ToolMeta("Rename flow", idempotent=True),
+    "move_flow": ToolMeta("Move flow to project", idempotent=True),
+    "export_flow": _read_only_tool("Export flow"),
+    "update_flow_from_spec": ToolMeta("Replace flow from spec", destructive=True),
+    "freeze_component": ToolMeta("Freeze component", idempotent=True),
+    "unfreeze_component": ToolMeta("Unfreeze component", idempotent=True),
+    "layout_flow": ToolMeta("Lay out flow", idempotent=True),
+    "notify_done": ToolMeta("Signal agent edits done"),
+    "run_assistant": ToolMeta("Ask the Langflow Assistant", destructive=True, open_world=True),
+    "batch": ToolMeta("Run several tools in order", destructive=True, open_world=True),
+}
+
+
+def tool_kwargs(name: str) -> dict[str, Any]:
+    """Return the ``title`` and ``annotations`` keyword arguments for ``FastMCP.tool``."""
+    meta = TOOL_META[name]
+    return {
+        "title": meta.title,
+        "annotations": ToolAnnotations(
+            title=meta.title,
+            readOnlyHint=meta.read_only,
+            destructiveHint=meta.destructive,
+            idempotentHint=meta.idempotent,
+            openWorldHint=meta.open_world,
+        ),
+    }
+
+
+def server_version() -> str | None:
+    """Return the installed ``lfx`` version, so clients see Langflow's version and not the MCP SDK's."""
+    try:
+        return version("lfx")
+    except PackageNotFoundError:
+        return None

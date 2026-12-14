@@ -32,6 +32,7 @@ from lfx.log.logger import logger
 from lfx.mcp.client import LangflowClient
 from lfx.mcp.server import client_scope
 from lfx.mcp.server import mcp as lfx_mcp
+from lfx.mcp.tool_meta import server_version
 from lfx.utils.ssrf_transport import pin_host_for_url
 from mcp import types
 from mcp.server import Server
@@ -61,7 +62,7 @@ def _excluded_tools() -> frozenset[str]:
 
 current_loopback_client_ctx: ContextVar[LangflowClient | None] = ContextVar("current_loopback_client_ctx", default=None)
 
-server: Server = Server("langflow-mcp")
+server: Server = Server("langflow-mcp", version=server_version(), instructions=lfx_mcp.instructions)
 
 
 async def _loopback_client(request: Request) -> LangflowClient:

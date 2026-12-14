@@ -72,6 +72,7 @@ from lfx.mcp.registry import (
     load_registry,
     search_registry,
 )
+from lfx.mcp.tool_meta import server_version, tool_kwargs
 from lfx.services.deps import get_settings_service
 from lfx.services.telemetry import MCPToolPayload, TelemetryService
 
@@ -124,10 +125,18 @@ mcp = FastMCP(
         "- Connections are type-safe: an output's types must overlap with the input's input_types\n"
         "- Outputs named 'component_as_tool' turn any component into a Tool for an Agent\n"
         "- search_component_types with no args returns all available types\n"
-        "- Use batch to send multiple actions in one call with $N.field references"
+        "- Use batch to send multiple actions in one call with $N.field references\n"
+        "- list_projects lists the folders that hold flows; list_starter_projects lists templates,\n"
+        "  and use_starter_project creates a flow from one\n"
+        "- Before add_component or configure_component, use search_component_types or\n"
+        "  describe_component_type to find types and fields; get_component_info shows current values\n"
+        "- Before connect_components or a spec's edges, use describe_component_type for\n"
+        "  output and input names"
     ),
     lifespan=_telemetry_lifespan,
 )
+# FastMCP takes no version argument; without one, clients see the MCP SDK's version.
+mcp._mcp_server.version = server_version()  # noqa: SLF001
 
 
 def _get_client() -> LangflowClient:
@@ -278,7 +287,7 @@ def _extract_build_error(data: dict[str, Any], default: str = "Build error") -> 
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("login"))
 @_tracked
 async def login(username: str, password: str, server_url: str | None = None) -> dict[str, str]:
     """Authenticate with a Langflow server. Call this first.
@@ -371,7 +380,7 @@ async def _post_flow(flow: dict[str, Any], project_id: str | None) -> dict[str, 
     return await _create_flow_record(flow, pid)
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("create_flow"))
 @_tracked
 async def create_flow(
     name: str = "Untitled Flow", description: str = "", project_id: str | None = None
@@ -463,7 +472,7 @@ async def _create_prompt_template_vars(flow_id: str, parsed: dict, id_map: dict[
         await _patch_flow(flow_id, flow)
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("create_flow_from_spec"))
 @_tracked
 async def create_flow_from_spec(spec: str, *, validate: bool = True, project_id: str | None = None) -> dict[str, Any]:
     """Create a complete flow from a compact text spec. Best for building full flows.
@@ -485,7 +494,6 @@ async def create_flow_from_spec(spec: str, *, validate: bool = True, project_id:
           B.model_name: gpt-4o
           B.temperature: 0.5
 
-    Use describe_component_type to find output/input names for edges.
     Connecting via component_as_tool auto-enables tool mode.
     Multi-line config values use YAML-style "|" continuation.
 
@@ -558,7 +566,7 @@ async def create_flow_from_spec(spec: str, *, validate: bool = True, project_id:
     return info
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("list_flows"))
 @_tracked
 async def list_flows(query: str | None = None, project_id: str | None = None) -> list[dict[str, Any]]:
     """List flows on the server. Each result includes its project_id and an ASCII graph diagram.
@@ -592,7 +600,7 @@ async def list_flows(query: str | None = None, project_id: str | None = None) ->
     return results
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("get_flow_info"))
 @_tracked
 async def get_flow_info(flow_id: str) -> dict[str, Any]:
     """Get detailed info about a flow: components, connections, ASCII graph diagram.
@@ -609,7 +617,7 @@ async def get_flow_info(flow_id: str) -> dict[str, Any]:
     return info
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("delete_flow"))
 @_tracked
 async def delete_flow(flow_id: str) -> dict[str, str]:
     """Delete a flow from the server.
@@ -621,7 +629,7 @@ async def delete_flow(flow_id: str) -> dict[str, str]:
     return {"deleted": flow_id}
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("duplicate_flow"))
 @_tracked
 async def duplicate_flow(flow_id: str, new_name: str | None = None, project_id: str | None = None) -> dict[str, Any]:
     """Create a copy of an existing flow.
@@ -648,10 +656,10 @@ async def duplicate_flow(flow_id: str, new_name: str | None = None, project_id: 
     return await _create_flow_record(copy_data, None)
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("list_starter_projects"))
 @_tracked
 async def list_starter_projects() -> list[dict[str, Any]]:
-    """List pre-built example flows. Use use_starter_project to create one."""
+    """List pre-built example flows (starter project templates)."""
     flows = await _get_client().get("/flows/basic_examples/")
     return [
         {
@@ -663,7 +671,7 @@ async def list_starter_projects() -> list[dict[str, Any]]:
     ]
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("use_starter_project"))
 @_tracked
 async def use_starter_project(
     starter_name: str, new_name: str | None = None, project_id: str | None = None
@@ -700,10 +708,10 @@ async def use_starter_project(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("list_projects"))
 @_tracked
 async def list_projects() -> list[dict[str, Any]]:
-    """List projects (the folders that hold flows). Not templates: use list_starter_projects for those.
+    """List projects (the folders that hold flows). Projects are not templates.
 
     The default project is the one named "Starter Project". Use an id as project_id on create_flow,
     list_flows or move_flow.
@@ -717,12 +725,10 @@ async def list_projects() -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("add_component"))
 @_tracked
 async def add_component(flow_id: str, component_type: str) -> dict[str, Any]:
     """Add a component to a flow. Returns the component's id and display_name.
-
-    Use search_component_types or describe_component_type to discover types.
 
     Args:
         flow_id: The flow UUID.
@@ -737,7 +743,7 @@ async def add_component(flow_id: str, component_type: str) -> dict[str, Any]:
     return result
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("remove_component"))
 @_tracked
 async def remove_component(flow_id: str, component_id: str) -> dict[str, str]:
     """Remove a component and all its connections from a flow.
@@ -825,7 +831,7 @@ def _coerce_param_value(value: Any, field_type: str | None) -> Any:
     return value
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("configure_component"))
 @_tracked
 async def configure_component(
     flow_id: str,
@@ -834,8 +840,7 @@ async def configure_component(
 ) -> dict[str, Any]:
     """Set parameter values on a component.
 
-    Use get_component_info to check current values, or describe_component_type
-    to see available fields. Some fields trigger server-side template updates
+    Some fields trigger server-side template updates
     (e.g. changing model_name may update available options) -- the response
     reflects the final state, no need to re-fetch.
 
@@ -955,7 +960,7 @@ async def configure_component(
     return result
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("list_components"))
 @_tracked
 async def list_components(flow_id: str) -> list[dict[str, Any]]:
     """List all components in a flow with their IDs, names, and types.
@@ -967,7 +972,7 @@ async def list_components(flow_id: str) -> list[dict[str, Any]]:
     return fb_list_components(flow)
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("get_component_info"))
 @_tracked
 async def get_component_info(
     flow_id: str,
@@ -1032,7 +1037,7 @@ async def get_component_info(
     }
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("search_component_types"))
 @_tracked
 async def search_component_types(
     query: str | None = None,
@@ -1050,7 +1055,7 @@ async def search_component_types(
     return search_registry(registry, query=query, category=category, output_type=output_type)
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("describe_component_type"))
 @_tracked
 async def describe_component_type(component_type: str) -> dict[str, Any]:
     """Get a component type's definition: inputs (connectable), outputs, fields, and advanced_fields.
@@ -1066,7 +1071,7 @@ async def describe_component_type(component_type: str) -> dict[str, Any]:
     return reg_describe(registry, component_type)
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("components"))
 @_tracked
 async def components(
     query: str | None = None,
@@ -1097,7 +1102,7 @@ async def components(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("connect_components"))
 @_tracked
 async def connect_components(
     flow_id: str,
@@ -1108,7 +1113,6 @@ async def connect_components(
 ) -> dict[str, Any]:
     """Connect an output of one component to an input of another.
 
-    Use describe_component_type to see available outputs and inputs.
     Connecting via 'component_as_tool' automatically enables tool mode.
 
     Args:
@@ -1147,7 +1151,7 @@ async def connect_components(
     }
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("disconnect_components"))
 @_tracked
 async def disconnect_components(
     flow_id: str,
@@ -1183,7 +1187,7 @@ async def disconnect_components(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("run_flow"))
 @_tracked
 async def run_flow(
     flow_id: str,
@@ -1237,7 +1241,7 @@ async def run_flow(
     return result
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("build_flow"))
 @_tracked
 async def build_flow(flow_id: str) -> dict[str, Any]:
     """Trigger a server-side build that validates components and connections.
@@ -1252,7 +1256,7 @@ async def build_flow(flow_id: str) -> dict[str, Any]:
     return {"flow_id": flow_id, "job_id": result.get("job_id", "")}
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("get_build_results"))
 @_tracked
 async def get_build_results(flow_id: str) -> dict[str, Any]:
     """Get per-component build results from the last run of a flow.
@@ -1295,7 +1299,7 @@ async def get_build_results(flow_id: str) -> dict[str, Any]:
     return {"flow_id": flow_id, "builds": summary}
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("get_component_output"))
 @_tracked
 async def get_component_output(
     flow_id: str,
@@ -1346,7 +1350,7 @@ async def get_component_output(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("validate_flow"))
 @_tracked
 async def validate_flow(flow_id: str) -> dict[str, Any]:
     """Validate a flow and return structured per-component results.
@@ -1417,7 +1421,7 @@ async def validate_flow(flow_id: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("rename_flow"))
 @_tracked
 async def rename_flow(
     flow_id: str,
@@ -1444,7 +1448,7 @@ async def rename_flow(
     return {"id": flow_id, "name": result.get("name", ""), "description": result.get("description", "")}
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("move_flow"))
 @_tracked
 async def move_flow(flow_id: str, project_id: str) -> dict[str, Any]:
     """Move a flow into a project. Raises, before moving anything, if project_id is not one of your projects.
@@ -1459,7 +1463,7 @@ async def move_flow(flow_id: str, project_id: str) -> dict[str, Any]:
     return {"id": flow_id, "name": result.get("name", ""), "project_id": result.get("folder_id")}
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("export_flow"))
 @_tracked
 async def export_flow(flow_id: str) -> dict[str, Any]:
     """Export a flow as a complete JSON object for backup or sharing.
@@ -1487,7 +1491,7 @@ async def export_flow(flow_id: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("update_flow_from_spec"))
 @_tracked
 async def update_flow_from_spec(flow_id: str, spec: str) -> dict[str, Any]:
     """Update an existing flow to match a spec, preserving the flow ID.
@@ -1575,7 +1579,7 @@ async def _set_frozen(flow_id: str, component_id: str, *, frozen: bool) -> dict[
     raise ValueError(msg)
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("freeze_component"))
 @_tracked
 async def freeze_component(flow_id: str, component_id: str) -> dict[str, str]:
     """Freeze a component so it uses cached output and skips re-execution.
@@ -1592,7 +1596,7 @@ async def freeze_component(flow_id: str, component_id: str) -> dict[str, str]:
     return result
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("unfreeze_component"))
 @_tracked
 async def unfreeze_component(flow_id: str, component_id: str) -> dict[str, str]:
     """Unfreeze a component so it re-executes on the next run.
@@ -1606,7 +1610,7 @@ async def unfreeze_component(flow_id: str, component_id: str) -> dict[str, str]:
     return result
 
 
-@mcp.tool(name="layout_flow")
+@mcp.tool(name="layout_flow", **tool_kwargs("layout_flow"))
 @_tracked
 async def layout_flow_tool(flow_id: str) -> dict[str, str]:
     """Re-layout a flow's components using the Sugiyama algorithm.
@@ -1623,7 +1627,7 @@ async def layout_flow_tool(flow_id: str) -> dict[str, str]:
     return {"laid_out": flow_id}
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("notify_done"))
 @_tracked
 async def notify_done(flow_id: str, summary: str | None = None) -> dict[str, str]:
     """Signal that you are done modifying a flow.
@@ -1757,7 +1761,7 @@ def _assistant_progress_forwarder(ctx: Context | None):
     return forward
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("run_assistant"))
 @_tracked
 async def run_assistant(
     instruction: str,
@@ -1822,7 +1826,7 @@ async def run_assistant(
     return result
 
 
-@mcp.tool()
+@mcp.tool(**tool_kwargs("batch"))
 @_tracked
 async def batch(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Execute multiple actions in sequence, returning all results.
