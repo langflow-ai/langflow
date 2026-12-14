@@ -1,0 +1,137 @@
+"""Schedule tools: schedule a flow, list triggers, pause one."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from lfx.base.triggers.schedule import SCHEDULE_CUSTOM, SCHEDULE_INTERVAL
+from lfx.mcp.server import client_scope
+from lfx.mcp.tools._common import ToolCallError, ToolInputError
+
+from tests.unit.mcp.fake_langflow import FakeLangflow
+
+FLOW = "11111111-1111-4111-8111-111111111111"
+TRIGGER = "77777777-7777-4777-8777-777777777777"
+
+
+@pytest.fixture
+def scheduled(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Stand in for the canvas tools so the test sees the parameters the schedule node receives."""
+    calls: dict[str, Any] = {}
+
+    async def add_component(flow_id: str, component_type: str) -> dict[str, str]:
+        calls["added"] = (flow_id, component_type)
+        return {"id": "ScheduleTrigger-1"}
+
+    async def configure_component(flow_id: str, component_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        calls["configured"] = (flow_id, component_id, params)
+        return {}
+
+    monkeypatch.setattr("lfx.mcp.tools.automation.add_component", add_component)
+    monkeypatch.setattr("lfx.mcp.tools.automation.configure_component", configure_component)
+    return calls
+
+
+def _fake(*, nodes: list[dict] | None = None, trigger: dict | None = None) -> FakeLangflow:
+    fake = FakeLangflow()
+    fake.on("GET", f"/flows/{FLOW}", {"id": FLOW, "data": {"nodes": nodes or [], "edges": []}})
+    fake.on("GET", "/triggers", [trigger] if trigger else [])
+    fake.on("POST", f"/triggers/{TRIGGER}/enable", {**(trigger or {}), "state": "active"})
+    return fake
+
+
+async def test_interval_schedule_adds_the_node_and_arms_its_trigger(scheduled: dict[str, Any]) -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    fake = _fake(trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "config": {"interval_minutes": 15}})
+    async with client_scope(fake):
+        result = await schedule_flow(FLOW, interval_minutes=15)
+
+    assert scheduled["configured"][2] == {
+        "schedule_type": SCHEDULE_INTERVAL,
+        "interval_minutes": 15,
+        "timezone": "UTC",
+    }
+    assert result["state"] == "active"
+    assert result["interval_minutes"] == 15
+
+
+async def test_cron_schedule_uses_the_custom_type(scheduled: dict[str, Any]) -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    fake = _fake(trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "config": {"cron": "0 9 * * 1"}})
+    async with client_scope(fake):
+        await schedule_flow(FLOW, cron=" 0 9 * * 1 ", timezone="America/Sao_Paulo")
+
+    assert scheduled["configured"][2] == {
+        "schedule_type": SCHEDULE_CUSTOM,
+        "cron_expression": "0 9 * * 1",
+        "timezone": "America/Sao_Paulo",
+    }
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({}, "exactly one"),
+        ({"cron": "0 9 * * 1", "interval_minutes": 5}, "exactly one"),
+        ({"cron": "every monday"}, "5 fields"),
+        ({"interval_minutes": 0}, "whole number of minutes"),
+        ({"cron": "0 9 * * 1", "timezone": "Mars/Base"}, "Unknown timezone"),
+    ],
+)
+async def test_invalid_schedules_never_touch_the_flow(scheduled: dict[str, Any], kwargs: dict, message: str) -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    fake = _fake()
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match=message):
+            await schedule_flow(FLOW, **kwargs)
+
+    assert "added" not in scheduled
+    assert fake.requests == []
+
+
+async def test_a_second_schedule_is_refused(scheduled: dict[str, Any]) -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    fake = _fake(nodes=[{"id": "ScheduleTrigger-0", "data": {"type": "ScheduleTrigger"}}])
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="already has a schedule"):
+            await schedule_flow(FLOW, interval_minutes=5)
+
+    assert "added" not in scheduled
+
+
+@pytest.mark.usefixtures("scheduled")
+async def test_a_rejected_schedule_is_reported_and_left_paused() -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    fake = _fake(trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "last_error": "cron rejected"})
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match="cron rejected"):
+            await schedule_flow(FLOW, cron="0 9 * * 1")
+
+    assert fake.sent("POST", f"/triggers/{TRIGGER}/enable") == []
+
+
+async def test_list_triggers_filters_by_flow() -> None:
+    from lfx.mcp.tools.automation import list_triggers
+
+    fake = _fake(trigger={"id": TRIGGER, "flow_id": FLOW, "state": "paused", "config": {"cron": "0 9 * * 1"}})
+    async with client_scope(fake):
+        result = await list_triggers(flow_id=FLOW, limit=10)
+
+    assert fake.sent("GET", "/triggers")[0].params == {"limit": 10, "flow_id": FLOW}
+    assert result["triggers"][0]["cron"] == "0 9 * * 1"
+
+
+async def test_pause_trigger_disables_it() -> None:
+    from lfx.mcp.tools.automation import pause_trigger
+
+    fake = FakeLangflow().on("POST", f"/triggers/{TRIGGER}/disable", {"id": TRIGGER, "state": "paused"})
+    async with client_scope(fake):
+        result = await pause_trigger(TRIGGER)
+
+    assert result["state"] == "paused"

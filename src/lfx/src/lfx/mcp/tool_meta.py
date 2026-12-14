@@ -75,6 +75,9 @@ TOOL_META: dict[str, ToolMeta] = {
     "read_file": _read_only_tool("Read file"),
     "create_knowledge_base": ToolMeta("Create knowledge base"),
     "get_knowledge_base": _read_only_tool("Get knowledge base"),
+    "schedule_flow": ToolMeta("Schedule flow"),
+    "list_triggers": _read_only_tool("List triggers and schedules"),
+    "pause_trigger": ToolMeta("Pause trigger", idempotent=True),
 }
 
 
