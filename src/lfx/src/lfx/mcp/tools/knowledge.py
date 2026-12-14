@@ -23,7 +23,7 @@ from lfx.mcp.tools._common import (
     require_text,
     require_uuid,
 )
-from lfx.mcp.tools.files import local_file, max_upload_bytes
+from lfx.mcp.tools.files import max_upload_bytes, read_local_file
 
 _MAX_FILES = 20
 _KB_NAME = re.compile(r"^[\w .-]{3,100}$")
@@ -38,6 +38,13 @@ def _kb_path(kb_name: str) -> str:
     return f"/knowledge_bases/{quote(name, safe='')}"
 
 
+def _check_total(total: int, limit: int) -> int:
+    if total > limit:
+        msg = "These files together are larger than this server's upload limit; use fewer or smaller files"
+        raise ToolInputError(msg)
+    return total
+
+
 async def _collect_files(file_ids: list[str], paths: list[str]) -> list[tuple[str, tuple[str, bytes, str]]]:
     if len(file_ids) + len(paths) > _MAX_FILES:
         msg = f"At most {_MAX_FILES} files per call"
@@ -47,6 +54,7 @@ async def _collect_files(file_ids: list[str], paths: list[str]) -> list[tuple[st
         raise ToolInputError(msg)
     limit = await max_upload_bytes()
     parts: list[tuple[str, tuple[str, bytes, str]]] = []
+    total = 0
     if file_ids:
         ids = [require_uuid(file_id, "file_ids") for file_id in file_ids]
         listing = await call_api(_get_client().get(_FILES_API))
@@ -60,14 +68,13 @@ async def _collect_files(file_ids: list[str], paths: list[str]) -> list[tuple[st
             if truncated:
                 msg = f"File {file_id} is larger than this server's upload limit"
                 raise ToolInputError(msg)
+            total = _check_total(total + len(body), limit)
             name = str(record.get("path") or record.get("name")).rsplit("/", 1)[-1]
             parts.append(("files", (name, body, mimetypes.guess_type(name)[0] or "application/octet-stream")))
     for path in paths:
-        local = local_file(path)
-        if local.stat().st_size > limit:
-            msg = f"{local.name} is larger than this server's upload limit"
-            raise ToolInputError(msg)
-        parts.append(("files", (local.name, local.read_bytes(), mimetypes.guess_type(local.name)[0] or "text/plain")))
+        local, data = read_local_file(path, limit)
+        total = _check_total(total + len(data), limit)
+        parts.append(("files", (local.name, data, mimetypes.guess_type(local.name)[0] or "text/plain")))
     return parts
 
 

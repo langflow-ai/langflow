@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 from lfx.mcp.server import client_scope
 from lfx.mcp.tools._common import ToolCallError, ToolInputError
 
 from tests.unit.mcp.fake_langflow import FakeLangflow, api_error
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 FLOW = "11111111-1111-4111-8111-111111111111"
 FILE = "66666666-6666-4666-8666-666666666666"
@@ -57,7 +54,7 @@ async def test_upload_by_path_sends_the_file_and_attaches_it(fake: FakeLangflow,
     assert result["attached_to"]["field"] == "path"
 
 
-@pytest.mark.parametrize("name", [".env", "id_rsa", "server.pem"])
+@pytest.mark.parametrize("name", [".env", "id_rsa", "server.pem", "putty.ppk"])
 @pytest.mark.usefixtures("local_server")
 async def test_secret_looking_files_are_never_uploaded(fake: FakeLangflow, tmp_path: Path, name: str) -> None:
     from lfx.mcp.tools.files import upload_file
@@ -92,6 +89,28 @@ async def test_files_over_the_server_limit_are_refused_before_upload(fake: FakeL
     async with client_scope(fake):
         with pytest.raises(ToolInputError, match="upload limit"):
             await upload_file(path=str(big))
+
+
+@pytest.mark.parametrize("path", [r"\\fileserver\share\notes.txt", "//fileserver/share/notes.txt"])
+@pytest.mark.usefixtures("local_server")
+async def test_network_paths_are_refused_before_any_lookup(fake: FakeLangflow, path: str) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="network"):
+            await upload_file(path=path)
+
+
+@pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs a Linux /proc")
+@pytest.mark.usefixtures("local_server")
+async def test_system_pseudo_files_are_refused(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="system"):
+            await upload_file(path="/proc/self/environ")
+
+    assert fake.sent("POST", FILES_API) == []
 
 
 async def test_paths_are_refused_over_http(fake: FakeLangflow, tmp_path: Path) -> None:
@@ -165,6 +184,19 @@ async def test_read_file_pages_text_and_points_at_the_next_window(fake: FakeLang
     assert "next_offset" not in rest
 
 
+async def test_read_file_stops_at_its_read_limit_instead_of_repeating_the_offset(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import read_file
+
+    limit = 8 * 1024 * 1024
+    fake.on("GET", f"{FILES_API}/{FILE}", (b"a" * (limit + 10), "text/plain"))
+    async with client_scope(fake):
+        last = await read_file(FILE, offset=limit - 5, max_chars=40000)
+        with pytest.raises(ToolInputError, match="first 8 MB"):
+            await read_file(FILE, offset=last["next_offset"], max_chars=40000)
+
+    assert last["text"] == "aaaaa"
+
+
 async def test_read_file_returns_metadata_only_for_binary(fake: FakeLangflow) -> None:
     from lfx.mcp.tools.files import read_file
 
@@ -196,6 +228,21 @@ async def test_create_knowledge_base_ingests_uploaded_files(fake: FakeLangflow) 
     assert fake.sent("POST", "/knowledge_bases/my_kb/ingest")[0].files == [
         ("files", ("facts.txt", b"facts", "text/plain"))
     ]
+
+
+async def test_knowledge_base_files_over_the_total_limit_are_refused_before_creation(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.knowledge import create_knowledge_base
+
+    second = "77777777-7777-4777-8777-777777777777"
+    listing = [{"id": FILE, "name": "a", "path": "u/a.txt"}, {"id": second, "name": "b", "path": "u/b.txt"}]
+    fake.on("GET", FILES_API, listing)
+    fake.on("GET", f"{FILES_API}/{FILE}", (b"x" * 600_000, "text/plain"))
+    fake.on("GET", f"{FILES_API}/{second}", (b"y" * 600_000, "text/plain"))
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="together"):
+            await create_knowledge_base("my kb", "OpenAI", "text-embedding-3-small", file_ids=[FILE, second])
+
+    assert fake.sent("POST", "/knowledge_bases/") == []
 
 
 async def test_unknown_file_ids_fail_before_the_knowledge_base_is_created(fake: FakeLangflow) -> None:

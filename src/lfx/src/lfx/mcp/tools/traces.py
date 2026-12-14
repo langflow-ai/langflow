@@ -19,6 +19,7 @@ _DETAILED_TEXT = 1500
 _MASK = "***REDACTED***"
 _MAX_DEPTH = 12
 _RECENT_TRACES = 25
+_MAX_STEPS = 100
 # The Langflow Assistant records its own runs under the flow it works on; they are not runs of the flow.
 _ASSISTANT_RUN_NAMES = frozenset({"Assistant Flow", "translation_flow.py", "flow_builder_assistant"})
 
@@ -130,5 +131,6 @@ async def get_flow_trace(
         "input": _as_text(trace.get("input"), limit),
         "output": _as_text(trace.get("output"), limit),
         "failed_steps": [step["name"] for step in steps if step.get("status") == "error"],
-        "steps": steps,
+        "steps": steps[:_MAX_STEPS],
+        **({"steps_truncated": True, "total_steps": len(steps)} if len(steps) > _MAX_STEPS else {}),
     }

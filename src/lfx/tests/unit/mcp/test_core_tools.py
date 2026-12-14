@@ -112,9 +112,23 @@ async def test_restore_conflict_tells_the_agent_to_list_versions_again(fake: Fak
 async def test_restore_requires_a_token(fake: FakeLangflow) -> None:
     from lfx.mcp.tools.versions import restore_flow_version
 
+    fake.on("GET", f"/flows/{FLOW}", {"id": FLOW, "version_token": ETAG})
     async with client_scope(fake):
         with pytest.raises(ToolInputError):
             await restore_flow_version(FLOW, VERSION, "")
+
+
+async def test_restore_without_a_token_works_for_a_flow_that_has_none(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.versions import restore_flow_version
+
+    path = f"/flows/{FLOW}/versions/{VERSION}/activate"
+    fake.on("GET", f"/flows/{FLOW}", {"id": FLOW, "version_token": None})
+    fake.on("POST", path, {"version_token": NEW_ETAG})
+    async with client_scope(fake):
+        result = await restore_flow_version(FLOW, VERSION)
+
+    assert not fake.sent("POST", path)[0].headers
+    assert result["flow_token"] == NEW_ETAG
 
 
 def _trace(flow_id: str) -> dict:
@@ -151,6 +165,21 @@ async def test_flow_trace_reads_the_latest_run_and_lists_failed_steps(fake: Fake
     assert [step["name"] for step in result["steps"]] == ["Agent", "LLM"]
     assert len(result["output"]) < 500
     assert fake.sent("GET", "/monitor/traces")[0].params == {"flow_id": FLOW, "size": 25}
+
+
+async def test_long_traces_are_capped_but_still_name_every_failed_step(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.traces import get_flow_trace
+
+    spans = [{"name": f"Step {i}", "type": "chain", "status": "ok", "children": []} for i in range(150)]
+    spans[140]["status"] = "error"
+    trace = {**_trace(FLOW), "spans": spans}
+    fake.on("GET", f"/monitor/traces/{TRACE}", trace)
+    async with client_scope(fake):
+        result = await get_flow_trace(FLOW, trace_id=TRACE)
+
+    assert len(result["steps"]) == 100
+    assert result["steps_truncated"] is True
+    assert result["failed_steps"] == ["Step 140"]
 
 
 async def test_detailed_trace_masks_secret_looking_inputs(fake: FakeLangflow) -> None:

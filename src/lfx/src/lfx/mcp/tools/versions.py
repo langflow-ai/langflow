@@ -84,9 +84,20 @@ async def list_flow_versions(
     }
 
 
+async def _precondition(flow_id: str, flow_token: str) -> dict[str, str] | None:
+    if flow_token:
+        return {"If-Match": f'"{require_uuid(flow_token, "flow_token")}"'}
+    # Flows saved before version tokens existed have none, so there is nothing to compare.
+    current = await call_api(_get_client().get(f"/flows/{flow_id}"))
+    if current.get("version_token"):
+        msg = "flow_token is required for this flow: pass the flow_token from list_flow_versions"
+        raise ToolInputError(msg)
+    return None
+
+
 @mcp.tool(**tool_kwargs("restore_flow_version"))
 @_tracked
-async def restore_flow_version(flow_id: str, version_id: str, flow_token: str) -> dict[str, Any]:
+async def restore_flow_version(flow_id: str, version_id: str, flow_token: str = "") -> dict[str, Any]:
     """Restore (undo to) a saved flow version. Langflow first saves the current state as a new version.
 
     If the flow was saved after you read flow_token, nothing changes and the call fails
@@ -95,14 +106,14 @@ async def restore_flow_version(flow_id: str, version_id: str, flow_token: str) -
     Args:
         flow_id: The flow UUID.
         version_id: The version to restore, from list_flow_versions.
-        flow_token: The flow_token returned by list_flow_versions.
+        flow_token: The flow_token returned by list_flow_versions. Leave empty only when it returned none.
     """
     flow_id = require_uuid(flow_id, "flow_id")
     version_id = require_uuid(version_id, "version_id")
-    flow_token = require_uuid(flow_token, "flow_token")
     client = _get_client()
+    headers = await _precondition(flow_id, flow_token)
     flow = await call_api(
-        client.post(f"/flows/{flow_id}/versions/{version_id}/activate", headers={"If-Match": f'"{flow_token}"'}),
+        client.post(f"/flows/{flow_id}/versions/{version_id}/activate", headers=headers),
         _RESTORE_HINTS,
     )
     await client.post_event(flow_id, "flow_settled", "Restored a saved version")

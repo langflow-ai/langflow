@@ -25,7 +25,8 @@ _DEFAULT_READ_CHARS = 20_000
 _MAX_READ_CHARS = 40_000
 _MAX_READ_BYTES = 8 * _MB
 _MAX_LIST = 200
-_SECRET_FILE = re.compile(r"^(id_[a-z0-9_]+|.+\.(pem|key|p12|pfx|kdbx|keystore|jks))$", re.IGNORECASE)
+_SECRET_FILE = re.compile(r"^(id_[a-z0-9_]+|.+\.(pem|key|ppk|p12|pfx|kdbx|keystore|jks))$", re.IGNORECASE)
+_SYSTEM_ROOTS = frozenset({"proc", "sys", "dev"})
 _TEXT_TYPES = (
     "text/",
     "application/json",
@@ -42,11 +43,18 @@ async def max_upload_bytes() -> int:
 
 
 def local_file(path: str) -> Path:
+    # Resolving a UNC path already opens an SMB connection, which can send the user's credentials.
+    if path.startswith(("\\\\", "//")):
+        msg = "Refusing a network (UNC) or device path; copy the file to this machine first"
+        raise ToolInputError(msg)
     try:
         resolved = Path(path).expanduser().resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         msg = f"File not found: {path}"
         raise ToolInputError(msg) from exc
+    if resolved.anchor == "/" and len(resolved.parts) > 1 and resolved.parts[1] in _SYSTEM_ROOTS:
+        msg = "Refusing a system file under /proc, /sys or /dev"
+        raise ToolInputError(msg)
     if not resolved.is_file():
         msg = f"Not a regular file: {path}"
         raise ToolInputError(msg)
@@ -59,6 +67,19 @@ def local_file(path: str) -> Path:
     return resolved
 
 
+def read_local_file(path: str, limit: int) -> tuple[Path, bytes]:
+    local = local_file(path)
+    too_large = f"{local.name} is larger than this server's upload limit ({limit // _MB} MB)"
+    if local.stat().st_size > limit:
+        raise ToolInputError(too_large)
+    # Some files report size 0 but stream more (procfs, pipes), so the read itself is bounded too.
+    with local.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ToolInputError(too_large)
+    return local, data
+
+
 async def _file_payload(path: str, content: str, file_name: str) -> tuple[str, bytes]:
     if bool(path) == bool(content):
         msg = "Pass exactly one of path (local file) or content (text)"
@@ -68,11 +89,8 @@ async def _file_payload(path: str, content: str, file_name: str) -> tuple[str, b
         if in_http_request():
             msg = "path is only accepted by the local (stdio) server; over HTTP send the text as content"
             raise ToolInputError(msg)
-        local = local_file(path)
-        if local.stat().st_size > limit:
-            msg = f"File is larger than this server's upload limit ({limit // _MB} MB)"
-            raise ToolInputError(msg)
-        return local.name, local.read_bytes()
+        local, data = read_local_file(path, limit)
+        return local.name, data
     name = require_text(file_name, "file_name", max_length=255)
     if "/" in name or "\\" in name:
         msg = "file_name must be a plain name, without folders"
@@ -202,6 +220,9 @@ async def read_file(
         return {"file_id": file_id, "content_type": content_type or None, "binary": True, "bytes_read": len(body)}
     text = body.decode("utf-8", errors="replace")
     page = text[offset : offset + max_chars]
+    if not page and truncated:
+        msg = f"This tool reads only the first {_MAX_READ_BYTES // _MB} MB of a file; offset {offset} is past that"
+        raise ToolInputError(msg)
     has_more = truncated or offset + max_chars < len(text)
     result: dict[str, Any] = {"file_id": file_id, "content_type": content_type or None, "offset": offset, "text": page}
     if has_more:
