@@ -19,6 +19,7 @@ import {
   buildDeploymentPayload as buildDeploymentPayloadValue,
   buildDeploymentUpdatePayload as buildDeploymentUpdatePayloadValue,
   buildFlyDeploymentPayload as buildFlyDeploymentPayloadValue,
+  buildFlyDeploymentUpdatePayload as buildFlyDeploymentUpdatePayloadValue,
   buildProviderAccountPayload as buildProviderAccountPayloadValue,
 } from "../helpers/deployment-payload-builders";
 import { normalizeSelectedFlowVersions } from "../helpers/version-scope";
@@ -127,6 +128,7 @@ interface DeploymentStepperContextType {
   buildDeploymentPayload: (providerId: string) => DeploymentCreateRequest;
   buildFlyDeploymentPayload: (providerId: string) => FlyDeploymentCreateRequest;
   buildDeploymentUpdatePayload: () => DeploymentUpdateRequest;
+  buildFlyDeploymentUpdatePayload: () => DeploymentUpdateRequest;
 }
 
 const DeploymentStepperContext =
@@ -330,9 +332,33 @@ export function DeploymentStepperProvider({
       versionTag,
       wxoEligibilityIssue,
     }: SelectFlowVersionParams) => {
+      const key = getSelectedFlowVersionKey(flowId, versionId);
+      if (isFlyProvider) {
+        // A Fly.io deployment serves one version of a flow, so picking a
+        // version replaces the one that was attached before.
+        const replaced = Array.from(selectedVersionByFlow.values())
+          .filter((entry) => entry.flowId === flowId && entry.key !== key)
+          .map((entry) => entry.key);
+        setRemovedFlowIds((prev) => {
+          const next = new Set(prev);
+          next.delete(key);
+          for (const other of replaced) {
+            if (preExistingFlowIds.has(other)) next.add(other);
+          }
+          return next;
+        });
+        setSelectedVersionByFlow((prev) => {
+          const next = new Map(prev);
+          for (const other of replaced) {
+            if (!preExistingFlowIds.has(other)) next.delete(other);
+          }
+          next.set(key, { key, flowId, flowName, versionId, versionTag });
+          return next;
+        });
+        return;
+      }
       setSelectedVersionByFlow((prev) => {
         const next = new Map(prev);
-        const key = getSelectedFlowVersionKey(flowId, versionId);
         next.set(key, {
           key,
           flowId,
@@ -344,7 +370,7 @@ export function DeploymentStepperProvider({
         return next;
       });
     },
-    [],
+    [isFlyProvider, preExistingFlowIds, selectedVersionByFlow],
   );
 
   const needsProviderAccountCreation =
@@ -413,6 +439,27 @@ export function DeploymentStepperProvider({
       selectedVersionByFlow,
     ],
   );
+
+  const buildFlyDeploymentUpdatePayload =
+    useCallback((): DeploymentUpdateRequest => {
+      return buildFlyDeploymentUpdatePayloadValue({
+        deploymentDescription,
+        deploymentName,
+        editingDeployment,
+        initialVersionByFlow,
+        isDeploymentNameValid,
+        removedFlowIds,
+        selectedVersionByFlow,
+      });
+    }, [
+      deploymentDescription,
+      deploymentName,
+      editingDeployment,
+      initialVersionByFlow,
+      isDeploymentNameValid,
+      removedFlowIds,
+      selectedVersionByFlow,
+    ]);
 
   const buildDeploymentUpdatePayload =
     useCallback((): DeploymentUpdateRequest => {
@@ -496,6 +543,7 @@ export function DeploymentStepperProvider({
       buildDeploymentPayload,
       buildFlyDeploymentPayload,
       buildDeploymentUpdatePayload,
+      buildFlyDeploymentUpdatePayload,
     }),
     [
       isEditMode,
@@ -533,6 +581,7 @@ export function DeploymentStepperProvider({
       buildDeploymentPayload,
       buildFlyDeploymentPayload,
       buildDeploymentUpdatePayload,
+      buildFlyDeploymentUpdatePayload,
     ],
   );
 

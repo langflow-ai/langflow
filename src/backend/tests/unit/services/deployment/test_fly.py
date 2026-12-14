@@ -37,6 +37,7 @@ from lfx.services.adapters.deployment.exceptions import (
     DeploymentNotFoundError,
     DeploymentTimeoutError,
     InvalidContentError,
+    InvalidDeploymentOperationError,
     OperationNotSupportedError,
     RateLimitError,
     ResourceConflictError,
@@ -45,9 +46,12 @@ from lfx.services.adapters.deployment.exceptions import (
 )
 from lfx.services.adapters.deployment.schema import (
     BaseDeploymentData,
+    BaseDeploymentDataUpdate,
+    BaseFlowArtifact,
     DeploymentCreate,
     DeploymentListParams,
     DeploymentType,
+    DeploymentUpdate,
     ExecutionCreate,
     SnapshotListParams,
     VerifyCredentials,
@@ -62,6 +66,7 @@ class FakeFly:
         self.calls: list[tuple[str, str]] = []
         self.valid_token = "Bearer good-token"  # noqa: S105 - a fake token for the fake API
         self.fail_machine_create = False
+        self.rate_limit_next = 0
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/v1")
@@ -109,6 +114,9 @@ class FakeFly:
         if parts[2:] == ["machines"] and request.method == "GET":
             return httpx.Response(200, json=app["machines"])
         if parts[2:] == ["machines", "m1", "metadata"]:
+            if self.rate_limit_next:
+                self.rate_limit_next -= 1
+                return httpx.Response(429, json={"error": "rate limit exceeded"})
             app["machines"][0]["config"]["metadata"].update(body["metadata"])
             return httpx.Response(204)
         if parts[2:] == ["machines", "m1", "start"]:
@@ -139,7 +147,10 @@ class FakeLangflowServer:
         app = self.fly.apps[request.url.host.removesuffix(".fly.dev")]
         if request.headers.get("x-api-key") != app["secrets"][SECRET_API_KEY]:
             return httpx.Response(403, json={"detail": "bad key"})
-        body = json.loads(request.content)
+        body = json.loads(request.content) if request.content else {}
+        if request.method == "DELETE" and request.url.path.startswith("/api/v1/flows/"):
+            removed = self.flows.pop(request.url.path.rsplit("/", 1)[-1], None)
+            return httpx.Response(200 if removed else 404, json={})
         if request.method == "PUT" and request.url.path.startswith("/api/v1/flows/"):
             self.flows[request.url.path.rsplit("/", 1)[-1]] = body
             return httpx.Response(201, json=body)
@@ -193,6 +204,7 @@ def service(fly: FakeFly, server: FakeLangflowServer) -> _Service:
 def _fast_boot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fly_client, "BOOT_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr(fly_client, "BOOT_POLL_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(fly_client, "RATE_LIMIT_BACKOFF_SECONDS", 0.001)
     defaults = (0.05, 0.01)
     monkeypatch.setattr(
         DeployedLangflowClient.wait_until_healthy,
@@ -302,7 +314,7 @@ async def test_create_builds_an_app_loads_the_flows_and_returns_the_key_once(ser
 
     assert server.flows[flow["flow_id"]]["endpoint_name"] == "echo"
     binding = result.provider_result["flows"][0]
-    assert binding["snapshot_id"] == f"{app_name}:{flow['flow_id']}"
+    assert binding["snapshot_id"] == f"{app_name}:{flow['flow_id']}:{flow['source_ref']}"
     assert binding["source_ref"] == flow["source_ref"]
     assert binding["run_url"] == f"https://{app_name}.fly.dev/api/v1/run/echo"
     assert result.provider_result["url"] == f"https://{app_name}.fly.dev"
@@ -389,7 +401,7 @@ async def test_get_list_and_status_read_state_from_the_machine(service, fly):
     snapshots = await service.list_snapshots(
         user_id=USER, db=None, params=SnapshotListParams(deployment_ids=[app_name])
     )
-    assert [snapshot.id for snapshot in snapshots.snapshots] == [f"{app_name}:{flow['flow_id']}"]
+    assert [snapshot.id for snapshot in snapshots.snapshots] == [f"{app_name}:{flow['flow_id']}:{flow['source_ref']}"]
 
 
 async def test_get_a_missing_deployment_is_not_found(service):
@@ -458,19 +470,197 @@ async def test_run_accepts_the_test_chat_field_names_and_keeps_the_thread(servic
     assert server.runs[0]["session_id"] == "t-1"
 
 
-async def test_run_needs_a_flow_choice_when_several_are_loaded(service, server):
+async def test_run_uses_the_first_flow_unless_one_is_named(service, server):
     first, second = _flow("One", "one"), _flow("Two", "two")
     created = await service.create(user_id=USER, db=None, payload=_create_payload(first, second))
-    with pytest.raises(Exception, match="several flows"):
-        await service.create_execution(
-            user_id=USER, db=None, payload=ExecutionCreate(deployment_id=str(created.id), provider_data={"input": "x"})
-        )
+    await service.create_execution(
+        user_id=USER, db=None, payload=ExecutionCreate(deployment_id=str(created.id), provider_data={"input": "x"})
+    )
+    assert server.runs[-1]["flow"] == "one"
     await service.create_execution(
         user_id=USER,
         db=None,
         payload=ExecutionCreate(deployment_id=str(created.id), provider_data={"input": "x", "flow": "two"}),
     )
     assert server.runs[-1]["flow"] == "two"
+
+
+async def test_deployed_server_has_auto_login_off(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    assert fly.apps[str(created.id)]["machines"][0]["config"]["env"]["LANGFLOW_AUTO_LOGIN"] == "false"
+
+
+async def test_update_snapshot_replaces_one_flow_and_keeps_its_endpoint(service, server, fly):
+    flow = _flow()
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(flow))
+    app_name = str(created.id)
+    snapshot_id = created.provider_result["flows"][0]["snapshot_id"]
+    fly.apps[app_name]["machines"][0]["state"] = "suspended"
+    artifact = BaseFlowArtifact(
+        id=flow["flow_id"], name="Echo", description=None, data={"nodes": [{"id": "n"}], "edges": []}
+    )
+    result = await service.update_snapshot(user_id=USER, db=None, snapshot_id=snapshot_id, flow_artifact=artifact)
+    assert result.snapshot_id == snapshot_id
+    assert server.flows[flow["flow_id"]]["data"] == artifact.data
+    assert server.flows[flow["flow_id"]]["endpoint_name"] == "echo"
+
+
+async def test_reloading_the_same_version_gets_a_new_snapshot_id_that_survives_a_read(service):
+    flow = _flow()
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(flow))
+    first_id = created.provider_result["flows"][0]["snapshot_id"]
+    result = await service.update(
+        user_id=USER, deployment_id=str(created.id), db=None, payload=_update_payload(upsert_flows=[flow])
+    )
+    second_id = result.provider_result["flows"][0]["snapshot_id"]
+    assert second_id != first_id
+    assert second_id.startswith(first_id)
+    snapshots = await service.list_snapshots(
+        user_id=USER, db=None, params=SnapshotListParams(deployment_ids=[str(created.id)])
+    )
+    assert [snapshot.id for snapshot in snapshots.snapshots] == [second_id]
+
+
+async def test_update_snapshot_refuses_a_flow_the_deployment_does_not_serve(service):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    other = BaseFlowArtifact(id=str(uuid4()), name="Other", description=None, data={"nodes": [], "edges": []})
+    with pytest.raises(InvalidContentError):
+        await service.update_snapshot(
+            user_id=USER,
+            db=None,
+            snapshot_id=created.provider_result["flows"][0]["snapshot_id"],
+            flow_artifact=other,
+        )
+
+
+# --- update --------------------------------------------------------------------------------------
+
+
+def _update_payload(**provider_data: Any) -> DeploymentUpdate:
+    return DeploymentUpdate(provider_data=provider_data)
+
+
+async def test_update_swaps_a_flow_version_in_place(service, server, fly):
+    flow = _flow()
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(flow))
+    app_name = str(created.id)
+    key_before = fly.apps[app_name]["secrets"][SECRET_API_KEY]
+    apps_before = set(fly.apps)
+
+    newer = {**flow, "source_ref": str(uuid4()), "data": {"nodes": [{"id": "new"}], "edges": []}, "endpoint_name": "x"}
+    result = await service.update(
+        user_id=USER,
+        deployment_id=app_name,
+        db=None,
+        # The old version is listed for removal, as the API does when a version is swapped.
+        payload=_update_payload(upsert_flows=[newer], remove_flow_ids=[flow["flow_id"]]),
+    )
+
+    assert set(fly.apps) == apps_before
+    assert fly.apps[app_name]["secrets"][SECRET_API_KEY] == key_before
+    assert server.flows[flow["flow_id"]]["data"] == newer["data"]
+    (binding,) = result.provider_result["flows"]
+    # Callers keep the same URL, and the snapshot now names the new version.
+    assert binding["endpoint_name"] == "echo"
+    assert binding["source_ref"] == newer["source_ref"]
+    assert binding["snapshot_id"] == f"{app_name}:{flow['flow_id']}:{newer['source_ref']}"
+    got = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    assert [bound["source_ref"] for bound in got.provider_data["flows"]] == [newer["source_ref"]]
+
+
+async def test_update_adds_and_removes_flows(service, server):
+    first = _flow("One", "one")
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(first))
+    app_name = str(created.id)
+    # The new flow asks for an endpoint name that is taken, so it gets a numbered one.
+    second = _flow("One", "one")
+    result = await service.update(
+        user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(upsert_flows=[second])
+    )
+    assert [bound["endpoint_name"] for bound in result.provider_result["flows"]] == ["one", "one-2"]
+    assert [bound["flow_id"] for bound in result.provider_result["loaded_flows"]] == [second["flow_id"]]
+    assert set(server.flows) == {first["flow_id"], second["flow_id"]}
+
+    result = await service.update(
+        user_id=USER, deployment_id=app_name, db=None, payload=_update_payload(remove_flow_ids=[first["flow_id"]])
+    )
+    assert [bound["flow_id"] for bound in result.provider_result["flows"]] == [second["flow_id"]]
+    assert set(server.flows) == {second["flow_id"]}
+
+
+async def test_update_renames_without_touching_the_server(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    app_name = str(created.id)
+    fly.apps[app_name]["machines"][0]["state"] = "suspended"
+    fly.calls.clear()
+    result = await service.update(
+        user_id=USER,
+        deployment_id=app_name,
+        db=None,
+        payload=DeploymentUpdate(
+            spec=BaseDeploymentDataUpdate(description="New words"), provider_data={"display_name": "Renamed"}
+        ),
+    )
+    assert result.provider_result["display_name"] == "Renamed"
+    assert result.provider_result["description"] == "New words"
+    # A rename is metadata only, so a sleeping deployment stays asleep.
+    assert not [path for _method, path in fly.calls if path.endswith(("/start", "/exec"))]
+    got = await service.get(user_id=USER, deployment_id=app_name, db=None)
+    assert got.provider_data["display_name"] == "Renamed"
+    assert len(got.provider_data["flows"]) == 1
+
+
+async def test_update_wakes_a_sleeping_deployment_to_change_flows(service, fly):
+    flow = _flow()
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(flow))
+    app_name = str(created.id)
+    fly.apps[app_name]["machines"][0]["state"] = "suspended"
+    await service.update(
+        user_id=USER,
+        deployment_id=app_name,
+        db=None,
+        payload=_update_payload(upsert_flows=[{**flow, "source_ref": str(uuid4())}]),
+    )
+    assert fly.apps[app_name]["machines"][0]["state"] == "started"
+
+
+async def test_update_retries_when_fly_rate_limits(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    fly.rate_limit_next = 2
+    result = await service.update(
+        user_id=USER, deployment_id=str(created.id), db=None, payload=_update_payload(display_name="Renamed")
+    )
+    assert result.provider_result["display_name"] == "Renamed"
+    assert fly.rate_limit_next == 0
+
+
+async def test_update_gives_up_after_repeated_rate_limits(service, fly):
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(_flow()))
+    fly.rate_limit_next = 10
+    with pytest.raises(RateLimitError):
+        await service.update(
+            user_id=USER, deployment_id=str(created.id), db=None, payload=_update_payload(display_name="Renamed")
+        )
+
+
+async def test_update_refuses_to_remove_the_last_flow(service, server):
+    flow = _flow()
+    created = await service.create(user_id=USER, db=None, payload=_create_payload(flow))
+    with pytest.raises(InvalidDeploymentOperationError, match="at least one flow"):
+        await service.update(
+            user_id=USER,
+            deployment_id=str(created.id),
+            db=None,
+            payload=_update_payload(remove_flow_ids=[flow["flow_id"]]),
+        )
+    assert flow["flow_id"] in server.flows
+
+
+async def test_update_of_a_missing_deployment_is_not_found(service):
+    with pytest.raises(DeploymentNotFoundError):
+        await service.update(
+            user_id=USER, deployment_id="lf-gone-000000", db=None, payload=_update_payload(display_name="x")
+        )
 
 
 # --- delete and the rest ---------------------------------------------------------------------------
@@ -518,8 +708,6 @@ async def test_verify_credentials_checks_the_token_against_the_organization(fly,
 
 
 async def test_operations_that_are_not_built_say_so(service):
-    with pytest.raises(OperationNotSupportedError):
-        await service.update(user_id=USER, deployment_id="lf-x", payload=None, db=None)
     with pytest.raises(OperationNotSupportedError):
         await service.redeploy(user_id=USER, deployment_id="lf-x", db=None)
     with pytest.raises(OperationNotSupportedError):

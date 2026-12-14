@@ -151,7 +151,9 @@ def _make_telemetry_dep(action: str, log_method_name: str):
                     deployment_seconds=time.perf_counter() - started_at,
                     deployment_success=success,
                     deployment_error_message=error_message,
-                    wxo_tenant_id=ctx.wxo_tenant_id,
+                    # Other providers keep their own account identifier here (a Fly.io
+                    # organization slug, for one), which must not be reported as a wxO tenant.
+                    wxo_tenant_id=ctx.wxo_tenant_id if ctx.provider == "watsonx-orchestrate" else None,
                 )
                 await getattr(ts, log_method_name)(payload)
             except Exception:  # noqa: BLE001

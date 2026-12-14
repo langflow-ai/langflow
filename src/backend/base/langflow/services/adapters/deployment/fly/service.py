@@ -53,6 +53,7 @@ from lfx.services.adapters.deployment.schema import (
     RedeployResult,
     SnapshotListParams,
     SnapshotListResult,
+    SnapshotUpdateResult,
     VerifyCredentials,
     VerifyCredentialsResult,
 )
@@ -90,6 +91,8 @@ from langflow.services.adapters.deployment.fly.payloads import (
     FlyDeploymentCreatePayload,
     FlyDeploymentCreateResultData,
     FlyDeploymentItemData,
+    FlyDeploymentUpdatePayload,
+    FlyDeploymentUpdateResultData,
     FlyExecutionInput,
     FlyExecutionResultData,
     FlyFlowBinding,
@@ -98,6 +101,7 @@ from langflow.services.adapters.deployment.fly.payloads import (
 )
 
 if TYPE_CHECKING:
+    from lfx.services.adapters.deployment.schema import BaseFlowArtifact
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -138,15 +142,30 @@ def app_url(app_name: str) -> str:
     return f"https://{app_name}.fly.dev"
 
 
-def snapshot_id_for(app_name: str, flow_id: str) -> str:
-    """Flow ids repeat across deployments of one account, so scope them to the app."""
+def snapshot_id_for(app_name: str, flow_id: str, source_ref: str | None = None) -> str:
+    """Identify one loaded flow version.
+
+    Flow ids repeat across deployments of one account, so the id is scoped to
+    the app. It also names the flow version, because Langflow links a snapshot
+    to exactly one version and an update can swap the version of a flow.
+    """
+    if source_ref:
+        return f"{app_name}:{flow_id}:{source_ref}"
     return f"{app_name}:{flow_id}"
 
 
-def build_flow_binding(app_name: str, *, flow_id: str, name: str, endpoint_name: str, source_ref: str | None):
+def build_flow_binding(
+    app_name: str,
+    *,
+    flow_id: str,
+    name: str,
+    endpoint_name: str,
+    source_ref: str | None,
+    snapshot_id: str | None = None,
+):
     return FlyFlowBinding(
         source_ref=source_ref,
-        snapshot_id=snapshot_id_for(app_name, flow_id),
+        snapshot_id=snapshot_id or snapshot_id_for(app_name, flow_id, source_ref),
         flow_id=flow_id,
         name=name,
         endpoint_name=endpoint_name,
@@ -156,7 +175,22 @@ def build_flow_binding(app_name: str, *, flow_id: str, name: str, endpoint_name:
 
 def encode_flows_metadata(flows: list[FlyFlowBinding]) -> str:
     return json.dumps(
-        [{"v": flow.source_ref, "f": flow.flow_id, "n": flow.name, "e": flow.endpoint_name} for flow in flows],
+        [
+            {
+                "v": flow.source_ref,
+                "f": flow.flow_id,
+                "n": flow.name,
+                "e": flow.endpoint_name,
+                # Only kept when the id cannot be rebuilt from the fields above.
+                **(
+                    {"s": flow.snapshot_id}
+                    if flow.snapshot_id
+                    != snapshot_id_for(flow.snapshot_id.split(":", 1)[0], flow.flow_id, flow.source_ref)
+                    else {}
+                ),
+            }
+            for flow in flows
+        ],
         separators=(",", ":"),
     )
 
@@ -180,6 +214,7 @@ def decode_flows_metadata(app_name: str, raw: str | None) -> list[FlyFlowBinding
                 name=str(entry.get("n") or entry["e"]),
                 endpoint_name=str(entry["e"]),
                 source_ref=str(entry["v"]) if entry.get("v") else None,
+                snapshot_id=str(entry["s"]) if entry.get("s") else None,
             )
         )
     return flows
@@ -207,6 +242,8 @@ def build_machine_request(
             "guest": dict(FLY_GUEST),
             "env": {
                 "LANGFLOW_BACKEND_ONLY": "true",
+                # Never rely on the image default: with auto-login on, anyone could act as the superuser.
+                "LANGFLOW_AUTO_LOGIN": "false",
                 "LANGFLOW_HOST": "0.0.0.0",  # noqa: S104 - the Machine is only reachable through Fly Proxy
                 "LANGFLOW_PORT": str(FLY_LANGFLOW_INTERNAL_PORT),
                 "LANGFLOW_SUPERUSER": "langflow",
@@ -276,6 +313,16 @@ def item_from_machines(app_name: str, machines: list[dict[str, Any]]) -> FlyDepl
         healthy=healthy,
         flows=decode_flows_metadata(app_name, metadata.get(METADATA_FLOWS)),
     )
+
+
+def _free_endpoint_name(wanted: str, taken: set[str]) -> str:
+    """Return ``wanted``, or a numbered variant of it that no other flow uses."""
+    candidate = wanted
+    counter = 2
+    while candidate in taken:
+        candidate = f"{wanted}-{counter}"
+        counter += 1
+    return candidate
 
 
 def _managed_machine(app_name: str, machines: list[dict[str, Any]]) -> dict[str, Any]:
@@ -552,9 +599,92 @@ class FlyDeploymentService(BaseDeploymentService):
         payload: DeploymentUpdate,
         db: AsyncSession,
     ) -> DeploymentUpdateResult:
-        _ = (user_id, deployment_id, deployment_type, payload, db)
-        msg = "Updating a Fly.io deployment is not supported yet. Delete it and deploy again."
-        raise OperationNotSupportedError(msg)
+        """Change the deployment in place. The Fly app, its URL and its API key stay the same."""
+        self._require_supported_type(deployment_type)
+        app_name = str(deployment_id).strip()
+        changes: FlyDeploymentUpdatePayload = self._parse("deployment_update", payload.provider_data or {})
+        client = await self._get_client(user_id=user_id, db=db)
+        try:
+            try:
+                machines = await client.list_machines(app_name)
+            except ResourceNotFoundError as exc:
+                raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
+            machine = _managed_machine(app_name, machines)
+            machine_id = str(machine["id"])
+            item = item_from_machines(app_name, machines)
+            flows = {flow.flow_id: flow for flow in item.flows}
+
+            upsert_ids = [str(flow.flow_id) for flow in changes.upsert_flows]
+            remove_ids = [flow_id for flow_id in changes.remove_flow_ids if flow_id not in upsert_ids]
+            if not (set(flows) - set(remove_ids)) | set(upsert_ids):
+                msg = "A deployment needs at least one flow. Delete the deployment instead."
+                raise InvalidDeploymentOperationError(msg)
+
+            if changes.upsert_flows or remove_ids:
+                # Flows are changed through the server, which Fly Proxy suspends while the deployment is idle.
+                if machine.get("state") != MACHINE_STATE_STARTED:
+                    await client.start_machine(app_name, machine_id)
+                api_key = await client.read_api_key(app_name, machine_id)
+                async with self._server_client(app_name=app_name, api_key=api_key) as server:
+                    await server.wait_until_healthy()
+                    for flow in changes.upsert_flows:
+                        flow_id = str(flow.flow_id)
+                        current = flows.get(flow_id)
+                        # A flow that is already served keeps its endpoint, so callers' URLs do not change.
+                        taken = {bound.endpoint_name for bound in flows.values()}
+                        endpoint_name = (
+                            current.endpoint_name if current else _free_endpoint_name(flow.endpoint_name, taken)
+                        )
+                        await server.upsert_flow(
+                            flow_id=flow_id,
+                            flow={
+                                "name": flow.name,
+                                "description": flow.description,
+                                "data": flow.data,
+                                "endpoint_name": endpoint_name,
+                            },
+                        )
+                        # A new binding gets an id of its own. The plain id can already be taken
+                        # when the flow's content was replaced in place since it was loaded.
+                        snapshot_id = snapshot_id_for(app_name, flow_id, flow.source_ref)
+                        if current and current.snapshot_id.startswith(snapshot_id):
+                            snapshot_id = f"{snapshot_id}:{secrets.token_hex(3)}"
+                        flows[flow_id] = build_flow_binding(
+                            app_name,
+                            flow_id=flow_id,
+                            name=flow.name,
+                            endpoint_name=endpoint_name,
+                            source_ref=flow.source_ref,
+                            snapshot_id=snapshot_id,
+                        )
+                    for flow_id in remove_ids:
+                        await server.delete_flow(flow_id=flow_id)
+                        flows.pop(flow_id, None)
+
+            display_name = changes.display_name or item.display_name
+            description = item.description
+            if payload.spec is not None and "description" in payload.spec.model_fields_set:
+                description = (payload.spec.description or "").strip() or None
+            await client.update_metadata(
+                app_name,
+                machine_id,
+                {
+                    METADATA_DISPLAY_NAME: display_name,
+                    METADATA_DESCRIPTION: description or "",
+                    METADATA_FLOWS: encode_flows_metadata(list(flows.values())),
+                },
+            )
+        finally:
+            await client.aclose()
+        result = FlyDeploymentUpdateResultData(
+            display_name=display_name,
+            description=description,
+            app_name=app_name,
+            url=app_url(app_name),
+            flows=list(flows.values()),
+            loaded_flows=[flows[flow_id] for flow_id in upsert_ids if flow_id in flows],
+        )
+        return DeploymentUpdateResult(id=app_name, provider_result=result.model_dump(mode="json"))
 
     async def redeploy(
         self,
@@ -668,16 +798,55 @@ class FlyDeploymentService(BaseDeploymentService):
         )
         return ExecutionCreateResult(deployment_id=app_name, provider_result=result.model_dump(mode="json"))
 
+    async def update_snapshot(
+        self,
+        *,
+        user_id: IdLike,
+        db: AsyncSession,
+        snapshot_id: str,
+        flow_artifact: BaseFlowArtifact,
+    ) -> SnapshotUpdateResult:
+        """Replace the content of one loaded flow. Its endpoint, the URL and the API key stay the same."""
+        app_name = snapshot_id.split(":", 1)[0].strip()
+        client = await self._get_client(user_id=user_id, db=db)
+        try:
+            try:
+                machines = await client.list_machines(app_name)
+            except ResourceNotFoundError as exc:
+                raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
+            item = item_from_machines(app_name, machines)
+            bound = next((flow for flow in item.flows if flow.snapshot_id == snapshot_id), None)
+            if bound is None or bound.flow_id != str(flow_artifact.id):
+                msg = f"The deployment does not serve the flow of snapshot '{snapshot_id}'."
+                raise InvalidContentError(msg)
+            machine = _managed_machine(app_name, machines)
+            machine_id = str(machine["id"])
+            if machine.get("state") != MACHINE_STATE_STARTED:
+                await client.start_machine(app_name, machine_id)
+            api_key = await client.read_api_key(app_name, machine_id)
+        finally:
+            await client.aclose()
+        async with self._server_client(app_name=app_name, api_key=api_key) as server:
+            await server.wait_until_healthy()
+            await server.upsert_flow(
+                flow_id=bound.flow_id,
+                flow={
+                    "name": flow_artifact.name,
+                    "description": flow_artifact.description,
+                    "data": flow_artifact.data,
+                    "endpoint_name": bound.endpoint_name,
+                },
+            )
+        return SnapshotUpdateResult(snapshot_id=snapshot_id)
+
     @staticmethod
     def _select_flow(item: FlyDeploymentItemData, selector: str | None) -> FlyFlowBinding:
         if not item.flows:
             msg = "This deployment has no flows loaded."
             raise InvalidDeploymentOperationError(msg)
         if selector is None:
-            if len(item.flows) == 1:
-                return item.flows[0]
-            msg = "This deployment has several flows. Set provider_data.flow to the one to run."
-            raise InvalidContentError(msg)
+            # A caller that names no flow, such as the test chat, gets the first one.
+            return item.flows[0]
         wanted = selector.strip()
         for flow in item.flows:
             if wanted in {flow.snapshot_id, flow.flow_id, flow.endpoint_name, flow.source_ref}:

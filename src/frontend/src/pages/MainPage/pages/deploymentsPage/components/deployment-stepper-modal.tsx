@@ -240,6 +240,7 @@ function DeploymentStepperModalContent({
     buildDeploymentPayload,
     buildFlyDeploymentPayload,
     buildDeploymentUpdatePayload,
+    buildFlyDeploymentUpdatePayload,
   } = useDeploymentStepper();
 
   const { t } = useTranslation();
@@ -287,7 +288,9 @@ function DeploymentStepperModalContent({
       onDeployingChange(true);
 
       if (isEditMode) {
-        const payload = buildDeploymentUpdatePayload();
+        const payload = isFlyProvider
+          ? buildFlyDeploymentUpdatePayload()
+          : buildDeploymentUpdatePayload();
         if (isDeploymentUpdatePayloadEmpty(payload)) {
           onDeployingChange(false);
           setDeploymentPhase("idle");

@@ -50,4 +50,7 @@ FLY_AUTOSTOP = "suspend"
 MACHINE_STATE_STARTED = "started"
 WAKE_TIMEOUT_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 60
+# Fly limits how often one Machine can be changed. Back-to-back changes are retried.
+RATE_LIMIT_RETRIES = 3
+RATE_LIMIT_BACKOFF_SECONDS = 1.5
 RUN_TIMEOUT_SECONDS = 300

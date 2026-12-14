@@ -44,6 +44,18 @@ class FlyDeploymentCreatePayload(BaseModel):
     flows: list[FlyFlowPayload] = Field(min_length=1)
 
 
+class FlyDeploymentUpdatePayload(BaseModel):
+    """Adapter input for changing a Fly deployment in place."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: NonEmptyStr | None = None
+    upsert_flows: list[FlyFlowPayload] = Field(
+        default_factory=list, description="Flow versions to load. A flow already loaded is replaced."
+    )
+    remove_flow_ids: list[str] = Field(default_factory=list, description="Flows to take out of the deployment.")
+
+
 class FlyFlowBinding(BaseModel):
     """A flow loaded in a deployment, and how to call it."""
 
@@ -68,6 +80,17 @@ class FlyDeploymentCreateResultData(BaseModel):
     region: str | None = None
     api_key: str | None = None
     flows: list[FlyFlowBinding] = Field(default_factory=list)
+
+
+class FlyDeploymentUpdateResultData(BaseModel):
+    """Adapter output for an updated Fly deployment. The URL and API key do not change."""
+
+    display_name: NonEmptyStr
+    description: str | None = None
+    app_name: NonEmptyStr
+    url: NonEmptyStr
+    flows: list[FlyFlowBinding] = Field(default_factory=list, description="Every flow the deployment now serves.")
+    loaded_flows: list[FlyFlowBinding] = Field(default_factory=list, description="The flows this update loaded.")
 
 
 class FlyDeploymentItemData(BaseModel):
@@ -120,6 +143,8 @@ class FlyExecutionResultData(BaseModel):
 PAYLOAD_SCHEMAS = DeploymentPayloadSchemas(
     deployment_create=PayloadSlot(FlyDeploymentCreatePayload),
     deployment_create_result=PayloadSlot(FlyDeploymentCreateResultData),
+    deployment_update=PayloadSlot(FlyDeploymentUpdatePayload),
+    deployment_update_result=PayloadSlot(FlyDeploymentUpdateResultData),
     deployment_item_data=PayloadSlot(FlyDeploymentItemData),
     deployment_status_data=PayloadSlot(FlyDeploymentItemData),
     execution_input=PayloadSlot(FlyExecutionInput),

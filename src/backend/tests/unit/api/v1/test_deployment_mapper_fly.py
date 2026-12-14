@@ -14,6 +14,7 @@ from langflow.api.v1.schemas.deployments import (
     DeploymentUpdateRequest,
 )
 from langflow.services.adapters.deployment.fly.constants import FLY_DEPLOYMENT_ADAPTER_KEY
+from lfx.services.adapters.deployment.schema import DeploymentUpdateResult
 from lfx.services.adapters.schema import AdapterType
 
 
@@ -57,6 +58,12 @@ def test_the_token_is_never_sent_anywhere_but_fly(mapper):
         )
 
 
+def test_the_token_is_never_sent_over_plain_http(mapper):
+    with pytest.raises(HTTPException) as error:
+        mapper.resolve_provider_account_create(payload=_account_request(url="http://api.machines.dev"), user_id=uuid4())
+    assert error.value.status_code == 422
+
+
 def test_unknown_account_fields_are_refused(mapper):
     with pytest.raises(HTTPException) as error:
         mapper.resolve_provider_account_create(payload=_account_request(tenant_id="x"), user_id=uuid4())
@@ -95,13 +102,57 @@ def test_create_refuses_fields_of_other_providers(mapper):
     assert error.value.status_code == 422
 
 
-async def test_editing_a_deployment_is_refused_with_a_client_error(mapper):
-    with pytest.raises(HTTPException) as error:
-        await mapper.resolve_deployment_update(
-            user_id=uuid4(),
-            deployment_db_id=uuid4(),
-            db=None,
-            payload=DeploymentUpdateRequest(description="changed"),
+async def test_update_request_becomes_a_flow_version_patch(mapper):
+    add, remove = uuid4(), uuid4()
+    patch = mapper.util_flow_version_patch(
+        DeploymentUpdateRequest(
+            provider_data={"add_flow_version_ids": [str(add), str(add)], "remove_flow_version_ids": [str(remove)]}
         )
+    )
+    assert patch.add_flow_version_ids == [add]
+    assert patch.remove_flow_version_ids == [remove]
+
+
+async def test_update_request_with_only_a_name_and_description(mapper):
+    update = await mapper.resolve_deployment_update(
+        user_id=uuid4(),
+        deployment_db_id=uuid4(),
+        db=None,
+        payload=DeploymentUpdateRequest(description="changed", provider_data={"display_name": "Renamed"}),
+    )
+    assert update.spec.description == "changed"
+    assert update.provider_data == {"display_name": "Renamed", "upsert_flows": [], "remove_flow_ids": []}
+
+
+async def test_update_request_rejects_unknown_fields(mapper):
+    with pytest.raises(HTTPException) as error:
+        mapper.util_flow_version_patch(DeploymentUpdateRequest(provider_data={"tools": []}))
     assert error.value.status_code == 422
-    assert "cannot be edited yet" in error.value.detail
+
+
+def test_update_result_gives_bindings_and_row_metadata(mapper):
+    version_id = str(uuid4())
+    loaded = {
+        "source_ref": version_id,
+        "snapshot_id": f"lf-a-000000:f1:{version_id}",
+        "flow_id": "f1",
+        "name": "Echo",
+        "endpoint_name": "echo",
+        "run_url": "https://lf-a-000000.fly.dev/api/v1/run/echo",
+    }
+    # A flow that was already served is not reported as a new binding.
+    untouched = {**loaded, "source_ref": str(uuid4()), "flow_id": "f2", "snapshot_id": "lf-a-000000:f2:old"}
+    result = DeploymentUpdateResult(
+        id="lf-a-000000",
+        provider_result={
+            "display_name": "Renamed",
+            "description": None,
+            "app_name": "lf-a-000000",
+            "url": "https://lf-a-000000.fly.dev",
+            "flows": [untouched, loaded],
+            "loaded_flows": [loaded],
+        },
+    )
+    bindings = mapper.util_update_snapshot_bindings(result=result)
+    assert bindings.to_source_ref_map() == {version_id: f"lf-a-000000:f1:{version_id}"}
+    assert mapper.resolve_kwargs_for_metadata_update(result) == {"display_name": "Renamed", "description": None}

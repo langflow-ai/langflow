@@ -32,6 +32,8 @@ from langflow.services.adapters.deployment.fly.constants import (
     FLY_MACHINES_API_URL,
     HEALTH_CHECK_PATH,
     MACHINE_STATE_STARTED,
+    RATE_LIMIT_BACKOFF_SECONDS,
+    RATE_LIMIT_RETRIES,
     REQUEST_TIMEOUT_SECONDS,
     RUN_TIMEOUT_SECONDS,
     SECRET_API_KEY,
@@ -142,14 +144,18 @@ class FlyMachinesClient:
         json: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> Any:
-        try:
-            response = await self._client.request(method, path, json=json, params=params)
-        except httpx.TimeoutException as exc:
-            msg = f"Fly.io timed out while {action}."
-            raise DeploymentTimeoutError(msg, cause=exc) from exc
-        except httpx.HTTPError as exc:
-            msg = f"Could not reach Fly.io while {action}."
-            raise ServiceUnavailableError(msg, cause=exc) from exc
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            try:
+                response = await self._client.request(method, path, json=json, params=params)
+            except httpx.TimeoutException as exc:
+                msg = f"Fly.io timed out while {action}."
+                raise DeploymentTimeoutError(msg, cause=exc) from exc
+            except httpx.HTTPError as exc:
+                msg = f"Could not reach Fly.io while {action}."
+                raise ServiceUnavailableError(msg, cause=exc) from exc
+            if response.status_code != HTTP_TOO_MANY_REQUESTS or attempt == RATE_LIMIT_RETRIES:
+                break
+            await asyncio.sleep(RATE_LIMIT_BACKOFF_SECONDS * (attempt + 1))
         raise_for_fly_response(response, action=action, resource=resource)
         if not response.content.strip():
             return None
@@ -340,6 +346,13 @@ class DeployedLangflowClient:
         if not response.content.strip():
             return None
         return response.json()
+
+    async def delete_flow(self, *, flow_id: str) -> None:
+        """Remove a flow from the server. A flow that is already gone is fine."""
+        try:
+            await self._request("DELETE", f"/api/v1/flows/{flow_id}", action="removing a flow")
+        except ResourceNotFoundError:
+            return
 
     async def upsert_flow(self, *, flow_id: str, flow: dict[str, Any]) -> dict[str, Any]:
         """Create or replace a flow under a fixed id, so its URL survives redeploys."""

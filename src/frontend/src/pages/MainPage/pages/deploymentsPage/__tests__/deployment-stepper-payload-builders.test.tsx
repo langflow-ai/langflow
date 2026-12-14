@@ -788,3 +788,96 @@ describe("buildProviderAccountPayload", () => {
     expect(result.current.buildProviderAccountPayload()).toBeNull();
   });
 });
+
+describe("buildFlyDeploymentUpdatePayload", () => {
+  const flyAccount = {
+    id: "prov-1",
+    name: "My Fly account",
+    provider_key: "fly",
+    created_at: null,
+    updated_at: null,
+  };
+  const attached = (flowId: string, versionId: string, tag: string) => {
+    const key = `${flowId}:${versionId}`;
+    return [
+      key,
+      { key, flowId, flowName: flowId, versionId, versionTag: tag },
+    ] as const;
+  };
+  const renderFlyEditHook = () =>
+    renderCreateHook({
+      editingDeployment: { ...mockDeployment, provider_key: "fly" },
+      initialInstance: flyAccount,
+      selectedVersionByFlow: new Map([
+        attached("flow-a", "a-v1", "v1"),
+        attached("flow-b", "b-v1", "v1"),
+      ]),
+    });
+
+  it("sends nothing when nothing changed", () => {
+    const { result } = renderFlyEditHook();
+    expect(result.current.buildFlyDeploymentUpdatePayload()).toEqual({
+      deployment_id: "deploy-1",
+    });
+  });
+
+  it("replaces the attached version when another version of the flow is picked", () => {
+    const { result } = renderFlyEditHook();
+    act(() => {
+      result.current.handleSelectVersion({
+        flowId: "flow-a",
+        flowName: "flow-a",
+        versionId: "a-v2",
+        versionTag: "v2",
+      });
+    });
+    expect(result.current.removedFlowIds.has("flow-a:a-v1")).toBe(true);
+    expect(result.current.buildFlyDeploymentUpdatePayload()).toEqual({
+      deployment_id: "deploy-1",
+      provider_data: {
+        add_flow_version_ids: ["a-v2"],
+        remove_flow_version_ids: ["a-v1"],
+      },
+    });
+  });
+
+  it("sends a rename, an added flow and a removed flow together", () => {
+    const { result } = renderFlyEditHook();
+    act(() => {
+      result.current.setDeploymentName("Renamed");
+      result.current.handleRemoveAttachedFlow("flow-b:b-v1");
+      result.current.handleSelectVersion({
+        flowId: "flow-c",
+        flowName: "flow-c",
+        versionId: "c-v1",
+        versionTag: "v1",
+      });
+    });
+    expect(result.current.buildFlyDeploymentUpdatePayload()).toEqual({
+      deployment_id: "deploy-1",
+      provider_data: {
+        display_name: "Renamed",
+        add_flow_version_ids: ["c-v1"],
+        remove_flow_version_ids: ["b-v1"],
+      },
+    });
+  });
+
+  it("picking the attached version again undoes the replacement", () => {
+    const { result } = renderFlyEditHook();
+    const pick = (versionId: string, versionTag: string) =>
+      act(() => {
+        result.current.handleSelectVersion({
+          flowId: "flow-a",
+          flowName: "flow-a",
+          versionId,
+          versionTag,
+        });
+      });
+    pick("a-v2", "v2");
+    pick("a-v1", "v1");
+    expect(result.current.buildFlyDeploymentUpdatePayload()).toEqual({
+      deployment_id: "deploy-1",
+    });
+  });
+});

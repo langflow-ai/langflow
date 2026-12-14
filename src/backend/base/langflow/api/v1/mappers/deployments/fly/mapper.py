@@ -7,12 +7,15 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, status
 from lfx.services.adapters.deployment.schema import (
     BaseDeploymentData,
+    BaseDeploymentDataUpdate,
     DeploymentCreateResult,
     DeploymentGetResult,
     DeploymentListResult,
+    DeploymentUpdateResult,
     VerifyCredentials,
 )
 from lfx.services.adapters.deployment.schema import DeploymentCreate as AdapterDeploymentCreate
+from lfx.services.adapters.deployment.schema import DeploymentUpdate as AdapterDeploymentUpdate
 from lfx.services.adapters.payload import AdapterPayload, PayloadSlot, PayloadSlotPolicy
 from lfx.services.adapters.schema import AdapterType
 
@@ -20,16 +23,23 @@ from langflow.api.v1.mappers.deployments.base import BaseDeploymentMapper, Deplo
 from langflow.api.v1.mappers.deployments.contracts import (
     CreateSnapshotBinding,
     CreateSnapshotBindings,
+    FlowVersionPatch,
     ProviderSnapshotBinding,
+    UpdateSnapshotBinding,
+    UpdateSnapshotBindings,
 )
 from langflow.api.v1.mappers.deployments.fly.payloads import (
     FlyApiDeploymentCreatePayload,
     FlyApiDeploymentListItemProviderData,
+    FlyApiDeploymentUpdatePayload,
     FlyApiProviderAccountCreate,
     FlyApiProviderAccountResponse,
     FlyApiProviderAccountUpdate,
 )
-from langflow.api.v1.mappers.deployments.helpers import build_project_scoped_flow_artifacts_from_flow_versions
+from langflow.api.v1.mappers.deployments.helpers import (
+    build_flow_artifacts_from_flow_versions,
+    build_project_scoped_flow_artifacts_from_flow_versions,
+)
 from langflow.api.v1.mappers.deployments.registry import register_mapper
 from langflow.api.v1.schemas.deployments import DeploymentListItem
 from langflow.services.adapters.deployment.fly.constants import FLY_DEPLOYMENT_ADAPTER_KEY
@@ -37,6 +47,7 @@ from langflow.services.adapters.deployment.fly.payloads import PAYLOAD_SCHEMAS a
 from langflow.services.adapters.deployment.fly.payloads import (
     FlyDeploymentCreatePayload,
     FlyDeploymentItemData,
+    FlyDeploymentUpdatePayload,
     FlyExecutionInput,
     FlyFlowPayload,
 )
@@ -67,6 +78,10 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
     api_payloads = DeploymentApiPayloads(
         deployment_create=PayloadSlot(
             adapter_model=FlyApiDeploymentCreatePayload,
+            policy=PayloadSlotPolicy.VALIDATE_ONLY,
+        ),
+        deployment_update=PayloadSlot(
+            adapter_model=FlyApiDeploymentUpdatePayload,
             policy=PayloadSlotPolicy.VALIDATE_ONLY,
         ),
         execution_input=PayloadSlot(adapter_model=FlyExecutionInput),
@@ -174,6 +189,23 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
         _ = payload
         return None
 
+    # -- update ------------------------------------------------------------
+
+    def _parse_update(self, payload: DeploymentUpdateRequest) -> FlyApiDeploymentUpdatePayload:
+        parsed: FlyApiDeploymentUpdatePayload = self.parse_api_request_slot(
+            slot=self.api_payloads.deployment_update,
+            slot_name="deployment_update",
+            raw=payload.provider_data or {},
+        )
+        return parsed
+
+    def util_flow_version_patch(self, payload: DeploymentUpdateRequest) -> FlowVersionPatch:
+        parsed = self._parse_update(payload)
+        return FlowVersionPatch(
+            add_flow_version_ids=parsed.add_flow_version_ids,
+            remove_flow_version_ids=parsed.remove_flow_version_ids,
+        )
+
     async def resolve_deployment_update(
         self,
         *,
@@ -181,13 +213,72 @@ class FlyDeploymentMapper(BaseDeploymentMapper):
         deployment_db_id: UUID,
         db: AsyncSession,
         payload: DeploymentUpdateRequest,
-    ) -> Any:
-        """Refuse updates with a client error. Editing a Fly.io deployment is not built yet."""
-        _ = (user_id, deployment_db_id, db, payload)
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"{self.PROVIDER_LABEL} deployments cannot be edited yet. Delete the deployment and deploy again.",
+    ) -> AdapterDeploymentUpdate:
+        """Turn flow version ids into the flows to load into, and remove from, the existing Fly app."""
+        api_payload = self._parse_update(payload)
+        added = await build_flow_artifacts_from_flow_versions(
+            db=db,
+            user_id=user_id,
+            deployment_db_id=deployment_db_id,
+            flow_version_ids=api_payload.add_flow_version_ids,
         )
+        removed = await build_flow_artifacts_from_flow_versions(
+            db=db,
+            user_id=user_id,
+            deployment_db_id=deployment_db_id,
+            flow_version_ids=api_payload.remove_flow_version_ids,
+        )
+        added_flow_ids = [artifact.id for _, _, _, artifact in added]
+        if len(set(added_flow_ids)) != len(added_flow_ids):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Select one version per flow. A Fly.io deployment serves a single version of each flow.",
+            )
+        endpoint_names = build_endpoint_names([artifact.name for _, _, _, artifact in added])
+        provider_payload = FlyDeploymentUpdatePayload(
+            display_name=api_payload.display_name,
+            upsert_flows=[
+                FlyFlowPayload(
+                    source_ref=str(flow_version_id),
+                    flow_id=artifact.id,
+                    name=artifact.name,
+                    description=artifact.description,
+                    endpoint_name=endpoint_name,
+                    data=artifact.data,
+                )
+                for (flow_version_id, _, _, artifact), endpoint_name in zip(added, endpoint_names, strict=True)
+            ],
+            remove_flow_ids=[str(artifact.id) for _, _, _, artifact in removed],
+        )
+        spec = (
+            BaseDeploymentDataUpdate(description=payload.description)
+            if "description" in payload.model_fields_set
+            else None
+        )
+        return AdapterDeploymentUpdate(spec=spec, provider_data=provider_payload.model_dump(mode="json"))
+
+    def _parse_update_result(self, result: DeploymentUpdateResult, *, operation: str) -> Any:
+        return self.parse_adapter_slot(
+            slot=FLY_ADAPTER_PAYLOAD_SCHEMAS.deployment_update_result,
+            slot_name="deployment_update_result",
+            raw=result.provider_result,
+            operation=operation,
+        )
+
+    def util_update_snapshot_bindings(self, *, result: DeploymentUpdateResult) -> UpdateSnapshotBindings:
+        updated = self._parse_update_result(result, operation="updating the deployment")
+        return UpdateSnapshotBindings(
+            snapshot_bindings=[
+                UpdateSnapshotBinding(source_ref=flow.source_ref, snapshot_id=flow.snapshot_id)
+                # Only the versions this update loaded. Langflow rejects bindings it did not ask for.
+                for flow in updated.loaded_flows
+                if flow.source_ref
+            ]
+        )
+
+    def resolve_kwargs_for_metadata_update(self, result: DeploymentUpdateResult) -> dict[str, Any]:
+        updated = self._parse_update_result(result, operation="syncing deployment metadata after update")
+        return {"display_name": updated.display_name, "description": updated.description}
 
     async def resolve_deployment_create(
         self,

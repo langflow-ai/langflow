@@ -226,6 +226,76 @@ export function buildFlyDeploymentPayload({
   };
 }
 
+/**
+ * Fly.io update: the name, the description, and which flow versions to load
+ * or take out. The Fly app, its URL and its API key stay the same.
+ */
+export function buildFlyDeploymentUpdatePayload({
+  deploymentDescription,
+  deploymentName,
+  editingDeployment,
+  initialVersionByFlow,
+  isDeploymentNameValid,
+  removedFlowIds,
+  selectedVersionByFlow,
+}: {
+  deploymentDescription: string;
+  deploymentName: string;
+  editingDeployment: Deployment | null;
+  initialVersionByFlow: Map<string, SelectedFlowVersion>;
+  isDeploymentNameValid: boolean;
+  removedFlowIds: Set<string>;
+  selectedVersionByFlow: Map<string, SelectedFlowVersion>;
+}): DeploymentUpdateRequest {
+  if (!editingDeployment) {
+    throw new Error("buildFlyDeploymentUpdatePayload called outside edit mode");
+  }
+  if (!isDeploymentNameValid) {
+    throw new Error("Deployment name is required");
+  }
+
+  const result: DeploymentUpdateRequest = {
+    deployment_id: editingDeployment.id,
+  };
+  if (deploymentDescription !== (editingDeployment.description ?? "")) {
+    result.description = deploymentDescription;
+  }
+
+  const kept = Array.from(selectedVersionByFlow).filter(
+    ([attachmentKey]) => !removedFlowIds.has(attachmentKey),
+  );
+  const keptKeys = new Set(kept.map(([attachmentKey]) => attachmentKey));
+  const added = kept.filter(
+    ([attachmentKey]) => !initialVersionByFlow.has(attachmentKey),
+  );
+  // A deployment serves one version of a flow, so a new version replaces the old one.
+  const replacedFlowIds = new Set(added.map(([, entry]) => entry.flowId));
+  const removed = Array.from(initialVersionByFlow).filter(
+    ([attachmentKey, entry]) =>
+      !keptKeys.has(attachmentKey) || replacedFlowIds.has(entry.flowId),
+  );
+
+  const providerData: NonNullable<DeploymentUpdateRequest["provider_data"]> =
+    {};
+  if (deploymentName.trim() !== getDeploymentDisplayName(editingDeployment)) {
+    providerData.display_name = deploymentName.trim();
+  }
+  if (added.length > 0) {
+    providerData.add_flow_version_ids = added.map(
+      ([, entry]) => entry.versionId,
+    );
+  }
+  if (removed.length > 0) {
+    providerData.remove_flow_version_ids = removed.map(
+      ([, entry]) => entry.versionId,
+    );
+  }
+  if (Object.keys(providerData).length > 0) {
+    result.provider_data = providerData;
+  }
+  return result;
+}
+
 export function buildDeploymentUpdatePayload({
   attachedConnectionByFlow,
   connections,
