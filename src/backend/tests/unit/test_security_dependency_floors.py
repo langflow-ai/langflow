@@ -393,3 +393,16 @@ def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None
     assert "0.3.3" not in toolguard.specifier
     assert "0.3.5" in toolguard.specifier
     assert "0.3.5rc1" in toolguard.specifier
+
+
+def test_toolguard_publishes_python_315_litellm_release_constraint() -> None:
+    """Keep ToolGuard's supported floor while isolating its experimental 3.15 release."""
+    dependencies = _load_pyproject("src/bundles/toolguard/pyproject.toml")["project"]["dependencies"]
+
+    stable = _requirement_for_python(dependencies, "litellm", "3.14")
+    _assert_floor(stable, "1.109.1")
+    _assert_specifier(stable, "<", "1.110.0")
+    _assert_specifier(stable, "!=", "1.107.0")
+
+    preview = _requirement_for_python(dependencies, "litellm", "3.15")
+    assert str(preview.specifier) == "==1.110.4"
