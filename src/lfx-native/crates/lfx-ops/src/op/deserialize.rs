@@ -690,23 +690,23 @@ mod tests {
             flow_value!({"type": "rename_nodes"}),
             flow_value!({"type": "update_edges", "updates": []}),
             flow_value!({"type": "add_nodes"}),
-            flow_value!({"type": "add_nodes", "nodes": [1]}),
-            flow_value!({"type": "add_nodes", "nodes": [], "extra": 1}),
-            flow_value!({"type": "delete_nodes", "ids": [1]}),
+            flow_value!({"type": "add_nodes", "nodes": [1i64]}),
+            flow_value!({"type": "add_nodes", "nodes": [], "extra": 1i64}),
+            flow_value!({"type": "delete_nodes", "ids": [1i64]}),
             flow_value!({"type": "update_metadata", "fields": {"name": "x"}}),
             flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"]}]}),
-            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": ["x"], "value": 1}]}),
+            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": ["x"], "value": 1i64}]}),
             flow_value!({"type": "update_nodes", "updates": [{"id": "", "op": "delete_field", "path": ["x"]}]}),
             flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": []}]}),
-            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": ["x", 0]}]}),
+            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": ["x", 0i64]}]}),
             flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": [{"key": ""}]}]}),
             flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": [{"id": "r"}]}]}),
             flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": [{"id": "r", "key": "k"}]}]}),
             flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": ["x"], "expect": {"absent": true}}]}),
-            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"], "value": 1, "from_type": "number"}]}),
-            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"], "value": 1, "template_field": {}}]}),
-            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"], "value": 1, "secret": "literal"}]}), // pragma: allowlist secret
-            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"], "value": 1, "secrets": [{"path": [], "kind": "literal"}]}]}),
+            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"], "value": 1i64, "from_type": "number"}]}),
+            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"], "value": 1i64, "template_field": {}}]}),
+            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"], "value": 1i64, "secret": "literal"}]}), // pragma: allowlist secret
+            flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "set_field", "path": ["x"], "value": 1i64, "secrets": [{"path": [], "kind": "literal"}]}]}),
             flow_value!({"type": "update_nodes", "updates": [{"id": "a", "op": "move_field", "path": ["x"]}]}),
         ] {
             let error = Operation::try_from(operation.clone()).unwrap_err();
@@ -724,7 +724,7 @@ mod tests {
                 "operations[0]: type is missing",
             ),
             (
-                flow_value!([{"type": 5}]),
+                flow_value!([{"type": 5i64}]),
                 "operations[0].type: must be a string",
             ),
             (
@@ -732,15 +732,15 @@ mod tests {
                 "operations[0].type: unsupported operation type 'update_edges'",
             ),
             (
-                flow_value!([{"type": "delete_nodes", "ids": ["a"], "extra": 1}]),
+                flow_value!([{"type": "delete_nodes", "ids": ["a"], "extra": 1i64}]),
                 "operations[0]: unexpected key 'extra'",
             ),
             (
-                flow_value!([{"type": "delete_nodes", "ids": ["a"]}, {"type": "delete_nodes", "ids": ["b", 5]}]),
+                flow_value!([{"type": "delete_nodes", "ids": ["a"]}, {"type": "delete_nodes", "ids": ["b", 5i64]}]),
                 "operations[1].ids[1]: must be a string",
             ),
             (
-                flow_value!([{"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": ["x", 0]}]}]),
+                flow_value!([{"type": "update_nodes", "updates": [{"id": "a", "op": "delete_field", "path": ["x", 0i64]}]}]),
                 "operations[0].updates[0].path[1]: integer list indexes are not allowed; name a list item with {\"key\": ...}",
             ),
             (

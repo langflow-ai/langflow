@@ -167,6 +167,6 @@ mod tests {
         );
         assert_eq!(parse_handle(&flow_value!("{œaœ:NaN}")), None);
         assert_eq!(parse_handle(&flow_value!("[1]")), None);
-        assert_eq!(parse_handle(&flow_value!(1)), None);
+        assert_eq!(parse_handle(&flow_value!(1i64)), None);
     }
 }
