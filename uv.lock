@@ -9858,7 +9858,8 @@ dependencies = [
 requires-dist = [
     { name = "fastmcp", specifier = ">=3.4.10,<4.0.0" },
     { name = "lfx", editable = "src/lfx" },
-    { name = "litellm", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
+    { name = "litellm", marker = "python_full_version < '3.15'", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
+    { name = "litellm", marker = "python_full_version >= '3.15'", specifier = "==1.110.4" },
     { name = "toolguard", specifier = ">=0.2.20,<1.0.0" },
 ]
 
