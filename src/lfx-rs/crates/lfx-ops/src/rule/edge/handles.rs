@@ -162,7 +162,7 @@ pub fn edge_changed(before: &FlowObj, after: &FlowObj) -> bool {
     let keys: IndexSet<&str> = before
         .keys()
         .chain(after.keys())
-        .map(crate::json::FlowStr::as_str)
+        .map(crate::json::FlowString::as_str)
         .filter(|key| !FLOW_MODEL.edge_view_state.contains(key))
         .collect();
     for key in keys {

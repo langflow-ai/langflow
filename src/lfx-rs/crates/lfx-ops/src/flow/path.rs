@@ -2,21 +2,21 @@
 //! key.
 
 use crate::flow_value;
-use crate::types::{FlowStr, FlowValue};
+use crate::types::{FlowString, FlowValue};
 
 /// One step of a field path.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Segment {
     /// An object key.
-    Key(FlowStr),
+    Key(FlowString),
     /// An item of a list, named by its key: `{"key": ...}`.
     /// `model.json` names each list's key field.
-    Item(FlowStr),
+    Item(FlowString),
 }
 
-impl From<FlowStr> for Segment {
+impl From<FlowString> for Segment {
     /// Build an object-key segment from its key.
-    fn from(key: FlowStr) -> Self {
+    fn from(key: FlowString) -> Self {
         Self::Key(key)
     }
 }
@@ -70,7 +70,7 @@ impl AsKey for Segment {
 }
 
 /// Any string-like part, such as a `String`, a `&str` or an
-/// `FlowStr`, is an object key.
+/// `FlowString`, is an object key.
 impl<S: AsRef<str>> AsKey for S {
     fn as_key(&self) -> Option<&str> {
         Some(self.as_ref())

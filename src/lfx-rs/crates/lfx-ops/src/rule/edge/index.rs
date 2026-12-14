@@ -3,7 +3,7 @@
 
 use crate::flow::model::EntryExt;
 use crate::json::serialize::quoted;
-use crate::json::{FlowObj, FlowStr};
+use crate::json::{FlowObj, FlowString};
 use crate::map::hash::{HashMap, IndexSet};
 use crate::map::pending::PendingMap;
 use crate::violation::error::{Result, invalid};
@@ -15,15 +15,15 @@ use super::handles::{Handles, Input, read_handles};
 #[derive(Debug, Clone, Default)]
 pub struct Connections {
     /// Edges into each input of the node.
-    pub inputs: HashMap<Input, IndexSet<FlowStr>>,
+    pub inputs: HashMap<Input, IndexSet<FlowString>>,
     /// Edges out of each output of the node.
-    pub outputs: HashMap<String, IndexSet<FlowStr>>,
+    pub outputs: HashMap<String, IndexSet<FlowString>>,
 }
 
 impl Connections {
     /// The ids of the edges at `endpoint`. For an output, this includes loop
     /// feedback edges into it.
-    pub(crate) fn at(&self, endpoint: &Endpoint) -> impl Iterator<Item = &FlowStr> {
+    pub(crate) fn at(&self, endpoint: &Endpoint) -> impl Iterator<Item = &FlowString> {
         let (input, output) = match endpoint {
             Endpoint::Field(name) => (Input::field(name), None),
             Endpoint::Output(name) => (Input::loop_output(name), self.outputs.get(name)),
@@ -176,7 +176,7 @@ fn is_connected(
     handles: &Handles,
 ) -> bool {
     let id = edge.id().as_str();
-    let has = |ids: Option<&IndexSet<FlowStr>>| ids.is_some_and(|ids| ids.contains(id));
+    let has = |ids: Option<&IndexSet<FlowString>>| ids.is_some_and(|ids| ids.contains(id));
     (endpoint(edge, "target") == node_id && has(connections.inputs.get(&handles.input)))
         || (endpoint(edge, "source") == node_id && has(connections.outputs.get(&handles.output)))
 }

@@ -25,7 +25,7 @@
 
 use std::borrow::Cow;
 
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 use crate::map::hash::{HashSet, IndexMap, State};
 
 use crate::compare::{KnownEqual, graphs_equal_given, values_equal};
@@ -141,10 +141,10 @@ fn diff_proving(
 
 /// The ids in `base` that `target` drops or `replaced` names.
 fn gone(
-    base: &IndexMap<&FlowStr, &FlowObj>,
-    target: &IndexMap<&FlowStr, &FlowObj>,
-    replaced: &HashSet<&FlowStr>,
-) -> Vec<FlowStr> {
+    base: &IndexMap<&FlowString, &FlowObj>,
+    target: &IndexMap<&FlowString, &FlowObj>,
+    replaced: &HashSet<&FlowString>,
+) -> Vec<FlowString> {
     base.keys()
         .filter(|id| !target.contains_key(*id) || replaced.contains(*id))
         .map(|id| (*id).clone())
@@ -155,9 +155,9 @@ fn gone(
 /// `replaced` names, without their view state.
 fn added<T: TryFrom<FlowObj, Error = DeserializeError>>(
     root: &str,
-    base: &IndexMap<&FlowStr, &FlowObj>,
-    target: &IndexMap<&FlowStr, &FlowObj>,
-    replaced: &HashSet<&FlowStr>,
+    base: &IndexMap<&FlowString, &FlowObj>,
+    target: &IndexMap<&FlowString, &FlowObj>,
+    replaced: &HashSet<&FlowString>,
     view_state: &KeySet,
 ) -> Result<Vec<T>> {
     target
@@ -209,7 +209,7 @@ fn derive_checked(base: FlowValue, target: &FlowValue) -> Result<Derived> {
 
 /// A validated graph's nodes or edges, by id, in the graph's
 /// order.
-fn by_id<'g>(graph: &'g FlowValue, key: &str) -> IndexMap<&'g FlowStr, &'g FlowObj> {
+fn by_id<'g>(graph: &'g FlowValue, key: &str) -> IndexMap<&'g FlowString, &'g FlowObj> {
     graph
         .get(key)
         .and_then(FlowValue::as_array)
@@ -232,7 +232,7 @@ fn without(map: &FlowObj, hidden: impl Fn(&str) -> bool) -> FlowObj {
 /// The writes that turn one node into another.
 #[derive(Debug)]
 struct NodeDiff<'a> {
-    id: &'a FlowStr,
+    id: &'a FlowString,
     updates: &'a mut Vec<FieldUpdate>,
 }
 

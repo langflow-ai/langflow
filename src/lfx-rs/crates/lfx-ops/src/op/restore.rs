@@ -4,7 +4,7 @@
 //! back with other handles. It may also delete any edge into an input that
 //! accepts only one edge.
 
-use crate::json::{FlowObj, FlowStr, FlowValue};
+use crate::json::{FlowObj, FlowString, FlowValue};
 use crate::map::hash::{HashMap, HashSet};
 
 use crate::compare::values_equal;
@@ -117,7 +117,7 @@ impl<'r> AllowedFixes<'r> {
                         " breaks no edge rule the client may fix by deleting it",
                     ));
                 }
-                deleted.extend(ids.iter().map(FlowStr::as_str));
+                deleted.extend(ids.iter().map(FlowString::as_str));
             }
             Operation::AddEdges(added) => {
                 for edge in added {
@@ -260,13 +260,13 @@ fn with_handles_of(edge: &FlowObj, shown: &FlowObj) -> FlowObj {
 ///
 /// The preview also respells valid handles. The server refuses those as fixes.
 #[must_use]
-pub fn fixes_for_edges(fixes: &[Operation], edge_ids: &[FlowStr]) -> Vec<Operation> {
-    let edge_ids: HashSet<&str> = edge_ids.iter().map(FlowStr::as_str).collect();
+pub fn fixes_for_edges(fixes: &[Operation], edge_ids: &[FlowString]) -> Vec<Operation> {
+    let edge_ids: HashSet<&str> = edge_ids.iter().map(FlowString::as_str).collect();
     let mut kept = Vec::new();
     for fix in fixes {
         match fix {
             Operation::DeleteEdges(ids) => {
-                let ids: Vec<FlowStr> = ids
+                let ids: Vec<FlowString> = ids
                     .iter()
                     .filter(|id| edge_ids.contains(id.as_str()))
                     .cloned()
