@@ -261,6 +261,16 @@
       "requested": ">=0.1.2,<1.0.0",
       "requirement": "lfx-whatsapp==0.1.2",
       "resolved_version": "0.1.2"
+    },
+    {
+      "distribution": "lfx-youdotcom",
+      "extras": [],
+      "providers": [
+        "lfx-youdotcom"
+      ],
+      "requested": ">=0.1.0,<1.0.0",
+      "requirement": "lfx-youdotcom==0.1.0",
+      "resolved_version": "0.1.0"
     }
   ],
   "image_families": [
@@ -270,7 +280,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:59ccbf3e3a3f8e4b",
+  "profile_digest": "sha256:e046edebd821bb20",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
@@ -296,7 +306,8 @@
     "lfx-telegram",
     "lfx-toolguard",
     "lfx-vllm",
-    "lfx-whatsapp"
+    "lfx-whatsapp",
+    "lfx-youdotcom"
   ],
   "python": ">=3.11,<3.15",
   "schema_version": 1
