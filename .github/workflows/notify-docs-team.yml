@@ -20,48 +20,50 @@ jobs:
     concurrency:
       group: notify-docs-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       issues: write
       pull-requests: write
     steps:
+      - name: Download the triggering pull request number
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-pull-number
+          path: ${{ runner.temp }}/docs-pull-number
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Flag the docs team
         uses: actions/github-script@v9
+        env:
+          DOCS_PULL_NUMBER_FILE: ${{ runner.temp }}/docs-pull-number/docs-pull-number
         with:
           script: |
+            const fs = require("node:fs");
             const run = context.payload.workflow_run;
             const headRepository = run.head_repository;
             if (!headRepository?.id || !run.head_branch || !run.head_sha) return;
 
-            const workflowPulls = run.pull_requests ?? [];
-            if (workflowPulls.length > 1) return;
-            let workflowPull = workflowPulls[0];
-            if (!workflowPull) {
-              const headOwner = headRepository.owner?.login;
-              if (!headOwner) return;
-
-              const { data: matchingPulls } = await github.rest.pulls.list({
-                ...context.repo,
-                state: "open",
-                head: `${headOwner}:${run.head_branch}`,
-                per_page: 100,
-              });
-              const matchingWorkflowPulls = matchingPulls.filter(
-                (pull) =>
-                  pull.head?.sha === run.head_sha &&
-                  pull.head.repo?.id === headRepository.id,
-              );
-              if (matchingWorkflowPulls.length !== 1) return;
-              workflowPull = matchingWorkflowPulls[0];
-            }
-
+            const pullNumberText = fs.readFileSync(process.env.DOCS_PULL_NUMBER_FILE, "utf8").trim();
+            if (!/^\d+$/.test(pullNumberText)) return;
+            const pullNumber = Number(pullNumberText);
+            if (!Number.isSafeInteger(pullNumber) || pullNumber < 1) return;
+            const workflowPull = (run.pull_requests ?? []).find((pull) => pull.number === pullNumber) ?? {
+              number: pullNumber,
+              head: {
+                sha: run.head_sha,
+                ref: run.head_branch,
+                repo: { id: headRepository.id },
+              },
+            };
             const { data: pullRequest } = await github.rest.pulls.get({
               ...context.repo,
-              pull_number: workflowPull.number,
+              pull_number: pullNumber,
             });
             if (
               pullRequest.state !== "open" ||
-              pullRequest.number !== workflowPull.number ||
+              pullRequest.number !== pullNumber ||
               pullRequest.head.sha !== run.head_sha ||
               pullRequest.head.ref !== run.head_branch ||
               pullRequest.head.repo?.id !== headRepository.id ||
@@ -72,7 +74,6 @@ jobs:
               return;
             }
 
-            const pullNumber = pullRequest.number;
             const prAuthor = pullRequest.user.login;
             const marker = "<!-- docs-team-notice -->";
             const repo = {
@@ -90,7 +91,12 @@ jobs:
               pull_number: pullNumber,
               per_page: 100,
             });
-            const docsFiles = files.filter((file) => file.filename.startsWith("docs/"));
+            const docsFiles = files.filter(
+              (file) =>
+                file.filename.startsWith("docs/") ||
+                file.previous_filename?.startsWith("docs/"),
+            );
+            if (docsFiles.length === 0) return;
             const listed = docsFiles.slice(0, 40).map((file) => `- \`${file.filename}\` (${file.status})`);
             if (docsFiles.length > listed.length) {
               listed.push(`- …and ${docsFiles.length - listed.length} more`);
@@ -101,7 +107,7 @@ jobs:
               "Docs files changed in this pull request. The docs team has been flagged.",
               "This review request is optional and does not block merge.",
               "",
-              listed.length > 0 ? listed.join("\n") : "No files under `docs/` remain in the current diff.",
+              listed.join("\n"),
             ].join("\n");
 
             const comments = await github.paginate(github.rest.issues.listComments, {
@@ -117,7 +123,7 @@ jobs:
                 comment_id: existing.id,
                 body,
               });
-              core.info("Updated the existing docs notice.");
+              core.info(`Updated the existing docs notice on #${pullNumber}.`);
               return;
             }
 
@@ -140,5 +146,5 @@ jobs:
               });
               core.info(`Requested review from: ${reviewers.join(", ")}`);
             } catch (error) {
-              core.warning(`Could not request docs reviewers: ${error.message}`);
+              core.warning(`Could not request docs reviewers on #${pullNumber}: ${error.message}`);
             }

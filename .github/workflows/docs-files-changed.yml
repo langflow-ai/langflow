@@ -18,5 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record that docs files changed
+        env:
+          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          echo "Docs files changed in pull request #${{ github.event.pull_request.number }}."
+          echo "Docs files changed in pull request #${PULL_REQUEST_NUMBER}."
+          printf '%s\n' "$PULL_REQUEST_NUMBER" > "$RUNNER_TEMP/docs-pull-number"
+      - name: Preserve the triggering pull request number
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-pull-number
+          path: ${{ runner.temp }}/docs-pull-number
+          if-no-files-found: error
+          retention-days: 1
