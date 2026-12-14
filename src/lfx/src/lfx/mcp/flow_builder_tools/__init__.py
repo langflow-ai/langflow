@@ -67,6 +67,7 @@ from .run_tools import (
     RunFlow,
 )
 from .template_tools import ListTemplates, UseTemplate
+from .workspace_tools import GetFlowTrace, GetKnowledgeBase, ListFiles, ListFlowVersions, ListModels
 
 __all__ = [
     "AddComponent",
@@ -77,6 +78,11 @@ __all__ = [
     "DescribeFlowIO",
     "GenerateComponent",
     "GetFieldValue",
+    "GetFlowTrace",
+    "GetKnowledgeBase",
+    "ListFiles",
+    "ListFlowVersions",
+    "ListModels",
     "ListTemplates",
     "ProposeFieldEdit",
     "ProposePlan",

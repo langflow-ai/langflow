@@ -370,6 +370,31 @@ async def assist(
         )
 
 
+@contextlib.asynccontextmanager
+async def _workspace_client(http_request: Request) -> AsyncIterator[None]:
+    """Bind a REST client with the caller's own credentials for the assistant's workspace tools.
+
+    Those tools call the REST API in loopback, like the MCP HTTP mount, so the
+    existing route guards decide what the assistant may read for this user.
+    """
+    from lfx.mcp.server import client_scope
+
+    from langflow.api.v1.agentic_mcp import _loopback_client
+
+    client = await _loopback_client(http_request)
+    try:
+        async with client_scope(client):
+            yield
+    finally:
+        await client.aclose()
+
+
+async def _with_workspace_client(http_request: Request, events: AsyncIterator[str]) -> AsyncIterator[str]:
+    async with _workspace_client(http_request):
+        async for event in events:
+            yield event
+
+
 @router.post("/assist/stream", dependencies=_ASSISTANT_EXECUTION_DEPENDENCIES)
 async def assist_stream(
     request: AssistantRequest,
@@ -392,27 +417,28 @@ async def assist_stream(
     await release_db_transaction(session)
 
     async def _scoped_stream() -> AsyncIterator[str]:
-        with scoped_model_provider_policy_for_flow(
-            flow,
-            user_id=current_user.id,
-            is_superuser=bool(current_user.is_superuser),
-        ):
-            async for event in execute_flow_with_validation_streaming(
-                flow_filename=LANGFLOW_ASSISTANT_FLOW,
-                input_value=request.input_value or "",
-                global_variables=ctx.global_vars,
-                max_retries=ctx.max_retries,
-                user_id=str(current_user.id),
-                session_id=ctx.session_id,
-                provider=ctx.provider,
-                model_name=ctx.model_name,
-                api_key_var=ctx.api_key_name,
-                is_disconnected=http_request.is_disconnected,
+        async with _workspace_client(http_request):
+            with scoped_model_provider_policy_for_flow(
+                flow,
+                user_id=current_user.id,
                 is_superuser=bool(current_user.is_superuser),
-                history_limit=request.history_limit,
-                iterations_limit=request.iterations_limit,
             ):
-                yield event
+                async for event in execute_flow_with_validation_streaming(
+                    flow_filename=LANGFLOW_ASSISTANT_FLOW,
+                    input_value=request.input_value or "",
+                    global_variables=ctx.global_vars,
+                    max_retries=ctx.max_retries,
+                    user_id=str(current_user.id),
+                    session_id=ctx.session_id,
+                    provider=ctx.provider,
+                    model_name=ctx.model_name,
+                    api_key_var=ctx.api_key_name,
+                    is_disconnected=http_request.is_disconnected,
+                    is_superuser=bool(current_user.is_superuser),
+                    history_limit=request.history_limit,
+                    iterations_limit=request.iterations_limit,
+                ):
+                    yield event
 
     return StreamingResponse(
         _scoped_stream(),
@@ -427,6 +453,7 @@ async def assist_stream(
 @router.post("/assist/run", dependencies=_ASSISTANT_EXECUTION_DEPENDENCIES, include_in_schema=False)
 async def assist_headless(
     request: HeadlessAssistantRequest,
+    http_request: Request,
     current_user: CurrentActiveUser,
     session: DbSession,
 ) -> StreamingResponse:
@@ -497,7 +524,7 @@ async def assist_headless(
                     await task
 
     return StreamingResponse(
-        _stream(),
+        _with_workspace_client(http_request, _stream()),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
     )

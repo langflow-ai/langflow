@@ -150,7 +150,7 @@ async def test_flow_trace_reads_the_latest_run_and_lists_failed_steps(fake: Fake
     assert result["failed_steps"] == ["Agent"]
     assert [step["name"] for step in result["steps"]] == ["Agent", "LLM"]
     assert len(result["output"]) < 500
-    assert fake.sent("GET", "/monitor/traces")[0].params == {"flow_id": FLOW, "size": 1}
+    assert fake.sent("GET", "/monitor/traces")[0].params == {"flow_id": FLOW, "size": 25}
 
 
 async def test_detailed_trace_masks_secret_looking_inputs(fake: FakeLangflow) -> None:
@@ -273,3 +273,24 @@ async def test_invalid_use_variable_changes_nothing(fake: FakeLangflow, kwargs: 
             await configure_component(FLOW, "M-1", **kwargs)
 
     assert fake.sent("PATCH", f"/flows/{FLOW}") == []
+
+
+async def test_latest_trace_skips_the_assistants_own_runs(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.traces import get_flow_trace
+
+    fake.on(
+        "GET",
+        "/monitor/traces",
+        {
+            "traces": [
+                {"id": "assistant-run", "name": f"Assistant Flow - {FLOW}"},
+                {"id": "translation-run", "name": f"translation_flow.py - {FLOW}"},
+                {"id": TRACE, "name": f"My flow - {FLOW}"},
+            ]
+        },
+    )
+    fake.on("GET", f"/monitor/traces/{TRACE}", _trace(FLOW))
+    async with client_scope(fake):
+        result = await get_flow_trace(FLOW)
+
+    assert result["trace_id"] == TRACE

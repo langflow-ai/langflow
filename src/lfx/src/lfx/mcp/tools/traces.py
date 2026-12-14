@@ -18,6 +18,9 @@ _CONCISE_TEXT = 400
 _DETAILED_TEXT = 1500
 _MASK = "***REDACTED***"
 _MAX_DEPTH = 12
+_RECENT_TRACES = 25
+# The Langflow Assistant records its own runs under the flow it works on; they are not runs of the flow.
+_ASSISTANT_RUN_NAMES = frozenset({"Assistant Flow", "translation_flow.py", "flow_builder_assistant"})
 
 
 def _masked(value: Any, depth: int = 0) -> Any:
@@ -74,13 +77,19 @@ def _steps(spans: list[dict[str, Any]], *, detailed: bool, depth: int = 0) -> li
     return steps
 
 
+def _is_assistant_run(trace: dict[str, Any], flow_id: str) -> bool:
+    name = str(trace.get("name") or "").removesuffix(f" - {flow_id}")
+    return name in _ASSISTANT_RUN_NAMES
+
+
 async def _latest_trace_id(flow_id: str) -> str:
-    listing = await call_api(_get_client().get("/monitor/traces", params={"flow_id": flow_id, "size": 1}))
+    listing = await call_api(_get_client().get("/monitor/traces", params={"flow_id": flow_id, "size": _RECENT_TRACES}))
     traces = listing.get("traces", []) if isinstance(listing, dict) else []
-    if not traces:
+    runs = [trace for trace in traces if not _is_assistant_run(trace, flow_id)]
+    if not runs:
         msg = "This flow has no recorded runs yet. Run it, then read its trace."
         raise ToolCallError(msg)
-    return traces[0]["id"]
+    return runs[0]["id"]
 
 
 @mcp.tool(**tool_kwargs("get_flow_trace"))
