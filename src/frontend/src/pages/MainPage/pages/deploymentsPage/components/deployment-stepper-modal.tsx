@@ -25,6 +25,7 @@ import {
   DEFAULT_FLOW_NAME,
   type Deployment,
   type DeploymentProvider,
+  type FlyDeploymentCreateResult,
   getDeploymentDisplayName,
   getSelectedFlowVersionKey,
   type ProviderAccount,
@@ -33,6 +34,7 @@ import {
 import DeploymentStepper, { CREATE_DEPLOYED_STEPS } from "./deployment-stepper";
 import DeploymentStepperFooter from "./deployment-stepper-footer";
 import DeploymentSuccessContent from "./deployment-success-content";
+import FlyDeploymentSuccessContent from "./fly-deployment-success-content";
 import StepAttachFlows from "./step-attach-flows";
 import StepDeployStatus from "./step-deploy-status";
 import StepProvider from "./step-provider";
@@ -217,9 +219,13 @@ function DeploymentStepperModalContent({
     id: string;
     name: string;
   } | null>(null);
+  // Fly.io returns the API key of the deployed server once, in the create response.
+  const [flyCreateResult, setFlyCreateResult] =
+    useState<FlyDeploymentCreateResult | null>(null);
 
   const {
     isEditMode,
+    isFlyProvider,
     currentStep,
     totalSteps,
     minStep,
@@ -232,6 +238,7 @@ function DeploymentStepperModalContent({
     needsProviderAccountCreation,
     buildProviderAccountPayload,
     buildDeploymentPayload,
+    buildFlyDeploymentPayload,
     buildDeploymentUpdatePayload,
   } = useDeploymentStepper();
 
@@ -299,7 +306,9 @@ function DeploymentStepperModalContent({
         return;
       }
 
-      const payload = buildDeploymentPayload(providerId);
+      const payload = isFlyProvider
+        ? buildFlyDeploymentPayload(providerId)
+        : buildDeploymentPayload(providerId);
       const result = await createDeployment(payload);
       if (result && typeof result === "object" && "id" in result) {
         const deployment = result as Deployment;
@@ -307,6 +316,22 @@ function DeploymentStepperModalContent({
           id: String(result.id),
           name: getDeploymentDisplayName(deployment),
         });
+        const providerData = deployment.provider_data as
+          | (Partial<FlyDeploymentCreateResult> & Record<string, unknown>)
+          | null
+          | undefined;
+        if (
+          isFlyProvider &&
+          typeof providerData?.api_key === "string" &&
+          typeof providerData?.url === "string"
+        ) {
+          setFlyCreateResult({
+            app_name: String(providerData.app_name ?? ""),
+            url: providerData.url,
+            api_key: providerData.api_key,
+            flows: Array.isArray(providerData.flows) ? providerData.flows : [],
+          });
+        }
       }
       setDeploymentPhase("deployed");
       onDeployingChange(false);
@@ -369,7 +394,18 @@ function DeploymentStepperModalContent({
       <div className="mx-4 mb-4 mt-4 flex flex-1 flex-col overflow-hidden rounded-lg border border-border bg-background">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-2">
           {isInDeployPhase ? (
-            isDeployed && !isEditMode ? (
+            isDeployed && !isEditMode && flyCreateResult ? (
+              <FlyDeploymentSuccessContent
+                deploymentName={createdDeployment?.name}
+                result={flyCreateResult}
+                showTestButton={
+                  !!onTestDeployment &&
+                  !!createdDeployment &&
+                  !!selectedInstance?.id
+                }
+                onTest={handleTest}
+              />
+            ) : isDeployed && !isEditMode ? (
               <DeploymentSuccessContent
                 deploymentName={createdDeployment?.name}
                 providerName={providerDisplayName}
@@ -385,6 +421,11 @@ function DeploymentStepperModalContent({
               <StepDeployStatus
                 phase={isDeploying ? "deploying" : "deployed"}
                 deploymentName={createdDeployment?.name}
+                loadingDescription={
+                  isFlyProvider && !isEditMode
+                    ? t("deployments.flyDeployingDescription")
+                    : undefined
+                }
               />
             )
           ) : (

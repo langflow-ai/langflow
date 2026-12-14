@@ -42,13 +42,30 @@ export interface DeploymentCreateRequest {
   provider_data: DeploymentCreateProviderData;
 }
 
+/** Fly.io takes the flow versions to serve and nothing else. */
+export interface FlyDeploymentCreateRequest {
+  provider_id: string;
+  project_id?: string;
+  description: string;
+  type: string;
+  provider_data: {
+    display_name: string;
+    flow_version_ids: string[];
+    region?: string;
+  };
+}
+
+export type AnyDeploymentCreateRequest =
+  | DeploymentCreateRequest
+  | FlyDeploymentCreateRequest;
+
 export const usePostDeployment: useMutationFunctionType<
   undefined,
-  DeploymentCreateRequest
+  AnyDeploymentCreateRequest
 > = (options?) => {
   const { mutate, queryClient } = UseRequestProcessor();
 
-  const fn = async (payload: DeploymentCreateRequest) => {
+  const fn = async (payload: AnyDeploymentCreateRequest) => {
     const res = await api.post(`${getURL("DEPLOYMENTS")}`, payload);
     return res.data;
   };

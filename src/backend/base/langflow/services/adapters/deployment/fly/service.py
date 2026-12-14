@@ -1,0 +1,757 @@
+"""Fly.io deployment adapter.
+
+A deployment is one Fly app. The app runs one Machine with the stock Langflow
+image in backend-only mode, a volume for its database, and the selected flows
+of one project loaded into it. Callers reach the flows over HTTPS with an API
+key that is stored as a secret of the Fly app.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import secrets
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from lfx.services.adapters.deployment.base import BaseDeploymentService
+from lfx.services.adapters.deployment.exceptions import (
+    AuthenticationError,
+    AuthorizationError,
+    DeploymentError,
+    DeploymentNotFoundError,
+    DeploymentServiceError,
+    DeploymentSupportError,
+    InvalidContentError,
+    InvalidDeploymentOperationError,
+    OperationNotSupportedError,
+    ResourceNotFoundError,
+)
+from lfx.services.adapters.deployment.schema import (
+    ConfigListParams,
+    ConfigListResult,
+    DeploymentCreate,
+    DeploymentCreateResult,
+    DeploymentDeleteResult,
+    DeploymentDuplicateResult,
+    DeploymentGetResult,
+    DeploymentListLlmsResult,
+    DeploymentListParams,
+    DeploymentListResult,
+    DeploymentListTypesResult,
+    DeploymentStatusResult,
+    DeploymentType,
+    DeploymentUpdate,
+    DeploymentUpdateResult,
+    ExecutionCreate,
+    ExecutionCreateResult,
+    ExecutionStatusResult,
+    IdLike,
+    ItemResult,
+    RedeployResult,
+    SnapshotListParams,
+    SnapshotListResult,
+    VerifyCredentials,
+    VerifyCredentialsResult,
+)
+from lfx.services.adapters.payload import AdapterPayloadMissingError, AdapterPayloadValidationError
+
+from langflow.services.adapters.deployment.fly.client import (
+    DeployedLangflowClient,
+    FlyMachinesClient,
+    resolve_fly_client,
+)
+from langflow.services.adapters.deployment.fly.constants import (
+    FLY_APP_NAME_MAX_LENGTH,
+    FLY_APP_NAME_PREFIX,
+    FLY_DEFAULT_REGION,
+    FLY_GUEST,
+    FLY_LANGFLOW_DATA_PATH,
+    FLY_LANGFLOW_IMAGE,
+    FLY_LANGFLOW_INTERNAL_PORT,
+    FLY_VOLUME_NAME,
+    FLY_VOLUME_SIZE_GB,
+    HEALTH_CHECK_PATH,
+    METADATA_DESCRIPTION,
+    METADATA_DISPLAY_NAME,
+    METADATA_FLOWS,
+    METADATA_MANAGED_BY,
+    METADATA_MANAGED_BY_VALUE,
+    SECRET_API_KEY,
+    SECRET_SUPERUSER_PASSWORD,
+    SUPPORTED_ADAPTER_DEPLOYMENT_TYPES,
+)
+from langflow.services.adapters.deployment.fly.payloads import (
+    PAYLOAD_SCHEMAS,
+    FlyDeploymentCreatePayload,
+    FlyDeploymentCreateResultData,
+    FlyDeploymentItemData,
+    FlyExecutionInput,
+    FlyExecutionResultData,
+    FlyFlowBinding,
+    FlyFlowPayload,
+    FlyVerifyCredentialsPayload,
+)
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def slugify(value: str, *, max_length: int, fallback: str) -> str:
+    """Lowercase ``value`` and keep only letters, digits and single dashes."""
+    slug = _SLUG_RE.sub("-", value.strip().lower()).strip("-")[:max_length].strip("-")
+    return slug or fallback
+
+
+def build_app_name(display_name: str) -> str:
+    """Return a globally unique Fly app name derived from the deployment name."""
+    suffix = secrets.token_hex(3)
+    room = FLY_APP_NAME_MAX_LENGTH - len(FLY_APP_NAME_PREFIX) - len(suffix) - 1
+    return f"{FLY_APP_NAME_PREFIX}{slugify(display_name, max_length=room, fallback='deployment')}-{suffix}"
+
+
+def build_endpoint_names(names: list[str]) -> list[str]:
+    """Return one URL-safe, unique endpoint name per flow name, in order."""
+    taken: set[str] = set()
+    endpoint_names: list[str] = []
+    for name in names:
+        base = slugify(name, max_length=48, fallback="flow")
+        candidate = base
+        counter = 2
+        while candidate in taken:
+            candidate = f"{base}-{counter}"
+            counter += 1
+        taken.add(candidate)
+        endpoint_names.append(candidate)
+    return endpoint_names
+
+
+def app_url(app_name: str) -> str:
+    return f"https://{app_name}.fly.dev"
+
+
+def snapshot_id_for(app_name: str, flow_id: str) -> str:
+    """Flow ids repeat across deployments of one account, so scope them to the app."""
+    return f"{app_name}:{flow_id}"
+
+
+def build_flow_binding(app_name: str, *, flow_id: str, name: str, endpoint_name: str, source_ref: str | None):
+    return FlyFlowBinding(
+        source_ref=source_ref,
+        snapshot_id=snapshot_id_for(app_name, flow_id),
+        flow_id=flow_id,
+        name=name,
+        endpoint_name=endpoint_name,
+        run_url=f"{app_url(app_name)}/api/v1/run/{endpoint_name}",
+    )
+
+
+def encode_flows_metadata(flows: list[FlyFlowBinding]) -> str:
+    return json.dumps(
+        [{"v": flow.source_ref, "f": flow.flow_id, "n": flow.name, "e": flow.endpoint_name} for flow in flows],
+        separators=(",", ":"),
+    )
+
+
+def decode_flows_metadata(app_name: str, raw: str | None) -> list[FlyFlowBinding]:
+    if not raw:
+        return []
+    try:
+        entries = json.loads(raw)
+    except ValueError:
+        logger.warning("Fly deployment %s has unreadable flow metadata", app_name)
+        return []
+    flows: list[FlyFlowBinding] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not entry.get("f") or not entry.get("e"):
+            continue
+        flows.append(
+            build_flow_binding(
+                app_name,
+                flow_id=str(entry["f"]),
+                name=str(entry.get("n") or entry["e"]),
+                endpoint_name=str(entry["e"]),
+                source_ref=str(entry["v"]) if entry.get("v") else None,
+            )
+        )
+    return flows
+
+
+def build_machine_request(
+    *,
+    region: str,
+    volume_id: str,
+    secrets_version: int | None,
+    display_name: str,
+    description: str,
+) -> dict[str, Any]:
+    """Return the Create Machine request for a backend-only Langflow server."""
+    metadata = {
+        METADATA_MANAGED_BY: METADATA_MANAGED_BY_VALUE,
+        METADATA_DISPLAY_NAME: display_name,
+    }
+    if description.strip():
+        metadata[METADATA_DESCRIPTION] = description.strip()
+    request: dict[str, Any] = {
+        "region": region,
+        "config": {
+            "image": FLY_LANGFLOW_IMAGE,
+            "guest": dict(FLY_GUEST),
+            "env": {
+                "LANGFLOW_BACKEND_ONLY": "true",
+                "LANGFLOW_HOST": "0.0.0.0",  # noqa: S104 - the Machine is only reachable through Fly Proxy
+                "LANGFLOW_PORT": str(FLY_LANGFLOW_INTERNAL_PORT),
+                "LANGFLOW_SUPERUSER": "langflow",
+                "LANGFLOW_DATABASE_URL": f"sqlite:///{FLY_LANGFLOW_DATA_PATH}/.cache/langflow/langflow.db",
+                # The server accepts the key held in the LANGFLOW_API_KEY secret.
+                "LANGFLOW_API_KEY_SOURCE": "env",
+            },
+            "mounts": [{"volume": volume_id, "path": FLY_LANGFLOW_DATA_PATH}],
+            "restart": {"policy": "always"},
+            "metadata": metadata,
+            "services": [
+                {
+                    "protocol": "tcp",
+                    "internal_port": FLY_LANGFLOW_INTERNAL_PORT,
+                    "autostop": "off",
+                    "autostart": True,
+                    "ports": [
+                        {"port": 80, "handlers": ["http"], "force_https": True},
+                        {"port": 443, "handlers": ["tls", "http"]},
+                    ],
+                    "checks": [
+                        {
+                            "type": "http",
+                            "method": "GET",
+                            "path": HEALTH_CHECK_PATH,
+                            "interval": "15s",
+                            "timeout": "10s",
+                            "grace_period": "1m",
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    if secrets_version is not None:
+        request["min_secrets_version"] = secrets_version
+    return request
+
+
+def item_from_machines(app_name: str, machines: list[dict[str, Any]]) -> FlyDeploymentItemData:
+    """Build the provider view of a deployment from its Machines."""
+    machine = next(
+        (
+            candidate
+            for candidate in machines
+            if ((candidate.get("config") or {}).get("metadata") or {}).get(METADATA_MANAGED_BY)
+            == METADATA_MANAGED_BY_VALUE
+        ),
+        machines[0] if machines else None,
+    )
+    if machine is None:
+        return FlyDeploymentItemData(
+            display_name=app_name, app_name=app_name, url=app_url(app_name), state="no-machine", healthy=False
+        )
+    metadata = (machine.get("config") or {}).get("metadata") or {}
+    checks = machine.get("checks") or []
+    healthy = None
+    if checks:
+        healthy = all(str(check.get("status")) == "passing" for check in checks)
+    return FlyDeploymentItemData(
+        display_name=str(metadata.get(METADATA_DISPLAY_NAME) or app_name),
+        description=metadata.get(METADATA_DESCRIPTION) or None,
+        app_name=app_name,
+        url=app_url(app_name),
+        region=machine.get("region"),
+        state=machine.get("state"),
+        healthy=healthy,
+        flows=decode_flows_metadata(app_name, metadata.get(METADATA_FLOWS)),
+    )
+
+
+def _managed_machine_id(app_name: str, machines: list[dict[str, Any]]) -> str:
+    for machine in machines:
+        if machine.get("id"):
+            return str(machine["id"])
+    msg = f"The Fly app '{app_name}' has no Machine."
+    raise InvalidDeploymentOperationError(msg)
+
+
+def _message_text(run_result: dict[str, Any]) -> str | None:
+    """Pull the chat reply out of Langflow's run response, when there is one."""
+    try:
+        return str(run_result["outputs"][0]["outputs"][0]["results"]["message"]["text"])
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+class FlyDeploymentService(BaseDeploymentService):
+    """Deployment adapter for Fly.io."""
+
+    name = "deployment_service"
+    payload_schemas = PAYLOAD_SCHEMAS
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.set_ready()
+
+    async def _get_client(self, *, user_id: IdLike, db: AsyncSession) -> FlyMachinesClient:
+        """Resolve the Machines API client. A seam so tests can inject a fake."""
+        return await resolve_fly_client(user_id=user_id, db=db)
+
+    def _server_client(self, *, app_name: str, api_key: str) -> DeployedLangflowClient:
+        """Build the client for the deployed Langflow server. A seam for tests."""
+        return DeployedLangflowClient(base_url=app_url(app_name), api_key=api_key)
+
+    @staticmethod
+    def _require_supported_type(deployment_type: DeploymentType | None) -> None:
+        if deployment_type is not None and deployment_type not in SUPPORTED_ADAPTER_DEPLOYMENT_TYPES:
+            msg = f"Deployment type '{deployment_type.value}' is not supported by the Fly.io adapter."
+            raise DeploymentSupportError(msg)
+
+    def _parse(self, slot_name: str, raw: Any) -> Any:
+        slot = getattr(self.payload_schemas, slot_name)
+        try:
+            return slot.parse(raw)
+        except AdapterPayloadMissingError as exc:
+            msg = f"The Fly.io adapter needs provider_data for '{slot_name}'."
+            raise InvalidContentError(msg, cause=exc) from exc
+        except AdapterPayloadValidationError as exc:
+            raise InvalidContentError(exc.format_first_error(), cause=exc) from exc
+
+    async def create(
+        self,
+        *,
+        user_id: IdLike,
+        payload: DeploymentCreate,
+        db: AsyncSession,
+    ) -> DeploymentCreateResult:
+        """Create a Fly app that serves the given flows."""
+        self._require_supported_type(payload.spec.type)
+        create_payload: FlyDeploymentCreatePayload = self._parse("deployment_create", payload.provider_data)
+        description = payload.spec.description or ""
+        app_name = build_app_name(create_payload.display_name)
+        region = create_payload.region or FLY_DEFAULT_REGION
+        api_key = f"sk-{secrets.token_urlsafe(32)}"
+        client = await self._get_client(user_id=user_id, db=db)
+        app_created = False
+        try:
+            logger.info("Creating Fly deployment app=%s region=%s", app_name, region)
+            await client.create_app(app_name)
+            app_created = True
+            await client.assign_ip(app_name, "shared_v4")
+            await client.assign_ip(app_name, "v6")
+            secrets_version = await client.set_secrets(
+                app_name,
+                {SECRET_SUPERUSER_PASSWORD: secrets.token_urlsafe(24), SECRET_API_KEY: api_key},
+            )
+            volume = await client.create_volume(
+                app_name,
+                volume={
+                    "name": FLY_VOLUME_NAME,
+                    "region": region,
+                    "size_gb": FLY_VOLUME_SIZE_GB,
+                    "compute": dict(FLY_GUEST),
+                },
+            )
+            machine = await client.create_machine(
+                app_name,
+                machine=build_machine_request(
+                    region=region,
+                    volume_id=str(volume["id"]),
+                    secrets_version=secrets_version,
+                    display_name=create_payload.display_name,
+                    description=description,
+                ),
+            )
+            flows = await self._load_flows(app_name=app_name, api_key=api_key, flows=create_payload.flows)
+            await client.update_metadata(app_name, str(machine["id"]), {METADATA_FLOWS: encode_flows_metadata(flows)})
+        except asyncio.CancelledError:
+            # The caller went away mid-deploy (closed tab, proxy timeout). Do not leave a running app behind.
+            if app_created:
+                logger.warning("Fly deployment %s was cancelled while it was being created; removing the app", app_name)
+                await asyncio.shield(self._delete_app_quietly(client, app_name))
+            raise
+        except Exception as exc:
+            if app_created:
+                await self._delete_app_quietly(client, app_name)
+            if isinstance(exc, DeploymentServiceError):
+                raise
+            logger.exception("Unexpected error while creating Fly deployment %s", app_name)
+            msg = "An error occurred while creating the deployment on Fly.io. Check the server logs for details."
+            raise DeploymentError(msg, error_code="deployment_error") from exc
+        finally:
+            await client.aclose()
+
+        result = FlyDeploymentCreateResultData(
+            display_name=create_payload.display_name,
+            app_name=app_name,
+            url=app_url(app_name),
+            region=region,
+            api_key=api_key,
+            flows=flows,
+        )
+        return DeploymentCreateResult(
+            id=app_name,
+            type=payload.spec.type,
+            name=app_name,
+            description=description,
+            provider_result=result.model_dump(mode="json"),
+        )
+
+    async def _load_flows(
+        self,
+        *,
+        app_name: str,
+        api_key: str,
+        flows: list[FlyFlowPayload],
+    ) -> list[FlyFlowBinding]:
+        """Wait for the server to boot, then load each flow under its own id."""
+        bindings: list[FlyFlowBinding] = []
+        async with self._server_client(app_name=app_name, api_key=api_key) as server:
+            await server.wait_until_healthy()
+            for flow in flows:
+                flow_id = str(flow.flow_id)
+                await server.upsert_flow(
+                    flow_id=flow_id,
+                    flow={
+                        "name": flow.name,
+                        "description": flow.description,
+                        "data": flow.data,
+                        "endpoint_name": flow.endpoint_name,
+                    },
+                )
+                bindings.append(
+                    build_flow_binding(
+                        app_name,
+                        flow_id=flow_id,
+                        name=flow.name,
+                        endpoint_name=flow.endpoint_name,
+                        source_ref=flow.source_ref,
+                    )
+                )
+        return bindings
+
+    @staticmethod
+    async def _delete_app_quietly(client: FlyMachinesClient, app_name: str) -> None:
+        try:
+            await client.delete_app(app_name)
+        except Exception:  # noqa: BLE001 - cleanup must not hide the original error
+            logger.warning("Could not clean up Fly app %s after a failed create", app_name, exc_info=True)
+
+    async def list_types(
+        self,
+        *,
+        user_id: IdLike,  # noqa: ARG002
+        db: AsyncSession,  # noqa: ARG002
+    ) -> DeploymentListTypesResult:
+        return DeploymentListTypesResult(deployment_types=list(SUPPORTED_ADAPTER_DEPLOYMENT_TYPES))
+
+    async def list_llms(
+        self,
+        *,
+        user_id: IdLike,  # noqa: ARG002
+        db: AsyncSession,  # noqa: ARG002
+    ) -> DeploymentListLlmsResult:
+        """Fly runs the flows as built, so there is no provider model to choose."""
+        return DeploymentListLlmsResult(provider_result={"models": []})
+
+    async def _read_item(self, client: FlyMachinesClient, app_name: str) -> FlyDeploymentItemData:
+        try:
+            machines = await client.list_machines(app_name)
+        except ResourceNotFoundError as exc:
+            raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
+        return item_from_machines(app_name, machines)
+
+    async def list(
+        self,
+        *,
+        user_id: IdLike,
+        params: DeploymentListParams | None = None,
+        db: AsyncSession,
+    ) -> DeploymentListResult:
+        """List Langflow deployments in the Fly organization."""
+        client = await self._get_client(user_id=user_id, db=db)
+        try:
+            wanted = [str(deployment_id) for deployment_id in (params.deployment_ids or [])] if params else []
+            if (
+                params
+                and params.deployment_types is not None
+                and not any(kind in SUPPORTED_ADAPTER_DEPLOYMENT_TYPES for kind in params.deployment_types)
+            ):
+                return DeploymentListResult(deployments=[])
+            if wanted:
+                app_names = wanted
+            else:
+                apps = await client.list_apps()
+                app_names = [
+                    str(app["name"]) for app in apps if str(app.get("name") or "").startswith(FLY_APP_NAME_PREFIX)
+                ]
+
+            async def read(app_name: str) -> FlyDeploymentItemData | None:
+                try:
+                    return await self._read_item(client, app_name)
+                except DeploymentNotFoundError:
+                    return None
+
+            items = await asyncio.gather(*(read(app_name) for app_name in app_names))
+        finally:
+            await client.aclose()
+
+        deployments = [
+            ItemResult(
+                id=item.app_name,
+                name=item.app_name,
+                type=DeploymentType.AGENT,
+                provider_data=item.model_dump(mode="json"),
+            )
+            for item in items
+            # Without an id filter, only report apps this adapter created.
+            if item is not None and (wanted or item.state != "no-machine")
+        ]
+        return DeploymentListResult(deployments=deployments)
+
+    async def get(
+        self,
+        *,
+        user_id: IdLike,
+        deployment_id: IdLike,
+        deployment_type: DeploymentType | None = None,
+        db: AsyncSession,
+    ) -> DeploymentGetResult:
+        self._require_supported_type(deployment_type)
+        app_name = str(deployment_id).strip()
+        client = await self._get_client(user_id=user_id, db=db)
+        try:
+            item = await self._read_item(client, app_name)
+        finally:
+            await client.aclose()
+        return DeploymentGetResult(
+            id=app_name,
+            name=app_name,
+            type=DeploymentType.AGENT,
+            description=item.description,
+            provider_data=item.model_dump(mode="json"),
+        )
+
+    async def update(
+        self,
+        *,
+        user_id: IdLike,
+        deployment_id: IdLike,
+        deployment_type: DeploymentType | None = None,
+        payload: DeploymentUpdate,
+        db: AsyncSession,
+    ) -> DeploymentUpdateResult:
+        _ = (user_id, deployment_id, deployment_type, payload, db)
+        msg = "Updating a Fly.io deployment is not supported yet. Delete it and deploy again."
+        raise OperationNotSupportedError(msg)
+
+    async def redeploy(
+        self,
+        *,
+        user_id: IdLike,
+        deployment_id: IdLike,
+        deployment_type: DeploymentType | None = None,
+        db: AsyncSession,
+    ) -> RedeployResult:
+        _ = (user_id, deployment_id, deployment_type, db)
+        msg = "Redeploying a Fly.io deployment is not supported yet."
+        raise OperationNotSupportedError(msg)
+
+    async def duplicate(
+        self,
+        *,
+        user_id: IdLike,
+        deployment_id: IdLike,
+        deployment_type: DeploymentType | None = None,
+        db: AsyncSession,
+    ) -> DeploymentDuplicateResult:
+        _ = (user_id, deployment_id, deployment_type, db)
+        msg = "Duplicating a Fly.io deployment is not supported yet."
+        raise OperationNotSupportedError(msg)
+
+    async def delete(
+        self,
+        *,
+        user_id: IdLike,
+        deployment_id: IdLike,
+        deployment_type: DeploymentType | None = None,  # noqa: ARG002
+        db: AsyncSession,
+    ) -> DeploymentDeleteResult:
+        """Destroy the Fly app, with its Machine, volume and secrets."""
+        app_name = str(deployment_id).strip()
+        logger.info("Deleting Fly deployment app=%s", app_name)
+        client = await self._get_client(user_id=user_id, db=db)
+        try:
+            await client.delete_app(app_name)
+        except ResourceNotFoundError as exc:
+            raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
+        finally:
+            await client.aclose()
+        return DeploymentDeleteResult(id=app_name)
+
+    async def get_status(
+        self,
+        *,
+        user_id: IdLike,
+        deployment_id: IdLike,
+        deployment_type: DeploymentType | None = None,
+        db: AsyncSession,
+    ) -> DeploymentStatusResult:
+        self._require_supported_type(deployment_type)
+        app_name = str(deployment_id).strip()
+        client = await self._get_client(user_id=user_id, db=db)
+        try:
+            item = await self._read_item(client, app_name)
+        finally:
+            await client.aclose()
+        return DeploymentStatusResult(id=app_name, provider_data=item.model_dump(mode="json"))
+
+    async def create_execution(
+        self,
+        *,
+        user_id: IdLike,
+        payload: ExecutionCreate,
+        db: AsyncSession,
+    ) -> ExecutionCreateResult:
+        """Run a flow of the deployment and return its result. Runs are synchronous."""
+        self._require_supported_type(payload.deployment_type)
+        app_name = str(payload.deployment_id).strip()
+        run_input: FlyExecutionInput = self._parse("execution_input", payload.provider_data or {})
+        client = await self._get_client(user_id=user_id, db=db)
+        try:
+            try:
+                machines = await client.list_machines(app_name)
+            except ResourceNotFoundError as exc:
+                raise DeploymentNotFoundError(deployment_id=app_name, cause=exc) from exc
+            item = item_from_machines(app_name, machines)
+            flow = self._select_flow(item, run_input.flow)
+            api_key = await client.read_api_key(app_name, _managed_machine_id(app_name, machines))
+        finally:
+            await client.aclose()
+
+        # Without a session the server files every run under the flow id, so separate chats would share memory.
+        session_id = run_input.session_id or run_input.thread_id or str(uuid4())
+        request: dict[str, Any] = {
+            "input_value": run_input.input_value or run_input.input or "",
+            "input_type": run_input.input_type,
+            "output_type": run_input.output_type,
+            "session_id": session_id,
+        }
+        if run_input.tweaks:
+            request["tweaks"] = run_input.tweaks
+        async with self._server_client(app_name=app_name, api_key=api_key) as server:
+            run_result = await server.run_flow(flow=flow.endpoint_name, payload=request)
+
+        result = FlyExecutionResultData(
+            flow_id=flow.flow_id,
+            endpoint_name=flow.endpoint_name,
+            session_id=run_result.get("session_id") or session_id,
+            thread_id=run_result.get("session_id") or session_id,
+            output_text=_message_text(run_result),
+            outputs=list(run_result.get("outputs") or []),
+        )
+        return ExecutionCreateResult(deployment_id=app_name, provider_result=result.model_dump(mode="json"))
+
+    @staticmethod
+    def _select_flow(item: FlyDeploymentItemData, selector: str | None) -> FlyFlowBinding:
+        if not item.flows:
+            msg = "This deployment has no flows loaded."
+            raise InvalidDeploymentOperationError(msg)
+        if selector is None:
+            if len(item.flows) == 1:
+                return item.flows[0]
+            msg = "This deployment has several flows. Set provider_data.flow to the one to run."
+            raise InvalidContentError(msg)
+        wanted = selector.strip()
+        for flow in item.flows:
+            if wanted in {flow.snapshot_id, flow.flow_id, flow.endpoint_name, flow.source_ref}:
+                return flow
+        msg = f"The deployment has no flow '{wanted}'."
+        raise InvalidContentError(msg)
+
+    async def get_execution(
+        self,
+        *,
+        user_id: IdLike,
+        execution_id: IdLike,
+        deployment_type: DeploymentType | None = None,
+        db: AsyncSession,
+    ) -> ExecutionStatusResult:
+        _ = (user_id, execution_id, deployment_type, db)
+        msg = "Fly.io deployments run flows synchronously. The result is returned when the run is created."
+        raise OperationNotSupportedError(msg)
+
+    async def list_configs(
+        self,
+        *,
+        user_id: IdLike,  # noqa: ARG002
+        params: ConfigListParams | None = None,  # noqa: ARG002
+        db: AsyncSession,  # noqa: ARG002
+    ) -> ConfigListResult:
+        return ConfigListResult(configs=[])
+
+    async def list_snapshots(
+        self,
+        *,
+        user_id: IdLike,
+        params: SnapshotListParams | None = None,
+        db: AsyncSession,
+    ) -> SnapshotListResult:
+        """List the flows loaded in the given deployments."""
+        app_names = [str(deployment_id) for deployment_id in (params.deployment_ids or [])] if params else []
+        wanted_ids = set(params.snapshot_ids or []) if params else set()
+        # A snapshot id starts with the name of the app that holds it.
+        app_names.extend(snapshot_id.split(":", 1)[0] for snapshot_id in wanted_ids if ":" in snapshot_id)
+        app_names = list(dict.fromkeys(app_names))
+        if not app_names:
+            return SnapshotListResult(snapshots=[])
+        client = await self._get_client(user_id=user_id, db=db)
+        try:
+            snapshots: list[dict[str, Any]] = []
+            for app_name in app_names:
+                try:
+                    item = await self._read_item(client, app_name)
+                except DeploymentNotFoundError:
+                    continue
+                snapshots.extend(
+                    {"id": flow.snapshot_id, "name": flow.name, "provider_data": flow.model_dump(mode="json")}
+                    for flow in item.flows
+                    if not wanted_ids or flow.snapshot_id in wanted_ids
+                )
+        finally:
+            await client.aclose()
+        return SnapshotListResult(snapshots=snapshots)
+
+    async def verify_credentials(
+        self,
+        *,
+        user_id: IdLike,  # noqa: ARG002
+        payload: VerifyCredentials,
+    ) -> VerifyCredentialsResult:
+        """Check that the token works and can see the organization."""
+        credentials: FlyVerifyCredentialsPayload = self._parse("verify_credentials", payload.provider_data)
+        async with FlyMachinesClient(
+            token=credentials.api_key,
+            org_slug=credentials.org_slug,
+            base_url=payload.base_url,
+        ) as client:
+            try:
+                await client.list_apps()
+            except (AuthenticationError, AuthorizationError):
+                raise
+            except ResourceNotFoundError as exc:
+                msg = f"The Fly.io organization '{credentials.org_slug}' was not found for this token."
+                raise InvalidContentError(msg, cause=exc) from exc
+        return VerifyCredentialsResult(provider_result={"org_slug": credentials.org_slug})
+
+    async def teardown(self) -> None:
+        """Nothing to release: clients are created per call."""

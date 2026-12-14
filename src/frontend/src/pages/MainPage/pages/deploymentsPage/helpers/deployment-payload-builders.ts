@@ -7,16 +7,20 @@ import type {
 import type {
   DeploymentConnectionPayload,
   DeploymentCreateRequest,
+  FlyDeploymentCreateRequest,
 } from "@/controllers/API/queries/deployments/use-post-deployment";
 import type {
   ConnectionItem,
   Deployment,
+  DeploymentProviderType,
   DeploymentType,
   ProviderCredentials,
   SelectedFlowVersion,
 } from "../types";
 import {
   DEFAULT_FLOW_NAME,
+  FLY_DEFAULT_ORG_SLUG,
+  FLY_PROVIDER_KEY,
   getDefaultDeploymentToolName,
   getDeploymentDisplayName,
   WXO_PROVIDER_KEY,
@@ -44,11 +48,23 @@ function getScopedToolName(
 export function buildProviderAccountPayload({
   credentials,
   hasValidCredentials,
+  providerType = "watsonx",
 }: {
   credentials: ProviderCredentials;
   hasValidCredentials: boolean;
+  providerType?: DeploymentProviderType;
 }): ProviderAccountCreateRequest | null {
   if (!hasValidCredentials) return null;
+  if (providerType === "fly") {
+    return {
+      name: credentials.name.trim(),
+      provider_key: FLY_PROVIDER_KEY,
+      provider_data: {
+        api_key: credentials.api_key.trim(),
+        org_slug: credentials.org_slug?.trim() || FLY_DEFAULT_ORG_SLUG,
+      },
+    };
+  }
   return {
     name: credentials.name.trim(),
     provider_key: WXO_PROVIDER_KEY,
@@ -169,6 +185,43 @@ export function buildDeploymentPayload({
       llm: selectedLlm,
       add_flows: addFlows,
       connections: connectionPayloads,
+    },
+  };
+}
+
+export function buildFlyDeploymentPayload({
+  deploymentDescription,
+  deploymentName,
+  deploymentType,
+  isDeploymentNameValid,
+  projectId,
+  providerId,
+  removedFlowIds,
+  selectedVersionByFlow,
+}: {
+  deploymentDescription: string;
+  deploymentName: string;
+  deploymentType: DeploymentType;
+  isDeploymentNameValid: boolean;
+  projectId?: string;
+  providerId: string;
+  removedFlowIds: Set<string>;
+  selectedVersionByFlow: Map<string, SelectedFlowVersion>;
+}): FlyDeploymentCreateRequest {
+  if (!isDeploymentNameValid) {
+    throw new Error("Deployment name is required");
+  }
+  const flowVersionIds = Array.from(selectedVersionByFlow)
+    .filter(([attachmentKey]) => !removedFlowIds.has(attachmentKey))
+    .map(([, versionEntry]) => versionEntry.versionId);
+  return {
+    provider_id: providerId,
+    ...(projectId ? { project_id: projectId } : {}),
+    description: deploymentDescription,
+    type: deploymentType,
+    provider_data: {
+      display_name: deploymentName.trim(),
+      flow_version_ids: flowVersionIds,
     },
   };
 }

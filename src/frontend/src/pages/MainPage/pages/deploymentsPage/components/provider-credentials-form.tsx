@@ -11,6 +11,8 @@ interface ProviderCredentialsFormProps {
   apiKeyRequired?: boolean;
   urlRequired?: boolean;
   urlReadOnly?: boolean;
+  /** Fly.io asks for a token and an organization instead of an instance URL. */
+  variant?: "watsonx" | "fly";
 }
 
 export default function ProviderCredentialsForm({
@@ -20,47 +22,82 @@ export default function ProviderCredentialsForm({
   apiKeyRequired = true,
   urlRequired = true,
   urlReadOnly = false,
+  variant = "watsonx",
 }: ProviderCredentialsFormProps) {
   const { t } = useTranslation();
   const [showApiKey, setShowApiKey] = useState(false);
   const nameId = useId();
   const urlId = useId();
   const apiKeyId = useId();
+  const isFly = variant === "fly";
+
+  const flyOrganizationField = (
+    <div className="flex flex-col">
+      <label htmlFor={urlId} className="pb-2 text-sm font-medium">
+        {t("deployments.flyFieldOrganization")}{" "}
+        <span className="text-muted-foreground">
+          ({t("deployments.optional")})
+        </span>
+      </label>
+      <Input
+        id={urlId}
+        type="text"
+        placeholder="personal"
+        className="bg-muted"
+        value={credentials.org_slug ?? ""}
+        disabled={urlReadOnly}
+        readOnly={urlReadOnly}
+        data-testid="fly-org-slug-input"
+        onChange={(e) =>
+          onCredentialsChange({
+            ...credentials,
+            org_slug: e.target.value,
+          })
+        }
+      />
+    </div>
+  );
 
   const urlAndApiKeyFields = (
     <>
-      <div className="flex flex-col">
-        <label htmlFor={urlId} className="pb-2 text-sm font-medium">
-          {t("deployments.fieldServiceInstanceUrl")}{" "}
-          {urlRequired ? (
-            <>
-              <span className="text-destructive" aria-hidden="true">
-                *
-              </span>
-              <span className="sr-only">{t("deployments.required")}</span>
-            </>
-          ) : null}
-        </label>
-        <Input
-          id={urlId}
-          type="url"
-          placeholder={t("deployments.placeholderApiUrl")}
-          className="bg-muted"
-          value={credentials.url}
-          disabled={urlReadOnly}
-          readOnly={urlReadOnly}
-          aria-required={urlRequired}
-          onChange={(e) =>
-            onCredentialsChange({
-              ...credentials,
-              url: e.target.value,
-            })
-          }
-        />
-      </div>
+      {isFly ? (
+        flyOrganizationField
+      ) : (
+        <div className="flex flex-col">
+          <label htmlFor={urlId} className="pb-2 text-sm font-medium">
+            {t("deployments.fieldServiceInstanceUrl")}{" "}
+            {urlRequired ? (
+              <>
+                <span className="text-destructive" aria-hidden="true">
+                  *
+                </span>
+                <span className="sr-only">{t("deployments.required")}</span>
+              </>
+            ) : null}
+          </label>
+          <Input
+            id={urlId}
+            type="url"
+            placeholder={t("deployments.placeholderApiUrl")}
+            className="bg-muted"
+            value={credentials.url}
+            disabled={urlReadOnly}
+            readOnly={urlReadOnly}
+            aria-required={urlRequired}
+            onChange={(e) =>
+              onCredentialsChange({
+                ...credentials,
+                url: e.target.value,
+              })
+            }
+          />
+        </div>
+      )}
       <div className="flex flex-col">
         <label htmlFor={apiKeyId} className="pb-2 text-sm font-medium">
-          {t("deployments.fieldApiKey")}{" "}
+          {isFly
+            ? t("deployments.flyFieldApiToken")
+            : t("deployments.fieldApiKey")}{" "}
           {apiKeyRequired ? (
             <>
               <span className="text-destructive" aria-hidden="true">
@@ -79,6 +116,7 @@ export default function ProviderCredentialsForm({
             id={apiKeyId}
             type={showApiKey ? "text" : "password"}
             className="bg-muted pr-10"
+            data-testid="provider-api-key-input"
             value={credentials.api_key}
             aria-required={apiKeyRequired}
             onChange={(e) =>
@@ -128,6 +166,7 @@ export default function ProviderCredentialsForm({
           type="text"
           placeholder={t("deployments.placeholderEnvironmentName")}
           className="bg-muted"
+          data-testid="provider-name-input"
           value={credentials.name}
           aria-required="true"
           onChange={(e) =>

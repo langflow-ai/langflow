@@ -10,11 +10,15 @@ import {
 } from "react";
 import type { ProviderAccountCreateRequest } from "@/controllers/API/queries/deployment-provider-accounts/use-post-provider-account";
 import type { DeploymentUpdateRequest } from "@/controllers/API/queries/deployments/use-patch-deployment";
-import type { DeploymentCreateRequest } from "@/controllers/API/queries/deployments/use-post-deployment";
+import type {
+  DeploymentCreateRequest,
+  FlyDeploymentCreateRequest,
+} from "@/controllers/API/queries/deployments/use-post-deployment";
 import { type StepperStepConfig, useStepperState } from "@/modals/stepperModal";
 import {
   buildDeploymentPayload as buildDeploymentPayloadValue,
   buildDeploymentUpdatePayload as buildDeploymentUpdatePayloadValue,
+  buildFlyDeploymentPayload as buildFlyDeploymentPayloadValue,
   buildProviderAccountPayload as buildProviderAccountPayloadValue,
 } from "../helpers/deployment-payload-builders";
 import { normalizeSelectedFlowVersions } from "../helpers/version-scope";
@@ -27,7 +31,11 @@ import type {
   ProviderCredentials,
   SelectedFlowVersion,
 } from "../types";
-import { getDeploymentDisplayName, getSelectedFlowVersionKey } from "../types";
+import {
+  getDeploymentDisplayName,
+  getSelectedFlowVersionKey,
+  isFlyDeploymentTarget,
+} from "../types";
 
 interface DeploymentStepperInitialState {
   projectId?: string;
@@ -114,7 +122,10 @@ interface DeploymentStepperContextType {
   // Deploy / Update
   needsProviderAccountCreation: boolean;
   buildProviderAccountPayload: () => ProviderAccountCreateRequest | null;
+  /** True when the deployment is being created on Fly.io. */
+  isFlyProvider: boolean;
   buildDeploymentPayload: (providerId: string) => DeploymentCreateRequest;
+  buildFlyDeploymentPayload: (providerId: string) => FlyDeploymentCreateRequest;
   buildDeploymentUpdatePayload: () => DeploymentUpdateRequest;
 }
 
@@ -241,10 +252,15 @@ export function DeploymentStepperProvider({
     });
   }, []);
 
+  const isFlyProvider = isFlyDeploymentTarget(
+    selectedProvider,
+    selectedInstance,
+  );
+  // Fly.io needs a token only; watsonx Orchestrate also needs its instance URL.
   const hasValidCredentials =
     credentials.name.trim() !== "" &&
     credentials.api_key.trim() !== "" &&
-    credentials.url.trim() !== "";
+    (isFlyProvider || credentials.url.trim() !== "");
 
   // Navigation runs on the shared stepper primitive. Conditional steps are
   // the computed-list model: edit mode omits the Provider step entirely
@@ -262,7 +278,8 @@ export function DeploymentStepperProvider({
     };
     const type: StepperStepConfig = {
       id: "type",
-      canNext: () => isDeploymentNameValid && selectedLlm.trim() !== "",
+      canNext: () =>
+        isDeploymentNameValid && (isFlyProvider || selectedLlm.trim() !== ""),
     };
     const flows: StepperStepConfig = {
       id: "flows",
@@ -277,6 +294,7 @@ export function DeploymentStepperProvider({
     selectedInstance,
     hasValidCredentials,
     isDeploymentNameValid,
+    isFlyProvider,
     selectedLlm,
     selectedVersionByFlow,
   ]);
@@ -337,8 +355,9 @@ export function DeploymentStepperProvider({
       buildProviderAccountPayloadValue({
         credentials,
         hasValidCredentials,
+        providerType: selectedProvider?.type,
       }),
-    [credentials, hasValidCredentials],
+    [credentials, hasValidCredentials, selectedProvider],
   );
 
   const buildDeploymentPayload = useCallback(
@@ -369,6 +388,29 @@ export function DeploymentStepperProvider({
       selectedLlm,
       selectedVersionByFlow,
       toolNameByFlow,
+    ],
+  );
+
+  const buildFlyDeploymentPayload = useCallback(
+    (providerId: string): FlyDeploymentCreateRequest =>
+      buildFlyDeploymentPayloadValue({
+        deploymentDescription,
+        deploymentName,
+        deploymentType,
+        isDeploymentNameValid,
+        projectId: initialState?.projectId,
+        providerId,
+        removedFlowIds,
+        selectedVersionByFlow,
+      }),
+    [
+      deploymentDescription,
+      deploymentName,
+      deploymentType,
+      initialState?.projectId,
+      isDeploymentNameValid,
+      removedFlowIds,
+      selectedVersionByFlow,
     ],
   );
 
@@ -449,8 +491,10 @@ export function DeploymentStepperProvider({
       hasToolNameErrors,
       setHasToolNameErrors,
       needsProviderAccountCreation,
+      isFlyProvider,
       buildProviderAccountPayload,
       buildDeploymentPayload,
+      buildFlyDeploymentPayload,
       buildDeploymentUpdatePayload,
     }),
     [
@@ -484,8 +528,10 @@ export function DeploymentStepperProvider({
       handleUndoRemoveFlow,
       hasToolNameErrors,
       needsProviderAccountCreation,
+      isFlyProvider,
       buildProviderAccountPayload,
       buildDeploymentPayload,
+      buildFlyDeploymentPayload,
       buildDeploymentUpdatePayload,
     ],
   );
