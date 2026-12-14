@@ -6,6 +6,7 @@ from copy import deepcopy
 import httpx
 import pytest
 from lfx_bundles.scaleway.scaleway import (
+    CATALOG_FALLBACK_WARNING,
     MODELS_LOAD_FAILED,
     SCALEWAY_API_BASE,
     SCALEWAY_CATALOG_URL,
@@ -74,7 +75,7 @@ def test_discovery_filters_chat_models(component, monkeypatch):
                 ("unavailable-chat", "/v1/chat/completions"),
             ]
         ]
-        return httpx.Response(200, json={"products": products})
+        return httpx.Response(200, json={"products": products, "total_count": len(products)})
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         monkeypatch.setattr("lfx_bundles.scaleway.scaleway.ssrf_safe_httpx_get", client.get)
@@ -123,9 +124,17 @@ def test_build_requires_model(component, model_name):
 
 
 @pytest.mark.parametrize("project_id", ["", PROJECT_ID])
+@pytest.mark.parametrize(
+    ("temperature", "max_tokens"),
+    [(0.0, 128), (0.7, None), (1.2, 256), (0.7, 0)],
+)
 @pytest.mark.asyncio
-async def test_chat_request(component, monkeypatch, project_id):
-    component.set(project_id=project_id)
+async def test_chat_request(component, monkeypatch, project_id, temperature, max_tokens):
+    component.set(
+        project_id=project_id,
+        temperature=temperature,
+        max_tokens=max_tokens,
+    )
 
     def respond(request):
         assert request.url == f"{component.get_base_url()}/chat/completions"
@@ -133,6 +142,10 @@ async def test_chat_request(component, monkeypatch, project_id):
 
         payload = json.loads(request.content)
         assert payload["model"] == "chat-model"
+        assert payload["temperature"] == temperature
+
+        token_limit = payload.get("max_completion_tokens", payload.get("max_tokens"))
+        assert token_limit == (max_tokens or None)
         assert payload["messages"] == [{"role": "user", "content": "Hello"}]
 
         return httpx.Response(
@@ -178,7 +191,7 @@ async def test_chat_request(component, monkeypatch, project_id):
             assert response.content == "Hi"
 
 
-def test_catalog_failure_preserves_selection(component, monkeypatch):
+def test_catalog_failure_falls_back_to_available_models(component, monkeypatch):
     def respond(request):
         if request.url.host == "api.scaleway.ai":
             return httpx.Response(200, json={"data": [{"id": "chat-model"}]})
@@ -197,7 +210,7 @@ def test_catalog_failure_preserves_selection(component, monkeypatch):
 
     assert result["model_name"]["value"] == "chat-model"
     assert result["model_name"]["options"] == ["chat-model"]
-    assert MODELS_LOAD_FAILED in result["model_name"]["info"]
+    assert result["model_name"]["info"] == CATALOG_FALLBACK_WARNING
 
 
 @pytest.mark.parametrize("host", ["api.scaleway.ai", "api.scaleway.com"])
@@ -211,7 +224,8 @@ def test_discovery_timeout(component, monkeypatch, host):
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         monkeypatch.setattr("lfx_bundles.scaleway.scaleway.ssrf_safe_httpx_get", client.get)
-        assert component.fetch_models() == []
+        expected = [] if host == "api.scaleway.ai" else ["chat-model"]
+        assert component.fetch_models() == expected
 
 
 def test_refresh_recovers_after_failure(component, monkeypatch):
@@ -222,12 +236,13 @@ def test_refresh_recovers_after_failure(component, monkeypatch):
         return httpx.Response(
             200,
             json={
+                "total_count": 1,
                 "products": [
                     {
                         "product": "chat-model",
                         "properties": {"generative_apis": {"supported_apis": ["/v1/chat/completions"]}},
                     }
-                ]
+                ],
             },
         )
 
@@ -266,12 +281,13 @@ def test_malformed_models_response(component, monkeypatch, payload):
         return httpx.Response(
             200,
             json={
+                "total_count": 1,
                 "products": [
                     {
                         "product": "chat-model",
                         "properties": {"generative_apis": {"supported_apis": ["/v1/chat/completions"]}},
                     }
-                ]
+                ],
             },
         )
 
@@ -299,7 +315,7 @@ def test_malformed_catalog_response(component, monkeypatch, payload):
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         monkeypatch.setattr("lfx_bundles.scaleway.scaleway.ssrf_safe_httpx_get", client.get)
-        assert component.fetch_models() == []
+        assert component.fetch_models() == ["chat-model"]
 
 
 def test_discovery_ssrf_blocked(component, monkeypatch):
@@ -331,3 +347,132 @@ def test_inference_ssrf_blocked(component, monkeypatch):
 
     with pytest.raises(SSRFProtectionError, match="Blocked destination"):
         component.build_model()
+
+
+def test_catalog_pagination(component, monkeypatch):
+    pages = []
+
+    def respond(request):
+        if request.url.host == "api.scaleway.ai":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "chat-a"},
+                        {"id": "chat-b"},
+                        {"id": "embedding-model"},
+                    ]
+                },
+            )
+
+        page = int(request.url.params["page"])
+        pages.append(page)
+
+        assert request.url.params["page_size"] == "100"
+        assert "Authorization" not in request.headers
+
+        entries = {
+            1: [
+                ("chat-a", "/v1/chat/completions"),
+                ("embedding-model", "/v1/embeddings"),
+            ],
+            2: [
+                ("chat-a", "/v1/chat/completions"),
+                ("chat-b", "/v1/chat/completions"),
+            ],
+        }
+
+        products = [
+            {
+                "product": model,
+                "properties": {"generative_apis": {"supported_apis": [endpoint]}},
+            }
+            for model, endpoint in entries[page]
+        ]
+
+        return httpx.Response(
+            200,
+            json={"products": products, "total_count": 4},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(
+            "lfx_bundles.scaleway.scaleway.ssrf_safe_httpx_get",
+            client.get,
+        )
+        assert component.fetch_models() == ["chat-a", "chat-b"]
+
+    assert pages == [1, 2]
+
+
+@pytest.mark.parametrize("failure", ["http", "incomplete", "limit"])
+def test_catalog_fallback(component, monkeypatch, failure):
+    from lfx_bundles.scaleway import scaleway
+
+    monkeypatch.setattr(scaleway, "CATALOG_MAX_PAGES", 2)
+    pages = []
+
+    def respond(request):
+        if request.url.host == "api.scaleway.ai":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "chat-b"},
+                        {"id": "chat-a"},
+                        {"id": "chat-a"},
+                    ]
+                },
+            )
+
+        pages.append(int(request.url.params["page"]))
+
+        if failure == "http":
+            return httpx.Response(503)
+
+        products = (
+            []
+            if failure == "incomplete"
+            else [
+                {
+                    "product": "chat-a",
+                    "properties": {"generative_apis": {"supported_apis": ["/v1/chat/completions"]}},
+                }
+            ]
+        )
+
+        return httpx.Response(
+            200,
+            json={"products": products, "total_count": 500},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(scaleway, "ssrf_safe_httpx_get", client.get)
+        assert component.fetch_models() == ["chat-a", "chat-b"]
+
+    assert pages == ([1, 2] if failure == "limit" else [1])
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["project_id", "api_key", "temperature", "max_tokens"],
+)
+def test_configuration_changes_do_not_trigger_discovery(component, monkeypatch, field_name):
+    def reject_request(*_args, **_kwargs):
+        pytest.fail("Configuration changes must not trigger discovery")
+
+    monkeypatch.setattr(
+        "lfx_bundles.scaleway.scaleway.ssrf_safe_httpx_get",
+        reject_request,
+    )
+
+    config = {
+        "model_name": {
+            "value": "chat-model",
+            "options": ["chat-model"],
+        }
+    }
+
+    original = deepcopy(config)
+
+    assert component.update_build_config(config, "partial-value", field_name) == original
