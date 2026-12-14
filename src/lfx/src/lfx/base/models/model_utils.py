@@ -545,6 +545,8 @@ OPENROUTER_FETCH_TIMEOUT = 10.0
 
 
 OPENAI_COMPATIBLE_FETCH_TIMEOUT = 10.0
+# OpenAI's own endpoint: the one destination a server-provisioned OPENAI_API_KEY may always reach.
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 AZURE_AI_FOUNDRY_FETCH_TIMEOUT = 10.0
 # Shared wall-clock bound for Foundry HTTP (discovery) and SDK (validate/get_llm).
@@ -702,6 +704,15 @@ def fetch_live_openai_compatible_models(user_id: UUID | str | None, model_type: 
     base_url = transform_localhost_url(base_url)
 
     api_key = get_provider_variable_value(user_id, "OPENAI_API_KEY")
+    # OPENAI_BASE_URL is always the user's own stored value, but the key can resolve from
+    # the server environment (directly, or through a variable seeded from it). As in
+    # get_llm and credential validation, a server key may only go to OpenAI's own endpoint
+    # or an operator-allowlisted host, so discovery is skipped rather than sending it elsewhere.
+    try:
+        ensure_credential_endpoint_allowed(api_key, base_url, default_url=OPENAI_DEFAULT_BASE_URL)
+    except ValueError as exc:
+        logger.debug(f"Skipping live OpenAI-compatible model discovery: {exc}")
+        return []
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     try:

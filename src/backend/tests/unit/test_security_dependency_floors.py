@@ -385,6 +385,7 @@ def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None
     legacy_bundle = _requirement(extras["bundles"], "lfx-bundles")
     assert "1.3.9" not in legacy_bundle.specifier
     assert "1.3.10" not in legacy_bundle.specifier
+    # 1.3.20 carries the pinned HTTP clone destinations from #16993.
     assert "1.3.19" not in legacy_bundle.specifier
     assert "1.3.20" in legacy_bundle.specifier
 

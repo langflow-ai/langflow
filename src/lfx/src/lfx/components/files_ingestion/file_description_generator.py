@@ -224,6 +224,10 @@ class FileDescriptionGeneratorComponent(Component):
                 proc_stdout = proc.stdout
                 proc_stderr = proc.stderr
                 try:
+                    if proc.stdin is None or proc.stdout is None or proc.stderr is None:
+                        msg = "Ingestion subprocess started without its pipes."
+                        raise RuntimeError(msg)
+
                     # Send config to stdin and close it so the subprocess can proceed
                     proc_stdin.write(json.dumps(config))
                     proc_stdin.close()

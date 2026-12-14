@@ -295,13 +295,12 @@ class DoclingInlineComponent(BaseFileComponent):
                 stderr=stderr_file,
             ) as proc,
         ):
-            if proc.stdin is None:
-                error_msg = "Docling subprocess stdin is unavailable"
-                raise RuntimeError(error_msg)
-            proc_stdin = proc.stdin
             try:
-                proc_stdin.write(json.dumps(args).encode("utf-8"))
-                proc_stdin.close()
+                if proc.stdin is None:
+                    msg = "Docling subprocess started without its stdin pipe."
+                    raise RuntimeError(msg)
+                proc.stdin.write(json.dumps(args).encode("utf-8"))
+                proc.stdin.close()
 
                 start = time.monotonic()
                 while proc.poll() is None:
