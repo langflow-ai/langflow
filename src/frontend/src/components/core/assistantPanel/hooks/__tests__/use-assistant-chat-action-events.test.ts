@@ -12,15 +12,20 @@ jest.mock("@xyflow/react", () => ({
   useUpdateNodeInternals: () => () => {},
 }));
 
-// Capture the StreamCallbacks the hook passes in so we can drive them in tests.
-// biome-ignore lint/suspicious/noExplicitAny: captures the hook's StreamCallbacks (interface not exported)
-let capturedCallbacks: any = null;
-// biome-ignore lint/suspicious/noExplicitAny: mock signature mirrors postAssistStream's untyped callbacks arg
-const mockPostAssistStream = jest.fn(async (_req: unknown, callbacks: any) => {
-  capturedCallbacks = callbacks;
-});
+type ProposalCallbacks = {
+  onActionProposal: (event: AgenticActionProposalEvent) => void;
+};
+
+// Capture the callbacks the hook passes in so we can drive them in tests.
+let capturedCallbacks: ProposalCallbacks | null = null;
+const mockPostAssistStream = jest.fn(
+  async (_req: unknown, callbacks: ProposalCallbacks) => {
+    capturedCallbacks = callbacks;
+  },
+);
 jest.mock("@/controllers/API/queries/agentic", () => ({
-  postAssistStream: (...args: unknown[]) => mockPostAssistStream(...args),
+  postAssistStream: (req: unknown, callbacks: ProposalCallbacks) =>
+    mockPostAssistStream(req, callbacks),
 }));
 
 jest.mock(
@@ -100,7 +105,7 @@ describe("useAssistantChat — action_proposal handler", () => {
     });
 
     act(() => {
-      capturedCallbacks.onActionProposal(makeProposal());
+      capturedCallbacks?.onActionProposal(makeProposal());
     });
 
     const assistant = result.current.messages.find(
@@ -122,10 +127,10 @@ describe("useAssistantChat — action_proposal handler", () => {
       await result.current.handleSend("restore the old version", TEST_MODEL);
     });
     act(() => {
-      capturedCallbacks.onActionProposal(
+      capturedCallbacks?.onActionProposal(
         makeProposal({ id: "p-a", kind: "restore_flow_version" }),
       );
-      capturedCallbacks.onActionProposal(makeProposal({ id: "p-b" }));
+      capturedCallbacks?.onActionProposal(makeProposal({ id: "p-b" }));
     });
     const assistant = result.current.messages.find(
       (m) => m.role === "assistant",

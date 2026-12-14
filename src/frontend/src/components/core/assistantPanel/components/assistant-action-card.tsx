@@ -3,8 +3,12 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { createApiKey } from "@/controllers/API";
-import { usePostAddFlow } from "@/controllers/API/queries/flows/use-post-add-flow";
+import {
+  type IPostAddFlow,
+  usePostAddFlow,
+} from "@/controllers/API/queries/flows/use-post-add-flow";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
+import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import useAlertStore from "@/stores/alertStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type {
@@ -47,7 +51,7 @@ export function AssistantActionCard({
   const [isRunning, setIsRunning] = useState(false);
   const [createdFlowId, setCreatedFlowId] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copy, isCopied } = useCopyToClipboard();
   const { kind, payload, status } = proposal;
   const folderId = currentFlow?.folder_id ?? "";
   // Session history is shared across flows, so a restore card can outlive the flow it was made for.
@@ -92,7 +96,7 @@ export function AssistantActionCard({
         const flow = await addFlow({
           name: asText(payload.name),
           description: asText(payload.description),
-          data: payload.data as never,
+          data: payload.data as IPostAddFlow["data"],
           is_component: false,
           folder_id: folderId,
           endpoint_name: undefined,
@@ -121,12 +125,6 @@ export function AssistantActionCard({
     } finally {
       setIsRunning(false);
     }
-  };
-
-  const copyKey = async () => {
-    if (!createdKey) return;
-    await navigator.clipboard.writeText(createdKey);
-    setCopied(true);
   };
 
   const Icon = content.icon;
@@ -212,10 +210,10 @@ export function AssistantActionCard({
             <Button
               size="sm"
               variant="outline"
-              onClick={copyKey}
+              onClick={() => createdKey && copy(createdKey)}
               aria-label={t("assistant.action.apiKey.copy")}
             >
-              {copied ? (
+              {isCopied ? (
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
               ) : (
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
