@@ -672,6 +672,21 @@ async def test_edit_file(files_client, files_created_api_key):
     assert file["name"] == "potato.txt"
 
 
+async def test_windows_local_storage_refuses_names_windows_cannot_store(
+    files_client, files_created_api_key, monkeypatch
+):
+    monkeypatch.setattr("langflow.api.v2.files._WINDOWS_LOCAL_DISK", True)
+    headers = {"x-api-key": files_created_api_key.api_key}
+
+    for name in ("note:hidden.txt", "a<b>.txt", "a|b.txt", "a*b?.txt", "draft .txt "):
+        response = await files_client.post("api/v2/files", files={"file": (name, b"content")}, headers=headers)
+        assert response.status_code == 400, name
+        assert "Windows" in response.json()["detail"], name
+
+    listing = await files_client.get("api/v2/files", headers=headers)
+    assert listing.json() == []
+
+
 async def test_edit_file_uses_upload_name_rules(files_client, files_created_api_key):
     headers = {"x-api-key": files_created_api_key.api_key}
     upload = await files_client.post("api/v2/files", files={"file": ("Meeting 10:30.txt", b"content")}, headers=headers)
