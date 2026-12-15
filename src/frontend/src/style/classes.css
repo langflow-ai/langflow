@@ -306,6 +306,29 @@ input[type="search"]::-webkit-search-cancel-button {
   min-width: 100px;
 }
 
+/* Formulas cannot wrap, so a wide one scrolls inside the message instead of
+   being clipped or widening it. Display math takes the full width so it is
+   centered in every renderer, and a short one never overflows. */
+.markdown .katex-display {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* inline-flex keeps the formula on the text baseline while it scrolls;
+   inline-block would align it by its bottom edge. KaTeX's sub/superscript
+   stacks (.vlist-t2) reach 2px past the formula, so 2px of end padding holds
+   them without a scrollbar, and the matching negative margin keeps spacing. */
+.markdown :not(.katex-display) > .katex {
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-right: 2px;
+  margin-right: -2px;
+}
+
 .jse-group-button.jse-last,
 .jse-button.jse-sort,
 .jse-dropdown-button:last-child,

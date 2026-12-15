@@ -723,7 +723,9 @@ def test_a_key_check_never_sends_the_servers_key_to_a_saved_endpoint(monkeypatch
     from lfx.base.models.unified_models import validate_model_provider_key
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-server-env-key")
-    monkeypatch.setattr("lfx.base.models.unified_models.credentials.validate_connector_url_for_ssrf", lambda _url: None)
+    monkeypatch.setattr(
+        "lfx.base.models.unified_models.credentials.ssrf_protected_openai_clients_for_url", lambda _url: {}
+    )
     sent = []
 
     class Chat:

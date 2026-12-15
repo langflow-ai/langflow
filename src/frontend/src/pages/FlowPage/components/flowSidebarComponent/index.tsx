@@ -383,8 +383,11 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
   const showTraces = ENABLE_NEW_SIDEBAR && activeSection === "traces";
   const showMemories = ENABLE_NEW_SIDEBAR && activeSection === "memories";
   const showAgent = ENABLE_NEW_SIDEBAR && activeSection === "agent";
+  const showEvents =
+    ENABLE_NEW_SIDEBAR && ENABLE_TRIGGERS && activeSection === "events";
 
-  const isFeatureSection = showTraces || showMemories || showAgent;
+  const isFeatureSection =
+    showTraces || showMemories || showAgent || showEvents;
   const previousSidebarOpenRef = useRef(sidebarOpen);
   const isFullSidebarPanelHidden = ENABLE_NEW_SIDEBAR && !sidebarOpen;
 
