@@ -4,16 +4,23 @@ import json
 import os
 from collections.abc import Sequence
 from dataclasses import asdict
+from enum import Enum
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from sqlalchemy import create_engine
 
-from langflow.services.auth.keyring import KeyringError, check_secret_fallbacks, parse_secret_fallbacks, secret_key_id
+from langflow.services.auth.keyring import (
+    KeyringError,
+    check_secret_fallbacks,
+    is_token_signing_key_set,
+    parse_secret_fallbacks,
+    secret_key_id,
+)
 from langflow.services.secrets.crypto import receipt_fingerprint
 from langflow.services.secrets.online import reencrypt
-from langflow.services.secrets.rotation import AuditReport, RotationError, audit, load_participants, rotate
+from langflow.services.secrets.rotation import AuditReport, RotationError, audit, load_participants, off_format, rotate
 from langflow.services.secrets.sessions import sign_out_all
 
 secrets_app = typer.Typer(
@@ -21,6 +28,13 @@ secrets_app = typer.Typer(
     pretty_exceptions_show_locals=False,
     help="Audit, rotate, and re-encrypt root-encrypted secrets. Only rotate requires Langflow to be stopped.",
 )
+
+
+class EncryptionFormat(str, Enum):
+    """A format the commands write stored credentials in. SSO client secrets keep their own envelope."""
+
+    AES_256_GCM = "aes-256-gcm"
+    FERNET = "fernet"
 
 
 def _env(name: str) -> str:
@@ -54,15 +68,22 @@ def _check_expected_fallback_key_ids(fallbacks: Sequence[str], expected: Sequenc
         raise RotationError(msg)
 
 
-def _fallback_keys(key: str, fallback_keys_env: str, *, required: bool = False) -> tuple[str, ...]:
+def _fallback_keys(
+    key: str, fallback_keys_env: str, *, required: bool = False, forbidden: bool = False
+) -> tuple[str, ...]:
     """Read the fallback list and refuse an unusable entry, named by position only.
 
     Gate commands pass ``required``: with no fallback key, every value under the old key would
     look unreadable rather than under a fallback, and the gate would pass when it should not.
+    ``reencrypt --no-fallback-keys`` passes ``forbidden``: the operator expects no rotation in
+    progress, so any listed key means the command runs with another configuration than theirs.
     """
     fallbacks = parse_secret_fallbacks(os.environ.get(fallback_keys_env) or "")
     if required and not fallbacks:
         msg = f"There is no fallback key to check stored values against: {fallback_keys_env} is unset or lists no key."
+        raise RotationError(msg)
+    if forbidden and fallbacks:
+        msg = f"--no-fallback-keys was given, but {fallback_keys_env} lists a fallback key."
         raise RotationError(msg)
     try:
         check_secret_fallbacks(key, fallbacks)
@@ -117,7 +138,11 @@ def audit_command(
         str, typer.Option(help="Name of the environment variable containing comma-separated fallback keys.")
     ] = "LANGFLOW_SECRET_KEY_FALLBACKS",
     require_active: Annotated[
-        bool, typer.Option(help="Exit 1 only while any value is still opened by a fallback key.")
+        bool,
+        typer.Option(
+            help="Exit 1 while any value is still opened by a fallback key; unreadable values do not fail it. "
+            "With --require-format, both rules must pass."
+        ),
     ] = False,
     expect_active_key_id: Annotated[
         str | None, typer.Option(help="Refuse to run unless the key in --key-env has this ID.")
@@ -127,6 +152,13 @@ def audit_command(
         typer.Option(
             help="Repeat once per fallback key. Refuse to run unless the keys in --fallback-keys-env have "
             "exactly these IDs, in any order."
+        ),
+    ] = None,
+    require_format: Annotated[
+        EncryptionFormat | None,
+        typer.Option(
+            help="Also exit 1 while any value is in the other of aes-256-gcm and fernet. SSO client secrets "
+            "never count. With --require-active, both rules must pass."
         ),
     ] = None,
 ) -> None:
@@ -148,7 +180,8 @@ def audit_command(
         with engine.connect() as conn:
             report = audit(conn, key, fallbacks=fallbacks, participants=participants)
         typer.echo(json.dumps(_report_payload(report, key_report=bool(fallbacks) or require_active)))
-        if (report.under_fallback > 0) if require_active else bool(report.failures):
+        failed = (report.under_fallback > 0) if require_active else bool(report.failures)
+        if failed or (require_format is not None and off_format(report, require_format.value) > 0):
             raise typer.Exit(1)
     except RotationError as exc:
         _failure(exc)
@@ -165,13 +198,25 @@ def audit_command(
 def reencrypt_command(
     *,
     expect_active_key_id: Annotated[str, typer.Option(help="Refuse to run unless the key in --key-env has this ID.")],
+    encryption_format: Annotated[
+        EncryptionFormat,
+        typer.Option(help="The format to write every stored credential in. Required; never read from the environment."),
+    ],
     expect_fallback_key_id: Annotated[
-        list[str],
+        list[str] | None,
         typer.Option(
             help="Repeat once per fallback key. Refuse to run unless the keys in --fallback-keys-env have "
-            "exactly these IDs, in any order."
+            "exactly these IDs, in any order. Give this or --no-fallback-keys."
         ),
-    ],
+    ] = None,
+    no_fallback_keys: Annotated[
+        bool,
+        typer.Option(
+            "--no-fallback-keys",
+            help="Convert the format only, with no rotation in progress. Refuse to run if --fallback-keys-env "
+            "lists a key. Give this or --expect-fallback-key-id.",
+        ),
+    ] = False,
     key_env: Annotated[
         str, typer.Option(help="Name of the environment variable containing the active key.")
     ] = "LANGFLOW_SECRET_KEY",
@@ -184,13 +229,26 @@ def reencrypt_command(
     batch_size: Annotated[
         int, typer.Option(min=1, help="Rows read per batch. Each changed row is written in its own short transaction.")
     ] = 200,
+    allow_missing_key_ids: Annotated[
+        bool,
+        typer.Option(
+            "--allow-missing-key-ids",
+            help="Go on when stored values name a key ID that no key in this shell has, leaving them as they are "
+            "and listing them in missing_key_ids. Without it, the command refuses before writing anything. Never "
+            "read from the environment.",
+        ),
+    ] = False,
 ) -> None:
-    """Move values under fallback keys to the active key while Langflow serves; exit 0 once none remain."""
+    """Move values to the active key and the target format while Langflow serves; exit 0 once all are there."""
+    if no_fallback_keys == bool(expect_fallback_key_id):
+        msg = "Give --expect-fallback-key-id once for each fallback key, or --no-fallback-keys, but not both."
+        raise typer.BadParameter(msg)
+    target = encryption_format.value
     engine = None
     try:
         key = _env(key_env)
         _check_expected_key_id(key, expect_active_key_id)
-        fallbacks = _fallback_keys(key, fallback_keys_env, required=True)
+        fallbacks = _fallback_keys(key, fallback_keys_env, required=not no_fallback_keys, forbidden=no_fallback_keys)
         _check_expected_fallback_key_ids(fallbacks, expect_fallback_key_id)
         participants = load_participants()
         engine = create_engine(_env(database_url_env), hide_parameters=True)
@@ -198,13 +256,16 @@ def reencrypt_command(
             engine=engine,
             active_key=key,
             fallback_keys=fallbacks,
+            encryption_format=target,
             participants=participants,
             batch_size=batch_size,
+            allow_missing_key_ids=allow_missing_key_ids,
         )
         typer.echo(json.dumps({"reencrypt": asdict(report)}))
-        # Every value is checked on its own, so a value under a fallback key counts even beside an unreadable one.
-        # Unreadable values are listed but do not fail the run: removing a fallback cannot make them less readable.
-        if report.audit.under_fallback > 0:
+        # Every value is checked on its own, so a value under a fallback key or in the other format counts even
+        # beside an unreadable one. Unreadable values are listed but do not fail the run: removing a fallback
+        # cannot make them less readable.
+        if report.audit.under_fallback > 0 or off_format(report.audit, target) > 0:
             raise typer.Exit(1)
     except RotationError as exc:
         _failure(exc)
@@ -242,6 +303,18 @@ def sign_out_all_command(
             engine.dispose()
 
 
+def _rotate_sessions_note() -> str:
+    """Say whether a new secret key ends sessions, from this shell's token settings.
+
+    It does only when the secret key signs tokens: HS256 with no token-signing key, as the keyring decides.
+    """
+    signing_key = os.environ.get("LANGFLOW_TOKEN_SIGNING_KEY") or ""
+    algorithm = os.environ.get("LANGFLOW_ALGORITHM") or "HS256"
+    if is_token_signing_key_set(signing_key, algorithm):
+        return "Sessions continue after activation: LANGFLOW_TOKEN_SIGNING_KEY signs tokens, not the secret key."
+    return "HS256 sessions must log in again after activation"
+
+
 @secrets_app.command("rotate")
 def rotate_command(
     *,
@@ -261,6 +334,10 @@ def rotate_command(
     database_url_env: Annotated[
         str, typer.Option(help="Name of the environment variable containing a synchronous database URL.")
     ] = "LANGFLOW_MIGRATION_TARGET_URL",
+    encryption_format: Annotated[
+        EncryptionFormat | None,
+        typer.Option(help="Write every stored credential in this format. Without it, each keeps the format it has."),
+    ] = None,
 ) -> None:
     """Atomically rewrap and verify all values; activate the new root before restarting."""
     engine = None
@@ -269,6 +346,7 @@ def rotate_command(
             msg = "A receipt file requires an instance UID and a path that does not exist."
             raise RotationError(msg)
         old_key, new_key = _env(old_key_env), _env(new_key_env)
+        sessions = _rotate_sessions_note()
         engine = create_engine(_env(database_url_env), hide_parameters=True)
         report = rotate(
             engine=engine,
@@ -279,6 +357,7 @@ def rotate_command(
             writers_stopped=writers_stopped,
             participants=load_participants(),
             instance_uid=instance_uid,
+            encryption_format=encryption_format.value if encryption_format is not None else None,
         )
         receipt = {
             "schema_version": 1,
@@ -308,7 +387,7 @@ def rotate_command(
                     "receipt": receipt if instance_uid else None,
                     "database_rotation": _report_payload(report),
                     "key_activation": "required",
-                    "sessions": "HS256 sessions must log in again after activation",
+                    "sessions": sessions,
                 }
             )
         )

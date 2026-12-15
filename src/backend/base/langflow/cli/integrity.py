@@ -37,8 +37,6 @@ Status = Literal["ok", "warn", "fail"]
 
 # A failing check names this many examples, enough to find the pattern.
 _EXAMPLES = 5
-# Every Fernet token starts with its version byte, 0x80, which is "gAAAAA" in base64.
-_FERNET_PREFIX = "gAAAAA"
 
 
 @dataclass
@@ -284,15 +282,17 @@ async def _encrypted_values(session: AsyncSession) -> list[tuple[str, str, str]]
     from langflow.services.database.models.trigger.model import Trigger
     from langflow.services.database.models.user.model import User
     from langflow.services.database.models.variable.model import Variable
+    from langflow.services.secrets.formats import ciphertext_prefix
     from langflow.services.variable.constants import CREDENTIAL_TYPE
 
     values: list[tuple[str, str, str]] = []
 
     def add(column: str, rows: Iterable[tuple[Any, Any, Any, Any]], *, always_encrypted: bool = False) -> None:
+        # A value with either format's prefix is ciphertext, so a damaged one is counted, not taken for plaintext.
         values.extend(
             (column, _row(row_id, name, owner), value)
             for row_id, name, owner, value in rows
-            if isinstance(value, str) and (always_encrypted or (value and value.startswith(_FERNET_PREFIX)))
+            if isinstance(value, str) and (always_encrypted or ciphertext_prefix(value) is not None)
         )
 
     def owned(model: Any, column: Any) -> Any:

@@ -273,10 +273,20 @@ _PUBLIC_FALLBACK_HINT = (
     "Fix LANGFLOW_PUBLIC_KEY_FALLBACKS: list only PEM-encoded RSA public keys, concatenated, and remove "
     "any that is the same as the active public key."
 )
-# Keyed by the variable a keyring error names; when it names none, the hint covers both.
+_SECRET_KEY_MODE_HINT = (
+    "Fix LANGFLOW_SECRET_KEY_MODE: legacy mode cannot be combined with a token-signing key. Remove "  # noqa: S105
+    "LANGFLOW_TOKEN_SIGNING_KEY, or set LANGFLOW_SECRET_KEY_MODE=derived."
+)
+_TOKEN_SIGNING_FALLBACK_HINT = (
+    "Fix LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS: remove any entry that is the same as the active token-signing "  # noqa: S105
+    "key, which is LANGFLOW_TOKEN_SIGNING_KEY when it is set and LANGFLOW_SECRET_KEY when it is not."
+)
+# Keyed by the variable a keyring error names; when it names none, the hint covers both fallback variables.
 _FALLBACK_HINTS = {
     "LANGFLOW_SECRET_KEY_FALLBACKS": _SYMMETRIC_FALLBACK_HINT,
     "LANGFLOW_PUBLIC_KEY_FALLBACKS": _PUBLIC_FALLBACK_HINT,
+    "LANGFLOW_SECRET_KEY_MODE": _SECRET_KEY_MODE_HINT,
+    "LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS": _TOKEN_SIGNING_FALLBACK_HINT,
 }
 _EITHER_FALLBACK_HINT = (
     "Fix LANGFLOW_SECRET_KEY_FALLBACKS and LANGFLOW_PUBLIC_KEY_FALLBACKS. In the first, list only usable keys, "

@@ -7,6 +7,7 @@ from cryptography.fernet import InvalidToken
 from lfx.log.logger import logger
 
 from langflow.services.auth import utils as auth_utils
+from langflow.services.secrets import formats
 from langflow.utils.mcp_config_secrets import MCP_SECRET_CONFIG_MAPS
 
 # Fields that should be encrypted when stored
@@ -79,7 +80,7 @@ def decrypt_auth_settings(auth_settings: dict[str, Any] | None) -> dict[str, Any
             except (ValueError, TypeError, KeyError, InvalidToken) as e:
                 # If decryption fails, check if the value appears encrypted
                 field_value = field_to_decrypt
-                if isinstance(field_value, str) and field_value.startswith("gAAAAAB"):
+                if formats.ciphertext_prefix(field_value) is not None:
                     # Value appears to be encrypted but decryption failed
                     logger.error(f"Failed to decrypt encrypted field {field}: {e}")
                     # For OAuth flows, we need the decrypted value, so raise the error

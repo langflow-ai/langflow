@@ -73,6 +73,7 @@ from langflow.services.database.models.user.crud import (
 from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import get_db_service, session_scope
 from langflow.services.schema import ServiceType
+from langflow.services.secrets import formats
 
 _MAX_EXTERNAL_AUTHORIZATION_GROUPS = 500
 _MAX_EXTERNAL_AUTHORIZATION_GROUP_LENGTH = 256
@@ -306,10 +307,11 @@ async def _safe_audit_directory_reconciliation(
 
 
 if TYPE_CHECKING:
-    from cryptography.fernet import Fernet, MultiFernet
     from lfx.services.authorization.base import ExecutionPrincipal
     from lfx.services.settings.service import SettingsService
     from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from langflow.services.auth.keyring import Decryptor, Encryptor
 
 
 @asynccontextmanager
@@ -1825,12 +1827,12 @@ class AuthService(BaseAuthService):
             )
         return user
 
-    def _get_fernet(self) -> Fernet:
+    def _get_fernet(self) -> Encryptor:
         from langflow.services.auth.utils import get_fernet
 
         return get_fernet(self.settings)
 
-    def _get_decryption_fernet(self) -> Fernet | MultiFernet:
+    def _get_decryption_fernet(self) -> Decryptor:
         from langflow.services.auth.utils import get_fernet_for_decryption
 
         return get_fernet_for_decryption(self.settings)
@@ -1851,20 +1853,33 @@ class AuthService(BaseAuthService):
 
         Note:
             - Returns empty string for invalid input (None, empty string)
-            - Returns plaintext keys as-is (not starting with "gAAAAA")
+            - Returns plaintext keys as-is (starting with neither "lf:v2:" nor "gAAAAA")
             - Logs errors on decryption failures so they are visible at the default log level
         """
         if not isinstance(encrypted_api_key, str) or not encrypted_api_key:
             logger.debug("decrypt_api_key called with invalid input (empty or non-string)")
             return ""
 
-        # Fernet tokens always start with "gAAAAA" - if not, return as-is (plain text)
-        if not encrypted_api_key.startswith("gAAAAA"):
+        # Stored values start with "lf:v2:" or, as Fernet tokens, "gAAAAA". Anything else is plain text.
+        if formats.ciphertext_prefix(encrypted_api_key) is None:
             return encrypted_api_key
 
         fernet = self._get_decryption_fernet()
         try:
             return fernet.decrypt(encrypted_api_key.encode()).decode()
+        except formats.UnknownKeyIdError as missing_key:
+            # Only the key the value names can open it, so retrying with the raw string cannot succeed.
+            # A key ID is not secret. Naming it tells the operator which retired key to configure again.
+            tried_ids = self._configured_key_ids()
+            logger.error(
+                "API key decryption failed: no configured key opened the value "
+                "(tried %d key(s) with IDs %s; the value names key ID %s, which is not among them). "
+                "Configure the key with that ID as a fallback to open the value.",
+                len(tried_ids),
+                ", ".join(tried_ids),
+                missing_key.key_id,
+            )
+            return ""
         except Exception as primary_exception:  # noqa: BLE001
             logger.debug(
                 "Decryption using UTF-8 encoded API key failed. Error: %r. "
@@ -1875,9 +1890,7 @@ class AuthService(BaseAuthService):
                 return fernet.decrypt(encrypted_api_key).decode()
             except Exception as secondary_exception:  # noqa: BLE001
                 # Decryption failed completely - log at the default ERROR level and return empty string
-                from langflow.services.auth import keyring
-
-                tried_ids = [keyring.secret_key_id(key) for key in keyring.secret_keys(self.settings)]
+                tried_ids = self._configured_key_ids()
                 logger.error(
                     "API key decryption failed after retry: no configured key opened the value "
                     "(tried %d key(s) with IDs %s). This may indicate a corrupted value or a missing "
@@ -1888,6 +1901,12 @@ class AuthService(BaseAuthService):
                     secondary_exception,
                 )
                 return ""
+
+    def _configured_key_ids(self) -> list[str]:
+        """Return the IDs of the active secret key and its fallbacks, in keyring order."""
+        from langflow.services.auth import keyring
+
+        return [keyring.secret_key_id(key) for key in keyring.secret_keys(self.settings)]
 
     async def get_current_user_mcp(
         self,

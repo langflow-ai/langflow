@@ -21,6 +21,7 @@ from langflow.services.deletion_hooks import (
     run_post_deletion_after_commit,
     run_pre_deletion_hooks,
 )
+from langflow.services.secrets import formats
 from langflow.services.variable.base import VariableService
 from langflow.services.variable.constants import (
     CREDENTIAL_TYPE,
@@ -484,9 +485,9 @@ class DatabaseVariableService(VariableService, Service):
                     continue
                 if variable.value:
                     # Security defense-in-depth: a GENERIC variable is stored as plain text, so its
-                    # value must never be a Fernet token. If it is (e.g. a CREDENTIAL row that was
+                    # value must never be ciphertext. If it is (e.g. a CREDENTIAL row that was
                     # relabeled GENERIC), do NOT decrypt-and-return it — that would leak the secret.
-                    if isinstance(variable.value, str) and variable.value.startswith("gAAAAA"):
+                    if formats.ciphertext_prefix(variable.value) is not None:
                         await logger.awarning(
                             "Skipping variable '%s': a GENERIC variable holds ciphertext "
                             "(likely a CREDENTIAL row relabeled GENERIC); not decrypting or returning it.",
@@ -649,10 +650,10 @@ class DatabaseVariableService(VariableService, Service):
             msg = f"{name} variable not found."
             raise ValueError(msg)
 
-        # Validate that GENERIC variables don't start with Fernet signature
-        if variable.type == GENERIC_TYPE and value.startswith("gAAAAA"):
+        # Validate that GENERIC variables don't start with a ciphertext prefix
+        if variable.type == GENERIC_TYPE and (prefix := formats.ciphertext_prefix(value)):
             msg = (
-                f"Generic variable '{name}' cannot start with 'gAAAAA' as this is reserved "
+                f"Generic variable '{name}' cannot start with '{prefix}' as this is reserved "
                 "for encrypted values. Please use a different value."
             )
             raise ValueError(msg)
@@ -688,16 +689,15 @@ class DatabaseVariableService(VariableService, Service):
         _ensure_user_variable(db_variable.name)
 
         # Security: prevent a CREDENTIAL -> GENERIC type-confusion that would expose the
-        # decrypted secret. Credential values are stored as Fernet ciphertext ("gAAAAA...").
-        # Relabeling the row GENERIC *without* supplying a fresh value would leave that
-        # ciphertext in place; get_all() then decrypts GENERIC values and returns the
-        # plaintext (e.g. the server's shared provider keys). Reject that transition.
+        # decrypted secret. Credential values are stored as ciphertext ("lf:v2:..." or, as
+        # Fernet tokens, "gAAAAA..."). Relabeling the row GENERIC *without* supplying a fresh
+        # value would leave that ciphertext in place; get_all() then decrypts GENERIC values
+        # and returns the plaintext (e.g. the server's shared provider keys). Reject that transition.
         resulting_type = variable.type if variable.type is not None else db_variable.type
         if (
             resulting_type == GENERIC_TYPE
             and variable.value is None
-            and isinstance(db_variable.value, str)
-            and db_variable.value.startswith("gAAAAA")
+            and formats.ciphertext_prefix(db_variable.value) is not None
         ):
             msg = "Cannot change a credential variable to a generic variable without providing a new value."
             raise ValueError(msg)
@@ -706,10 +706,10 @@ class DatabaseVariableService(VariableService, Service):
         if variable.value is not None:
             variable_type = variable.type if variable.type is not None else db_variable.type
 
-            # Validate that GENERIC variables don't start with Fernet signature
-            if variable_type == GENERIC_TYPE and variable.value.startswith("gAAAAA"):
+            # Validate that GENERIC variables don't start with a ciphertext prefix
+            if variable_type == GENERIC_TYPE and (prefix := formats.ciphertext_prefix(variable.value)):
                 msg = (
-                    f"Generic variable '{db_variable.name}' cannot start with 'gAAAAA' as this is reserved "
+                    f"Generic variable '{db_variable.name}' cannot start with '{prefix}' as this is reserved "
                     "for encrypted values. Please use a different value."
                 )
                 raise ValueError(msg)
@@ -800,10 +800,10 @@ class DatabaseVariableService(VariableService, Service):
         """Store a user-owned value with type-appropriate encryption and reject OAuth storage names."""
         _ensure_user_variable(name)
         await guard_variable_mutation(session=session, user_id=user_id, new_name=name)
-        # Validate that GENERIC variables don't start with Fernet signature
-        if type_ == GENERIC_TYPE and value.startswith("gAAAAA"):
+        # Validate that GENERIC variables don't start with a ciphertext prefix
+        if type_ == GENERIC_TYPE and (prefix := formats.ciphertext_prefix(value)):
             msg = (
-                f"Generic variable '{name}' cannot start with 'gAAAAA' as this is reserved "
+                f"Generic variable '{name}' cannot start with '{prefix}' as this is reserved "
                 "for encrypted values. Please use a different value."
             )
             raise ValueError(msg)

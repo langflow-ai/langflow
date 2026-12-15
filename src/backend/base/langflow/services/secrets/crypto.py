@@ -21,6 +21,21 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from langflow.services.auth.mcp_encryption import MCP_SECRET_CONFIG_MAPS, _argv_secret_positions
 
+# The names marked F401 are unused here. Callers such as scripts/migrate_secret_key.py import them from here.
+from langflow.services.secrets.formats import (
+    AES_256_GCM,
+    FERNET,
+    FERNET_MIN_TOKEN_BYTES,  # noqa: F401
+    FERNET_VERSION_BYTE,  # noqa: F401
+    V2_PREFIX,
+    decrypt_v2,
+    encrypt_v2,
+    looks_like_ciphertext,
+    looks_like_fernet_token,  # noqa: F401
+)
+
+# The formats encrypt_with_key writes. SSO client secrets keep their own envelope.
+ENCRYPTION_FORMATS = (AES_256_GCM, FERNET)
 MINIMUM_KEY_LENGTH = 32
 # Holds the new key from just before the database commit until it replaces secret_key.
 PENDING_KEY_FILENAME = "secret_key.new"
@@ -33,8 +48,6 @@ FERNET_TOKEN_COLUMNS = [
     ("trigger", "id", "signing_secret_encrypted", "trigger signing secrets"),
 ]
 SENSITIVE_AUTH_FIELDS = ["oauth_client_secret", "api_key"]
-FERNET_VERSION_BYTE = 0x80
-FERNET_MIN_TOKEN_BYTES = 73  # version + timestamp + IV + one AES block + HMAC
 # Must match langflow.services.variable.constants.CREDENTIAL_TYPE
 CREDENTIAL_TYPE = "Credential"
 SSO_ENVELOPE_HEADER = "lf-sso:v1:hkdf-sha256-v1:aes-256-gcm"
@@ -84,8 +97,23 @@ def legacy_short_key(s: str) -> bytes:
     return base64.urlsafe_b64encode(bytes(legacy_random.getrandbits(8) for _ in range(32)))
 
 
+def _is_v2(encrypted: object) -> bool:
+    return isinstance(encrypted, str) and encrypted.startswith(V2_PREFIX)
+
+
+def _decrypt_v2(encrypted: str, keys: Sequence[str]) -> tuple[str, int]:
+    plaintext, index = decrypt_v2(encrypted, keys)
+    return plaintext.decode(), index
+
+
 def decrypt_with_key(encrypted: str, key: str) -> str:
-    """Decrypt data with the given key, reading pre-1.10.1 values of short keys too."""
+    """Decrypt a value in either format with the given key.
+
+    An ``lf:v2:`` value opens only when it names this key. A Fernet token of a short
+    key also opens with that key's pre-1.10.1 derivation, which never applies to ``lf:v2:``.
+    """
+    if _is_v2(encrypted):
+        return _decrypt_v2(encrypted, (key,))[0]
     fernet = Fernet(ensure_valid_key(key))
     if len(key) < MINIMUM_KEY_LENGTH:
         fernet = MultiFernet([fernet, Fernet(legacy_short_key(key))])
@@ -93,10 +121,15 @@ def decrypt_with_key(encrypted: str, key: str) -> str:
 
 
 def decrypt_with_keys(encrypted: str, keys: Sequence[str]) -> tuple[str, int]:
-    """Decrypt with the first key that opens the value; return the plaintext and that key's index.
+    """Decrypt a value in either format; return the plaintext and the index of the key that opened it.
 
-    Raises InvalidToken when no key opens it, including a key that cannot build a Fernet.
+    An ``lf:v2:`` value is opened only with the key its key ID names. When no key has
+    that ID, ``UnknownKeyIdError`` (an ``InvalidToken``) says which ID it names. A
+    Fernet token is tried under each key in order. Raises ``InvalidToken`` when no key
+    opens a value, including a key that cannot build a Fernet.
     """
+    if _is_v2(encrypted):
+        return _decrypt_v2(encrypted, keys)
     for index, key in enumerate(keys):
         try:
             return decrypt_with_key(encrypted, key), index
@@ -105,22 +138,29 @@ def decrypt_with_keys(encrypted: str, keys: Sequence[str]) -> tuple[str, int]:
     raise InvalidToken
 
 
-def encrypt_with_key(plaintext: str, key: str) -> str:
-    """Encrypt data with the given key."""
-    fernet = Fernet(ensure_valid_key(key))
-    return fernet.encrypt(plaintext.encode()).decode()
+def encrypt_with_key(plaintext: str, key: str, encryption_format: str = AES_256_GCM) -> str:
+    """Encrypt data with the given key, as an ``lf:v2:`` value by default or as a Fernet token.
+
+    Raises ValueError for any format but ``aes-256-gcm`` and ``fernet``.
+    """
+    if encryption_format == AES_256_GCM:
+        return encrypt_v2(plaintext.encode(), key)
+    if encryption_format == FERNET:
+        return Fernet(ensure_valid_key(key)).encrypt(plaintext.encode()).decode()
+    msg = f"The encryption format must be {' or '.join(ENCRYPTION_FORMATS)}."
+    raise ValueError(msg)
 
 
 def migrate_value(encrypted: str, old_key: str, new_key: str) -> str | None:
-    """Decrypt with old key and re-encrypt with new key.
+    """Decrypt with old key and re-encrypt with new key, in the format the value is in.
 
     Returns:
         The re-encrypted value, or None if decryption fails (invalid key or corrupted data).
     """
     try:
         plaintext = decrypt_with_key(encrypted, old_key)
-        return encrypt_with_key(plaintext, new_key)
-    # ValueError: the old key cannot build a Fernet, so no value can be under it.
+        return encrypt_with_key(plaintext, new_key, AES_256_GCM if _is_v2(encrypted) else FERNET)
+    # ValueError: the old key cannot build a Fernet, so no Fernet token can be under it.
     except (InvalidToken, ValueError):
         return None
 
@@ -214,23 +254,10 @@ def migrate_auth_settings(auth_settings: dict, old_key: str, new_key: str) -> tu
     return result, failed_fields
 
 
-def looks_like_fernet_token(value: object) -> bool:
-    """Tell a Fernet token from a plaintext value without knowing the key.
-
-    mcp_server.config can hold plaintext values written before encryption
-    shipped, and those must be left alone rather than counted as failures.
-    """
-    if not isinstance(value, str):
-        return False
-    try:
-        raw = base64.urlsafe_b64decode(value.encode() + b"=" * (-len(value) % 4))
-    except (binascii.Error, ValueError):
-        return False
-    return len(raw) >= FERNET_MIN_TOKEN_BYTES and raw[0] == FERNET_VERSION_BYTE
-
-
 def migrate_mcp_config(config: dict, old_key: str, new_key: str) -> tuple[dict, list[str]]:
     """Re-encrypt the secret values inside an mcp_server.config entry.
+
+    Each value keeps its format. A value in neither format is legacy plaintext and is left alone.
 
     Returns:
         Tuple of (migrated_config, failed_fields) where failed_fields names
@@ -243,7 +270,7 @@ def migrate_mcp_config(config: dict, old_key: str, new_key: str) -> tuple[dict, 
         if not isinstance(values, dict):
             continue
         for name, value in values.items():
-            if not isinstance(value, str) or not value or not looks_like_fernet_token(value):
+            if not isinstance(value, str) or not value or not looks_like_ciphertext(value):
                 continue
             new_value = migrate_value(value, old_key, new_key)
             if new_value:
@@ -252,7 +279,7 @@ def migrate_mcp_config(config: dict, old_key: str, new_key: str) -> tuple[dict, 
                 failed_fields.append(f"{map_name}.{name}")
     args = result.get("args")
     for position in _argv_secret_positions(args):
-        if not looks_like_fernet_token(args[position]):
+        if not looks_like_ciphertext(args[position]):
             continue
         new_value = migrate_value(args[position], old_key, new_key)
         if new_value:

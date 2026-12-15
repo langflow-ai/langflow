@@ -26,13 +26,20 @@ from sqlalchemy.exc import SAWarning
 from langflow.services.auth.keyring import secret_key_id
 from langflow.services.auth.mcp_encryption import MCP_SECRET_CONFIG_MAPS, _argv_secret_positions
 from langflow.services.secrets.crypto import (
+    ENCRYPTION_FORMATS,
     decrypt_sso_secret_with_keys,
     decrypt_with_keys,
     encrypt_sso_secret_with_key,
     encrypt_with_key,
     ensure_valid_key,
-    looks_like_fernet_token,
     receipt_fingerprint,
+)
+from langflow.services.secrets.formats import (
+    SSO_AES_256_GCM,
+    V2_PREFIX,
+    UnknownKeyIdError,
+    looks_like_ciphertext,
+    value_format,
 )
 
 if TYPE_CHECKING:
@@ -46,7 +53,10 @@ MAX_INSTANCE_UID_LENGTH = 128
 
 @dataclass(frozen=True)
 class SecretLocation:
-    """A trusted schema location supplied by Langflow or an installed participant."""
+    """A trusted schema location supplied by Langflow or an installed participant.
+
+    The ``fernet`` codec reads a value in either credential format, a Fernet token or an ``lf:v2:`` value.
+    """
 
     table: str
     primary_key: str
@@ -92,6 +102,18 @@ class AuditReport:
     active_key_id: str | None = None
     by_key: dict[str, int] = field(default_factory=dict)
     under_fallback: int = 0
+    # Readable values by format name: aes-256-gcm, fernet, or sso-aes-256-gcm.
+    by_format: dict[str, int] = field(default_factory=dict)
+    # lf:v2: values that name a key ID no given key has, by that ID. They are also unreadable.
+    missing_key_ids: dict[str, int] = field(default_factory=dict)
+
+
+def off_format(report: AuditReport, encryption_format: str) -> int:
+    """Count readable values in the other of ``aes-256-gcm`` and ``fernet``. SSO values never count."""
+    if encryption_format not in ENCRYPTION_FORMATS:
+        msg = f"The encryption format must be {' or '.join(ENCRYPTION_FORMATS)}."
+        raise ValueError(msg)
+    return sum(report.by_format.get(other, 0) for other in ENCRYPTION_FORMATS if other != encryption_format)
 
 
 class RotationError(RuntimeError):
@@ -207,6 +229,7 @@ class _Opened(NamedTuple):
     path: tuple[str | int, ...]
     plaintext: str
     key_index: int | None  # None: supported legacy plaintext, stored as is
+    encryption_format: str | None  # None for legacy plaintext
 
 
 def _open_path(
@@ -223,19 +246,29 @@ def _open_path(
     if not isinstance(encrypted, str):
         msg = "Invalid secret value type"
         raise TypeError(msg)
-    if location.codec == "fernet" and not looks_like_fernet_token(encrypted):
-        if location.allow_plaintext and not encrypted.startswith("gAAAA"):
-            return _Opened(path, encrypted, None)
+    if location.codec == "fernet" and not looks_like_ciphertext(encrypted):
+        # A damaged value keeps its prefix, so only a value with neither prefix is legacy plaintext.
+        if location.allow_plaintext and not encrypted.startswith(("gAAAA", V2_PREFIX)):
+            return _Opened(path, encrypted, None, None)
         msg = "Expected ciphertext"
         raise TypeError(msg)
     if location.codec == "sso":
         plaintext, opened_by = decrypt_sso_secret_with_keys(encrypted, keys)
+        encryption_format = SSO_AES_256_GCM
     elif location.codec == "fernet":
         plaintext, opened_by = decrypt_with_keys(encrypted, keys)
+        encryption_format = value_format(encrypted)
     else:
         msg = "Unsupported codec"
         raise ValueError(msg)
-    return _Opened(path, plaintext, opened_by)
+    return _Opened(path, plaintext, opened_by, encryption_format)
+
+
+def _encrypt_as(location: SecretLocation, plaintext: str, key: str, encryption_format: str) -> str:
+    """Encrypt under ``key``: an SSO value always as an SSO envelope, any other value in ``encryption_format``."""
+    if location.codec == "sso":
+        return encrypt_sso_secret_with_key(plaintext, key)
+    return encrypt_with_key(plaintext, key, encryption_format)
 
 
 def _reflect_present(conn: Connection, locations: Iterable[SecretLocation]) -> list[tuple[Table, SecretLocation]]:
@@ -264,15 +297,24 @@ def _reflect_present(conn: Connection, locations: Iterable[SecretLocation]) -> l
 
 
 def _scan(
-    conn: Connection, keys: Sequence[str], locations: Iterable[SecretLocation], *, new_key: str | None = None
+    conn: Connection,
+    keys: Sequence[str],
+    locations: Iterable[SecretLocation],
+    *,
+    new_key: str | None = None,
+    encryption_format: str | None = None,
 ) -> AuditReport:
+    """Open every stored value with ``keys`` and count it, by key and by format.
+
+    With ``new_key``, rewrite each row whose values all open: each value under ``new_key``
+    in ``encryption_format``, or in the format it is in when that is None.
+    """
     report = AuditReport()
     key_ids = [secret_key_id(key) for key in keys]
     for table, location in _reflect_present(conn, locations):
         statement = select(table.c[location.primary_key], table.c[location.column])
         if location.selector == "credential":
             statement = statement.where(table.c.type == "Credential")
-        encrypt = encrypt_sso_secret_with_key if location.codec == "sso" else encrypt_with_key
         for row_id, stored in conn.execute(statement):
             if stored is None or stored == "":
                 continue
@@ -292,16 +334,22 @@ def _scan(
                     opened = _open_path(location, value, path, keys)
                     if opened is None:
                         continue
-                    if opened.key_index is None:
+                    if opened.key_index is None or opened.encryption_format is None:
                         # Preserve supported legacy plaintext; report it separately.
                         report.plaintext.append(Finding(**safe, reason="legacy_plaintext"))
                         continue
                     key_id = key_ids[opened.key_index]
                     report.encrypted += 1
                     report.by_key[key_id] = report.by_key.get(key_id, 0) + 1
+                    report.by_format[opened.encryption_format] = report.by_format.get(opened.encryption_format, 0) + 1
                     if new_key is not None:
-                        value = _set(value, path, encrypt(opened.plaintext, new_key))
+                        target = encryption_format or opened.encryption_format
+                        value = _set(value, path, _encrypt_as(location, opened.plaintext, new_key, target))
                         changed = True
+                except UnknownKeyIdError as exc:
+                    # The ID tells an operator which retired key a restored backup needs. IDs are not secret.
+                    report.missing_key_ids[exc.key_id] = report.missing_key_ids.get(exc.key_id, 0) + 1
+                    unreadable = True
                 except _UNREADABLE:
                     unreadable = True
             if unreadable:
@@ -334,16 +382,25 @@ def audit(
 
 
 def rewrap(
-    conn: Connection, old_key: str, new_key: str, *, participants: Iterable[RotationParticipant] = ()
+    conn: Connection,
+    old_key: str,
+    new_key: str,
+    *,
+    participants: Iterable[RotationParticipant] = (),
+    encryption_format: str | None = None,
 ) -> AuditReport:
-    """Reuse the complete inventory inside a caller-owned locked transaction."""
+    """Reuse the complete inventory inside a caller-owned locked transaction.
+
+    Values are written in ``encryption_format``, or each in its own format when that is None.
+    SSO client secrets always keep their envelope.
+    """
     participants = tuple(participants)
     locations = _locations(conn, participants)
     report = _scan(conn, (old_key,), locations)
     if report.failures:
         msg = "Secret audit failed; no database changes were committed."
         raise RotationError(msg, report)
-    migrated = _scan(conn, (old_key,), locations, new_key=new_key)
+    migrated = _scan(conn, (old_key,), locations, new_key=new_key, encryption_format=encryption_format)
     if migrated.failures:
         msg = "Secret rewrapping failed; no database changes were committed."
         raise RotationError(msg, migrated)
@@ -406,8 +463,15 @@ def rotate(
     writers_stopped: bool,
     participants: Iterable[RotationParticipant] = (),
     instance_uid: str | None = None,
+    encryption_format: str | None = None,
 ) -> AuditReport:
-    """Rotate and verify all database ciphertext, committing a receipt last."""
+    """Rotate and verify all database ciphertext, committing a receipt last.
+
+    Without ``encryption_format`` each value keeps the format it is in.
+    """
+    if encryption_format is not None and encryption_format not in ENCRYPTION_FORMATS:
+        msg = f"The encryption format must be {' or '.join(ENCRYPTION_FORMATS)}."
+        raise RotationError(msg)
     if instance_uid is not None and (not instance_uid.strip() or len(instance_uid) > MAX_INSTANCE_UID_LENGTH):
         msg = "Instance UID must be nonempty and at most 128 characters."
         raise RotationError(msg)
@@ -439,7 +503,7 @@ def rotate(
                 raise RotationError(msg, before)
             for participant in participants:
                 participant.preflight()
-            report = rewrap(conn, old_key, new_key, participants=participants)
+            report = rewrap(conn, old_key, new_key, participants=participants, encryption_format=encryption_format)
             receipt = Table("secret_rotation", MetaData(), autoload_with=conn)
             rotation_id = str(uuid4())
             conn.execute(

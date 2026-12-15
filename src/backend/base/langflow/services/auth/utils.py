@@ -31,10 +31,10 @@ if TYPE_CHECKING:
     from collections.abc import Coroutine
     from datetime import timedelta
 
-    from cryptography.fernet import Fernet, MultiFernet
     from lfx.services.settings.service import SettingsService
     from sqlmodel.ext.asyncio.session import AsyncSession
 
+    from langflow.services.auth.keyring import Decryptor, Encryptor
     from langflow.services.database.models.user.model import User, UserRead
 
 
@@ -137,9 +137,12 @@ def get_jwt_verification_key(settings_service: SettingsService) -> str:
     For asymmetric algorithms (RS256, RS512): returns public key
     For symmetric algorithms (HS256): returns secret key
 
-    This returns the active key only. To verify Langflow's own tokens, use
-    ``langflow.services.auth.keyring.verify_jwt``, which also accepts keys named
-    in ``SECRET_KEY_FALLBACKS`` and ``PUBLIC_KEY_FALLBACKS``.
+    This returns the active key only, and for HS256 it is the secret key itself. In
+    ``derived`` mode Langflow signs HS256 tokens with a key derived from the secret key or
+    from ``TOKEN_SIGNING_KEY``, so code that verifies with this key rejects them. To verify
+    Langflow's own tokens, use ``langflow.services.auth.keyring.verify_jwt``, which also
+    accepts the fallback keys and the token-signing keys. Langflow calls this function only
+    to check that the active key is configured, and for the active RSA public key.
     """
     algorithm = settings_service.auth_settings.ALGORITHM
 
@@ -163,8 +166,13 @@ def get_jwt_signing_key(settings_service: SettingsService) -> str:
     For asymmetric algorithms (RS256, RS512): returns private key
     For symmetric algorithms (HS256): returns secret key
 
-    This returns the active key only. To sign Langflow's own tokens, use
-    ``langflow.services.auth.keyring.sign_jwt``, which also sets the ``kid`` header.
+    This returns the active key only, and for HS256 it is the secret key itself. A token
+    signed with it and no ``kid`` verifies as a legacy token only while the secret key
+    verifies tokens, which stops once ``TOKEN_SIGNING_KEY`` is set unless the secret key is
+    listed as a token-signing fallback. To sign Langflow's own tokens, use
+    ``langflow.services.auth.keyring.sign_jwt``, which picks the key the mode selects and
+    sets the ``kid`` header. Langflow calls this function only from the keyring, for RSA
+    keys and for HS256 in ``legacy`` mode.
     """
     algorithm = settings_service.auth_settings.ALGORITHM
 
@@ -502,24 +510,28 @@ def _ensure_legacy_fernet_key(secret_key: str) -> bytes:
     return base64.urlsafe_b64encode(legacy_bytes)
 
 
-def get_fernet(settings_service: SettingsService) -> Fernet:
-    """Get the Fernet instance used for encryption: the active secret key only."""
+def get_fernet(settings_service: SettingsService) -> Encryptor:
+    """Get the Fernet-compatible instance used for encryption: the active secret key only.
+
+    It writes an ``lf:v2:`` value in ``derived`` mode and a Fernet token in ``legacy`` mode.
+    """
     from langflow.services.auth import keyring
 
     return keyring.encryptor(settings_service)
 
 
-def get_fernet_for_decryption(settings_service: SettingsService) -> Fernet | MultiFernet:
+def get_fernet_for_decryption(settings_service: SettingsService) -> Decryptor:
     """Get a Fernet-compatible instance that can read values written under any configured key.
 
     Args:
         settings_service: Settings service to get the secret keys
 
     Returns:
-        A MultiFernet that tries the active key first, then each fallback key. A key
-        shorter than the minimum length is followed by its pre-1.10.1 legacy key. This
-        function is used only for decryption; all encryption goes through
-        :func:`get_fernet` and the active key.
+        A Decryptor that opens a value in either stored format. An ``lf:v2:`` value opens
+        only with the key its key ID names. A Fernet token is tried under the active key
+        first, then each fallback key, and a key shorter than the minimum length is
+        followed by its pre-1.10.1 legacy key. This function is used only for decryption;
+        all encryption goes through :func:`get_fernet` and the active key.
     """
     from langflow.services.auth import keyring
 

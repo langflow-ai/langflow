@@ -78,6 +78,28 @@ class AuthSettings(BaseSettings):
             "private key. Read from the environment only; never written to CONFIG_DIR."
         ),
     )
+    SECRET_KEY_MODE: Literal["derived", "legacy"] = Field(
+        default="derived",
+        description=(
+            "What this process writes and signs. 'derived' encrypts with AES-256-GCM and signs HS256 tokens and "
+            "maintenance-task signatures with keys derived from the secret key. 'legacy' writes Fernet values and "
+            "signs with the secret key directly. The mode never changes what is read or verified."
+        ),
+    )
+    TOKEN_SIGNING_KEY: SecretStr = Field(
+        default=SecretStr(""),
+        description=(
+            "Optional root key for signing HS256 tokens, used in place of the secret key. Read from the "
+            "environment only; never written to CONFIG_DIR."
+        ),
+    )
+    TOKEN_SIGNING_KEY_FALLBACKS: SecretStr = Field(
+        default=SecretStr(""),
+        description=(
+            "Comma-separated previous token-signing root keys. They verify HS256 tokens but never sign. Read "
+            "from the environment only; never written to CONFIG_DIR. A key that contains a comma cannot be listed."
+        ),
+    )
     ALGORITHM: JWTAlgorithm = Field(
         default=JWTAlgorithm.HS256,
         description="JWT signing algorithm. Use RS256 or RS512 for asymmetric signing (recommended for production).",

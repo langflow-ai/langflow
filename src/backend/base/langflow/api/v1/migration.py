@@ -70,6 +70,7 @@ from langflow.api.utils.migration_target import (
 )
 from langflow.cli.integrity import count_values_under_fallback
 from langflow.cli.migration_preflight import check_target_version
+from langflow.services.auth.keyring import has_token_signing_key
 from langflow.services.auth.utils import get_current_active_superuser, get_current_active_user
 from langflow.services.database.models.file.model import File
 from langflow.services.database.models.flow.model import Flow
@@ -1513,7 +1514,8 @@ def _start_settings(instance: dict[str, Any], record: dict[str, Any]) -> list[di
     needed = (_counting_check(record) or {}).get("needed") or _needed_destinations(instance)
     copied = "vectors" in saved and not on_postgresql and ("vectors" in needed or not own_store)
     vectors = database if copied else own_store and location(own_store)
-    auth = get_settings_service().auth_settings
+    settings_service = get_settings_service()
+    auth = settings_service.auth_settings
     return start_settings(
         database=database,
         files=files,
@@ -1522,6 +1524,9 @@ def _start_settings(instance: dict[str, Any], record: dict[str, Any]) -> list[di
         superuser=auth.SUPERUSER,
         source_env=dict(os.environ),
         opensearch_variables=instance["knowledge_bases"].get("environment_variables", []),
+        # A blank value is unset, and RS256 and RS512 ignore it, as the keyring decides.
+        token_signing_key=has_token_signing_key(settings_service),
+        legacy_mode=auth.SECRET_KEY_MODE == "legacy",  # pragma: allowlist secret  # noqa: S105
     )
 
 
