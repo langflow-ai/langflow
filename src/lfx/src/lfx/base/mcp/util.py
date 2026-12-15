@@ -24,7 +24,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import ArgsSchema, StructuredTool
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
-from mcp.types import PaginatedRequestParams
+from mcp.types import CancelledNotification, CancelledNotificationParams, ClientNotification, PaginatedRequestParams
 from pydantic import AliasChoices, BaseModel, SkipValidation
 
 from lfx.base.agents.utils import maybe_unflatten_dict
@@ -76,6 +76,8 @@ _SESSION_VALIDATION_TIMEOUT_FLOOR = 10.0
 # Mirrors the McpSettings.mcp_server_timeout default. Only used when the settings object lacks
 # the field or carries a non-positive value, so a misconfiguration cannot resurrect a shorter cap.
 _SESSION_INIT_TIMEOUT_FALLBACK = 60.0
+_CANCEL_NOTIFICATION_TIMEOUT = 5.0
+_REQUEST_CAPTURE_LOCK_ATTR = "_lfx_tool_request_capture_lock"
 
 
 def _validate_mcp_stdio_env(env: dict[str, str] | None) -> dict[str, str]:
@@ -1290,6 +1292,113 @@ def server_info_from_session(session: Any) -> MCPServerInfo | None:
     return MCPServerInfo(name=str(name) if name is not None else None, version=str(version) if version else None)
 
 
+def _request_capture_lock(session: Any) -> asyncio.Lock | None:
+    """Return a per-event-loop lock on ``session`` to serialize request-ID capture."""
+    loop = asyncio.get_running_loop()
+    cached = getattr(session, _REQUEST_CAPTURE_LOCK_ATTR, None)
+    match cached:
+        case (cached_loop, cached_lock) if cached_loop is loop and isinstance(cached_lock, asyncio.Lock):
+            return cached_lock
+    lock = asyncio.Lock()
+    try:
+        setattr(session, _REQUEST_CAPTURE_LOCK_ATTR, (loop, lock))
+    except (AttributeError, TypeError):
+        return None
+    return lock
+
+
+def _extract_new_request_id(streams: dict[Any, Any], before: set[Any]) -> int | None:
+    """Return the newly registered integer JSON-RPC request ID, if unambiguous."""
+    new_ids = set(streams) - before
+    if not new_ids:
+        return None
+    int_ids = [key for key in new_ids if isinstance(key, int) and not isinstance(key, bool)]
+    if len(int_ids) == len(new_ids):
+        return max(int_ids)
+    return None
+
+
+async def _send_cancelled_notification(session: Any, request_id: int | None, reason: str) -> None:
+    """Send a bounded best-effort MCP ``notifications/cancelled`` notification."""
+    if request_id is None:
+        return
+    send_notification = getattr(session, "send_notification", None)
+    if send_notification is None:
+        return
+
+    current = asyncio.current_task()
+    cancelling_before = current.cancelling() if current is not None else 0
+    notification = ClientNotification(
+        CancelledNotification(params=CancelledNotificationParams(requestId=request_id, reason=reason))
+    )
+    try:
+        send_task = asyncio.ensure_future(send_notification(notification))
+        await asyncio.wait_for(send_task, timeout=_CANCEL_NOTIFICATION_TIMEOUT)
+        # On Python 3.11, asyncio.wait_for can return send_task's result instead of
+        # raising CancelledError if caller cancellation lands in the same tick that
+        # send_task completes.
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError
+    except TimeoutError:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError from None
+        logger.warning(f"Timed out sending MCP notifications/cancelled for request {request_id} ({reason})")
+    except asyncio.CancelledError:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise
+        logger.warning(f"Cancelled sending MCP notifications/cancelled for request {request_id} ({reason})")
+    except Exception as e:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError from e
+        logger.warning(f"Failed to send MCP notifications/cancelled for request {request_id} ({reason}): {e}")
+
+
+async def _call_tool_with_cancellation(
+    session: ClientSession,
+    tool_name: str,
+    arguments: dict[str, Any],
+    timeout: float | None,  # noqa: ASYNC109
+) -> Any:
+    """Invoke ``session.call_tool`` with a timeout and send ``notifications/cancelled`` on abort."""
+    if timeout is not None and timeout <= 0:
+        raise TimeoutError
+    streams_attr = getattr(session, "_response_streams", None)
+    streams: dict[Any, Any] | None = streams_attr if isinstance(streams_attr, dict) else None
+    request_id: int | None = None
+    task: asyncio.Future[Any] | None = None
+    before: set[Any] = set()
+
+    try:
+        if streams is not None:
+            lock = _request_capture_lock(session)
+            async with lock if lock is not None else contextlib.nullcontext():
+                before = set(streams)
+                task = asyncio.ensure_future(session.call_tool(tool_name, arguments=arguments))
+                # Yield once so BaseSession.send_request allocates _request_id and populates
+                # _response_streams synchronously before its first await.
+                await asyncio.sleep(0)
+                if not task.done():
+                    request_id = _extract_new_request_id(streams, before)
+        else:
+            task = asyncio.ensure_future(session.call_tool(tool_name, arguments=arguments))
+
+        return await asyncio.wait_for(task, timeout=timeout)
+    except TimeoutError:
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await _send_cancelled_notification(session, request_id, "Tool call timed out")
+        raise
+    except asyncio.CancelledError:
+        if task is not None and not task.done():
+            if request_id is None and streams is not None:
+                request_id = _extract_new_request_id(streams, before)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await _send_cancelled_notification(session, request_id, "Tool call cancelled by caller")
+        raise
+
+
 class _ServerLockEntry(TypedDict):
     """Shape of each value in ``MCPSessionManager._server_locks``.
 
@@ -1712,13 +1821,11 @@ class MCPSessionManager:
             if not owned:
                 self._context_to_session.pop(context_id, None)
 
-    def _abort_session_task(self, task: asyncio.Task[Any]) -> None:
-        """Cancel and reap a transport task when session creation is interrupted."""
+    def _reap_session_task(self, task: asyncio.Task[Any]) -> None:
+        """Reap an in-flight transport task outside a cancelled caller."""
         if task.done():
             self._background_tasks.discard(task)
             return
-
-        task.cancel()
 
         async def reap_task() -> None:
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1729,6 +1836,15 @@ class MCPSessionManager:
         reaper = asyncio.create_task(reap_task())
         self._background_tasks.add(reaper)
         reaper.add_done_callback(self._background_tasks.discard)
+
+    def _abort_session_task(self, task: asyncio.Task[Any]) -> None:
+        """Cancel and reap a transport task when session creation is interrupted."""
+        if task.done():
+            self._background_tasks.discard(task)
+            return
+
+        task.cancel()
+        self._reap_session_task(task)
 
     async def _create_stdio_session(self, session_id: str, connection_params):
         """Create a new stdio session as a background task to avoid context issues."""
@@ -2015,6 +2131,11 @@ class MCPSessionManager:
         if session_info is None:
             return
 
+        task = session_info.get("task")
+        task_cancel_requested = False
+        current = asyncio.current_task()
+        cancelling_before = current.cancelling() if current is not None else 0
+
         try:
             # First try to properly close the session if it exists
             if "session" in session_info:
@@ -2051,20 +2172,31 @@ class MCPSessionManager:
                         await logger.adebug("Error closing session %s with close(): %s", session_id, e)
 
             # Cancel the background task which will properly close the session
-            if "task" in session_info:
-                task = session_info["task"]
-                if not task.done():
-                    task.cancel()
-                    try:
-                        await task
-                    except asyncio.CancelledError:
-                        await logger.ainfo(f"Cancelled task for session {session_id}")
+            if task is not None and not task.done():
+                task_cancel_requested = True
+                task.cancel()
+                try:
+                    await (asyncio.shield(task) if isinstance(task, asyncio.Future) else task)
+                except asyncio.CancelledError:
+                    if current is not None and current.cancelling() > cancelling_before:
+                        raise
+                    await logger.ainfo(f"Cancelled task for session {session_id}")
+        except asyncio.CancelledError:
+            raise
         except Exception as e:  # noqa: BLE001
             # Teardown is load-bearing: MCP transports (stdio subprocess, SSE,
             # streamable HTTP) all raise their own exception hierarchies on
             # shutdown, and a leak on cleanup is far worse than a swallowed
             # error. Log and continue rather than propagating.
             await logger.awarning(f"Error cleaning up session {session_id}: {e}")
+        finally:
+            if task is not None and not task.done():
+                if not task_cancel_requested:
+                    with contextlib.suppress(Exception):
+                        self._abort_session_task(task)
+                else:
+                    with contextlib.suppress(Exception):
+                        self._reap_session_task(task)
 
     async def cleanup_all(self):
         """Clean up all sessions."""
@@ -2229,6 +2361,14 @@ class _PooledSessionClient:
     async def _release_replaced_contexts(self, session_manager: "MCPSessionManager") -> None:
         while self._replaced_contexts:
             await session_manager._cleanup_session(self._replaced_contexts.pop())
+
+    def _reset_connection_state(self) -> None:
+        """Clear local connection state once disconnect has initiated teardown."""
+        self.session = None
+        self._connection_params = None
+        self._connected = False
+        self._session_context = None
+        self._generated_context = None
 
 
 class MCPStdioClient(_PooledSessionClient):
@@ -2431,9 +2571,11 @@ class MCPStdioClient(_PooledSessionClient):
                 # Get or create persistent session
                 session = await self._get_or_create_session()
 
-                result = await asyncio.wait_for(
-                    session.call_tool(tool_name, arguments=arguments),
-                    timeout=effective_timeout,
+                result = await _call_tool_with_cancellation(
+                    session,
+                    tool_name,
+                    arguments,
+                    effective_timeout,
                 )
             except Exception as e:
                 last_error = e
@@ -2516,16 +2658,12 @@ class MCPStdioClient(_PooledSessionClient):
 
         # Clean up local session using the session manager
         session_manager = self._get_session_manager()
-        await self._release_replaced_contexts(session_manager)
-        if self._session_context:
-            await session_manager._cleanup_session(self._session_context)
-
-        # Reset local state
-        self.session = None
-        self._connection_params = None
-        self._connected = False
-        self._session_context = None
-        self._generated_context = None
+        try:
+            await self._release_replaced_contexts(session_manager)
+            if self._session_context:
+                await session_manager._cleanup_session(self._session_context)
+        finally:
+            self._reset_connection_state()
 
     async def __aenter__(self):
         return self
@@ -2767,9 +2905,11 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                 # Get or create persistent session
                 session = await self._get_or_create_session()
 
-                result = await asyncio.wait_for(
-                    session.call_tool(tool_name, arguments=arguments),
-                    timeout=effective_timeout,
+                result = await _call_tool_with_cancellation(
+                    session,
+                    tool_name,
+                    arguments,
+                    effective_timeout,
                 )
             except Exception as e:
                 last_error = e
@@ -2834,20 +2974,16 @@ class MCPStreamableHttpClient(_PooledSessionClient):
     async def disconnect(self):
         """Properly close the connection and clean up resources."""
         # Attempt best-effort remote session termination first
-        await self._terminate_remote_session()
+        try:
+            await self._terminate_remote_session()
 
-        # Clean up local session using the session manager
-        session_manager = self._get_session_manager()
-        await self._release_replaced_contexts(session_manager)
-        if self._session_context:
-            await session_manager._cleanup_session(self._session_context)
-
-        # Reset local state
-        self.session = None
-        self._connection_params = None
-        self._connected = False
-        self._session_context = None
-        self._generated_context = None
+            # Clean up local session using the session manager
+            session_manager = self._get_session_manager()
+            await self._release_replaced_contexts(session_manager)
+            if self._session_context:
+                await session_manager._cleanup_session(self._session_context)
+        finally:
+            self._reset_connection_state()
 
     async def __aenter__(self):
         return self
