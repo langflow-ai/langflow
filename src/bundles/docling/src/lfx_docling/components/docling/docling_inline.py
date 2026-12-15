@@ -296,6 +296,9 @@ class DoclingInlineComponent(BaseFileComponent):
             ) as proc,
         ):
             try:
+                if proc.stdin is None:
+                    msg = "Docling subprocess started without its stdin pipe."
+                    raise RuntimeError(msg)
                 proc.stdin.write(json.dumps(args).encode("utf-8"))
                 proc.stdin.close()
 
