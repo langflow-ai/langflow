@@ -122,10 +122,10 @@ async def ensure_version_precondition(
 ) -> None:
     """Refuse the write when *expected* is not the flow's current token.
 
-    A NULL token on the row means it was last written before this mechanism
-    existed. There is nothing to compare against, so the write proceeds — a
-    legacy row must not become unsaveable just because the client learned to
-    send a precondition.
+    A NULL token on the row means an older release created it after the
+    backfill (a mixed fleet during an upgrade). There is nothing to compare
+    against, so the write proceeds — such a row must not become unsaveable just
+    because the client learned to send a precondition.
     """
     await _require_repaired_flow_token(session, db_flow, expected)
     if expected is None or db_flow.version_token is None:
@@ -185,7 +185,7 @@ async def claim_version_token(
     writer that moves the row off *expected* proceeds.
 
     Returns the newly claimed token, or None when there was nothing to claim
-    (no precondition sent, or a legacy row that has no token to compare).
+    (no precondition sent, or a row an older release created without a token).
     """
     await _require_repaired_flow_token(session, db_flow, expected)
     if expected is None or db_flow.version_token is None:
