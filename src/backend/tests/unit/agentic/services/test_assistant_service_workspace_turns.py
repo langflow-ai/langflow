@@ -119,6 +119,32 @@ async def test_a_retry_after_a_malformed_tool_call_shows_the_card_once():
 
 
 @pytest.mark.asyncio
+async def test_a_build_turn_retried_after_its_card_completes_instead_of_failing():
+    attempts = {"count": 0}
+
+    def factory(**_kwargs):
+        attempts["count"] += 1
+        attempt = attempts["count"]
+
+        async def gen():
+            propose_action("create_flow", {"name": "Echo", "data": {"nodes": [], "edges": []}})
+            yield "token", "Proposed a new flow 'Echo'."
+            if attempt == 1:
+                raise FlowExecutionError(original_error_message=MALFORMED_TOOL_CALL)
+            yield "end", {"result": "Proposed a new flow 'Echo'."}
+
+        return gen()
+
+    payloads = await _run(intent="build_flow", factory=factory, max_retries=3)
+
+    kinds = [p.get("event") for p in payloads]
+    assert attempts["count"] == 2
+    assert kinds.count("action_proposal") == 1
+    assert "error" not in kinds
+    assert "complete" in kinds
+
+
+@pytest.mark.asyncio
 async def test_a_card_queued_before_a_failure_still_reaches_the_ui():
     def factory(**_kwargs):
         async def gen():

@@ -92,7 +92,7 @@ class ProposeNewFlow(Component):
         if orphans and result.get("node_count", 0) > 1:
             return _error(f"Orphan components with no edges: {orphans}. Wire or remove them, then try again.")
         node_types = sorted({(n.get("data") or {}).get("type", "") for n in flow.get("data", {}).get("nodes", [])})
-        propose_action(
+        shown = propose_action(
             "create_flow",
             {
                 "name": name,
@@ -102,9 +102,9 @@ class ProposeNewFlow(Component):
                 "node_count": result.get("node_count"),
                 "edge_count": result.get("edge_count"),
             },
-        )
+        ).payload
         return _done(
-            f"Proposed a new flow '{name}' ({result.get('node_count')} components). The person creates it by "
+            f"Proposed a new flow '{shown['name']}' ({shown['node_count']} components). The person creates it by "
             "approving the card. Do not build it on the open canvas.",
             proposed=True,
         )
@@ -146,7 +146,7 @@ class ProposeRestoreFlowVersion(Component):
         version = next((v for v in listing["versions"] if v["version_id"] == version_id), None)
         if version is None:
             return _error(f"Version {version_id} is not a saved version of the open flow.")
-        propose_action(
+        shown = propose_action(
             "restore_flow_version",
             {
                 "flow_id": flow_id,
@@ -154,9 +154,9 @@ class ProposeRestoreFlowVersion(Component):
                 "version_number": version.get("version_number"),
                 "description": version.get("description"),
             },
-        )
+        ).payload
         return _done(
-            f"Proposed restoring version {version.get('version_number')}. The person approves it in the card.",
+            f"Proposed restoring version {shown['version_number']}. The person approves it in the card.",
             proposed=True,
         )
 
@@ -191,9 +191,9 @@ class ProposeApiKey(Component):
         if not _MIN_KEY_DAYS <= days <= _MAX_KEY_DAYS:
             return _error(f"expires_in_days must be between {_MIN_KEY_DAYS} and {_MAX_KEY_DAYS}")
         name = key_name(self.label or "", datetime.now(timezone.utc), prefix=_KEY_NAME_PREFIX)
-        propose_action("create_api_key", {"name": name, "expires_in_days": days})
+        shown = propose_action("create_api_key", {"name": name, "expires_in_days": days}).payload
         return _done(
-            f"Proposed an API key named '{name}' that expires in {days} days. The person creates it in the card "
-            "and sees it once; you will not see it.",
+            f"Proposed an API key named '{shown['name']}' that expires in {shown['expires_in_days']} days. The person "
+            "creates it in the card and sees it once; you will not see it.",
             proposed=True,
         )

@@ -56,7 +56,12 @@ from langflow.agentic.helpers.sse import (
 )
 from langflow.agentic.helpers.streaming_retry import emit_execution_retry_events
 from langflow.agentic.helpers.validation import validate_component_code, validate_component_runtime
-from langflow.agentic.services.action_events import drain_action_events, hold_sent_kinds, reset_action_events
+from langflow.agentic.services.action_events import (
+    any_card_sent,
+    drain_action_events,
+    hold_sent_kinds,
+    reset_action_events,
+)
 from langflow.agentic.services.agent_run_context import (
     reset_agent_run_iterations,
     reset_agent_run_model,
@@ -1497,7 +1502,7 @@ async def execute_flow_with_validation_streaming(
             # retries, surface an explicit error instead of a misleading "done".
             # Q&A (question) and read-only manage_files are excluded — a
             # text-only answer is legitimate there.
-            if is_flow_request and not has_flow_updates and not proposed_action:
+            if is_flow_request and not has_flow_updates and not (proposed_action or any_card_sent()):
                 # Re-prompting a ≤13B open-weights model is predictably futile
                 # (zero native tool calls under this prompt) — fail fast.
                 if is_probably_small_model(model_name) or attempt >= total_attempts - 1:

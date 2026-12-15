@@ -11,16 +11,23 @@ from __future__ import annotations
 import contextvars
 import uuid
 from collections import deque
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 ActionKind = Literal["create_flow", "restore_flow_version", "create_api_key"]
+
+
+class Proposal(NamedTuple):
+    """A card the UI shows: tools describe this payload, so the model's words match the card."""
+
+    id: str
+    payload: dict[str, Any]
 
 
 class _TurnActions:
     def __init__(self) -> None:
         self.queue: deque[dict[str, Any]] = deque()
-        self.sent: dict[str, str] = {}
-        self.held: dict[str, str] = {}
+        self.sent: dict[str, Proposal] = {}
+        self.held: dict[str, Proposal] = {}
 
 
 _turn_var: contextvars.ContextVar[_TurnActions | None] = contextvars.ContextVar("_action_turn_var", default=None)
@@ -34,25 +41,30 @@ def _turn() -> _TurnActions:
     return turn
 
 
-def propose_action(kind: ActionKind, payload: dict[str, Any]) -> str:
-    """Queue a proposal for the UI and return its id.
+def propose_action(kind: ActionKind, payload: dict[str, Any]) -> Proposal:
+    """Queue a proposal for the UI and return it.
 
-    After a retry, a kind the UI already shows returns that card's id instead of queuing a second card.
+    After a retry, a kind the UI already shows returns that card instead of queuing a second one.
     """
     turn = _turn()
     if kind in turn.held:
         return turn.held[kind]
-    proposal_id = uuid.uuid4().hex
-    turn.queue.append({"id": proposal_id, "kind": kind, "payload": payload})
-    return proposal_id
+    proposal = Proposal(uuid.uuid4().hex, payload)
+    turn.queue.append({"id": proposal.id, "kind": kind, "payload": payload})
+    return proposal
 
 
 def drain_action_events() -> list[dict[str, Any]]:
     turn = _turn()
     events = list(turn.queue)
     turn.queue.clear()
-    turn.sent.update({event["kind"]: event["id"] for event in events})
+    turn.sent.update({event["kind"]: Proposal(event["id"], event["payload"]) for event in events})
     return events
+
+
+def any_card_sent() -> bool:
+    """Whether this turn already put a card in front of the person, in any attempt."""
+    return bool(_turn().sent)
 
 
 def hold_sent_kinds() -> None:

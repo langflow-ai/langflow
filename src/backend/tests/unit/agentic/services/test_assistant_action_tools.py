@@ -156,12 +156,28 @@ def test_a_retry_does_not_show_a_second_card_of_a_kind_already_shown():
     other = propose_action("create_flow", {"name": "Echo"})
 
     assert again == first
+    assert again.payload == {"name": "first"}
     assert [event["kind"] for event in drain_action_events()] == ["create_flow"]
-    assert other != first
+    assert other.id != first.id
+
+
+def test_after_a_retry_the_tool_describes_the_card_the_person_sees():
+    from langflow.agentic.services.action_events import hold_sent_kinds
+
+    ProposeApiKey(label="prod", expires_in_days=7).propose_api_key()
+    drain_action_events()
+    hold_sent_kinds()
+
+    result = ProposeApiKey(label="staging", expires_in_days=30).propose_api_key()
+
+    assert "prod" in result.data["text"]
+    assert "7 days" in result.data["text"]
+    assert "staging" not in result.data["text"]
+    assert drain_action_events() == []
 
 
 def test_the_sse_event_carries_id_kind_and_payload():
-    proposal_id = propose_action("create_api_key", {"name": "k", "expires_in_days": 30})
+    proposal_id = propose_action("create_api_key", {"name": "k", "expires_in_days": 30}).id
     (event,) = drain_action_events()
 
     line = format_action_proposal_event(event)
