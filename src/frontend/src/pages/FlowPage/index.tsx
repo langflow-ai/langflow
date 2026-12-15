@@ -12,7 +12,10 @@ import {
 import { useRestoreCanvasHitl } from "@/controllers/API/agui/use-restore-canvas-hitl";
 import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
 import { useGetTypes } from "@/controllers/API/queries/flows/use-get-types";
-import { ENABLE_NEW_SIDEBAR } from "@/customization/feature-flags";
+import {
+  ENABLE_NEW_SIDEBAR,
+  ENABLE_TRIGGERS,
+} from "@/customization/feature-flags";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useSaveFlow from "@/hooks/flows/use-save-flow";
@@ -26,6 +29,7 @@ import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import { usePlaygroundStore } from "@/stores/playgroundStore";
 import { useShortcutsStore } from "@/stores/shortcuts";
+import useTriggerEventsStore from "@/stores/triggerEventsStore";
 import { useTypesStore } from "@/stores/typesStore";
 import { uiLocale } from "@/utils/format-date";
 import { customStringify } from "@/utils/reactflowUtils";
@@ -40,6 +44,7 @@ import {
 import MemoriesMainContent from "./components/MemoriesMainContent";
 import Page from "./components/PageComponent";
 import { FlowInsightsContent } from "./components/TraceComponent/FlowInsightsContent";
+import TriggerEventsMainContent from "./components/TriggerEventsMainContent";
 import { useFlowLeaveBlocker } from "./hooks/use-flow-leave-blocker";
 import useLoadFlowForRoute from "./hooks/use-load-flow-for-route";
 import { useRunInspectionSync } from "./hooks/use-run-inspection-sync";
@@ -52,9 +57,29 @@ function FlowPageMainContent({
   flowId?: string;
   setIsLoading: (isLoading: boolean) => void;
 }): JSX.Element {
-  const { activeSection } = useSidebar();
+  const { activeSection, setActiveSection, open, toggleSidebar } = useSidebar();
   const showTraces = ENABLE_NEW_SIDEBAR && activeSection === "traces";
   const showMemories = ENABLE_NEW_SIDEBAR && activeSection === "memories";
+  const showEvents =
+    ENABLE_NEW_SIDEBAR && ENABLE_TRIGGERS && activeSection === "events";
+  const eventsRequested = useTriggerEventsStore((state) => state.openRequested);
+  const clearEventsRequest = useTriggerEventsStore(
+    (state) => state.clearOpenRequest,
+  );
+
+  // A node's "View events" opens this section, as its rail tab would.
+  useEffect(() => {
+    if (!eventsRequested) return;
+    clearEventsRequest();
+    setActiveSection("events");
+    if (!open) toggleSidebar();
+  }, [
+    eventsRequested,
+    clearEventsRequest,
+    setActiveSection,
+    open,
+    toggleSidebar,
+  ]);
   // The Agent tab is always available. It handles its own three states
   // (ineligible / eligible-not-serving / serving) inside AgentMainContent, so
   // there's nothing to fall back to the canvas for.
@@ -81,6 +106,10 @@ function FlowPageMainContent({
 
   if (showMemories) {
     return <MemoriesMainContent />;
+  }
+
+  if (showEvents) {
+    return <TriggerEventsMainContent />;
   }
 
   return <Page setIsLoading={setIsLoading} />;

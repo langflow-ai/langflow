@@ -12,11 +12,11 @@ name: Cross-Bundle Test
 #   - bundle tests (pytest the bundle's own tests/): same matrix.
 #   - scheduled run: weekly, the exhaustive grid.
 #
-# The lfx-minor axis is currently a single entry -- the IN-REPO lfx -- because
-# the 1.10 line is not yet published to PyPI. When lfx minors publish, add an
-# explicit lfx-version matrix dimension here (oldest + latest get the full
-# tests; every supported minor gets contract-smoke), and wire langflow RCs as
-# the secondary axis via workflow_call from the release pipeline.
+# The bundle matrix runs against the IN-REPO lfx. The lfx-floor job adds the
+# other end of the pin: it installs each changed bundle's wheel next to the
+# oldest final lfx release on PyPI that the bundle's `lfx>=X` requirement
+# admits, and imports every bundle module. Langflow RCs as a secondary axis
+# would come via workflow_call from the release pipeline.
 
 on:
   workflow_call:
@@ -25,6 +25,7 @@ on:
     paths:
       - "src/bundles/**"
       - "src/lfx/**"
+      - "scripts/ci/check_bundle_lfx_floor.py"
       - ".github/workflows/cross-bundle-test.yml"
   schedule:
     - cron: "0 6 * * 1" # Monday 06:00 UTC -- exhaustive grid
@@ -41,10 +42,13 @@ jobs:
     timeout-minutes: 5
     outputs:
       bundles: ${{ steps.find.outputs.bundles }}
+      changed: ${{ steps.changed.outputs.changed }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # A pull request checks out its merge commit; its first parent is the base branch.
+          fetch-depth: 2
       - id: find
         name: Enumerate src/bundles/*/pyproject.toml
         run: |
@@ -61,6 +65,23 @@ jobs:
           json=$(printf '%s\n' "${dirs[@]}" | sort | jq -R . | jq -cs .)
           echo "bundles=$json" >> "$GITHUB_OUTPUT"
           echo "Discovered bundles: $json"
+      - id: changed
+        name: Bundles the oldest-lfx check covers
+        env:
+          EVENT: ${{ github.event_name }}
+          BUNDLES: ${{ steps.find.outputs.bundles }}
+        run: |
+          # Outside a pull request, or when the check itself changes, every bundle is checked.
+          if [ "$EVENT" != "pull_request" ] || ! git diff --quiet HEAD^1 HEAD -- \
+              scripts/ci/check_bundle_lfx_floor.py .github/workflows/cross-bundle-test.yml; then
+            echo "changed=$BUNDLES" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD -- src/bundles/ | cut -d/ -f1-3 | sort -u \
+            | while read -r dir; do if [ -f "$dir/pyproject.toml" ]; then echo "$dir"; fi; done \
+            | jq -R . | jq -cs .)
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "Bundles to check against the oldest lfx: $changed"
 
   bundle:
     name: ${{ matrix.python-version == '3.15' && 'Experimental / ' || '' }}${{ matrix.bundle }} (py${{ matrix.python-version }})
@@ -186,3 +207,54 @@ jobs:
           else
             echo "no tests/ directory in ${{ matrix.bundle }}; skipping"
           fi
+
+  lfx-floor:
+    # The jobs above install the in-repo lfx, so a bundle can import an lfx symbol newer than its
+    # `lfx>=X` floor and still pass. A fresh install resolves the bundle with that older lfx.
+    name: Oldest lfx / ${{ matrix.bundle }}
+    needs: discover
+    if: needs.discover.outputs.changed != '[]'
+    # The DB2 driver needs libxml2.so.2, which Ubuntu 26.04 no longer ships.
+    runs-on: ${{ matrix.bundle == 'src/bundles/ibm' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        bundle: ${{ fromJson(needs.discover.outputs.changed) }}
+    env:
+      BUNDLE: ${{ matrix.bundle }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "latest-known"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.11"
+      - name: Resolve the oldest final lfx the bundle's pin admits
+        id: floor
+        run: |
+          floor=$(uv run --no-project --with packaging python scripts/ci/check_bundle_lfx_floor.py floor "$BUNDLE")
+          echo "version=$floor" >> "$GITHUB_OUTPUT"
+          echo "Oldest lfx for $BUNDLE: ${floor:-none yet}"
+      # Until a new line's first final release, its pins admit only nightlies: nothing to check.
+      - name: Build the bundle wheel
+        if: steps.floor.outputs.version != ''
+        run: uv build --wheel --out-dir dist "$BUNDLE"
+      - name: Install the wheel next to that lfx
+        if: steps.floor.outputs.version != ''
+        env:
+          LFX_FLOOR: ${{ steps.floor.outputs.version }}
+        run: |
+          uv venv floor
+          wheels=(dist/*.whl)
+          wheel=${wheels[0]}
+          # The metapackage leaves provider SDKs to extras. Install the torch-free set its tests use,
+          # so each module gets past its SDK imports to the lfx ones.
+          if [ "$BUNDLE" = "src/bundles/lfx-bundles" ]; then wheel="${wheel}[all-no-torch]"; fi
+          uv pip install --python floor "lfx==$LFX_FLOOR" "$wheel"
+      - name: Import every bundle module against that lfx
+        if: steps.floor.outputs.version != ''
+        run: floor/bin/python scripts/ci/check_bundle_lfx_floor.py import-check "$BUNDLE"

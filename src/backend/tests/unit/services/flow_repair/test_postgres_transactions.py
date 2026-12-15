@@ -19,7 +19,7 @@ from langflow.services.flow_repair import service
 from langflow.services.flow_repair.models import RepairApplyRequest, RepairPreviewRequest, RepairSelection
 from langflow.services.upgrade_reports.history import list_reports, store_report
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from tests.unit.services.flow_repair.test_planning import graph, registry
@@ -82,9 +82,14 @@ async def postgres_repairs(client, monkeypatch):  # noqa: ARG001
 async def _selection(store, *, legacy=False):
     scope, owner_id, actor_id, report_id = store
     async with scope() as session:
-        flow = Flow(name="PostgreSQL repair", user_id=owner_id, data=graph(), version_token=None if legacy else uuid4())
+        flow = Flow(name="PostgreSQL repair", user_id=owner_id, data=graph())
         session.add(flow)
         await session.flush()
+        if legacy:
+            # The insert default replaces an explicit None, so an UPDATE stands in for a pre-token row.
+            await session.exec(update(Flow).where(Flow.id == flow.id).values(version_token=None))
+            await session.refresh(flow)
+            assert flow.version_token is None
         flow_id, original_token = flow.id, flow.version_token
     preview = await service.preview_repairs(RepairPreviewRequest(flow_ids=[flow_id], report_id=report_id), actor_id)
     [ready] = preview.results

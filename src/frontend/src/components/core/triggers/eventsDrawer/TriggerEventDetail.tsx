@@ -14,11 +14,11 @@ import {
 } from "../helpers/trigger-presentation";
 import {
   deliveryErrorOf,
+  eventTitleOf,
   inspectRunBlockedKeyOf,
   lineageOf,
   openRunBlockedKeyOf,
 } from "./event-helpers";
-import TriggerEventReceiptBadge from "./TriggerEventReceiptBadge";
 import TriggerEventStateBadge from "./TriggerEventStateBadge";
 import TriggerPayloadTree from "./TriggerPayloadTree";
 
@@ -67,41 +67,23 @@ export function TriggerEventDetail({
   return (
     <section
       aria-label={t("triggers.events.detailLabel")}
-      className="flex min-w-0 flex-col gap-5"
+      className="flex min-w-0 flex-col gap-6"
       data-testid="trigger-event-detail"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <TriggerEventReceiptBadge />
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <h3 className="truncate text-base font-semibold">
+            {eventTitleOf(event, t).title}
+          </h3>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {time !== null && (
-              <span className="font-medium">
+              <time dateTime={new Date(time).toISOString()}>
                 {formatDateTime(time, i18n.language)}
-              </span>
+              </time>
             )}
+            <span aria-hidden="true">·</span>
+            <TriggerEventStateBadge event={event} showLabel />
           </div>
-          <p className="text-sm text-muted-foreground">
-            {t("triggers.events.receiptHint")}
-          </p>
-          <TriggerEventStateBadge event={event} />
-          {(errorDetail || errorKey) && (
-            <p className="text-sm text-muted-foreground">
-              {errorDetail || (errorKey ? t(errorKey) : null)}{" "}
-              {event.error && (
-                <code className="rounded bg-muted px-1 text-xs">
-                  {event.error}
-                </code>
-              )}
-            </p>
-          )}
-          {deliveryError && (
-            <p
-              className="text-sm text-destructive"
-              data-testid="trigger-event-delivery-error"
-            >
-              {t("triggers.events.whatsapp.failed")}. {deliveryError}
-            </p>
-          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <BlockableButton
@@ -140,96 +122,106 @@ export function TriggerEventDetail({
             </BlockableButton>
           )}
         </div>
-      </div>
+      </header>
+
+      {(errorDetail || errorKey) && (
+        <p className="text-sm text-muted-foreground">
+          {errorDetail || (errorKey ? t(errorKey) : null)}{" "}
+          {event.error && (
+            <code className="rounded bg-muted px-1 text-xs">{event.error}</code>
+          )}
+        </p>
+      )}
+      {deliveryError && (
+        <p
+          className="text-sm text-destructive"
+          data-testid="trigger-event-delivery-error"
+        >
+          {t("triggers.events.whatsapp.failed")}. {deliveryError}
+        </p>
+      )}
 
       <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-sm">
-        <dt className="text-muted-foreground">
-          {t("triggers.events.received")}
-        </dt>
-        <dd>{time === null ? "–" : formatDateTime(time, i18n.language)}</dd>
-        <dt className="text-muted-foreground">
-          {t("triggers.events.attemptsLabel")}
-        </dt>
-        <dd>
-          {t("triggers.events.attemptsValue", {
-            attempt: event.attempt,
-            max: trigger.max_attempts,
-          })}
-        </dd>
-        <dt className="text-muted-foreground">
-          {t("triggers.events.session")}
-        </dt>
-        <dd className="break-all font-mono text-xs">
-          {event.session_id ?? "–"}
-        </dd>
+        {event.attempt > 0 && (
+          <>
+            <dt className="text-muted-foreground">
+              {t("triggers.events.attemptsLabel")}
+            </dt>
+            <dd>
+              {t("triggers.events.attemptsValue", {
+                attempt: event.attempt,
+                max: trigger.max_attempts,
+              })}
+            </dd>
+          </>
+        )}
+        {event.session_id && (
+          <>
+            <dt className="text-muted-foreground">
+              {t("triggers.events.session")}
+            </dt>
+            <dd className="break-all font-mono text-xs leading-5">
+              {event.session_id}
+            </dd>
+          </>
+        )}
         <dt className="text-muted-foreground">
           {t("triggers.events.dedupeKey")}
         </dt>
-        <dd className="break-all font-mono text-xs">{event.dedupe_key}</dd>
+        <dd className="break-all font-mono text-xs leading-5">
+          {event.dedupe_key}
+        </dd>
       </dl>
 
-      <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">{t("triggers.events.payload")}</h3>
-        <TriggerPayloadTree key={event.id} payload={event.payload} />
-        <p className="text-xs text-muted-foreground">
-          {t("triggers.events.payloadNote")}
-        </p>
-      </div>
+      <TriggerPayloadTree key={event.id} payload={event.payload} />
 
-      <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">{t("triggers.events.lineage")}</h3>
-        <ol
-          className="flex flex-col gap-1 text-sm"
-          data-testid="trigger-event-lineage"
-        >
-          {event.replay_of_event_id && (
-            <li className="flex items-center gap-2">
-              <span className="text-muted-foreground">
-                {t("triggers.events.replayOf")}
-              </span>
-              {parent ? (
+      {(event.replay_of_event_id || replays.length > 0) && (
+        <div className="flex flex-col gap-2">
+          <h4 className="text-sm font-medium">
+            {t("triggers.events.lineage")}
+          </h4>
+          <ol
+            className="flex flex-col gap-2 text-sm"
+            data-testid="trigger-event-lineage"
+          >
+            {event.replay_of_event_id && (
+              <li className="flex items-center gap-2">
+                <span className="text-muted-foreground">
+                  {t("triggers.events.replayOf")}
+                </span>
+                {parent ? (
+                  <button
+                    type="button"
+                    className="underline underline-offset-2"
+                    onClick={() => onSelect(parent)}
+                  >
+                    {when(parent)}
+                  </button>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {t("triggers.events.parentNotLoaded")}
+                  </span>
+                )}
+              </li>
+            )}
+            {replays.map((child) => (
+              <li key={child.id} className="flex flex-wrap items-center gap-2">
+                <span className="text-muted-foreground">
+                  {t("triggers.events.replayAt", { time: when(child) })}
+                </span>
+                <TriggerEventStateBadge event={child} />
                 <button
                   type="button"
                   className="underline underline-offset-2"
-                  onClick={() => onSelect(parent)}
+                  onClick={() => onSelect(child)}
                 >
-                  {when(parent)}
+                  {t("triggers.events.view")}
                 </button>
-              ) : (
-                <span className="text-muted-foreground">
-                  {t("triggers.events.parentNotLoaded")}
-                </span>
-              )}
-            </li>
-          )}
-          <li className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">
-              {t("triggers.events.thisEvent")}
-            </span>
-            <TriggerEventReceiptBadge />
-            <TriggerEventStateBadge event={event} />
-          </li>
-          {replays.map((child) => (
-            <li key={child.id} className="flex flex-wrap items-center gap-2">
-              <span className="text-muted-foreground">
-                {t("triggers.events.replayAt", { time: when(child) })}
-              </span>
-              <TriggerEventReceiptBadge />
-              <TriggerEventStateBadge event={child} />
-              <button
-                type="button"
-                className="underline underline-offset-2"
-                onClick={() => onSelect(child)}
-              >
-                {t("triggers.events.view")}
-              </button>
-            </li>
-          ))}
-        </ol>
-        <p className="text-xs text-muted-foreground">
-          {t("triggers.events.replayNote")}
-        </p>
-      </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
     </section>
   );
 }

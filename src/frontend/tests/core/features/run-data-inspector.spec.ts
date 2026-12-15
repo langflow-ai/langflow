@@ -196,13 +196,13 @@ test.describe("Run data inspector", () => {
         updated_at: "2026-12-09T09:00:02Z",
       });
 
-      // From the trigger's node: the canvas stays, and only the query changes.
+      // Opening a run from Trigger events returns to the same flow.
       await node.getByTestId("trigger-node-badge").click();
       await page.getByTestId("trigger-node-events").click();
-      const drawer = page.getByTestId("trigger-events-drawer");
-      await expect(drawer).toBeVisible();
-      await drawer.getByTestId("trigger-event-inspect-run").click();
-      await expect(drawer).toBeHidden();
+      const events = page.getByTestId("trigger-events-page");
+      await expect(events).toBeVisible();
+      await events.getByTestId("trigger-event-inspect-run").click();
+      await expect(events).toBeHidden();
       await expect.poll(() => runParam(page)).toBe(TRIGGER_RUN);
       expect(new URL(page.url()).pathname).toBe(flowPath);
       await expect(page.getByTestId("pinned-run-chip")).toBeVisible();
@@ -214,6 +214,7 @@ test.describe("Run data inspector", () => {
       await navigateToTriggersSettings(page);
       await page.getByTestId(`trigger-menu-${triggerId}`).click();
       await page.getByTestId("trigger-action-view_events").click();
+      const drawer = page.getByTestId("trigger-events-drawer");
       await expect(drawer).toBeVisible();
       await drawer.getByTestId("trigger-event-inspect-run").click();
       await expect(page).toHaveURL(
