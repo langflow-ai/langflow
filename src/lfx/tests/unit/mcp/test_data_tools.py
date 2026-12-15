@@ -124,7 +124,9 @@ async def test_files_inside_hidden_folders_are_refused(fake: FakeLangflow, tmp_p
             await upload_file(path=str(hidden / "config"))
 
 
-@pytest.mark.parametrize("folder", ["Library/Application Support/Chrome", "AppData/Roaming/Mozilla"])
+@pytest.mark.parametrize(
+    "folder", ["Library/Application Support/Chrome", "AppData/Roaming/Mozilla", "snap/chromium/common/chromium/Default"]
+)
 @pytest.mark.usefixtures("local_server")
 async def test_files_in_the_app_data_folder_of_the_home_are_refused(
     fake: FakeLangflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
@@ -140,6 +142,44 @@ async def test_files_in_the_app_data_folder_of_the_home_are_refused(
             await upload_file(path=str(target / "Cookies"))
 
     assert fake.sent("POST", FILES_API) == []
+
+
+@pytest.mark.skipif(not Path("/System/Volumes/Data").is_dir(), reason="needs the macOS data volume firmlink")
+@pytest.mark.usefixtures("local_server")
+async def test_app_data_is_refused_through_the_macos_data_volume_path(
+    fake: FakeLangflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    home = tmp_path.resolve()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    target = home / "Library" / "Keychains"
+    target.mkdir(parents=True)
+    (target / "login.keychain-db").write_text("secret", encoding="utf-8")
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="application data"):
+            await upload_file(path=f"/System/Volumes/Data{target}/login.keychain-db")
+
+
+@pytest.mark.usefixtures("local_server")
+async def test_app_data_is_refused_when_the_home_is_spelled_in_another_unicode_form(
+    fake: FakeLangflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import unicodedata
+
+    from lfx.mcp.tools.files import upload_file
+
+    home = tmp_path / unicodedata.normalize("NFC", "joão")
+    target = home / "Library" / "Cookies"
+    target.mkdir(parents=True)
+    (target / "Cookies").write_text("session", encoding="utf-8")
+    other_spelling = tmp_path / unicodedata.normalize("NFD", "joão") / "Library" / "Cookies" / "Cookies"
+    if not other_spelling.exists():
+        pytest.skip("this filesystem keeps NFC and NFD names apart")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="application data"):
+            await upload_file(path=str(other_spelling))
 
 
 @pytest.mark.parametrize(
@@ -173,7 +213,15 @@ async def test_files_over_the_server_limit_are_refused_before_upload(fake: FakeL
             await upload_file(path=str(big))
 
 
-@pytest.mark.parametrize("path", [r"\\fileserver\share\notes.txt", "//fileserver/share/notes.txt"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"\\fileserver\share\notes.txt",
+        "//fileserver/share/notes.txt",
+        "/\\fileserver\\share\\notes.txt",
+        "\\/fileserver/share/notes.txt",
+    ],
+)
 @pytest.mark.usefixtures("local_server")
 async def test_network_paths_are_refused_before_any_lookup(fake: FakeLangflow, path: str) -> None:
     from lfx.mcp.tools.files import upload_file
@@ -232,6 +280,50 @@ async def test_single_file_field_is_replaced(fake: FakeLangflow) -> None:
 
     field = fake.sent("PATCH", f"/flows/{FLOW}")[0].json["data"]["nodes"][0]["data"]["node"]["template"]["path"]
     assert field == {"type": "file", "list": False, "value": "notes", "file_path": "user-1/notes.txt"}
+
+
+@pytest.mark.usefixtures("local_server")
+async def test_attaching_keeps_an_earlier_file_stored_as_a_single_string(fake: FakeLangflow, tmp_path: Path) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    source = tmp_path / "notes.txt"
+    source.write_text("hello", encoding="utf-8")
+    flow = _file_flow(is_list=True)
+    field = flow["data"]["nodes"][0]["data"]["node"]["template"]["path"]
+    field["value"], field["file_path"] = "one", "user-1/one.txt"
+    fake.on("GET", f"/flows/{FLOW}", flow)
+    fake.on("PATCH", f"/flows/{FLOW}", lambda request: request.json)
+    async with client_scope(fake):
+        await upload_file(path=str(source), attach_to_flow_id=FLOW, attach_to_component_id="File-1")
+
+    sent = fake.sent("PATCH", f"/flows/{FLOW}")[0].json["data"]["nodes"][0]["data"]["node"]["template"]["path"]
+    assert sent["value"] == ["one", "notes"]
+    assert sent["file_path"] == ["user-1/one.txt", "user-1/notes.txt"]
+
+
+@pytest.mark.usefixtures("local_server")
+async def test_a_path_upload_takes_the_file_name_when_given(fake: FakeLangflow, tmp_path: Path) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    source = tmp_path / "plain.txt"
+    source.write_text("hello", encoding="utf-8")
+    async with client_scope(fake):
+        await upload_file(path=str(source), file_name="renamed.md")
+
+    assert fake.sent("POST", FILES_API)[0].files[0][1][0] == "renamed.md"
+
+
+async def test_list_files_matches_the_name_with_its_extension_in_any_unicode_form(fake: FakeLangflow) -> None:
+    import unicodedata
+
+    from lfx.mcp.tools.files import list_files
+
+    nfd_name = unicodedata.normalize("NFD", "relatório")
+    fake.on("GET", FILES_API, [{"id": "a", "name": nfd_name, "path": f"user-1/{nfd_name}.md"}])
+    async with client_scope(fake):
+        result = await list_files(query=unicodedata.normalize("NFC", "Relatório.md"))
+
+    assert [f["file_id"] for f in result["files"]] == ["a"]
 
 
 async def test_list_files_filters_and_sorts_newest_first(fake: FakeLangflow) -> None:

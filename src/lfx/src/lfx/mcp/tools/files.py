@@ -8,8 +8,10 @@ Hidden files and folders (``.ssh``, ``.env``, ...) and key files are never uploa
 from __future__ import annotations
 
 import mimetypes
+import os
 import re
-from pathlib import Path
+import unicodedata
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Any
 
 from pydantic import Field
@@ -27,8 +29,8 @@ _MAX_READ_BYTES = 8 * _MB
 _MAX_LIST = 200
 _SECRET_FILE = re.compile(r"^(id_[a-z0-9_]+|.+\.(pem|key|ppk|p12|pfx|kdbx|keystore|jks))$", re.IGNORECASE)
 _SYSTEM_ROOTS = frozenset({"proc", "sys", "dev"})
-# macOS and Windows keep browser profiles and app secrets here, as Linux keeps them in dot-folders.
-_APP_DATA_DIRS = frozenset({"library", "appdata"})
+# macOS, Windows and Linux snaps keep browser profiles and app secrets here; Linux otherwise uses dot-folders.
+_APP_DATA_DIRS = frozenset({"library", "appdata", "snap"})
 # Cloud drives (iCloud, OneDrive, Google Drive, Dropbox) hold the user's own documents under ~/Library on macOS.
 _CLOUD_DRIVE_DIRS = frozenset({"cloudstorage", "mobile documents"})
 _TEXT_TYPES = (
@@ -46,11 +48,27 @@ async def max_upload_bytes() -> int:
     return int(config.get("max_file_size_upload") or 100) * _MB
 
 
+def _below_home(resolved: Path) -> list[str]:
+    """The path's parts under the home folder, matched by file identity, not spelling.
+
+    resolve() keeps the caller's spelling, and one folder has many: case, Unicode form (NFC or NFD),
+    and the macOS firmlink /System/Volumes/Data all differ while naming the same home.
+    """
+    try:
+        home = Path.home().stat()
+    except OSError:
+        return []
+    for ancestor in resolved.parents:
+        try:
+            if os.path.samestat(ancestor.stat(), home):
+                return [unicodedata.normalize("NFC", part).casefold() for part in resolved.parts[len(ancestor.parts) :]]
+        except OSError:
+            continue
+    return []
+
+
 def _in_app_data(resolved: Path) -> bool:
-    # Case-insensitive: macOS and Windows filesystems are, and resolve() keeps the caller's spelling.
-    home = [part.lower() for part in Path.home().resolve().parts]
-    parts = [part.lower() for part in resolved.parts]
-    below = parts[len(home) :] if parts[: len(home)] == home else []
+    below = _below_home(resolved)
     if not below[1:] or below[0] not in _APP_DATA_DIRS:
         return False
     return not (below[0] == "library" and below[1] in _CLOUD_DRIVE_DIRS)
@@ -58,7 +76,7 @@ def _in_app_data(resolved: Path) -> bool:
 
 def local_file(path: str) -> Path:
     # Resolving a UNC path already opens an SMB connection, which can send the user's credentials.
-    if path.startswith(("\\\\", "//")):
+    if path.startswith(("\\\\", "//")) or PureWindowsPath(path).drive.startswith(("\\\\", "//")):
         msg = "Refusing a network (UNC) or device path; copy the file to this machine first"
         raise ToolInputError(msg)
     try:
@@ -76,7 +94,7 @@ def local_file(path: str) -> Path:
         msg = "Refusing to upload a hidden file or a file inside a hidden folder (such as .ssh or .env)"
         raise ToolInputError(msg)
     if _in_app_data(resolved):
-        msg = "Refusing a file from the home folder's application data (Library or AppData)"
+        msg = "Refusing a file from the home folder's application data (Library, AppData or snap)"
         raise ToolInputError(msg)
     if _SECRET_FILE.match(resolved.name):
         msg = f"Refusing to upload what looks like a private key or keystore: {resolved.name}"
@@ -97,6 +115,14 @@ def read_local_file(path: str, limit: int) -> tuple[Path, bytes]:
     return local, data
 
 
+def _plain_name(file_name: str) -> str:
+    name = require_text(file_name, "file_name", max_length=255)
+    if "/" in name or "\\" in name:
+        msg = "file_name must be a plain name, without folders"
+        raise ToolInputError(msg)
+    return name
+
+
 async def _file_payload(path: str, content: str, file_name: str) -> tuple[str, bytes]:
     if bool(path) == bool(content):
         msg = "Pass exactly one of path (local file) or content (text)"
@@ -107,11 +133,8 @@ async def _file_payload(path: str, content: str, file_name: str) -> tuple[str, b
             msg = "path is only accepted by the local (stdio) server; over HTTP send the text as content"
             raise ToolInputError(msg)
         local, data = read_local_file(path, limit)
-        return local.name, data
-    name = require_text(file_name, "file_name", max_length=255)
-    if "/" in name or "\\" in name:
-        msg = "file_name must be a plain name, without folders"
-        raise ToolInputError(msg)
+        return (_plain_name(file_name) if file_name else local.name), data
+    name = _plain_name(file_name)
     text = content or ""
     if len(text) > _MAX_CONTENT_CHARS:
         msg = f"content must be at most {_MAX_CONTENT_CHARS} characters; upload larger files by path"
@@ -132,14 +155,19 @@ def _file_field(flow: dict[str, Any], component_id: str) -> tuple[str, dict[str,
     return fields[0], template[fields[0]]
 
 
+def _as_list(value: Any) -> list[Any]:
+    """Older flows keep a single attached file as a plain string; the UI reads it as a one-item list."""
+    if isinstance(value, list):
+        return value
+    return [value] if isinstance(value, str) and value else []
+
+
 async def _attach(flow_id: str, component_id: str, name: str, server_path: str) -> str:
     """Point the component's file field at the upload, as the UI does: names follow paths, one entry per path."""
     flow = await _get_flow(flow_id)
     field_name, field = _file_field(flow, component_id)
     if field.get("list"):
-        value, file_path = field.get("value"), field.get("file_path")
-        names = value if isinstance(value, list) else []
-        paths = file_path if isinstance(file_path, list) else []
+        names, paths = _as_list(field.get("value")), _as_list(field.get("file_path"))
         kept = [(n, p) for n, p in zip(names, paths, strict=False) if p != server_path]
         field["value"] = [*(n for n, _ in kept), name]
         field["file_path"] = [*(p for _, p in kept), server_path]
@@ -168,7 +196,7 @@ async def upload_file(
     Args:
         path: Local file path. Not accepted over HTTP.
         content: Text content to upload as a file.
-        file_name: Name for content uploads, e.g. "notes.md".
+        file_name: Name for content uploads, e.g. "notes.md". With path, renames the upload.
         attach_to_flow_id: Flow holding the component to attach the file to.
         attach_to_component_id: Component (with one file field) that should use the file.
     """
@@ -207,8 +235,8 @@ async def list_files(query: str = "", limit: Annotated[int, Field(ge=1, le=_MAX_
         limit: How many files to return (1-200, default 50).
     """
     files = await call_api(_get_client().get(_FILES_API))
-    needle = (query or "").lower()
-    matching = [f for f in files or [] if needle in str(f.get("name", "")).lower()]
+    needle = _comparable(query or "")
+    matching = [f for f in files or [] if any(needle in _comparable(text) for text in _searchable_names(f))]
     matching.sort(key=lambda f: str(f.get("updated_at") or f.get("created_at") or ""), reverse=True)
     return {
         "total": len(matching),
@@ -217,6 +245,15 @@ async def list_files(query: str = "", limit: Annotated[int, Field(ge=1, le=_MAX_
             for f in matching[:limit]
         ],
     }
+
+
+def _comparable(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def _searchable_names(file: dict[str, Any]) -> tuple[str, str]:
+    """Langflow stores the name without its extension; the stored path keeps the full file name."""
+    return str(file.get("name") or ""), PurePosixPath(str(file.get("path") or "")).name
 
 
 def _is_text(content_type: str, head: bytes) -> bool:
