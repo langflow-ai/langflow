@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
-import { Button } from "@/components/ui/button";
 import {
   type TriggerCaptureRead,
   type TriggerCaptureState,
@@ -23,6 +22,7 @@ import {
 } from "./helpers/trigger-capture";
 import {
   lastErrorText,
+  listenBlockedReasonKey,
   listenRefusalText,
   triggerRefusalText,
 } from "./helpers/trigger-error-text";
@@ -40,17 +40,14 @@ const LISTEN_ICON = "Radio";
 
 export interface TriggerListenControlProps {
   trigger: TriggerRead;
-  /**
-   * `full` is the node body: status, countdown, outcome and buttons.
-   * `button` is only Listen or Stop listening, for the badge popover beside
-   * Send test event.
-   */
-  layout?: "full" | "button";
+  /** The badge popover offers Listen or Stop. The node shows status and Stop. */
+  layout?: "node" | "button";
+  onAction?: () => void;
 }
 
 /**
- * Listen for one real event while building a flow. The first event the
- * trigger runs in the window becomes its sample; the tab that started
+ * Listen for one real event while building a flow. The first matching
+ * event in the window becomes its sample; the tab that started
  * listening then opens it in the events drawer.
  *
  * Rendered only for triggers that can listen: a schedule never receives a
@@ -58,12 +55,19 @@ export interface TriggerListenControlProps {
  */
 export function TriggerListenControl({
   trigger,
-  layout = "full",
+  layout = "node",
+  onAction,
 }: TriggerListenControlProps) {
   const listen = availabilityOf(trigger, "listen");
   const stop = availabilityOf(trigger, "stop_listening");
   if (!listen && !stop) return null;
-  return <TriggerListenControlBody trigger={trigger} layout={layout} />;
+  return (
+    <TriggerListenControlBody
+      trigger={trigger}
+      layout={layout}
+      onAction={onAction}
+    />
+  );
 }
 
 /** Wall-clock time, ticking each second while `ticking` is set. */
@@ -81,20 +85,23 @@ function useNow(ticking: boolean): number {
 function TriggerListenControlBody({
   trigger,
   layout,
-}: Required<TriggerListenControlProps>) {
+  onAction,
+}: TriggerListenControlProps) {
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const markCaptureStarted = useTriggerInspectorStore(
     (state) => state.markCaptureStarted,
   );
-  const openInspector = useTriggerInspectorStore((state) => state.open);
   const start = useStartTriggerCaptureMutation({
-    onStarted: (capture) => markCaptureStarted(capture.id),
+    onStarted: (capture) => {
+      markCaptureStarted(capture.id);
+      onAction?.();
+    },
   });
   const cancel = useCancelTriggerCaptureMutation();
 
   const capture = trigger.capture ?? null;
-  const now = useNow(capture?.state === "listening");
+  const now = useNow(layout === "node" && capture?.state === "listening");
   // A window still open on a trigger that left `active` reads as the failure
   // the maintenance pass will record, with the trigger's reason.
   const stranded = isCaptureStranded(trigger, now);
@@ -136,6 +143,7 @@ function TriggerListenControlBody({
   const onStop = async () => {
     try {
       await cancel.mutateAsync(trigger.id);
+      onAction?.();
     } catch (error) {
       setErrorData({
         title: t("triggers.alerts.stopListeningFailed", {
@@ -146,24 +154,28 @@ function TriggerListenControlBody({
     }
   };
 
-  const testIds =
-    layout === "button"
-      ? { listen: "trigger-node-listen", stop: "trigger-node-stop-listening" }
-      : { listen: "trigger-listen-start", stop: "trigger-listen-stop" };
+  const listenBlock = listen?.blockedReason
+    ? t(listenBlockedReasonKey(listen.blockedReason))
+    : null;
 
   // The server's answer picks the button. The browser's clock only drives the
   // countdown and the status text, so a clock that runs ahead of the server
   // never hides Stop listening while the window is still open.
   const action = stop ? (
     <BlockableButton
-      size="sm"
+      size="xs"
+      className="min-h-7 gap-1 px-2 text-xs"
       variant="outline"
       blockedReason={
         stop.blockedReason ? t(blockedReasonKey(stop.blockedReason)) : null
       }
       loading={cancel.isPending}
       onClick={() => void onStop()}
-      data-testid={testIds.stop}
+      data-testid={
+        layout === "button"
+          ? "trigger-node-stop-listening"
+          : "trigger-listen-stop"
+      }
     >
       <ForwardedIconComponent
         name="CircleStop"
@@ -172,21 +184,20 @@ function TriggerListenControlBody({
       />
       {t("triggers.actions.stop_listening")}
     </BlockableButton>
-  ) : listen ? (
+  ) : listen && layout === "button" ? (
     <BlockableButton
-      size="sm"
+      size="xs"
+      className="min-h-7 gap-1 whitespace-normal px-2 text-xs [&_svg]:size-3.5"
       variant="outline"
       tooltip={
         listensForSample(trigger)
           ? t("triggers.actions.listenSampleTooltip", { provider })
           : t("triggers.actions.listenTooltip", { provider })
       }
-      blockedReason={
-        listen.blockedReason ? t(blockedReasonKey(listen.blockedReason)) : null
-      }
+      blockedReason={listenBlock}
       loading={start.isPending}
       onClick={() => void onListen()}
-      data-testid={testIds.listen}
+      data-testid="trigger-node-listen"
     >
       <ForwardedIconComponent
         name={LISTEN_ICON}
@@ -207,7 +218,15 @@ function TriggerListenControlBody({
         )
       : [];
   const expires = capture ? parseServerTime(capture.expires_at) : null;
-  const sampleEventId = trigger.sample_event_id;
+  const hint =
+    listen?.blockedReason === "paused_by_admin" || !shownState
+      ? (listenBlock ??
+        t(
+          listensForSample(trigger)
+            ? "triggers.listen.sampleHint"
+            : "triggers.listen.hint",
+        ))
+      : null;
 
   return (
     <div
@@ -218,6 +237,7 @@ function TriggerListenControlBody({
       data-testid="trigger-listen"
       data-state={shownState ?? "idle"}
     >
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-start gap-1.5">
           {listening && (
@@ -261,22 +281,7 @@ function TriggerListenControlBody({
           </span>
         )}
       </div>
-      {(action || (!listening && sampleEventId)) && (
-        <div className={cn("flex flex-wrap gap-2", lines.length > 0 && "mt-2")}>
-          {action}
-          {!listening && sampleEventId && (
-            <Button
-              size="sm"
-              variant="ghost"
-              ignoreTitleCase
-              onClick={() => openInspector(trigger.id, sampleEventId)}
-              data-testid="trigger-listen-view-sample"
-            >
-              {t("triggers.listen.viewSample")}
-            </Button>
-          )}
-        </div>
-      )}
+      {action && <div className="mt-2">{action}</div>}
     </div>
   );
 }
@@ -301,6 +306,7 @@ function statusLines(
       return [
         t("triggers.listen.listening"),
         t(`triggers.listen.mode.${capture.mode}`),
+        t("triggers.listen.realOnly", { test: t("triggers.actions.test") }),
         // Not an end: the window stays open and catches up once a listener runs.
         ...(trigger.reason === "listener_unavailable"
           ? [t("triggers.reason.listener_unavailable")]

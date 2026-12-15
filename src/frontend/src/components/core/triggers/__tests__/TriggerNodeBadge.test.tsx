@@ -1,9 +1,12 @@
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { TriggerCaptureRead } from "@/controllers/API/queries/triggers";
 import { useTriggerInspectorStore } from "@/stores/triggerInspectorStore";
 import TriggerNodeBadge from "../TriggerNodeBadge";
 import { makeTrigger } from "./fixtures";
 
+jest.unmock("@/components/common/shadTooltipComponent");
 jest.mock("@/components/common/genericIconComponent", () => ({
   __esModule: true,
   default: () => null,
@@ -30,6 +33,8 @@ jest.mock("../eventsDrawer", () => ({
 }));
 jest.mock("@/controllers/API/queries/triggers", () => ({
   useTriggerPollingInterval: () => 5000,
+  useStartTriggerCaptureMutation: () => ({ isPending: false }),
+  useCancelTriggerCaptureMutation: () => ({ isPending: false }),
 }));
 jest.mock("@/stores/alertStore", () => ({
   __esModule: true,
@@ -95,6 +100,45 @@ describe("TriggerNodeBadge", () => {
     expect(badge).toHaveTextContent("Paused");
     expect(badge).not.toHaveTextContent("Listening");
     expect(badge).toHaveAccessibleName("Trigger state: Paused. Show details.");
+  });
+
+  it("focuses the popover without showing a tooltip until Test receives focus", async () => {
+    const user = userEvent.setup();
+    render(
+      <TooltipProvider>
+        <TriggerNodeBadge
+          trigger={makeTrigger({ allowed_actions: ["test", "listen"] })}
+        />
+      </TooltipProvider>,
+    );
+    await user.click(screen.getByTestId("trigger-node-badge"));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await user.tab();
+    expect(screen.getByTestId("trigger-node-test")).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Runs the flow with a synthetic example event.",
+    );
+    await user.tab();
+    expect(screen.getByTestId("trigger-node-listen")).toHaveFocus();
+  });
+
+  it("reopens an earlier sample from the badge after a later window ends empty", async () => {
+    const user = userEvent.setup();
+    render(
+      <TooltipProvider>
+        <TriggerNodeBadge
+          trigger={makeTrigger({
+            sample_event_id: "evt-9",
+            capture: capture({ state: "canceled" }),
+          })}
+        />
+      </TooltipProvider>,
+    );
+    await user.click(screen.getByTestId("trigger-node-badge"));
+    await user.click(screen.getByRole("button", { name: "View sample" }));
+    expect(screen.getByTestId("drawer")).toHaveTextContent("trg-1:evt-9");
+    expect(screen.queryByTestId("trigger-node-popover")).toBeNull();
   });
 
   it("opens its drawer on the event the store names, and only for its own trigger", () => {

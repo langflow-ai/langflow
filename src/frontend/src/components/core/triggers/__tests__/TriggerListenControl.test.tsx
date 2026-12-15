@@ -127,7 +127,7 @@ describe("TriggerListenControl", () => {
   });
 
   it("offers Listen with a tooltip that sets it apart from the synthetic test", () => {
-    render(<TriggerListenControl trigger={idle()} />);
+    render(<TriggerListenControl layout="button" trigger={idle()} />);
     const listen = screen.getByRole("button", {
       name: "Listen for test event",
     });
@@ -137,12 +137,13 @@ describe("TriggerListenControl", () => {
       "data-tooltip",
       "Waits for one real event from Slack.",
     );
-    expect(status()).toBeEmptyDOMElement();
+    expect(screen.queryByTestId("trigger-listen-status")).toBeNull();
   });
 
   it("says a trigger that is off keeps the event as a sample", () => {
     render(
       <TriggerListenControl
+        layout="button"
         trigger={idle({
           state: "paused",
           reason: "paused",
@@ -185,7 +186,7 @@ describe("TriggerListenControl", () => {
 
   it("starts listening and remembers that this tab started it", async () => {
     mockStart.mockResolvedValue(makeCapture({ id: "cap-new" }));
-    render(<TriggerListenControl trigger={idle()} />);
+    render(<TriggerListenControl layout="button" trigger={idle()} />);
 
     await user().click(
       screen.getByRole("button", { name: "Listen for test event" }),
@@ -209,7 +210,7 @@ describe("TriggerListenControl", () => {
         },
       },
     });
-    render(<TriggerListenControl trigger={idle()} />);
+    render(<TriggerListenControl layout="button" trigger={idle()} />);
 
     await user().click(
       screen.getByRole("button", { name: "Listen for test event" }),
@@ -227,6 +228,7 @@ describe("TriggerListenControl", () => {
   it("keeps a blocked Listen focusable, says why, and sends nothing", async () => {
     render(
       <TriggerListenControl
+        layout="button"
         trigger={makeTrigger({
           state: "paused",
           reason: "paused",
@@ -261,6 +263,9 @@ describe("TriggerListenControl", () => {
     expect(status()).toHaveTextContent("Listening for an event…");
     expect(status()).toHaveTextContent(
       "The trigger is on, so the event also runs the flow.",
+    );
+    expect(status()).toHaveTextContent(
+      "Only real events from the provider are captured. “Send test event” won’t stop listening.",
     );
     const countdown = screen.getByRole("timer");
     expect(countdown).toHaveTextContent("Stops in 9:41");
@@ -325,6 +330,7 @@ describe("TriggerListenControl", () => {
   it("offers Listen once the server says the window ended, even if the browser's clock lags", () => {
     render(
       <TriggerListenControl
+        layout="button"
         trigger={idle({
           capture: makeCapture({
             state: "timed_out",
@@ -373,7 +379,7 @@ describe("TriggerListenControl", () => {
     ).toBeInTheDocument();
   });
 
-  it("announces the capture in the same live region and opens the sample on request", async () => {
+  it("announces the capture without adding actions to the node", () => {
     const { rerender } = render(<TriggerListenControl trigger={listening()} />);
     const region = status();
 
@@ -388,14 +394,7 @@ describe("TriggerListenControl", () => {
     expect(region).toHaveTextContent(
       "The trigger is on, so this event also ran the flow.",
     );
-    await user().click(screen.getByRole("button", { name: "View sample" }));
-    expect(useTriggerInspectorStore.getState()).toMatchObject({
-      triggerId: "trg-1",
-      eventId: "evt-9",
-    });
-    expect(
-      screen.getByRole("button", { name: "Listen for test event" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("says a sample-only capture did not run the flow", () => {
@@ -474,7 +473,7 @@ describe("TriggerListenControl", () => {
     expect(status()).not.toHaveTextContent("Slack revoked the app token.");
   });
 
-  it("drops an outcome from long ago but still offers its sample", () => {
+  it("drops an outcome from long ago and explains how to listen again", () => {
     render(
       <TriggerListenControl
         trigger={ended(
@@ -493,12 +492,8 @@ describe("TriggerListenControl", () => {
       "idle",
     );
     expect(status()).toBeEmptyDOMElement();
-    expect(
-      screen.getByRole("button", { name: "View sample" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Listen for test event" }),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Open the status badge/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("keeps the outcome of a window it watched, however long ago it ended", () => {
@@ -521,16 +516,27 @@ describe("TriggerListenControl", () => {
     expect(status()).toHaveTextContent("Stopped listening.");
   });
 
-  it("still offers an earlier sample after a later window ends empty", () => {
-    render(
-      <TriggerListenControl
-        trigger={ended({ state: "canceled", end_reason: "canceled" }, "evt-1")}
-      />,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "View sample" }),
-    ).toBeInTheDocument();
+  it("explains an admin pause on the node even after an earlier capture", async () => {
+    const trigger = idle({
+      state: "paused",
+      reason: "paused_by_admin",
+      allowed_actions: ["resume"],
+      blocked_actions: { listen: "paused_by_admin" },
+      capture: makeCapture({
+        state: "canceled",
+        ended_at: "2026-12-09T09:59:00Z",
+      }),
+    });
+    const reason =
+      "An admin paused this trigger. Resume it before listening for a sample.";
+    const { rerender } = render(<TriggerListenControl trigger={trigger} />);
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(status()).toHaveTextContent("Stopped listening.");
+    rerender(<TriggerListenControl layout="button" trigger={trigger} />);
+    const start = screen.getByRole("button", { name: "Listen for test event" });
+    expect(start).toHaveAccessibleDescription(reason);
+    await user().click(start);
+    expect(mockStart).not.toHaveBeenCalled();
   });
 
   it("renders only the action in the badge popover", () => {

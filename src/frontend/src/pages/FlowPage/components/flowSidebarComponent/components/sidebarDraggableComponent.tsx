@@ -231,7 +231,10 @@ export const SidebarDraggableComponent = forwardRef(
                     dataTestId="sidebar-trigger-icon"
                   />
                 )}
-                <ShadTooltip content={display_name} styleClasses="z-50">
+                <ShadTooltip
+                  content={isUnavailable ? null : display_name}
+                  styleClasses="z-50"
+                >
                   <span
                     data-testid="display-name"
                     className="truncate text-sm font-normal"

@@ -56,8 +56,8 @@ export function TriggerEventList({
                 )}
                 data-testid={`trigger-event-${event.id}`}
               >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5">
+                <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
                     <TriggerEventReceiptBadge />
                     {origin !== "event" && (
                       <Badge variant="outline" size="tag">
@@ -68,7 +68,7 @@ export function TriggerEventList({
                   </span>
                   {time !== null && (
                     <time
-                      className="shrink-0 text-xs text-muted-foreground"
+                      className="text-xs text-muted-foreground"
                       dateTime={new Date(time).toISOString()}
                     >
                       {formatDateTime(time, i18n.language)}

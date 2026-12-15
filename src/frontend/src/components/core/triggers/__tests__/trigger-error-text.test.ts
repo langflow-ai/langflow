@@ -168,6 +168,15 @@ describe("listenRefusalText", () => {
     ).toBe("t:triggers.blocked.listener_unavailable");
   });
 
+  it("explains an admin pause that starts between the last poll and the click", () => {
+    expect(
+      listenRefusalText(
+        refusal({ code: "paused_by_admin", message: "Paused." }),
+        t,
+      ),
+    ).toBe("t:triggers.listen.adminPaused");
+  });
+
   it("falls back to the general refusal text for any other code", () => {
     expect(
       listenRefusalText(
