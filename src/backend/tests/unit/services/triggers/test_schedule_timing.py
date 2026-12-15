@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
-from zoneinfo import ZoneInfo
+from unittest.mock import patch
 
 import pytest
 from langflow.services.database.models.trigger.model import Trigger, TriggerEvent
@@ -184,19 +184,34 @@ async def test_enabling_a_future_once_schedule_arms_it(trigger_owner, owned_flow
     assert enabled.state == TriggerState.ACTIVE.value
 
 
+async def test_once_schedule_crossing_its_deadline_during_enable_still_fires(make_trigger) -> None:
+    due = _utc(2030, 1, 1, 12, 30)
+    trigger_id = await make_trigger(state="pending", config=_config(run_at="2030-01-01T12:30"))
+    async with session_scope() as session:
+        trigger = await session.get(Trigger, trigger_id)
+        assert trigger is not None
+        with patch("langflow.services.triggers.service.datetime", wraps=datetime) as clock:
+            clock.now.side_effect = [due - timedelta(microseconds=1), due, due]
+            await get_trigger_service().enable(session, row=trigger)
+
+    assert await _tick(trigger_id, due) == 1
+    assert await _tick(trigger_id, due + timedelta(seconds=1)) == 0
+
+
 async def test_should_run_a_once_schedule_when_its_moment_passes_before_the_first_scheduler_pass(
     trigger_owner, owned_flow
 ) -> None:
-    lisbon = ZoneInfo("Europe/Lisbon")
-    moment = (datetime.now(lisbon) + timedelta(minutes=2)).replace(second=0, microsecond=0)
+    moment = _utc(2030, 1, 1, 12, 30)
     row = await _reconcile_once(trigger_owner, owned_flow, moment.strftime("%Y-%m-%dT%H:%M"))
     async with session_scope() as session:
         trigger = await session.get(Trigger, row.id)
         assert trigger is not None
-        await get_trigger_service().enable(session, row=trigger)
+        with patch("langflow.services.triggers.service.datetime", wraps=datetime) as clock:
+            clock.now.return_value = moment - timedelta(minutes=2)
+            await get_trigger_service().enable(session, row=trigger)
 
-    fired = await _tick(row.id, moment.astimezone(timezone.utc) + timedelta(seconds=1))
+    fired = await _tick(row.id, moment + timedelta(seconds=1))
 
     assert fired == 1
     [event] = await _events(row.id)
-    assert event.payload["scheduled_at"] == moment.astimezone(timezone.utc).isoformat()
+    assert event.payload["scheduled_at"] == moment.isoformat()

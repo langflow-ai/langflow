@@ -1,21 +1,21 @@
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import TriggerEventsPanel from "@/components/core/triggers/eventsDrawer/TriggerEventsPanel";
+import { useFlowTriggers } from "@/components/core/triggers/hooks/use-node-trigger";
+import { Button } from "@/components/ui/button";
 import Loading from "@/components/ui/loading";
-import { useTriggersQuery } from "@/controllers/API/queries/triggers";
-import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import useFlowStore from "@/stores/flowStore";
 
 /** The flow page's Trigger events section: its trigger's events, full page. */
 export default function TriggerEventsMainContent() {
   const { t } = useTranslation();
-  const flowId = useFlowsManagerStore((state) => state.currentFlowId);
-  // Same query as the canvas nodes, so one poll serves both. A flow holds at
-  // most one trigger.
-  const { data: triggers, isLoading } = useTriggersQuery(
-    { flowId },
-    { enabled: Boolean(flowId) },
-  );
-  const trigger = triggers?.[0] ?? null;
+  const nodes = useFlowStore((state) => state.nodes);
+  const { data: triggers, isLoading, isError, refetch } = useFlowTriggers();
+  // A flow has one trigger node, but its history can contain several removed
+  // nodes. Match the canvas first. API-created triggers have no node.
+  const trigger =
+    triggers?.find((row) => nodes.some((node) => node.id === row.node_id)) ??
+    triggers?.find((row) => row.node_id === null);
 
   const title = (
     <h2 className="flex items-center gap-2 text-sm font-semibold">
@@ -32,6 +32,20 @@ export default function TriggerEventsMainContent() {
     return (
       <div className="flex h-full w-full items-center justify-center">
         <Loading size={64} className="text-primary" />
+      </div>
+    );
+  }
+
+  if (isError && !triggers) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2">
+        {title}
+        <p className="text-sm text-destructive" role="alert">
+          {t("triggers.errors.load")}
+        </p>
+        <Button variant="outline" size="sm" onClick={() => void refetch()}>
+          {t("common.retry")}
+        </Button>
       </div>
     );
   }

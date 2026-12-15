@@ -117,11 +117,7 @@ export function TriggerEventsPanel({
           {title}
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="truncate text-sm">{trigger.name}</span>
-            <TriggerStateBadge
-              state={trigger.state}
-              reason={trigger.reason}
-              iconOnly
-            />
+            <TriggerStateBadge state={trigger.state} reason={trigger.reason} />
           </div>
           <p className="text-xs text-muted-foreground">
             <TriggerTransportLabel trigger={trigger} />

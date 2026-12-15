@@ -1,4 +1,16 @@
 import { useEffect, useId, useState } from "react";
+import {
+  type DayPickerLocale,
+  de,
+  enUS,
+  es,
+  fr,
+  ja,
+  ko,
+  ptBR,
+  tr,
+  zhCN,
+} from "react-day-picker/locale";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { Calendar } from "@/components/ui/calendar";
@@ -10,6 +22,18 @@ import {
 import { cn } from "@/utils/utils";
 import type { InputProps } from "../../types";
 import { TimeOfDayField } from "../timeOfDayComponent/TimeOfDayField";
+
+const calendarLocales: Record<string, DayPickerLocale> = {
+  de,
+  en: enUS,
+  es,
+  fr,
+  ja,
+  ko,
+  pt: ptBR,
+  tr,
+  "zh-Hans": zhCN,
+};
 
 const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/;
 
@@ -108,10 +132,12 @@ export default function DateTimeComponent({
         <PopoverContent className="w-auto p-0" align="start">
           <Calendar
             mode="single"
+            locale={calendarLocales[i18n.language]}
             selected={selected}
             defaultMonth={selected}
             onSelect={(date) => {
-              update({ ...parts, date: date ? toDateValue(date) : "" });
+              // Clicking the selected day again must keep the saved date visible.
+              if (date) update({ ...parts, date: toDateValue(date) });
               setCalendarOpen(false);
             }}
             autoFocus

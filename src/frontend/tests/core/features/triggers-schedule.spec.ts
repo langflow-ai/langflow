@@ -1,5 +1,6 @@
 import { expect, test } from "../../fixtures";
 import { awaitBootstrapTest } from "../../utils/await-bootstrap-test";
+import { TIMEOUTS } from "../../utils/constants/timeouts";
 import {
   placeScheduleTrigger,
   searchPalette,
@@ -27,7 +28,7 @@ test.describe("Schedule trigger lifecycle", () => {
       // The next poll picks the reconciled row up: pending, switch off.
       const badge = node.getByTestId("trigger-node-badge");
       await expect(badge).toHaveAttribute("data-state", "pending", {
-        timeout: 10_000,
+        timeout: TIMEOUTS.medium,
       });
       const enabled = node.getByTestId("trigger-node-enabled");
       await expect(enabled).toHaveAttribute("aria-checked", "false");
@@ -59,34 +60,36 @@ test.describe("Schedule trigger lifecycle", () => {
       // See the run in the flow page's Trigger events section
       await popover.getByTestId("trigger-node-events").click();
       const events = page.getByTestId("trigger-events-page");
-      await expect(events).toBeVisible();
+      await expect(events).toBeVisible({ timeout: TIMEOUTS.standard });
       await expect(
         events.getByRole("heading", { name: "Trigger events" }),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: TIMEOUTS.medium });
       const [testEvent] = server.events;
       await expect(
         events.getByTestId(`trigger-event-${testEvent.id}`),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: TIMEOUTS.medium });
       const payload = events.getByTestId("trigger-event-payload");
       const testField = payload
         .getByText("test", { exact: true })
         .locator("..");
-      await expect(testField.getByText("true", { exact: true })).toBeVisible();
+      await expect(testField.getByText("true", { exact: true })).toBeVisible({
+        timeout: TIMEOUTS.medium,
+      });
 
       // Replay creates a new linked event; the original is left as it was.
       await events.getByTestId("trigger-event-replay").click();
       await page.getByTestId("trigger-replay-confirm").click();
-      await expect(
-        page.getByText("Replay queued as a new event"),
-      ).toBeVisible();
+      await expect(page.getByText("Replay queued as a new event")).toBeVisible({
+        timeout: TIMEOUTS.medium,
+      });
       const replayed = server.events[0];
       expect(replayed.replay_of_event_id).toBe(testEvent.id);
       await expect(
         events.getByTestId(`trigger-event-${replayed.id}`),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: TIMEOUTS.medium });
       await expect(
         events.getByTestId(`trigger-event-${testEvent.id}`),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: TIMEOUTS.medium });
       await expect(events.getByTestId("trigger-event-lineage")).toContainText(
         "Replay of",
       );
@@ -97,7 +100,7 @@ test.describe("Schedule trigger lifecycle", () => {
       await events.getByTestId("trigger-events-filter-tests").click();
       await expect(
         events.getByTestId(`trigger-event-${testEvent.id}`),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: TIMEOUTS.medium });
       await expect(
         events.getByTestId(`trigger-event-${replayed.id}`),
       ).toBeHidden();

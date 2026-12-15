@@ -214,6 +214,10 @@ test.describe("Triggers route accessibility", () => {
         0,
       );
 
+      const stateBadge = drawer.getByTestId("trigger-state-badge");
+      await expect(stateBadge).toHaveText("Active");
+      await expect(stateBadge.locator(".sr-only")).toHaveCount(0);
+
       const all = drawer.getByTestId("trigger-events-filter-all");
       const failed = drawer.getByTestId("trigger-events-filter-failed");
       await expect(failed).toHaveText("Needs attention");

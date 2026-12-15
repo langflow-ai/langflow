@@ -52,6 +52,54 @@ describe("DateTimeComponent", () => {
     expect(screen.queryByRole("grid")).toBeNull();
   });
 
+  it("keeps the saved date when the selected day is clicked again", async () => {
+    const user = userEvent.setup();
+    const save = jest.fn();
+    render(
+      <DateTimeComponent
+        {...baseProps}
+        value="2026-12-24T18:30"
+        handleOnNewValue={save}
+      />,
+    );
+    const field = screen.getByTestId("run_at_date");
+    await user.click(field);
+    await user.click(
+      screen.getByRole("button", { name: /December 24th, 2026/ }),
+    );
+    expect(field).toHaveAttribute("data-value", "2026-12-24");
+    expect(screen.queryByRole("grid")).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("uses the field language for the calendar and its controls", async () => {
+    const user = userEvent.setup();
+    const translations = jest.requireMock("react-i18next");
+    const original = translations.useTranslation();
+    const translate = jest
+      .spyOn(translations, "useTranslation")
+      .mockReturnValue({
+        ...original,
+        i18n: { ...original.i18n, language: "fr" },
+      });
+    try {
+      render(
+        <DateTimeComponent
+          {...baseProps}
+          value="2026-12-24T18:30"
+          handleOnNewValue={jest.fn()}
+        />,
+      );
+      await user.click(screen.getByTestId("run_at_date"));
+      expect(screen.getByRole("grid")).toHaveAccessibleName(/décembre 2026/i);
+      expect(
+        screen.getByRole("button", { name: "Aller au mois suivant" }),
+      ).toBeInTheDocument();
+    } finally {
+      translate.mockRestore();
+    }
+  });
+
   it("should_save_once_both_the_date_and_the_time_are_set", async () => {
     const user = userEvent.setup();
     const save = jest.fn();

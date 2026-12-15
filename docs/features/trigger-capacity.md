@@ -33,7 +33,7 @@ For example, 1,000 claimable events need at least 40 passes with a batch of 25. 
 
 A source notification creates a hint row, then its change-feed scan can produce many canonical rows that submit flows. Count hints, expanded changes, and jobs separately. Canonical source events are inserted in batches of at most 100 within the same transaction as their cursor and stored item versions.
 
-The default `concurrency_limit` is one per trigger. Claimed rows and dispatched jobs consume that capacity until accounting releases it. A job suspended on a human decision does not, so later events of the trigger run while it waits; it counts again once resumed. A resumed run can therefore overlap a run that started while it waited, even at a limit of one, and with the shared session policy both runs write to the same session. A single busy trigger therefore cannot consume the whole global batch at that setting. Raising its concurrency can increase throughput, but also permits overlapping flows and does not establish event ordering.
+The default `concurrency_limit` is one per trigger. Claimed rows and dispatched jobs consume that capacity until accounting releases it. A job waiting for a human decision frees its slot until it resumes. A later trigger event leaves that decision open even when both events share a session or provider conversation. A resumed run can therefore overlap a run that started while it waited, even at a limit of one, and with the shared session policy both runs write to the same session. A single busy trigger therefore cannot consume the whole global batch at that setting. Raising its concurrency can increase throughput, but also permits overlapping flows and does not establish event ordering.
 
 ## Source polling and latency
 
