@@ -114,27 +114,27 @@ class WebRouterExtractComponent(Component):
         except WebRouterComponentError as exc:
             detail = redact_error(str(exc), self.api_key)
             logger.error(detail)
-            data = [Data(text=detail, data={"url": url, "error": detail}) for url in error_urls]
+            data = [Data(data={"url": url, "error": detail, "text": detail}) for url in error_urls]
             if not data:
-                data = [Data(text=detail, data={"error": detail})]
+                data = [Data(data={"error": detail, "text": detail})]
             self.status = data
             return data
 
         data = [
             Data(
-                text=document.content,
                 data={
                     "url": document.url,
                     "title": document.title,
                     "content": document.content,
                     "provider": response.provider,
+                    "text": document.content,
                 },
             )
             for document in response.documents
         ]
         for failure in response.failures:
             detail = redact_error(failure.error, self.api_key)
-            data.append(Data(text=detail, data={"url": failure.url, "error": detail}))
+            data.append(Data(data={"url": failure.url, "error": detail, "text": detail}))
         self.status = data
         return data
 

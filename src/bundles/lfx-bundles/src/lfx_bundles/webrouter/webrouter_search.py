@@ -105,17 +105,17 @@ class WebRouterSearchComponent(Component):
         except WebRouterComponentError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return [Data(text=str(exc), data={"error": str(exc)})]
+            return [Data(data={"error": str(exc), "text": str(exc)})]
 
         data = [
             Data(
-                text=result.description or result.content or result.title or "",
                 data={
                     "title": result.title,
                     "url": result.url,
                     "snippet": result.description or result.content,
                     "published_date": result.published_date,
                     "provider": response.provider,
+                    "text": result.description or result.content or result.title or "",
                 },
             )
             for result in response.results
