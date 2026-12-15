@@ -4,14 +4,17 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { FlowType } from "@/types/flow";
 
 const downloadFlowMock = jest.fn();
-const removeApiKeysMock = jest.fn((flow: any) => flow);
+const removeApiKeysMock = jest.fn(
+  (flow: FlowType, _templates?: unknown) => flow,
+);
 let currentFlowMock: FlowType | undefined;
 
 // IMPORTANT: ExportModal imports reactflowUtils via a relative path.
 // Mock the same underlying module file so the component uses our mock.
 jest.mock("../../../utils/reactflowUtils", () => ({
   downloadFlow: (...args: any[]) => downloadFlowMock(...args),
-  removeApiKeys: (flow: any) => removeApiKeysMock(flow),
+  removeApiKeys: (flow: FlowType, templates?: unknown) =>
+    removeApiKeysMock(flow, templates),
 }));
 
 jest.mock("@/customization/utils/analytics", () => ({
@@ -39,6 +42,12 @@ jest.mock("@/stores/alertStore", () => {
       }),
   };
 });
+
+const templatesMock = { AstraDB: { template: {} } };
+jest.mock("@/stores/typesStore", () => ({
+  useTypesStore: (selector: (state: { templates: unknown }) => unknown) =>
+    selector({ templates: templatesMock }),
+}));
 
 jest.mock("@/stores/darkStore", () => ({
   useDarkStore: (selector: any) => selector({ version: "0.0.0-test" }),
@@ -159,6 +168,34 @@ describe("ExportModal", () => {
         }),
         "Flow 2",
         "desc2",
+      ),
+    );
+  });
+
+  it("should pass the component templates when exporting without API keys", async () => {
+    const user = userEvent.setup();
+    const flowData = {
+      id: "flow-3",
+      name: "Flow 3",
+      description: "desc3",
+      data: { nodes: [], edges: [] },
+    } as unknown as FlowType;
+    currentFlowMock = flowData;
+
+    render(
+      <TooltipProvider>
+        <ExportModal open={true} setOpen={jest.fn()} flowData={flowData}>
+          <button type="button">Open</button>
+        </ExportModal>
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByTestId("modal-export-button"));
+
+    await waitFor(() =>
+      expect(removeApiKeysMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "flow-3" }),
+        templatesMock,
       ),
     );
   });

@@ -239,3 +239,26 @@ describe("ToolsTable - Pagination Tests", () => {
     expect(pageSize.textContent).toBe("50");
   });
 });
+
+describe("ToolsTable - run impact help (LE-3684)", () => {
+  const help =
+    "Turning an action off also blocks it in runs already in progress, including API runs of this flow.";
+  const props = {
+    rows: [],
+    data: [],
+    setData: jest.fn(),
+    placeholder: "",
+    open: true,
+    handleOnNewValue: jest.fn(),
+  };
+
+  it("should_warn_that_switching_a_tool_action_off_reaches_running_flows", () => {
+    render(<ToolsTable {...props} isAction={false} />);
+    expect(screen.getByText(help)).toBeInTheDocument();
+  });
+
+  it("should_not_show_the_warning_for_mcp_server_actions", () => {
+    render(<ToolsTable {...props} isAction={true} />);
+    expect(screen.queryByText(help)).not.toBeInTheDocument();
+  });
+});

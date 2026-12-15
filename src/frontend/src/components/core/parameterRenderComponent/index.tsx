@@ -36,6 +36,7 @@ import SortableListComponent from "./components/sortableListComponent";
 import { StrRenderComponent } from "./components/strRenderComponent";
 import ToolsComponent from "./components/ToolsComponent";
 import ToggleShadComponent from "./components/toggleShadComponent";
+import ToolCatalogComponent from "./components/toolCatalogComponent/tool-catalog-component";
 import type { InputProps, NodeInfoType } from "./types";
 
 export function ParameterRenderComponent({
@@ -277,6 +278,14 @@ export function ParameterRenderComponent({
             title={nodeClass?.display_name ?? "Tools"}
             icon={nodeClass?.icon ?? ""}
             template={nodeClass?.template}
+          />
+        );
+      case "tool_catalog":
+        return (
+          <ToolCatalogComponent
+            {...baseInputProps}
+            nodeClass={nodeClass}
+            id={`tool_catalog_${id}`}
           />
         );
       case "slider":

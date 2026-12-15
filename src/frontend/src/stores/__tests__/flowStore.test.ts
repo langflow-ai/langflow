@@ -2498,6 +2498,118 @@ describe("useFlowStore", () => {
     });
   });
 
+  describe("buildFlow — tool approval routes the run to the pausable path", () => {
+    const agentNode = (template: Record<string, unknown>) =>
+      ({
+        ...mockNode,
+        id: "Agent-1",
+        data: {
+          ...mockNode.data,
+          id: "Agent-1",
+          type: "Agent",
+          node: { ...mockNode.data.node, template },
+        },
+      }) as AllNodeType;
+    const catalogTemplate = (approval_actions: string[]) => ({
+      tool_catalog: {
+        type: "tool_catalog",
+        value: [
+          {
+            id: "row-1",
+            component_type: "URLComponent",
+            status: true,
+            actions: [
+              {
+                name: "fetch_content",
+                tags: ["fetch_content"],
+                status: true,
+                approval_actions,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    let runFlowHITL: jest.Mock;
+    let runFlowAGUI: jest.Mock;
+
+    beforeAll(() => {
+      const bridge = jest.requireMock(
+        "@/controllers/API/agui/run-flow-bridge",
+      ) as { runFlowAGUI: jest.Mock; runFlowHITL: jest.Mock };
+      runFlowHITL = bridge.runFlowHITL;
+      runFlowAGUI = bridge.runFlowAGUI;
+      const flowsManager = jest.requireMock("../flowsManagerStore") as {
+        default: {
+          __setCurrentFlow: (flow: { id: string; name: string }) => void;
+        };
+      };
+      flowsManager.default.__setCurrentFlow({ id: "flow-abc", name: "HITL" });
+    });
+
+    const buildWith = async (node: AllNodeType) => {
+      runFlowHITL.mockReset();
+      runFlowAGUI.mockReset();
+      act(() => {
+        useFlowStore.setState({
+          nodes: [node],
+          edges: [],
+          buildInfo: null,
+          flowBuildStatus: {},
+          isBuilding: false,
+          componentsToUpdate: [],
+          playgroundPage: false,
+        });
+      });
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+    };
+
+    it("should_use_the_pausable_run_when_a_catalog_action_requires_approval", async () => {
+      await buildWith(agentNode(catalogTemplate(["approve", "reject"])));
+
+      expect(runFlowHITL).toHaveBeenCalledTimes(1);
+      expect(runFlowAGUI).not.toHaveBeenCalled();
+    });
+
+    it("should_use_the_streaming_run_when_no_catalog_action_requires_approval", async () => {
+      await buildWith(agentNode(catalogTemplate([])));
+
+      expect(runFlowAGUI).toHaveBeenCalledTimes(1);
+      expect(runFlowHITL).not.toHaveBeenCalled();
+    });
+
+    it("should_still_use_the_pausable_run_for_a_wired_tool_requiring_approval", async () => {
+      await buildWith(
+        agentNode({
+          tools_metadata: { value: [{ approval_actions: ["approve"] }] },
+        }),
+      );
+
+      expect(runFlowHITL).toHaveBeenCalledTimes(1);
+    });
+
+    it("should_use_the_pausable_run_when_the_approval_is_inside_a_group", async () => {
+      const inner = agentNode(catalogTemplate(["approve"]));
+      await buildWith({
+        ...mockNode,
+        id: "Group-1",
+        data: {
+          ...mockNode.data,
+          id: "Group-1",
+          type: "GroupNode",
+          node: {
+            ...mockNode.data.node,
+            template: {},
+            flow: { data: { nodes: [inner], edges: [] } },
+          },
+        },
+      } as unknown as AllNodeType);
+
+      expect(runFlowHITL).toHaveBeenCalledTimes(1);
+      expect(runFlowAGUI).not.toHaveBeenCalled();
+    });
+  });
+
   describe("buildFlow — Human Input flow in the shareable playground", () => {
     const humanInputNode = {
       ...mockNode,
