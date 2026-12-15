@@ -31,9 +31,11 @@ from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import ALWAYS_OFF
 
+MODE = sys.argv[1]
 exporter = InMemorySpanExporter()
-provider = TracerProvider()
+provider = TracerProvider(sampler=ALWAYS_OFF if MODE == "sampled_out" else None)
 provider.add_span_processor(SimpleSpanProcessor(exporter))
 trace.set_tracer_provider(provider)
 
@@ -60,8 +62,6 @@ class _CapturingLogger:
 
 graph_base.logger = _CapturingLogger()
 
-MODE = sys.argv[1]
-
 
 def build():
     chat_input = ChatInput(_id="chat-input")
@@ -86,6 +86,13 @@ async def main():
                     # call, a database query. What matters is what it parents to.
                     with tracer.start_as_current_span("probe.inner") as inner:
                         inner_parent = inner.parent.span_id if inner.parent else None
+    elif MODE == "sampled_out":
+        with graph.flow_execution_span():
+            span = trace.get_current_span()
+            assert span.get_span_context().is_valid
+            assert not span.is_recording()
+            async for _ in graph.async_start(open_flow_span=False):
+                pass
     elif MODE == "async_start_opens":
         async for _ in graph.async_start():
             if inner_parent is None:
@@ -393,6 +400,13 @@ def test_no_warning_when_noop_tracer_provider_is_configured():
 
     assert result["provider_type"] == "NoOpTracerProvider"
     assert not any("no span is current" in w for w in result["warnings"]), result["warnings"]
+    assert "no span is current" not in result["output"]
+
+
+def test_no_warning_when_the_sampler_drops_the_caller_span():
+    result = run_probe("sampled_out")
+
+    assert not result["spans"]
     assert "no span is current" not in result["output"]
 
 
