@@ -653,6 +653,27 @@
         "DELETE|/deletion-request|withdraw_own_deletion|write|authenticated",
         "GET|/data-export|export_own_data|read|authenticated"
       ]
+    },
+    {
+      "family": "run_inspection",
+      "source": "api/v1/run_inspection.py",
+      "resource": "flow",
+      "domain": "project folder, then workspace, then global",
+      "privacy": "a flow the caller cannot read answers 404 on both routes; a run is read only through the flow that recorded it, and a run of another flow answers 404",
+      "side_effects": "none; reads native trace and span rows and masks credential-like keys and known mask strings before returning them",
+      "frontend": "canvas run inspector, shown when native_tracing_enabled is true in /config",
+      "personas": "canonical_v1",
+      "test_references": [
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_the_owner_reads_what_a_component_received_and_returned",
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_a_flow_the_caller_cannot_read_answers_404_on_both_routes",
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_a_plugin_denial_answers_404_not_403",
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_a_reader_granted_by_a_plugin_sees_runs_of_a_flow_they_do_not_own",
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_a_run_of_another_flow_does_not_read_through_a_readable_flow"
+      ],
+      "routes": [
+        "GET||list_flow_runs_route|read|authenticated",
+        "GET|/{run_id}/components/{component_id}|get_component_run_record_route|read|authenticated"
+      ]
     }
   ]
 }

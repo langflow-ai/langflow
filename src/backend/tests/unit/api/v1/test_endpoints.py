@@ -58,6 +58,25 @@ async def test_get_config_mirrors_assistant_message_length(client: AsyncClient, 
 
 
 @pytest.mark.parametrize(
+    ("tracing_off", "native_tracing", "expected"),
+    [(False, "true", True), (False, "false", False), (True, "true", False), (True, "false", False)],
+)
+async def test_get_config_reports_whether_runs_are_recorded_for_inspection(
+    client: AsyncClient, logged_in_headers: dict, monkeypatch, tracing_off, native_tracing, expected
+):
+    """The canvas run inspector reads recorded runs from native tracing, so it needs both switches on."""
+    from lfx.services.deps import get_settings_service
+
+    monkeypatch.setattr(get_settings_service().settings, "deactivate_tracing", tracing_off)
+    monkeypatch.setenv("LANGFLOW_NATIVE_TRACING", native_tracing)
+
+    response = await client.get("api/v1/config", headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["native_tracing_enabled"] is expected
+
+
+@pytest.mark.parametrize(
     ("pgvector", "opensearch", "expected"),
     [
         ("postgresql://u:pw@db/lf", None, "postgres"),  # pragma: allowlist secret
