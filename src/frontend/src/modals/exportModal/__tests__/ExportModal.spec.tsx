@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { FlowType } from "@/types/flow";
 
@@ -12,7 +13,7 @@ let currentFlowMock: FlowType | undefined;
 // IMPORTANT: ExportModal imports reactflowUtils via a relative path.
 // Mock the same underlying module file so the component uses our mock.
 jest.mock("../../../utils/reactflowUtils", () => ({
-  downloadFlow: (...args: any[]) => downloadFlowMock(...args),
+  downloadFlow: (...args: unknown[]) => downloadFlowMock(...args),
   removeApiKeys: (flow: FlowType, templates?: unknown) =>
     removeApiKeysMock(flow, templates),
 }));
@@ -24,7 +25,12 @@ jest.mock("@/customization/utils/analytics", () => ({
 jest.mock("@/stores/flowStore", () => {
   return {
     __esModule: true,
-    default: (selector: any) =>
+    default: (
+      selector: (state: {
+        currentFlow: FlowType | undefined;
+        isBuilding: boolean;
+      }) => unknown,
+    ) =>
       selector({
         currentFlow: currentFlowMock,
         isBuilding: false,
@@ -35,7 +41,12 @@ jest.mock("@/stores/flowStore", () => {
 jest.mock("@/stores/alertStore", () => {
   return {
     __esModule: true,
-    default: (selector: any) =>
+    default: (
+      selector: (state: {
+        setSuccessData: jest.Mock;
+        setNoticeData: jest.Mock;
+      }) => unknown,
+    ) =>
       selector({
         setSuccessData: jest.fn(),
         setNoticeData: jest.fn(),
@@ -50,14 +61,21 @@ jest.mock("@/stores/typesStore", () => ({
 }));
 
 jest.mock("@/stores/darkStore", () => ({
-  useDarkStore: (selector: any) => selector({ version: "0.0.0-test" }),
+  useDarkStore: (selector: (state: { version: string }) => unknown) =>
+    selector({ version: "0.0.0-test" }),
 }));
 
 // Mock BaseModal so clicking the submit button reliably triggers onSubmit in Jest.
 jest.mock("../../baseModal", () => {
   const React = require("react");
 
-  function BaseModal({ children, open, onSubmit }: any) {
+  type ChildrenProps = { children?: ReactNode };
+
+  function BaseModal({
+    children,
+    open,
+    onSubmit,
+  }: ChildrenProps & { open?: boolean; onSubmit?: () => void }) {
     if (!open) return null;
     return React.createElement(
       "div",
@@ -75,11 +93,11 @@ jest.mock("../../baseModal", () => {
     );
   }
 
-  BaseModal.Trigger = ({ children }: any) =>
+  BaseModal.Trigger = ({ children }: ChildrenProps) =>
     React.createElement(React.Fragment, null, children);
-  BaseModal.Header = ({ children }: any) =>
+  BaseModal.Header = ({ children }: ChildrenProps) =>
     React.createElement("div", null, children);
-  BaseModal.Content = ({ children }: any) =>
+  BaseModal.Content = ({ children }: ChildrenProps) =>
     React.createElement("div", null, children);
   BaseModal.Footer = () => null;
 
