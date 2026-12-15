@@ -34478,6 +34478,6 @@
     "num_components": 132,
     "num_modules": 17
   },
-  "version": "1.14.1",
-  "sha256": "8f96bd8421522c130f7dcd1cff9ae29b3d34200a0a956830b1d01611a98e8402"
+  "sha256": "8f96bd8421522c130f7dcd1cff9ae29b3d34200a0a956830b1d01611a98e8402",
+  "version": "1.14.1"
 }
