@@ -7,8 +7,7 @@ import {
   eventOriginOf,
   parseServerTime,
 } from "../helpers/trigger-presentation";
-import { eventLabelKeyOf, eventSummaryOf } from "./event-helpers";
-import TriggerEventReceiptBadge from "./TriggerEventReceiptBadge";
+import { eventTitleOf } from "./event-helpers";
 import TriggerEventStateBadge from "./TriggerEventStateBadge";
 
 export interface TriggerEventListProps {
@@ -27,51 +26,45 @@ export function TriggerEventList({
 }: TriggerEventListProps) {
   const { t, i18n } = useTranslation();
   return (
-    <div className="flex flex-col gap-1">
-      <ul
-        aria-label={t("triggers.events.listLabel")}
-        className="flex flex-col gap-1"
-      >
-        {events.map((event) => {
-          const origin = eventOriginOf(event);
-          const time = parseServerTime(event.created_at);
-          const labelKey = eventLabelKeyOf(event);
-          const summary =
-            (labelKey ? t(labelKey) : eventSummaryOf(event)) ??
-            t(`triggers.events.origin.${origin}`);
-          const selected = event.id === selectedId;
-          return (
-            <li key={event.id}>
-              <button
-                type="button"
-                aria-current={selected ? "true" : undefined}
-                onClick={() => onSelect(event)}
-                className={cn(
-                  "flex w-full flex-col gap-1 rounded-md border border-transparent px-3 py-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  selected && "border-border bg-muted",
+    <ul
+      aria-label={t("triggers.events.listLabel")}
+      className="flex flex-col gap-1"
+    >
+      {events.map((event) => {
+        const origin = eventOriginOf(event);
+        const time = parseServerTime(event.created_at);
+        const { title, namesOrigin } = eventTitleOf(event, t);
+        const selected = event.id === selectedId;
+        return (
+          <li key={event.id}>
+            <button
+              type="button"
+              aria-current={selected ? "true" : undefined}
+              onClick={() => onSelect(event)}
+              className={cn(
+                "flex w-full flex-col gap-1.5 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                selected && "bg-accent text-accent-foreground hover:bg-accent",
+              )}
+              data-testid={`trigger-event-${event.id}`}
+            >
+              <span className="flex w-full items-baseline justify-between gap-2">
+                <span className="truncate font-medium">{title}</span>
+                {time !== null && (
+                  <time
+                    className="shrink-0 text-xs text-muted-foreground"
+                    dateTime={new Date(time).toISOString()}
+                  >
+                    {formatDateTime(time, i18n.language)}
+                  </time>
                 )}
-                data-testid={`trigger-event-${event.id}`}
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5">
-                    <TriggerEventReceiptBadge />
-                    {origin !== "event" && (
-                      <Badge variant="outline" size="tag">
-                        {t(`triggers.events.tag.${origin}`)}
-                      </Badge>
-                    )}
-                  </span>
-                  {time !== null && (
-                    <time
-                      className="shrink-0 text-xs text-muted-foreground"
-                      dateTime={new Date(time).toISOString()}
-                    >
-                      {formatDateTime(time, i18n.language)}
-                    </time>
-                  )}
-                </span>
-                <span className="truncate">{summary}</span>
+              </span>
+              <span className="flex flex-wrap items-center gap-2">
                 <TriggerEventStateBadge event={event} />
+                {origin !== "event" && !namesOrigin && (
+                  <Badge variant="outline" size="tag">
+                    {t(`triggers.events.tag.${origin}`)}
+                  </Badge>
+                )}
                 {event.attempt > 0 && (
                   <span className="text-xs text-muted-foreground">
                     {t("triggers.events.attempts", {
@@ -80,12 +73,12 @@ export function TriggerEventList({
                     })}
                   </span>
                 )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

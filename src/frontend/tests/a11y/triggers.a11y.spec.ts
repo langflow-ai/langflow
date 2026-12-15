@@ -204,15 +204,15 @@ test.describe("Triggers route accessibility", () => {
       for (const surface of [
         drawer.getByTestId(`trigger-event-${failedEvent.id}`),
         drawer.getByTestId("trigger-event-detail"),
-        drawer.getByTestId("trigger-event-lineage"),
       ]) {
-        await expect(
-          surface.getByTestId("trigger-event-receipt").first(),
-        ).toHaveText("Received");
         await expect(
           surface.getByTestId("trigger-event-state").first(),
         ).toHaveText("Flow: Failed");
       }
+      // A row in the ledger is the receipt; no badge repeats it.
+      await expect(drawer.getByText("Received", { exact: true })).toHaveCount(
+        0,
+      );
 
       const all = drawer.getByTestId("trigger-events-filter-all");
       const failed = drawer.getByTestId("trigger-events-filter-failed");
@@ -230,10 +230,10 @@ test.describe("Triggers route accessibility", () => {
       ).not.toHaveAttribute("tabindex");
 
       await page.runA11yScan("settings-triggers-events-drawer");
-      const receiptScreenshot = testInfo.outputPath("event-receipt.png");
-      await page.screenshot({ path: receiptScreenshot, fullPage: true });
-      await testInfo.attach("Event receipt and flow result", {
-        path: receiptScreenshot,
+      const detailScreenshot = testInfo.outputPath("event-detail.png");
+      await page.screenshot({ path: detailScreenshot, fullPage: true });
+      await testInfo.attach("Event detail and flow result", {
+        path: detailScreenshot,
         contentType: "image/png",
       });
 

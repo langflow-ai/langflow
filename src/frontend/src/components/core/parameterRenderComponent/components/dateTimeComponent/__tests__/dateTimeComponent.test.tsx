@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { axe } from "@/utils/a11y-test";
 import DateTimeComponent from "../index";
 
@@ -23,28 +24,58 @@ describe("DateTimeComponent", () => {
       />,
     );
 
-    expect(screen.getByTestId("run_at_date")).toHaveValue("2026-12-24");
+    const date = screen.getByTestId("run_at_date");
+    expect(date).toHaveAttribute("data-value", "2026-12-24");
+    expect(date).toHaveAccessibleName("Date Dec 24, 2026");
     expect(
       plain((screen.getByTestId("run_at_time") as HTMLInputElement).value),
     ).toBe("6:30 PM");
   });
 
-  it("should_save_once_both_the_date_and_the_time_are_set", () => {
+  it("should_pick_the_date_from_the_calendar_and_keep_the_time", async () => {
+    const user = userEvent.setup();
+    const save = jest.fn();
+    render(
+      <DateTimeComponent
+        {...baseProps}
+        value="2026-12-24T18:30"
+        handleOnNewValue={save}
+      />,
+    );
+
+    await user.click(screen.getByTestId("run_at_date"));
+    await user.click(
+      screen.getByRole("button", { name: /December 25th, 2026/ }),
+    );
+
+    expect(save).toHaveBeenCalledWith({ value: "2026-12-25T18:30" });
+    expect(screen.queryByRole("grid")).toBeNull();
+  });
+
+  it("should_save_once_both_the_date_and_the_time_are_set", async () => {
+    const user = userEvent.setup();
     const save = jest.fn();
     render(
       <DateTimeComponent {...baseProps} value="" handleOnNewValue={save} />,
     );
+    expect(screen.getByTestId("run_at_date")).toHaveAccessibleName(
+      "Date Pick a date",
+    );
 
-    fireEvent.change(screen.getByTestId("run_at_date"), {
-      target: { value: "2026-12-24" },
-    });
+    // With no date saved the calendar opens on the current month.
+    await user.click(screen.getByTestId("run_at_date"));
+    await user.click(screen.getByRole("button", { name: /20th/ }));
     expect(save).not.toHaveBeenCalled();
 
     const time = screen.getByTestId("run_at_time");
     fireEvent.change(time, { target: { value: "9:15 AM" } });
     fireEvent.blur(time);
 
-    expect(save).toHaveBeenCalledWith({ value: "2026-12-24T09:15" });
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    expect(save).toHaveBeenCalledWith({
+      value: `${now.getFullYear()}-${month}-20T09:15`,
+    });
   });
 
   it("should_have_no_accessibility_violations", async () => {

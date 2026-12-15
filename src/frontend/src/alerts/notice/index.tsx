@@ -84,7 +84,7 @@ export default function NoticeAlert({
             type="button"
             onClick={handleClick}
             aria-label={t("alerts.dismissAlert")}
-            className="ml-3 flex-shrink-0 self-start"
+            className="ml-3 flex h-5 flex-shrink-0 items-center"
           >
             <IconComponent name="X" className="h-4 w-4" aria-hidden="true" />
           </button>

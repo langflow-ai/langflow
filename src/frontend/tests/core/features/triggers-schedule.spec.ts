@@ -56,25 +56,25 @@ test.describe("Schedule trigger lifecycle", () => {
         page.getByText("Sent a test event to Schedule"),
       ).toBeVisible();
 
-      // See the run in the events drawer
+      // See the run in the flow page's Trigger events section
       await popover.getByTestId("trigger-node-events").click();
-      const drawer = page.getByTestId("trigger-events-drawer");
-      await expect(drawer).toBeVisible();
+      const events = page.getByTestId("trigger-events-page");
+      await expect(events).toBeVisible();
       await expect(
-        drawer.getByRole("heading", { name: /Daily digest/ }),
+        events.getByRole("heading", { name: "Trigger events" }),
       ).toBeVisible();
       const [testEvent] = server.events;
       await expect(
-        drawer.getByTestId(`trigger-event-${testEvent.id}`),
+        events.getByTestId(`trigger-event-${testEvent.id}`),
       ).toBeVisible();
-      const payload = drawer.getByTestId("trigger-event-payload");
+      const payload = events.getByTestId("trigger-event-payload");
       const testField = payload
         .getByText("test", { exact: true })
         .locator("..");
       await expect(testField.getByText("true", { exact: true })).toBeVisible();
 
       // Replay creates a new linked event; the original is left as it was.
-      await drawer.getByTestId("trigger-event-replay").click();
+      await events.getByTestId("trigger-event-replay").click();
       await page.getByTestId("trigger-replay-confirm").click();
       await expect(
         page.getByText("Replay queued as a new event"),
@@ -82,27 +82,27 @@ test.describe("Schedule trigger lifecycle", () => {
       const replayed = server.events[0];
       expect(replayed.replay_of_event_id).toBe(testEvent.id);
       await expect(
-        drawer.getByTestId(`trigger-event-${replayed.id}`),
+        events.getByTestId(`trigger-event-${replayed.id}`),
       ).toBeVisible();
       await expect(
-        drawer.getByTestId(`trigger-event-${testEvent.id}`),
+        events.getByTestId(`trigger-event-${testEvent.id}`),
       ).toBeVisible();
-      await expect(drawer.getByTestId("trigger-event-lineage")).toContainText(
+      await expect(events.getByTestId("trigger-event-lineage")).toContainText(
         "Replay of",
       );
-      await drawer.getByTestId("trigger-events-filter-replays").click();
+      await events.getByTestId("trigger-events-filter-replays").click();
       await expect(
-        drawer.getByTestId(`trigger-event-${testEvent.id}`),
+        events.getByTestId(`trigger-event-${testEvent.id}`),
       ).toBeHidden();
-      await drawer.getByTestId("trigger-events-filter-tests").click();
+      await events.getByTestId("trigger-events-filter-tests").click();
       await expect(
-        drawer.getByTestId(`trigger-event-${testEvent.id}`),
+        events.getByTestId(`trigger-event-${testEvent.id}`),
       ).toBeVisible();
       await expect(
-        drawer.getByTestId(`trigger-event-${replayed.id}`),
+        events.getByTestId(`trigger-event-${replayed.id}`),
       ).toBeHidden();
-      await page.keyboard.press("Escape");
-      await expect(drawer).toBeHidden();
+      await page.getByTestId("sidebar-nav-components").click();
+      await expect(events).toBeHidden();
 
       // Pause from the node
       await enabled.click();
