@@ -124,6 +124,19 @@ def _check_schedule_can_arm(row: Trigger, flow_data: dict[str, Any] | None) -> N
         raise RunAtPassedError(msg)
 
 
+def _next_fire_on_enable(row: Trigger) -> datetime | None:
+    """Arm a schedule from the moment it is enabled, not from the scheduler's next pass.
+
+    Left unarmed, the first pass arms strictly after its own clock, so a run-once
+    moment falling between the enable and that pass would never fire.
+    """
+    if row.kind != "schedule":
+        return None
+    from langflow.services.triggers.scheduler import schedule_clock
+
+    return schedule_clock(validate_schedule_config(row.config or {})).next_after(datetime.now(timezone.utc))
+
+
 async def _arm_slack(session: AsyncSession, row: Trigger, *, connection_ids: frozenset[UUID]) -> None:
     """Re-check a Slack trigger's filters, re-derive its connection and transport, and check it may run unattended.
 
@@ -433,7 +446,7 @@ class TriggerService(Service):
         # Re-arming starts from now rather than replaying paused ticks. An
         # idempotent enable on an active trigger must preserve its due tick.
         if row.state != TriggerState.ACTIVE.value:
-            row.next_fire_at = None
+            row.next_fire_at = _next_fire_on_enable(row)
         return await self.set_state(session, row=row, state=TriggerState.ACTIVE)
 
     async def enable_and_activate(self, session: AsyncSession, *, row: Trigger) -> Trigger:

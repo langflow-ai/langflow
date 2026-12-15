@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
+from zoneinfo import ZoneInfo
 
 import pytest
 from langflow.services.database.models.trigger.model import Trigger, TriggerEvent
@@ -181,3 +182,21 @@ async def test_enabling_a_future_once_schedule_arms_it(trigger_owner, owned_flow
         enabled = await get_trigger_service().enable(session, row=await session.get(Trigger, row.id))
 
     assert enabled.state == TriggerState.ACTIVE.value
+
+
+async def test_should_run_a_once_schedule_when_its_moment_passes_before_the_first_scheduler_pass(
+    trigger_owner, owned_flow
+) -> None:
+    lisbon = ZoneInfo("Europe/Lisbon")
+    moment = (datetime.now(lisbon) + timedelta(minutes=2)).replace(second=0, microsecond=0)
+    row = await _reconcile_once(trigger_owner, owned_flow, moment.strftime("%Y-%m-%dT%H:%M"))
+    async with session_scope() as session:
+        trigger = await session.get(Trigger, row.id)
+        assert trigger is not None
+        await get_trigger_service().enable(session, row=trigger)
+
+    fired = await _tick(row.id, moment.astimezone(timezone.utc) + timedelta(seconds=1))
+
+    assert fired == 1
+    [event] = await _events(row.id)
+    assert event.payload["scheduled_at"] == moment.astimezone(timezone.utc).isoformat()

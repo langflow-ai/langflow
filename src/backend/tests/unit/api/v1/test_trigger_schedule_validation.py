@@ -83,7 +83,9 @@ async def test_enable_preserves_active_cursor_and_resets_paused_cursor(client, l
     if state == "active":
         assert datetime.fromisoformat(response.json()["next_fire_at"]).replace(tzinfo=timezone.utc) == due
     else:
-        assert response.json()["next_fire_at"] is None
+        rearmed = datetime.fromisoformat(response.json()["next_fire_at"]).replace(tzinfo=timezone.utc)
+        assert rearmed != due
+        assert rearmed > datetime.now(timezone.utc)
 
 
 async def test_api_schedule_fix_rearms_a_trigger_the_system_disabled(client, logged_in_headers, flow):
