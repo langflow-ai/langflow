@@ -83,8 +83,8 @@ trigger, and the rest of the batch is delivered.
 | `whatsapp.message.received` | Inbound text messages. |
 | `whatsapp.message.sent`, `.delivered`, `.read`, `.failed`, `.deleted` | Status updates with that status. |
 
-Routing already recognizes the event-specific kinds. The provider descriptor
-still declares only `whatsapp.event`.
+The event-specific triggers are described in
+[whatsapp-event-triggers.md](./whatsapp-event-triggers.md).
 
 Every kind applies the trigger's `allowed_senders` list to the customer's
 number. An item from a number that the list leaves out is still recorded,

@@ -32,15 +32,18 @@ from lfx_whatsapp._messages import SERVER_CONFIGURATION_HINT
 from pydantic import SecretStr
 
 
-def test_installed_bundle_loads_all_four_components():
+def test_installed_bundle_loads_every_component():
     root = Path(lfx_whatsapp.__file__).parent
     result = validate_extension(root)
     assert result.ok, result.errors
     loaded = load_extension(root, distribution="lfx-whatsapp")
     assert loaded.ok, loaded.errors
-    assert len(loaded.components) == 4
+    # Three actions, the combined trigger, and six event-specific triggers. The
+    # shared trigger base classes are not palette entries.
+    assert sorted(item.class_name for item in loaded.components) == sorted(lfx_whatsapp.__all__)
+    assert len(loaded.components) == 10
     assert loaded.integrations[0].provider_id == "whatsapp"
-    assert len(loaded.integrations[0].capability_manifest.capabilities) == 4
+    assert len(loaded.integrations[0].capability_manifest.capabilities) == 10
 
 
 @pytest.mark.parametrize("value", [None, 123, "0123456789", "1/../../x", "x" * 20])

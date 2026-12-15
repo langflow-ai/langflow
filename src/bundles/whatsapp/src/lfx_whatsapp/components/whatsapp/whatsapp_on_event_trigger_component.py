@@ -17,7 +17,8 @@ if TYPE_CHECKING:
 class WhatsAppOnEventTriggerComponent(BaseTriggerComponent):
     display_name = "WhatsApp: On Message or Status"
     description = (
-        "Receive text and delivery statuses for one phone. This trigger owns the app's WABA-wide callback override."
+        "Receive text and delivery statuses for one phone. All of your WhatsApp triggers share the app's callback "
+        "receiver, and each one runs its own flow."
     )
     name = "WhatsAppOnEventTrigger"
     provider = "whatsapp"

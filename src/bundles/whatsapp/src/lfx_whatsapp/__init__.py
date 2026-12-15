@@ -2,6 +2,12 @@
 
 from .components.whatsapp import (
     WhatsAppOnEventTriggerComponent,
+    WhatsAppOnMessageDeletedTriggerComponent,
+    WhatsAppOnMessageDeliveredTriggerComponent,
+    WhatsAppOnMessageFailedTriggerComponent,
+    WhatsAppOnMessageReadTriggerComponent,
+    WhatsAppOnMessageReceivedTriggerComponent,
+    WhatsAppOnMessageSentTriggerComponent,
     WhatsAppReplyComponent,
     WhatsAppSendTemplateComponent,
     WhatsAppSendTextComponent,
@@ -9,6 +15,12 @@ from .components.whatsapp import (
 
 __all__ = [
     "WhatsAppOnEventTriggerComponent",
+    "WhatsAppOnMessageDeletedTriggerComponent",
+    "WhatsAppOnMessageDeliveredTriggerComponent",
+    "WhatsAppOnMessageFailedTriggerComponent",
+    "WhatsAppOnMessageReadTriggerComponent",
+    "WhatsAppOnMessageReceivedTriggerComponent",
+    "WhatsAppOnMessageSentTriggerComponent",
     "WhatsAppReplyComponent",
     "WhatsAppSendTemplateComponent",
     "WhatsAppSendTextComponent",

@@ -113,6 +113,132 @@
         ],
         "risk": "read",
         "component_ref": "WhatsAppOnEventTriggerComponent"
+      },
+      {
+        "id": "whatsapp.trigger.message.received.webhook",
+        "display_name": "WhatsApp: On Message Received",
+        "auth_profile_id": "whatsapp-system-user",
+        "identity": "service",
+        "required_scopes": [
+          "whatsapp_business_management",
+          "whatsapp_business_messaging"
+        ],
+        "policy_keys": [
+          "integrations.whatsapp.trigger.event.webhook"
+        ],
+        "substrate": "rest",
+        "maturity": "preview",
+        "deployment_contexts": [
+          "hosted",
+          "self_managed"
+        ],
+        "risk": "read",
+        "component_ref": "WhatsAppOnMessageReceivedTriggerComponent"
+      },
+      {
+        "id": "whatsapp.trigger.message.sent.webhook",
+        "display_name": "WhatsApp: On Message Sent",
+        "auth_profile_id": "whatsapp-system-user",
+        "identity": "service",
+        "required_scopes": [
+          "whatsapp_business_management",
+          "whatsapp_business_messaging"
+        ],
+        "policy_keys": [
+          "integrations.whatsapp.trigger.event.webhook"
+        ],
+        "substrate": "rest",
+        "maturity": "preview",
+        "deployment_contexts": [
+          "hosted",
+          "self_managed"
+        ],
+        "risk": "read",
+        "component_ref": "WhatsAppOnMessageSentTriggerComponent"
+      },
+      {
+        "id": "whatsapp.trigger.message.delivered.webhook",
+        "display_name": "WhatsApp: On Message Delivered",
+        "auth_profile_id": "whatsapp-system-user",
+        "identity": "service",
+        "required_scopes": [
+          "whatsapp_business_management",
+          "whatsapp_business_messaging"
+        ],
+        "policy_keys": [
+          "integrations.whatsapp.trigger.event.webhook"
+        ],
+        "substrate": "rest",
+        "maturity": "preview",
+        "deployment_contexts": [
+          "hosted",
+          "self_managed"
+        ],
+        "risk": "read",
+        "component_ref": "WhatsAppOnMessageDeliveredTriggerComponent"
+      },
+      {
+        "id": "whatsapp.trigger.message.read.webhook",
+        "display_name": "WhatsApp: On Message Read",
+        "auth_profile_id": "whatsapp-system-user",
+        "identity": "service",
+        "required_scopes": [
+          "whatsapp_business_management",
+          "whatsapp_business_messaging"
+        ],
+        "policy_keys": [
+          "integrations.whatsapp.trigger.event.webhook"
+        ],
+        "substrate": "rest",
+        "maturity": "preview",
+        "deployment_contexts": [
+          "hosted",
+          "self_managed"
+        ],
+        "risk": "read",
+        "component_ref": "WhatsAppOnMessageReadTriggerComponent"
+      },
+      {
+        "id": "whatsapp.trigger.message.failed.webhook",
+        "display_name": "WhatsApp: On Message Failed",
+        "auth_profile_id": "whatsapp-system-user",
+        "identity": "service",
+        "required_scopes": [
+          "whatsapp_business_management",
+          "whatsapp_business_messaging"
+        ],
+        "policy_keys": [
+          "integrations.whatsapp.trigger.event.webhook"
+        ],
+        "substrate": "rest",
+        "maturity": "preview",
+        "deployment_contexts": [
+          "hosted",
+          "self_managed"
+        ],
+        "risk": "read",
+        "component_ref": "WhatsAppOnMessageFailedTriggerComponent"
+      },
+      {
+        "id": "whatsapp.trigger.message.deleted.webhook",
+        "display_name": "WhatsApp: On Message Deleted",
+        "auth_profile_id": "whatsapp-system-user",
+        "identity": "service",
+        "required_scopes": [
+          "whatsapp_business_management",
+          "whatsapp_business_messaging"
+        ],
+        "policy_keys": [
+          "integrations.whatsapp.trigger.event.webhook"
+        ],
+        "substrate": "rest",
+        "maturity": "preview",
+        "deployment_contexts": [
+          "hosted",
+          "self_managed"
+        ],
+        "risk": "read",
+        "component_ref": "WhatsAppOnMessageDeletedTriggerComponent"
       }
     ]
   },
@@ -154,12 +280,13 @@
     }
   ],
   "transport_limitations": [
-    "One claimed WABA-wide override per app/WABA. One configured phone. No shared receiver routing.",
+    "One WABA-wide override per app/WABA, shared by all of one owner's WhatsApp triggers. One configured phone. Triggers of another Langflow user cannot share the receiver.",
     "Text inbound messages and sent/delivered/read/failed/deleted status updates only. No media download or business-scoped user IDs.",
     "Customer-owned system-user tokens only. No Embedded Signup, OAuth refresh, Desktop, headless, or on-premises API.",
     "Approved templates support positional text body parameters only. Meta enforces consent, eligibility, messaging windows and limits.",
     "Template discovery reads approved names, languages and positional body parameter counts through the configured connection. Custom names and languages remain available for dynamic flows.",
-    "New triggers receive messages by default. Delivery-status runs require explicit opt-in and separate routing before a reply action.",
+    "The combined trigger receives messages by default. Its delivery-status runs require explicit opt-in and separate routing before a reply action. Each event-specific trigger receives one message or status type.",
+    "One delivery starts a separate flow for each matching trigger. A combined trigger that receives messages and a message trigger both run for the same inbound message.",
     "Contract tests use synthetic HTTP responses. Live tenant acceptance is unverified."
   ],
   "evidence_paths": [
@@ -170,6 +297,6 @@
   ],
   "owner_acceptance": {
     "status": "pending",
-    "note": "Implementation proposal awaits release owner and live tenant acceptance."
+    "note": "Implementation proposal, including shared receiver routing and the event-specific triggers, awaits release owner and live tenant acceptance."
   }
 }
