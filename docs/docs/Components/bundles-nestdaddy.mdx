@@ -1,0 +1,66 @@
+---
+title: NestDaddy
+slug: /bundles-nestdaddy
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **NestDaddy** bundle.
+
+[NestDaddy](https://nestdaddy.com) is a web search and news search API that answers from its own index, with plain JSON results for agents and applications.
+
+Both components require a NestDaddy API key.
+Create one on the [Search & News API page](https://nestdaddy.com/serp-api), then enter it in the **NestDaddy API Key** field, or store it in a [global variable](/configuration-global-variables) named `NESTDADDY_API_KEY`.
+
+For more information, see the [NestDaddy API documentation](https://nestdaddy.com/apis).
+
+## NestDaddy Search
+
+This component searches the web with NestDaddy.
+
+It returns the results as a [`Table`](/data-types#table), with one row per result.
+Each row has the page's `title`, `url`, `snippet`, and `domain`, plus `published_date` and `language` when the index knows them.
+
+When the component is used as a [tool](/agents-tools), the agent sets the search query.
+
+### NestDaddy Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| NestDaddy API Key (`api_key`) | SecretString | Input parameter. Your NestDaddy API key. |
+| Search Query (`query`) | String | Input parameter. The query to search the web for. |
+| Max Results (`max_results`) | Integer | Input parameter. The number of results to return, from 1 to 50. Default: `5`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for NestDaddy to answer. Default: `30`. |
+
+## NestDaddy News Search
+
+This component searches recent news articles with NestDaddy.
+
+It returns the results as a [`Table`](/data-types#table), with one row per article.
+Each row has the article's `title`, `url`, `description`, `source_domain`, and `published_timestamp`, plus `country` and `category` when they are known.
+
+When the component is used as a [tool](/agents-tools), the agent can set the search query and the country.
+
+### NestDaddy News Search parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| NestDaddy API Key (`api_key`) | SecretString | Input parameter. Your NestDaddy API key. |
+| Search Query (`query`) | String | Input parameter. Keywords to search news for, such as a company, person, place, or topic. |
+| Country (`country`) | String | Input parameter. Optional two-letter country code, such as `US`, `GB`, `IN`, or `SG`. |
+| Days (`days`) | Integer | Input parameter. Only return news from the last N days, from 1 to 120. Default: `30`. |
+| Max Results (`max_results`) | Integer | Input parameter. The number of articles to return, from 1 to 50. Default: `5`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for NestDaddy to answer. Default: `30`. |
+
+## See also
+
+* [**Web Search** component](/web-search)
+* [**DuckDuckGo** bundle](/bundles-duckduckgo)
