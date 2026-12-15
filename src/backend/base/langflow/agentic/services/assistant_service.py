@@ -21,6 +21,7 @@ from lfx.mcp.flow_builder_tools import (
     init_working_flow,
     reset_working_flow,
     set_apply_edits_live,
+    set_canvas_read_only,
     set_propose_existing_edits,
 )
 from lfx.mcp.tool_cache import reset_tool_cache
@@ -55,7 +56,7 @@ from langflow.agentic.helpers.sse import (
 )
 from langflow.agentic.helpers.streaming_retry import emit_execution_retry_events
 from langflow.agentic.helpers.validation import validate_component_code, validate_component_runtime
-from langflow.agentic.services.action_events import drain_action_events, reset_action_events
+from langflow.agentic.services.action_events import drain_action_events, hold_sent_kinds, reset_action_events
 from langflow.agentic.services.agent_run_context import (
     reset_agent_run_iterations,
     reset_agent_run_model,
@@ -791,8 +792,8 @@ async def execute_flow_with_validation_streaming(
     # not go through the plan gate nor the no-action build guard. It shares
     # the FlowBuilderAssistant toolkit only because that's where run_flow lives.
     is_run_request = intent_result.intent == "run_flow"
-    # Workspace reads and approved actions (traces, versions, new flow, API key) share the
-    # flow-builder toolkit but never edit the canvas, so they skip the plan gate and the no-action guard.
+    # Workspace reads and approved actions (traces, versions, new flow, API key) use the flow-builder
+    # toolkit without its writing tools, so they skip the plan gate, the no-action guard, and the restore point.
     is_workspace_request = intent_result.intent == "workspace"
     logger.info(f"Intent classification: {intent_result.intent}")
 
@@ -935,6 +936,7 @@ async def execute_flow_with_validation_streaming(
         )
     )
     set_apply_edits_live(enabled=apply_edits_immediately)
+    set_canvas_read_only(enabled=is_workspace_request)
 
     current_input = inject_conversation_history(
         user_id=user_id, session_id=session_id, input_value=current_input, limit_override=history_limit
@@ -948,8 +950,7 @@ async def execute_flow_with_validation_streaming(
 
     # Canvas-mutating turn: snapshot the flow BEFORE the agent runs so the user
     # keeps a rollback point. Best-effort — a versioning failure never breaks the turn.
-    # Workspace turns too: they read traces and files and keep the canvas tools.
-    if is_flow_request or is_workspace_request:
+    if is_flow_request:
         try:
             restore_version_id = await create_restore_point(global_variables.get("FLOW_ID"), user_id)
         except Exception as exc:  # noqa: BLE001
@@ -1278,6 +1279,9 @@ async def execute_flow_with_validation_streaming(
                 # Q&A is terminal on error; tool-call parse 500s are transient, so resample.
                 if not is_component_request:
                     if transient_tool_call_error and attempt < total_attempts - 1:
+                        for action_event in drain_action_events():
+                            yield format_action_proposal_event(action_event)
+                        hold_sent_kinds()
                         yield format_progress_event(
                             "retrying",
                             attempt + 1,
@@ -1305,6 +1309,8 @@ async def execute_flow_with_validation_streaming(
                     )
                     for update in partial_updates:
                         yield format_flow_update_event(update)
+                    for action_event in drain_action_events():
+                        yield format_action_proposal_event(action_event)
                     if partial_updates:
                         applied = any(u.get("auto_apply") for u in partial_updates)
                         suffix = PARTIAL_WORK_KEPT_SUFFIX if applied else PARTIAL_WORK_PROPOSED_SUFFIX

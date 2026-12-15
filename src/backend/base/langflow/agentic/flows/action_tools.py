@@ -141,6 +141,8 @@ class ProposeRestoreFlowVersion(Component):
             listing = await list_flow_versions(flow_id, limit=100)
         except (ToolInputError, ToolCallError) as exc:
             return _error(str(exc))
+        except RuntimeError as exc:
+            return _error(f"Listing the flow's versions failed: {exc}")
         version = next((v for v in listing["versions"] if v["version_id"] == version_id), None)
         if version is None:
             return _error(f"Version {version_id} is not a saved version of the open flow.")

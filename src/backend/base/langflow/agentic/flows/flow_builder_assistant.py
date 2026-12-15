@@ -29,6 +29,7 @@ from lfx.mcp.flow_builder_tools import (
     RunFlow,
     SearchComponentTypes,
     UseTemplate,
+    is_canvas_read_only,
 )
 
 from langflow.agentic.flows.action_tools import ProposeApiKey, ProposeNewFlow, ProposeRestoreFlowVersion
@@ -536,6 +537,22 @@ Reply: "Switched the Agent's model to OpenAI gpt-4o."
 """
 
 
+# Tools that edit the canvas, run the flow, or write files: a read-only (workspace) turn leaves them out.
+_WRITING_COMPONENTS = (
+    GenerateComponent,
+    ProposeFieldEdit,
+    ProposePlan,
+    AddComponent,
+    RemoveComponent,
+    ConnectComponents,
+    ConfigureComponent,
+    BuildFlowFromSpec,
+    RunFlow,
+    UseTemplate,
+)
+_WRITING_FILE_TOOLS = frozenset({"write_file", "edit_file"})
+
+
 async def build_toolkit() -> list:
     """Assemble the full toolkit the flow_builder Agent receives.
 
@@ -574,6 +591,9 @@ async def build_toolkit() -> list:
         ProposeRestoreFlowVersion(),
         ProposeApiKey(),
     ]
+    read_only = is_canvas_read_only()
+    if read_only:
+        canvas_components = [c for c in canvas_components if not isinstance(c, _WRITING_COMPONENTS)]
     tools: list = []
     for component in canvas_components:
         tools.extend(await component.to_toolkit())
@@ -589,7 +609,9 @@ async def build_toolkit() -> list:
         fs._force_isolation = True  # noqa: SLF001 — security: see filesystem._validate_root
     fs_tools = await fs._get_tools()  # noqa: SLF001 — public toolkit entry by design
     for tool in fs_tools:
-        if tool.name in {"write_file", "edit_file"}:
+        if read_only and tool.name in _WRITING_FILE_TOOLS:
+            continue
+        if tool.name in _WRITING_FILE_TOOLS:
             tools.append(wrap_file_tool_with_event(tool, action=tool.name))
         else:
             tools.append(tool)

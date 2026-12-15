@@ -129,6 +129,37 @@ async def test_restore_refuses_a_version_of_another_flow():
     assert drain_action_events() == []
 
 
+class _UnreachableApi:
+    async def get(self, path: str, **_):
+        msg = f"could not reach Langflow for {path}"
+        raise RuntimeError(msg)
+
+
+async def test_restore_reports_an_unreachable_server_instead_of_failing_the_turn():
+    init_working_flow({"data": {"nodes": [], "edges": []}}, flow_id=FLOW)
+
+    async with client_scope(_UnreachableApi()):
+        result = await ProposeRestoreFlowVersion(version_id=VERSION).propose_restore()
+
+    assert "could not reach Langflow" in result.data["error"]
+    assert drain_action_events() == []
+
+
+def test_a_retry_does_not_show_a_second_card_of_a_kind_already_shown():
+    from langflow.agentic.services.action_events import hold_sent_kinds
+
+    first = propose_action("create_api_key", {"name": "first"})
+    drain_action_events()
+    hold_sent_kinds()
+
+    again = propose_action("create_api_key", {"name": "second"})
+    other = propose_action("create_flow", {"name": "Echo"})
+
+    assert again == first
+    assert [event["kind"] for event in drain_action_events()] == ["create_flow"]
+    assert other != first
+
+
 def test_the_sse_event_carries_id_kind_and_payload():
     proposal_id = propose_action("create_api_key", {"name": "k", "expires_in_days": 30})
     (event,) = drain_action_events()
