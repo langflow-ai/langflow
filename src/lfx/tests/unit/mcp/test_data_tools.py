@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
+import stat
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -198,6 +202,66 @@ async def test_cloud_drives_and_other_library_folders_are_allowed(
     (target / "notes.txt").write_text("hi", encoding="utf-8")
     async with client_scope(fake):
         result = await upload_file(path=str(target / "notes.txt"))
+
+    assert result["file_id"] == FILE
+
+
+@pytest.mark.parametrize("folder", ["AppData/Local/Temp", "AppData/Local/Temp/Temp1_report.zip"])
+@pytest.mark.usefixtures("local_server")
+async def test_files_in_the_windows_temp_folder_are_allowed(
+    fake: FakeLangflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    target = tmp_path / folder
+    target.mkdir(parents=True)
+    (target / "notes.txt").write_text("hi", encoding="utf-8")
+    async with client_scope(fake):
+        result = await upload_file(path=str(target / "notes.txt"))
+
+    assert result["file_id"] == FILE
+
+
+def _hide(path: Path) -> None:
+    attributes = path.stat().st_file_attributes | stat.FILE_ATTRIBUTE_HIDDEN
+    if not ctypes.windll.kernel32.SetFileAttributesW(str(path), attributes):
+        raise ctypes.WinError()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the hidden attribute exists only on Windows")
+@pytest.mark.parametrize("hidden", ["file", "folder"])
+@pytest.mark.usefixtures("local_server")
+async def test_files_windows_marks_hidden_are_refused(fake: FakeLangflow, tmp_path: Path, hidden: str) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    folder = tmp_path / "Private"
+    folder.mkdir()
+    source = folder / "passwords.txt"
+    source.write_text("secret", encoding="utf-8")
+    _hide(source if hidden == "file" else folder)
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="hidden"):
+            await upload_file(path=str(source))
+
+    assert fake.sent("POST", FILES_API) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the hidden attribute exists only on Windows")
+@pytest.mark.usefixtures("local_server")
+async def test_the_hidden_app_data_folder_does_not_block_its_temp_folder(
+    fake: FakeLangflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    temp = tmp_path / "AppData" / "Local" / "Temp"
+    temp.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    _hide(tmp_path / "AppData")
+    (temp / "notes.txt").write_text("hi", encoding="utf-8")
+    async with client_scope(fake):
+        result = await upload_file(path=str(temp / "notes.txt"))
 
     assert result["file_id"] == FILE
 

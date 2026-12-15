@@ -46,7 +46,7 @@ No new aggregate or table. The feature adds behavior on top of existing aggregat
 | A restore never overwrites a save made after the agent read the flow | `If-Match` with the flow token; the server answers 409 (`test_restore_conflict_tells_the_agent_to_list_versions_again`) |
 | No variable value appears in any tool output | names-only listing and redaction (`test_list_variable_names_never_returns_values`) |
 | A path upload reads only the local machine, never the server's disk | `in_http_request()` refusal (`test_paths_are_refused_over_http`) |
-| Hidden files, hidden folders and key files are never uploaded | `local_file` (`test_secret_looking_files_are_never_uploaded`) |
+| Hidden files, hidden folders and key files are never uploaded | `local_file` (`test_secret_looking_files_are_never_uploaded`; on Windows also the hidden attribute: `test_files_windows_marks_hidden_are_refused`) |
 | The tool list does not change during a session | tools removed once at startup (`test_removed_tools_are_neither_listed_nor_callable`) |
 | An Assistant action runs only on the person's click | proposals only; headless runs refuse (`test_actions_are_refused_in_headless_runs_with_no_card`) |
 | A created API key always expires and is shown once | `create_api_key` body and card (`test_create_api_key_always_sets_an_expiry`) |
@@ -291,7 +291,7 @@ C4Container
 | Platform | Status |
 |---|---|
 | macOS, Linux | Supported; validated live on macOS against SQLite and PostgreSQL 17 |
-| Windows | Supported by design: paths use `pathlib`, hidden-file checks use `Path.parts`, text is UTF-8. Live validation on Windows is in progress |
+| Windows | Validated live on Windows 11 against SQLite: paths with spaces, accents, 8.3 short names, junctions, `::$DATA` and trailing dots resolve before the checks; UNC and device paths are refused; CRLF text reads back as stored. Files and folders with the hidden attribute are refused like dot-folders. The home's `AppData\Local\Temp` is accepted, as `/tmp` is on Linux |
 | Docker, Desktop | The tools only call the REST API by URL, so they behave the same; validated live against the `full` image with PostgreSQL |
 | Kubernetes | Validated live on kind with two replicas behind a Service: the HTTP endpoint is stateless, so calls can land on any pod. Files (under `LANGFLOW_CONFIG_DIR`) and knowledge bases (under `LANGFLOW_KNOWLEDGE_BASES_DIR`, default `~/.langflow/knowledge_bases`) live on a pod's disk, so with more than one replica both folders need shared storage (S3 storage for files, or a shared volume), as uploads in the UI do. With both folders on one shared volume, every scenario passed on two replicas |
 | `lfx serve` | Not applicable: it has no projects, versions, files, knowledge, triggers or evals API |

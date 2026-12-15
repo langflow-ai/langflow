@@ -11,6 +11,8 @@ import codecs
 import mimetypes
 import os
 import re
+import stat
+import tempfile
 import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
@@ -37,6 +39,8 @@ _SYSTEM_ROOTS = frozenset({"proc", "sys", "dev"})
 _APP_DATA_DIRS = frozenset({"library", "appdata", "snap"})
 # Cloud drives (iCloud, OneDrive, Google Drive, Dropbox) hold the user's own documents under ~/Library on macOS.
 _CLOUD_DRIVE_DIRS = frozenset({"cloudstorage", "mobile documents"})
+# Windows keeps the user's temp folder in AppData; Linux and macOS keep theirs outside the home.
+_TEMP_DIR = ("appdata", "local", "temp")
 _TEXT_TYPES = (
     "text/",
     "application/json",
@@ -71,11 +75,26 @@ def _below_home(resolved: Path) -> list[str]:
     return []
 
 
+def _in_temp(below: list[str]) -> bool:
+    return tuple(below[: len(_TEMP_DIR)]) == _TEMP_DIR and len(below) > len(_TEMP_DIR)
+
+
 def _in_app_data(resolved: Path) -> bool:
     below = _below_home(resolved)
-    if not below[1:] or below[0] not in _APP_DATA_DIRS:
+    if not below[1:] or below[0] not in _APP_DATA_DIRS or _in_temp(below):
         return False
     return not (below[0] == "library" and below[1] in _CLOUD_DRIVE_DIRS)
+
+
+def _hidden_by_attribute(resolved: Path) -> bool:
+    """Windows hides files and folders with an attribute, not a leading dot; drive roots carry it too."""
+    # The temp folder sits in the hidden AppData folder on Windows, so only what is inside it counts.
+    temp = Path(tempfile.gettempdir()).resolve()
+    first = len(temp.parts) if resolved.is_relative_to(temp) else 1
+    return any(
+        getattr(Path(*resolved.parts[: index + 1]).stat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_HIDDEN
+        for index in range(first, len(resolved.parts))
+    )
 
 
 def local_file(path: str) -> Path:
@@ -100,6 +119,9 @@ def local_file(path: str) -> Path:
         raise ToolInputError(msg)
     if _in_app_data(resolved):
         msg = "Refusing a file from the home folder's application data (Library, AppData or snap)"
+        raise ToolInputError(msg)
+    if _hidden_by_attribute(resolved):
+        msg = "Refusing to upload a hidden file or a file inside a hidden folder"
         raise ToolInputError(msg)
     if _SECRET_FILE.match(resolved.name):
         msg = f"Refusing to upload what looks like a private key or keystore: {resolved.name}"
