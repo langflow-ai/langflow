@@ -88,9 +88,9 @@
       "providers": [
         "lfx-docling"
       ],
-      "requested": ">=0.3.1,<1.0.0",
-      "requirement": "lfx-docling==0.3.1",
-      "resolved_version": "0.3.1"
+      "requested": ">=0.3.2,<1.0.0",
+      "requirement": "lfx-docling==0.3.2",
+      "resolved_version": "0.3.2"
     },
     {
       "distribution": "lfx-github",
@@ -238,9 +238,9 @@
       "providers": [
         "lfx-toolguard"
       ],
-      "requested": ">=0.3.5,<1.0.0",
-      "requirement": "lfx-toolguard==0.3.5",
-      "resolved_version": "0.3.5"
+      "requested": ">=0.3.6,<1.0.0",
+      "requirement": "lfx-toolguard==0.3.6",
+      "resolved_version": "0.3.6"
     },
     {
       "distribution": "lfx-vllm",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:716abfe9a8a31856",
+  "profile_digest": "sha256:d165b1502c760d53",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",

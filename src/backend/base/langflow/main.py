@@ -55,7 +55,12 @@ from langflow.initial_setup.setup import (
     sync_flows_from_fs,
 )
 from langflow.middleware import ContentSizeLimitMiddleware
-from langflow.plugin_routes import load_plugin_routes
+from langflow.plugin_routes import (
+    PluginLifespanHook,
+    load_plugin_routes,
+    run_plugin_shutdown_hooks,
+    run_plugin_startup_hooks,
+)
 from langflow.services.audit.attribution import AuditRequestContextMiddleware
 from langflow.services.audit.represented import AuditIdentityError, UntrustedAuditIdentityError
 from langflow.services.creation_hooks import ERROR_CODE_HEADER
@@ -115,9 +120,16 @@ _enterprise_lifespan_hooks: dict[str, list[Callable[[], Awaitable[None]]]] = {
 }
 
 
-async def _run_enterprise_lifespan_hooks(phase: str, app_hooks: Iterable[Callable[[], object]] = ()) -> None:
-    """Run registered enterprise lifecycle hooks and isolate failures between hooks."""
-    for hook in (*_enterprise_lifespan_hooks.get(phase, ()), *app_hooks):
+async def _run_enterprise_lifespan_hooks(phase: str, app_hooks: Iterable[PluginLifespanHook] = ()) -> None:
+    """Run registered enterprise lifecycle hooks and the app's plugin ``on_event`` handlers.
+
+    Plugin handlers start after the enterprise hooks and shut down before them. Enterprise hook
+    failures are isolated between hooks; plugin handlers follow ``run_plugin_startup_hooks`` and
+    ``run_plugin_shutdown_hooks``.
+    """
+    if phase == "shutdown":
+        await run_plugin_shutdown_hooks(app_hooks)
+    for hook in tuple(_enterprise_lifespan_hooks.get(phase, ())):
         try:
             result = hook()
             if isawaitable(result):
@@ -125,6 +137,8 @@ async def _run_enterprise_lifespan_hooks(phase: str, app_hooks: Iterable[Callabl
         except Exception as e:  # noqa: BLE001
             hook_name = getattr(hook, "__name__", getattr(hook, "__qualname__", type(hook).__name__))
             await logger.awarning(f"Enterprise lifespan {phase} hook {hook_name} failed: {e}")
+    if phase == "startup":
+        await run_plugin_startup_hooks(app_hooks)
 
 
 async def log_exception_to_telemetry(exc: Exception, context: str) -> None:
@@ -269,6 +283,8 @@ def get_lifespan(*, fix_migration=False, version=None, plugin_hooks=None):
         # early failure (e.g. an unresolvable LANGFLOW_DATABASE_URL) is masked by a
         # secondary error during cleanup. See issue #13634.
         temp_dirs: list = []
+        # As in FastAPI, plugin shutdown handlers run only once every plugin startup handler ran.
+        plugin_startup_finished = False
 
         try:
             start_time = asyncio.get_event_loop().time()
@@ -781,6 +797,7 @@ def get_lifespan(*, fix_migration=False, version=None, plugin_hooks=None):
             # Enterprise startup hooks run last: every service they may touch
             # is initialized by this point.
             await _run_enterprise_lifespan_hooks("startup", plugin_hooks["startup"])
+            plugin_startup_finished = True
 
             yield
         except asyncio.CancelledError:
@@ -846,7 +863,9 @@ def get_lifespan(*, fix_migration=False, version=None, plugin_hooks=None):
             # still flush through live services. Also reached when startup
             # failed before the hooks ran — enterprise stop() paths must (and
             # do) tolerate never having started.
-            await _run_enterprise_lifespan_hooks("shutdown", plugin_hooks["shutdown"])
+            await _run_enterprise_lifespan_hooks(
+                "shutdown", plugin_hooks["shutdown"] if plugin_startup_finished else ()
+            )
             from langflow.services.knowledge_base_storage.coordinator import stop_upgrade
 
             try:
@@ -1077,7 +1096,7 @@ def create_app():
     __version__ = get_version_info()["version"]
     configure()
     # Each app owns the handlers its plugin entry points register during construction.
-    plugin_hooks: dict[str, list[Callable[[], object]]] = {"startup": [], "shutdown": []}
+    plugin_hooks: dict[str, list[PluginLifespanHook]] = {"startup": [], "shutdown": []}
     lifespan = get_lifespan(version=__version__, plugin_hooks=plugin_hooks)
 
     settings = get_settings_service().settings
