@@ -217,9 +217,10 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 
 - Read tools: `get_flow_trace`, `list_flow_versions`, `list_models`, `list_files`, `get_knowledge_base`, bound to a loopback client by `/assist/stream` and `/assist/run`.
 - Action tools: `propose_new_flow`, `propose_restore`, `propose_api_key`, emitting `action_proposal` SSE events.
-- `get_flow_trace` skips the Assistant's own runs (`Assistant Flow`, `translation_flow.py`, `flow_builder_assistant`), which Langflow records under the flow being edited. It looks through up to 200 of the flow's latest traces for a run of the flow itself.
+- `get_flow_trace` skips the Assistant's own runs (`Assistant Flow`, `translation_flow.py`, `flow_builder_assistant`), which Langflow records under the flow being edited, unless the flow itself has one of those names. It looks through up to 200 of the flow's latest traces for a run of the flow itself. Steps share a 40,000-character detail budget: later steps keep their name, status, and a short error, and the result says `details_truncated`.
 - `propose_new_flow` refuses a spec that changes a component's code: the card lists component types, not code. `propose_api_key` names keys `langflow-assistant: <label> (<UTC date>)`, and the card says the key has the account's full access.
-- A workspace turn takes a restore point first, like a build turn: it keeps the canvas tools, and reads traces and files written by others.
+- A workspace turn gets a read-only toolkit: no tool that edits the canvas, runs the flow, or writes files. It takes no restore point, so a restore card never offers a snapshot of the current state, and the last edit keeps its Revert button.
+- A card already shown is not shown again when a malformed tool call makes the model retry, and a card queued before a failure still reaches the UI.
 
 **Naming rule:** after release, a tool name does not change. A rename keeps the old name as a deprecated alias.
 
@@ -292,7 +293,7 @@ C4Container
 | macOS, Linux | Supported; validated live on macOS against SQLite and PostgreSQL 17 |
 | Windows | Supported by design: paths use `pathlib`, hidden-file checks use `Path.parts`, text is UTF-8. Live validation on Windows is in progress |
 | Docker, Desktop | The tools only call the REST API by URL, so they behave the same; validated live against the `full` image with PostgreSQL |
-| Kubernetes | Validated live on kind with two replicas behind a Service: the HTTP endpoint is stateless, so calls can land on any pod. Files and local Chroma knowledge bases live on a pod's disk, so with more than one replica the file and knowledge base tools need shared storage (S3 storage or a shared volume), as uploads in the UI do |
+| Kubernetes | Validated live on kind with two replicas behind a Service: the HTTP endpoint is stateless, so calls can land on any pod. Files (under `LANGFLOW_CONFIG_DIR`) and knowledge bases (under `LANGFLOW_KNOWLEDGE_BASES_DIR`, default `~/.langflow/knowledge_bases`) live on a pod's disk, so with more than one replica both folders need shared storage (S3 storage for files, or a shared volume), as uploads in the UI do. With both folders on one shared volume, every scenario passed on two replicas |
 | `lfx serve` | Not applicable: it has no projects, versions, files, knowledge, triggers or evals API |
 
 CI covers the new code with the `lfx` MCP unit suite, the HTTP mount tests, the Assistant suite, Jest (action card and hook) and a Playwright spec (`assistant-action-cards.spec.ts`).
