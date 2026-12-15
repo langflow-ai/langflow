@@ -35,6 +35,22 @@ async def test_new_flow_is_protected_from_creation(client: AsyncClient, logged_i
     assert flow["version_token"] is not None
 
 
+async def test_batch_created_flow_is_protected_from_creation(client: AsyncClient, logged_in_headers):
+    """Project uploads create flows in a batch; a batch flow with no token let its first save through unchecked."""
+    payload = {"flows": [{"name": f"conflict-{uuid.uuid4()}", "data": _graph("base")}]}
+    created = await client.post("api/v1/flows/batch/", json=payload, headers=logged_in_headers)
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+    flow = created.json()[0]
+
+    response = await client.get(f"api/v1/flows/{flow['id']}/version-state", headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body["version_token"] is not None
+    assert body["version_token"] == flow["version_token"]
+    assert body["last_modified_by_username"]
+
+
 async def test_graph_change_rotates_the_token(client: AsyncClient, logged_in_headers):
     flow = await _create_flow(client, logged_in_headers)
 
