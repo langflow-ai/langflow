@@ -703,9 +703,12 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         # Include the extra after_model node when tool approval is configured.
         recursion_limit = self._compute_recursion_limit()
 
+        # A failed tool's own error reaches only callers allowed to see it, in the agent's
+        # messages and in its logs alike.
+        expose_error_details = getattr(getattr(self, "graph", None), "expose_error_details", None)
         agent_config: dict[str, Any] = {
             "callbacks": [
-                AgentAsyncHandler(self.log),
+                AgentAsyncHandler(self.log, expose_error_details=expose_error_details),
                 token_usage_handler,
                 *self._get_shared_callbacks(),
             ],
@@ -743,6 +746,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
                     cast("SendMessageFunctionType", self.send_message),
                     on_token_callback,
                     get_pending_interrupt=get_pending_interrupt,
+                    expose_error_details=expose_error_details,
                 )
         except AgentPausedError as e:
             # Why: retract the empty partial bubble (leaks as "[]"); the HITL card supersedes it, resume re-emits it.
