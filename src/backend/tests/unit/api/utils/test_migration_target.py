@@ -11,6 +11,7 @@ import os
 import sys
 
 import pytest
+from langflow.api.utils.migration_copies import copy_environment
 from langflow.api.utils.migration_target import (
     check_command,
     check_environment,
@@ -172,6 +173,77 @@ def test_start_settings_print_no_empty_policy_no_secret_in_a_host_list_and_no_pr
         source_env={"LANGFLOW_SSRF_ALLOWED_HOSTS": " ,\n"},
     )
     assert _printed(blank) == ["LANGFLOW_SECRET_KEY=<secret key>", "LANGFLOW_AUTO_LOGIN=true"]
+
+
+def _start(**options) -> list[dict]:
+    return start_settings(
+        database="db.internal/langflow", files=None, vectors=None, auto_login=True, superuser="langflow", **options
+    )
+
+
+def test_start_settings_lists_the_token_signing_key_to_fill():
+    settings = _start(token_signing_key=True)
+
+    names = [setting["name"] for setting in settings]
+    entry = settings[names.index("LANGFLOW_TOKEN_SIGNING_KEY")]
+    # It follows the secret key, and the admin puts the value in.
+    assert names.index("LANGFLOW_TOKEN_SIGNING_KEY") == names.index("LANGFLOW_SECRET_KEY") + 1
+    assert entry == {"name": "LANGFLOW_TOKEN_SIGNING_KEY", "value": "<token-signing key>", "fill": True}
+
+
+def test_start_settings_lists_legacy_mode():
+    settings = _start(legacy_mode=True)
+
+    names = [setting["name"] for setting in settings]
+    entry = settings[names.index("LANGFLOW_SECRET_KEY_MODE")]
+    assert names.index("LANGFLOW_SECRET_KEY_MODE") == names.index("LANGFLOW_SECRET_KEY") + 1
+    assert entry == {"name": "LANGFLOW_SECRET_KEY_MODE", "value": "legacy", "fill": False}  # pragma: allowlist secret
+    # With both, the key to fill comes first and the mode after it.
+    both = [setting["name"] for setting in _start(token_signing_key=True, legacy_mode=True)]
+    assert both[both.index("LANGFLOW_SECRET_KEY") :][:3] == [
+        "LANGFLOW_SECRET_KEY",
+        "LANGFLOW_TOKEN_SIGNING_KEY",
+        "LANGFLOW_SECRET_KEY_MODE",
+    ]
+
+
+def test_start_settings_adds_neither_by_default():
+    names = [setting["name"] for setting in _start()]
+
+    assert "LANGFLOW_TOKEN_SIGNING_KEY" not in names
+    assert "LANGFLOW_SECRET_KEY_MODE" not in names
+
+
+def test_start_settings_holds_no_key_material():
+    planted = "planted-token-signing-key-6c1d"  # pragma: allowlist secret
+    settings = _start(
+        token_signing_key=True,
+        legacy_mode=True,
+        source_env={"LANGFLOW_SECRET_KEY": KEY, "LANGFLOW_TOKEN_SIGNING_KEY": planted},
+    )
+
+    # The key is a flag, so only a placeholder can be printed, and a server variable is never read for it.
+    assert planted not in str(settings)
+    assert KEY not in str(settings)
+    assert "LANGFLOW_TOKEN_SIGNING_KEY=<token-signing key>" in _printed(settings)
+
+
+def test_scrubbed_environments_keep_the_mode_and_drop_token_signing_keys():
+    source_env = {
+        **SOURCE_ENV,
+        "LANGFLOW_SECRET_KEY_MODE": "legacy",  # pragma: allowlist secret
+        "LANGFLOW_TOKEN_SIGNING_KEY": "signing-key-a",  # pragma: allowlist secret
+        "LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS": "signing-key-b",  # pragma: allowlist secret
+    }
+    environments = [
+        check_environment(source_env, SECRETS, {"database": DATABASE}, None, "/empty"),
+        copy_environment("copy_database", source_env, SECRETS),
+    ]
+
+    for env in environments:
+        assert env["LANGFLOW_SECRET_KEY_MODE"] == "legacy"  # pragma: allowlist secret  # noqa: S105
+        assert not [name for name in env if "TOKEN_SIGNING" in name]
+        assert "signing-key-a" not in env.values()
 
 
 def test_opensearch_variable_names_include_defaults_and_custom_names_only():

@@ -59,7 +59,18 @@ class _StubSettings:
 
 
 class _StubService:
-    def __init__(self, *, secret_key="", secret_key_fallbacks="", public_key_fallbacks="", algorithm=None, **overrides):
+    def __init__(
+        self,
+        *,
+        secret_key="",
+        secret_key_fallbacks="",
+        public_key_fallbacks="",
+        algorithm=None,
+        key_mode="derived",
+        token_signing_key="",
+        token_signing_key_fallbacks="",
+        **overrides,
+    ):
         self.settings = _StubSettings(**overrides)
         self.auth_settings = SimpleNamespace(
             SECRET_KEY=SecretStr(secret_key),
@@ -67,6 +78,9 @@ class _StubService:
             PUBLIC_KEY="",
             PUBLIC_KEY_FALLBACKS=public_key_fallbacks,
             ALGORITHM=algorithm,
+            SECRET_KEY_MODE=key_mode,
+            TOKEN_SIGNING_KEY=SecretStr(token_signing_key),
+            TOKEN_SIGNING_KEY_FALLBACKS=SecretStr(token_signing_key_fallbacks),
         )
 
 
@@ -184,6 +198,45 @@ async def test_probe_secret_key_names_both_fallback_variables_when_it_cannot_tel
     assert result.status == "fail"
     assert "LANGFLOW_SECRET_KEY_FALLBACKS" in result.remediation
     assert "LANGFLOW_PUBLIC_KEY_FALLBACKS" in result.remediation
+
+
+async def test_probe_secret_key_names_the_mode_when_legacy_meets_a_signing_key(monkeypatch):
+    active, signing_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    monkeypatch.setenv("LANGFLOW_SECRET_KEY", active)
+    service = _StubService(secret_key=active, key_mode="legacy", token_signing_key=signing_key)
+    result = await probe_secret_key(service)
+    assert result.status == "fail"
+    assert "LANGFLOW_SECRET_KEY_MODE" in result.detail
+    assert "LANGFLOW_TOKEN_SIGNING_KEY" in result.remediation
+    assert "LANGFLOW_SECRET_KEY_MODE=derived" in result.remediation
+    assert "LANGFLOW_SECRET_KEY_FALLBACKS" not in result.remediation
+    assert "LANGFLOW_PUBLIC_KEY_FALLBACKS" not in result.remediation
+    for key in (active, signing_key):
+        assert key not in result.detail
+        assert key not in result.remediation
+
+
+@pytest.mark.parametrize("with_signing_key", [True, False], ids=["signing-key", "secret-key"])
+async def test_probe_secret_key_names_the_signing_fallbacks_when_one_repeats_the_active_root(
+    monkeypatch, with_signing_key
+):
+    active, signing_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    active_root = signing_key if with_signing_key else active
+    monkeypatch.setenv("LANGFLOW_SECRET_KEY", active)
+    service = _StubService(
+        secret_key=active,
+        token_signing_key=signing_key if with_signing_key else "",
+        token_signing_key_fallbacks=active_root,
+    )
+    result = await probe_secret_key(service)
+    assert result.status == "fail"
+    assert "fallback 1" in result.detail
+    assert "LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS" in result.remediation
+    assert "LANGFLOW_SECRET_KEY_FALLBACKS" not in result.remediation
+    assert "LANGFLOW_PUBLIC_KEY_FALLBACKS" not in result.remediation
+    for key in (active, signing_key):
+        assert key not in result.detail
+        assert key not in result.remediation
 
 
 async def test_secret_key_file_only_fails(monkeypatch, tmp_path):

@@ -531,8 +531,10 @@ class TestTargetKey:
         assert "trailing newline" in check.summary
         assert "--from-literal" in check.summary
 
-    async def test_a_newline_that_the_key_still_opens_every_value_with_passes(self, safe_superuser):
-        # A padded Fernet key decodes the same with the newline, so the target opens every value.
+    async def test_a_newline_that_the_key_still_opens_every_value_with_passes(self, safe_superuser, monkeypatch):
+        # A padded Fernet key decodes the same with the newline, so the target opens every Fernet value.
+        # An lf:v2: value is under the key string exactly as written, so this holds only for legacy mode.
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_MODE", "legacy")
         await _add(
             Variable(
                 name=f"KEY_{uuid.uuid4().hex[:6]}",

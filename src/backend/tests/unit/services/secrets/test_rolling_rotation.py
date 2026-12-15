@@ -12,6 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from langflow.services.auth.keyring import decryptor, encryptor, secret_key_id, sign_jwt, verify_jwt
 from langflow.services.secrets.crypto import decrypt_sso_secret_with_key, decrypt_with_key
+from langflow.services.secrets.formats import AES_256_GCM
 from langflow.services.secrets.online import reencrypt
 from langflow.services.secrets.rotation import audit
 from lfx.services.settings.auth import AuthSettings
@@ -75,7 +76,7 @@ def test_rolling_secret_key_rotation(tmp_path, seeded_engine):
     assert before.by_key == {secret_key_id(old): before.encrypted}
 
     # C2 serves, then the operator re-encrypts with C2's keys.
-    report = reencrypt(engine=engine, active_key=new, fallback_keys=(old,))
+    report = reencrypt(engine=engine, active_key=new, fallback_keys=(old,), encryption_format=AES_256_GCM)
     assert report.reencrypted == before.encrypted
     with engine.connect() as conn:
         after = audit(conn, new, fallbacks=(old,))

@@ -24,6 +24,8 @@ from langflow.api.v1 import migration as migration_module
 from langflow.cli.integrity import check_instance
 from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord
 from langflow.services.deps import get_db_service, get_settings_service
+from lfx.services.settings.auth import AuthSettings
+from pydantic import SecretStr
 
 from .test_migration import (
     DB_PASSWORD,
@@ -1373,6 +1375,53 @@ async def test_the_start_step_hands_out_the_settings_of_the_new_instance_and_no_
     assert settings[7]["name"] == "LANGFLOW_AUTO_LOGIN"
     assert [setting["fill"] for setting in settings[:8]] == [True, True, False, False, False, True, True, False]
     assert not [secret for secret in (DB_PASSWORD, S3_SECRET) if secret in response.text]
+
+
+_SIGNING_KEY = "token-signing-key-for-the-start-settings-test"  # pragma: allowlist secret
+
+
+@pytest.mark.parametrize(
+    ("signing_key", "listed"),
+    [("", False), (" \n", False), (_SIGNING_KEY, True)],
+    ids=["unset", "blank", "set"],
+)
+async def test_the_start_step_lists_the_token_signing_key_only_when_it_signs_tokens(
+    client, logged_in_headers_super_user, config_dir, monkeypatch, signing_key, listed
+):
+    """A blank token-signing key is unset, as the keyring treats it, so the new instance is not asked for one."""
+    monkeypatch.delenv("PGVECTOR_CONNECTION_STRING", raising=False)
+    _copied(config_dir)
+    _checked_copy(config_dir)
+    auth = get_settings_service().auth_settings
+    monkeypatch.setattr(auth, "TOKEN_SIGNING_KEY", SecretStr(signing_key))
+    # The secret key signed this session's token, so it verifies as a token-signing fallback, as the runbook lists it.
+    monkeypatch.setattr(auth, "TOKEN_SIGNING_KEY_FALLBACKS", auth.SECRET_KEY)
+
+    response = await client.get("api/v1/migration", headers=logged_in_headers_super_user)
+
+    names = [setting["name"] for setting in response.json()["start"]["settings"]]
+    assert ("LANGFLOW_TOKEN_SIGNING_KEY" in names) is listed
+    assert _SIGNING_KEY not in response.text
+
+
+@pytest.mark.parametrize("algorithm", ["RS256", "RS512"])
+def test_the_start_settings_list_no_token_signing_key_under_rsa(tmp_path, monkeypatch, algorithm):
+    """RS256 and RS512 ignore the token-signing key, so the new instance is not asked for one."""
+    monkeypatch.delenv("PGVECTOR_CONNECTION_STRING", raising=False)
+    auth = AuthSettings(CONFIG_DIR=str(tmp_path), ALGORITHM=algorithm)
+    auth.TOKEN_SIGNING_KEY = SecretStr(_SIGNING_KEY)
+    monkeypatch.setattr(get_settings_service(), "auth_settings", auth)
+    instance = {
+        "database": {"type": "sqlite", "location": None},
+        "files": {"storage": "local", "local": True},
+        "knowledge_bases": {"local": False, "environment_variables": []},
+    }
+
+    settings = migration_module._start_settings(instance, {"steps": {}})
+
+    names = [setting["name"] for setting in settings]
+    assert "LANGFLOW_SECRET_KEY" in names
+    assert "LANGFLOW_TOKEN_SIGNING_KEY" not in names
 
 
 # A store of the server's own does not take the place of the one this move copied the knowledge bases into.

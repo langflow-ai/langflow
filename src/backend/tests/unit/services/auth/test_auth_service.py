@@ -34,6 +34,7 @@ from langflow.services.auth.service import AuthService
 from langflow.services.database.models.api_key.crud import ApiKeyAuthResult, hash_api_key
 from langflow.services.database.models.api_key.model import ApiKey
 from langflow.services.database.models.user.model import User
+from langflow.services.secrets import formats
 from lfx.services.settings.auth import AuthSettings
 from lfx.services.settings.constants import DEFAULT_SUPERUSER, LEGACY_DEFAULT_SUPERUSER_PASSWORD
 from pydantic import SecretStr
@@ -577,6 +578,20 @@ def test_encrypt_and_decrypt_api_key_roundtrip(auth_service: AuthService):
     assert decrypted == api_key
 
 
+@pytest.mark.parametrize(
+    ("secret_key_mode", "written_format"), [("derived", formats.AES_256_GCM), ("legacy", formats.FERNET)]
+)
+def test_encrypt_api_key_round_trip(auth_settings, auth_service: AuthService, secret_key_mode, written_format):
+    """encrypt_api_key writes the format the mode selects, and decrypt_api_key opens it."""
+    auth_settings.SECRET_KEY_MODE = secret_key_mode
+    api_key = "super-secret-api-key"  # pragma: allowlist secret
+
+    encrypted = auth_service.encrypt_api_key(api_key)
+
+    assert formats.value_format(encrypted) == written_format
+    assert auth_service.decrypt_api_key(encrypted) == api_key
+
+
 def test_add_padding_no_extra_chars_when_divisible_by_4():
     """add_base64_padding must not add characters when length is already a multiple of 4."""
     from langflow.services.auth.utils import add_base64_padding
@@ -666,6 +681,8 @@ def test_short_key_decrypts_legacy_ciphertext_without_using_legacy_key_for_new_w
 
     settings = AuthSettings(CONFIG_DIR=str(tmp_path))
     settings.SECRET_KEY = SecretStr(raw_key)
+    # Legacy mode writes Fernet, so the new value can be checked against both Fernet keys below.
+    settings.SECRET_KEY_MODE = "legacy"  # noqa: S105  # pragma: allowlist secret
     settings_service = SimpleNamespace(
         auth_settings=settings,
         settings=SimpleNamespace(config_dir=str(tmp_path)),

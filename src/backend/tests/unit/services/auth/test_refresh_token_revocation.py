@@ -11,6 +11,7 @@ import jwt
 import pytest
 from fastapi import HTTPException
 from langflow.services.auth.exceptions import InvalidTokenError as AuthInvalidTokenError
+from langflow.services.auth.keyring import verify_jwt
 from langflow.services.auth.refresh_tokens import revoke_refresh_token
 from langflow.services.auth.service import AuthService
 from langflow.services.database.models.auth.refresh_token import RefreshTokenSession
@@ -409,11 +410,7 @@ async def test_equivalent_token_encodings_share_revocation(token_store, revoke_v
         original = (await service.create_user_tokens(user.id, db))["refresh_token"]
         equivalent = original + "="
         assert equivalent != original
-        verification = {
-            "key": settings.auth_settings.SECRET_KEY.get_secret_value(),
-            "algorithms": [settings.auth_settings.ALGORITHM],
-        }
-        assert jwt.decode(original, **verification) == jwt.decode(equivalent, **verification)
+        assert verify_jwt(settings, original) == verify_jwt(settings, equivalent)
         await revoke_refresh_token(equivalent if revoke_variant else original, db, settings)
         await db.commit()
         for token in (original, equivalent):

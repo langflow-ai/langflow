@@ -15,6 +15,7 @@ from langflow.services.auth.mcp_encryption import encrypt_mcp_config
 from langflow.services.auth.service import AuthService
 from langflow.services.database.models import MCPServer
 from langflow.services.deps import get_settings_service, get_storage_service
+from langflow.services.secrets import formats
 from lfx.base.mcp.uvx import mcp_sdk_constraint_args
 from lfx.services.deps import injectable_session_scope
 from lfx.services.settings.auth import AuthSettings
@@ -154,8 +155,8 @@ async def test_post_masks_credentials_and_encrypts_them_at_rest(credential_api):
     assert "mcp-canary" not in response.text
     assert response.json()["headers"]["Authorization"] == MASK
     row = (await session.exec(select(MCPServer).where(MCPServer.user_id == user.id))).one()
-    assert row.config["headers"]["Authorization"].startswith("gAAAAA")
-    assert row.config["env"]["VENDOR_TOKEN"].startswith("gAAAAA")
+    assert formats.looks_like_ciphertext(row.config["headers"]["Authorization"])
+    assert formats.looks_like_ciphertext(row.config["env"]["VENDOR_TOKEN"])
     assert await get_server("secure", user, session, None, None) == CANARY_CONFIG
 
 
@@ -356,7 +357,7 @@ async def test_post_and_patch_encrypt_header_arguments_at_rest(credential_api):
     row = (await session.exec(select(MCPServer).where(MCPServer.user_id == user.id, MCPServer.name == "project"))).one()
     header_index = PROJECT_CONFIG["args"].index("--headers")
     for index in [header_index + 2, header_index + 5]:
-        assert row.config["args"][index].startswith("gAAAAA")
+        assert formats.looks_like_ciphertext(row.config["args"][index])
         assert row.config["args"][index] != PROJECT_CONFIG["args"][index]
     assert "mcp-canary" not in str(row.config)
     assert await get_server("project", user, session, None, None) == PROJECT_CONFIG
@@ -371,7 +372,7 @@ async def test_post_and_patch_encrypt_header_arguments_at_rest(credential_api):
     positions = [index + 2 for index, value in enumerate(rotated["args"]) if value == "--headers"]
     for index in positions:
         if rotated["args"][index]:
-            assert row.config["args"][index].startswith("gAAAAA")
+            assert formats.looks_like_ciphertext(row.config["args"][index])
             assert row.config["args"][index] != rotated["args"][index]
         else:
             assert row.config["args"][index] == ""

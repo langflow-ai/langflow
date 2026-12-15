@@ -15,8 +15,10 @@ import pytest
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from httpx import AsyncClient
+from langflow.services.auth.keyring import secret_key_id
 from langflow.services.auth.utils import _ensure_legacy_fernet_key, ensure_fernet_key
 from langflow.services.deps import get_settings_service
+from langflow.services.secrets.formats import AES_256_GCM, FERNET, v2_key_id, value_format
 from langflow.services.variable.constants import CREDENTIAL_TYPE
 from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.exc import DBAPIError, OperationalError
@@ -159,7 +161,7 @@ class TestShortKeysMatchTheApp:
         assert Fernet(ensure_fernet_key(short_new_key)).decrypt(migrated.encode()) == b"legacy"
 
     def test_writes_only_with_the_current_derivation(self, migrate_module, short_new_key):
-        ciphertext = migrate_module.encrypt_with_key("value", short_new_key).encode()
+        ciphertext = migrate_module.encrypt_with_key("value", short_new_key, FERNET).encode()
 
         assert Fernet(ensure_fernet_key(short_new_key)).decrypt(ciphertext) == b"value"
         with pytest.raises(InvalidToken):
@@ -191,7 +193,7 @@ class TestEncryptDecrypt:
         plaintext = "my-secret-api-key-12345"
         encrypted = migrate_module.encrypt_with_key(plaintext, old_key)
         assert encrypted != plaintext
-        assert encrypted.startswith("gAAAAAB")
+        assert encrypted.startswith("lf:v2:")
 
     def test_decrypt_with_wrong_key_fails(self, migrate_module, old_key, new_key):
         """Decrypting with wrong key should raise an error."""
@@ -1019,6 +1021,41 @@ class TestMigrateEndToEnd:
         # Plaintext values and structural fields are left alone.
         assert config["env"]["PLAIN"] == "not-a-secret"
         assert config["command"] == "uvx"
+
+    def test_migrate_secret_key_script_reads_both_formats_and_keeps_them(
+        self, migrate_module, rotation_db, old_key, new_key
+    ):
+        engine, config_dir, url = rotation_db
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE apikey SET api_key = :k"),
+                {"k": migrate_module.encrypt_with_key("lf-api-key-value", old_key, FERNET)},
+            )
+            conn.execute(
+                text("UPDATE variable SET value = :v"),
+                {"v": migrate_module.encrypt_with_key("variable-secret", old_key, AES_256_GCM)},
+            )
+            # One MCP row holding a value in each format.
+            config = json.loads(conn.execute(text("SELECT config FROM mcp_server")).scalar())
+            config["env"]["API_TOKEN"] = migrate_module.encrypt_with_key("mcp-token", old_key, AES_256_GCM)
+            config["headers"]["Authorization"] = migrate_module.encrypt_with_key("Bearer abc", old_key, FERNET)
+            conn.execute(text("UPDATE mcp_server SET config = :c"), {"c": json.dumps(config)})
+
+        migrate_module.migrate(config_dir, url, old_key=old_key, new_key=new_key)
+
+        with engine.connect() as conn:
+            api_key = conn.execute(text("SELECT api_key FROM apikey")).scalar()
+            variable = conn.execute(text("SELECT value FROM variable")).scalar()
+            config = json.loads(conn.execute(text("SELECT config FROM mcp_server")).scalar())
+        assert value_format(api_key) == FERNET
+        assert migrate_module.decrypt_with_key(api_key, new_key) == "lf-api-key-value"
+        assert value_format(variable) == AES_256_GCM
+        assert v2_key_id(variable) == secret_key_id(new_key)
+        assert migrate_module.decrypt_with_key(variable, new_key) == "variable-secret"
+        assert value_format(config["env"]["API_TOKEN"]) == AES_256_GCM
+        assert migrate_module.decrypt_with_key(config["env"]["API_TOKEN"], new_key) == "mcp-token"
+        assert value_format(config["headers"]["Authorization"]) == FERNET
+        assert migrate_module.decrypt_with_key(config["headers"]["Authorization"], new_key) == "Bearer abc"
 
     def test_mcp_value_under_another_key_rolls_back(self, migrate_module, rotation_db, old_key, new_key):
         engine, config_dir, url = rotation_db

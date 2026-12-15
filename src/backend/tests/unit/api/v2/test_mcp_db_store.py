@@ -20,6 +20,7 @@ import langflow.services.database.models  # noqa: F401  (register SQLModel table
 import pytest
 from langflow.api.v2.mcp import get_server, get_server_for_execution, get_server_list, update_server
 from langflow.services.database.models import MCPServer
+from langflow.services.secrets import formats
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel, select
@@ -203,7 +204,7 @@ async def test_secrets_encrypted_at_rest(client):  # noqa: ARG001  (boots servic
             row = (await session.exec(select(MCPServer).where(MCPServer.user_id == user.id))).first()
             stored = row.config["headers"]["Authorization"]
             assert stored != "Bearer SECRET-TOKEN", "header stored in plaintext!"
-            assert stored.startswith("gAAAAA"), f"expected Fernet ciphertext, got {stored[:12]}"
+            assert formats.looks_like_ciphertext(stored), f"expected ciphertext, got {stored[:12]}"
 
             # Read path decrypts back to a runnable value.
             got = await get_server("secure", user, session, None, None)
