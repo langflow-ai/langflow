@@ -17,6 +17,7 @@ import {
   lineageOf,
   openRunBlockedKeyOf,
 } from "./event-helpers";
+import TriggerEventSampleBadge from "./TriggerEventSampleBadge";
 import TriggerEventStateBadge from "./TriggerEventStateBadge";
 import TriggerPayloadTree from "./TriggerPayloadTree";
 
@@ -70,6 +71,9 @@ export function TriggerEventDetail({
             {eventTitleOf(event, t).title}
           </h3>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {event.id === trigger.sample_event_id && (
+              <TriggerEventSampleBadge />
+            )}
             {time !== null && (
               <time dateTime={new Date(time).toISOString()}>
                 {formatDateTime(time, i18n.language)}

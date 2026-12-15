@@ -2,7 +2,11 @@ import { expect, type LangflowPage } from "../fixtures";
 import { adjustScreenView } from "./adjust-screen-view";
 import { awaitBootstrapTest } from "./await-bootstrap-test";
 import { TIMEOUTS } from "./constants/timeouts";
-import { buildMockTrigger, type TriggerMockServer } from "./trigger-mocks";
+import {
+  buildMockTrigger,
+  type MockTrigger,
+  type TriggerMockServer,
+} from "./trigger-mocks";
 
 /** The search box mounts before it takes input, so wait until the text sticks. */
 export async function searchPalette(page: LangflowPage, query: string) {
@@ -25,14 +29,63 @@ export async function placeScheduleTrigger(
   server: TriggerMockServer,
   { triggerId, flowName }: { triggerId: string; flowName: string },
 ) {
+  return placeTrigger(page, server, {
+    search: "schedule",
+    component: "schedule",
+    trigger: { id: triggerId, flow_name: flowName },
+  });
+}
+
+/**
+ * Adds the Inbound Webhook trigger, already on, the way a saved flow comes
+ * back once its trigger is enabled. Unlike a schedule it receives real
+ * events, so it can listen for one. Returns the canvas node.
+ */
+export async function placeWebhookTrigger(
+  page: LangflowPage,
+  server: TriggerMockServer,
+  {
+    triggerId,
+    flowName,
+    ...overrides
+  }: { triggerId: string; flowName: string } & Partial<MockTrigger>,
+) {
+  return placeTrigger(page, server, {
+    search: "webhook",
+    component: "inbound-webhook",
+    trigger: {
+      id: triggerId,
+      flow_name: flowName,
+      name: "Inbound Webhook",
+      kind: "inbound_webhook",
+      config: {},
+      state: "active",
+      ...overrides,
+    },
+  });
+}
+
+async function placeTrigger(
+  page: LangflowPage,
+  server: TriggerMockServer,
+  {
+    search,
+    component,
+    trigger,
+  }: {
+    search: string;
+    component: string;
+    trigger: Partial<MockTrigger> & Pick<MockTrigger, "id">;
+  },
+) {
   // The delayed assistant onboarding popover would consume the badge's Escape.
   await page.addInitScript(() => {
     localStorage.setItem("langflow-assistant-discovered", "true");
   });
   await awaitBootstrapTest(page);
   await page.getByTestId("blank-flow").click();
-  await searchPalette(page, "schedule");
-  await page.getByTestId("add-component-button-schedule").click();
+  await searchPalette(page, search);
+  await page.getByTestId(`add-component-button-${component}`).click();
   await adjustScreenView(page);
 
   const node = page.locator(".react-flow__node").first();
@@ -48,9 +101,8 @@ export async function placeScheduleTrigger(
 
   server.upsert(
     buildMockTrigger({
-      id: triggerId,
+      ...trigger,
       flow_id: flowId!,
-      flow_name: flowName,
       node_id: nodeId!,
     }),
   );

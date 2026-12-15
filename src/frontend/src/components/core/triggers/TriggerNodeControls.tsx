@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
   useGetConnections,
@@ -11,6 +12,7 @@ import {
   useEnableTriggerMutation,
 } from "@/controllers/API/queries/triggers";
 import useAlertStore from "@/stores/alertStore";
+import { openTriggerEvents } from "@/stores/triggerInspectorStore";
 import { BlockableButton } from "./BlockableButton";
 import { isTriggerEnabled } from "./helpers/trigger-enabled";
 import { triggerRefusalText } from "./helpers/trigger-error-text";
@@ -19,13 +21,15 @@ import {
   blockedReasonKey,
 } from "./helpers/trigger-presentation";
 import { useNodeTrigger } from "./hooks/use-node-trigger";
+import TriggerListenControl from "./TriggerListenControl";
 import WebhookIngressPanel from "./WebhookIngressPanel";
 
 /**
  * Trigger node body: the Enabled switch (enable/disable) and, for a source
  * that runs with a user connection, the B9 "Allow background runs" consent
  * for that connection. Consent is explicit and off by default; enabling a
- * trigger never sets it.
+ * trigger never sets it. The node shows capture progress and a shortcut to
+ * the event history. Start listening from the status badge.
  */
 export function TriggerNodeControls({ nodeId }: { nodeId: string }) {
   const { trigger, isLoading } = useNodeTrigger(nodeId);
@@ -208,6 +212,16 @@ function TriggerNodeControlsBody({ trigger }: { trigger: TriggerRead }) {
           )}
         </div>
       )}
+      <TriggerListenControl trigger={trigger} />
+      <Button
+        variant="ghost"
+        size="xs"
+        className="min-h-7 self-start px-2 text-xs"
+        onClick={() => openTriggerEvents(trigger.id)}
+        data-testid="trigger-node-view-events"
+      >
+        {t("triggers.actions.view_events")}
+      </Button>
     </div>
   );
 }

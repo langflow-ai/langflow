@@ -428,10 +428,12 @@ describe("SidebarDraggableComponent", () => {
 
       render(<SidebarDraggableComponent {...propsWithDisabled} />);
 
-      expect(screen.getAllByTestId("tooltip")[0]).toHaveAttribute(
-        "data-content",
-        "This component is disabled",
-      );
+      expect(
+        screen
+          .getAllByTestId("tooltip")
+          .map((tooltip) => tooltip.getAttribute("data-content"))
+          .filter(Boolean),
+      ).toEqual(["This component is disabled"]);
       expect(
         screen.queryByTestId("add-component-button-test-component"),
       ).not.toBeInTheDocument();

@@ -29,13 +29,18 @@ const ACTION_ICON: Record<TriggerUiAction, string> = {
   pause: "Pause",
   resume: "Play",
   test: "Send",
+  listen: "Radio",
+  stop_listening: "CircleStop",
   reconnect: "RefreshCw",
   replay: "RotateCcw",
   rotate_secret: "KeyRound",
   delete: "Trash2",
 };
 
-/** Menu-worthy server actions; test has its own button and replay its drawer. */
+/**
+ * Menu-worthy server actions; test has its own button and replay its drawer.
+ * Listening is a building action, so it stays on the canvas node.
+ */
 const MENU_ACTIONS: readonly TriggerAction[] = [
   "pause",
   "resume",
