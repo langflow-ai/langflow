@@ -179,7 +179,8 @@ The tools come in groups, and only `builder` and `core` load by default, so the 
 | `access` | `create_api_key` | No |
 
 To choose the groups, set `LANGFLOW_MCP_TOOLSETS` in the server's environment to `default`, `all`, or a comma-separated list such as `default,data,evals`.
-An unknown group name stops the server with a message that lists the valid names.
+On the local server, an unknown group name stops the server with a message that lists the valid names.
+`login` is served with any groups, so a server without an API key can still sign in.
 For example, in Claude Code:
 
 ```bash
@@ -194,11 +195,12 @@ A few rules apply to these tools:
 
 * **Undo:** An ordinary save creates no version. The agent calls `save_flow_version` before a large edit, and `restore_flow_version` returns to it. Langflow saves the current state as a new version before it restores. If someone saved the flow after the agent read its versions, the restore fails with a conflict and nothing is overwritten.
 * **Secrets:** `list_variable_names` returns names only. To use a secret, the agent binds a component field to a global variable with the `use_variable` option of `configure_component`, so the value never passes through the agent.
-* **Files:** `upload_file` accepts a local file path only on the local `lfx-mcp` server. Over the HTTP endpoint, it accepts text content instead. Hidden files and folders, such as `.ssh` and `.env`, and private key files are never uploaded.
-* **Evaluations:** The `evals` tools are hidden when the server runs with `LANGFLOW_FEATURE_EVALS=false`. `run_evaluation` starts the run in the background; `get_evaluation_results` reports its progress and scores.
+* **Files:** `upload_file` accepts a local file path only on the local `lfx-mcp` server. Over the HTTP endpoint, it accepts text content instead. Hidden files and folders, such as `.ssh` and `.env`, the application data folders in your home folder (`Library` on macOS, except cloud drives, and `AppData` on Windows), and private key files are never uploaded.
+* **Schedules:** If Langflow refuses a schedule, `schedule_flow` removes the Schedule node it added, so the flow is unchanged and you can try again.
+* **Evaluations:** The `evals` tools are hidden when the server runs with `LANGFLOW_FEATURE_EVALS=false`. The local server checks this when it starts; if it cannot reach Langflow then, the tools stay listed and their calls fail. `run_evaluation` starts the run in the background; `get_evaluation_results` reports its progress and scores.
 * **API keys:** `create_api_key` creates a key that always expires, from 1 to 365 days, and returns it once. Claude Code asks you before every call. The tool is available only on the local `lfx-mcp` server, not over the HTTP endpoint.
 
-The HTTP endpoint at `/api/v1/agentic/mcp` serves the same groups. There, the Langflow server's own `LANGFLOW_MCP_TOOLSETS` value decides which groups it serves.
+The HTTP endpoint at `/api/v1/agentic/mcp` serves the same groups. There, the Langflow server's own `LANGFLOW_MCP_TOOLSETS` value decides which groups it serves, and an unknown group name logs a warning and serves the default groups.
 
 ## See also
 

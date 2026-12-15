@@ -102,6 +102,11 @@ Feature: Workspace access for agents
     When the agent calls pause_trigger
     Then the trigger is paused and the node stays
 
+  Scenario: A refused schedule leaves the flow unchanged
+    When the agent calls schedule_flow with cron "99 99 * * *"
+    Then the call fails with Langflow's reason
+    And the flow has no Schedule Trigger node, so a retry works
+
   Scenario: Eval tools follow the evals flag
     Given the server runs with LANGFLOW_FEATURE_EVALS=false
     Then create_dataset, run_evaluation and get_evaluation_results are not listed
@@ -127,7 +132,7 @@ Feature: Workspace access for agents
   Scenario: The Assistant proposes an API key
     When the person asks the Assistant for an API key
     Then an action card appears and no key exists yet
-    When the person clicks Create Key
+    When the person clicks Create key
     Then the key is shown once in the card and never sent to the model
 ```
 
@@ -173,7 +178,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 | Tool | Group | REST calls | Hints |
 |---|---|---|---|
 | `create_project` | core | `POST /api/v1/projects/` | write |
-| `save_flow_version` | core | `POST /api/v1/flows/{id}/versions/` | write |
+| `save_flow_version` | core | `POST /api/v1/flows/{id}/versions/` | write, destructive (prunes versions past the per-flow limit) |
 | `list_flow_versions` | core | `GET /api/v1/flows/{id}`, `GET .../versions/` | read-only |
 | `restore_flow_version` | core | `POST .../versions/{vid}/activate` with `If-Match` | destructive |
 | `get_flow_trace` | core | `GET /api/v1/monitor/traces`, `GET .../{trace_id}` | read-only |
@@ -182,9 +187,9 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 | `upload_file` | data | `GET /api/v1/config`, `POST /api/v2/files`; attach: `GET`/`PATCH /flows/{id}` | write |
 | `list_files` | data | `GET /api/v2/files` | read-only |
 | `read_file` | data | `GET /api/v2/files/{id}` (streamed, capped) | read-only |
-| `create_knowledge_base` | data | `POST /api/v1/knowledge_bases/`, `POST .../{kb}/ingest` | write |
+| `create_knowledge_base` | data | `POST /api/v1/knowledge_bases/`, `POST .../{kb}/ingest` | write, open world (embedding provider) |
 | `get_knowledge_base` | data | `GET .../{kb}`, `GET .../{kb}/runs` | read-only |
-| `schedule_flow` | automation | add + configure a `ScheduleTrigger` node, `GET /triggers`, `POST /triggers/{id}/enable` | write |
+| `schedule_flow` | automation | add + configure a `ScheduleTrigger` node, `GET /triggers`, `POST /triggers/{id}/enable`; removes the node again when Langflow refuses the schedule | write, open world |
 | `list_triggers` | automation | `GET /api/v1/triggers` | read-only |
 | `pause_trigger` | automation | `POST /api/v1/triggers/{id}/disable` | idempotent write |
 | `create_dataset` | evals | `POST /api/v1/datasets/`, `POST .../{id}/items` | write |
@@ -194,7 +199,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 
 `configure_component` gains an optional `use_variable` (`{field: variable_name}`) and accepts `params` or `use_variable`.
 
-**Limits:** `read_file` windows of at most 40,000 characters with `next_offset`; uploads checked against the server's `max_file_size_upload` before reading; at most 20 files per knowledge base call; trace text clipped (400 characters concise, 1,500 detailed); dataset calls take 1–200 items.
+**Limits:** `read_file` windows of at most 40,000 characters with `next_offset`, over the first 8 MB of a file; uploads checked against the server's `max_file_size_upload` before reading, and a knowledge base call's files together too; at most 20 files per knowledge base call; knowledge base names follow the server's rule (3+ characters, no `/`, `\`, NUL, `.` or `..`) and chunks are checked before anything is created (size 1–10,000, overlap 0–5,000 and not above the size); trace text clipped (400 characters concise, 1,500 detailed), at most 100 steps and 100 failed step names, failures found at any depth; dataset calls take 1–200 items.
 
 **Error handling**
 
@@ -212,7 +217,9 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 
 - Read tools: `get_flow_trace`, `list_flow_versions`, `list_models`, `list_files`, `get_knowledge_base`, bound to a loopback client by `/assist/stream` and `/assist/run`.
 - Action tools: `propose_new_flow`, `propose_restore`, `propose_api_key`, emitting `action_proposal` SSE events.
-- `get_flow_trace` skips the Assistant's own runs (`Assistant Flow`, `translation_flow.py`), which Langflow records under the flow being edited.
+- `get_flow_trace` skips the Assistant's own runs (`Assistant Flow`, `translation_flow.py`, `flow_builder_assistant`), which Langflow records under the flow being edited. It looks through up to 200 of the flow's latest traces for a run of the flow itself.
+- `propose_new_flow` refuses a spec that changes a component's code: the card lists component types, not code. `propose_api_key` names keys `langflow-assistant: <label> (<UTC date>)`, and the card says the key has the account's full access.
+- A workspace turn takes a restore point first, like a build turn: it keeps the canvas tools, and reads traces and files written by others.
 
 **Naming rule:** after release, a tool name does not change. A rename keeps the old name as a deprecated alias.
 
@@ -220,7 +227,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 
 ## 7. Observability
 
-- **Telemetry:** every `lfx-mcp` tool call reports the tool name, success and duration to Segment unless `DO_NOT_TRACK` is set. No arguments or results are sent.
+- **Telemetry:** every `lfx-mcp` tool call reports the tool name, success, duration and error type to Segment unless `DO_NOT_TRACK` is set. No arguments or results are sent.
 - **Logs:** `lfx-mcp: server config unavailable at startup` (debug) when evals cannot be checked; `assistant <tool> failed: <ExceptionType>` (warning) from workspace tools; HTTP mount warning on a bad `LANGFLOW_MCP_TOOLSETS`.
 - **Metrics and alert thresholds:** TBD. No new metric is emitted.
 
@@ -282,9 +289,10 @@ C4Container
 
 | Platform | Status |
 |---|---|
-| macOS, Linux | Supported; validated live on macOS against SQLite |
+| macOS, Linux | Supported; validated live on macOS against SQLite and PostgreSQL 17 |
 | Windows | Supported by design: paths use `pathlib`, hidden-file checks use `Path.parts`, text is UTF-8. Live validation on Windows is in progress |
-| Docker, Desktop | The tools only call the REST API by URL, so they behave the same |
+| Docker, Desktop | The tools only call the REST API by URL, so they behave the same; validated live against the `full` image with PostgreSQL |
+| Kubernetes | Validated live on kind with two replicas behind a Service: the HTTP endpoint is stateless, so calls can land on any pod. Files and local Chroma knowledge bases live on a pod's disk, so with more than one replica the file and knowledge base tools need shared storage (S3 storage or a shared volume), as uploads in the UI do |
 | `lfx serve` | Not applicable: it has no projects, versions, files, knowledge, triggers or evals API |
 
 CI covers the new code with the `lfx` MCP unit suite, the HTTP mount tests, the Assistant suite, Jest (action card and hook) and a Playwright spec (`assistant-action-cards.spec.ts`).
