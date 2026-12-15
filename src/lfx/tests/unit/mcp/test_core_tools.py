@@ -422,7 +422,12 @@ async def test_a_flow_named_like_the_assistant_still_finds_its_own_runs(fake: Fa
     from lfx.mcp.tools.traces import get_flow_trace
 
     fake.on("GET", f"/flows/{FLOW}", {"id": FLOW, "name": "Assistant Flow"})
-    fake.on("GET", "/monitor/traces", {"traces": [{"id": TRACE, "name": f"Assistant Flow - {FLOW}"}]})
+    traces = [
+        {"id": "classifier-run", "name": f"translation_flow.py - {FLOW}"},
+        {"id": "builder-run", "name": f"flow_builder_assistant - {FLOW}"},
+        {"id": TRACE, "name": f"Assistant Flow - {FLOW}"},
+    ]
+    fake.on("GET", "/monitor/traces", {"traces": traces})
     fake.on("GET", f"/monitor/traces/{TRACE}", _trace(FLOW))
     async with client_scope(fake):
         result = await get_flow_trace(FLOW)

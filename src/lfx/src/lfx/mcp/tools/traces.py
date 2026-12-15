@@ -115,31 +115,31 @@ def _failed_names(spans: list[dict[str, Any]], depth: int = 0) -> list[str]:
     return names
 
 
-def _is_assistant_run(trace: dict[str, Any], flow_id: str) -> bool:
-    name = str(trace.get("name") or "").removesuffix(f" - {flow_id}")
-    return name in _ASSISTANT_RUN_NAMES
+def _run_name(trace: dict[str, Any], flow_id: str) -> str:
+    return str(trace.get("name") or "").removesuffix(f" - {flow_id}")
 
 
-async def _named_like_an_assistant_run(flow_id: str) -> bool:
-    """A flow can carry the Assistant's run name itself; its runs then look like the Assistant's."""
+async def _assistant_run_names(flow_id: str) -> frozenset[str]:
+    """The Assistant's run names, minus the flow's own: a flow can carry one of them as its name."""
     try:
         flow = await _get_client().get(f"/flows/{flow_id}")
     except (LangflowAPIError, RuntimeError):
-        return False
-    return str((flow or {}).get("name") or "") in _ASSISTANT_RUN_NAMES
+        return _ASSISTANT_RUN_NAMES
+    return _ASSISTANT_RUN_NAMES - {str((flow or {}).get("name") or "")}
 
 
 async def _latest_trace_id(flow_id: str) -> str:
-    skip_assistant_runs: bool | None = None
+    skipped: frozenset[str] | None = None
     for page in range(1, _TRACE_PAGES + 1):
         params = {"flow_id": flow_id, "page": page, "size": _TRACE_PAGE_SIZE}
         listing = await call_api(_get_client().get("/monitor/traces", params=params))
         traces = listing.get("traces", []) if isinstance(listing, dict) else []
         for trace in traces:
-            if _is_assistant_run(trace, flow_id):
-                if skip_assistant_runs is None:
-                    skip_assistant_runs = not await _named_like_an_assistant_run(flow_id)
-                if skip_assistant_runs:
+            name = _run_name(trace, flow_id)
+            if name in _ASSISTANT_RUN_NAMES:
+                if skipped is None:
+                    skipped = await _assistant_run_names(flow_id)
+                if name in skipped:
                     continue
             return trace["id"]
         if len(traces) < _TRACE_PAGE_SIZE:

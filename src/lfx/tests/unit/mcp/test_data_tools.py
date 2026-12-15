@@ -220,6 +220,7 @@ async def test_files_over_the_server_limit_are_refused_before_upload(fake: FakeL
         "//fileserver/share/notes.txt",
         "/\\fileserver\\share\\notes.txt",
         "\\/fileserver/share/notes.txt",
+        "\\??\\UNC\\fileserver\\share\\notes.txt",
     ],
 )
 @pytest.mark.usefixtures("local_server")

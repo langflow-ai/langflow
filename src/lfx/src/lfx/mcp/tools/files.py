@@ -12,7 +12,7 @@ import mimetypes
 import os
 import re
 import unicodedata
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
 from pydantic import Field
@@ -60,7 +60,7 @@ def _below_home(resolved: Path) -> list[str]:
     """
     try:
         home = Path.home().stat()
-    except OSError:
+    except (OSError, RuntimeError):
         return []
     for ancestor in resolved.parents:
         try:
@@ -80,7 +80,8 @@ def _in_app_data(resolved: Path) -> bool:
 
 def local_file(path: str) -> Path:
     # Resolving a UNC path already opens an SMB connection, which can send the user's credentials.
-    if path.startswith(("\\\\", "//")) or PureWindowsPath(path).drive.startswith(("\\\\", "//")):
+    # Either slash, and the raw NT prefix \??\ that Python 3.11 and 3.12 pass straight to Windows.
+    if path.replace("/", "\\").startswith(("\\\\", "\\??\\")):
         msg = "Refusing a network (UNC) or device path; copy the file to this machine first"
         raise ToolInputError(msg)
     try:
