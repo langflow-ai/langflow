@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from lfx.mcp.server import client_scope
 from lfx.mcp.tools._common import ToolCallError, ToolInputError, clip, describe_api_error, require_uuid
@@ -219,6 +221,45 @@ async def test_long_traces_are_capped_but_still_name_every_failed_step(fake: Fak
     assert len(result["steps"]) == 100
     assert result["steps_truncated"] is True
     assert result["failed_steps"] == ["Step 140"]
+
+
+async def test_a_huge_detailed_trace_stays_small_and_still_lists_every_step(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.traces import get_flow_trace
+
+    big = "x" * 50_000
+    spans = [
+        {
+            "name": f"Step {i}",
+            "type": "chain",
+            "status": "error",
+            "error": big,
+            "inputs": {"input_value": big},
+            "outputs": {"message": {"text": big}},
+            "children": [],
+        }
+        for i in range(100)
+    ]
+    fake.on("GET", f"/monitor/traces/{TRACE}", {**_trace(FLOW), "spans": spans})
+    async with client_scope(fake):
+        result = await get_flow_trace(FLOW, trace_id=TRACE, detail="detailed")
+
+    assert len(json.dumps(result)) < 80_000
+    assert [step["name"] for step in result["steps"]] == [f"Step {i}" for i in range(100)]
+    assert all(step["error"] for step in result["steps"])
+    assert "inputs" in result["steps"][0]
+    assert "inputs" not in result["steps"][-1]
+    assert result["details_truncated"] is True
+
+
+async def test_a_small_trace_is_not_marked_truncated(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.traces import get_flow_trace
+
+    fake.on("GET", f"/monitor/traces/{TRACE}", _trace(FLOW))
+    async with client_scope(fake):
+        result = await get_flow_trace(FLOW, trace_id=TRACE, detail="detailed")
+
+    assert "details_truncated" not in result
+    assert result["steps"][0]["inputs"]
 
 
 async def test_detailed_trace_masks_secret_looking_inputs(fake: FakeLangflow) -> None:

@@ -21,6 +21,10 @@ _MAX_DEPTH = 12
 _TRACE_PAGE_SIZE = 50
 _TRACE_PAGES = 4
 _MAX_STEPS = 100
+# Characters of step detail one result may carry; later steps keep only name, status and a short error.
+_STEP_DETAIL_BUDGET = 40_000
+_SLIM_ERROR = 200
+_SLIM_KEYS = ("name", "type", "status", "latency_ms", "depth")
 # The Langflow Assistant records its own runs under the flow it works on; they are not runs of the flow.
 _ASSISTANT_RUN_NAMES = frozenset({"Assistant Flow", "translation_flow.py", "flow_builder_assistant"})
 
@@ -79,6 +83,25 @@ def _steps(spans: list[dict[str, Any]], *, detailed: bool, depth: int = 0) -> li
     return steps
 
 
+def _fit_budget(steps: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    used = 0
+    fitted: list[dict[str, Any]] = []
+    for index, step in enumerate(steps):
+        used += len(json.dumps(step, default=str, ensure_ascii=False))
+        if used > _STEP_DETAIL_BUDGET:
+            fitted.extend(_slim(rest) for rest in steps[index:])
+            return fitted, True
+        fitted.append(step)
+    return fitted, False
+
+
+def _slim(step: dict[str, Any]) -> dict[str, Any]:
+    slim = {key: step[key] for key in _SLIM_KEYS if key in step}
+    if step.get("error"):
+        slim["error"] = clip(str(step["error"]), _SLIM_ERROR)
+    return slim
+
+
 def _failed_names(spans: list[dict[str, Any]], depth: int = 0) -> list[str]:
     """Every failed span at any depth: concise steps stop at depth 1, failures must not."""
     if depth > _MAX_DEPTH:
@@ -132,6 +155,8 @@ async def get_flow_trace(
         flow_id: The flow UUID.
         trace_id: A specific run's trace id. Omit for the latest run.
         detail: "concise" (steps, errors) or "detailed" (adds clipped inputs, outputs, models, tokens).
+            On a long run, later steps keep only their name, status and a short error, and
+            details_truncated is true.
     """
     flow_id = require_uuid(flow_id, "flow_id")
     trace_id = require_uuid(trace_id, "trace_id") if trace_id else await _latest_trace_id(flow_id)
@@ -142,6 +167,7 @@ async def get_flow_trace(
     detailed = detail == "detailed"
     limit = _DETAILED_TEXT if detailed else _CONCISE_TEXT
     steps = _steps(trace.get("spans") or [], detailed=detailed)
+    fitted, details_truncated = _fit_budget(steps[:_MAX_STEPS])
     failed = _failed_names(trace.get("spans") or [])
     return {
         "trace_id": trace_id,
@@ -154,6 +180,7 @@ async def get_flow_trace(
         "output": _as_text(trace.get("output"), limit),
         "failed_steps": failed[:_MAX_STEPS],
         **({"total_failed_steps": len(failed)} if len(failed) > _MAX_STEPS else {}),
-        "steps": steps[:_MAX_STEPS],
+        "steps": fitted,
         **({"steps_truncated": True, "total_steps": len(steps)} if len(steps) > _MAX_STEPS else {}),
+        **({"details_truncated": True} if details_truncated else {}),
     }
