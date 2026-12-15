@@ -10,9 +10,41 @@ from typing import Any, Literal
 
 from lfx.mcp.server import _get_client, _tracked, mcp
 from lfx.mcp.tool_meta import tool_kwargs
-from lfx.mcp.tools._common import ToolInputError, call_api
+from lfx.mcp.tools._common import ToolCallError, ToolInputError, call_api
 
 _MODEL_TYPES = {"llm": "llm", "embeddings": "embeddings"}
+_ENABLED_MODELS = "/models/enabled_models"
+
+
+async def _fetch_enabled_models() -> dict[str, Any] | None:
+    """The user's model on/off map, or None when it cannot be read and every model stays listed."""
+    try:
+        enabled = await call_api(_get_client().get(_ENABLED_MODELS))
+    except (ToolCallError, RuntimeError):
+        return None
+    return enabled if isinstance(enabled, dict) else None
+
+
+def _provider_switches(enabled: dict[str, Any] | None, entry: dict[str, Any], model_type: str) -> dict[str, Any] | None:
+    """The provider's on/off map read as the model picker reads it, or None to keep every model.
+
+    The server marks every model of a provider without credentials off, so only set-up providers are filtered.
+    """
+    if not enabled or not entry.get("is_configured"):
+        return None
+    provider = entry.get("provider")
+    typed = (enabled.get("enabled_models_by_type") or {}).get(provider)
+    if typed is not None:
+        return typed.get(model_type) or {}
+    return (enabled.get("enabled_models") or {}).get(provider)
+
+
+def _model_rows(entry: dict[str, Any], switches: dict[str, Any] | None) -> list[dict[str, Any]]:
+    return [
+        {"name": model.get("model_name"), "tool_calling": bool((model.get("metadata") or {}).get("tool_calling"))}
+        for model in entry.get("models") or []
+        if switches is None or switches.get(model.get("model_name")) is True
+    ]
 
 
 async def fetch_variable_names() -> list[dict[str, Any]]:
@@ -55,14 +87,12 @@ async def list_models(
         everything = await call_api(_get_client().get("/models", params={"model_type": params["model_type"]}))
         wanted = provider.strip().casefold()
         catalog = [entry for entry in everything or [] if str(entry.get("provider") or "").casefold() == wanted]
+    enabled = await _fetch_enabled_models() if catalog else None
     providers = []
     for entry in catalog or []:
         if configured_only and not entry.get("is_configured"):
             continue
-        models = [
-            {"name": model.get("model_name"), "tool_calling": bool((model.get("metadata") or {}).get("tool_calling"))}
-            for model in entry.get("models") or []
-        ]
+        models = _model_rows(entry, _provider_switches(enabled, entry, params["model_type"]))
         providers.append(
             {"provider": entry.get("provider"), "configured": bool(entry.get("is_configured")), "models": models}
         )

@@ -271,6 +271,19 @@ def _text_encoding(content_type: str, head: bytes) -> str | None:
     return None
 
 
+def _decode_text(body: bytes, encoding: str, *, truncated: bool) -> tuple[str, str]:
+    """Decode the body; text without a byte order mark that is not UTF-8 is read as Windows-1252."""
+    if encoding != "utf-8":
+        return body.decode(encoding, errors="replace"), encoding
+    try:
+        return body.decode("utf-8"), encoding
+    except UnicodeDecodeError as exc:
+        # The byte budget can cut the last character of a longer file in half.
+        if truncated and exc.start >= len(body) - 3:
+            return body.decode("utf-8", errors="replace"), encoding
+    return body.decode("cp1252", errors="replace"), "cp1252"
+
+
 @mcp.tool(**tool_kwargs("read_file"))
 @_tracked
 async def read_file(
@@ -296,13 +309,15 @@ async def read_file(
     encoding = _text_encoding(content_type, body)
     if encoding is None:
         return {"file_id": file_id, "content_type": content_type or None, "binary": True, "bytes_read": len(body)}
-    text = body.decode(encoding, errors="replace")
+    text, encoding = _decode_text(body, encoding, truncated=truncated)
     page = text[offset : offset + max_chars]
     if not page and truncated:
         msg = f"This tool reads only the first {_MAX_READ_BYTES // _MB} MB of a file; offset {offset} is past that"
         raise ToolInputError(msg)
     has_more = truncated or offset + max_chars < len(text)
     result: dict[str, Any] = {"file_id": file_id, "content_type": content_type or None, "offset": offset, "text": page}
+    if encoding == "cp1252":
+        result["encoding"] = encoding
     if has_more:
         result["next_offset"] = offset + len(page)
     return result
