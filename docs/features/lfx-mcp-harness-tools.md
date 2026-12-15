@@ -82,7 +82,9 @@ The client method `LangflowClient.get_file` returns the response of a file downl
 
 `update_project_config` takes top-level keys. Each key replaces the saved value, and a `null` value removes the key. Keys that the call does not name stay as they are.
 
-The server owns `project_config`. MCP keeps no copy between calls. If another writer saves between the read and the save, the last write wins. A server route that composes and saves in one transaction would close that gap, but it would add a route.
+`update_project_config` and `bind_slots` send the config they read as `expected_project_config`, or `null` when the project has no saved config. If the saved config changes before the write, a server that checks this field returns `409` without applying the edit. Servers that ignore the field can still overwrite concurrent changes.
+
+Neither tool retries automatically. Use `get_project` to see what changed before you retry. A retry reads the latest config and reapplies your edit, which can replace a concurrent change to the same key or binding.
 
 ## Errors
 

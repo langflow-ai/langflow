@@ -22,15 +22,13 @@ def _summary(project: dict) -> dict[str, Any]:
 
 
 async def _write_project_config(project_id: str, transform: Callable[[dict], dict]) -> dict[str, Any]:
-    """Save ``transform`` of the saved config, whole.
-
-    A save replaces ``project_config``, so a partial config would unbind every field it left out.
-    A write between this read and the save is lost; the last write wins.
-    """
     client = _get_client()
     project = await client.get(f"/projects/{project_id}")
-    config = transform(project.get("project_config") or {})
-    saved = await client.patch(f"/projects/{project_id}", json_data={"project_config": config})
+    expected_config = project.get("project_config")
+    saved = await client.patch(
+        f"/projects/{project_id}",
+        json_data={"project_config": transform(expected_config or {}), "expected_project_config": expected_config},
+    )
     return {key: saved[key] for key in SAVE_SUMMARY}
 
 
