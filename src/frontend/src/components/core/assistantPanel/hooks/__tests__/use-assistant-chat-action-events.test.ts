@@ -146,4 +146,27 @@ describe("useAssistantChat — action_proposal handler", () => {
       ["p-b", "pending"],
     ]);
   });
+
+  it("should_ignore_a_proposal_with_an_unknown_kind_or_no_payload", async () => {
+    const { result } = renderHook(() => useAssistantChat());
+    await act(async () => {
+      await result.current.handleSend("create an api key", TEST_MODEL);
+    });
+
+    act(() => {
+      capturedCallbacks?.onActionProposal({
+        ...makeProposal({ id: "p-x" }),
+        kind: "delete_everything" as AgenticActionProposalEvent["kind"],
+      });
+      capturedCallbacks?.onActionProposal({
+        ...makeProposal({ id: "p-y" }),
+        payload: null as unknown as Record<string, unknown>,
+      });
+    });
+
+    const assistant = result.current.messages.find(
+      (m) => m.role === "assistant",
+    );
+    expect(assistant?.actionProposals ?? []).toEqual([]);
+  });
 });

@@ -1,8 +1,9 @@
 import { Check, Copy, FilePlus, KeyRound, RotateCcw } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { createApiKey } from "@/controllers/API";
+import { isAgenticActionKind } from "@/controllers/API/queries/agentic/types";
 import {
   type IPostAddFlow,
   usePostAddFlow,
@@ -32,6 +33,12 @@ function asNumber(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
+function asTextList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
 /**
  * An action the assistant proposed outside the open canvas. Nothing runs until
  * the person clicks: the click calls the REST API with their own session, so a
@@ -52,7 +59,10 @@ export function AssistantActionCard({
   const [createdFlowId, setCreatedFlowId] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const { copy, isCopied } = useCopyToClipboard();
-  const { kind, payload, status } = proposal;
+  const resultRef = useRef<HTMLParagraphElement>(null);
+  const acted = useRef(false);
+  const { kind, status } = proposal;
+  const payload = proposal.payload ?? {};
   const folderId = currentFlow?.folder_id ?? "";
   // Session history is shared across flows, so a restore card can outlive the flow it was made for.
   const isOtherFlow =
@@ -68,6 +78,11 @@ export function AssistantActionCard({
       detail: t("assistant.action.createFlow.detail", {
         count: asNumber(payload.node_count),
       }),
+      note: asTextList(payload.node_types).length
+        ? t("assistant.action.createFlow.components", {
+            types: asTextList(payload.node_types).join(", "),
+          })
+        : "",
       button: t("assistant.action.createFlow.button"),
     },
     restore_flow_version: {
@@ -76,6 +91,7 @@ export function AssistantActionCard({
         version: asNumber(payload.version_number),
       }),
       detail: asText(payload.description),
+      note: "",
       button: t("assistant.action.restore.button"),
     },
     create_api_key: {
@@ -83,13 +99,25 @@ export function AssistantActionCard({
       title: t("assistant.action.apiKey.title"),
       detail: t("assistant.action.apiKey.detail", {
         name: asText(payload.name),
-        days: asNumber(payload.expires_in_days),
+        count: asNumber(payload.expires_in_days),
       }),
+      note: t("assistant.action.apiKey.fullAccess"),
       button: t("assistant.action.apiKey.button"),
     },
   }[kind];
 
+  // Focus follows the person's action to its result, so it never drops to the page.
+  useEffect(() => {
+    if (
+      acted.current &&
+      (status !== "pending" || createdKey || createdFlowId)
+    ) {
+      resultRef.current?.focus();
+    }
+  }, [status, createdKey, createdFlowId]);
+
   const run = async () => {
+    acted.current = true;
     setIsRunning(true);
     try {
       if (kind === "create_flow") {
@@ -127,6 +155,16 @@ export function AssistantActionCard({
     }
   };
 
+  if (!isAgenticActionKind(kind) || !content) return null;
+
+  const resultText =
+    status === "dismissed"
+      ? t("assistant.action.dismissed")
+      : createdKey
+        ? t("assistant.action.apiKey.shownOnce")
+        : status === "done" || createdFlowId
+          ? t("assistant.action.done")
+          : "";
   const Icon = content.icon;
   return (
     <section
@@ -142,6 +180,9 @@ export function AssistantActionCard({
       </div>
       {content.detail && (
         <p className="text-muted-foreground">{content.detail}</p>
+      )}
+      {content.note && status === "pending" && (
+        <p className="text-muted-foreground">{content.note}</p>
       )}
       {status === "pending" && isOtherFlow && (
         <p className="text-muted-foreground">
@@ -161,24 +202,31 @@ export function AssistantActionCard({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => onResolve("dismissed")}
+            onClick={() => {
+              acted.current = true;
+              onResolve("dismissed");
+            }}
             disabled={isRunning}
           >
             {t("assistant.action.dismiss")}
           </Button>
         </div>
       )}
-      {status === "dismissed" && (
-        <p className="text-muted-foreground">
-          {t("assistant.action.dismissed")}
-        </p>
-      )}
-      {status === "done" && !createdKey && !createdFlowId && (
-        <p className="flex items-center gap-1.5 text-muted-foreground">
+      <p
+        ref={resultRef}
+        role="status"
+        tabIndex={-1}
+        className={
+          resultText
+            ? "flex w-fit items-center gap-1.5 rounded-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            : "sr-only"
+        }
+      >
+        {resultText && status !== "dismissed" && !createdKey && (
           <Check className="h-3.5 w-3.5" aria-hidden="true" />
-          {t("assistant.action.done")}
-        </p>
-      )}
+        )}
+        {resultText}
+      </p>
       {createdFlowId && (
         <Button
           size="sm"
@@ -195,9 +243,6 @@ export function AssistantActionCard({
       )}
       {createdKey && (
         <div className="flex flex-col gap-1.5">
-          <p className="text-muted-foreground">
-            {t("assistant.action.apiKey.shownOnce")}
-          </p>
           <div className="flex items-center gap-2">
             <input
               readOnly

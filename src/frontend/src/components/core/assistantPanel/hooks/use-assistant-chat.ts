@@ -8,6 +8,7 @@ import {
   type AgenticStepType,
   postAssistStream,
 } from "@/controllers/API/queries/agentic";
+import { isAgenticActionKind } from "@/controllers/API/queries/agentic/types";
 import { usePostValidateComponentCode } from "@/controllers/API/queries/nodes/use-post-validate-component-code";
 import { BASE_URL_API } from "@/customization/config-constants";
 import { handleBlockedSave } from "@/hooks/flows/handle-blocked-save";
@@ -456,6 +457,13 @@ export function useAssistantChat(
             },
             onActionProposal: (event) => {
               // The card runs the action on the person's click; the agent never does.
+              if (
+                !isAgenticActionKind(event.kind) ||
+                typeof event.payload !== "object" ||
+                event.payload === null
+              ) {
+                return;
+              }
               updateMessage(assistantMessageId, (msg) => ({
                 actionProposals: [
                   ...(msg.actionProposals ?? []),

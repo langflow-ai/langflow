@@ -204,4 +204,91 @@ describe("AssistantActionCard", () => {
 
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it("should_render_nothing_for_an_unknown_kind_or_a_missing_payload", () => {
+    const { container } = render(
+      <AssistantActionCard
+        proposal={proposal({
+          kind: "nope" as AssistantActionProposal["kind"],
+        })}
+        onResolve={jest.fn()}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+
+    render(
+      <AssistantActionCard
+        proposal={proposal({
+          payload: undefined as unknown as Record<string, unknown>,
+        })}
+        onResolve={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /^Create flow$/i }),
+    ).toBeVisible();
+  });
+
+  it("should_list_the_component_types_of_a_new_flow", () => {
+    render(
+      <AssistantActionCard
+        proposal={proposal({
+          payload: {
+            name: "Echo",
+            node_count: 2,
+            node_types: ["ChatInput", "ChatOutput"],
+          },
+        })}
+        onResolve={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Components: ChatInput, ChatOutput")).toBeVisible();
+  });
+
+  it("should_say_the_key_has_full_access_and_count_days_correctly", () => {
+    const { rerender } = render(
+      <AssistantActionCard
+        proposal={proposal({
+          kind: "create_api_key",
+          payload: { name: "langflow-assistant: ci", expires_in_days: 1 },
+        })}
+        onResolve={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/expires in 1 day$/)).toBeVisible();
+    expect(screen.getByText(/same access as your account/i)).toBeVisible();
+
+    rerender(
+      <AssistantActionCard
+        proposal={proposal({
+          kind: "create_api_key",
+          payload: { name: "langflow-assistant: ci", expires_in_days: 7 },
+        })}
+        onResolve={jest.fn()}
+      />,
+    );
+    expect(screen.getByText(/expires in 7 days$/)).toBeVisible();
+  });
+
+  it("should_announce_the_result_and_keep_focus_in_the_card", () => {
+    const pending = proposal({ payload: { name: "Echo", node_count: 2 } });
+    const onResolve = jest.fn();
+    const { rerender } = render(
+      <AssistantActionCard proposal={pending} onResolve={onResolve} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    rerender(
+      <AssistantActionCard
+        proposal={{ ...pending, status: "dismissed" }}
+        onResolve={onResolve}
+      />,
+    );
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Dismissed");
+    expect(status).toHaveFocus();
+  });
 });
