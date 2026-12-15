@@ -463,9 +463,14 @@ async def test_copy_database_fails_closed_when_the_fallback_check_raises(
 
 
 async def test_a_copy_other_than_the_database_skips_the_fallback_check(
-    client, logged_in_headers_super_user, config_dir, monkeypatch
+    client, logged_in_headers_super_user, active_super_user, config_dir, monkeypatch
 ):
-    _ready_to_copy(config_dir)
+    # A file copy that is needed and whose earlier copies are done, so the request gets past the step guards.
+    await _three_copies_to_make(config_dir, active_super_user.id)
+    _ran(config_dir)
+    _ran(config_dir, "copy_knowledge_bases", report=MOVED)
+    # Hold back the bucket's keys, so the request stops after the place a fallback check would run and starts no copy.
+    _send_to(monkeypatch, NOWHERE, files={"bucket": "earlier", "prefix": "files", "endpoint_url": None})
     asked = []
 
     async def counted(*_args, **_kwargs):
@@ -474,8 +479,9 @@ async def test_a_copy_other_than_the_database_skips_the_fallback_check(
 
     monkeypatch.setattr(migration_module, "count_values_under_fallback", counted)
 
-    await client.post(RUNS.format("copy_files"), json={}, headers=logged_in_headers_super_user)
+    refused = await client.post(RUNS.format("copy_files"), json={}, headers=logged_in_headers_super_user)
 
+    assert refused.json()["detail"] == {"code": "secrets_missing"}
     assert asked == []
 
 

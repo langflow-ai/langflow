@@ -11,7 +11,7 @@ import jwt
 import pytest
 from fastapi import HTTPException
 from langflow.services.auth.exceptions import InvalidTokenError as AuthInvalidTokenError
-from langflow.services.auth.keyring import verify_jwt
+from langflow.services.auth.keyring import secret_key_id, verify_jwt
 from langflow.services.auth.refresh_tokens import revoke_refresh_token
 from langflow.services.auth.service import AuthService
 from langflow.services.database.models.auth.refresh_token import RefreshTokenSession
@@ -71,6 +71,80 @@ async def test_revocation_survives_new_service_and_database_session(token_store)
         assert rows[0].user_id == user.id
         assert first["refresh_token"] not in str(rows[0].model_dump())
         assert (await restarted.create_refresh_token(second["refresh_token"], db))["access_token"]
+
+
+def _after_rotation(settings: SimpleNamespace, tmp_path) -> SimpleNamespace:
+    """The same instance after a key rotation: a new active key, with the fixture's key as the only fallback."""
+    rotated_dir = tmp_path / "rotated"
+    rotated_dir.mkdir()
+    rotated = AuthSettings(CONFIG_DIR=str(rotated_dir))
+    rotated.SECRET_KEY = SecretStr("test-refresh-revocation-rotated-key")  # pragma: allowlist secret
+    rotated.SECRET_KEY_FALLBACKS = SecretStr(settings.auth_settings.SECRET_KEY.get_secret_value())
+    rotated.AUTO_LOGIN = False
+    return SimpleNamespace(auth_settings=rotated, settings=SimpleNamespace(config_dir=str(rotated_dir)))
+
+
+async def test_refresh_of_a_fallback_signed_token_keeps_the_session_under_the_active_key(token_store, tmp_path):
+    """A refresh token from before the rotation is replaced by tokens the active key signs, for the same session."""
+    engine, settings, user = token_store
+    rotated = _after_rotation(settings, tmp_path)
+    old_id = secret_key_id(settings.auth_settings.SECRET_KEY.get_secret_value())
+    active_id = secret_key_id(rotated.auth_settings.SECRET_KEY.get_secret_value())
+    async with AsyncSession(engine) as db:
+        old_refresh = (await AuthService(settings).create_user_tokens(user.id, db))["refresh_token"]
+        await db.commit()
+        assert jwt.get_unverified_header(old_refresh)["kid"] == old_id
+        old_claims = verify_jwt(rotated, old_refresh)
+
+        result = await AuthService(rotated).create_refresh_token(old_refresh, db)
+        await db.commit()
+
+    for name, token_type in (("access_token", "access"), ("refresh_token", "refresh")):
+        token = result[name]
+        assert jwt.get_unverified_header(token)["kid"] == active_id
+        # The key from before the rotation, alone, does not verify what the active key signs.
+        with pytest.raises(jwt.InvalidTokenError):
+            verify_jwt(settings, token)
+        claims = verify_jwt(rotated, token)
+        assert claims["sub"] == str(user.id)
+        assert claims["type"] == token_type
+        assert claims["session_version"] == user.session_version
+    assert verify_jwt(rotated, result["refresh_token"])["sid"] == old_claims["sid"]
+
+
+async def test_revoking_a_fallback_signed_token_ends_that_session_only(token_store, tmp_path):
+    """Logout after a rotation revokes the session of a token the old key signed, and no other."""
+    engine, settings, user = token_store
+    rotated = _after_rotation(settings, tmp_path)
+    before = AuthService(settings)
+    async with AsyncSession(engine) as db:
+        target = (await before.create_user_tokens(user.id, db))["refresh_token"]
+        control = (await before.create_user_tokens(user.id, db))["refresh_token"]
+        await db.commit()
+        # A token no configured key signed names no session, so it revokes nothing.
+        unknown = jwt.encode(
+            {**jwt.decode(target, options={"verify_signature": False})},
+            "test-refresh-revocation-unknown-key",  # pragma: allowlist secret
+            algorithm="HS256",
+        )
+        await revoke_refresh_token(unknown, db, rotated)
+        await db.commit()
+        assert (await db.exec(select(RefreshTokenSession).where(RefreshTokenSession.revoked))).all() == []
+
+        await revoke_refresh_token(target, db, rotated)
+        await db.commit()
+
+    after = AuthService(rotated)
+    async with AsyncSession(engine) as db:
+        with pytest.raises(HTTPException) as exc:
+            await after.create_refresh_token(target, db)
+        assert exc.value.status_code == 401
+        revoked = (await db.exec(select(RefreshTokenSession).where(RefreshTokenSession.revoked))).all()
+        target_sid = jwt.decode(target, options={"verify_signature": False})["sid"]
+        assert [row.session_digest for row in revoked] == [
+            hashlib.sha256(f"{user.id}:{target_sid}".encode()).hexdigest()
+        ]
+        assert (await after.create_refresh_token(control, db))["access_token"]
 
 
 @pytest.mark.parametrize("legacy", [False, True])
