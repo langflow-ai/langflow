@@ -45,4 +45,4 @@ async def test_enabled_developer_api_lets_requests_through(client, created_api_k
     # 404 FLOW_NOT_FOUND, never the 403 DEVELOPER_API_DISABLED gate. Asserting the exact
     # 404 (not merely "!= 403") keeps the test from passing on an unrelated 500/401.
     assert execute.status_code == 404, execute.text
-    assert execute.json()["detail"]["code"] == "FLOW_NOT_FOUND"
+    assert execute.json()["code"] == "FLOW_NOT_FOUND"

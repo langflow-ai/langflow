@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timezone
 from uuid import uuid4
 
 import pytest
@@ -165,7 +166,11 @@ async def test_status_created_timestamp_is_stable_across_polls(client, created_a
 
     async with session_scope() as session:
         row = await session.get(Job, UUID(job_id))
-    assert seen.pop() == row.created_timestamp.isoformat()
+    # SQLite returns the stored UTC value without tzinfo; the API must still say it is UTC.
+    created = row.created_timestamp
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    assert seen.pop() == created.isoformat()
 
 
 async def test_background_status_from_job_table_with_vertex_builds_off(client, created_api_key, bg_flow, monkeypatch):

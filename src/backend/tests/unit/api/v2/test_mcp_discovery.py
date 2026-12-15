@@ -129,6 +129,32 @@ async def test_action_count_only_resolves_variables_for_managed_servers(discover
     assert calls["managed"]["url_variables"] == {"REGION": "test-region"}
 
 
+async def test_action_count_resolves_flow_saved_server_for_bound_account(discovery_db, monkeypatch):
+    """A deployment policy's approved variables reach every server of the account it governs."""
+    from langflow.services.variable import runtime_policy
+
+    user = SimpleNamespace(id=uuid4())
+    config = {"url": "{{DEPLOY_MCP_URL}}", "headers": {"X-Api-Key": "{{DEPLOY_MCP_KEY}}"}}
+    approved = {"DEPLOY_MCP_URL": "https://mcp.example.invalid/mcp", "DEPLOY_MCP_KEY": "approved-key"}
+    discovery_db.add(MCPServer(user_id=user.id, name="flow-saved", config=config))
+    await discovery_db.commit()
+
+    async def resolve_account(**_context):
+        """Return the variables the deployment policy approved for this account."""
+        return dict(approved)
+
+    monkeypatch.setattr(runtime_policy, "_bulk_resolver", resolve_account)
+    discover = AsyncMock(return_value=("Streamable_HTTP", [object()], {}))
+    monkeypatch.setattr("langflow.api.v2.mcp.update_tools", discover)
+
+    results = await get_servers(user, discovery_db, None, get_settings_service(), action_count=True)
+
+    assert [(result["name"], result["toolsCount"]) for result in results] == [("flow-saved", 1)]
+    assert discover.call_args.kwargs["request_variables"] == approved
+    assert discover.call_args.kwargs["url_variables"] == approved
+    assert discover.call_args.kwargs["strict_variables"] is True
+
+
 async def test_plain_listing_does_not_start_processes(discovery_db, server_scripts, processes):
     user = await _register(discovery_db, server_scripts[1], 12)
     results = await get_servers(user, discovery_db, None, get_settings_service(), action_count=False)
