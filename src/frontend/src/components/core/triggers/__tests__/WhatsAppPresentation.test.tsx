@@ -23,6 +23,14 @@ jest.mock("@/controllers/API/queries/triggers", () => ({
   useTriggerPollingInterval: () => 5000,
 }));
 
+// The node badge is icon only: its state is the button's name. The table badge shows it as text.
+const expectStateLabel = (surface: string, label: string) =>
+  surface === "node"
+    ? expect(screen.getByTestId("trigger-node-badge")).toHaveAccessibleName(
+        `Trigger state: ${label}. Show details.`,
+      )
+    : expect(screen.getByText(label)).toBeInTheDocument();
+
 it.each(["node", "table"])(
   "shows a disabled trigger as ready to resume in the %s",
   (surface) => {
@@ -39,7 +47,7 @@ it.each(["node", "table"])(
       ),
     );
 
-    expect(screen.getByText("Ready to resume")).toBeInTheDocument();
+    expectStateLabel(surface, "Ready to resume");
     expect(screen.queryByTestId("icon-LoaderCircle")).not.toBeInTheDocument();
   },
 );
@@ -108,7 +116,9 @@ it("stops showing pending setup when the server records a refused Resume", async
       }}
     />,
   );
-  expect(screen.getByText("Error")).toBeInTheDocument();
+  expect(screen.getByTestId("trigger-node-badge")).toHaveAccessibleName(
+    "Trigger state: Error. Show details.",
+  );
   expect(screen.queryByTestId("icon-LoaderCircle")).not.toBeInTheDocument();
   await userEvent.click(screen.getByTestId("trigger-node-badge"));
   expect(screen.getByTestId("trigger-last-error")).toHaveTextContent(
