@@ -1,7 +1,6 @@
 # lfx-ibm
 
-IBM components — Db2 Vector Store, watsonx.ai LLM and embeddings, and
-watsonx.data Presto and MCP — as a standalone Langflow Extension Bundle.
+This Langflow extension provides the IBM Bob model provider and components for Db2, watsonx.ai, and watsonx.data.
 
 This bundle ships five components:
 
@@ -45,6 +44,15 @@ components appear in the palette under the `ibm` bundle group.
 >   stable Python versions (3.11–3.14). Python 3.15 support is in preview.
 >   Earlier releases capped at `<3.14`;
 >   the bundle pins were bumped to pick up the 3.14-capable builds.
+
+## Use IBM Bob in an Agent
+
+1. Create an **Inference** API key for your team in your IBM Bob subscription. [IBM Bob API keys](https://bob.ibm.com/docs/ide/account/api-keys)
+2. In Langflow, open **Settings → Model Providers → IBM Bob**, enter the key, and save. Enable the `premium` model.
+3. Open a flow with **Chat Input → Agent → Chat Output**. Select **IBM Bob → premium** in the Agent's model picker.
+4. Try asking the Agent to use the Calculator to multiply 37 by 43. In the Playground, look for the tool call and its result of 1591.
+
+Langflow sends the conversation and tool definitions to Bob's hosted inference service. The Agent executes connected tools in Langflow and sends their results back to Bob. Each tool uses its own configured connection. To run the same Agent from an event, pass the relevant event text from an existing Langflow trigger to the Agent's input.
 
 ## Develop
 

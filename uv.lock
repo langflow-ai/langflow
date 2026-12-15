@@ -9554,9 +9554,10 @@ requires-dist = [
 
 [[package]]
 name = "lfx-ibm"
-version = "0.4.1"
+version = "0.5.0"
 source = { editable = "src/bundles/ibm" }
 dependencies = [
+    { name = "httpx" },
     { name = "ibm-cloud-sdk-core" },
     { name = "ibm-db", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "ibm-watsonx-ai" },
@@ -9564,6 +9565,7 @@ dependencies = [
     { name = "ibm-watsonx-orchestrate-core" },
     { name = "langchain-core" },
     { name = "langchain-ibm" },
+    { name = "langchain-openai" },
     { name = "lfx" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
     { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
@@ -9572,6 +9574,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.24.0,<1.0.0" },
     { name = "ibm-cloud-sdk-core", specifier = "~=3.24.4" },
     { name = "ibm-db", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=3.2.9,<4.0.0" },
     { name = "ibm-db", marker = "python_full_version == '3.10.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=3.3.0,<3.4.0" },
@@ -9580,6 +9583,7 @@ requires-dist = [
     { name = "ibm-watsonx-orchestrate-core", marker = "python_full_version >= '3.11'", specifier = "~=2.12.0" },
     { name = "langchain-core", specifier = ">=1.2.28,<2.0.0" },
     { name = "langchain-ibm", specifier = "~=1.1.0" },
+    { name = "langchain-openai", specifier = ">=1.1.12,<2.0.0" },
     { name = "lfx", editable = "src/lfx" },
     { name = "numpy", specifier = ">=1.26.4,<3.0.0" },
     { name = "presto-python-client", specifier = ">=0.8,<1" },
