@@ -1,5 +1,4 @@
 jest.unmock("react-markdown");
-jest.unmock("remark-math");
 
 import { render, screen } from "@testing-library/react";
 import { SanitizedMarkdown } from "../index";
@@ -48,5 +47,26 @@ describe("chat math", () => {
     expect(container.querySelector(".katex a")).toBeNull();
     expect(container.querySelector("[onerror]")).toBeNull();
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+  });
+  it("typesets math after sanitizing, so KaTeX markup survives", () => {
+    // The sanitize schema allows neither <math> nor style attributes; both
+    // being present proves KaTeX ran after rehype-sanitize.
+    const { container } = render(
+      <SanitizedMarkdown
+        chatMessage={"<math><mi>raw</mi></math> then $$x^2$$"}
+        isEmpty={false}
+      />,
+    );
+    const katex = container.querySelector(".katex");
+    expect(katex?.querySelector("math")).not.toBeNull();
+    expect(katex?.querySelector("[style]")).not.toBeNull();
+    expect(container.querySelectorAll("math")).toHaveLength(1);
+  });
+  it("does not show the sanitization warning for malformed TeX", () => {
+    const { container } = render(
+      <SanitizedMarkdown chatMessage={"$$\\frac{1}{$$"} isEmpty={false} />,
+    );
+    expect(container.querySelector(".katex-error")).not.toBeNull();
+    expect(screen.queryByText(/security sanitization/)).toBeNull();
   });
 });

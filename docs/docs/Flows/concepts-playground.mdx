@@ -39,7 +39,16 @@ For technical details about how the **Playground** works, see [Monitor endpoints
 
 ### Display math in chat
 
-Chat messages support LaTeX math with double-dollar delimiters. Use `$$x^2$$` within a sentence, or place the delimiters on separate lines for a display equation:
+Chat messages render LaTeX math written with these delimiters:
+
+| Delimiters | Renders as |
+|------------|------------|
+| `$$x^2$$` within a sentence | An inline formula. |
+| `$$x^2$$` alone on its own line, or `$$` on the lines before and after the formula | A display equation. |
+| `\(x^2\)` | An inline formula. |
+| `\[x^2\]` | A display equation. Inside a table cell or heading, an inline formula. |
+
+For example, this message renders as a display equation:
 
 ```text
 $$
@@ -47,7 +56,7 @@ $$
 $$
 ```
 
-Single-dollar delimiters are treated as ordinary text so prices such as `$5 and $10` remain readable. Inline code and fenced code blocks with other language tags remain literal. Fenced code blocks tagged `math` render as display equations.
+Single-dollar delimiters are treated as ordinary text, so prices such as `$5 and $10` and text such as `$E=mc^2$` stay as written. To show a delimiter as text, escape its backslash, as in `\\(`. Inline code and fenced code blocks with other language tags remain literal. Fenced code blocks tagged `math` render as display equations.
 
 ### Review agent logic
 

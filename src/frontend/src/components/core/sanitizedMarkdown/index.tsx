@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkMath from "remark-math";
-import "katex/dist/katex.min.css";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
 import CodeTabsComponent from "@/components/core/codeTabsComponent";
+import {
+  chatRemarkPlugins,
+  rehypeKatexPlugin,
+} from "@/utils/markdownMathPlugins";
 import { preprocessChatMessage } from "@/utils/markdownUtils";
 import { markdownSanitizeSchema } from "@/utils/sanitizeSchema";
 import { cn } from "@/utils/utils";
@@ -67,14 +67,11 @@ export const SanitizedMarkdown = ({
       )}
       {!showWarning && (
         <Markdown
-          remarkPlugins={[
-            remarkGfm,
-            [remarkMath, { singleDollarTextMath: false }],
-          ]}
+          remarkPlugins={chatRemarkPlugins}
           rehypePlugins={[
             rehypeRaw,
             [rehypeSanitize, markdownSanitizeSchema],
-            [rehypeKatex, { trust: false, strict: "ignore" }],
+            rehypeKatexPlugin,
           ]}
           className={cn(
             "markdown prose flex w-full max-w-full flex-col items-baseline text-sm font-normal word-break-break-word dark:prose-invert",

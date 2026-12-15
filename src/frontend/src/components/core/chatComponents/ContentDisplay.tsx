@@ -1,10 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
 import Markdown from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkMath from "remark-math";
-import "katex/dist/katex.min.css";
-import remarkGfm from "remark-gfm";
 import { formatSeconds } from "@/components/core/playgroundComponent/chat-view/chat-messages/utils/format";
 import type {
   ContentBlockItem,
@@ -12,6 +8,10 @@ import type {
   JSONValue,
 } from "@/types/chat";
 import { extractLanguage, isCodeBlock } from "@/utils/codeBlockUtils";
+import {
+  chatRemarkPlugins,
+  rehypeKatexPlugin,
+} from "@/utils/markdownMathPlugins";
 import ForwardedIconComponent from "../../common/genericIconComponent";
 import SimplifiedCodeTabComponent from "../codeTabsComponent";
 import DurationDisplay from "./DurationDisplay";
@@ -29,8 +29,8 @@ import { safeUrl } from "./url";
 
 /**
  * Render a chat content block according to its type, including text, media,
- * tool results, and human input requests. Text supports explicit double-dollar
- * math while preserving single-dollar currency and literal code snippets.
+ * tool results, and human input requests. Text renders `$$`, `\(\)` and
+ * `\[\]` math; single `$` (currency) and code stay literal.
  */
 export default function ContentDisplay({
   content,
@@ -68,11 +68,8 @@ export default function ContentDisplay({
       contentData = (
         <div className="ml-1 pr-20">
           <Markdown
-            remarkPlugins={[
-              remarkGfm,
-              [remarkMath, { singleDollarTextMath: false }],
-            ]}
-            rehypePlugins={[[rehypeKatex, { trust: false, strict: "ignore" }]]}
+            remarkPlugins={chatRemarkPlugins}
+            rehypePlugins={[rehypeKatexPlugin]}
             className="markdown prose max-w-full text-sm font-normal dark:prose-invert"
             components={{
               a: ({ node, ...props }) => (

@@ -1,13 +1,13 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useState } from "react";
 import Markdown from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkMath from "remark-math";
-import "katex/dist/katex.min.css";
-import remarkGfm from "remark-gfm";
 import SimplifiedCodeTabComponent from "@/components/core/codeTabsComponent";
 import type { JSONValue } from "@/types/chat";
 import { extractLanguage, isCodeBlock } from "@/utils/codeBlockUtils";
+import {
+  chatRemarkPlugins,
+  rehypeKatexPlugin,
+} from "@/utils/markdownMathPlugins";
 import { cn } from "@/utils/utils";
 import { ToolSection } from "./ToolSection";
 import {
@@ -32,11 +32,8 @@ function FormattedOutput({ value }: { value: JSONValue }) {
     }
     return (
       <Markdown
-        remarkPlugins={[
-          remarkGfm,
-          [remarkMath, { singleDollarTextMath: false }],
-        ]}
-        rehypePlugins={[[rehypeKatex, { trust: false, strict: "ignore" }]]}
+        remarkPlugins={chatRemarkPlugins}
+        rehypePlugins={[rehypeKatexPlugin]}
         className="markdown prose max-w-full text-sm font-normal dark:prose-invert"
         components={{
           pre({ node, ...props }) {
