@@ -75,4 +75,4 @@ async def test_list_files_and_knowledge_base_report_api_errors_as_data() -> None
         knowledge = await GetKnowledgeBase(kb_name="../x").get_knowledge_base()
 
     assert "Not found" in files.data["error"]
-    assert "kb_name must be" in knowledge.data["error"]
+    assert "A knowledge base name has" in knowledge.data["error"]

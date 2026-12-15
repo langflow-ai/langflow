@@ -2,7 +2,8 @@
 
 Clients use the hints to decide when to ask the person before a call, so each
 tool declares one risk level. ``open_world`` marks tools that build or run a
-flow: a run can reach whatever external service the flow's components call.
+flow, now or on a schedule, or call a model provider: a run can reach whatever
+external service the flow's components call.
 """
 
 from __future__ import annotations
@@ -66,7 +67,8 @@ TOOL_META: dict[str, ToolMeta] = {
     "run_assistant": ToolMeta("Ask the Langflow Assistant", destructive=True, open_world=True),
     "batch": ToolMeta("Run several tools in order", destructive=True, open_world=True),
     "create_project": ToolMeta("Create project", "core"),
-    "save_flow_version": ToolMeta("Save flow version", "core"),
+    # Saving past the per-flow version limit deletes the oldest versions.
+    "save_flow_version": ToolMeta("Save flow version", "core", destructive=True),
     "list_flow_versions": _read_only_tool("List flow versions", "core"),
     "restore_flow_version": ToolMeta("Restore flow version", "core", destructive=True),
     "get_flow_trace": _read_only_tool("Get flow run trace", "core"),
@@ -75,9 +77,9 @@ TOOL_META: dict[str, ToolMeta] = {
     "upload_file": ToolMeta("Upload file", "data"),
     "list_files": _read_only_tool("List files", "data"),
     "read_file": _read_only_tool("Read file", "data"),
-    "create_knowledge_base": ToolMeta("Create knowledge base", "data"),
+    "create_knowledge_base": ToolMeta("Create knowledge base", "data", open_world=True),
     "get_knowledge_base": _read_only_tool("Get knowledge base", "data"),
-    "schedule_flow": ToolMeta("Schedule flow", "automation"),
+    "schedule_flow": ToolMeta("Schedule flow", "automation", open_world=True),
     "list_triggers": _read_only_tool("List triggers and schedules", "automation"),
     "pause_trigger": ToolMeta("Pause trigger", "automation", idempotent=True),
     "create_dataset": ToolMeta("Create eval dataset", "evals"),

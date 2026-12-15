@@ -164,7 +164,46 @@ async def test_flow_trace_reads_the_latest_run_and_lists_failed_steps(fake: Fake
     assert result["failed_steps"] == ["Agent"]
     assert [step["name"] for step in result["steps"]] == ["Agent", "LLM"]
     assert len(result["output"]) < 500
-    assert fake.sent("GET", "/monitor/traces")[0].params == {"flow_id": FLOW, "size": 25}
+    assert fake.sent("GET", "/monitor/traces")[0].params == {"flow_id": FLOW, "page": 1, "size": 50}
+
+
+async def test_latest_trace_looks_past_a_full_page_of_assistant_runs(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.traces import get_flow_trace
+
+    assistant_page = [{"id": f"a-{i}", "name": f"Assistant Flow - {FLOW}"} for i in range(50)]
+    pages = {1: assistant_page, 2: [{"id": TRACE, "name": f"My flow - {FLOW}"}]}
+    fake.on("GET", "/monitor/traces", lambda request: {"traces": pages[request.params["page"]]})
+    fake.on("GET", f"/monitor/traces/{TRACE}", _trace(FLOW))
+    async with client_scope(fake):
+        result = await get_flow_trace(FLOW)
+
+    assert result["trace_id"] == TRACE
+    assert len(fake.sent("GET", "/monitor/traces")) == 2
+
+
+async def test_a_failure_nested_deep_is_named_in_concise_mode(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.traces import get_flow_trace
+
+    leaf = {"name": "Tool call", "type": "tool", "status": "error", "children": []}
+    middle = {"name": "LLM", "type": "llm", "status": "ok", "children": [leaf]}
+    trace = {**_trace(FLOW), "spans": [{"name": "Agent", "type": "chain", "status": "ok", "children": [middle]}]}
+    fake.on("GET", f"/monitor/traces/{TRACE}", trace)
+    async with client_scope(fake):
+        result = await get_flow_trace(FLOW, trace_id=TRACE)
+
+    assert result["failed_steps"] == ["Tool call"]
+
+
+async def test_failed_steps_are_capped_like_steps(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.traces import get_flow_trace
+
+    spans = [{"name": f"Step {i}", "type": "chain", "status": "error", "children": []} for i in range(150)]
+    fake.on("GET", f"/monitor/traces/{TRACE}", {**_trace(FLOW), "spans": spans})
+    async with client_scope(fake):
+        result = await get_flow_trace(FLOW, trace_id=TRACE)
+
+    assert len(result["failed_steps"]) == 100
+    assert result["total_failed_steps"] == 150
 
 
 async def test_long_traces_are_capped_but_still_name_every_failed_step(fake: FakeLangflow) -> None:

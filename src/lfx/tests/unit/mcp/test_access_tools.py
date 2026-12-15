@@ -21,6 +21,15 @@ def test_key_names_carry_the_prefix_the_label_and_the_date() -> None:
     assert len(key_name("x" * 500, now)) < 90
 
 
+def test_key_names_drop_control_and_direction_characters() -> None:
+    from lfx.mcp.tools.access import key_name
+
+    now = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+    assert key_name("read\u202eonly\u200b key\x07", now) == "mcp-agent: readonly key (2026-12-14)"
+    assert key_name("ci", now, prefix="langflow-assistant") == "langflow-assistant: ci (2026-12-14)"
+
+
 async def test_create_api_key_always_sets_an_expiry() -> None:
     from lfx.mcp.tools.access import create_api_key
 

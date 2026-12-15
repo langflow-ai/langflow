@@ -1,18 +1,20 @@
 """Schedule tools: schedule a flow (cron or interval), list a flow's triggers, pause one.
 
 A schedule is a Schedule Trigger node on the canvas, as in the UI: saving the flow
-creates a paused trigger, and the tool then arms it. Pausing leaves the node in place.
+creates a paused trigger, and the tool then arms it. When Langflow refuses the schedule,
+the tool removes the node again, so a retry starts clean. Pausing leaves the node in place.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import available_timezones
 
 from pydantic import Field
 
 from lfx.base.triggers.schedule import SCHEDULE_CUSTOM, SCHEDULE_INTERVAL, ScheduleTriggerError, picker_timing
-from lfx.mcp.server import _get_client, _get_flow, _tracked, add_component, configure_component, mcp
+from lfx.log.logger import logger
+from lfx.mcp.server import _get_client, _get_flow, _tracked, add_component, configure_component, mcp, remove_component
 from lfx.mcp.tool_meta import tool_kwargs
 from lfx.mcp.tools._common import ToolCallError, ToolInputError, call_api, require_uuid
 
@@ -24,11 +26,11 @@ def _timing_params(cron: str, interval_minutes: int | None, timezone: str) -> di
     if bool(cron.strip()) == (interval_minutes is not None):
         msg = "Pass exactly one of cron or interval_minutes"
         raise ToolInputError(msg)
-    try:
-        ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
+    # Exact spelling: a case-insensitive filesystem would load "america/sao_paulo" here
+    # while a Linux server refuses it after the node is saved.
+    if timezone not in available_timezones():
         msg = f"Unknown timezone: {timezone!r}. Use an IANA name such as 'UTC' or 'America/Sao_Paulo'"
-        raise ToolInputError(msg) from exc
+        raise ToolInputError(msg)
     if interval_minutes is not None:
         params = {"schedule_type": SCHEDULE_INTERVAL, "interval_minutes": interval_minutes, "timezone": timezone}
         try:
@@ -55,7 +57,9 @@ def _trigger_summary(trigger: dict[str, Any]) -> dict[str, Any]:
         "state": trigger.get("state"),
         "component_id": trigger.get("node_id"),
         "cron": config.get("cron") or None,
+        "crons": config.get("crons") or None,
         "interval_minutes": config.get("interval_minutes"),
+        "run_at": config.get("run_at"),
         "timezone": config.get("timezone"),
         "next_run_at": trigger.get("next_fire_at"),
         "last_run_at": trigger.get("last_fired_at"),
@@ -91,18 +95,36 @@ async def schedule_flow(
     if existing:
         msg = f"This flow already has a schedule (component {existing[0]}). Pause it, or edit it on the canvas."
         raise ToolInputError(msg)
-    component = await add_component(flow_id, _SCHEDULE_NODE)
-    await configure_component(flow_id, component["id"], params=params)
+    node_id = (await add_component(flow_id, _SCHEDULE_NODE))["id"]
+    try:
+        armed = await _arm_schedule(flow_id, node_id, params)
+    except Exception as exc:
+        msg = f"{exc}{await _remove_schedule_node(flow_id, node_id)}"
+        raise ToolCallError(msg) from exc
+    return _trigger_summary(armed)
+
+
+async def _arm_schedule(flow_id: str, node_id: str, params: dict[str, Any]) -> dict[str, Any]:
+    await configure_component(flow_id, node_id, params=params)
     triggers = await call_api(_get_client().get("/triggers", params={"flow_id": flow_id}))
-    trigger = next((t for t in triggers or [] if t.get("node_id") == component["id"]), None)
+    trigger = next((t for t in triggers or [] if t.get("node_id") == node_id), None)
     if trigger is None:
-        msg = f"Added the schedule node {component['id']}, but Langflow created no trigger for it"
+        msg = "Langflow created no trigger for the schedule"
         raise ToolCallError(msg)
     if trigger.get("last_error"):
-        msg = f"The schedule was saved paused because Langflow rejected it: {trigger['last_error']}"
+        msg = f"Langflow rejected the schedule: {trigger['last_error']}"
         raise ToolCallError(msg)
-    armed = await call_api(_get_client().post(f"/triggers/{trigger['id']}/enable"))
-    return _trigger_summary(armed)
+    return await call_api(_get_client().post(f"/triggers/{trigger['id']}/enable"))
+
+
+async def _remove_schedule_node(flow_id: str, node_id: str) -> str:
+    """Take the half-made schedule off the canvas; the returned text ends the error message."""
+    try:
+        await remove_component(flow_id, node_id)
+    except Exception as exc:  # noqa: BLE001 - the original error is the one to report
+        logger.debug("lfx-mcp: could not remove schedule node %s: %s", node_id, type(exc).__name__)
+        return f". The schedule node {node_id} is still on the canvas: remove it before you retry."
+    return ". The schedule node was removed, so the flow is unchanged."
 
 
 @mcp.tool(**tool_kwargs("list_triggers"))

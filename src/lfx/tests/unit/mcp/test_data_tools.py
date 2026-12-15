@@ -49,9 +49,53 @@ async def test_upload_by_path_sends_the_file_and_attaches_it(fake: FakeLangflow,
     sent = fake.sent("POST", FILES_API)[0].files
     assert sent == [("file", ("notes.txt", b"hello", "text/plain"))]
     field = fake.sent("PATCH", f"/flows/{FLOW}")[0].json["data"]["nodes"][0]["data"]["node"]["template"]["path"]
-    assert field["value"] == ["notes.txt"]
+    assert field["value"] == ["notes"]
     assert field["file_path"] == ["user-1/notes.txt"]
     assert result["attached_to"]["field"] == "path"
+
+
+async def test_attach_target_is_checked_before_anything_is_uploaded(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    fake.on("GET", f"/flows/{FLOW}", _file_flow(is_list=False))
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="Component not found"):
+            await upload_file(content="x", file_name="a.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-9")
+
+    assert fake.sent("POST", FILES_API) == []
+
+
+async def test_a_renamed_upload_keeps_names_and_paths_in_step(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    flow = _file_flow(is_list=True)
+    field = flow["data"]["nodes"][0]["data"]["node"]["template"]["path"]
+    field.update(value=["notes"], file_path=["user-1/notes.txt"])
+    fake.on("GET", f"/flows/{FLOW}", flow)
+    fake.on("PATCH", f"/flows/{FLOW}", lambda request: request.json)
+    fake.on("POST", FILES_API, {"id": FILE, "name": "notes (1)", "path": "user-1/notes (1).txt", "size": 1})
+    async with client_scope(fake):
+        await upload_file(content="x", file_name="notes.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-1")
+
+    sent = fake.sent("PATCH", f"/flows/{FLOW}")[0].json["data"]["nodes"][0]["data"]["node"]["template"]["path"]
+    assert sent["value"] == ["notes", "notes (1)"]
+    assert sent["file_path"] == ["user-1/notes.txt", "user-1/notes (1).txt"]
+
+
+async def test_a_failed_attach_still_returns_the_uploaded_file_id(
+    fake: FakeLangflow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    flows = [_file_flow(is_list=False), {"id": FLOW, "data": {"nodes": [], "edges": []}}]
+
+    async def changing_flow(_flow_id: str) -> dict:
+        return flows.pop(0)
+
+    monkeypatch.setattr("lfx.mcp.tools.files._get_flow", changing_flow)
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match=f"Uploaded as file {FILE}, but attaching it failed"):
+            await upload_file(content="x", file_name="a.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-1")
 
 
 @pytest.mark.parametrize("name", [".env", "id_rsa", "server.pem", "putty.ppk"])
@@ -78,6 +122,44 @@ async def test_files_inside_hidden_folders_are_refused(fake: FakeLangflow, tmp_p
     async with client_scope(fake):
         with pytest.raises(ToolInputError, match="hidden"):
             await upload_file(path=str(hidden / "config"))
+
+
+@pytest.mark.parametrize("folder", ["Library/Application Support/Chrome", "AppData/Roaming/Mozilla"])
+@pytest.mark.usefixtures("local_server")
+async def test_files_in_the_app_data_folder_of_the_home_are_refused(
+    fake: FakeLangflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    target = tmp_path / folder
+    target.mkdir(parents=True)
+    (target / "Cookies").write_text("session", encoding="utf-8")
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="application data"):
+            await upload_file(path=str(target / "Cookies"))
+
+    assert fake.sent("POST", FILES_API) == []
+
+
+@pytest.mark.parametrize(
+    "folder",
+    ["project/Library", "home/Library/CloudStorage/OneDrive-Personal", "home/Library/Mobile Documents/iCloud"],
+)
+@pytest.mark.usefixtures("local_server")
+async def test_cloud_drives_and_other_library_folders_are_allowed(
+    fake: FakeLangflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    target = tmp_path / folder
+    target.mkdir(parents=True)
+    (target / "notes.txt").write_text("hi", encoding="utf-8")
+    async with client_scope(fake):
+        result = await upload_file(path=str(target / "notes.txt"))
+
+    assert result["file_id"] == FILE
 
 
 @pytest.mark.usefixtures("local_server")
@@ -149,7 +231,7 @@ async def test_single_file_field_is_replaced(fake: FakeLangflow) -> None:
         await upload_file(content="x", file_name="notes.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-1")
 
     field = fake.sent("PATCH", f"/flows/{FLOW}")[0].json["data"]["nodes"][0]["data"]["node"]["template"]["path"]
-    assert field == {"type": "file", "list": False, "value": "notes.txt", "file_path": "user-1/notes.txt"}
+    assert field == {"type": "file", "list": False, "value": "notes", "file_path": "user-1/notes.txt"}
 
 
 async def test_list_files_filters_and_sorts_newest_first(fake: FakeLangflow) -> None:
@@ -268,7 +350,60 @@ async def test_ingest_failure_says_the_knowledge_base_exists(fake: FakeLangflow)
             await create_knowledge_base("my kb", "OpenAI", "m", file_ids=[FILE])
 
 
-@pytest.mark.parametrize("kb_name", ["../../etc", "ab", "a/b"])
+async def test_a_name_the_server_accepts_reaches_ingestion(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.knowledge import create_knowledge_base
+
+    fake.on("GET", FILES_API, [{"id": FILE, "name": "facts", "path": "user-1/facts.txt"}])
+    fake.on("GET", f"{FILES_API}/{FILE}", (b"facts", "text/plain"))
+    fake.on("POST", "/knowledge_bases/", {"dir_name": "Q&A_(v2)", "name": "Q&A (v2)"})
+    fake.on("POST", "/knowledge_bases/Q%26A_%28v2%29/ingest", {"id": "job-1"})
+    async with client_scope(fake):
+        result = await create_knowledge_base("Q&A (v2)", "OpenAI", "m", file_ids=[FILE])
+
+    assert result["ingestion_job_id"] == "job-1"
+
+
+async def test_get_knowledge_base_reads_a_name_made_in_the_ui(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.knowledge import get_knowledge_base
+
+    fake.on("GET", "/knowledge_bases/Q%26A_%28v2%29", {"dir_name": "Q&A_(v2)", "status": "ready"})
+    fake.on("GET", "/knowledge_bases/Q%26A_%28v2%29/runs", {"runs": []})
+    async with client_scope(fake):
+        result = await get_knowledge_base("Q&A_(v2)")
+
+    assert result["kb_name"] == "Q&A_(v2)"
+
+
+@pytest.mark.parametrize(
+    ("chunk_size", "chunk_overlap"),
+    [(0, 0), (10_001, 200), (1000, -1), (1000, 5_001), (100, 500)],
+)
+async def test_chunk_settings_are_checked_before_the_knowledge_base_is_created(
+    fake: FakeLangflow, chunk_size: int, chunk_overlap: int
+) -> None:
+    from lfx.mcp.tools.knowledge import create_knowledge_base
+
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="chunk"):
+            await create_knowledge_base(
+                "my kb", "OpenAI", "m", file_ids=[FILE], chunk_size=chunk_size, chunk_overlap=chunk_overlap
+            )
+
+    assert fake.sent("POST", "/knowledge_bases/") == []
+
+
+@pytest.mark.parametrize("name", ["../x", "a\\b", "..", "ab", "a\x00bc"])
+async def test_names_the_server_refuses_fail_before_creation(fake: FakeLangflow, name: str) -> None:
+    from lfx.mcp.tools.knowledge import create_knowledge_base
+
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError):
+            await create_knowledge_base(name, "OpenAI", "m")
+
+    assert fake.sent("POST", "/knowledge_bases/") == []
+
+
+@pytest.mark.parametrize("kb_name", ["../../etc", "ab", "a/b", "a\\b", ".."])
 async def test_knowledge_base_names_cannot_escape_the_route(fake: FakeLangflow, kb_name: str) -> None:
     from lfx.mcp.tools.knowledge import get_knowledge_base
 

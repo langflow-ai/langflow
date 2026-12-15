@@ -9,7 +9,7 @@ from lfx.base.triggers.schedule import SCHEDULE_CUSTOM, SCHEDULE_INTERVAL
 from lfx.mcp.server import client_scope
 from lfx.mcp.tools._common import ToolCallError, ToolInputError
 
-from tests.unit.mcp.fake_langflow import FakeLangflow
+from tests.unit.mcp.fake_langflow import FakeLangflow, api_error
 
 FLOW = "11111111-1111-4111-8111-111111111111"
 TRIGGER = "77777777-7777-4777-8777-777777777777"
@@ -28,8 +28,16 @@ def scheduled(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         calls["configured"] = (flow_id, component_id, params)
         return {}
 
+    async def remove_component(flow_id: str, component_id: str) -> dict[str, str]:
+        if calls.get("remove_fails"):
+            msg = "PATCH failed"
+            raise RuntimeError(msg)
+        calls["removed"] = (flow_id, component_id)
+        return {"removed": component_id}
+
     monkeypatch.setattr("lfx.mcp.tools.automation.add_component", add_component)
     monkeypatch.setattr("lfx.mcp.tools.automation.configure_component", configure_component)
+    monkeypatch.setattr("lfx.mcp.tools.automation.remove_component", remove_component)
     return calls
 
 
@@ -79,6 +87,7 @@ async def test_cron_schedule_uses_the_custom_type(scheduled: dict[str, Any]) -> 
         ({"cron": "every monday"}, "5 fields"),
         ({"interval_minutes": 0}, "whole number of minutes"),
         ({"cron": "0 9 * * 1", "timezone": "Mars/Base"}, "Unknown timezone"),
+        ({"cron": "0 9 * * 1", "timezone": "america/sao_paulo"}, "Unknown timezone"),
     ],
 )
 async def test_invalid_schedules_never_touch_the_flow(scheduled: dict[str, Any], kwargs: dict, message: str) -> None:
@@ -104,8 +113,7 @@ async def test_a_second_schedule_is_refused(scheduled: dict[str, Any]) -> None:
     assert "added" not in scheduled
 
 
-@pytest.mark.usefixtures("scheduled")
-async def test_a_rejected_schedule_is_reported_and_left_paused() -> None:
+async def test_a_rejected_schedule_is_reported_and_never_armed(scheduled: dict[str, Any]) -> None:
     from lfx.mcp.tools.automation import schedule_flow
 
     fake = _fake(trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "last_error": "cron rejected"})
@@ -114,6 +122,40 @@ async def test_a_rejected_schedule_is_reported_and_left_paused() -> None:
             await schedule_flow(FLOW, cron="0 9 * * 1")
 
     assert fake.sent("POST", f"/triggers/{TRIGGER}/enable") == []
+    assert scheduled["removed"] == (FLOW, "ScheduleTrigger-1")
+
+
+async def test_a_failed_schedule_removes_its_node_so_a_retry_works(scheduled: dict[str, Any]) -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    fake = _fake(trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "config": {"cron": "0 9 * * 1"}})
+    fake.on("POST", f"/triggers/{TRIGGER}/enable", api_error(409, "Trigger is not ready"))
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match=r"not ready.*removed"):
+            await schedule_flow(FLOW, cron="0 9 * * 1")
+
+    assert scheduled["removed"] == (FLOW, "ScheduleTrigger-1")
+
+
+async def test_a_schedule_that_langflow_never_registers_is_removed(scheduled: dict[str, Any]) -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    fake = _fake()
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match="created no trigger"):
+            await schedule_flow(FLOW, interval_minutes=5)
+
+    assert scheduled["removed"] == (FLOW, "ScheduleTrigger-1")
+
+
+async def test_the_error_says_when_the_node_could_not_be_removed(scheduled: dict[str, Any]) -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    scheduled["remove_fails"] = True
+    fake = _fake(trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "last_error": "cron rejected"})
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match="ScheduleTrigger-1 is still on the canvas"):
+            await schedule_flow(FLOW, cron="0 9 * * 1")
 
 
 async def test_list_triggers_filters_by_flow() -> None:
@@ -125,6 +167,23 @@ async def test_list_triggers_filters_by_flow() -> None:
 
     assert fake.sent("GET", "/triggers")[0].params == {"limit": 10, "flow_id": FLOW}
     assert result["triggers"][0]["cron"] == "0 9 * * 1"
+
+
+@pytest.mark.parametrize(
+    ("config", "field", "expected"),
+    [
+        ({"crons": ["0 9 * * 1-5", "0 17 * * 1-5"]}, "crons", ["0 9 * * 1-5", "0 17 * * 1-5"]),
+        ({"run_at": "2027-01-04T09:00"}, "run_at", "2027-01-04T09:00"),
+    ],
+)
+async def test_list_triggers_shows_every_kind_of_timing(config: dict, field: str, expected: object) -> None:
+    from lfx.mcp.tools.automation import list_triggers
+
+    fake = _fake(trigger={"id": TRIGGER, "flow_id": FLOW, "state": "active", "config": config})
+    async with client_scope(fake):
+        result = await list_triggers()
+
+    assert result["triggers"][0][field] == expected
 
 
 async def test_pause_trigger_disables_it() -> None:

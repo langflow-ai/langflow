@@ -151,7 +151,7 @@ async def get_evaluation_results(
         run_id: The run_id returned by run_evaluation.
         page: Page of items, from 1.
         size: Items per page (1-100, default 20).
-        only_failed: Only items that did not pass.
+        only_failed: Only items scored as failing. Items that errored before scoring are counted in errored_items.
     """
     run_id = require_uuid(run_id, "run_id")
     run = await call_api(_get_client().get(f"/evaluation-runs/{run_id}"), _HINTS)

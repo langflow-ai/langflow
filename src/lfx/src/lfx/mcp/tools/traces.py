@@ -18,7 +18,8 @@ _CONCISE_TEXT = 400
 _DETAILED_TEXT = 1500
 _MASK = "***REDACTED***"
 _MAX_DEPTH = 12
-_RECENT_TRACES = 25
+_TRACE_PAGE_SIZE = 50
+_TRACE_PAGES = 4
 _MAX_STEPS = 100
 # The Langflow Assistant records its own runs under the flow it works on; they are not runs of the flow.
 _ASSISTANT_RUN_NAMES = frozenset({"Assistant Flow", "translation_flow.py", "flow_builder_assistant"})
@@ -78,19 +79,39 @@ def _steps(spans: list[dict[str, Any]], *, detailed: bool, depth: int = 0) -> li
     return steps
 
 
+def _failed_names(spans: list[dict[str, Any]], depth: int = 0) -> list[str]:
+    """Every failed span at any depth: concise steps stop at depth 1, failures must not."""
+    if depth > _MAX_DEPTH:
+        return []
+    names: list[str] = []
+    for span in spans:
+        if span.get("status") == "error":
+            names.append(str(span.get("name") or ""))
+        names.extend(_failed_names(span.get("children") or [], depth + 1))
+    return names
+
+
 def _is_assistant_run(trace: dict[str, Any], flow_id: str) -> bool:
     name = str(trace.get("name") or "").removesuffix(f" - {flow_id}")
     return name in _ASSISTANT_RUN_NAMES
 
 
 async def _latest_trace_id(flow_id: str) -> str:
-    listing = await call_api(_get_client().get("/monitor/traces", params={"flow_id": flow_id, "size": _RECENT_TRACES}))
-    traces = listing.get("traces", []) if isinstance(listing, dict) else []
-    runs = [trace for trace in traces if not _is_assistant_run(trace, flow_id)]
-    if not runs:
-        msg = "This flow has no recorded runs yet. Run it, then read its trace."
-        raise ToolCallError(msg)
-    return runs[0]["id"]
+    for page in range(1, _TRACE_PAGES + 1):
+        params = {"flow_id": flow_id, "page": page, "size": _TRACE_PAGE_SIZE}
+        listing = await call_api(_get_client().get("/monitor/traces", params=params))
+        traces = listing.get("traces", []) if isinstance(listing, dict) else []
+        run = next((trace for trace in traces if not _is_assistant_run(trace, flow_id)), None)
+        if run is not None:
+            return run["id"]
+        if len(traces) < _TRACE_PAGE_SIZE:
+            msg = "This flow has no recorded runs yet. Run it, then read its trace."
+            raise ToolCallError(msg)
+    msg = (
+        f"The latest {_TRACE_PAGES * _TRACE_PAGE_SIZE} traces of this flow are all Langflow Assistant runs. "
+        "Pass the trace_id of the run you want."
+    )
+    raise ToolCallError(msg)
 
 
 @mcp.tool(**tool_kwargs("get_flow_trace"))
@@ -121,6 +142,7 @@ async def get_flow_trace(
     detailed = detail == "detailed"
     limit = _DETAILED_TEXT if detailed else _CONCISE_TEXT
     steps = _steps(trace.get("spans") or [], detailed=detailed)
+    failed = _failed_names(trace.get("spans") or [])
     return {
         "trace_id": trace_id,
         "flow_id": flow_id,
@@ -130,7 +152,8 @@ async def get_flow_trace(
         "total_tokens": trace.get("totalTokens"),
         "input": _as_text(trace.get("input"), limit),
         "output": _as_text(trace.get("output"), limit),
-        "failed_steps": [step["name"] for step in steps if step.get("status") == "error"],
+        "failed_steps": failed[:_MAX_STEPS],
+        **({"total_failed_steps": len(failed)} if len(failed) > _MAX_STEPS else {}),
         "steps": steps[:_MAX_STEPS],
         **({"steps_truncated": True, "total_steps": len(steps)} if len(steps) > _MAX_STEPS else {}),
     }

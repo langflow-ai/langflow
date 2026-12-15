@@ -7,6 +7,7 @@ API key cannot create keys: Langflow refuses with 403.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
@@ -21,11 +22,16 @@ _MAX_LABEL = 60
 _HINTS = {403: "This API key cannot create keys (restricted keys cannot), or the user is not allowed to"}
 
 
-def key_name(label: str, now: datetime) -> str:
-    """Server-set name: the prefix, the caller's label (if any), and the UTC creation date."""
-    cleaned = " ".join(label.split())[:_MAX_LABEL]
+def key_name(label: str, now: datetime, prefix: str = KEY_NAME_PREFIX) -> str:
+    """Server-set name: the prefix, the caller's label (if any), and the UTC creation date.
+
+    Control and format characters (text-direction overrides, zero-width marks) are dropped,
+    so the name reads the same in Settings > API Keys as the label the person approved.
+    """
+    spaced = " ".join(label.split())
+    cleaned = "".join(char for char in spaced if not unicodedata.category(char).startswith("C"))[:_MAX_LABEL]
     stamp = now.strftime("%Y-%m-%d")
-    return f"{KEY_NAME_PREFIX}: {cleaned} ({stamp})" if cleaned else f"{KEY_NAME_PREFIX} ({stamp})"
+    return f"{prefix}: {cleaned} ({stamp})" if cleaned else f"{prefix} ({stamp})"
 
 
 @mcp.tool(**tool_kwargs("create_api_key"))

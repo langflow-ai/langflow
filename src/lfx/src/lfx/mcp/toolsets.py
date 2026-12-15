@@ -12,6 +12,8 @@ from lfx.mcp.tool_meta import TOOL_META
 TOOLSETS_ENV_VAR = "LANGFLOW_MCP_TOOLSETS"
 TOOLSETS = ("builder", "core", "data", "automation", "evals", "access")
 DEFAULT_TOOLSETS = frozenset({"builder", "core"})
+# Without an API key, a session needs login whatever groups it serves.
+ALWAYS_SERVED = frozenset({"login"})
 
 
 class ToolsetError(ValueError):
@@ -41,5 +43,5 @@ def parse_toolsets(raw: str | None) -> frozenset[str]:
 
 
 def tools_outside(selected: frozenset[str]) -> set[str]:
-    """Names of the tools whose group is not selected."""
-    return {name for name, meta in TOOL_META.items() if meta.toolset not in selected}
+    """Names of the tools whose group is not selected; ``login`` is always served."""
+    return {name for name, meta in TOOL_META.items() if meta.toolset not in selected and name not in ALWAYS_SERVED}

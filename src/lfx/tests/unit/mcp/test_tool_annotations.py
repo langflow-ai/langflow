@@ -50,15 +50,30 @@ async def test_read_only_tools_are_never_destructive(tools) -> None:
 async def test_tools_that_delete_or_replace_content_are_destructive(tools) -> None:
     by_name = {tool.name: tool for tool in tools}
 
-    for name in ("delete_flow", "remove_component", "disconnect_components", "update_flow_from_spec"):
+    for name in (
+        "delete_flow",
+        "remove_component",
+        "disconnect_components",
+        "update_flow_from_spec",
+        "restore_flow_version",
+        "save_flow_version",
+    ):
         assert by_name[name].annotations.destructiveHint is True, name
         assert by_name[name].annotations.readOnlyHint is False, name
 
 
-async def test_tools_that_build_or_run_a_flow_are_open_world(tools) -> None:
+async def test_tools_that_run_a_flow_or_call_a_provider_are_open_world(tools) -> None:
     by_name = {tool.name: tool for tool in tools}
 
-    for name in ("run_flow", "build_flow", "validate_flow", "create_flow_from_spec"):
+    for name in (
+        "run_flow",
+        "build_flow",
+        "validate_flow",
+        "create_flow_from_spec",
+        "schedule_flow",
+        "run_evaluation",
+        "create_knowledge_base",
+    ):
         assert by_name[name].annotations.openWorldHint is True, name
 
 

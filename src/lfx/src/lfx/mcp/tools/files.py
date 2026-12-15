@@ -16,7 +16,7 @@ from pydantic import Field
 
 from lfx.mcp.server import _get_client, _get_flow, _patch_flow, _tracked, in_http_request, mcp
 from lfx.mcp.tool_meta import tool_kwargs
-from lfx.mcp.tools._common import ToolInputError, call_api, require_text, require_uuid
+from lfx.mcp.tools._common import ToolCallError, ToolInputError, call_api, require_text, require_uuid
 
 _FILES_API = "/api/v2/files"
 _MB = 1024 * 1024
@@ -27,6 +27,10 @@ _MAX_READ_BYTES = 8 * _MB
 _MAX_LIST = 200
 _SECRET_FILE = re.compile(r"^(id_[a-z0-9_]+|.+\.(pem|key|ppk|p12|pfx|kdbx|keystore|jks))$", re.IGNORECASE)
 _SYSTEM_ROOTS = frozenset({"proc", "sys", "dev"})
+# macOS and Windows keep browser profiles and app secrets here, as Linux keeps them in dot-folders.
+_APP_DATA_DIRS = frozenset({"library", "appdata"})
+# Cloud drives (iCloud, OneDrive, Google Drive, Dropbox) hold the user's own documents under ~/Library on macOS.
+_CLOUD_DRIVE_DIRS = frozenset({"cloudstorage", "mobile documents"})
 _TEXT_TYPES = (
     "text/",
     "application/json",
@@ -40,6 +44,16 @@ _TEXT_TYPES = (
 async def max_upload_bytes() -> int:
     config = await call_api(_get_client().get("/config"))
     return int(config.get("max_file_size_upload") or 100) * _MB
+
+
+def _in_app_data(resolved: Path) -> bool:
+    # Case-insensitive: macOS and Windows filesystems are, and resolve() keeps the caller's spelling.
+    home = [part.lower() for part in Path.home().resolve().parts]
+    parts = [part.lower() for part in resolved.parts]
+    below = parts[len(home) :] if parts[: len(home)] == home else []
+    if not below[1:] or below[0] not in _APP_DATA_DIRS:
+        return False
+    return not (below[0] == "library" and below[1] in _CLOUD_DRIVE_DIRS)
 
 
 def local_file(path: str) -> Path:
@@ -60,6 +74,9 @@ def local_file(path: str) -> Path:
         raise ToolInputError(msg)
     if any(part.startswith(".") for part in resolved.parts):
         msg = "Refusing to upload a hidden file or a file inside a hidden folder (such as .ssh or .env)"
+        raise ToolInputError(msg)
+    if _in_app_data(resolved):
+        msg = "Refusing a file from the home folder's application data (Library or AppData)"
         raise ToolInputError(msg)
     if _SECRET_FILE.match(resolved.name):
         msg = f"Refusing to upload what looks like a private key or keystore: {resolved.name}"
@@ -102,8 +119,7 @@ async def _file_payload(path: str, content: str, file_name: str) -> tuple[str, b
     return name, text.encode("utf-8")
 
 
-async def _attach(flow_id: str, component_id: str, name: str, server_path: str) -> str:
-    flow = await _get_flow(flow_id)
+def _file_field(flow: dict[str, Any], component_id: str) -> tuple[str, dict[str, Any]]:
     node = next((n for n in flow.get("data", {}).get("nodes", []) if n.get("data", {}).get("id") == component_id), None)
     if node is None:
         msg = f"Component not found: {component_id}"
@@ -113,18 +129,26 @@ async def _attach(flow_id: str, component_id: str, name: str, server_path: str) 
     if len(fields) != 1:
         msg = f"Component {component_id} has {len(fields)} file fields ({fields}); attach needs exactly one"
         raise ToolInputError(msg)
-    field = template[fields[0]]
+    return fields[0], template[fields[0]]
+
+
+async def _attach(flow_id: str, component_id: str, name: str, server_path: str) -> str:
+    """Point the component's file field at the upload, as the UI does: names follow paths, one entry per path."""
+    flow = await _get_flow(flow_id)
+    field_name, field = _file_field(flow, component_id)
     if field.get("list"):
-        names = [v for v in (field.get("value") or []) if v != name] if isinstance(field.get("value"), list) else []
-        paths = field.get("file_path") if isinstance(field.get("file_path"), list) else []
-        field["value"] = [*names, name]
-        field["file_path"] = [*[p for p in paths if p != server_path], server_path]
+        value, file_path = field.get("value"), field.get("file_path")
+        names = value if isinstance(value, list) else []
+        paths = file_path if isinstance(file_path, list) else []
+        kept = [(n, p) for n, p in zip(names, paths, strict=False) if p != server_path]
+        field["value"] = [*(n for n, _ in kept), name]
+        field["file_path"] = [*(p for _, p in kept), server_path]
     else:
         field["value"] = name
         field["file_path"] = server_path
     await _patch_flow(flow_id, flow)
     await _get_client().post_event(flow_id, "component_configured", f"Attached file {name}")
-    return fields[0]
+    return field_name
 
 
 @mcp.tool(**tool_kwargs("upload_file"))
@@ -153,6 +177,8 @@ async def upload_file(
         raise ToolInputError(msg)
     flow_id = require_uuid(attach_to_flow_id, "attach_to_flow_id") if attach_to_flow_id else None
     name, data = await _file_payload(path, content, file_name)
+    if flow_id:
+        _file_field(await _get_flow(flow_id), attach_to_component_id)
     mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
     uploaded = await call_api(_get_client().post_files(_FILES_API, files=[("file", (name, data, mime))]))
     result: dict[str, Any] = {
@@ -161,8 +187,12 @@ async def upload_file(
         "path": uploaded.get("path"),
         "size": uploaded.get("size"),
     }
-    if flow_id and attach_to_component_id:
-        field = await _attach(flow_id, attach_to_component_id, name, uploaded.get("path"))
+    if flow_id:
+        try:
+            field = await _attach(flow_id, attach_to_component_id, uploaded.get("name") or name, uploaded.get("path"))
+        except (ToolInputError, ToolCallError, RuntimeError) as exc:
+            msg = f"Uploaded as file {uploaded.get('id')}, but attaching it failed: {exc}"
+            raise ToolCallError(msg) from exc
         result["attached_to"] = {"flow_id": flow_id, "component_id": attach_to_component_id, "field": field}
     return result
 

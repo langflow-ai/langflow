@@ -8,7 +8,6 @@ whose ``knowledge_base`` field holds the returned ``kb_name``.
 from __future__ import annotations
 
 import mimetypes
-import re
 from typing import Any
 from urllib.parse import quote
 
@@ -26,16 +25,37 @@ from lfx.mcp.tools._common import (
 from lfx.mcp.tools.files import max_upload_bytes, read_local_file
 
 _MAX_FILES = 20
-_KB_NAME = re.compile(r"^[\w .-]{3,100}$")
 _FILES_API = "/api/v2/files"
+_KB_NAME_LENGTH = (3, 255)
+_CHUNK_SIZE = (1, 10_000)
+_CHUNK_OVERLAP = (0, 5_000)
+
+
+def _clean_kb_name(kb_name: str) -> str:
+    """The server's rule for a knowledge base name, checked before anything is written."""
+    name = str(kb_name or "").strip()
+    low, high = _KB_NAME_LENGTH
+    if not low <= len(name) <= high or any(char in name for char in "/\\\x00") or name in {".", ".."}:
+        msg = f"A knowledge base name has {low}-{high} characters, no '/', '\\' or null byte, and is not '.' or '..'"
+        raise ToolInputError(msg)
+    return name
 
 
 def _kb_path(kb_name: str) -> str:
-    name = str(kb_name or "").strip()
-    if not _KB_NAME.fullmatch(name) or ".." in name:
-        msg = "kb_name must be 3-100 letters, digits, spaces, '_', '-' or '.'"
+    return f"/knowledge_bases/{quote(_clean_kb_name(kb_name), safe='')}"
+
+
+def _check_chunks(chunk_size: int, chunk_overlap: int) -> None:
+    for label, value, (low, high) in (
+        ("chunk_size", chunk_size, _CHUNK_SIZE),
+        ("chunk_overlap", chunk_overlap, _CHUNK_OVERLAP),
+    ):
+        if not low <= value <= high:
+            msg = f"{label} must be from {low} to {high}; got {value}"
+            raise ToolInputError(msg)
+    if chunk_overlap > chunk_size:
+        msg = f"chunk_overlap ({chunk_overlap}) can't be larger than chunk_size ({chunk_size})"
         raise ToolInputError(msg)
-    return f"/knowledge_bases/{quote(name, safe='')}"
 
 
 def _check_total(total: int, limit: int) -> int:
@@ -95,16 +115,17 @@ async def create_knowledge_base(
     knowledge base in a flow, set a Knowledge component's knowledge_base field to kb_name.
 
     Args:
-        name: Knowledge base name (3-100 characters).
+        name: Knowledge base name (3-100 characters, no slash or backslash).
         embedding_provider: Embedding provider, from list_models with model_type "embeddings".
         embedding_model: Embedding model name from the same list.
         file_ids: Files already uploaded to Langflow (from list_files or upload_file). Max 20 in total.
         paths: Local file paths. Local (stdio) server only.
-        chunk_size: Characters per chunk (default 1000).
-        chunk_overlap: Characters shared by consecutive chunks (default 200).
+        chunk_size: Characters per chunk, 1-10000 (default 1000).
+        chunk_overlap: Characters shared by consecutive chunks, 0-5000 and not above chunk_size (default 200).
     """
+    _check_chunks(chunk_size, chunk_overlap)
     body = {
-        "name": require_text(name, "name", max_length=100),
+        "name": _clean_kb_name(require_text(name, "name", max_length=100)),
         "embedding_provider": require_text(embedding_provider, "embedding_provider", max_length=100),
         "embedding_model": require_text(embedding_model, "embedding_model", max_length=200),
     }
