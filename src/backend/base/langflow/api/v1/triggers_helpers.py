@@ -244,7 +244,7 @@ async def present_events(
     job_ids = {
         row.job_id for row in rows if row.state == "failed" and row.error == "job_failed" and row.job_id is not None
     }
-    if (trigger.kind == "whatsapp.event" or owner_diagnostics) and job_ids:
+    if (trigger.provider == "whatsapp" or owner_diagnostics) and job_ids:
         statement = select(Job.job_id, Job.error).where(
             col(Job.job_id).in_(job_ids), Job.flow_id == trigger.flow_id, Job.user_id == trigger.user_id
         )

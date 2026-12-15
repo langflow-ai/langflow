@@ -637,10 +637,19 @@ async def get_trigger_ingress(
     if row.kind in source_kinds() and row.public_id and supports_push:
         from langflow.services.triggers.source_subscription import source_ingress_url
 
+        public_id, ingress_url = row.public_id, await source_ingress_url(session, row)
+        if row.provider == "whatsapp":
+            # Every WhatsApp trigger of an owner shares one receiver, and Meta
+            # posts to the address of the trigger that claimed it first.
+            from langflow.services.triggers.providers.whatsapp.receiver import receiver_url
+
+            shared = await receiver_url(session, row)
+            if shared is not None:
+                public_id, ingress_url = shared.rsplit("/", 1)[-1], shared
         return TriggerIngressRead(
             trigger_id=row.id,
-            public_id=row.public_id,
-            ingress_url=await source_ingress_url(session, row),
+            public_id=public_id,
+            ingress_url=ingress_url,
             has_signing_secret=bool(row.signing_secret_encrypted),
         )
     _require_ingress_kind(row)

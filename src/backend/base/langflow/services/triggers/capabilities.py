@@ -104,7 +104,7 @@ def trigger_reason(
     if state == TriggerState.PENDING.value:
         if row.last_error:
             return TriggerReason.CONFIG_INVALID
-        if row.kind == "whatsapp.event" and not row.signing_secret_encrypted:
+        if row.provider == "whatsapp" and not row.signing_secret_encrypted:
             return TriggerReason.READY_TO_RESUME
         return TriggerReason.PENDING
     if state == TriggerState.PAUSED.value:

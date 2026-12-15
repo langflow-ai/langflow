@@ -238,6 +238,14 @@ own connection. Each one leaves through the same step as a pause, so `release`
 runs for it, and it is set to `needs_reconnect`, as the holder is. Providers
 without `release` are not affected.
 
+A member that joins another trigger's receiver owns no subscription row, so
+the row cannot show that its enable was interrupted. For a provider with
+`release`, `mark_interrupted_activations` also accepts a `pending` push trigger
+that has a signing secret and no `last_error`, once the trigger lease TTL has
+passed. It marks that trigger `error` with "Source activation was interrupted.
+Enable the trigger to retry." Enabling a push source mints the signing secret
+and saving a flow never does, so a trigger that was only saved stays `pending`.
+
 #### Lock order
 
 Every path takes trigger locks before receiver locks:

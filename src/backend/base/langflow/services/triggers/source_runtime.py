@@ -343,7 +343,14 @@ async def initialize_source(trigger_id: UUID) -> None:
 
 
 async def mark_interrupted_activations(*, limit: int = 5) -> None:
-    """Expose abandoned provider setup without arming nodes that were only saved."""
+    """Expose abandoned provider setup without arming nodes that were only saved.
+
+    A trigger's own live subscription row proves its owner enabled it. A
+    trigger that joins a receiver another trigger holds owns no row, so for a
+    provider that shares receivers the signing secret is the proof instead:
+    enabling a push source mints it, and saving a flow never does.
+    """
+    from sqlalchemy import and_, or_
     from sqlmodel import col, select
 
     from langflow.services.database.models.trigger.model import TriggerSubscription
@@ -359,21 +366,29 @@ async def mark_interrupted_activations(*, limit: int = 5) -> None:
         for mechanism in (kind.listener_mechanism, kind.poll_mechanism, kind.push_mechanism)
         if mechanism is not None
     }
+    sharing = sorted(provider.provider_id for provider in all_providers() if provider.release is not None)
+    own_subscription = (
+        select(TriggerSubscription.id)
+        .where(
+            TriggerSubscription.trigger_id == Trigger.id,
+            TriggerSubscription.provider == Trigger.provider,
+            col(TriggerSubscription.state).in_({"pending", "active"}),
+        )
+        .exists()
+    )
+    shared_member = and_(col(Trigger.provider).in_(sharing), col(Trigger.signing_secret_encrypted).is_not(None))
     async with session_scope_readonly() as session:
         ids = (
             await session.exec(
                 select(Trigger.id)
-                .join(TriggerSubscription, TriggerSubscription.trigger_id == Trigger.id)
                 .where(
                     Trigger.state == "pending",
                     col(Trigger.last_error).is_(None),
                     col(Trigger.kind).in_(source_kinds()),
                     Trigger.config["mechanism_id"].as_string().in_(activation_mechanisms),
-                    TriggerSubscription.provider == Trigger.provider,
-                    col(TriggerSubscription.state).in_({"pending", "active"}),
+                    or_(own_subscription, shared_member),
                     Trigger.updated_at <= stale_before,
                 )
-                .distinct()
                 .limit(limit)
             )
         ).all()

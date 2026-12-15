@@ -1,7 +1,13 @@
-"""Reserve one app/WABA callback and clean up only that exact override."""
+"""Claim the shared app/WABA callback, install it once, and clean up only that exact override.
+
+Several WhatsApp triggers share one receiver (see ``receiver.py``). The first
+trigger to enable claims it and installs Meta's override. Later triggers join
+it without calling Meta again, apart from checking their own credential.
+"""
 
 from __future__ import annotations
 
+import hmac
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -14,9 +20,21 @@ from sqlmodel import select
 
 from langflow.services.auth.utils import decrypt_api_key
 from langflow.services.database.models.connection.model import Connection
-from langflow.services.database.models.trigger.model import TriggerCleanup, TriggerSubscription
+from langflow.services.database.models.trigger.model import Trigger, TriggerCleanup, TriggerSubscription
 from langflow.services.triggers.constants import FAMILY_TRIGGER_PUSH
-from langflow.services.triggers.ingress.verifiers import IngressSecrets, state_digest
+from langflow.services.triggers.ingress.verifiers import state_digest
+from langflow.services.triggers.providers.whatsapp.receiver import (
+    LIVE_STATES,
+    callback_url,
+    enabled,
+    for_server,
+    hand_off,
+    receiver,
+    receiver_key,
+    same_origin,
+    token_digest,
+    usable_connection,
+)
 from langflow.services.triggers.source_clients import source_lease
 from langflow.services.triggers.source_errors import SourceConfigurationError
 from langflow.services.triggers.source_subscription import source_ingress_url
@@ -28,10 +46,15 @@ if TYPE_CHECKING:
     from lfx.integrations.models import CredentialLease, ResolvedCredential
     from sqlmodel.ext.asyncio.session import AsyncSession
 
-    from langflow.services.database.models.trigger.model import Trigger
-
 
 MAX_CALLBACK = 200
+
+CLEANUP_PENDING = "WhatsApp receiver cleanup is pending. Retry after it finishes."
+OTHER_OWNER = "This app/WABA already has a receiver. One WhatsApp trigger may own it."
+CHANGED_BINDING = "Disable the receiver and finish cleanup before changing its connection or phone."
+CHANGED_ORIGIN = "Pause all WhatsApp triggers and let receiver cleanup finish before changing the ingress origin."
+RESERVATION_CHANGED = "The WhatsApp receiver reservation changed. Disable it and finish cleanup."
+SETUP_RUNNING = "Receiver setup is still running. Resume again shortly."
 
 
 def _server_settings() -> Settings:
@@ -50,8 +73,12 @@ def _server_settings() -> Settings:
 
 
 async def finish_pending_cleanup(trigger_id: UUID) -> None:
-    """Retry this owned app receiver before admitting its replacement."""
-    from langflow.services.database.models.trigger.model import Trigger
+    """Retry this owner's pending receiver cleanup before admitting a new claim.
+
+    Any of the owner's WhatsApp triggers, of any kind, may have retired the
+    receiver last, and its address may name another member's public id. Only
+    the origin and path must still be this deployment's ingress address.
+    """
     from langflow.services.deps import session_scope
     from langflow.services.triggers.source_cleanup import run_cleanup_pass
 
@@ -70,7 +97,6 @@ async def finish_pending_cleanup(trigger_id: UUID) -> None:
             return
         if (
             trigger.provider != "whatsapp"
-            or trigger.kind != "whatsapp.event"
             or connection.provider_key != "whatsapp"
             or connection.owner_id != trigger.user_id
             or connection.ownership_mode != "user"
@@ -89,9 +115,8 @@ async def finish_pending_cleanup(trigger_id: UUID) -> None:
                 select(TriggerCleanup)
                 .where(
                     TriggerCleanup.provider == "whatsapp",
-                    TriggerCleanup.kind == "whatsapp.event",
                     TriggerCleanup.user_id == trigger.user_id,
-                    TriggerCleanup.provider_subscription_id == f"waba:{config.tenant}",
+                    TriggerCleanup.provider_subscription_id == receiver_key(config),
                 )
                 .limit(25)
             )
@@ -103,13 +128,12 @@ async def finish_pending_cleanup(trigger_id: UUID) -> None:
                 original is None
                 or original.user_id != trigger.user_id
                 or original.provider != "whatsapp"
-                or original.kind != "whatsapp.event"
-                or original.state in {"active", "pending"}
+                or original.state in LIVE_STATES
                 or state.get("app_id") != config.app_id
                 or state.get("waba_id") != config.waba_id
                 or state.get("phone_id") != config.phone_id
                 or not original.public_id
-                or state.get("callback_url") != await source_ingress_url(session, original)
+                or not same_origin(state.get("callback_url"), await source_ingress_url(session, original))
                 or task.encrypted_credential is not None
             ):
                 continue
@@ -121,9 +145,50 @@ async def finish_pending_cleanup(trigger_id: UUID) -> None:
         await run_cleanup_pass(limit=len(identifiers), task_ids=identifiers)
 
 
+async def _join(
+    session: AsyncSession,
+    row: TriggerSubscription,
+    trigger: Trigger,
+    connection: Connection,
+    *,
+    address: str,
+    config: Settings,
+) -> None:
+    """Let ``trigger`` use a receiver that is already claimed.
+
+    A trigger of another owner is refused. A receiver whose setup failed,
+    because its holder is no longer enabled, is taken over here rather than when
+    the override is installed. Meta checks the verify token against the
+    committed row while it installs, so the new holder's token must be
+    committed before that call.
+    """
+    state = row.provider_state or {}
+    if state.get("phone_id") != config.phone_id:
+        raise SourceConfigurationError(CHANGED_BINDING)
+    if not same_origin(state.get("callback_url"), address):
+        raise SourceConfigurationError(CHANGED_ORIGIN)
+    if row.trigger_id == trigger.id:
+        if row.connection_id != trigger.connection_id:
+            raise SourceConfigurationError(CHANGED_BINDING)
+        if row.state != "active":
+            # Not installed yet, so this trigger's token is the one Meta checks.
+            row.client_state_digest = token_digest(trigger)
+            session.add(row)
+        return
+    holder = await session.get(Trigger, row.trigger_id)
+    if holder is None or holder.user_id != trigger.user_id:
+        raise SourceConfigurationError(OTHER_OWNER)
+    if row.state != "active" and not enabled(holder) and usable_connection(connection, trigger, config):
+        await hand_off(session, row, heir=trigger, holder=holder)
+        row.client_state_digest = token_digest(trigger)
+        session.add(row)
+        await session.flush()
+
+
 async def prepare(session: AsyncSession, trigger: Trigger) -> None:
+    """Claim the app/WABA receiver, or join the one already claimed. Database only."""
     config = _server_settings()
-    key = f"waba:{config.tenant}"
+    key = receiver_key(config)
     connection = await session.get(Connection, trigger.connection_id) if trigger.connection_id else None
     identity = connection.executing_identity if connection else {}
     account = identity.get("account")
@@ -145,8 +210,7 @@ async def prepare(session: AsyncSession, trigger: Trigger) -> None:
         TriggerCleanup.provider == "whatsapp", TriggerCleanup.provider_subscription_id == key
     )
     if (await session.exec(pending_statement)).first() is not None:
-        msg = "WhatsApp receiver cleanup is pending. Retry after it finishes."
-        raise SourceConfigurationError(msg)
+        raise SourceConfigurationError(CLEANUP_PENDING)
     row = (
         await session.exec(
             select(TriggerSubscription)
@@ -154,28 +218,17 @@ async def prepare(session: AsyncSession, trigger: Trigger) -> None:
             .with_for_update()
         )
     ).first()
-    if row is not None and row.state != "expired":
-        if row.trigger_id != trigger.id:
-            msg = "This app/WABA already has a receiver. One WhatsApp trigger may own it."
-            raise SourceConfigurationError(msg)
-        if (
-            row.connection_id != trigger.connection_id
-            or row.provider_state.get("callback_url") != address
-            or row.provider_state.get("phone_id") != config.phone_id
-        ):
-            msg = "Disable the receiver and finish cleanup before changing its connection or phone."
-            raise SourceConfigurationError(msg)
-        return
-    siblings = (
-        await session.exec(
-            select(TriggerSubscription.id).where(
-                TriggerSubscription.trigger_id == trigger.id, TriggerSubscription.state != "expired"
-            )
-        )
-    ).first()
-    if siblings is not None:
+    siblings = select(TriggerSubscription.id).where(
+        TriggerSubscription.trigger_id == trigger.id, TriggerSubscription.state != "expired"
+    )
+    if row is not None:
+        siblings = siblings.where(TriggerSubscription.id != row.id)
+    if (await session.exec(siblings)).first() is not None:
         msg = "Finish cleanup of the previous WhatsApp receiver before changing accounts."
         raise SourceConfigurationError(msg)
+    if row is not None and row.state != "expired":
+        await _join(session, row, trigger, connection, address=address, config=config)
+        return
     try:
         async with session.begin_nested():
             if row is not None:
@@ -187,6 +240,7 @@ async def prepare(session: AsyncSession, trigger: Trigger) -> None:
                 provider="whatsapp",
                 provider_subscription_id=key,
                 state="pending",
+                client_state_digest=token_digest(trigger),
                 provider_state={
                     "app_id": config.app_id,
                     "waba_id": config.waba_id,
@@ -197,23 +251,11 @@ async def prepare(session: AsyncSession, trigger: Trigger) -> None:
             session.add(row)
             await session.flush()
             if (await session.exec(pending_statement)).first() is not None:
-                msg = "WhatsApp receiver cleanup is pending. Retry after it finishes."
-                raise SourceConfigurationError(msg)
+                raise SourceConfigurationError(CLEANUP_PENDING)
     except IntegrityError:
-        msg = "This app/WABA already has a WhatsApp receiver."
+        msg = "Another WhatsApp trigger is setting up this receiver. Resume again shortly."
         raise SourceConfigurationError(msg) from None
     await audit_subscription_creation(session, trigger_id=trigger.id)
-
-
-async def subscription(session: AsyncSession, trigger: Trigger, *, lock: bool = True) -> TriggerSubscription | None:
-    statement = select(TriggerSubscription).where(
-        TriggerSubscription.provider == "whatsapp",
-        TriggerSubscription.trigger_id == trigger.id,
-        TriggerSubscription.state.in_(["pending", "active"]),
-    )
-    if lock:
-        statement = statement.with_for_update()
-    return (await session.exec(statement)).first()
 
 
 async def current_override(client: WhatsAppClient, *, require_app: bool = True) -> str | None:
@@ -242,30 +284,70 @@ async def current_override(client: WhatsAppClient, *, require_app: bool = True) 
     return address or None
 
 
-async def provision(session: AsyncSession, trigger: Trigger) -> TriggerSubscription:
-    row = await subscription(session, trigger)
+async def _use_installed(session: AsyncSession, row: TriggerSubscription, trigger: Trigger, config: Settings) -> None:
+    """Admit a member to a receiver another trigger installed.
+
+    Nothing changes at Meta. The member's own credential is still checked,
+    because the member must be able to act on what it receives and may later
+    become the holder that resets the override.
+    """
+    holder = await session.get(Trigger, row.trigger_id)
+    if holder is None or holder.user_id != trigger.user_id:
+        raise SourceConfigurationError(OTHER_OWNER)
+    if row.state != "active":
+        raise SourceConfigurationError(SETUP_RUNNING)
+    lease = await source_lease(session, trigger, family=FAMILY_TRIGGER_PUSH)
+    async with WhatsAppClient(lease) as client:
+        await client.verify_account()
+    connection = await session.get(Connection, trigger.connection_id) if trigger.connection_id else None
+    if not usable_connection(connection, trigger, config):
+        msg = "Reconnect WhatsApp to verify the configured app, WABA and phone."
+        raise SourceConfigurationError(msg)
+
+
+async def provision(session: AsyncSession, trigger: Trigger) -> TriggerSubscription | None:
+    """Install Meta's override for the holder, or admit a member without touching it.
+
+    Returns the receiver row only to its holder. A member gets ``None``, so code
+    that compensates a failed or raced activation never retires a receiver the
+    other members still use.
+    """
     config = settings()
     address = await source_ingress_url(session, trigger)
+    row = await receiver(session, config, lock=False)
+    if row is None or not for_server(row, config):
+        raise SourceConfigurationError(RESERVATION_CHANGED)
+    if not same_origin(callback_url(row), address):
+        raise SourceConfigurationError(CHANGED_ORIGIN)
+    if row.trigger_id != trigger.id:
+        await _use_installed(session, row, trigger, config)
+        return None
+    row = await receiver(session, config, lock=True)
+    stored = callback_url(row) if row is not None else None
     if (
         row is None
+        or stored is None
+        or row.trigger_id != trigger.id
         or row.connection_id != trigger.connection_id
-        or row.provider_subscription_id != f"waba:{config.tenant}"
-        or row.provider_state.get("callback_url") != address
-        or row.provider_state.get("phone_id") != config.phone_id
+        or not for_server(row, config)
         or not trigger.signing_secret_encrypted
     ):
-        msg = "The WhatsApp receiver reservation changed. Disable it and finish cleanup."
-        raise SourceConfigurationError(msg)
+        raise SourceConfigurationError(RESERVATION_CHANGED)
+    if row.state == "active":
+        return row
     secret = decrypt_api_key(trigger.signing_secret_encrypted)
+    if row.client_state_digest and not hmac.compare_digest(state_digest(secret), row.client_state_digest):
+        # Meta checks the token against the committed digest while it installs.
+        raise SourceConfigurationError(RESERVATION_CHANGED)
     lease = await source_lease(session, trigger, family=FAMILY_TRIGGER_PUSH)
     async with WhatsAppClient(lease) as client:
         await client.verify_account()
         previous = await current_override(client)
-        if previous not in {None, address}:
+        if previous not in {None, stored}:
             msg = "This app/WABA has another callback override. It was left unchanged."
             raise SourceConfigurationError(msg)
         result = await client.request(
-            "POST", f"{config.waba_id}/subscribed_apps", body={"override_callback_uri": address, "verify_token": secret}
+            "POST", f"{config.waba_id}/subscribed_apps", body={"override_callback_uri": stored, "verify_token": secret}
         )
         if result.get("success") is not True:
             msg = "WhatsApp did not confirm the callback override."
@@ -273,38 +355,10 @@ async def provision(session: AsyncSession, trigger: Trigger) -> TriggerSubscript
     row.state = "active"
     row.expires_at = None
     row.renew_after = None
+    row.client_state_digest = row.client_state_digest or state_digest(secret)
     session.add(row)
     await session.flush()
     return row
-
-
-async def ingress_secrets(session: AsyncSession, trigger: Trigger) -> IngressSecrets:
-    # Meta verifies the callback while provisioning still holds the mutation
-    # lock. Reading the committed reservation must not wait for that POST.
-    row = await subscription(session, trigger, lock=False)
-    config = settings()
-    connection = await session.get(Connection, trigger.connection_id) if trigger.connection_id else None
-    if (
-        row is None
-        or connection is None
-        or connection.status != "ready"
-        or not connection.allow_non_interactive
-        or connection.provider_key != "whatsapp"
-        or connection.owner_id != trigger.user_id
-        or connection.ownership_mode != "user"
-        or row.provider_subscription_id != f"waba:{config.tenant}"
-        or row.provider_state.get("phone_id") != config.phone_id
-        or not trigger.signing_secret_encrypted
-    ):
-        return IngressSecrets()
-    return IngressSecrets(
-        signing_secret=config.app_secret,
-        verification_token_digest=state_digest(decrypt_api_key(trigger.signing_secret_encrypted)),
-        resource_id=config.waba_id,
-        channel_id=config.phone_id,
-        target_kind=trigger.kind,
-        target_config=dict(trigger.config),
-    )
 
 
 class _RetainedCleanupLease:
