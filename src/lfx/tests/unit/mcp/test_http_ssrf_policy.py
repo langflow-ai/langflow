@@ -51,7 +51,7 @@ async def test_discovery_preserves_explicit_loopback_allowlist(monkeypatch):
 async def test_direct_session_rejects_loopback_before_sdk_connection(monkeypatch, mode):
     streamable = Mock(side_effect=AssertionError("Unexpected outbound connection"))
     sse = Mock(side_effect=AssertionError("Unexpected outbound connection"))
-    monkeypatch.setattr("mcp.client.streamable_http.streamablehttp_client", streamable)
+    monkeypatch.setattr("mcp.client.streamable_http.streamable_http_client", streamable)
     monkeypatch.setattr("mcp.client.sse.sse_client", sse)
     manager = util.MCPSessionManager()
     with pytest.raises(SSRFProtectionError):
@@ -113,7 +113,7 @@ async def test_cleanup_uses_the_session_validated_destination_and_transport(
     resolver = Mock(return_value=("https://mcp.example/mcp", ["93.184.216.34"]))
     monkeypatch.setattr(util, "validate_and_resolve_url", resolver)
     monkeypatch.setattr(util, "ClientSession", Mock(return_value=session))
-    monkeypatch.setattr("mcp.client.streamable_http.streamablehttp_client", sdk_transport)
+    monkeypatch.setattr("mcp.client.streamable_http.streamable_http_client", sdk_transport)
     monkeypatch.setattr("mcp.client.sse.sse_client", sdk_transport)
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9000")
     requests = []
