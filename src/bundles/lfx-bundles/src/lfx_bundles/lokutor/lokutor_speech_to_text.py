@@ -185,16 +185,16 @@ class LokutorSpeechToTextComponent(Component):
 
     async def transcribe_message(self) -> Message:
         result = await self._transcribe()
-        return Message(text=result["text"].strip())
+        return Message(data={"text": result["text"].strip()})
 
     async def transcribe_details(self) -> Data:
         result = await self._transcribe()
         words = [w for w in result.get("words") or [] if isinstance(w, dict) and w.get("type") != "spacing"]
         return Data(
-            text=result["text"].strip(),
             data={
                 "language_code": result.get("language_code"),
                 "language_probability": result.get("language_probability"),
                 "words": words,
+                "text": result["text"].strip(),
             },
         )

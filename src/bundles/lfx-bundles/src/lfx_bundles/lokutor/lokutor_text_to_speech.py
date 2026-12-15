@@ -160,4 +160,4 @@ class LokutorTextToSpeechComponent(Component):
             **_wav_stats(audio),
         }
         self.status = f"{details['size_bytes']} bytes of WAV audio, voice {details['voice']}"
-        return Data(text=payload["text"], data=details)
+        return Data(data={**details, "text": payload["text"]})
