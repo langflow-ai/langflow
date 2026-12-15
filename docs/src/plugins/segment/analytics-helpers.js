@@ -25,6 +25,22 @@ export function getCommonProperties() {
  */
 const LEGACY_ANONYMOUS_USER_ID = 'IBMid-ANONYMOUS';
 
+const READY_POLL_MS = 250;
+const READY_TIMEOUT_MS = 30_000;
+
+/**
+ * Run the callback once Segment is initialized. IBM's script loads it
+ * asynchronously, usually after the window load event. Gives up silently when
+ * it never loads (consent declined or script blocked).
+ */
+export function whenAnalyticsReady(callback, deadline = Date.now() + READY_TIMEOUT_MS) {
+  if (window.analytics?.initialized) {
+    callback();
+  } else if (Date.now() < deadline) {
+    setTimeout(() => whenAnalyticsReady(callback, deadline), READY_POLL_MS);
+  }
+}
+
 /**
  * Call identify with the product traits and no userId: readers go by
  * anonymousId only. Should be called before any page or track event.
