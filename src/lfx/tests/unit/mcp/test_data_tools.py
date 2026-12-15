@@ -86,6 +86,30 @@ async def test_a_renamed_upload_keeps_names_and_paths_in_step(fake: FakeLangflow
     assert sent["file_path"] == ["user-1/notes.txt", "user-1/notes (1).txt"]
 
 
+async def test_attach_saves_only_over_the_flow_it_read(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    version = "77777777-7777-4777-8777-777777777777"
+    fake.on("GET", f"/flows/{FLOW}", {**_file_flow(is_list=False), "version_token": version})
+    fake.on("PATCH", f"/flows/{FLOW}", lambda request: request.json)
+    async with client_scope(fake):
+        await upload_file(content="x", file_name="a.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-1")
+
+    assert fake.sent("PATCH", f"/flows/{FLOW}")[0].headers == {"If-Match": f'"{version}"'}
+
+
+async def test_a_flow_saved_during_attach_is_not_overwritten(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    fake.on("GET", f"/flows/{FLOW}", {**_file_flow(is_list=False), "version_token": FILE})
+    fake.on("PATCH", f"/flows/{FLOW}", api_error(409, "flow_version_conflict"))
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match=f"Uploaded as file {FILE}, but attaching it failed: .*saved"):
+            await upload_file(content="x", file_name="a.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-1")
+
+    assert fake.events == []
+
+
 async def test_a_failed_attach_still_returns_the_uploaded_file_id(
     fake: FakeLangflow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

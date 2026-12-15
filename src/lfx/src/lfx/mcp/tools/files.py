@@ -19,7 +19,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from lfx.mcp.server import _get_client, _get_flow, _patch_flow, _tracked, in_http_request, mcp
+from lfx.mcp.server import _get_client, _get_flow, _tracked, in_http_request, mcp
 from lfx.mcp.tool_meta import tool_kwargs
 from lfx.mcp.tools._common import ToolCallError, ToolInputError, call_api, require_text, require_uuid
 
@@ -37,6 +37,7 @@ _SECRET_FILE = re.compile(r"^(id_[a-z0-9_]+|.+\.(pem|key|ppk|p12|pfx|kdbx|keysto
 _SYSTEM_ROOTS = frozenset({"proc", "sys", "dev"})
 # macOS, Windows and Linux snaps keep browser profiles and app secrets here; Linux otherwise uses dot-folders.
 _APP_DATA_DIRS = frozenset({"library", "appdata", "snap"})
+_ATTACH_HINTS = {409: "The flow was saved after it was read, so the file was not attached; attach it again"}
 # Cloud drives (iCloud, OneDrive, Google Drive, Dropbox) hold the user's own documents under ~/Library on macOS.
 _CLOUD_DRIVE_DIRS = frozenset({"cloudstorage", "mobile documents"})
 # Windows keeps the user's temp folder in AppData; Linux and macOS keep theirs outside the home.
@@ -201,7 +202,11 @@ async def _attach(flow_id: str, component_id: str, name: str, server_path: str) 
     else:
         field["value"] = name
         field["file_path"] = server_path
-    await _patch_flow(flow_id, flow)
+    token = flow.get("version_token")
+    headers = {"If-Match": f'"{token}"'} if token else None
+    await call_api(
+        _get_client().patch(f"/flows/{flow_id}", json_data={"data": flow["data"]}, headers=headers), _ATTACH_HINTS
+    )
     await _get_client().post_event(flow_id, "component_configured", f"Attached file {name}")
     return field_name
 

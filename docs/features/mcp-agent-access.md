@@ -184,7 +184,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 | `get_flow_trace` | core | `GET /api/v1/monitor/traces`, `GET .../{trace_id}`; `GET /flows/{id}` when the flow has no traces or a run carries an Assistant run name | read-only |
 | `list_models` | core | `GET /api/v1/models`, `GET /api/v1/models/enabled_models` (drops language models the user turned off) | read-only |
 | `list_variable_names` | core | `GET /api/v1/variables/` (values dropped) | read-only |
-| `upload_file` | data | `GET /api/v1/config`, `POST /api/v2/files`; attach: `GET`/`PATCH /flows/{id}` | write |
+| `upload_file` | data | `GET /api/v1/config`, `POST /api/v2/files`; attach: `GET`/`PATCH /flows/{id}` with `If-Match`, so a save made in between is kept and the attach fails with 409 | write |
 | `list_files` | data | `GET /api/v2/files` | read-only |
 | `read_file` | data | `GET /api/v2/files/{id}` (streamed, capped) | read-only |
 | `create_knowledge_base` | data | `GET /api/v1/models` (embedding check), `POST /api/v1/knowledge_bases/`, `POST .../{kb}/ingest`; `DELETE .../{kb}` when ingestion cannot start | write, open world (embedding provider) |
