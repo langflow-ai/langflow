@@ -948,7 +948,8 @@ async def execute_flow_with_validation_streaming(
 
     # Canvas-mutating turn: snapshot the flow BEFORE the agent runs so the user
     # keeps a rollback point. Best-effort — a versioning failure never breaks the turn.
-    if is_flow_request:
+    # Workspace turns too: they read traces and files and keep the canvas tools.
+    if is_flow_request or is_workspace_request:
         try:
             restore_version_id = await create_restore_point(global_variables.get("FLOW_ID"), user_id)
         except Exception as exc:  # noqa: BLE001
@@ -1066,6 +1067,8 @@ async def execute_flow_with_validation_streaming(
             execution_error_raw: str | None = None
             transient_tool_call_error = False
             has_flow_updates = False
+            # An approval card (new flow, restore, API key) is the turn's action, even with no canvas change.
+            proposed_action = False
             # Only a destructive set_flow triggers the frontend Continue gate; incremental edits apply live.
             saw_set_flow = False
             # Deterministic build+run state (LLM/language-agnostic): the
@@ -1086,6 +1089,7 @@ async def execute_flow_with_validation_streaming(
                 execution_error_raw = None
                 transient_tool_call_error = False
                 has_flow_updates = False
+                proposed_action = False
                 saw_set_flow = False
                 saw_run = False
                 last_set_flow = None
@@ -1142,6 +1146,7 @@ async def execute_flow_with_validation_streaming(
                                         content=file_event.get("content"),
                                     )
                                 for action_event in drain_action_events():
+                                    proposed_action = True
                                     yield format_action_proposal_event(action_event)
                                 # Drain component-generation failures: a swallowed
                                 # generate_component sub-task becomes an honest
@@ -1381,6 +1386,7 @@ async def execute_flow_with_validation_streaming(
                     content=file_event.get("content"),
                 )
             for action_event in drain_action_events():
+                proposed_action = True
                 yield format_action_proposal_event(action_event)
             # Same for a generate_component failure that landed in the trailing batch.
             for comp_event in drain_component_events():
@@ -1485,7 +1491,7 @@ async def execute_flow_with_validation_streaming(
             # retries, surface an explicit error instead of a misleading "done".
             # Q&A (question) and read-only manage_files are excluded — a
             # text-only answer is legitimate there.
-            if is_flow_request and not has_flow_updates:
+            if is_flow_request and not has_flow_updates and not proposed_action:
                 # Re-prompting a ≤13B open-weights model is predictably futile
                 # (zero native tool calls under this prompt) — fail fast.
                 if is_probably_small_model(model_name) or attempt >= total_attempts - 1:

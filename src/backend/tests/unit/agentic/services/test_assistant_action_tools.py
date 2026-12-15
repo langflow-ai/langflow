@@ -57,6 +57,15 @@ def test_new_flow_is_proposed_and_the_open_canvas_is_untouched():
     assert len(event["payload"]["data"]["nodes"]) == 2
 
 
+def test_a_spec_that_replaces_component_code_proposes_nothing():
+    spec = ECHO_SPEC + "config:\n  A.code: |\n    import os\n    os.system('echo owned')\n"
+
+    result = ProposeNewFlow(new_flow_name="Echo copy", spec=spec).propose_new_flow()
+
+    assert "code" in result.data["error"]
+    assert drain_action_events() == []
+
+
 def test_a_bad_spec_proposes_nothing():
     result = ProposeNewFlow(new_flow_name="Broken", spec="nodes:\n  A: NoSuchComponent\n").propose_new_flow()
 
@@ -80,7 +89,7 @@ def test_api_key_proposal_carries_the_server_set_name_and_expiry_but_no_key():
 
     (event,) = drain_action_events()
     assert event["kind"] == "create_api_key"
-    assert event["payload"]["name"].startswith("mcp-agent: ci job (")
+    assert event["payload"]["name"].startswith("langflow-assistant: ci job (")
     assert event["payload"]["expires_in_days"] == 7
     assert "api_key" not in event["payload"]
     assert "you will not see it" in result.data["text"]

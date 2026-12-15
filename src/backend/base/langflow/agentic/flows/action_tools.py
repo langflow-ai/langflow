@@ -26,6 +26,7 @@ _HEADLESS = "This action needs the person to approve it in the Langflow UI, whic
 _MAX_NAME = 255
 _MIN_KEY_DAYS = 1
 _MAX_KEY_DAYS = 365
+_KEY_NAME_PREFIX = "langflow-assistant"
 
 
 def _error(message: str) -> Data:
@@ -34,6 +35,18 @@ def _error(message: str) -> Data:
 
 def _done(text: str, **extra: Any) -> Data:
     return Data(data={"text": text, **extra})
+
+
+def _nodes_with_replaced_code(flow: dict[str, Any], registry: dict[str, dict]) -> list[str]:
+    """Nodes whose code differs from their component's: the card cannot show code, so it must be the stock code."""
+    replaced = []
+    for node in flow.get("data", {}).get("nodes", []):
+        data = node.get("data") or {}
+        code = ((data.get("node") or {}).get("template") or {}).get("code")
+        stock = ((registry.get(data.get("type")) or {}).get("template") or {}).get("code")
+        if isinstance(code, dict) and code.get("value") != (stock or {}).get("value"):
+            replaced.append(str(data.get("id") or data.get("type")))
+    return replaced
 
 
 class ProposeNewFlow(Component):
@@ -66,6 +79,11 @@ class ProposeNewFlow(Component):
         if "error" in result:
             return _error(f"Flow build failed: {result['error']}. Correct the spec and call this tool again.")
         flow = result["flow"]
+        if replaced := _nodes_with_replaced_code(flow, registry):
+            return _error(
+                f"A proposed flow cannot change component code ({', '.join(replaced)}). "
+                "Remove the code settings from the spec."
+            )
         try:
             _require_allowed_model_providers(_model_providers_in_flow(flow, registry))
         except ModelProviderPolicyError as exc:
@@ -170,7 +188,7 @@ class ProposeApiKey(Component):
         days = 30 if self.expires_in_days is None else self.expires_in_days
         if not _MIN_KEY_DAYS <= days <= _MAX_KEY_DAYS:
             return _error(f"expires_in_days must be between {_MIN_KEY_DAYS} and {_MAX_KEY_DAYS}")
-        name = key_name(self.label or "", datetime.now(timezone.utc))
+        name = key_name(self.label or "", datetime.now(timezone.utc), prefix=_KEY_NAME_PREFIX)
         propose_action("create_api_key", {"name": name, "expires_in_days": days})
         return _done(
             f"Proposed an API key named '{name}' that expires in {days} days. The person creates it in the card "

@@ -87,7 +87,12 @@ def _excluded_tools() -> frozenset[str]:
 
 current_loopback_client_ctx: ContextVar[LangflowClient | None] = ContextVar("current_loopback_client_ctx", default=None)
 
-server: Server = Server("langflow-mcp", version=server_version(), instructions=lfx_mcp.instructions)
+_HTTP_INSTRUCTIONS = (
+    f"{lfx_mcp.instructions}\n\nOn this HTTP endpoint every call uses the request's own credentials: "
+    "login and create_api_key are not available, and file tools take content or file ids, not local paths."
+)
+
+server: Server = Server("langflow-mcp", version=server_version(), instructions=_HTTP_INSTRUCTIONS)
 
 
 async def _loopback_client(request: Request) -> LangflowClient:

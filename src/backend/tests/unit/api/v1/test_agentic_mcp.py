@@ -355,6 +355,11 @@ class TestCreateApiKeyStaysStdioOnly:
         with pytest.raises(ValueError, match="not available over HTTP"):
             await agentic_mcp.handle_call_tool("create_api_key", {})
 
+    async def test_should_tell_http_clients_which_tools_they_cannot_use(self):
+        from langflow.api.v1.agentic_mcp import server
+
+        assert "login and create_api_key are not available" in (server.instructions or "")
+
 
 class TestToolsetsOnTheHttpMount:
     async def test_should_serve_only_the_default_toolsets_when_unset(self, monkeypatch):

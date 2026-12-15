@@ -88,6 +88,21 @@ class TestRestorePointCreation:
         assert completes
         assert completes[0]["data"]["restore_version_id"] == "version-xyz"
 
+    @pytest.mark.asyncio
+    async def test_should_create_restore_point_for_workspace_intent(self):
+        """Workspace turns read traces and files, and keep the canvas tools: an edit there must stay revertible."""
+        restore_mock = AsyncMock(return_value="version-ws")
+        events = await _run_stream(
+            intent="workspace",
+            restore_mock=restore_mock,
+            drain_side_effect=[[{"action": "add_component", "node": {"id": "n1"}}]] + [[]] * 10,
+            input_value="why did my last run fail?",
+        )
+
+        restore_mock.assert_awaited_once_with(FLOW_ID, USER_ID)
+        completes = [p for p in _parse_events(events) if p.get("event") == "complete"]
+        assert completes[0]["data"]["restore_version_id"] == "version-ws"
+
 
 class TestRestorePointSkips:
     @pytest.mark.asyncio
