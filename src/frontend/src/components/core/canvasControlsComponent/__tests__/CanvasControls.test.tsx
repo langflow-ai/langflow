@@ -195,6 +195,27 @@ describe("CanvasControls", () => {
     );
   });
 
+  it("should_dim_the_sticky_note_icon_again_when_the_note_is_placed", () => {
+    window.dispatchEvent = originalDispatchEvent;
+    // The flow page places the note as soon as it hears the start event and
+    // answers with the end event in the same call.
+    const placeNote = () => window.dispatchEvent(new Event("lf:end-add-note"));
+    window.addEventListener("lf:start-add-note", placeNote);
+    try {
+      render(<CanvasControls selectedNode={null} />);
+
+      fireEvent.click(screen.getByTestId("canvas-add-note-button"));
+
+      const iconClasses = screen
+        .getByTestId("icon-sticky-note")
+        .className.split(/\s+/);
+      expect(iconClasses).toContain("text-muted-foreground");
+      expect(iconClasses).not.toContain("text-foreground");
+    } finally {
+      window.removeEventListener("lf:start-add-note", placeNote);
+    }
+  });
+
   it("should_disable_canvas_mutation_controls_when_read_only", () => {
     render(<CanvasControls selectedNode={null} effectiveLocked />);
 

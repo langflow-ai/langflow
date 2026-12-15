@@ -78,9 +78,9 @@ _BLOCKED_INTROSPECTION_ATTRS: frozenset[str] = frozenset(
 # alias tracking cannot reliably identify their process-spawning methods.
 _BLOCKED_EXECUTION_ATTRS: frozenset[str] = frozenset({"subprocess_exec", "subprocess_shell"})
 
-# DataFrame instances can arrive through arguments or factory results. Their
-# expression methods execute strings that the outer AST cannot inspect.
-_BLOCKED_EXPRESSION_ATTRS: frozenset[str] = frozenset({"eval", "query"})
+# DataFrames and components can arrive as arguments or factory results.
+# Component.get_function builds a function from the instance's stored source.
+_BLOCKED_EXPRESSION_ATTRS: frozenset[str] = frozenset({"eval", "query", "get_function"})
 
 # Matches a dunder reached inside a str.format()/Formatter replacement field,
 # e.g. "{0.__globals__}" or "{0[__builtins__]}". Such traversals live inside a
@@ -111,6 +111,17 @@ _PLATFORM_SERVICE_ACCESSORS: frozenset[str] = frozenset(
 )
 _PLATFORM_SERVICE_ACCESSOR_HOSTS: frozenset[str] = frozenset(
     f"{package}.{module}" for package in _PLATFORM_SERVICE_PACKAGES for module in ("base.data.utils", "utils.util")
+)
+
+# These helpers execute a second source string or syntax tree outside the
+# generated component's AST. Keep static helpers such as validate_code available.
+_SOURCE_LOADERS = (
+    "eval_function",
+    "execute_function",
+    "create_function",
+    "create_class",
+    "prepare_global_scope",
+    "build_class_constructor",
 )
 
 
@@ -198,6 +209,26 @@ DANGEROUS_ATTRIBUTE_READS: list[tuple[str, str, str]] = [
     *[
         ("tempfile", name, f"tempfile.{name} is forbidden in components (process-wide state)")
         for name in ("_os", "_sys", "tempdir")
+    ],
+    # Block the loaders and their public wrappers even when passed around as values.
+    *[
+        (module, name, f"{module}.{name} is forbidden in components (dynamic code execution)")
+        for module, names in (
+            ("lfx.custom.validate", _SOURCE_LOADERS),
+            ("langflow.custom.validate", _SOURCE_LOADERS),
+            ("langflow.utils.validate", _SOURCE_LOADERS),
+            ("langflow.custom", ("create_function", "create_class")),
+            ("lfx.custom.utils", ("get_function", "eval_custom_component_code")),
+            ("langflow.custom.utils", ("get_function", "eval_custom_component_code")),
+            ("lfx.components.prototypes.python_function", ("get_function",)),
+            ("langflow.components.prototypes.python_function", ("get_function",)),
+            ("lfx.custom.eval", ("eval_custom_component_code",)),
+            ("lfx.custom.code_parser.code_parser", ("eval_custom_component_code",)),
+            ("lfx.custom.custom_component.base_component", ("eval_custom_component_code",)),
+            ("lfx.interface.initialize.loading", ("eval_custom_component_code",)),
+            ("langflow.interface.initialize.loading", ("eval_custom_component_code",)),
+        )
+        for name in names
     ],
     # Restrict code constructors and direct re-exports without blocking ordinary type helpers.
     *[
@@ -877,24 +908,25 @@ _DANGEROUS_CALL_MEMBERS, _DANGEROUS_READ_MEMBERS = _build_dangerous_members()
 # Packages without ``__all__`` also export their already-imported public children.
 _KNOWN_WILDCARD_SUBMODULE_EXPORTS: dict[str, frozenset[str]] = {
     "concurrent": frozenset({"futures"}),
-    "langflow": frozenset({"agentic", "base", "custom", "interface", "schema", "services"}),
+    "langflow": frozenset({"agentic", "base", "custom", "interface", "schema", "services", "utils"}),
     "langflow.agentic": frozenset({"services"}),
     "langflow.agentic.services": frozenset({"helpers"}),
     "langflow.base": frozenset({"mcp"}),
     "langflow.base.mcp": frozenset({"preset", "util"}),
-    "langflow.custom": frozenset({"custom_component", "utils"}),
-    "langflow.custom.custom_component": frozenset({"component"}),
+    "langflow.custom": frozenset({"custom_component", "utils", "validate"}),
+    "langflow.custom.custom_component": frozenset({"component", "custom_component"}),
     "langflow.interface": frozenset({"components", "initialize"}),
     "langflow.interface.initialize": frozenset({"loading"}),
     "langflow.services.auth": frozenset({"external", "utils"}),
     "langflow.services.knowledge_base_storage": frozenset({"runtime"}),
+    "langflow.utils": frozenset({"validate"}),
     "lfx": frozenset(
         {"base", "cli", "custom", "events", "extension", "graph", "interface", "run", "services", "utils"}
     ),
     "lfx.base": frozenset({"mcp"}),
     "lfx.base.mcp": frozenset({"preset", "util"}),
     "lfx.custom": frozenset({"custom_component", "utils"}),
-    "lfx.custom.custom_component": frozenset({"component"}),
+    "lfx.custom.custom_component": frozenset({"component", "custom_component"}),
     "lfx.events": frozenset({"event_manager"}),
     "lfx.graph.vertex": frozenset({"base"}),
     "lfx.interface": frozenset({"components", "initialize"}),
@@ -911,6 +943,17 @@ _KNOWN_WILDCARD_SUBMODULE_EXPORTS: dict[str, frozenset[str]] = {
 # These verified wildcard exports use a different path from their owning package.
 _SHIPPED_MODULE_REEXPORTS: dict[str, dict[str, str]] = {
     "langflow.custom": {"custom": "lfx.custom"},
+    **{
+        module: {"validate": "lfx.custom.validate"}
+        for module in (
+            "lfx.custom.utils",
+            "langflow.custom.utils",
+            "lfx.custom.eval",
+            "lfx.custom.custom_component.base_component",
+            "lfx.custom.custom_component.custom_component",
+            "langflow.custom.custom_component.custom_component",
+        )
+    },
 }
 
 
@@ -930,6 +973,8 @@ def _build_wildcard_submodule_bindings() -> dict[str, dict[str, str]]:
     sink_paths.update(_NUMPY_PICKLE_READER_ARG_INDEX)
     module_paths = {path.rpartition(".")[0] for path in sink_paths}
     module_paths.update(DANGEROUS_SUBMODULES)
+    # A parent can export a module whose only restricted member is itself a re-export.
+    module_paths.update(_SHIPPED_MODULE_REEXPORTS)
 
     bindings = {package: dict(exports) for package, exports in _SHIPPED_MODULE_REEXPORTS.items()}
     for module_path in module_paths:

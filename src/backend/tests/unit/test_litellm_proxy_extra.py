@@ -107,8 +107,11 @@ def test_litellm_constraint_requires_patched_versions_on_all_supported_pythons()
     )
     for python_version in ("3.10", "3.11", "3.12", "3.13", "3.14", "3.15"):
         specifier = _active_litellm_constraint(python_version).specifier
-        assert Version("1.109.1") in specifier
-        assert Version("1.109.5") in specifier
+        if python_version == "3.15":
+            assert str(specifier) == "==1.110.4"
+        else:
+            assert Version("1.109.1") in specifier
+            assert Version("1.109.5") in specifier
         assert not specifier.contains("1.110.0", prereleases=True)
         assert Version("2.0.0") not in specifier
         for version in vulnerable_versions:
