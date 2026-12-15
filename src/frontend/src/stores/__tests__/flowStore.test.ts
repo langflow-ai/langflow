@@ -2585,6 +2585,47 @@ describe("useFlowStore", () => {
         }
       });
 
+      it("aborts both builds when stopBuilding is called during overlapping node-update waits", async () => {
+        const check1 = createDeferred<{ outcome: string }>();
+        const check2 = createDeferred<{ outcome: string }>();
+        mockCheckFlowVersion
+          .mockReturnValueOnce(check1.promise)
+          .mockReturnValueOnce(check2.promise);
+
+        registerNodeUpdate("updating-node");
+        try {
+          const build1 = useFlowStore.getState().buildFlow({});
+          const build2 = useFlowStore.getState().buildFlow({});
+
+          check1.resolve({ outcome: "current" });
+          await waitFor(() => {
+            expect(useFlowStore.getState().isBuilding).toBe(true);
+          });
+          const controller1 = useFlowStore.getState().buildController;
+
+          check2.resolve({ outcome: "current" });
+          await waitFor(() => {
+            expect(useFlowStore.getState().buildController).not.toBe(
+              controller1,
+            );
+          });
+
+          act(() => {
+            useFlowStore.getState().stopBuilding();
+          });
+
+          expect(controller1.signal.aborted).toBe(true);
+          expect(useFlowStore.getState().isBuilding).toBe(false);
+
+          completeNodeUpdate("updating-node");
+          await Promise.all([build1, build2]);
+
+          expect(mockedRunFlow).not.toHaveBeenCalled();
+        } finally {
+          completeNodeUpdate("updating-node");
+        }
+      });
+
       it("invokes runFlowAGUI once pending node updates resolve when not cancelled", async () => {
         registerNodeUpdate("updating-node");
         mockedRunFlow.mockResolvedValueOnce(undefined);
