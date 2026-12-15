@@ -95,6 +95,10 @@ class TriggerReason(str, Enum):
     READY_TO_RESUME = "ready_to_resume"
     EXPIRED = "expired"
     DEAD = "dead"
+    #: The row is ``active`` only because a builder listens for a sample on a
+    #: trigger that was not on. Events are kept as samples and never run, and
+    #: the trigger returns to its earlier state when the window ends.
+    LISTENING_FOR_SAMPLE = "listening_for_sample"
     # Caller and applicability reasons; only ever values in ``blocked_actions``.
     MULTIPLE_TRIGGERS = "multiple_triggers"
     INSUFFICIENT_PERMISSION = "insufficient_permission"
@@ -111,8 +115,9 @@ class TriggerCaptureMode(str, Enum):
 
     ``observe`` is for a trigger that is already on: every event runs the flow
     as usual, and the capture only records which one came first.
-    ``sample_only`` is reserved for listening on a trigger that is not on, where
-    events are kept as samples and never run.
+    ``sample_only`` is for a trigger that is not on: listening arms it for the
+    window, every event that arrives is kept as a sample and never runs, and the
+    trigger returns to its earlier state when the window ends.
     """
 
     OBSERVE = "observe"

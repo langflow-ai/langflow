@@ -2,7 +2,13 @@ import { cleanup, renderHook } from "@testing-library/react";
 import { BASE_URL_API } from "@/customization/config-constants";
 import { useWebhookEvents } from "../use-webhook-events";
 
-type TestNode = { id: string; data?: { type?: string } | null };
+type TestNode = {
+  id: string;
+  data?: {
+    type?: string;
+    node?: { template: { signed_requests: { value: boolean } } };
+  } | null;
+};
 type TestFlow = {
   id: string;
   data?: { nodes?: TestNode[] } | null;
@@ -95,6 +101,33 @@ it("subscribes to a Webhook component regardless of its node ID", () => {
   );
   unmount();
   expect(eventSource.close).toHaveBeenCalledTimes(1);
+});
+
+it("closes the flow subscription while the same Webhook uses its signed URL", () => {
+  const flow = (value: boolean) => ({
+    id: "flow",
+    data: {
+      nodes: [
+        {
+          id: "Webhook-1",
+          data: {
+            type: "Webhook",
+            node: { template: { signed_requests: { value } } },
+          },
+        },
+      ],
+    },
+  });
+  currentFlow = flow(false);
+  const { rerender } = renderHook(() => useWebhookEvents());
+  expect(createEventSource).toHaveBeenCalledTimes(1);
+  currentFlow = flow(true);
+  rerender();
+  expect(eventSource.close).toHaveBeenCalledTimes(1);
+  expect(createEventSource).toHaveBeenCalledTimes(1);
+  currentFlow = flow(false);
+  rerender();
+  expect(createEventSource).toHaveBeenCalledTimes(2);
 });
 
 it("closes the subscription when the last Webhook component is removed", () => {

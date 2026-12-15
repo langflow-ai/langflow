@@ -38,6 +38,7 @@ from croniter import croniter
 from lfx.log.logger import logger
 from sqlalchemy.exc import DBAPIError
 
+from langflow.services.database.models.flow.utils import is_signed_webhook
 from langflow.services.database.models.trigger.model import Trigger
 from langflow.services.database.models.trigger.schemas import TriggerSessionPolicy, TriggerState
 from langflow.services.triggers.constants import (
@@ -98,7 +99,11 @@ _BUNDLE_NODE_TYPE = re.compile(
 )
 
 #: Display names for provider kinds; core kinds derive theirs from the kind.
-_KIND_DISPLAY_NAMES = {KIND_SLACK_MESSAGE: "Slack: On Message", KIND_SLACK_REACTION: "Slack: On Reaction"}
+_KIND_DISPLAY_NAMES = {
+    KIND_INBOUND_WEBHOOK: "Webhook",
+    KIND_SLACK_MESSAGE: "Slack: On Message",
+    KIND_SLACK_REACTION: "Slack: On Reaction",
+}
 _KIND_DISPLAY_NAMES.update(
     {
         "microsoft.mail": "Outlook: On Message",
@@ -207,7 +212,12 @@ def trigger_node_on_canvas(row: Trigger, flow_data: dict[str, Any] | None) -> bo
     """Whether ``row``'s node is on ``flow_data``'s canvas; a trigger made without a node always is."""
     if row.node_id is None:
         return True
-    return any(node.get("id") == row.node_id for node in (flow_data or {}).get("nodes", []) or [])
+    for node in (flow_data or {}).get("nodes", []) or []:
+        if node.get("id") == row.node_id:
+            # Switching signing off keeps the same canvas ID but removes the trigger.
+            data = node.get("data") or {}
+            return data.get("type") != "Webhook" or is_signed_webhook(data)
+    return False
 
 
 def apply_config_verdict(row: Trigger, error: str | None) -> bool:
@@ -263,7 +273,7 @@ def find_trigger_nodes(flow_data: dict[str, Any] | None) -> list[tuple[str, str,
     found: list[tuple[str, str, dict[str, Any]]] = []
     for node in flow_data.get("nodes", []) or []:
         node_data = node.get("data") or {}
-        kind = _node_kind(node_data.get("type"))
+        kind = _node_kind(node_data)
         if kind is None:
             continue
         node_id = node.get("id")
@@ -291,7 +301,7 @@ def schedule_pick_error(row: Trigger, flow_data: dict[str, Any] | None) -> str |
         not isinstance(node_data, dict)
         or not isinstance(node_data.get("node"), dict)
         or not isinstance(node_data["node"].get("template", {}), dict)
-        or _node_kind(node_data.get("type")) != "schedule"
+        or _node_kind(node_data) != "schedule"
     ):
         return None
     config: dict[str, Any] = {"cron": _template_value(node_data, "cron_expression", "")}
@@ -318,8 +328,11 @@ def _apply_schedule_pick(node_data: dict[str, Any], config: dict[str, Any]) -> N
         config[SCHEDULE_PICK_ERROR] = str(exc)
 
 
-def _node_kind(node_type: Any) -> str | None:
-    """The trigger kind a saved node's ``type`` declares, or None for any other node."""
+def _node_kind(node_data: dict[str, Any]) -> str | None:
+    """Return the trigger kind for the saved node's type and mode."""
+    if is_signed_webhook(node_data):
+        return KIND_INBOUND_WEBHOOK
+    node_type = node_data.get("type")
     if not isinstance(node_type, str):
         return None
     kind = TRIGGER_COMPONENT_KINDS.get(node_type)
@@ -343,7 +356,7 @@ def validate_single_trigger_per_flow(flow_data: dict[str, Any] | None) -> None:
         if not isinstance(node, dict):
             continue
         node_data = node.get("data")
-        if not isinstance(node_data, dict) or _node_kind(node_data.get("type")) is None:
+        if not isinstance(node_data, dict) or _node_kind(node_data) is None:
             continue
         count += 1
         if count > 1:
@@ -375,7 +388,7 @@ def validate_no_grouped_trigger(flow_data: dict[str, Any] | None) -> None:
     ]
     while pending:
         node_data = pending.pop()
-        if _node_kind(node_data.get("type")) is not None:
+        if _node_kind(node_data) is not None:
             raise ValueError(GROUPED_TRIGGER_ERROR)
         pending.extend(_node_data_of(_group_nodes(node_data)))
 
@@ -507,7 +520,7 @@ async def reconcile_flow_triggers(
         if isinstance(node.get("id"), str)
         and isinstance((node.get("data") or {}).get("type"), str)
         and _BUNDLE_NODE_TYPE.fullmatch((node.get("data") or {})["type"])
-        and _node_kind((node.get("data") or {})["type"]) is None
+        and _node_kind(node["data"]) is None
     }
     known_sources = source_kinds() | SLACK_TRIGGER_KINDS
     statement = select(Trigger).where(Trigger.flow_id == flow_id, Trigger.node_id.is_not(None))  # type: ignore[union-attr]

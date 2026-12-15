@@ -14,6 +14,11 @@ owners it acts for:
   still paused. A trigger its owner paused - before the incident or during it -
   stays paused, because the incident ending is not the owner's consent.
 
+A trigger a builder armed only to listen for a sample is in an armed state its
+owner never chose. Pause stops it by ending that listening window and returning
+the trigger to the owner's own state, unmarked, so the resume that follows
+leaves it alone.
+
 Each trigger is changed through the same service methods the owner's own pause
 and resume routes use, and committed on its own together with its audit row, so
 a failure part-way through leaves every earlier change durable and audited and
@@ -204,7 +209,12 @@ async def bulk_pause(
     session: AsyncSession, service: TriggerService, *, request: TriggerBulkRequest, actor_id: UUID
 ) -> TriggerBulkResult:
     async def apply(row: Trigger, audit: _Audit) -> None:
-        await service.admin_pause(session, row=row)
+        from langflow.services.triggers.capture import release_sample_hold
+
+        if await release_sample_hold(session, row=row):
+            audit.entry["details"]["outcome"] = "sample_listening_ended"
+        else:
+            await service.admin_pause(session, row=row)
         audit.stage(session)
         await session.commit()
 
