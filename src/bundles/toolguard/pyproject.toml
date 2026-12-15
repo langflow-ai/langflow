@@ -10,7 +10,7 @@ authors = [
 ]
 keywords = ["langflow", "lfx", "extension", "policies", "toolguard"]
 dependencies = [
-    "lfx>=1.14.0.dev0,<2.0.0",
+    "lfx>=1.15.0.dev0,<2.0.0",
     "toolguard>=0.2.20,<1.0.0",
     "fastmcp>=3.4.10,<4.0.0",
     # ToolGuard installs LiteLLM; workspace constraints do not protect standalone installs.
