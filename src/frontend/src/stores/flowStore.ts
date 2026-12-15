@@ -1069,9 +1069,17 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       throw new Error("Invalid components");
     }
 
+    // Register after synchronous validation so an overlapping invalid build
+    // cannot replace an in-flight build's controller, while still covering
+    // waitForNodeUpdates() before the first yield after setIsBuilding(true).
+    const previousBuildController = get().buildController;
+    const buildController = new AbortController();
+    get().setBuildController(buildController);
+
     // Wait for any in-progress component updates (e.g. user clicked "Update"
     // then immediately clicked "Run") before checking outdated state.
     await waitForNodeUpdates();
+    if (buildController.signal.aborted) return;
 
     // Recalculate from current nodes.
     // Unknown code-bearing types always block in restricted mode; known drift only blocks when
@@ -1167,17 +1175,15 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
             blockedComponents.length > 0 ? blockedTitle : outdatedBuildTitle,
           list: errorList,
         });
+        if (get().buildController === buildController) {
+          get().setBuildController(previousBuildController);
+        }
         get().setIsBuilding(false);
         throw new Error(
           blockedComponents.length > 0 ? blockedTitle : outdatedTitle,
         );
       }
     }
-
-    // One AbortController per build so stopBuilding cancels only the in-flight run;
-    // the signal reaches runFlowAGUI so Stop aborts the actual SSE request.
-    const buildController = new AbortController();
-    get().setBuildController(buildController);
 
     // Playground runs are namespaced by visitor id so unsaved tweaks run as the user sees them.
     let buildingFlowId = currentFlow!.id;
