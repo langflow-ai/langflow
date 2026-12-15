@@ -1,3 +1,4 @@
+import importlib
 from typing import Any, Protocol
 
 from lfx.base.memory.model import LCChatMemoryComponent
@@ -25,7 +26,7 @@ class MnemoverseMemoryComponent(LCChatMemoryComponent):
     description = "Stores and recalls chat messages using Mnemoverse, a memory that agents share across tools."
     documentation = "https://mnemoverse.com/docs/api/python-sdk"
     name = "mnemoverse_chat_memory"
-    icon: str = "Mnemoverse"
+    icon = "Mnemoverse"
     inputs = [
         SecretStrInput(
             name="mnemoverse_api_key",
@@ -88,12 +89,12 @@ class MnemoverseMemoryComponent(LCChatMemoryComponent):
             raise ValueError(msg)
 
         try:
-            from mnemoverse import MnemoClient
+            mnemoverse = importlib.import_module("mnemoverse")
         except ImportError as e:
             msg = "Mnemoverse is not installed. Install it with 'uv pip install \"lfx-bundles[mnemoverse]\"'."
             raise ImportError(msg) from e
 
-        return MnemoClient(api_key=self.mnemoverse_api_key)
+        return mnemoverse.MnemoClient(api_key=self.mnemoverse_api_key)
 
     def _domain_kwargs(self) -> dict[str, Any]:
         return {"domain": self.domain} if self.domain else {}
