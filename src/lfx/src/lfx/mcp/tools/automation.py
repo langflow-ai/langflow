@@ -99,7 +99,7 @@ async def schedule_flow(
     try:
         armed = await _arm_schedule(flow_id, node_id, params)
     except Exception as exc:
-        msg = f"{exc}{await _remove_schedule_node(flow_id, node_id)}"
+        msg = f"{str(exc).rstrip('.')}{await _remove_schedule_node(flow_id, node_id)}"
         raise ToolCallError(msg) from exc
     return _trigger_summary(armed)
 

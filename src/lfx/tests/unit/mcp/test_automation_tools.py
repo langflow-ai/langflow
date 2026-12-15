@@ -116,13 +116,14 @@ async def test_a_second_schedule_is_refused(scheduled: dict[str, Any]) -> None:
 async def test_a_rejected_schedule_is_reported_and_never_armed(scheduled: dict[str, Any]) -> None:
     from lfx.mcp.tools.automation import schedule_flow
 
-    fake = _fake(trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "last_error": "cron rejected"})
+    fake = _fake(trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "last_error": "cron rejected."})
     async with client_scope(fake):
-        with pytest.raises(ToolCallError, match="cron rejected"):
+        with pytest.raises(ToolCallError, match="cron rejected") as raised:
             await schedule_flow(FLOW, cron="0 9 * * 1")
 
     assert fake.sent("POST", f"/triggers/{TRIGGER}/enable") == []
     assert scheduled["removed"] == (FLOW, "ScheduleTrigger-1")
+    assert ".." not in str(raised.value)
 
 
 async def test_a_failed_schedule_removes_its_node_so_a_retry_works(scheduled: dict[str, Any]) -> None:
