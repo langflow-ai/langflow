@@ -75,7 +75,8 @@ export function TriggerEventDetail({
                 {formatDateTime(time, i18n.language)}
               </time>
             )}
-            <TriggerEventStateBadge event={event} />
+            <span aria-hidden="true">·</span>
+            <TriggerEventStateBadge event={event} showLabel />
           </div>
         </div>
         <div className="flex shrink-0 gap-2">

@@ -42,38 +42,36 @@ export function TriggerEventList({
               aria-current={selected ? "true" : undefined}
               onClick={() => onSelect(event)}
               className={cn(
-                "flex w-full flex-col gap-1.5 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex w-full flex-col gap-1 rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 selected && "bg-accent text-accent-foreground hover:bg-accent",
               )}
               data-testid={`trigger-event-${event.id}`}
             >
-              <span className="flex w-full items-baseline justify-between gap-2">
+              <span className="flex w-full items-center gap-2">
+                <TriggerEventStateBadge event={event} />
                 <span className="truncate font-medium">{title}</span>
+                {origin !== "event" && !namesOrigin && (
+                  <Badge variant="outline" size="tag">
+                    {t(`triggers.events.tag.${origin}`)}
+                  </Badge>
+                )}
                 {time !== null && (
                   <time
-                    className="shrink-0 text-xs text-muted-foreground"
+                    className="ml-auto shrink-0 text-xs text-muted-foreground"
                     dateTime={new Date(time).toISOString()}
                   >
                     {formatDateTime(time, i18n.language)}
                   </time>
                 )}
               </span>
-              <span className="flex flex-wrap items-center gap-2">
-                <TriggerEventStateBadge event={event} />
-                {origin !== "event" && !namesOrigin && (
-                  <Badge variant="outline" size="tag">
-                    {t(`triggers.events.tag.${origin}`)}
-                  </Badge>
-                )}
-                {event.attempt > 0 && (
-                  <span className="text-xs text-muted-foreground">
-                    {t("triggers.events.attempts", {
-                      attempt: event.attempt,
-                      max: maxAttempts,
-                    })}
-                  </span>
-                )}
-              </span>
+              {event.attempt > 0 && (
+                <span className="pl-6 text-xs text-muted-foreground">
+                  {t("triggers.events.attempts", {
+                    attempt: event.attempt,
+                    max: maxAttempts,
+                  })}
+                </span>
+              )}
             </button>
           </li>
         );
