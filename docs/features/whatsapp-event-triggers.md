@@ -77,21 +77,35 @@ description says to reply from only one of them.
 A status trigger can also start its own flow again. Every message the
 business sends reports its own statuses, so a flow on the sent or delivered
 trigger that sends a WhatsApp message, such as a template or a note to an
-operator, runs again for that message, with no limit. A flow on the read
-trigger runs again each time a recipient reads what it sent. A flow on the
-failed trigger runs again when its resend fails too, as a text resend does
-while the 24-hour reply window is closed. Only the trigger ingress rate limit,
-`trigger_ingress_rate_limit_per_minute`, bounds the loop, and Meta bills
-template messages. These four triggers' descriptions therefore say not to
-send a WhatsApp message to a number that **Allowed Recipient Numbers**
-accepts. An empty list accepts every number. Send alerts through another
-channel, or list the customers' numbers and leave the operator's number out.
-A send does not report a deleted status, so the deleted trigger carries no
-such note. The runtime does not stop these loops yet.
+operator, runs again for that message, and again for every message it sends
+after that. A flow on the read trigger runs again each time a recipient reads
+what it sent. A flow on the failed trigger runs again when its resend fails
+too, as a text resend does while the 24-hour reply window is closed. Only the
+trigger ingress rate limit, `trigger_ingress_rate_limit_per_minute`, bounds
+the loop, and Meta bills template messages. The shared receiver charges that
+limit as one budget keyed by provider and receiver, so a loop that spends it
+refuses deliveries for every WhatsApp trigger of the owner until the looping
+trigger is paused. Meta retries the refused deliveries only within its retry
+window. These four triggers' descriptions therefore say not to send a
+WhatsApp message to a number that **Allowed Recipient Numbers** accepts. An
+empty list accepts every number. Send alerts through another channel, or list
+the customers' numbers and leave the operator's number out. A send does not
+report a deleted status, so the deleted trigger carries no such note. The
+runtime does not stop these loops yet.
 
 The combined trigger stays in the palette. It is the only way to handle
 messages and statuses in one flow. Its description no longer says that it
 owns the callback override.
+
+## Deleted statuses
+
+Meta's Cloud API status webhook reference lists no deleted status. When a
+customer deletes a message, the Cloud API sends a `messages` item of type
+`unsupported` with error code 131051 instead. `_item` in
+`services/triggers/providers/whatsapp/events.py` skips every message type
+except `text`, so no trigger receives that item. The deleted trigger may
+therefore never run against the Cloud API. The parser still accepts a deleted
+status if Meta reports one. No live deleted payload was tested.
 
 ## Capabilities and policy
 
@@ -101,8 +115,8 @@ uses the combined trigger's policy key,
 `integrations.whatsapp.trigger.event.webhook`, so an administrator block on
 WhatsApp triggers covers the new triggers too. The contract mirror in
 `design/provider-integrations/contracts/whatsapp.v1.json` repeats the catalog
-and records the shared receiver and the overlap of combined and received
-triggers as transport limitations.
+and records the shared receiver, the overlap of combined and received
+triggers, and the missing deleted status as transport limitations.
 
 ## Installed bundle versions
 
@@ -121,6 +135,18 @@ and offers no event triggers.
 The Events list names a deleted status **Status deleted**, next to the
 existing labels for the other statuses. The label is translated in all nine
 catalogs.
+
+## User guide
+
+The published guide,
+[WhatsApp Business components](../docs/Components/bundles-whatsapp.mdx),
+lists the triggers and their outputs under **Choose a trigger**. That
+section also warns about the two cases in
+[Several flows for one delivery](#several-flows-for-one-delivery): a combined
+trigger and a received trigger that both reply, and status triggers that start
+their own flow again, and it notes that Meta's Cloud API does not currently
+report deleted statuses. The guide's **Share the receiver** section explains
+joining, handoff, and cleanup for flow builders.
 
 ## Tests
 

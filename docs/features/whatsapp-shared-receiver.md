@@ -178,6 +178,13 @@ Two checks that named `whatsapp.event` now apply to every WhatsApp kind:
 - The event list shows safe WhatsApp guidance for a failed run of any
   WhatsApp trigger.
 
+## User guide
+
+The **Share the receiver** section of
+[WhatsApp Business components](../docs/Components/bundles-whatsapp.mdx#share-the-receiver)
+describes this behavior for flow builders. Its recovery table covers the
+refusals in [Joining](#joining) and [Origin changes](#origin-changes).
+
 ## Tests
 
 - `tests/unit/services/triggers/providers/whatsapp/test_events.py` covers
