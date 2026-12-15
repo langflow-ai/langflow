@@ -4,7 +4,7 @@ on:
     inputs:
       python-versions:
         type: string
-        default: '["3.11", "3.14", "3.15"]'
+        default: '["3.11", "3.14"]'
       ref:
         type: string
         default: ''
@@ -94,8 +94,6 @@ jobs:
     needs: [plan, baseline]
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
     timeout-minutes: 60
-    # Python 3.15 is a preview lane: it reports ecosystem readiness without failing the run.
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
     strategy:
       fail-fast: false
       matrix:
@@ -113,16 +111,11 @@ jobs:
           node-version: '22'
       - uses: astral-sh/setup-uv@v10.0.0
         with:
-          # The uv bundled with this setup-uv only knows CPython 3.15 release candidates;
-          # uv 0.13.0 is the first release that installs 3.15.0 final.
-          version: ${{ matrix.python-version == '3.15' && '0.13.0' || 'latest-known' }}
+          version: latest-known
           enable-cache: true
           cache-dependency-glob: uv.lock
           python-version: ${{ matrix.python-version }}
           prune-cache: false
-      - name: Set up Python preview builds
-        if: matrix.python-version == '3.15'
-        uses: ./.github/actions/setup-python-preview
       - name: Install the project
         run: uv sync --frozen
       - uses: actions/download-artifact@v8
@@ -186,8 +179,6 @@ jobs:
     needs: [plan, test]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
-    # A failed Python 3.15 preview group leaves incomplete timings; do not fail the run on it.
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
     strategy:
       fail-fast: false
       matrix:

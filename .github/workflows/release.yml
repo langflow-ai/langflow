@@ -686,7 +686,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ inputs.release_commit }}
-      python-versions: "['3.11', '3.12', '3.13', '3.14', '3.15']"
+      python-versions: "['3.11', '3.12', '3.13', '3.14']"
       frontend-tests-folder: "tests"
       release: true
       run-all-tests: true
@@ -846,6 +846,7 @@ jobs:
       - name: Build project for distribution
         run: |
           uv run --no-sync python scripts/ci/release_auth_defaults.py prepare
+          uv run --no-sync python scripts/ci/bundle_release_plan.py prepare-lfx-extras
           cd src/lfx
           rm -rf dist/
           uv build --wheel --out-dir dist

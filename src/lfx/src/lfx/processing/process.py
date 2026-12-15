@@ -231,12 +231,14 @@ def apply_tweaks(
         if tweak_name in refused:
             continue
         field_type = field.get("type", "")
+        if field_type in {"dict", "NestedDict"}:
+            field.pop("load_from_db_keys", None)
         if field_type == "NestedDict":
             value = validate_and_repair_json(tweak_value)
             template_data[tweak_name]["value"] = value
         elif field_type == "mcp":
             # MCP fields expect dict values to be set directly
-            template_data[tweak_name]["value"] = tweak_value
+            template_data[tweak_name]["value"] = _mark_mcp_server_tweak(field, tweak_value)
         elif field_type == "dict" and isinstance(tweak_value, dict):
             # Dict fields: set the dict directly as the value.
             # If the tweak is wrapped in {"value": <actual>}, unwrap it
@@ -256,11 +258,51 @@ def apply_tweaks(
                 template_data[tweak_name]["load_from_db"] = False
         else:
             key = "file_path" if field_type == "file" else "value"
-            template_data[tweak_name][key] = tweak_value
+            template_data[tweak_name][key] = _literal_table_rows(field, tweak_value)
             if "load_from_db" in template_data[tweak_name]:
                 template_data[tweak_name]["load_from_db"] = False
 
     return list(refused)
+
+
+def _literal_table_rows(field: dict, value: Any) -> Any:
+    """Mark the rows of a table tweak literal, as a dict tweak's entries are.
+
+    A bindable column reads an unmarked row as a variable name, so a caller sending
+    ``{"key": "X", "value": "OPENAI_API_KEY"}`` would have the owner's key resolved and
+    sent wherever the flow connects. A row that carries its own marker keeps it, the same
+    as an explicit ``load_from_db`` on a field.
+    """
+    if field.get("type") != "table" or not isinstance(value, list):
+        return value
+    columns = [
+        column["name"]
+        for column in field.get("table_schema") or []
+        if isinstance(column, dict) and column.get("load_from_db") and isinstance(column.get("name"), str)
+    ]
+    if not columns:
+        return value
+    return [
+        {**row, "__load_from_db_fields": dict.fromkeys(columns, False)}
+        if isinstance(row, dict) and "__load_from_db_fields" not in row
+        else row
+        for row in value
+    ]
+
+
+def _mark_mcp_server_tweak(field: dict, value: Any) -> Any:
+    """Mark an MCP server that a tweak supplied, so the component can tell it from the flow's own.
+
+    An approved deploy activates variables for the server stored in the flow. A tweak can
+    replace that server with any URL and headers, so the MCP component keeps deployment
+    variables away from a marked value. The marker is always written here, which stops a
+    caller from sending it as false.
+    """
+    if field.get("type") != "mcp" or not isinstance(value, dict):
+        return value
+    from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
+
+    return {**value, MCP_SERVER_SET_BY_TWEAK: True}
 
 
 def _refused_tweak_reasons(
@@ -495,15 +537,18 @@ def apply_tweaks_on_vertex(
         if tweak_name in refused:
             continue
 
-        accepted[tweak_name] = tweak_value
+        applied = _mark_mcp_server_tweak(field, _literal_table_rows(field, tweak_value))
+        accepted[tweak_name] = applied
+        if field.get("type") in {"dict", "NestedDict"}:
+            continue
 
-        if tweak_name and tweak_value and tweak_name in vertex.params:
-            vertex.params[tweak_name] = tweak_value
+        if tweak_name and applied and tweak_name in vertex.params:
+            vertex.params[tweak_name] = applied
 
             # Determine if we should load from DB
             tweak_load_from_db = False
-            if isinstance(tweak_value, dict):
-                tweak_load_from_db = tweak_value.get("load_from_db", False)
+            if isinstance(applied, dict):
+                tweak_load_from_db = applied.get("load_from_db", False)
 
             if tweak_load_from_db:
                 if tweak_name not in vertex.load_from_db_fields:

@@ -265,6 +265,11 @@ async def test_artifact_identifies_unresolved_table_binding_in_grouped_flow():
     assert "EDITOR_LABEL" not in str(raised.value)
     assert "Literal label" not in str(raised.value)
     assert "X-Private" not in str(raised.value)
+    # The two literal credentials would be dropped with nothing declared, so the deploy is refused.
+    with pytest.raises(builder.ProjectArtifactVariableBindingError, match="holds a credential") as raised:
+        await _typed_export(project, [flow], {"EDITOR_LABEL": "plain", "OWNER_LABEL": "plain"})
+    assert "Bearer private" not in str(raised.value)
+    table["value"] = [row for row in table["value"] if row["key"] not in {"Authorization", "X-Other"}]
     artifact = await _typed_export(project, [flow], {"EDITOR_LABEL": "plain", "OWNER_LABEL": "plain"})
     with zipfile.ZipFile(io.BytesIO(artifact.content)) as archive:
         manifest = json.loads(archive.read("manifest.json"))
@@ -274,8 +279,7 @@ async def test_artifact_identifies_unresolved_table_binding_in_grouped_flow():
     rows = group["data"]["nodes"][0]["data"]["node"]["template"]["headers"]["value"]
     headers = {row["key"]: row["value"] for row in rows}
     assert headers["Accept"] == "application/json"
-    assert headers["Authorization"] is None
-    assert headers["X-Other"] is None
+    assert headers["X-Plain"] == "Literal label"
 
 
 @pytest.mark.asyncio

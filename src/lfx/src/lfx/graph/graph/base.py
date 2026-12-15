@@ -22,9 +22,11 @@ from lfx.exceptions.component import ComponentBuildError
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
+from lfx.graph.graph.cycle_control import check_cycles_are_controlled
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
 from lfx.graph.graph.state_model import create_state_model_from_graph
+from lfx.graph.graph.unbuilt_terminals import never_built_message, never_built_terminal_ids
 from lfx.graph.graph.utils import (
     find_all_cycle_edges,
     find_cycle_vertices,
@@ -244,6 +246,8 @@ class Graph:
         self._is_cyclic: bool | None = None
         self._cycles: list[tuple[str, str]] | None = None
         self._cycle_vertices: set[str] | None = None
+        # Every vertex a branch stop made inactive this run; a stop releases its hold on completion.
+        self.branch_skipped_vertices: set[str] = set()
         self._call_order: list[str] = []
         self._snapshots: list[dict[str, Any]] = []
         self._end_trace_tasks: set[asyncio.Task] = set()
@@ -894,6 +898,10 @@ class Graph:
         self._run_id = str(run_id)
 
     def request_pause(self, reason: str = "pause_requested", data: dict[str, Any] | None = None) -> None:
+        if self._is_subgraph:
+            # A Loop runs each row in an isolated graph without a resumable checkpoint.
+            msg = "A Loop iteration cannot pause for a human decision. Move the approval outside the Loop."
+            raise ValueError(msg)
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
@@ -988,7 +996,8 @@ class Graph:
     async def initialize_run(self) -> None:
         if not self._run_id:
             self.set_run_id()
-        if self.tracing_service:
+        # The parent run owns tracing for Loop iteration subgraphs.
+        if self.tracing_service and not self._is_subgraph:
             # Serving-plane telemetry attribution: surface the end user as the SEPARATE tracing label
             # (never the primary trace user_id, which stays the SID). Gated OFF by default: the
             # end-user id is PII and tracing providers are third-party SaaS, so it is forwarded only
@@ -1305,6 +1314,8 @@ class Graph:
                     ),
                 )
                 self.increment_run_count()
+                if never_built := never_built_terminal_ids(self):
+                    raise ValueError(never_built_message(self, never_built))
             except (GraphPausedException, asyncio.CancelledError):
                 # Why: a HITL pause/cancel must propagate UNWRAPPED so the job/runner layer suspends the
                 # run instead of finalizing it; wrapping it as ValueError terminalizes the job (LE-1440).
@@ -1607,6 +1618,7 @@ class Graph:
         """Record which source holds each stopped vertex so a completion releases only its own stops."""
         if state == VertexStates.INACTIVE:
             stopped = branch_vertices & self.inactivated_vertices
+            self.branch_skipped_vertices |= stopped
             if stopped:
                 held = self.branch_inactivation_sources.get(source_vertex_id, set())
                 self.branch_inactivation_sources[source_vertex_id] = held | stopped
@@ -1772,6 +1784,7 @@ class Graph:
             "has_session_id_vertices": self.has_session_id_vertices,
             "_sorted_vertices_layers": self._sorted_vertices_layers,
             "_instantiate_components_on_initialize": self._instantiate_components_on_initialize,
+            "branch_skipped_vertices": self.branch_skipped_vertices,
         }
 
     def _copy_graph(
@@ -1927,6 +1940,7 @@ class Graph:
         state.setdefault("execution_principal", ExecutionPrincipal.unknown())
         state.setdefault("_headless_filesystem_user_id", None)
         state.setdefault("branch_inactivation_sources", {})
+        state.setdefault("branch_skipped_vertices", set())
         # __getstate__ omits end_user_id, so graphs restored from cache/checkpoint
         # payloads need the default for _vertex_result_cache_key to read it safely.
         state.setdefault("end_user_id", None)
@@ -2742,8 +2756,10 @@ class Graph:
         await self.initialize_run()
         lock = asyncio.Lock()
         while to_process:
+            current_batch = list(to_process)
+            # Log before spawning tasks so cancellation reaches them through the gather.
+            await logger.adebug(f"Running layer {layer_index} with {len(current_batch)} tasks, {current_batch}")
             await self.check_and_handle_pause()
-            current_batch = list(to_process)  # Copy current deque items to a list
             to_process.clear()  # Clear the deque for new items
             tasks = []
             for vertex_id in current_batch:
@@ -2763,7 +2779,6 @@ class Graph:
                 tasks.append(task)
                 vertex_task_run_count[vertex_id] = vertex_task_run_count.get(vertex_id, 0) + 1
 
-            await logger.adebug(f"Running layer {layer_index} with {len(tasks)} tasks, {current_batch}")
             try:
                 next_runnable_vertices = await self._execute_tasks(
                     tasks, lock=lock, has_webhook_component=has_webhook_component
@@ -3295,6 +3310,10 @@ class Graph:
         start_component_id: str | None = None,
     ) -> list[str]:
         """Sorts the vertices in the graph."""
+        # Every run sorts before it builds; an uncontrolled cycle makes the whole flow invalid.
+        if self.is_cyclic:
+            check_cycles_are_controlled(self)
+        self.branch_skipped_vertices = set()
         self.mark_all_vertices("ACTIVE")
 
         first_layer, remaining_layers = get_sorted_vertices(
@@ -3310,6 +3329,7 @@ class Graph:
             get_vertex_predecessors=self.get_vertex_predecessors_ids,
             get_vertex_successors=self.get_vertex_successors_ids,
             is_cyclic=self.is_cyclic,
+            loop_entry_ids=self._loop_entry_vertex_ids() if self._is_subgraph and self.is_cyclic else None,
         )
 
         # A run that explicitly targets the tool-mode node (the node's play button sets
@@ -3328,6 +3348,23 @@ class Graph:
         self.build_run_map()
         self._first_layer = first_layer
         return first_layer
+
+    def _loop_entry_vertex_ids(self) -> list[str]:
+        """Loops whose only incoming edges are their own feedback, as in a loop-body subgraph.
+
+        Such a Loop received its items from outside the graph, so a run must start there. No other
+        vertex leads to it, so a sort that does not start there never reaches it.
+        """
+        entry_ids = []
+        for vertex in self.vertices:
+            if not vertex.is_loop:
+                continue
+            feedback_inputs = {output["name"] for output in vertex.outputs if output.get("allows_loop")}
+            if vertex.incoming_edges and all(
+                getattr(edge.target_handle, "field_name", None) in feedback_inputs for edge in vertex.incoming_edges
+            ):
+                entry_ids.append(vertex.id)
+        return entry_ids
 
     @staticmethod
     def sort_interface_components_first(vertices_layers: list[list[str]]) -> list[list[str]]:
