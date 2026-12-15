@@ -550,7 +550,8 @@ class Graph:
             otel_trace is not None
             and not self._is_subgraph
             and _has_configured_tracer_provider()
-            and not otel_trace.get_current_span().is_recording()
+            # A sampled-out span still has a valid context.
+            and not otel_trace.get_current_span().get_span_context().is_valid
         ):
             logger.warning(
                 "async_start was told the caller owns the flow span, but no span is current, "
