@@ -27,6 +27,15 @@ async def agent_flow(client, headers, project_id: str, data: dict | None = None,
     return created.json()["id"]
 
 
+def change_prompt_before_next_save(client, project: str) -> None:
+    async def change_prompt(request):
+        if request.method == "PATCH" and request.url.path == f"/api/v1/projects/{project}":
+            client.event_hooks["request"].remove(change_prompt)
+            await project_tools.update_project_config(project, {"system_prompt": "Colleague"})
+
+    client.event_hooks["request"].append(change_prompt)
+
+
 class TestProjects:
     async def test_types_publish_each_flow_contract(self):
         types = {project_type["name"]: project_type for project_type in await project_tools.list_project_types()}
@@ -61,6 +70,20 @@ class TestProjects:
 
         await project_tools.update_project_config(project, {"n_messages": None})
         assert "n_messages" not in (await project_tools.get_project(project))["project_config"]
+
+    async def test_a_first_save_cannot_overwrite_a_concurrent_edit(self, client):
+        project = (await project_tools.create_project("First save", "agent-harness"))["id"]
+        change_prompt_before_next_save(client, project)
+
+        with pytest.raises(RuntimeError, match=r"\(409\): The project changed during save"):
+            await project_tools.update_project_config(project, {"n_messages": 7})
+
+        config = (await project_tools.get_project(project))["project_config"]
+        assert config["system_prompt"] == "Colleague"
+        assert "n_messages" not in config
+        await project_tools.update_project_config(project, {"n_messages": 7})
+        config = (await project_tools.get_project(project))["project_config"]
+        assert (config["system_prompt"], config["n_messages"]) == ("Colleague", 7)
 
     async def test_a_refusal_passes_the_servers_reason_through(self, client, logged_in_headers):
         project = (await project_tools.create_project("Refused", "agent-harness"))["id"]
@@ -137,6 +160,24 @@ async def two_terminal_hook(client, headers, project: str) -> tuple[str, str, st
 
 
 class TestSlots:
+    async def test_binding_cannot_overwrite_a_concurrent_edit(self, client, logged_in_headers):
+        project, _ = await harness(client, logged_in_headers)
+        hook = (await project_tools.create_slot_flow(project, "hooks"))["id"]
+        change_prompt_before_next_save(client, project)
+
+        with pytest.raises(RuntimeError, match=r"\(409\): The project changed during save"):
+            await bind(project, "hooks", hook, options=HOOK)
+
+        config = (await project_tools.get_project(project))["project_config"]
+        assert config["system_prompt"] == "Colleague"
+        assert not config.get("flow_bindings")
+
+        await bind(project, "hooks", hook, options=HOOK)
+        config = (await project_tools.get_project(project))["project_config"]
+        assert config["system_prompt"] == "Colleague"
+        (bound,) = config["flow_bindings"]["hooks"]
+        assert bound["flow_id"] == hook
+
     async def test_each_flow_field_gets_a_flow_that_meets_its_contract(self):
         project = (await project_tools.create_project("Contracts", "agent-harness"))["id"]
         types = {project_type["name"]: project_type for project_type in await project_tools.list_project_types()}
