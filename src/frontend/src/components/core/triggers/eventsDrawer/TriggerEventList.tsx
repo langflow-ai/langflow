@@ -7,8 +7,7 @@ import {
   eventOriginOf,
   parseServerTime,
 } from "../helpers/trigger-presentation";
-import { eventLabelKeyOf, eventSummaryOf } from "./event-helpers";
-import TriggerEventReceiptBadge from "./TriggerEventReceiptBadge";
+import { eventTitleOf } from "./event-helpers";
 import TriggerEventSampleBadge from "./TriggerEventSampleBadge";
 import TriggerEventStateBadge from "./TriggerEventStateBadge";
 
@@ -31,66 +30,62 @@ export function TriggerEventList({
 }: TriggerEventListProps) {
   const { t, i18n } = useTranslation();
   return (
-    <div className="flex flex-col gap-1">
-      <ul
-        aria-label={t("triggers.events.listLabel")}
-        className="flex flex-col gap-1"
-      >
-        {events.map((event) => {
-          const origin = eventOriginOf(event);
-          const time = parseServerTime(event.created_at);
-          const labelKey = eventLabelKeyOf(event);
-          const summary =
-            (labelKey ? t(labelKey) : eventSummaryOf(event)) ??
-            t(`triggers.events.origin.${origin}`);
-          const selected = event.id === selectedId;
-          return (
-            <li key={event.id}>
-              <button
-                type="button"
-                aria-current={selected ? "true" : undefined}
-                onClick={() => onSelect(event)}
-                className={cn(
-                  "flex w-full flex-col gap-1 rounded-md border border-transparent px-3 py-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  selected && "border-border bg-muted",
-                )}
-                data-testid={`trigger-event-${event.id}`}
-              >
-                <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                  <span className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
-                    <TriggerEventReceiptBadge />
-                    {origin !== "event" && (
-                      <Badge variant="outline" size="tag">
-                        {t(`triggers.events.tag.${origin}`)}
-                      </Badge>
-                    )}
-                    {event.id === sampleEventId && <TriggerEventSampleBadge />}
-                  </span>
-                  {time !== null && (
-                    <time
-                      className="text-xs text-muted-foreground"
-                      dateTime={new Date(time).toISOString()}
-                    >
-                      {formatDateTime(time, i18n.language)}
-                    </time>
-                  )}
-                </span>
-                <span className="truncate">{summary}</span>
+    <ul
+      aria-label={t("triggers.events.listLabel")}
+      className="flex flex-col gap-1"
+    >
+      {events.map((event) => {
+        const origin = eventOriginOf(event);
+        const time = parseServerTime(event.created_at);
+        const { title, namesOrigin } = eventTitleOf(event, t);
+        const selected = event.id === selectedId;
+        return (
+          <li key={event.id}>
+            <button
+              type="button"
+              aria-current={selected ? "true" : undefined}
+              onClick={() => onSelect(event)}
+              className={cn(
+                "flex w-full flex-col gap-1 rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                selected && "bg-accent text-accent-foreground hover:bg-accent",
+              )}
+              data-testid={`trigger-event-${event.id}`}
+            >
+              <span className="flex w-full flex-wrap items-center gap-2">
                 <TriggerEventStateBadge event={event} />
-                {event.attempt > 0 && (
-                  <span className="text-xs text-muted-foreground">
-                    {t("triggers.events.attempts", {
-                      attempt: event.attempt,
-                      max: maxAttempts,
-                    })}
-                  </span>
+                <span className="min-w-0 truncate font-medium">{title}</span>
+                {origin !== "event" && !namesOrigin && (
+                  <Badge
+                    variant="outline"
+                    size="tag"
+                    className="whitespace-nowrap"
+                  >
+                    {t(`triggers.events.tag.${origin}`)}
+                  </Badge>
                 )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+                {event.id === sampleEventId && <TriggerEventSampleBadge />}
+                {time !== null && (
+                  <time
+                    className="ml-auto shrink-0 text-xs text-muted-foreground"
+                    dateTime={new Date(time).toISOString()}
+                  >
+                    {formatDateTime(time, i18n.language)}
+                  </time>
+                )}
+              </span>
+              {event.attempt > 0 && (
+                <span className="pl-6 text-xs text-muted-foreground">
+                  {t("triggers.events.attempts", {
+                    attempt: event.attempt,
+                    max: maxAttempts,
+                  })}
+                </span>
+              )}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

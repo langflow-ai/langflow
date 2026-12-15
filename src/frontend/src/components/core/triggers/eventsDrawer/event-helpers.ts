@@ -2,6 +2,7 @@ import type {
   TriggerEventFilterParam,
   TriggerEventRead,
 } from "@/controllers/API/queries/triggers";
+import { eventOriginOf } from "../helpers/trigger-presentation";
 
 const SUMMARY_KEYS = ["text", "summary", "subject", "title", "name"] as const;
 const MAX_SUMMARY = 80;
@@ -66,6 +67,32 @@ export const eventSummaryOf = (
     }
   }
   return null;
+};
+
+/**
+ * The event's name in the list and the detail: its WhatsApp event type, its
+ * payload text, or else its origin ("Test event"). `namesOrigin` tells the
+ * list not to repeat the origin as a tag.
+ */
+export const eventTitleOf = (
+  event: Pick<
+    TriggerEventRead,
+    "payload" | "dedupe_key" | "replay_of_event_id"
+  >,
+  t: (key: string) => string,
+): { title: string; namesOrigin: boolean } => {
+  const labelKey = eventLabelKeyOf(event);
+  if (labelKey) return { title: t(labelKey), namesOrigin: false };
+  const summary = eventSummaryOf(event);
+  if (summary) return { title: summary, namesOrigin: false };
+  const origin = eventOriginOf(event);
+  return {
+    title:
+      origin === "test"
+        ? t("triggers.events.tag.test")
+        : t(`triggers.events.origin.${origin}`),
+    namesOrigin: true,
+  };
 };
 
 /**

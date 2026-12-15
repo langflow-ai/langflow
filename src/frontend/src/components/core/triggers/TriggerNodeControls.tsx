@@ -12,7 +12,7 @@ import {
   useEnableTriggerMutation,
 } from "@/controllers/API/queries/triggers";
 import useAlertStore from "@/stores/alertStore";
-import { useTriggerInspectorStore } from "@/stores/triggerInspectorStore";
+import { openTriggerEvents } from "@/stores/triggerInspectorStore";
 import { BlockableButton } from "./BlockableButton";
 import { isTriggerEnabled } from "./helpers/trigger-enabled";
 import { triggerRefusalText } from "./helpers/trigger-error-text";
@@ -38,7 +38,7 @@ export function TriggerNodeControls({ nodeId }: { nodeId: string }) {
   if (!trigger) {
     return (
       <p
-        className="border-t px-4 py-3 text-xs text-muted-foreground"
+        className="px-5 pb-4 pt-2 text-xs text-muted-foreground"
         data-testid="trigger-node-unsaved"
       >
         {t("triggers.node.unsaved")}
@@ -50,7 +50,6 @@ export function TriggerNodeControls({ nodeId }: { nodeId: string }) {
 
 function TriggerNodeControlsBody({ trigger }: { trigger: TriggerRead }) {
   const { t } = useTranslation();
-  const openInspector = useTriggerInspectorStore((state) => state.open);
   const enabledLabelId = useId();
   const enabledHintId = useId();
   const consentLabelId = useId();
@@ -137,14 +136,14 @@ function TriggerNodeControlsBody({ trigger }: { trigger: TriggerRead }) {
 
   return (
     <div
-      className="flex flex-col gap-3 border-t px-4 py-3"
+      className="flex flex-col gap-3 px-5 pb-4 pt-2"
       data-testid="trigger-node-controls"
     >
       {trigger.kind === "inbound_webhook" && (
         <WebhookIngressPanel trigger={trigger} />
       )}
       {trigger.connection_id && (
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex flex-col">
             <span id={consentLabelId} className="text-sm font-medium">
               {t("triggers.consent.label")}
@@ -181,7 +180,7 @@ function TriggerNodeControlsBody({ trigger }: { trigger: TriggerRead }) {
           </BlockableButton>
         )
       ) : (
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex flex-col">
             <span id={enabledLabelId} className="text-sm font-medium">
               {t("triggers.node.enabled")}
@@ -218,7 +217,7 @@ function TriggerNodeControlsBody({ trigger }: { trigger: TriggerRead }) {
         variant="ghost"
         size="xs"
         className="min-h-7 self-start px-2 text-xs"
-        onClick={() => openInspector(trigger.id)}
+        onClick={() => openTriggerEvents(trigger.id)}
         data-testid="trigger-node-view-events"
       >
         {t("triggers.actions.view_events")}

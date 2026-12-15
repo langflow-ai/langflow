@@ -41,8 +41,8 @@ test.describe("Listen for a test event", () => {
       );
       await expect(node.getByRole("timer")).toContainText(/Stops in \d+:\d\d/);
       await expect(node.getByTestId("trigger-listen-stop")).toBeVisible();
-      await expect(node.getByTestId("trigger-node-badge")).toContainText(
-        "Listening",
+      await expect(node.getByTestId("trigger-node-badge")).toHaveAccessibleName(
+        "Trigger state: Listening. Show details.",
       );
 
       // A real event lands; this tab started listening, so the drawer opens
@@ -114,8 +114,8 @@ test.describe("Listen for a test event", () => {
       ).toBeVisible();
       await popover.getByTestId("trigger-node-events").click();
 
-      const drawer = page.getByTestId("trigger-events-drawer");
-      const row = drawer.getByTestId(`trigger-event-${server.events[0].id}`);
+      const events = page.getByTestId("trigger-events-page");
+      const row = events.getByTestId(`trigger-event-${server.events[0].id}`);
       const tag = row.getByText("Test (synthetic)", { exact: true });
       await expect(tag).toBeVisible();
       expect(
@@ -129,8 +129,8 @@ test.describe("Listen for a test event", () => {
         ),
       ).toBe(true);
       await expect(row.getByTestId("trigger-event-sample")).toHaveCount(0);
-      await page.keyboard.press("Escape");
-      await expect(drawer).toBeHidden();
+      await page.getByTestId("sidebar-nav-components").click();
+      await expect(events).toBeHidden();
       await expect(node.getByTestId("trigger-listen")).toHaveAttribute(
         "data-state",
         "listening",
@@ -161,11 +161,11 @@ test.describe("Listen for a test event", () => {
       await expect(status).toContainText("Stopped listening.");
       server.deliver(TRIGGER_ID, { order_id: "after-stop" });
       await node.getByTestId("trigger-node-view-events").click();
-      const drawer = page.getByTestId("trigger-events-drawer");
-      await expect(drawer.getByText("after-stop")).toBeVisible();
-      await expect(drawer.getByTestId("trigger-event-sample")).toHaveCount(0);
-      await page.keyboard.press("Escape");
-      await expect(drawer).toBeHidden();
+      const events = page.getByTestId("trigger-events-page");
+      await expect(events.getByText("after-stop")).toBeVisible();
+      await expect(events.getByTestId("trigger-event-sample")).toHaveCount(0);
+      await page.getByTestId("sidebar-nav-components").click();
+      await expect(events).toBeHidden();
 
       await startListening(node);
       await expect(listen).toHaveAttribute("data-state", "listening");

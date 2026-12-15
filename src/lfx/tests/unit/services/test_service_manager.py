@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from lfx.services.base import Service
+from lfx.services.deps import get_service
 from lfx.services.manager import NoFactoryRegisteredError, ServiceManager
 from lfx.services.model_provider_policy import (
     BaseModelProviderPolicyService,
@@ -16,6 +17,7 @@ from lfx.services.storage.local import LocalStorageService
 from lfx.services.telemetry.service import TelemetryService
 from lfx.services.tracing.service import TracingService
 from lfx.services.variable.service import VariableService
+from structlog.testing import CapturingLogger
 
 from .conftest import MockSessionService
 
@@ -438,6 +440,39 @@ class TestServiceCreation:
         # Should fail since there's no factory either
         with pytest.raises(NoFactoryRegisteredError):
             service_manager.get(ServiceType.STORAGE_SERVICE)
+
+
+class TestServiceLogging:
+    """Distinguish an optional service from a broken registration."""
+
+    @pytest.fixture
+    def service_log(self, service_manager, monkeypatch):
+        service_manager._plugins_discovered = True
+        service_manager.set_factory_registered()
+        monkeypatch.setattr("lfx.services.manager.get_service_manager", lambda: service_manager)
+        logger = CapturingLogger()
+        monkeypatch.setattr("lfx.services.deps.logger", logger)
+        return logger
+
+    @pytest.mark.parametrize(
+        "service_type",
+        [
+            ServiceType.TRACING_SERVICE,
+            ServiceType.CHAT_SERVICE,
+            ServiceType.DATABASE_SERVICE,
+            ServiceType.TRANSACTION_SERVICE,
+        ],
+    )
+    def test_missing_optional_service_logs_at_most_debug(self, service_log, service_type):
+        assert get_service(service_type) is None
+        assert all(call.method_name == "debug" and not call.kwargs.get("exc_info") for call in service_log.calls)
+
+    def test_missing_dependency_of_registered_service_still_logs_exception(self, service_manager, service_log):
+        service_manager.service_classes.pop(ServiceType.SESSION_SERVICE)
+        service_manager.register_service_class(ServiceType.STORAGE_SERVICE, LocalStorageService)
+
+        assert get_service(ServiceType.STORAGE_SERVICE) is None
+        assert any(call.method_name == "exception" for call in service_log.calls)
 
 
 class TestConflictResolution:

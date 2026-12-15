@@ -10,7 +10,10 @@ import {
 } from "@/components/ui/popover";
 import type { TriggerRead } from "@/controllers/API/queries/triggers";
 import { useTriggerPollingInterval } from "@/controllers/API/queries/triggers";
-import { useTriggerInspectorStore } from "@/stores/triggerInspectorStore";
+import {
+  openTriggerEvents,
+  useTriggerInspectorStore,
+} from "@/stores/triggerInspectorStore";
 import { cn } from "@/utils/utils";
 import TriggerEventsDrawer from "./eventsDrawer";
 import { formatRelativeTime } from "./helpers/format-relative-time";
@@ -55,7 +58,7 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
   const closeInspector = useTriggerInspectorStore((state) => state.close);
   const inspecting = inspectedTriggerId === trigger.id;
   const runner = useTriggerActionRunner({
-    onViewEvents: (row) => openInspector(row.id),
+    onViewEvents: (row) => openTriggerEvents(row.id),
   });
   useCaptureOutcome(trigger);
   // Leaving the flow must not leave its drawer queued to open elsewhere.
@@ -78,28 +81,30 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            className={cn(
-              "nodrag flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              style.className,
-            )}
-            aria-label={t("triggers.node.badgeAria", { state: label })}
-            data-testid="trigger-node-badge"
-            data-state={trigger.state}
-          >
-            <ForwardedIconComponent
-              name={style.icon}
-              aria-hidden="true"
+        {/* Icon only, so the node keeps room for its name; the state is the tooltip and the accessible name. */}
+        <ShadTooltip content={label} side="top" ariaDescribedBy={undefined}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
               className={cn(
-                "h-3 w-3",
-                badgeState === "pending" && "motion-safe:animate-spin",
+                "nodrag flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                style.className,
               )}
-            />
-            {label}
-          </button>
-        </PopoverTrigger>
+              aria-label={t("triggers.node.badgeAria", { state: label })}
+              data-testid="trigger-node-badge"
+              data-state={trigger.state}
+            >
+              <ForwardedIconComponent
+                name={style.icon}
+                aria-hidden="true"
+                className={cn(
+                  "h-3.5 w-3.5",
+                  badgeState === "pending" && "motion-safe:animate-spin",
+                )}
+              />
+            </button>
+          </PopoverTrigger>
+        </ShadTooltip>
         {/* Non-portaled so the popover follows the canvas transform. */}
         <PopoverContentWithoutPortal
           ref={popoverRef}

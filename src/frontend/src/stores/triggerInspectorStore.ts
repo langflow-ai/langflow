@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { ENABLE_NEW_SIDEBAR } from "@/customization/feature-flags";
+import useTriggerEventsStore from "./triggerEventsStore";
 
 /**
  * Which trigger's events drawer is open, and on which event. A trigger node's
@@ -42,5 +44,14 @@ export const useTriggerInspectorStore = create<TriggerInspectorState>(
     },
   }),
 );
+
+/** View Events opens the sidebar when available. Samples stay on the canvas. */
+export function openTriggerEvents(triggerId: string) {
+  if (ENABLE_NEW_SIDEBAR) {
+    useTriggerEventsStore.getState().requestOpen();
+  } else {
+    useTriggerInspectorStore.getState().open(triggerId);
+  }
+}
 
 export default useTriggerInspectorStore;
