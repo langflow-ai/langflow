@@ -50,6 +50,7 @@ export function TriggerEventsDrawer({
               </DialogTitle>
             }
             detailClassName="md:pr-12"
+            onExit={() => onOpenChange(false)}
           />
         )}
       </DialogContent>
