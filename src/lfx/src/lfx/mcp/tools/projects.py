@@ -24,7 +24,7 @@ async def create_project(name: str, description: str = "") -> dict[str, Any]:
         description: Optional description (max 1000 characters).
     """
     body: dict[str, Any] = {"name": require_text(name, "name", max_length=_MAX_NAME)}
-    if description:
+    if description.strip():
         body["description"] = require_text(description, "description", max_length=_MAX_DESCRIPTION)
     project = await call_api(_get_client().post("/projects/", json_data=body))
     return {"id": project.get("id"), "name": project.get("name"), "description": project.get("description")}

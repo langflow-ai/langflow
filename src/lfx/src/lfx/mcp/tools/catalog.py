@@ -50,6 +50,11 @@ async def list_models(
     if provider:
         params["provider"] = provider
     catalog = await call_api(_get_client().get("/models", params=params))
+    if provider and not catalog:
+        # Langflow matches the provider name exactly; agents often lowercase it.
+        everything = await call_api(_get_client().get("/models", params={"model_type": params["model_type"]}))
+        wanted = provider.strip().casefold()
+        catalog = [entry for entry in everything or [] if str(entry.get("provider") or "").casefold() == wanted]
     providers = []
     for entry in catalog or []:
         if configured_only and not entry.get("is_configured"):
@@ -63,7 +68,11 @@ async def list_models(
         )
     result: dict[str, Any] = {"model_type": model_type, "providers": providers}
     if not providers and configured_only:
-        result["note"] = "No provider is configured. Set up a provider in Langflow Settings > Model Providers."
+        result["note"] = (
+            f'No configured provider is named "{provider}". Omit provider to list every configured provider.'
+            if provider
+            else "No provider is configured. Set up a provider in Langflow Settings > Model Providers."
+        )
     return result
 
 

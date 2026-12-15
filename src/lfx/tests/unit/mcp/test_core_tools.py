@@ -62,6 +62,16 @@ async def test_create_project_rejects_a_blank_name_without_calling_langflow(fake
     assert fake.requests == []
 
 
+async def test_create_project_ignores_a_blank_description(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.projects import create_project
+
+    fake.on("POST", "/projects/", {"id": "p1", "name": "Reports", "description": None})
+    async with client_scope(fake):
+        await create_project("Reports", "   ")
+
+    assert fake.sent("POST", "/projects/")[0].json == {"name": "Reports"}
+
+
 async def test_save_flow_version_posts_the_description(fake: FakeLangflow) -> None:
     from lfx.mcp.tools.versions import save_flow_version
 
@@ -71,6 +81,7 @@ async def test_save_flow_version_posts_the_description(fake: FakeLangflow) -> No
 
     assert result["version_id"] == VERSION
     assert result["version_number"] == 4
+    assert "author" not in result
     assert fake.sent("POST", f"/flows/{FLOW}/versions/")[0].json == {"description": "before edit"}
 
 
@@ -291,6 +302,29 @@ async def test_trace_without_runs_says_so(fake: FakeLangflow) -> None:
             await get_flow_trace(FLOW)
 
 
+async def test_list_models_matches_the_provider_name_in_any_case(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.catalog import list_models
+
+    openai = {"provider": "OpenAI", "is_configured": True, "models": [{"model_name": "m1"}]}
+    fake.on("GET", "/models", lambda request: [] if "provider" in request.params else [openai])
+    async with client_scope(fake):
+        result = await list_models(provider="openai")
+
+    assert [entry["provider"] for entry in result["providers"]] == ["OpenAI"]
+    assert "note" not in result
+
+
+async def test_list_models_names_the_unknown_provider(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.catalog import list_models
+
+    fake.on("GET", "/models", [])
+    async with client_scope(fake):
+        result = await list_models(provider="NoSuchProvider")
+
+    assert result["providers"] == []
+    assert "NoSuchProvider" in result["note"]
+
+
 async def test_list_models_keeps_only_configured_providers(fake: FakeLangflow) -> None:
     from lfx.mcp.tools.catalog import list_models
 
@@ -382,6 +416,18 @@ async def test_invalid_use_variable_changes_nothing(fake: FakeLangflow, kwargs: 
             await configure_component(FLOW, "M-1", **kwargs)
 
     assert fake.sent("PATCH", f"/flows/{FLOW}") == []
+
+
+async def test_a_flow_named_like_the_assistant_still_finds_its_own_runs(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.traces import get_flow_trace
+
+    fake.on("GET", f"/flows/{FLOW}", {"id": FLOW, "name": "Assistant Flow"})
+    fake.on("GET", "/monitor/traces", {"traces": [{"id": TRACE, "name": f"Assistant Flow - {FLOW}"}]})
+    fake.on("GET", f"/monitor/traces/{TRACE}", _trace(FLOW))
+    async with client_scope(fake):
+        result = await get_flow_trace(FLOW)
+
+    assert result["trace_id"] == TRACE
 
 
 async def test_latest_trace_skips_the_assistants_own_runs(fake: FakeLangflow) -> None:

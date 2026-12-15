@@ -187,6 +187,21 @@ async def test_list_triggers_shows_every_kind_of_timing(config: dict, field: str
     assert result["triggers"][0][field] == expected
 
 
+async def test_run_times_say_they_are_utc_and_a_paused_trigger_has_no_next_run() -> None:
+    from lfx.mcp.tools.automation import list_triggers
+
+    active = {"id": TRIGGER, "state": "active", "next_fire_at": "2026-12-16T12:00:00", "last_fired_at": None}
+    paused = {"id": "t2", "state": "paused", "next_fire_at": "2026-12-16T12:00:00Z"}
+    fake = FakeLangflow().on("GET", "/triggers", [active, paused])
+    async with client_scope(fake):
+        result = await list_triggers()
+
+    first, second = result["triggers"]
+    assert first["next_run_at"] == "2026-12-16T12:00:00+00:00"
+    assert first["last_run_at"] is None
+    assert second["next_run_at"] is None
+
+
 async def test_pause_trigger_disables_it() -> None:
     from lfx.mcp.tools.automation import pause_trigger
 

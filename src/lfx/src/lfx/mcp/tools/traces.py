@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any, Literal
 
+from lfx.mcp.client import LangflowAPIError
 from lfx.mcp.redact import is_sensitive_field
 from lfx.mcp.server import _get_client, _tracked, mcp
 from lfx.mcp.tool_meta import tool_kwargs
@@ -119,14 +120,28 @@ def _is_assistant_run(trace: dict[str, Any], flow_id: str) -> bool:
     return name in _ASSISTANT_RUN_NAMES
 
 
+async def _named_like_an_assistant_run(flow_id: str) -> bool:
+    """A flow can carry the Assistant's run name itself; its runs then look like the Assistant's."""
+    try:
+        flow = await _get_client().get(f"/flows/{flow_id}")
+    except (LangflowAPIError, RuntimeError):
+        return False
+    return str((flow or {}).get("name") or "") in _ASSISTANT_RUN_NAMES
+
+
 async def _latest_trace_id(flow_id: str) -> str:
+    skip_assistant_runs: bool | None = None
     for page in range(1, _TRACE_PAGES + 1):
         params = {"flow_id": flow_id, "page": page, "size": _TRACE_PAGE_SIZE}
         listing = await call_api(_get_client().get("/monitor/traces", params=params))
         traces = listing.get("traces", []) if isinstance(listing, dict) else []
-        run = next((trace for trace in traces if not _is_assistant_run(trace, flow_id)), None)
-        if run is not None:
-            return run["id"]
+        for trace in traces:
+            if _is_assistant_run(trace, flow_id):
+                if skip_assistant_runs is None:
+                    skip_assistant_runs = not await _named_like_an_assistant_run(flow_id)
+                if skip_assistant_runs:
+                    continue
+            return trace["id"]
         if len(traces) < _TRACE_PAGE_SIZE:
             msg = "This flow has no recorded runs yet. Run it, then read its trace."
             raise ToolCallError(msg)

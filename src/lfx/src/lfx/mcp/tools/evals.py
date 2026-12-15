@@ -27,6 +27,8 @@ from lfx.mcp.tools._common import (
 
 EVAL_TOOLS = ("create_dataset", "run_evaluation", "get_evaluation_results")
 _MAX_ITEMS = 200
+# A huge page fails here instead of overflowing Langflow's database integer into a server error.
+_MAX_PAGE = 100_000
 _TEXT_LIMIT = 300
 _FINISHED = {"completed", "failed", "cancelled", "canceled", "error"}
 _HINTS = {404: "Not found, or evals are turned off on this server (LANGFLOW_FEATURE_EVALS)"}
@@ -138,7 +140,7 @@ async def run_evaluation(
 @_tracked
 async def get_evaluation_results(
     run_id: str,
-    page: Annotated[int, Field(ge=1)] = 1,
+    page: Annotated[int, Field(ge=1, le=_MAX_PAGE)] = 1,
     size: Annotated[int, Field(ge=1, le=100)] = 20,
     *,
     only_failed: bool = False,

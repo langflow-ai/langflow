@@ -137,3 +137,17 @@ async def test_retrying_connect_components_does_not_duplicate_the_edge() -> None
             await connect_components("f", "A", "message", "B", "input_value")
 
     assert len(flow["data"]["edges"]) == 1
+
+
+async def test_every_page_number_has_an_upper_bound() -> None:
+    """A huge page overflows the database integer and comes back as a misleading server error."""
+    async with connected(FakeLangflow()) as session:
+        tools = (await session.list_tools()).tools
+    unbounded = [
+        tool.name
+        for tool in tools
+        if "page" in (tool.inputSchema.get("properties") or {})
+        and "maximum" not in tool.inputSchema["properties"]["page"]
+    ]
+
+    assert unbounded == []

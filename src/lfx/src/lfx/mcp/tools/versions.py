@@ -32,7 +32,7 @@ def _version_summary(entry: dict[str, Any]) -> dict[str, Any]:
         "version_number": entry.get("version_number"),
         "description": entry.get("description"),
         "created_at": entry.get("created_at"),
-        "author": entry.get("username"),
+        **({"author": entry["username"]} if entry.get("username") else {}),
     }
 
 

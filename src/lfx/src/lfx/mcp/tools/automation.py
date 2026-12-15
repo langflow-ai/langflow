@@ -7,6 +7,7 @@ the tool removes the node again, so a retry starts clean. Pausing leaves the nod
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Annotated, Any
 from zoneinfo import available_timezones
 
@@ -47,6 +48,17 @@ def _timing_params(cron: str, interval_minutes: int | None, timezone: str) -> di
     return {"schedule_type": SCHEDULE_CUSTOM, "cron_expression": expression, "timezone": timezone}
 
 
+def _utc(value: Any) -> str | None:
+    """Langflow keeps run times in UTC, but some databases return them without the offset."""
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return str(value)
+    return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).isoformat()
+
+
 def _trigger_summary(trigger: dict[str, Any]) -> dict[str, Any]:
     config = trigger.get("config") or {}
     return {
@@ -61,8 +73,8 @@ def _trigger_summary(trigger: dict[str, Any]) -> dict[str, Any]:
         "interval_minutes": config.get("interval_minutes"),
         "run_at": config.get("run_at"),
         "timezone": config.get("timezone"),
-        "next_run_at": trigger.get("next_fire_at"),
-        "last_run_at": trigger.get("last_fired_at"),
+        "next_run_at": _utc(trigger.get("next_fire_at")) if trigger.get("state") == "active" else None,
+        "last_run_at": _utc(trigger.get("last_fired_at")),
         "last_error": trigger.get("last_error"),
     }
 
