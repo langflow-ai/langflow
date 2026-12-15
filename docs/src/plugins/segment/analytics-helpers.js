@@ -19,33 +19,51 @@ export function getCommonProperties() {
 }
 
 /**
- * Get user ID for identify calls
+ * userId the docs used to send for every reader. It is not a real IBMid nor a
+ * registered realm, so IBM's pipeline drops these events before Amplitude.
+ * Returning readers still have it stored in the browser.
  */
-export function getUserId() {
-  if (typeof window === 'undefined' || !window.digitalData?.commonProperties) {
-    return 'IBMid-ANONYMOUS';
-  }
+const LEGACY_ANONYMOUS_USER_ID = 'IBMid-ANONYMOUS';
 
-  return window.digitalData.commonProperties.userId || 'IBMid-ANONYMOUS';
+const READY_POLL_MS = 250;
+const READY_TIMEOUT_MS = 30_000;
+
+/**
+ * Run the callback once Segment is initialized. IBM's script loads it
+ * asynchronously, usually after the window load event. Gives up silently when
+ * it never loads (consent declined or script blocked).
+ */
+export function whenAnalyticsReady(callback, deadline = Date.now() + READY_TIMEOUT_MS) {
+  if (window.analytics?.initialized) {
+    callback();
+  } else if (Date.now() < deadline) {
+    setTimeout(() => whenAnalyticsReady(callback, deadline), READY_POLL_MS);
+  }
 }
 
 /**
- * Call identify with required properties
- * Should be called before any track events
+ * Call identify with the product traits and no userId: readers go by
+ * anonymousId only. Should be called before any page or track event.
  */
 export function identifyUser() {
   if (typeof window === 'undefined' || !window.analytics?.identify) {
     return;
   }
 
-  const userId = getUserId();
-  const traits = getCommonProperties();
+  const user = typeof window.analytics.user === 'function' ? window.analytics.user() : undefined;
+  if (user?.id() === LEGACY_ANONYMOUS_USER_ID) {
+    user.id(null);
+  }
 
-  window.analytics.identify(userId, traits);
+  // The IBM schema doesn't map the plan properties to identify
+  const { productPlanName, productPlanType, ...traits } = getCommonProperties();
+
+  window.analytics.identify(traits);
 }
 
 /**
- * Enhanced track function that includes common properties
+ * Enhanced track function that includes common properties and the page the
+ * event happened on
  */
 export function trackEvent(eventName, properties = {}) {
   if (typeof window === 'undefined' || !window.analytics?.track) {
@@ -53,7 +71,12 @@ export function trackEvent(eventName, properties = {}) {
   }
 
   const commonProps = getCommonProperties();
-  const mergedProperties = { ...commonProps, ...properties };
+  const pageProps = {
+    path: window.location.pathname,
+    url: window.location.href,
+    pageTitle: document.title,
+  };
+  const mergedProperties = { ...commonProps, ...pageProps, ...properties };
 
   window.analytics.track(eventName, mergedProperties);
 }

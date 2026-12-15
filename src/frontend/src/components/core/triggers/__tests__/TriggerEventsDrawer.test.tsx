@@ -14,6 +14,7 @@ const mockEventQuery = jest.fn();
 const mockReplay = jest.fn();
 const mockNavigate = jest.fn();
 const mockFetchNextPage = jest.fn();
+const mockRun = jest.fn();
 
 jest.mock("@/pages/FlowPage/components/TraceComponent/TraceDetailView", () => ({
   TraceDetailView: ({ traceId }: { traceId: string }) => (
@@ -55,6 +56,13 @@ jest.mock("@/controllers/API/queries/triggers", () => ({
     isPending: false,
   }),
 }));
+jest.mock("../hooks/use-trigger-action-runner", () => ({
+  useTriggerActionRunner: () => ({
+    run: mockRun,
+    busyId: null,
+    dialogs: null,
+  }),
+}));
 jest.mock("@/customization/hooks/use-custom-navigate", () => ({
   useCustomNavigate: () => mockNavigate,
 }));
@@ -87,25 +95,22 @@ describe("TriggerEventsDrawer", () => {
     );
 
   it.each(["job_failed", "job_cancelled", "job_timed_out"])(
-    "keeps receipt successful when flow execution ends with %s",
+    "names the flow as what failed when execution ends with %s",
     async (error) => {
       mockEvents = [makeEvent({ id: "discord-event", state: "failed", error })];
       open();
 
       const row = screen.getByTestId("trigger-event-discord-event");
       const detail = screen.getByTestId("trigger-event-detail");
-      const lineage = screen.getByTestId("trigger-event-lineage");
-      for (const surface of [row, detail, lineage]) {
-        expect(
-          within(surface).getAllByTestId("trigger-event-receipt")[0],
-        ).toHaveTextContent(/^Received$/);
+      for (const surface of [row, detail]) {
         expect(
           within(surface).getAllByTestId("trigger-event-state")[0],
         ).toHaveTextContent("Flow: Failed");
       }
-      expect(detail).toHaveTextContent(
-        "The event was received successfully. Flow execution is tracked separately.",
-      );
+      // A row in the ledger is the receipt; no badge or note repeats it.
+      expect(screen.queryByText("Received")).toBeNull();
+      // Lineage appears only for a replay or an event that has replays.
+      expect(screen.queryByTestId("trigger-event-lineage")).toBeNull();
       expect(
         screen.getByTestId("trigger-events-filter-failed"),
       ).toHaveTextContent("Needs attention");
@@ -120,15 +125,12 @@ describe("TriggerEventsDrawer", () => {
     ["completed", null, "Processing: Completed"],
     ["skipped", "sender_not_allowed", "Processing: Skipped"],
   ] as const)(
-    "shows receipt separately when processing is %s without a flow job",
+    "shows the processing status when processing is %s without a flow job",
     (state, error, status) => {
       mockEvents = [makeEvent({ state, error, job_id: null })];
       open();
 
       const detail = screen.getByTestId("trigger-event-detail");
-      expect(
-        within(detail).getAllByTestId("trigger-event-receipt")[0],
-      ).toHaveTextContent(/^Received$/);
       expect(
         within(detail).getAllByTestId("trigger-event-state")[0],
       ).toHaveTextContent(status);
@@ -148,7 +150,7 @@ describe("TriggerEventsDrawer", () => {
     ).toHaveTextContent("Flow: Submitted");
   });
 
-  it("keeps an unknown processing error separate from successful receipt", () => {
+  it("shows an unknown processing error with its code", () => {
     mockEvents = [
       makeEvent({ state: "failed", error: "unexpected_error", job_id: null }),
     ];
@@ -158,9 +160,6 @@ describe("TriggerEventsDrawer", () => {
     expect(detail).toHaveTextContent("Event processing did not complete.");
     expect(detail).toHaveTextContent("unexpected_error");
     expect(detail).not.toHaveTextContent("The event failed.");
-    expect(
-      within(detail).getAllByTestId("trigger-event-receipt")[0],
-    ).toHaveTextContent(/^Received$/);
   });
 
   it("shows the newest event's normalized payload and mapped error", () => {
@@ -344,7 +343,7 @@ describe("TriggerEventsDrawer", () => {
     });
     expect(screen.queryByTestId("trigger-event-failed")).toBeNull();
     expect(screen.getByTestId("trigger-event-test")).toHaveTextContent(
-      "Test event",
+      "Test (synthetic)",
     );
     expect(screen.getByTestId("trigger-events-filter-tests")).toHaveAttribute(
       "aria-pressed",
@@ -411,6 +410,45 @@ describe("TriggerEventsDrawer", () => {
     await userEvent.click(openRun);
     expect(screen.queryByTestId("trigger-run-dialog")).toBeNull();
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("offers a test event when the trigger has no events yet", async () => {
+    mockEvents = [];
+    open();
+
+    expect(screen.getByTestId("trigger-events-empty")).toHaveTextContent(
+      "No events yet.",
+    );
+    await userEvent.click(screen.getByTestId("trigger-events-send-test"));
+
+    expect(mockRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "trg-1" }),
+      "test",
+    );
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("tags a test event only when its title does not already say so", () => {
+    mockEvents = [
+      makeEvent({ id: "plain", dedupe_key: "test:1", payload: {} }),
+      makeEvent({
+        id: "texted",
+        dedupe_key: "test:2",
+        payload: { text: "Order shipped" },
+      }),
+    ];
+    open();
+
+    const plain = screen.getByTestId("trigger-event-plain");
+    expect(plain).toHaveTextContent("Test (synthetic)");
+    expect(
+      within(plain).getAllByText("Test (synthetic)", { exact: true }),
+    ).toHaveLength(1);
+    const texted = screen.getByTestId("trigger-event-texted");
+    expect(texted).toHaveTextContent("Order shipped");
+    expect(
+      within(texted).getByText("Test (synthetic)", { exact: true }),
+    ).toBeInTheDocument();
   });
 
   it("shows lineage from a replay back to its original", async () => {

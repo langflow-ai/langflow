@@ -166,8 +166,13 @@ def test_only_dial_out_mechanisms_need_the_listener_process(fields, expected) ->
 @pytest.mark.parametrize("fields", [SLACK_SOCKET, TELEGRAM_POLL, DISCORD_GATEWAY], ids=["slack", "telegram", "discord"])
 async def test_the_api_and_the_listener_agree_on_which_triggers_are_listened_to(make_connected_trigger, fields) -> None:
     """The reason is only honest if it names exactly what a listener would pick up."""
+    from langflow.services.triggers.listeners.adapters import register_builtin_adapters
     from langflow.services.triggers.listeners.supervisor import load_desired_state
 
+    # A listener registers the built-in adapters at boot, before its first
+    # reconcile. Do the same, so the answer does not depend on whether an
+    # earlier test on this worker already registered them.
+    register_builtin_adapters()
     trigger_id = await make_connected_trigger(**fields)
 
     async with session_scope() as session:

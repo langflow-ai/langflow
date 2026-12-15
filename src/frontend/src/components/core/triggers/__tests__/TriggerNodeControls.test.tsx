@@ -2,6 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ConnectionRead } from "@/controllers/API/queries/connections";
 import type { TriggerRead } from "@/controllers/API/queries/triggers";
+import * as flags from "@/customization/feature-flags";
+import useTriggerEventsStore from "@/stores/triggerEventsStore";
 import { useTriggerInspectorStore } from "@/stores/triggerInspectorStore";
 import TriggerNodeControls from "../TriggerNodeControls";
 import { makeTrigger } from "./fixtures";
@@ -65,6 +67,7 @@ describe("TriggerNodeControls", () => {
     jest.clearAllMocks();
     mockConnections = [];
     useTriggerInspectorStore.getState().close();
+    useTriggerEventsStore.getState().clearOpenRequest();
   });
 
   it("asks for a save before the trigger row exists", () => {
@@ -257,6 +260,31 @@ describe("TriggerNodeControls", () => {
     );
   });
 
+  it("opens the drawer on the newest event when the new sidebar is off", async () => {
+    const user = userEvent.setup();
+    const sidebarFlags: { ENABLE_NEW_SIDEBAR: boolean } = flags;
+    const flag = jest.replaceProperty(
+      sidebarFlags,
+      "ENABLE_NEW_SIDEBAR",
+      false,
+    );
+    try {
+      mockTrigger = makeTrigger({ sample_event_id: "evt-9" });
+      mockConnections = [connection(true)];
+      render(<TriggerNodeControls nodeId="n1" />);
+
+      await user.click(screen.getByRole("button", { name: "View Events" }));
+
+      expect(useTriggerInspectorStore.getState()).toMatchObject({
+        triggerId: "trg-1",
+        eventId: null,
+      });
+      expect(useTriggerEventsStore.getState().openRequested).toBe(false);
+    } finally {
+      flag.restore();
+    }
+  });
+
   it("explains automatic delivery and opens the event history from the node", async () => {
     mockTrigger = makeTrigger({
       allowed_actions: ["pause", "test", "listen", "delete"],
@@ -275,10 +303,8 @@ describe("TriggerNodeControls", () => {
       }),
     ).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "View Events" }));
-    expect(useTriggerInspectorStore.getState()).toMatchObject({
-      triggerId: "trg-1",
-      eventId: null,
-    });
+    expect(useTriggerEventsStore.getState().openRequested).toBe(true);
+    expect(useTriggerInspectorStore.getState().triggerId).toBeNull();
     expect(mockStartCapture).not.toHaveBeenCalled();
   });
 

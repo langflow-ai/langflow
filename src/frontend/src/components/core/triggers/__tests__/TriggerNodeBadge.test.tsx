@@ -70,8 +70,12 @@ describe("TriggerNodeBadge", () => {
   it("reads Listening while a capture is open, and the state label otherwise", () => {
     const { rerender } = render(
       <TriggerNodeBadge trigger={makeTrigger({ capture: capture({}) })} />,
+      { wrapper: TooltipProvider },
     );
-    expect(screen.getByText("Listening")).toBeInTheDocument();
+    const badge = screen.getByTestId("trigger-node-badge");
+    expect(badge).toHaveAccessibleName(
+      "Trigger state: Listening. Show details.",
+    );
 
     rerender(
       <TriggerNodeBadge
@@ -80,8 +84,7 @@ describe("TriggerNodeBadge", () => {
         })}
       />,
     );
-    expect(screen.queryByText("Listening")).toBeNull();
-    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(badge).toHaveAccessibleName("Trigger state: Active. Show details.");
   });
 
   it("reads the trigger's state, not Listening, once it leaves active with a window still open", () => {
@@ -94,11 +97,10 @@ describe("TriggerNodeBadge", () => {
           capture: capture({}),
         })}
       />,
+      { wrapper: TooltipProvider },
     );
     const badge = screen.getByTestId("trigger-node-badge");
 
-    expect(badge).toHaveTextContent("Paused");
-    expect(badge).not.toHaveTextContent("Listening");
     expect(badge).toHaveAccessibleName("Trigger state: Paused. Show details.");
   });
 
@@ -142,7 +144,9 @@ describe("TriggerNodeBadge", () => {
   });
 
   it("opens its drawer on the event the store names, and only for its own trigger", () => {
-    render(<TriggerNodeBadge trigger={makeTrigger()} />);
+    render(<TriggerNodeBadge trigger={makeTrigger()} />, {
+      wrapper: TooltipProvider,
+    });
     expect(screen.queryByTestId("drawer")).toBeNull();
 
     act(() => useTriggerInspectorStore.getState().open("other", "evt-1"));
@@ -153,7 +157,9 @@ describe("TriggerNodeBadge", () => {
   });
 
   it("forgets an open drawer when the node leaves the canvas", () => {
-    const { unmount } = render(<TriggerNodeBadge trigger={makeTrigger()} />);
+    const { unmount } = render(<TriggerNodeBadge trigger={makeTrigger()} />, {
+      wrapper: TooltipProvider,
+    });
     act(() => useTriggerInspectorStore.getState().open("trg-1", "evt-9"));
 
     unmount();
