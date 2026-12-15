@@ -2,7 +2,7 @@
 
 Atlas Cloud as a standalone Langflow Extension Bundle.
 
-Ships one component for [Atlas Cloud](https://atlascloud.ai):
+Ships one component for [Atlas Cloud](https://atlascloud.ai?utm_source=github&utm_medium=link&utm_campaign=langflow):
 
 - **Atlas Cloud** — generates text using Atlas Cloud language models. Atlas
   Cloud exposes an OpenAI-compatible API (`https://api.atlascloud.ai/v1`), so
@@ -32,7 +32,7 @@ The bundle is registered automatically via the `langflow.extensions`
 entry-point. After install, restart your Langflow server; the component will
 appear in the palette under the `Atlas Cloud` group.
 
-You will need an Atlas Cloud API key (<https://atlascloud.ai>) to run the
+You will need an Atlas Cloud API key (<https://atlascloud.ai?utm_source=github&utm_medium=link&utm_campaign=langflow>) to run the
 component. By default it reads it from the `ATLASCLOUD_API_KEY` environment
 variable.
 
