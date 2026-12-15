@@ -307,7 +307,7 @@ def test_workspace_security_overrides_enforce_current_python_floors() -> None:
     for name, minimum in (("authlib", "1.8.0"), ("virtualenv", "21.14.2"), ("Werkzeug", "3.1.9")):
         _assert_floor(_requirement(overrides, name), minimum)
 
-    litellm = _requirement(constraints, "litellm")
+    litellm = _requirement_for_python(constraints, "litellm", "3.14")
     _assert_floor(litellm, "1.109.1")
     _assert_specifier(litellm, "!=", "1.104.0rc1")
     _assert_specifier(litellm, "!=", "1.107.0")
@@ -391,5 +391,20 @@ def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None
 
     toolguard = _requirement(extras["toolguard"], "lfx-toolguard")
     assert "0.3.3" not in toolguard.specifier
-    assert "0.3.5" in toolguard.specifier
-    assert "0.3.5rc1" in toolguard.specifier
+    assert "0.3.5" not in toolguard.specifier
+    assert "0.3.6" in toolguard.specifier
+    assert "0.3.6rc1" in toolguard.specifier
+
+
+def test_toolguard_publishes_python_315_litellm_release_constraint() -> None:
+    """Keep ToolGuard's supported floor while isolating its experimental 3.15 release."""
+    dependencies = _load_pyproject("src/bundles/toolguard/pyproject.toml")["project"]["dependencies"]
+
+    stable = _requirement_for_python(dependencies, "litellm", "3.14")
+    _assert_floor(stable, "1.109.1")
+    _assert_specifier(stable, "<", "1.110.0")
+    _assert_specifier(stable, "!=", "1.104.0rc1")
+    _assert_specifier(stable, "!=", "1.107.0")
+
+    preview = _requirement_for_python(dependencies, "litellm", "3.15")
+    assert str(preview.specifier) == "==1.110.4"

@@ -401,7 +401,7 @@ describe("SidebarSegmentedNav", () => {
   });
 
   it("exports NAV_ITEMS correctly", () => {
-    expect(NAV_ITEMS).toHaveLength(7);
+    expect(NAV_ITEMS).toHaveLength(8);
     expect(NAV_ITEMS[0]).toEqual({
       id: "components",
       icon: "component",
@@ -439,6 +439,12 @@ describe("SidebarSegmentedNav", () => {
       tooltip: "memory.sidebarTitle",
     });
     expect(NAV_ITEMS[6]).toEqual({
+      id: "events",
+      icon: "Zap",
+      label: "sidebar.nav.triggerEvents",
+      tooltip: "sidebar.nav.triggerEvents",
+    });
+    expect(NAV_ITEMS[7]).toEqual({
       id: "traces",
       icon: "Activity",
       label: "sidebar.nav.traces",
