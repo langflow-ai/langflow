@@ -434,13 +434,25 @@ test.describe("Listen for a test event accessibility", () => {
       const listen = node.getByTestId("trigger-listen");
       const status = node.getByTestId("trigger-listen-status");
 
-      const start = node.getByRole("button", { name: "Listen for test event" });
+      const badge = node.getByTestId("trigger-node-badge");
+      await badge.focus();
+      await page.keyboard.press("Enter");
+      const popover = node.getByTestId("trigger-node-popover");
+      await expect(popover).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(popover.getByTestId("trigger-node-test")).toBeFocused();
+      await page.keyboard.press("Tab");
+      const start = popover.getByRole("button", {
+        name: "Listen for test event",
+      });
       await expect(start).toBeVisible({ timeout: 10_000 });
       // The live region is there before anything happens, so the first
       // change is announced.
       await expect(status).toHaveAttribute("aria-live", "polite");
-      await start.focus();
+      await expect(start).toBeFocused();
       await page.keyboard.press("Enter");
+      await expect(popover).toBeHidden();
+      await expect(badge).toBeFocused();
       await expect(listen).toHaveAttribute("data-state", "listening");
       await expect(status).toContainText("Listening for an event…");
       // The countdown is a timer, outside the live region, so it is not read
@@ -451,11 +463,14 @@ test.describe("Listen for a test event accessibility", () => {
 
       await page.runA11yScan("canvas-trigger-listening");
 
-      const stop = node.getByRole("button", { name: "Stop listening" });
+      const stop = listen.getByRole("button", { name: "Stop listening" });
       await stop.focus();
       await page.keyboard.press("Enter");
       await expect(listen).toHaveAttribute("data-state", "canceled");
       await expect(status).toContainText("Stopped listening.");
+      await expect(stop).toBeHidden();
+      await badge.focus();
+      await page.keyboard.press("Enter");
       await expect(start).toBeVisible();
     },
   );

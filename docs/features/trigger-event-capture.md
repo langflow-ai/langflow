@@ -116,7 +116,7 @@ The frontend renders the server's answers as given. It never decides from `state
 
 ### Listen versus Send test event
 
-The two actions sit side by side, and their copy keeps them apart:
+Open the status badge to choose between the two actions. The popover takes focus when it opens. Hover over an action or tab to it to see its tooltip.
 
 | Action | What it does | Tooltip |
 |---|---|---|
@@ -129,13 +129,15 @@ In the events drawer, a test row is tagged **Test (synthetic)**, and the capture
 
 `TriggerListenControl` renders in the trigger node's body, under the Enabled controls. It renders nothing when the server offers neither action, so a Schedule trigger has no Listen control.
 
-- **Idle:** a **Listen for test event** button. When the server blocks `listen`, the button stays focusable, shows the reason in its tooltip, and sends nothing. For example, a paused trigger says "Resume the trigger first."
-- **Listening:** a status line, a sentence that says the event also runs the flow, a "Stops in m:ss" countdown, and a **Stop listening** button. When the trigger reports `listener_unavailable`, the status adds that reason, and the window stays open.
+The idle node explains that an enabled trigger runs automatically. Use **Listen for test event** in the badge popover to inspect the next real event. If an admin paused the trigger, the node explains why it needs to resume before it can receive a sample. A blocked Listen button stays focusable and explains the reason.
+
+Starting a capture closes the popover. The node shows a countdown and **Stop listening**. It explains whether the flow runs and why **Send Test Event** leaves the window open. If the trigger reports `listener_unavailable`, the node shows that reason and keeps the window open.
+
 - **Ended:** one line per outcome. A capture names the provider and says the event also ran the flow. A cancel says "Stopped listening." A timeout says how many minutes the window listened and what to check. A failure shows the state reason the window ended with. The trigger's stored error follows only while the trigger still has that reason, so a later error never appears under an earlier failure.
 - **Stopped trigger:** a window that is still open on a trigger that left `active` can no longer capture an event. The control shows the failure that the maintenance pass will record, with the trigger's state reason, instead of "Listening".
-- **View sample** opens the drawer on `sample_event_id` whenever one exists and no window is open.
+- **View Events** opens the drawer on the newest event from either the node or the badge popover. The popover also offers **View sample** when a sample exists and the server has closed the window.
 
-An ended window's outcome stays on the node for one hour after `ended_at`. The outcome of a window that the node watched while it listened stays until the node unmounts. An older outcome is hidden, so a builder who returns a week later sees an idle control, not last week's result. **View sample** stays either way.
+An ended window's outcome stays on the node for one hour after `ended_at`. The outcome of a window that the node watched while it listened stays until the node unmounts. An older outcome is hidden, so a builder who returns a week later sees an idle control, not last week's result. The badge still offers **View sample** for a retained sample.
 
 The status lines sit in an `aria-live="polite"` region that stays mounted, so each change of state is announced once. The countdown is a `role="timer"` element outside that region, so it is not read aloud every second. The listening icon pulses only under `motion-safe`.
 
@@ -145,11 +147,11 @@ The server's answer, not the browser's clock, picks the button. **Stop listening
 
 ### Badge
 
-While a window is open on an `active` trigger, the node badge reads **Listening** in the trigger state's own style. Once the trigger leaves `active`, the badge reads the trigger's state, such as **Paused**, even before the maintenance pass ends the window. The badge popover offers the same Listen or Stop listening button beside **Send test event**.
+While a window is open on an `active` trigger, the node badge reads **Listening** in the trigger state's own style. Once the trigger leaves `active`, the badge reads the trigger's state, such as **Paused**, even before the maintenance pass ends the window. The badge popover offers **Listen for test event** or **Stop listening** beside **Send Test Event**.
 
 ### Opening the sample
 
-The events drawer lives with the badge, while the Listen control lives in the node body. `triggerInspectorStore` connects the two. It holds which trigger's drawer is open and on which event. The badge closes its entry when the node unmounts, so a drawer never opens in another flow.
+The badge owns the events drawer. The node body uses `triggerInspectorStore` to select the trigger and event to show. The badge closes its entry when the node unmounts, so a drawer never opens in another flow.
 
 `useCaptureOutcome` follows the newest capture from poll to poll:
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
@@ -39,12 +39,13 @@ import TriggerTransportLabel from "./TriggerTransportLabel";
  * trigger leaves `active` the badge reads its state, which says why the
  * window can no longer capture, even before the server ends the window.
  *
- * The node's events drawer lives here. The node body opens it on a sample
+ * The node's events drawer lives here. The node body opens it
  * through the inspector store.
  */
 export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
   const { t, i18n } = useTranslation();
   const interval = useTriggerPollingInterval();
+  const popoverRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const inspectedTriggerId = useTriggerInspectorStore(
     (state) => state.triggerId,
@@ -101,6 +102,13 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
         </PopoverTrigger>
         {/* Non-portaled so the popover follows the canvas transform. */}
         <PopoverContentWithoutPortal
+          ref={popoverRef}
+          // Focus the details first. Focusing Send Test Event on open also
+          // opens its tooltip over the last event. Tab still reaches it.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            popoverRef.current?.focus({ preventScroll: true });
+          }}
           side="bottom"
           align="end"
           className="nodrag nopan nowheel flex w-80 cursor-auto flex-col gap-3 p-4"
@@ -136,7 +144,7 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
                 : formatRelativeTime(lastFired, i18n.language)}
             </dd>
           </dl>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {test && (
               <ShadTooltip
                 content={
@@ -146,7 +154,7 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
                 }
               >
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="outline"
                   aria-disabled={test.blockedReason ? true : undefined}
                   aria-description={
@@ -154,11 +162,11 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
                       ? t(blockedReasonKey(test.blockedReason))
                       : undefined
                   }
-                  className={
-                    test.blockedReason
-                      ? "cursor-not-allowed opacity-50 aria-disabled:pointer-events-auto"
-                      : ""
-                  }
+                  className={cn(
+                    "min-h-7 whitespace-normal px-2 text-xs",
+                    test.blockedReason &&
+                      "cursor-not-allowed opacity-50 aria-disabled:pointer-events-auto",
+                  )}
                   loading={busy}
                   onClick={() => {
                     if (!test.blockedReason) runner.run(trigger, "test");
@@ -169,9 +177,14 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
                 </Button>
               </ShadTooltip>
             )}
-            <TriggerListenControl trigger={trigger} layout="button" />
+            <TriggerListenControl
+              trigger={trigger}
+              layout="button"
+              onAction={() => setOpen(false)}
+            />
             <Button
-              size="sm"
+              size="xs"
+              className="min-h-7 px-2 text-xs"
               variant="ghost"
               onClick={() => {
                 setOpen(false);
@@ -181,6 +194,22 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
             >
               {t("triggers.actions.view_events")}
             </Button>
+            {trigger.sample_event_id &&
+              !availabilityOf(trigger, "stop_listening") && (
+                <Button
+                  size="xs"
+                  className="min-h-7 px-2 text-xs"
+                  variant="ghost"
+                  ignoreTitleCase
+                  onClick={() => {
+                    setOpen(false);
+                    openInspector(trigger.id, trigger.sample_event_id);
+                  }}
+                  data-testid="trigger-listen-view-sample"
+                >
+                  {t("triggers.listen.viewSample")}
+                </Button>
+              )}
           </div>
         </PopoverContentWithoutPortal>
       </Popover>
