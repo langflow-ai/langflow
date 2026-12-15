@@ -1334,13 +1334,22 @@ async def _send_cancelled_notification(session: Any, request_id: int | None, rea
     try:
         send_task = asyncio.ensure_future(send_notification(notification))
         await asyncio.wait_for(send_task, timeout=_CANCEL_NOTIFICATION_TIMEOUT)
+        # On Python 3.11, asyncio.wait_for can return send_task's result instead of
+        # raising CancelledError if caller cancellation lands in the same tick that
+        # send_task completes.
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError
     except TimeoutError:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError from None
         logger.warning(f"Timed out sending MCP notifications/cancelled for request {request_id} ({reason})")
     except asyncio.CancelledError:
         if current is not None and current.cancelling() > cancelling_before:
             raise
         logger.warning(f"Cancelled sending MCP notifications/cancelled for request {request_id} ({reason})")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError from e
         logger.warning(f"Failed to send MCP notifications/cancelled for request {request_id} ({reason}): {e}")
 
 
@@ -1351,6 +1360,8 @@ async def _call_tool_with_cancellation(
     timeout: float | None,  # noqa: ASYNC109
 ) -> Any:
     """Invoke ``session.call_tool`` with a timeout and send ``notifications/cancelled`` on abort."""
+    if timeout is not None and timeout <= 0:
+        raise TimeoutError
     streams_attr = getattr(session, "_response_streams", None)
     streams: dict[Any, Any] | None = streams_attr if isinstance(streams_attr, dict) else None
     request_id: int | None = None
@@ -2326,6 +2337,14 @@ class _PooledSessionClient:
         while self._replaced_contexts:
             await session_manager._cleanup_session(self._replaced_contexts.pop())
 
+    def _reset_connection_state(self) -> None:
+        """Clear local connection state once disconnect has initiated teardown."""
+        self.session = None
+        self._connection_params = None
+        self._connected = False
+        self._session_context = None
+        self._generated_context = None
+
 
 class MCPStdioClient(_PooledSessionClient):
     _TRANSPORT = "stdio"
@@ -2614,16 +2633,12 @@ class MCPStdioClient(_PooledSessionClient):
 
         # Clean up local session using the session manager
         session_manager = self._get_session_manager()
-        await self._release_replaced_contexts(session_manager)
-        if self._session_context:
-            await session_manager._cleanup_session(self._session_context)
-
-        # Reset local state
-        self.session = None
-        self._connection_params = None
-        self._connected = False
-        self._session_context = None
-        self._generated_context = None
+        try:
+            await self._release_replaced_contexts(session_manager)
+            if self._session_context:
+                await session_manager._cleanup_session(self._session_context)
+        finally:
+            self._reset_connection_state()
 
     async def __aenter__(self):
         return self
@@ -2934,20 +2949,16 @@ class MCPStreamableHttpClient(_PooledSessionClient):
     async def disconnect(self):
         """Properly close the connection and clean up resources."""
         # Attempt best-effort remote session termination first
-        await self._terminate_remote_session()
+        try:
+            await self._terminate_remote_session()
 
-        # Clean up local session using the session manager
-        session_manager = self._get_session_manager()
-        await self._release_replaced_contexts(session_manager)
-        if self._session_context:
-            await session_manager._cleanup_session(self._session_context)
-
-        # Reset local state
-        self.session = None
-        self._connection_params = None
-        self._connected = False
-        self._session_context = None
-        self._generated_context = None
+            # Clean up local session using the session manager
+            session_manager = self._get_session_manager()
+            await self._release_replaced_contexts(session_manager)
+            if self._session_context:
+                await session_manager._cleanup_session(self._session_context)
+        finally:
+            self._reset_connection_state()
 
     async def __aenter__(self):
         return self

@@ -13,7 +13,7 @@ import shutil
 import sys
 from contextlib import suppress
 from types import SimpleNamespace
-from typing import Any, get_type_hints
+from typing import TYPE_CHECKING, Any, get_type_hints
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -35,6 +35,9 @@ from lfx.base.mcp.util import (
 from lfx.schema.data import Data
 from mcp.shared.exceptions import McpError
 from mcp.types import ErrorData
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def test_validate_mcp_stdio_env_rejects_shellopts_ps4_combo():
@@ -4608,6 +4611,7 @@ class _FakeSdkSession:
         self.notify_error: Exception | None = None
         self.stall_notify: bool = False
         self.notify_cancelled: bool = False
+        self.on_notify: Callable[[], None] | None = None
         self.send_tasks: list[asyncio.Task[Any]] = []
         self.release = asyncio.Event()
 
@@ -4650,6 +4654,8 @@ class _FakeSdkSession:
             self.send_tasks.append(current)
         if self.notify_error is not None:
             raise self.notify_error
+        if self.on_notify is not None:
+            self.on_notify()
         if self.stall_notify:
             try:
                 await asyncio.Future()
@@ -4846,6 +4852,40 @@ class TestMcpToolCancellationNotification:
         assert session.send_tasks[0].done()
         assert session.send_tasks[0].cancelled()
 
+    @pytest.mark.asyncio
+    async def test_caller_cancel_during_completed_send_notification_propagates(self, client_class: type) -> None:
+        client = _make_connected_mcp_client(client_class, timeout=0.02)
+        session = _FakeSdkSession(start_request_id=70, mode="hang")
+        caller_task: asyncio.Task[Any] | None = None
+
+        def cancel_caller_and_finish() -> None:
+            assert caller_task is not None
+            caller_task.cancel()
+
+        session.on_notify = cancel_caller_and_finish
+
+        async def invoke() -> Any:
+            return await client._run_tool("slow_tool", {})
+
+        with patch.object(client, "_get_or_create_session", new=AsyncMock(return_value=session)):
+            caller_task = asyncio.create_task(invoke())
+            with pytest.raises(asyncio.CancelledError):
+                await caller_task
+
+    @pytest.mark.asyncio
+    async def test_zero_timeout_does_not_start_sdk_call_or_send_notification(self, client_class: type) -> None:
+        client = _make_connected_mcp_client(client_class, timeout=0.0)
+        session = _FakeSdkSession(start_request_id=80, mode="hang")
+
+        with (
+            patch.object(client, "_get_or_create_session", new=AsyncMock(return_value=session)),
+            pytest.raises(ValueError, match="timed out"),
+        ):
+            await client._run_tool("slow_tool", {}, timeout=0.0)
+
+        assert session.started == {}
+        assert session.notifications == []
+
 
 class TestMcpSessionCleanupCancellation:
     """Regression tests for MCPSessionManager._cleanup_session_by_id cancellation handling."""
@@ -4982,4 +5022,65 @@ class TestMcpSessionCleanupCancellation:
             assert bg_task.cancelled()
             assert session_id not in manager.sessions_by_server[server_key]["sessions"]
         finally:
+            await manager.cleanup_all()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("client_class", [MCPStdioClient, MCPStreamableHttpClient])
+    async def test_disconnect_cancelled_during_teardown_resets_client_state(self, client_class: type) -> None:
+        manager = MCPSessionManager()
+        server_key = "test_server"
+        session_id = f"{server_key}_0"
+        context_id = "ctx_disconnect_cancel"
+        shutdown_started = asyncio.Event()
+        shutdown_release = asyncio.Event()
+
+        async def slow_shutdown_worker() -> None:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                shutdown_started.set()
+                await shutdown_release.wait()
+                raise
+
+        bg_task = asyncio.create_task(slow_shutdown_worker())
+        manager._background_tasks.add(bg_task)
+        manager.sessions_by_server[server_key] = {
+            "sessions": {
+                session_id: {
+                    "session": SimpleNamespace(),
+                    "task": bg_task,
+                    "type": "stdio",
+                    "last_used": 0,
+                }
+            },
+            "last_cleanup": 0,
+        }
+        manager._context_to_session[context_id] = {server_key: session_id}
+        manager._session_refcount[(server_key, session_id)] = 1
+
+        client = _make_connected_mcp_client(client_class)
+        client.session = SimpleNamespace()  # type: ignore[assignment]
+        client._session_context = context_id
+        client._generated_context = context_id
+        client._get_session_manager = lambda: manager  # type: ignore[method-assign]
+        if hasattr(client, "_terminate_remote_session"):
+            client._terminate_remote_session = AsyncMock()  # type: ignore[method-assign]
+
+        try:
+            disconnect_task = asyncio.create_task(client.disconnect())
+            await shutdown_started.wait()
+            disconnect_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(disconnect_task, timeout=1.0)
+
+            assert client._connected is False
+            assert client.session is None
+            assert client._connection_params is None
+            assert client._session_context is None
+            assert client._generated_context is None
+            with pytest.raises(ValueError, match="Session not initialized or disconnected"):
+                await client.run_tool("any_tool", {})
+        finally:
+            shutdown_release.set()
+            await asyncio.wait_for(asyncio.gather(bg_task, return_exceptions=True), timeout=1.0)
             await manager.cleanup_all()
