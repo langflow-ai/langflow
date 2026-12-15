@@ -97,7 +97,8 @@ constraints = [
     { name = "langgraph-sdk", specifier = ">=0.4.6" },
     { name = "libcst", marker = "python_full_version >= '3.15'", specifier = ">=1.9.0" },
     { name = "line-profiler", marker = "python_full_version >= '3.15'", specifier = ">=5.1.0" },
-    { name = "litellm", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
+    { name = "litellm", marker = "python_full_version < '3.15'", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
+    { name = "litellm", marker = "python_full_version >= '3.15'", specifier = "==1.110.4" },
     { name = "lxml", marker = "python_full_version >= '3.15'", specifier = ">=6.1.2" },
     { name = "markupsafe", marker = "python_full_version >= '3.15'", specifier = ">=3.0.4" },
     { name = "mmh3", marker = "python_full_version >= '3.15'", specifier = ">=5.3.1" },
@@ -9388,7 +9389,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-docling"
-version = "0.3.1"
+version = "0.3.2"
 source = { editable = "src/bundles/docling" }
 dependencies = [
     { name = "docling-core" },
@@ -9845,7 +9846,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-toolguard"
-version = "0.3.5"
+version = "0.3.6"
 source = { editable = "src/bundles/toolguard" }
 dependencies = [
     { name = "fastmcp" },
@@ -9858,7 +9859,8 @@ dependencies = [
 requires-dist = [
     { name = "fastmcp", specifier = ">=3.4.10,<4.0.0" },
     { name = "lfx", editable = "src/lfx" },
-    { name = "litellm", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
+    { name = "litellm", marker = "python_full_version < '3.15'", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
+    { name = "litellm", marker = "python_full_version >= '3.15'", specifier = "==1.110.4" },
     { name = "toolguard", specifier = ">=0.2.20,<1.0.0" },
 ]
 
