@@ -132,7 +132,7 @@ Feature: Workspace access for agents
   Scenario: The Assistant proposes an API key
     When the person asks the Assistant for an API key
     Then an action card appears and no key exists yet
-    When the person clicks Create key
+    When the person clicks Create Key
     Then the key is shown once in the card and never sent to the model
 ```
 
