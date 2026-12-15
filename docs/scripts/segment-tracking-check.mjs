@@ -55,21 +55,34 @@ const matches = (actual, expected) =>
 
 async function runScenario(browser, { name, returningVisitor = false }) {
   const scenarioCheck = (ok, message) => check(ok, `[${name}] ${message}`);
-  // IBM's analytics loader skips the HeadlessChrome user agent.
+  const { origin, hostname } = new URL(BASE_URL);
   const context = await browser.newContext({
+    storageState: returningVisitor
+      ? {
+          cookies: [
+            { name: "ajs_user_id", value: LEGACY_USER_ID, domain: hostname, path: "/", expires: -1, httpOnly: false, secure: false, sameSite: "Lax" },
+          ],
+          origins: [{ origin, localStorage: [{ name: "ajs_user_id", value: JSON.stringify(LEGACY_USER_ID) }] }],
+        }
+      : undefined,
+    // IBM's analytics loader skips the HeadlessChrome user agent.
     userAgent:
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   });
   const page = await context.newPage();
   const sent = [];
-  const statuses = [];
+  // Segment retries a failed request with the same messageId.
+  const delivered = new Set();
   page.on("request", (req) => {
     if (new URL(req.url()).host === SEGMENT_HOST && req.method() === "POST") {
       sent.push(JSON.parse(req.postData() ?? "{}"));
     }
   });
   page.on("response", (res) => {
-    if (new URL(res.url()).host === SEGMENT_HOST) statuses.push(res.status());
+    const req = res.request();
+    if (new URL(req.url()).host === SEGMENT_HOST && req.method() === "POST" && res.status() === 200) {
+      delivered.add(JSON.parse(req.postData() ?? "{}").messageId);
+    }
   });
   const waitForEvent = async (predicate) => {
     for (let i = 0; i < 40; i += 1) {
@@ -79,25 +92,14 @@ async function runScenario(browser, { name, returningVisitor = false }) {
     }
     return undefined;
   };
-  const waitForAnalytics = () =>
-    page.waitForFunction(() => window.analytics?.initialized, null, { timeout: 30_000 });
 
   // TrustArc only loads Segment after consent where the region requires it.
   await page.goto(`${BASE_URL}${START_PATH}`, { waitUntil: "load" });
   const acceptCookies = page.locator("#truste-consent-button");
   if (await acceptCookies.waitFor({ state: "visible", timeout: 10_000 }).then(() => true, () => false)) {
     await acceptCookies.click();
-    await page.waitForTimeout(2_000);
   }
-  if (returningVisitor) {
-    await page.evaluate((id) => {
-      window.localStorage.setItem("ajs_user_id", JSON.stringify(id));
-      document.cookie = `ajs_user_id=${id}; path=/`;
-    }, LEGACY_USER_ID);
-  }
-  sent.length = 0;
-  await page.reload({ waitUntil: "load" });
-  await waitForAnalytics();
+  await page.waitForFunction(() => window.analytics?.initialized, null, { timeout: 30_000 });
 
   if (EXPECTED_WRITE_KEY) {
     const key = await page.evaluate(() => window.digitalData?.page?.pageInfo?.segment?.key);
@@ -172,7 +174,13 @@ async function runScenario(browser, { name, returningVisitor = false }) {
   const tracked = [...new Set(sent.filter((e) => e.type === "track").map((e) => e.event))];
   const unplanned = tracked.filter((event) => plan?.track?.[event]?.enabled !== true);
   scenarioCheck(tracked.length > 0 && unplanned.length === 0, `tracking plan accepts every event ${unplanned.join(", ")}`.trim());
-  scenarioCheck(statuses.length > 0 && statuses.every((s) => s === 200), "Segment answered HTTP 200");
+  const undelivered = () => sent.filter((e) => !delivered.has(e.messageId));
+  for (let i = 0; i < 40 && undelivered().length > 0; i += 1) await page.waitForTimeout(250);
+  const missing = [...new Set(undelivered().map((e) => e.event ?? e.type))];
+  scenarioCheck(
+    sent.length > 0 && missing.length === 0,
+    `Segment answered HTTP 200 to every event ${missing.join(", ")}`.trim()
+  );
 
   await context.close();
   return sent;
