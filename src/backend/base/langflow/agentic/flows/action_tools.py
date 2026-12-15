@@ -1,4 +1,4 @@
-"""Assistant tools for actions outside the open canvas: a new flow, a version restore, an API key.
+"""Assistant tools for actions the person approves: a new flow, a version restore, an API key, a schedule.
 
 Each tool validates the request and proposes it; the person approves it in a
 card, and the click runs it through the REST API. Headless runs have no card,
@@ -20,7 +20,7 @@ from lfx.mcp.flow_builder_tools.run_tools import _find_orphan_nodes
 from lfx.schema import Data
 from lfx.services.model_provider_policy import ModelProviderPolicyError
 
-from langflow.agentic.services.action_events import propose_action
+from langflow.agentic.services.action_events import propose_action, refuse_action
 
 _HEADLESS = "This action needs the person to approve it in the Langflow UI, which this run does not have."
 _MAX_NAME = 255
@@ -31,6 +31,12 @@ _KEY_NAME_PREFIX = "langflow-assistant"
 
 def _error(message: str) -> Data:
     return Data(data={"error": message, "text": message})
+
+
+def _turned_down(message: str) -> Data:
+    """A request the tool cannot carry out as asked: the model explains why instead of retrying."""
+    refuse_action()
+    return _error(message)
 
 
 def _done(text: str, **extra: Any) -> Data:
@@ -195,5 +201,79 @@ class ProposeApiKey(Component):
         return _done(
             f"Proposed an API key named '{shown['name']}' that expires in {shown['expires_in_days']} days. The person "
             "creates it in the card and sees it once; you will not see it.",
+            proposed=True,
+        )
+
+
+class ProposeSchedule(Component):
+    display_name = "Propose Schedule"
+    description = (
+        "Propose running the open flow on its own, every N minutes or on a 5-field cron. The person turns it "
+        "on in a card; it runs until they pause it in Settings > Triggers. Never add a Schedule Trigger yourself."
+    )
+    icon = "CalendarClock"
+    name = "ProposeSchedule"
+
+    inputs = [
+        MessageTextInput(
+            name="cron",
+            display_name="Cron",
+            info="5-field cron, e.g. '0 9 * * 1' = Mondays 09:00. Leave empty when using interval_minutes.",
+            tool_mode=True,
+        ),
+        IntInput(
+            name="interval_minutes",
+            display_name="Interval (minutes)",
+            info="Run every N minutes. 0 means: use cron.",
+            value=0,
+            tool_mode=True,
+        ),
+        MessageTextInput(
+            name="timezone",
+            display_name="Timezone",
+            info="IANA name for the cron, e.g. 'America/Sao_Paulo'. Default UTC.",
+            value="UTC",
+            tool_mode=True,
+        ),
+    ]
+    outputs = [Output(name="proposal", display_name="Proposal", method="propose_schedule")]
+
+    async def propose_schedule(self) -> Data:
+        if should_apply_edits_live():
+            return _error(_HEADLESS)
+        flow_id = _current_flow_id_var.get()
+        if not flow_id:
+            return _turned_down("Save the flow first: a schedule belongs to a saved flow.")
+        from lfx.mcp.server import _get_flow, in_http_request
+        from lfx.mcp.tools._common import FLOW_HINTS, ToolCallError, ToolInputError, call_api
+        from lfx.mcp.tools.automation import _schedule_node_ids, _timing_params
+
+        if not in_http_request():
+            return _error(_HEADLESS)
+        try:
+            # The same checks schedule_flow runs when the person approves, so the card never shows a bad schedule.
+            params = _timing_params(self.cron or "", self.interval_minutes or None, (self.timezone or "UTC").strip())
+            flow = await call_api(_get_flow(flow_id), FLOW_HINTS)
+        except (ToolInputError, ToolCallError) as exc:
+            return _turned_down(str(exc))
+        except RuntimeError as exc:
+            return _turned_down(f"Reading the flow failed: {exc}")
+        if existing := _schedule_node_ids(flow):
+            return _turned_down(
+                f"This flow already has a schedule (component {existing[0]}). Pause or edit it on the canvas."
+            )
+        shown = propose_action(
+            "schedule_flow",
+            {
+                "flow_id": flow_id,
+                "flow_name": flow.get("name") or "",
+                "cron": params.get("cron_expression", ""),
+                "interval_minutes": params.get("interval_minutes"),
+                "timezone": params["timezone"],
+            },
+        ).payload
+        timing = f"every {shown['interval_minutes']} minutes" if shown["interval_minutes"] else f"cron {shown['cron']}"
+        return _done(
+            f"Proposed running the flow {timing} ({shown['timezone']}). The person turns it on in the card.",
             proposed=True,
         )

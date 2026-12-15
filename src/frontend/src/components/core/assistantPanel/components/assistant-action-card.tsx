@@ -1,4 +1,11 @@
-import { Check, Copy, FilePlus, KeyRound, RotateCcw } from "lucide-react";
+import {
+  CalendarClock,
+  Check,
+  Copy,
+  FilePlus,
+  KeyRound,
+  RotateCcw,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -17,6 +24,7 @@ import type {
   AssistantActionStatus,
 } from "../assistant-panel.types";
 import { useAssistantRevert } from "../hooks/use-assistant-revert";
+import { useAssistantSchedule } from "../hooks/use-assistant-schedule";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -55,6 +63,7 @@ export function AssistantActionCard({
   const currentFlow = useFlowsManagerStore((state) => state.currentFlow);
   const { mutateAsync: addFlow } = usePostAddFlow();
   const { revert } = useAssistantRevert();
+  const schedule = useAssistantSchedule();
   const [isRunning, setIsRunning] = useState(false);
   const [createdFlowId, setCreatedFlowId] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -64,10 +73,14 @@ export function AssistantActionCard({
   const { kind, status } = proposal;
   const payload = proposal.payload ?? {};
   const folderId = currentFlow?.folder_id ?? "";
-  // Session history is shared across flows, so a restore card can outlive the flow it was made for.
+  // Session history is shared across flows, so a card for the open flow can outlive that flow.
   const isOtherFlow =
-    kind === "restore_flow_version" &&
+    (kind === "restore_flow_version" || kind === "schedule_flow") &&
     asText(payload.flow_id) !== (currentFlow?.id ?? "");
+  const intervalMinutes =
+    typeof payload.interval_minutes === "number"
+      ? payload.interval_minutes
+      : null;
 
   const content = {
     create_flow: {
@@ -103,6 +116,20 @@ export function AssistantActionCard({
       }),
       note: t("assistant.action.apiKey.fullAccess"),
       button: t("assistant.action.apiKey.button"),
+    },
+    schedule_flow: {
+      icon: CalendarClock,
+      title: t("assistant.action.schedule.title", {
+        name: asText(payload.flow_name),
+      }),
+      detail: asText(payload.cron)
+        ? t("assistant.action.schedule.cron", {
+            cron: asText(payload.cron),
+            timezone: asText(payload.timezone),
+          })
+        : t("assistant.action.schedule.every", { count: intervalMinutes ?? 0 }),
+      note: t("assistant.action.schedule.note"),
+      button: t("assistant.action.schedule.button"),
     },
   }[kind];
 
@@ -140,6 +167,13 @@ export function AssistantActionCard({
           onSuccess: () => onResolve("done"),
         });
         return;
+      } else if (kind === "schedule_flow") {
+        await schedule({
+          flow_id: asText(payload.flow_id),
+          cron: asText(payload.cron),
+          interval_minutes: intervalMinutes,
+          timezone: asText(payload.timezone) || "UTC",
+        });
       } else {
         const expiresAt = new Date(
           Date.now() + asNumber(payload.expires_in_days) * DAY_MS,
@@ -148,8 +182,13 @@ export function AssistantActionCard({
         setCreatedKey(asText(created?.api_key));
       }
       onResolve("done");
-    } catch {
-      setErrorData({ title: t("assistant.action.failed") });
+    } catch (error) {
+      const detail = (error as { response?: { data?: { detail?: unknown } } })
+        ?.response?.data?.detail;
+      setErrorData({
+        title: t("assistant.action.failed"),
+        ...(typeof detail === "string" ? { list: [detail] } : {}),
+      });
     } finally {
       setIsRunning(false);
     }
@@ -186,7 +225,9 @@ export function AssistantActionCard({
       )}
       {status === "pending" && isOtherFlow && (
         <p className="text-muted-foreground">
-          {t("assistant.action.restore.otherFlow")}
+          {kind === "schedule_flow"
+            ? t("assistant.action.schedule.otherFlow")
+            : t("assistant.action.restore.otherFlow")}
         </p>
       )}
       {status === "pending" && (

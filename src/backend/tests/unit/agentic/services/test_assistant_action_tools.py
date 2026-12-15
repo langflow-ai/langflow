@@ -5,9 +5,19 @@ from __future__ import annotations
 import json
 
 import pytest
-from langflow.agentic.flows.action_tools import ProposeApiKey, ProposeNewFlow, ProposeRestoreFlowVersion
+from langflow.agentic.flows.action_tools import (
+    ProposeApiKey,
+    ProposeNewFlow,
+    ProposeRestoreFlowVersion,
+    ProposeSchedule,
+)
 from langflow.agentic.helpers.sse import format_action_proposal_event
-from langflow.agentic.services.action_events import drain_action_events, propose_action, reset_action_events
+from langflow.agentic.services.action_events import (
+    any_action_refused,
+    drain_action_events,
+    propose_action,
+    reset_action_events,
+)
 from langflow.agentic.services.request_framing import decide_progress_step
 from lfx.mcp.client import LangflowAPIError
 from lfx.mcp.flow_builder_tools import init_working_flow, reset_working_flow, set_apply_edits_live
@@ -142,6 +152,101 @@ async def test_restore_reports_an_unreachable_server_instead_of_failing_the_turn
         result = await ProposeRestoreFlowVersion(version_id=VERSION).propose_restore()
 
     assert "could not reach Langflow" in result.data["error"]
+    assert drain_action_events() == []
+
+
+class _FlowApi:
+    """Answers the flow read ProposeSchedule makes."""
+
+    def __init__(self, nodes: list[dict] | None = None) -> None:
+        self.nodes = nodes or []
+
+    async def get(self, path: str, **_):
+        if path == f"/flows/{FLOW}":
+            return {"name": "Echo", "data": {"nodes": self.nodes, "edges": []}}
+        msg = f"GET {path} failed (404)"
+        raise LangflowAPIError(msg, status_code=404, detail="Not found")
+
+
+async def test_schedule_is_proposed_for_the_open_flow():
+    init_working_flow({"data": {"nodes": [], "edges": []}}, flow_id=FLOW)
+
+    async with client_scope(_FlowApi()):
+        result = await ProposeSchedule(interval_minutes=60).propose_schedule()
+
+    (event,) = drain_action_events()
+    assert result.data["proposed"] is True
+    assert event["kind"] == "schedule_flow"
+    assert event["payload"] == {
+        "flow_id": FLOW,
+        "flow_name": "Echo",
+        "cron": "",
+        "interval_minutes": 60,
+        "timezone": "UTC",
+    }
+
+
+async def test_a_cron_schedule_keeps_its_timezone():
+    init_working_flow({"data": {"nodes": [], "edges": []}}, flow_id=FLOW)
+
+    async with client_scope(_FlowApi()):
+        await ProposeSchedule(cron=" 0 9 * * 1 ", timezone="America/Sao_Paulo").propose_schedule()
+
+    (event,) = drain_action_events()
+    assert event["payload"]["cron"] == "0 9 * * 1"
+    assert event["payload"]["interval_minutes"] is None
+    assert event["payload"]["timezone"] == "America/Sao_Paulo"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({}, "exactly one"),
+        ({"cron": "0 9 * * 1", "interval_minutes": 5}, "exactly one"),
+        ({"cron": "every hour"}, "cron"),
+        ({"interval_minutes": -1}, "minutes"),
+        ({"interval_minutes": 60, "timezone": "Mars/Base"}, "Unknown timezone"),
+    ],
+)
+async def test_an_invalid_schedule_proposes_nothing(kwargs, message):
+    init_working_flow({"data": {"nodes": [], "edges": []}}, flow_id=FLOW)
+
+    async with client_scope(_FlowApi()):
+        result = await ProposeSchedule(**kwargs).propose_schedule()
+
+    assert message in result.data["error"]
+    assert drain_action_events() == []
+
+
+async def test_a_flow_with_a_schedule_gets_no_second_one():
+    init_working_flow({"data": {"nodes": [], "edges": []}}, flow_id=FLOW)
+    scheduled = [{"id": "ScheduleTrigger-1", "data": {"type": "ScheduleTrigger"}}]
+
+    async with client_scope(_FlowApi(scheduled)):
+        result = await ProposeSchedule(interval_minutes=60).propose_schedule()
+
+    assert "already has a schedule" in result.data["error"]
+    assert drain_action_events() == []
+    assert any_action_refused()
+
+
+async def test_a_proposed_schedule_is_not_a_refusal():
+    init_working_flow({"data": {"nodes": [], "edges": []}}, flow_id=FLOW)
+
+    async with client_scope(_FlowApi()):
+        await ProposeSchedule(interval_minutes=60).propose_schedule()
+
+    assert not any_action_refused()
+
+
+async def test_a_schedule_needs_a_saved_flow_and_a_person_to_approve_it():
+    unsaved = await ProposeSchedule(interval_minutes=60).propose_schedule()
+    init_working_flow({"data": {"nodes": [], "edges": []}}, flow_id=FLOW)
+    set_apply_edits_live(enabled=True)
+    headless = await ProposeSchedule(interval_minutes=60).propose_schedule()
+
+    assert "Save the flow first" in unsaved.data["error"]
+    assert "Langflow UI" in headless.data["error"]
     assert drain_action_events() == []
 
 

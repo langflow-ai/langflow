@@ -137,6 +137,7 @@ export const AGENTIC_ACTION_KINDS = [
   "create_flow",
   "restore_flow_version",
   "create_api_key",
+  "schedule_flow",
 ] as const;
 
 export type AgenticActionKind = (typeof AGENTIC_ACTION_KINDS)[number];

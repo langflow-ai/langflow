@@ -376,7 +376,14 @@ class TestReadOnlyToolkit:
             set_canvas_read_only(enabled=False)
 
         assert names.isdisjoint(self.WRITING_TOOLS)
-        reading = {"get_flow_trace", "list_flow_versions", "propose_new_flow", "propose_restore", "propose_api_key"}
+        reading = {
+            "get_flow_trace",
+            "list_flow_versions",
+            "propose_new_flow",
+            "propose_restore",
+            "propose_api_key",
+            "propose_schedule",
+        }
         assert reading <= names
         assert {"search_components", "describe_component", "read_file"} <= names
 

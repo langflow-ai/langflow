@@ -6,6 +6,7 @@
 
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import useAlertStore from "@/stores/alertStore";
 import { axe } from "@/utils/a11y-test";
 import type { AssistantActionProposal } from "../../assistant-panel.types";
 import { AssistantActionCard } from "../assistant-action-card";
@@ -14,12 +15,16 @@ const mockAddFlow = jest.fn();
 const mockRevert = jest.fn();
 const mockCreateApiKey = jest.fn();
 const mockNavigate = jest.fn();
+const mockSchedule = jest.fn();
 
 jest.mock("@/controllers/API/queries/flows/use-post-add-flow", () => ({
   usePostAddFlow: () => ({ mutateAsync: mockAddFlow }),
 }));
 jest.mock("../../hooks/use-assistant-revert", () => ({
   useAssistantRevert: () => ({ revert: mockRevert, isReverting: false }),
+}));
+jest.mock("../../hooks/use-assistant-schedule", () => ({
+  useAssistantSchedule: () => mockSchedule,
 }));
 jest.mock("@/controllers/API", () => ({
   createApiKey: (...args: unknown[]) => mockCreateApiKey(...args),
@@ -290,5 +295,107 @@ describe("AssistantActionCard", () => {
     const status = screen.getByRole("status");
     expect(status).toHaveTextContent("Dismissed");
     expect(status).toHaveFocus();
+  });
+});
+
+describe("AssistantActionCard schedule", () => {
+  const schedule = (payload: Record<string, unknown>) =>
+    proposal({
+      kind: "schedule_flow",
+      payload: {
+        flow_id: "open-flow",
+        flow_name: "Echo",
+        cron: "",
+        interval_minutes: 60,
+        timezone: "UTC",
+        ...payload,
+      },
+    });
+
+  it("should_schedule_the_open_flow_only_after_the_click", async () => {
+    const onResolve = jest.fn();
+    mockSchedule.mockResolvedValue(undefined);
+    render(
+      <AssistantActionCard proposal={schedule({})} onResolve={onResolve} />,
+    );
+
+    expect(screen.getByText("Schedule Echo")).toBeVisible();
+    expect(screen.getByText("Runs every 60 minutes")).toBeVisible();
+    expect(
+      screen.getByText(/until you pause it in Settings > Triggers/),
+    ).toBeVisible();
+    expect(mockSchedule).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Schedule$/i }));
+
+    await waitFor(() => expect(onResolve).toHaveBeenCalledWith("done"));
+    expect(mockSchedule).toHaveBeenCalledWith({
+      flow_id: "open-flow",
+      cron: "",
+      interval_minutes: 60,
+      timezone: "UTC",
+    });
+  });
+
+  it("should_show_a_cron_with_its_timezone", () => {
+    render(
+      <AssistantActionCard
+        proposal={schedule({
+          cron: "0 9 * * 1",
+          interval_minutes: null,
+          timezone: "America/Sao_Paulo",
+        })}
+        onResolve={jest.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText("Runs on the cron 0 9 * * 1 (America/Sao_Paulo)"),
+    ).toBeVisible();
+  });
+
+  it("should_not_schedule_another_flow", () => {
+    render(
+      <AssistantActionCard
+        proposal={schedule({ flow_id: "other-flow" })}
+        onResolve={jest.fn()}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: /^Schedule$/i });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mockSchedule).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("This schedule is for another flow."),
+    ).toBeVisible();
+  });
+
+  it("should_say_why_a_schedule_failed_and_keep_the_card_open", async () => {
+    const onResolve = jest.fn();
+    mockSchedule.mockRejectedValue({
+      response: { data: { detail: "This flow already has a schedule" } },
+    });
+    render(
+      <AssistantActionCard proposal={schedule({})} onResolve={onResolve} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Schedule$/i }));
+
+    await waitFor(() =>
+      expect(useAlertStore.getState().errorData.list).toEqual([
+        "This flow already has a schedule",
+      ]),
+    );
+    expect(onResolve).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Schedule$/i })).toBeEnabled();
+  });
+
+  it("should_have_no_axe_violations", async () => {
+    const { container } = render(
+      <AssistantActionCard proposal={schedule({})} onResolve={jest.fn()} />,
+    );
+
+    expect(await axe(container)).toHaveNoViolations();
   });
 });

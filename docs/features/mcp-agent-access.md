@@ -10,7 +10,7 @@
 
 Coding agents (Claude Code, Codex, Gemini CLI, Bob) and the Langflow Assistant can now work on what surrounds a flow, not only on the canvas: organize projects, save and restore versions, read run traces, pick models, bind secrets by name, upload and read files, build knowledge bases, schedule flows, run evaluations, and create API keys.
 
-The design is a **minimum set of workflow tools**, not one tool per REST route: 19 new MCP tools cover goals people ask for, grouped into toolsets so an agent loads only what it needs. The Assistant gets five read tools plus three actions (new flow, version restore, API key) that the person approves in a card.
+The design is a **minimum set of workflow tools**, not one tool per REST route: 19 new MCP tools cover goals people ask for, grouped into toolsets so an agent loads only what it needs. The Assistant gets five read tools plus four actions (new flow, version restore, API key, schedule) that the person approves in a card.
 
 - **Bounded context:** Agent access (MCP toolkit and Assistant toolkit).
 - **Related contexts:** Flows, Flow versions, Tracing, Files, Knowledge bases, Triggers, Evals, API keys. Relationship: Customer-Supplier. Every tool consumes the existing REST API and its route guards; no tool touches the database directly.
@@ -216,7 +216,8 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 **Assistant**
 
 - Read tools: `get_flow_trace`, `list_flow_versions`, `list_models`, `list_files`, `get_knowledge_base`, bound to a loopback client by `/assist/stream` and `/assist/run`.
-- Action tools: `propose_new_flow`, `propose_restore`, `propose_api_key`, emitting `action_proposal` SSE events.
+- Action tools: `propose_new_flow`, `propose_restore`, `propose_api_key`, `propose_schedule`, emitting `action_proposal` SSE events.
+- `propose_schedule` checks the timing with the same rules as `schedule_flow` and refuses a flow that already has a schedule. The card's button saves the canvas and calls `POST /api/v1/agentic/actions/schedule`, which runs the MCP `schedule_flow` in loopback with the person's credentials, so the MCP and the Assistant share one scheduling path. The route answers 400 for a bad timing or a second schedule and 404 for a flow the person cannot see. When `propose_schedule` turns a request down, the model's explanation is the answer: the no-action guard does not replace it with a "no canvas actions" error.
 - `get_flow_trace` skips the Assistant's own runs (`Assistant Flow`, `translation_flow.py`, `flow_builder_assistant`), which Langflow records under the flow being edited, unless the flow itself has one of those names. It looks through up to 200 of the flow's latest traces for a run of the flow itself. Steps share a 40,000-character detail budget: later steps keep their name, status, and a short error, and the result says `details_truncated`.
 - `propose_new_flow` refuses a spec that changes a component's code: the card lists component types, not code. `propose_api_key` names keys `langflow-assistant: <label> (<UTC date>)`, and the card says the key has the account's full access.
 - A workspace turn gets a read-only toolkit: no tool that edits the canvas, runs the flow, or writes files. It takes no restore point, so a restore card never offers a snapshot of the current state, and the last edit keeps its Revert button.

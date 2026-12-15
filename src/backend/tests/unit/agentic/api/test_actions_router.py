@@ -1,0 +1,109 @@
+"""The schedule card runs the MCP server's schedule_flow with the person's own credentials."""
+
+from __future__ import annotations
+
+import uuid
+
+import httpx
+import pytest
+from httpx import AsyncClient
+
+SCHEDULE = "api/v1/agentic/actions/schedule"
+
+
+@pytest.fixture
+def in_process_loopback(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the route's own loopback client, but send its REST calls to this test app instead of a TCP port."""
+    from langflow.api.v1 import agentic_mcp
+
+    real_loopback = agentic_mcp._loopback_client
+
+    async def loopback(request):
+        langflow = await real_loopback(request)
+        langflow._http = httpx.AsyncClient(transport=client._transport, base_url=client.base_url)
+        return langflow
+
+    monkeypatch.setattr(agentic_mcp, "_loopback_client", loopback)
+
+
+async def _new_flow(client: AsyncClient, headers: dict[str, str]) -> str:
+    response = await client.post(
+        "api/v1/flows/",
+        json={"name": f"schedule {uuid.uuid4().hex[:6]}", "data": {"nodes": [], "edges": []}},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _schedule_nodes(client: AsyncClient, headers: dict[str, str], flow_id: str) -> list[str]:
+    flow = (await client.get(f"api/v1/flows/{flow_id}", headers=headers)).json()
+    return [n["id"] for n in flow["data"]["nodes"] if n["data"]["type"] == "ScheduleTrigger"]
+
+
+@pytest.mark.usefixtures("in_process_loopback")
+async def test_approving_the_card_adds_and_turns_on_the_schedule(client: AsyncClient, logged_in_headers):
+    flow_id = await _new_flow(client, logged_in_headers)
+
+    response = await client.post(
+        SCHEDULE, json={"flow_id": flow_id, "interval_minutes": 60, "timezone": "UTC"}, headers=logged_in_headers
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["state"] == "active"
+    assert body["interval_minutes"] == 60
+    assert body["component_id"] in await _schedule_nodes(client, logged_in_headers, flow_id)
+    triggers = (await client.get("api/v1/triggers", params={"flow_id": flow_id}, headers=logged_in_headers)).json()
+    assert [t["state"] for t in triggers] == ["active"]
+
+
+@pytest.mark.usefixtures("in_process_loopback")
+async def test_an_invalid_schedule_changes_nothing(client: AsyncClient, logged_in_headers):
+    flow_id = await _new_flow(client, logged_in_headers)
+
+    response = await client.post(SCHEDULE, json={"flow_id": flow_id, "cron": "every hour"}, headers=logged_in_headers)
+
+    assert response.status_code == 400
+    assert "cron" in response.json()["detail"]
+    assert await _schedule_nodes(client, logged_in_headers, flow_id) == []
+
+
+@pytest.mark.usefixtures("in_process_loopback")
+async def test_a_flow_gets_one_schedule(client: AsyncClient, logged_in_headers):
+    flow_id = await _new_flow(client, logged_in_headers)
+    first = await client.post(SCHEDULE, json={"flow_id": flow_id, "interval_minutes": 5}, headers=logged_in_headers)
+
+    second = await client.post(SCHEDULE, json={"flow_id": flow_id, "interval_minutes": 5}, headers=logged_in_headers)
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 400
+    assert "already has a schedule" in second.json()["detail"]
+    assert len(await _schedule_nodes(client, logged_in_headers, flow_id)) == 1
+
+
+@pytest.mark.usefixtures("in_process_loopback")
+async def test_a_flow_the_person_cannot_see_is_not_found(client: AsyncClient, logged_in_headers):
+    response = await client.post(
+        SCHEDULE, json={"flow_id": str(uuid.uuid4()), "interval_minutes": 5}, headers=logged_in_headers
+    )
+
+    assert response.status_code == 404
+    assert "Flow not found" in response.json()["detail"]
+
+
+async def test_the_route_needs_a_signed_in_person(client: AsyncClient):
+    response = await client.post(SCHEDULE, json={"flow_id": str(uuid.uuid4()), "interval_minutes": 5})
+
+    assert response.status_code in {401, 403}
+
+
+@pytest.mark.usefixtures("in_process_loopback")
+async def test_oversized_fields_are_refused_before_any_call(client: AsyncClient, logged_in_headers):
+    response = await client.post(
+        SCHEDULE,
+        json={"flow_id": str(uuid.uuid4()), "cron": "*" * 201, "timezone": "UTC"},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == 422

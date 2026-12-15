@@ -298,6 +298,7 @@ The Assistant never performs these actions on its own. It proposes each one in a
 * **New flow:** Creates a separate flow in the open flow's project, from the components the card lists. The open flow does not change. After it is created, click **Open Flow** to go to it.
 * **Restore a version:** Returns the open flow to a saved version. Langflow saves the current state first.
 * **API key:** Creates a Langflow API key that expires and has the same access as your account. Its name starts with `langflow-assistant`. The key appears once in the card, so copy it then. The Assistant never sees the key.
+* **Schedule:** Runs the open flow on its own, every set number of minutes or on a cron in the time zone the card shows. Langflow saves the flow, adds a **Schedule** component, and turns the schedule on. The flow keeps running until you pause the schedule in **Settings** > **Triggers**. A flow can have one schedule.
 
 To skip an action, click **Dismiss**.
 

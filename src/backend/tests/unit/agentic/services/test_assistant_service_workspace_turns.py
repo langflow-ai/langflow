@@ -161,3 +161,25 @@ async def test_a_card_queued_before_a_failure_still_reaches_the_ui():
     assert "action_proposal" in kinds
     assert "error" in kinds
     assert kinds.index("action_proposal") < kinds.index("error")
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_the_tool_turned_down_answers_with_the_reason():
+    from langflow.agentic.services.action_events import refuse_action
+
+    reason = "This flow already has a schedule (component ScheduleTrigger-1)."
+
+    def factory(**_kwargs):
+        async def gen():
+            refuse_action()
+            yield "token", reason
+            yield "end", {"result": reason}
+
+        return gen()
+
+    payloads = await _run(intent="build_flow", factory=factory, max_retries=3)
+
+    kinds = [p.get("event") for p in payloads]
+    assert "error" not in kinds
+    complete = next(p for p in payloads if p.get("event") == "complete")
+    assert complete["data"]["result"] == reason

@@ -13,7 +13,7 @@ import uuid
 from collections import deque
 from typing import Any, Literal, NamedTuple
 
-ActionKind = Literal["create_flow", "restore_flow_version", "create_api_key"]
+ActionKind = Literal["create_flow", "restore_flow_version", "create_api_key", "schedule_flow"]
 
 
 class Proposal(NamedTuple):
@@ -28,6 +28,7 @@ class _TurnActions:
         self.queue: deque[dict[str, Any]] = deque()
         self.sent: dict[str, Proposal] = {}
         self.held: dict[str, Proposal] = {}
+        self.refused = False
 
 
 _turn_var: contextvars.ContextVar[_TurnActions | None] = contextvars.ContextVar("_action_turn_var", default=None)
@@ -65,6 +66,15 @@ def drain_action_events() -> list[dict[str, Any]]:
 def any_card_sent() -> bool:
     """Whether this turn already put a card in front of the person, in any attempt."""
     return bool(_turn().sent)
+
+
+def refuse_action() -> None:
+    """Record that an action tool turned the request down: the model's explanation is then the answer."""
+    _turn().refused = True
+
+
+def any_action_refused() -> bool:
+    return _turn().refused
 
 
 def hold_sent_kinds() -> None:

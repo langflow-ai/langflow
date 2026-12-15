@@ -24,17 +24,39 @@ const NEW_FLOW_PROPOSAL = {
   },
 };
 
+function scheduleProposal(flowId: string) {
+  return {
+    event: "action_proposal",
+    id: "proposal-schedule",
+    kind: "schedule_flow",
+    payload: {
+      flow_id: flowId,
+      flow_name: "Basic Prompting",
+      cron: "",
+      interval_minutes: 60,
+      timezone: "UTC",
+    },
+  };
+}
+
+function openFlowId(page: Page): string {
+  return new URL(page.url()).pathname.match(/\/flow\/([^/]+)/)?.[1] ?? "";
+}
+
 function sse(...events: object[]): string {
   return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
 }
 
-async function askAssistant(page: Page, proposals: object[]) {
+async function askAssistant(
+  page: Page,
+  proposals: object[] | (() => object[]),
+) {
   await mockAssistant(page);
   await page.route("**/api/v1/agentic/assist/stream", async (route) => {
     await route.fulfill({
       body: sse(
         { event: "token", chunk: "Here is what I propose." },
-        ...proposals,
+        ...(typeof proposals === "function" ? proposals() : proposals),
         {
           event: "complete",
           data: {
@@ -127,6 +149,49 @@ test.describe("Assistant action cards", { tag: ["@release"] }, () => {
     expect(await page.locator(".react-flow__node").count()).toBe(nodesBefore);
   });
 
+  test("should schedule the open flow only on click and show the new component", async ({
+    page,
+  }) => {
+    const scheduleRequests: Record<string, unknown>[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/api/v1/agentic/actions/schedule")) {
+        scheduleRequests.push(request.postDataJSON());
+      }
+    });
+
+    await askAssistant(page, () => [scheduleProposal(openFlowId(page))]);
+    const card = page.getByTestId("assistant-action-schedule_flow");
+    await expect(card).toContainText("Runs every 60 minutes");
+    expect(scheduleRequests).toHaveLength(0);
+    const nodesBefore = await page.locator(".react-flow__node").count();
+
+    await card.getByRole("button", { name: /^schedule$/i }).click();
+
+    // Reloading the canvas closes the panel, as a restore does, to show the new component.
+    await expect(page.locator(".react-flow__node")).toHaveCount(
+      nodesBefore + 1,
+    );
+    expect(scheduleRequests).toEqual([
+      {
+        flow_id: openFlowId(page),
+        cron: "",
+        interval_minutes: 60,
+        timezone: "UTC",
+      },
+    ]);
+    const triggers = await page.request.get(
+      `/api/v1/triggers?flow_id=${openFlowId(page)}`,
+    );
+    expect(
+      (await triggers.json()).map((t: { state: string }) => t.state),
+    ).toEqual(["active"]);
+    await page.getByTestId("assistant-button").click();
+    await expect(card).toContainText("Done");
+    await expect(card.getByRole("button", { name: /^schedule$/i })).toHaveCount(
+      0,
+    );
+  });
+
   test("should dismiss a proposal without calling the API", async ({
     page,
   }) => {
@@ -151,9 +216,13 @@ test.describe("Assistant action cards", { tag: ["@release"] }, () => {
   test("should pass the live accessibility scan with action cards shown", async ({
     page,
   }) => {
-    await askAssistant(page, [API_KEY_PROPOSAL, NEW_FLOW_PROPOSAL]);
+    await askAssistant(page, () => [
+      API_KEY_PROPOSAL,
+      NEW_FLOW_PROPOSAL,
+      scheduleProposal(openFlowId(page)),
+    ]);
     await expect(
-      page.getByTestId("assistant-action-create_flow"),
+      page.getByTestId("assistant-action-schedule_flow"),
     ).toBeVisible();
 
     await page.runA11yScan("assistant-action-cards");
