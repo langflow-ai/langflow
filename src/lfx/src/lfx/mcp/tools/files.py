@@ -7,6 +7,7 @@ Hidden files and folders (``.ssh``, ``.env``, ...) and key files are never uploa
 
 from __future__ import annotations
 
+import codecs
 import mimetypes
 import os
 import re
@@ -26,6 +27,9 @@ _MAX_CONTENT_CHARS = 1_000_000
 _DEFAULT_READ_CHARS = 20_000
 _MAX_READ_CHARS = 40_000
 _MAX_READ_BYTES = 8 * _MB
+_DETECT_BYTES = 8192
+# Windows PowerShell 5.1 writes UTF-16 with a byte order mark by default.
+_BOMS = ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
 _MAX_LIST = 200
 _SECRET_FILE = re.compile(r"^(id_[a-z0-9_]+|.+\.(pem|key|ppk|p12|pfx|kdbx|keystore|jks))$", re.IGNORECASE)
 _SYSTEM_ROOTS = frozenset({"proc", "sys", "dev"})
@@ -256,10 +260,14 @@ def _searchable_names(file: dict[str, Any]) -> tuple[str, str]:
     return str(file.get("name") or ""), PurePosixPath(str(file.get("path") or "")).name
 
 
-def _is_text(content_type: str, head: bytes) -> bool:
-    if content_type.startswith(_TEXT_TYPES):
-        return True
-    return b"\x00" not in head[:8192]
+def _text_encoding(content_type: str, head: bytes) -> str | None:
+    """The encoding to read the file with, or None for a binary file."""
+    for bom, encoding in _BOMS:
+        if head.startswith(bom):
+            return encoding
+    if content_type.startswith(_TEXT_TYPES) or b"\x00" not in head[:_DETECT_BYTES]:
+        return "utf-8"
+    return None
 
 
 @mcp.tool(**tool_kwargs("read_file"))
@@ -281,11 +289,13 @@ async def read_file(
         max_chars: Characters to return (1-40000, default 20000).
     """
     file_id = require_uuid(file_id, "file_id")
-    budget = min(_MAX_READ_BYTES, (offset + max_chars) * 4 + 4)
+    # At least the detection window, so a small max_chars cannot make a binary file look like text.
+    budget = min(_MAX_READ_BYTES, max((offset + max_chars) * 4 + 4, _DETECT_BYTES))
     body, content_type, truncated = await call_api(_get_client().get_bytes(f"{_FILES_API}/{file_id}", max_bytes=budget))
-    if not _is_text(content_type, body):
+    encoding = _text_encoding(content_type, body)
+    if encoding is None:
         return {"file_id": file_id, "content_type": content_type or None, "binary": True, "bytes_read": len(body)}
-    text = body.decode("utf-8", errors="replace")
+    text = body.decode(encoding, errors="replace")
     page = text[offset : offset + max_chars]
     if not page and truncated:
         msg = f"This tool reads only the first {_MAX_READ_BYTES // _MB} MB of a file; offset {offset} is past that"

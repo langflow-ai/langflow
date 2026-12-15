@@ -382,6 +382,28 @@ async def test_read_file_returns_metadata_only_for_binary(fake: FakeLangflow) ->
     assert "text" not in result
 
 
+async def test_a_tiny_read_window_still_recognizes_a_binary_file(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import read_file
+
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + b"\x00" * 64
+    fake.on("GET", f"{FILES_API}/{FILE}", (png, "application/octet-stream"))
+    async with client_scope(fake):
+        result = await read_file(FILE, max_chars=1)
+
+    assert result["binary"] is True
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
+async def test_read_file_decodes_text_with_a_byte_order_mark(fake: FakeLangflow, encoding: str) -> None:
+    from lfx.mcp.tools.files import read_file
+
+    fake.on("GET", f"{FILES_API}/{FILE}", ("São Paulo;42\r\n".encode(encoding), "text/plain"))
+    async with client_scope(fake):
+        result = await read_file(FILE)
+
+    assert result["text"] == "São Paulo;42\r\n"
+
+
 async def test_create_knowledge_base_ingests_uploaded_files(fake: FakeLangflow) -> None:
     from lfx.mcp.tools.knowledge import create_knowledge_base
 
