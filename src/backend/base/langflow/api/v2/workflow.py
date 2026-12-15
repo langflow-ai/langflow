@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from dataclasses import replace
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -66,6 +67,7 @@ from sqlalchemy.exc import OperationalError
 
 from langflow.api.utils.execution_errors import caller_owns_flow
 from langflow.api.utils.execution_principal import FAMILY_WORKFLOW_HITL_V2, FAMILY_WORKFLOW_V2
+from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
 from langflow.api.v2.workflow_execution import (
     _execute_streaming_workflow,
     _resolve_execution_timeout,
@@ -77,6 +79,7 @@ from langflow.api.v2.workflow_reconstruction import reconstruct_workflow_respons
 from langflow.api.v2.workflow_validation import (
     _apply_flow_data_override_policy,
     _flow_not_found_privacy_exception,
+    _reject_hitl_outside_background,
     _reject_sync_only_fields,
     _reject_unsupported_sync_fields,
     _validate_flow_data_for_execution,
@@ -155,6 +158,18 @@ def _flow_not_found_http_exception(flow_id: str) -> HTTPException:
             "code": "FLOW_NOT_FOUND",
             "message": f"Flow '{flow_id}' does not exist. Verify the flow_id and try again.",
             "flow_id": flow_id,
+        },
+    )
+
+
+def _workflow_job_not_found_http_exception(job_id: str | UUID) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail={
+            "error": "Workflow job not found",
+            "code": "JOB_NOT_FOUND",
+            "message": f"Workflow job {job_id} not found",
+            "job_id": str(job_id),
         },
     )
 
@@ -352,6 +367,7 @@ async def run_sync_with_mapping(
 ) -> WorkflowExecutionResponse:
     """Inline sync run with the langflow timeout/validation error mapping."""
     parsed = _apply_execution_gates(parsed, flow, current_user)
+    _reject_hitl_outside_background(parsed, flow)
     job_id = uuid4()
     try:
         return await execute_sync_workflow_with_timeout(
@@ -429,6 +445,7 @@ def build_stream_response(
     before the response is constructed so a bad request fails before streaming.
     """
     parsed = _apply_execution_gates(parsed, flow, current_user)
+    _reject_hitl_outside_background(parsed, flow)
     run_id = str(uuid4())
     adapter = get_stream_adapter(
         stream_protocol,
@@ -662,16 +679,20 @@ def _default_frame_source_factory(*, request, flow_id, user, adapter, **_extra):
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is inactive.")
             current_user = UserRead.model_validate(owner, from_attributes=True)
         flow = await resolve_flow_for_execution(str(flow_id), current_user)
-        validation_input = parsed
+        # The build treats an empty override as absent. Validate the saved canvas
+        # in the same case so graph construction cannot pick a different revision.
+        validation_input = replace(parsed, data=None) if resume is None and parsed.data == {} else parsed
         bound_trigger = request.get("execution_family") in TRIGGER_FAMILIES and current_user.id != flow.user_id
         if bound_trigger:
             # The dispatcher submits directly, outside the authenticated run route.
             await authorize_flow_action(current_user, flow, WorkflowAction.EXECUTE)
             # The dispatcher selected the snapshot and supplied the event. Check
             # component policy against that snapshot using the job owner's privileges.
-            if parsed.data is not None:
-                flow = flow.model_copy(update={"data": parsed.data})
-            validation_input = replace(parsed, data=strip_secret_field_values(flow.data), tweaks={})
+            if validation_input.data is not None:
+                flow = flow.model_copy(update={"data": validation_input.data})
+            validation_input = replace(validation_input, data=strip_secret_field_values(flow.data), tweaks={})
+        if resume is None and validation_input.data is None and not flow.data:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Flow has no saved graph data.")
         execution_parsed = _validate_flow_data_for_execution(
             validation_input, flow, current_user, expose_error_details=caller_owns_flow(flow, current_user)
         )
@@ -732,7 +753,7 @@ def _default_frame_source_factory(*, request, flow_id, user, adapter, **_extra):
             # callback cannot derail the run.
             with contextlib.suppress(Exception):
                 await fresh_background_tasks()
-            if not errored and caller_owns_flow(flow, user):
+            if not errored and await caller_may_act_as_owner(flow, user, "memory_base_capture"):
                 try:
                     await get_task_service().fire_and_forget_task(
                         get_memory_base_service().on_flow_output,
@@ -879,15 +900,7 @@ async def get_workflow_status(
         ) from exc
 
     if not job:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "error": "Workflow job not found",
-                "code": "JOB_NOT_FOUND",
-                "message": f"Workflow job {job_id} not found",
-                "job_id": str(job_id),
-            },
-        )
+        raise _workflow_job_not_found_http_exception(job_id)
 
     # Verify this is a workflow job
     if job.type != JobType.WORKFLOW:
@@ -904,19 +917,24 @@ async def get_workflow_status(
     # Serving-plane end-user isolation: a different end user (sharing the SID) must not read
     # this run. 404 (not 403) so the job's existence is not leaked. See F8.
     if not _caller_owns_job_end_user(job, http_request, current_user):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "error": "Workflow job not found",
-                "code": "JOB_NOT_FOUND",
-                "message": f"Workflow job {job_id} not found",
-                "job_id": str(job_id),
-            },
-        )
+        raise _workflow_job_not_found_http_exception(job_id)
 
     # Store context for exception handling scope
     flow_id_str = str(job.flow_id)
     job_id_str = str(job_id)
+
+    def _with_created(resp):
+        # Poll responses must echo the job's real creation time. Without this the response
+        # models' created_timestamp default_factory stamps "now" on every poll (BUG-08).
+        # The timestamp is cosmetic, so a missing value must never fail the status call.
+        from langflow.api.v2.hitl import utc_isoformat
+
+        created = getattr(job, "created_timestamp", None)
+        stamp = utc_isoformat(created) if isinstance(created, datetime) else created
+        if not isinstance(stamp, str):
+            return resp
+        return resp.model_copy(update={"created_timestamp": stamp})
+
     try:
         # If job is completed, reconstruct full workflow response from vertex_builds
         if job.status == JobStatus.COMPLETED:
@@ -958,13 +976,15 @@ async def get_workflow_status(
             partial_stored_response: WorkflowExecutionResponse | None = None
             if isinstance(output_events, list) and output_events:
                 try:
-                    return workflow_response_from_output_events(
-                        output_events,
-                        flow_id=flow_id_str,
-                        job_id=job_id_str,
-                        session_id=effective_session_id,
-                        fail_on_rejected=True,
-                    ).model_copy(update={"warnings": warnings})
+                    return _with_created(
+                        workflow_response_from_output_events(
+                            output_events,
+                            flow_id=flow_id_str,
+                            job_id=job_id_str,
+                            session_id=effective_session_id,
+                            fail_on_rejected=True,
+                        ).model_copy(update={"warnings": warnings})
+                    )
                 except ValueError:
                     # Preserve every decodable capture in case the legacy
                     # vertex-build fallback is also unavailable.
@@ -988,17 +1008,19 @@ async def get_workflow_status(
                 )
             except ValueError:
                 if partial_stored_response is not None:
-                    return partial_stored_response
-                return workflow_response_from_output_events(
-                    [],
-                    flow_id=flow_id_str,
-                    job_id=job_id_str,
-                    session_id=effective_session_id,
-                ).model_copy(update={"warnings": warnings})
+                    return _with_created(partial_stored_response)
+                return _with_created(
+                    workflow_response_from_output_events(
+                        [],
+                        flow_id=flow_id_str,
+                        job_id=job_id_str,
+                        session_id=effective_session_id,
+                    ).model_copy(update={"warnings": warnings})
+                )
             else:
                 if reconstructed.session_id is None:
                     reconstructed = reconstructed.model_copy(update={"session_id": effective_session_id})
-                return reconstructed.model_copy(update={"warnings": warnings})
+                return _with_created(reconstructed.model_copy(update={"warnings": warnings}))
 
         if job.status == JobStatus.FAILED:
             # Surface the durable error JSON the runner persisted, additively.
@@ -1028,10 +1050,12 @@ async def get_workflow_status(
             )
 
         # Default response for active statuses (QUEUED, IN_PROGRESS, etc.)
-        return WorkflowJobResponse(
-            flow_id=flow_id_str,
-            job_id=job_id_str,
-            status=job.status,
+        return _with_created(
+            WorkflowJobResponse(
+                flow_id=flow_id_str,
+                job_id=job_id_str,
+                status=job.status,
+            )
         )
 
     except HTTPException:
@@ -1262,28 +1286,26 @@ async def resume_workflow(
     Resuming executes the remainder of the flow, so flow:execute is re-enforced —
     access revoked while the run was suspended must not let the decision through.
     """
-
-    def _not_found() -> HTTPException:
-        return HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": "Workflow job not found", "code": "JOB_NOT_FOUND", "job_id": job_id},
-        )
-
     try:
         parsed_job_id = UUID(job_id)
     except ValueError as exc:
-        raise _not_found() from exc
+        raise _workflow_job_not_found_http_exception(job_id) from exc
 
     job = await get_job_service().get_job_by_job_id(parsed_job_id)
     is_owner = job is not None and job.user_id is not None and job.user_id == current_user.id
     if job is None or job.type != JobType.WORKFLOW or not (is_owner or current_user.is_superuser):
-        raise _not_found()
+        raise _workflow_job_not_found_http_exception(job_id)
     # Serving-plane end-user isolation: a different end user (sharing the SID) must not resume
     # another's suspended run. Layered on the SID owner/superuser check above. See F8.
     if not _caller_owns_job_end_user(job, http_request, current_user):
-        raise _not_found()
+        raise _workflow_job_not_found_http_exception(job_id)
 
-    from langflow.api.v2.hitl import ensure_resume_execute_permission, is_decision_allowed, mark_card_answered
+    from langflow.api.v2.hitl import (
+        ensure_resume_execute_permission,
+        is_decision_allowed,
+        mark_card_answered,
+        record_resume_decision,
+    )
 
     await ensure_resume_execute_permission(current_user, job.flow_id)
 
@@ -1331,6 +1353,13 @@ async def resume_workflow(
                 "job_id": job_id,
             },
         )
+    await record_resume_decision(
+        parsed_job_id,
+        request_id=request.request_id,
+        decision=request.decision or {},
+        user_id=current_user.id,
+        end_user_id=resolve_serving_end_user_id(http_request=http_request),
+    )
     await mark_card_answered(parsed_job_id, request.request_id, request.decision or {}, card_message_id=card_message_id)
     return WorkflowResumeResponse(job_id=job_id, status="resuming", message="Resume accepted")
 

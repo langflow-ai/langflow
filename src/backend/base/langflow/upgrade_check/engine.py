@@ -7,7 +7,8 @@ rule then compares the rebuilt node with the saved one, so a node is breaking on
 would actually lose a connection, a value, a field, or an output.
 
 A dry run executes component code. Python network and process-launch audit events are refused while
-it runs, apart from exact local system metadata probes. It has a time limit, and anything it raises
+it runs, apart from exact local system metadata probes and the loopback connect of an event loop's
+socket pair on Windows. It has a time limit, and anything it raises
 is recorded on that node instead of stopping the check. This audit guard is not an OS sandbox.
 
 Each node also gets ``runs``: what the upgraded server executes for it under the target's settings
@@ -19,6 +20,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import functools
+import inspect
+import ipaddress
+import socket
 import sys
 import textwrap
 import threading
@@ -40,7 +44,7 @@ from lfx.upgrade.checker import (
     iter_flow_nodes,
 )
 from lfx.upgrade.registry import UpgradeRegistryError
-from lfx.upgrade.retired import retired_component_metadata
+from lfx.upgrade.retired import replacement_label, retirement_lookup
 from lfx.utils.flow_code import normalize_code_for_import
 from lfx.utils.flow_validation import (
     CustomComponentValidationError,
@@ -55,6 +59,7 @@ from langflow.upgrade_check.isolation import is_local_metadata_probe
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
+    from types import FrameType
 
     from lfx.custom.schema import ComponentUpdateWarning
     from lfx.extension.migration.schema import MigrationTable
@@ -96,6 +101,15 @@ _PROCESS_EVENTS = frozenset(
         "os.startfile/2",
         "pty.spawn",
     }
+)
+# Windows has no native socketpair, so socket.socketpair is a pure-Python fallback there. It
+# connects a socket to a listener it just opened on the loopback address, and every asyncio event
+# loop calls it for its self-pipe. That connect is local plumbing, not a network call. Patch
+# releases before the 2024 socketpair fix define the fallback as socket.socketpair itself.
+_SOCKETPAIR_CODES = frozenset(
+    function.__code__
+    for function in (getattr(socket, "_fallback_socketpair", None), socket.socketpair)
+    if inspect.isfunction(function)
 )
 # One process-wide gate covers registry callbacks and dry runs. The command runs alone, and callbacks
 # calls can come from any thread (asyncio resolves names in its executor). If the check ever runs
@@ -160,7 +174,7 @@ class TargetSettings:
     allow_custom_components: bool = True
     substitute_outdated_component_code: bool = True
     block_code_interpreter_components: bool = False
-    custom_component_admin_only: bool = False
+    custom_component_admin_only: bool = True
     allow_components_paths_override: bool = True
     components_path: tuple[str, ...] = ()
 
@@ -313,7 +327,7 @@ def target_lookup(all_types: Mapping[str, Any]) -> dict[str, dict]:
     lookup = build_registry_lookup(all_types)
     # Retirement guidance must survive removal of an optional bundle. These entries are only
     # for reporting: Target.components still contains exactly what the runtime can discover.
-    for component_type, entry in build_registry_lookup(retired_component_metadata()).items():
+    for component_type, entry in retirement_lookup().items():
         lookup.setdefault(component_type, entry)
     for entry in _migration_table().entries:
         if entry.target in lookup:
@@ -337,7 +351,20 @@ def check_nodes(
         status = classify_node(node, target.lookup, connected_fields)
         if status is None:
             continue
-        runs, refusal = _runs(node, target, is_superuser=is_superuser)
+        runs, refusal = (
+            ("refused", None) if status.status == "retired" else _runs(node, target, is_superuser=is_superuser)
+        )
+        # Inline components have no editor update prompt. Their implementation still
+        # matters when the target substitutes its own code for the saved class.
+        if status.component_type == "CustomComponent" and runs != "saved_code":
+            saved = node["data"]["node"]
+            trusted = target.lookup.get(status.component_type, {})
+            trusted_code = trusted.get("template", {}).get("code", {}).get("value")
+            trusted_methods = {output.get("method") for output in trusted.get("outputs", [])}
+            if saved["template"]["code"]["value"] != trusted_code or any(
+                output.get("method") and output["method"] not in trusted_methods for output in saved.get("outputs", [])
+            ):
+                status.status = "customized"
         if status.status == "ok" and refusal is None:
             ok_nodes += 1
             continue
@@ -389,7 +416,9 @@ def _node_result(
         ]
     elif status.status == "retired":
         result.replacement = status.replacement or None
-        replacement = f". Replace with {', '.join(result.replacement)}" if result.replacement else ""
+        replacement = (
+            f". Replace with {', '.join(map(replacement_label, result.replacement))}" if result.replacement else ""
+        )
         result.reasons = [_reason("retired", None, f"retired in {status.retired_in}{replacement}")]
     elif status.status == "customized":
         result.reasons = [_reason("customized", None, "the saved code was edited")]
@@ -612,9 +641,25 @@ def _refuse_network(event: str, args: tuple[Any, ...]) -> None:
     if _dry_run_threads and event in _NETWORK_EVENTS:
         # connect and sendto get (socket, address); the lookups get the host first.
         target = args[1] if event in {"socket.connect", "socket.sendto", "socket.sendmsg"} else args[0]
+        # The caller of a C socket method is the frame right above this hook.
+        hook = inspect.currentframe()
+        if event == "socket.connect" and _is_local_socketpair(hook.f_back if hook else None, target):
+            return
         _refused_calls.append(f"{event} {target!r}")
         msg = f"the upgrade check refuses network calls ({event} {target!r})"
         raise ConnectionRefusedError(msg)
+
+
+def _is_local_socketpair(caller: FrameType | None, address: object) -> bool:
+    """Whether a connect is the standard library's socketpair fallback reaching its own loopback listener."""
+    if caller is None or caller.f_code not in _SOCKETPAIR_CODES or caller.f_globals is not vars(socket):
+        return False
+    if not isinstance(address, tuple) or not address or not isinstance(address[0], str):
+        return False
+    try:
+        return ipaddress.ip_address(address[0]).is_loopback
+    except ValueError:
+        return False
 
 
 @functools.cache

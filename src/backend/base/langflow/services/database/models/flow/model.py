@@ -53,10 +53,11 @@ def _validate_endpoint_name_value(v: str | None) -> str | None:
 def _normalize_flow_data_for_write(value: dict | None) -> dict | None:
     if value is None:
         return None
-    from langflow.services.triggers.reconciliation import validate_single_trigger_per_flow
+    from langflow.services.triggers.reconciliation import validate_no_grouped_trigger, validate_single_trigger_per_flow
 
     normalized = normalize_code_for_import(value)
     validate_single_trigger_per_flow(normalized)
+    validate_no_grouped_trigger(normalized)
     return normalized
 
 
@@ -93,7 +94,7 @@ class FlowBase(SQLModel):
     __mapper_args__ = {"confirm_deleted_rows": False}
 
     name: str = Field(index=True)
-    description: str | None = Field(default=None, sa_column=Column(Text, index=True, nullable=True))
+    description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     icon: str | None = Field(default=None, nullable=True)
     icon_bg_color: str | None = Field(default=None, nullable=True)
     gradient: str | None = Field(default=None, nullable=True)
@@ -251,11 +252,18 @@ class Flow(FlowBase, table=True):  # type: ignore[call-arg]
     folder_id: UUID | None = Field(default=None, foreign_key="folder.id", nullable=True, index=True)
     workspace_id: UUID | None = Field(default=None, nullable=True, index=True)
     fs_path: str | None = Field(default=None, nullable=True)
+    anonymous_access_revoked: bool | None = Field(
+        default=False, sa_column=Column(Boolean, nullable=True, server_default=false())
+    )
+    revoked_public_share_id: UUID | None = Field(default=None, nullable=True)
     folder: Optional["Folder"] = Relationship(back_populates="flows")
+    # The factory is also the column's insert default, and an INSERT leaves out None values,
+    # so a creation path that passes version_token=None still gets a token. The column stays
+    # nullable while a 1.13 instance can still write to the same database during an upgrade.
     version_token: UUID | None = Field(
-        default=None,
+        default_factory=uuid4,
         nullable=True,
-        description="Rotated whenever data changes. NULL means the row predates preconditions.",
+        description="Rotated whenever data changes. NULL only on a row an older release created.",
     )
     last_modified_by: UUID | None = Field(
         default=None,

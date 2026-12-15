@@ -31,6 +31,7 @@ class TestFileDescriptionGeneratorComponent:
         import io
 
         mock_proc = MagicMock()
+        mock_proc.__enter__.return_value = mock_proc
         mock_proc.stdin = MagicMock()
         mock_proc.stdout = io.StringIO(stdout_data)
         mock_proc.stderr = io.StringIO(stderr_data)
@@ -252,6 +253,26 @@ class TestFileDescriptionGeneratorComponent:
             pytest.raises(RuntimeError, match="requires a separate manual installation of OpenDsStar"),
         ):
             self.component.generate_descriptions()
+
+    def test_non_utf8_diagnostic_preserves_the_description(self, monkeypatch):
+        self.component.file_data = [Data(data={"file_path": "notes.txt"})]
+        output = _wrap_results([{"file_path": "notes.txt", "text": "Meeting notes"}])
+        script = f"import sys\nsys.stdin.read()\nsys.stderr.buffer.write(b'Note: \\xff\\n')\nprint({output!r})"
+        real_popen = subprocess.Popen
+
+        def start_worker(args, **kwargs):
+            return real_popen([*args[:3], script], **kwargs)
+
+        monkeypatch.setattr("locale.getencoding", lambda: "utf-8", raising=False)
+        monkeypatch.setattr(subprocess, "Popen", start_worker)
+        with (
+            patch.object(self.component, "_serialize_llm", return_value={}),
+            patch.object(self.component, "log") as log,
+        ):
+            result = self.component.generate_descriptions()
+
+        assert result[0].text == "Meeting notes"
+        log.assert_any_call("Note: \ufffd")
 
     def test_invalid_json_output_raises_error(self):
         """Test that invalid JSON from subprocess raises RuntimeError."""

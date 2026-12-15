@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 from uuid import UUID
 
 import httpx
-import requests
 from cachetools import TTLCache
 
 from lfx.base.models.decision_constants import DECISION_CAPABILITIES, LIVE_DECISION_PROVIDERS, is_decision_row
@@ -17,6 +16,7 @@ from lfx.base.models.model_metadata import (
     LIVE_MODEL_PROVIDERS,
     create_model_metadata,
 )
+from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
 from lfx.base.models.watsonx_constants import (
     IBM_WATSONX_URLS,
 )
@@ -381,10 +381,7 @@ def get_watsonx_llm_models(
             "version": "2024-09-16",
             "filters": "function_text_chat,!lifecycle_withdrawn",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -416,10 +413,7 @@ def get_watsonx_embedding_models(
             "version": "2024-09-16",
             "filters": "function_embedding,!lifecycle_withdrawn:and",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -551,6 +545,8 @@ OPENROUTER_FETCH_TIMEOUT = 10.0
 
 
 OPENAI_COMPATIBLE_FETCH_TIMEOUT = 10.0
+# OpenAI's own endpoint: the one destination a server-provisioned OPENAI_API_KEY may always reach.
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 AZURE_AI_FOUNDRY_FETCH_TIMEOUT = 10.0
 # Shared wall-clock bound for Foundry HTTP (discovery) and SDK (validate/get_llm).
@@ -587,6 +583,38 @@ def normalize_azure_ai_foundry_endpoint(endpoint: str) -> str:
         "Update the saved endpoint to silence this message."
     )
     return normalized
+
+
+def ensure_foundry_credential_endpoint_allowed(api_key: Any, endpoint: str) -> None:
+    """Trust the operator's configured Foundry resource, or an explicitly allowed host."""
+    from lfx.base.models.unified_models import provider_variable_from_env
+
+    configured = provider_variable_from_env("AZURE_AI_FOUNDRY_ENDPOINT")
+    ensure_credential_endpoint_allowed(
+        api_key,
+        normalize_azure_ai_foundry_endpoint(endpoint),
+        default_url=normalize_azure_ai_foundry_endpoint(configured) if configured else None,
+        sdk_env_fallback="OPENAI_API_KEY",
+    )
+
+
+def ensure_watsonx_credential_endpoint_allowed(api_key: Any, url: str) -> None:
+    """Authorize the effective Watsonx SDK credentials before opening a connection."""
+    from lfx.base.models.unified_models import provider_variable_from_env
+
+    if url.rstrip("/") in IBM_WATSONX_URLS:
+        return
+    configured = provider_variable_from_env("WATSONX_URL")
+    ensure_credential_endpoint_allowed(
+        api_key, url, default_url=configured, sdk_env_fallback=("WATSONX_API_KEY", "WATSONX_APIKEY")
+    )
+    # The SDK can use a token or password independently of the explicit API key.
+    ensure_credential_endpoint_allowed(
+        None,
+        url,
+        default_url=configured,
+        sdk_env_fallback=("WATSONX_TOKEN", "WATSONX_PASSWORD", "USER_ACCESS_TOKEN", "RUNTIME_ENV_ACCESS_TOKEN_FILE"),
+    )
 
 
 def _azure_ai_foundry_models_probe_url(endpoint: str, api_version: str | None = None) -> str:
@@ -638,6 +666,7 @@ def request_azure_ai_foundry_model_entries(endpoint: str, api_key: str, api_vers
     credential save. Connection errors and timeouts still propagate: an
     unreachable endpoint is a real misconfiguration the save should surface.
     """
+    ensure_foundry_credential_endpoint_allowed(api_key, endpoint)
     endpoint = normalize_azure_ai_foundry_endpoint(endpoint)
     probe_url = _azure_ai_foundry_models_probe_url(endpoint, api_version)
     response = ssrf_safe_httpx_get(
@@ -675,6 +704,15 @@ def fetch_live_openai_compatible_models(user_id: UUID | str | None, model_type: 
     base_url = transform_localhost_url(base_url)
 
     api_key = get_provider_variable_value(user_id, "OPENAI_API_KEY")
+    # OPENAI_BASE_URL is always the user's own stored value, but the key can resolve from
+    # the server environment (directly, or through a variable seeded from it). As in
+    # get_llm and credential validation, a server key may only go to OpenAI's own endpoint
+    # or an operator-allowlisted host, so discovery is skipped rather than sending it elsewhere.
+    try:
+        ensure_credential_endpoint_allowed(api_key, base_url, default_url=OPENAI_DEFAULT_BASE_URL)
+    except ValueError as exc:
+        logger.debug(f"Skipping live OpenAI-compatible model discovery: {exc}")
+        return []
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     try:
@@ -917,6 +955,10 @@ def fetch_live_azure_ai_foundry_models(user_id: UUID | str | None, model_type: s
         )
         return []
 
+    try:
+        ensure_foundry_credential_endpoint_allowed(api_key, endpoint)
+    except ValueError:
+        return []
     entries = _fetch_azure_ai_foundry_deployment_entries(deployments_url, api_key)
     if entries is None:
         return []

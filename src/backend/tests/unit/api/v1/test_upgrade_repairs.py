@@ -14,7 +14,7 @@ from langflow.services.flow_repair import service
 from langflow.services.flow_repair.planning import data_digest
 from langflow.services.flow_repair.retention import REPAIR_RETENTION_REASON
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
-from sqlmodel import select
+from sqlmodel import select, update
 
 from tests.unit.services.flow_repair.test_planning import graph, node, registry
 
@@ -61,11 +61,13 @@ async def _flow(owner_id, *, data=None, token=True, **kwargs):
             name=f"repair-flow-{uuid4()}",
             user_id=owner_id,
             data=data if data is not None else graph(),
-            version_token=uuid4() if token else None,
             **kwargs,
         )
         session.add(row)
         await session.flush()
+        if not token:
+            # The insert default replaces an explicit None, so an UPDATE stands in for a pre-token row.
+            await session.exec(update(Flow).where(Flow.id == row.id).values(version_token=None))
         return row.id
 
 
@@ -661,6 +663,26 @@ def _delegated_repair_fixture(kind, *, override=None, selection=None):
     return saved, {"models": {kind: entry}}
 
 
+async def test_empty_model_on_unchanged_flow_is_not_a_repair_blocker(client, active_user, repair_admin, monkeypatch):
+    _actor, headers = repair_admin
+    kind = "LanguageModelComponent"
+    data, target = _delegated_repair_fixture(kind)
+    template = data["nodes"][0]["data"]["node"]["template"]
+    template["code"]["value"] = target["models"][kind]["template"]["code"]["value"]
+    template["model"].update(value=[], required=True)
+    flow_id = await _flow(active_user.id, data=data)
+
+    async def load():
+        return target
+
+    monkeypatch.setattr(service, "target_registry", load)
+    response = await client.post(PREVIEW, json={"flow_ids": [str(flow_id)]}, headers=headers)
+    assert response.status_code == 200, response.text
+    [result] = response.json()["results"]
+    assert result["status"] == "unchanged"
+    assert result["reason_codes"] == []
+
+
 @pytest.mark.parametrize("kind", ["LanguageModelComponent", "EmbeddingModelComponent"])
 @pytest.mark.parametrize("override", [None, "Anthropic"])
 @pytest.mark.parametrize("allowed", [True, False])
@@ -771,10 +793,14 @@ async def test_delegated_repairs_enforce_actual_owner_policy_without_hydration(
     )
     assert active_user.id != actor_id
     if not allowed:
+        provider_name = override or "OpenAI"
+        detail = f"The flow owner's model provider policy does not allow {provider_name}."
+        assert result["reason_detail"] == applied["reason_detail"] == detail
         assert applied["reason_codes"] == ["owner_policy_denied"]
         assert await _read(flow_id) == before
         history = (await client.get(f"/api/v1/upgrade-reports/{report_id}/repairs", headers=headers)).json()
         assert [row["result"]["status"] for row in history["items"]] == ["manual"]
+        assert history["items"][0]["result"]["reason_detail"] == detail
 
 
 @pytest.mark.parametrize("dynamic", ["unknown", "malformed", "connected", "variable", "provider_variable", "override"])

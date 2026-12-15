@@ -78,9 +78,9 @@ _BLOCKED_INTROSPECTION_ATTRS: frozenset[str] = frozenset(
 # alias tracking cannot reliably identify their process-spawning methods.
 _BLOCKED_EXECUTION_ATTRS: frozenset[str] = frozenset({"subprocess_exec", "subprocess_shell"})
 
-# DataFrame instances can arrive through arguments or factory results. Their
-# expression methods execute strings that the outer AST cannot inspect.
-_BLOCKED_EXPRESSION_ATTRS: frozenset[str] = frozenset({"eval", "query"})
+# DataFrames and components can arrive as arguments or factory results.
+# Component.get_function builds a function from the instance's stored source.
+_BLOCKED_EXPRESSION_ATTRS: frozenset[str] = frozenset({"eval", "query", "get_function"})
 
 # Matches a dunder reached inside a str.format()/Formatter replacement field,
 # e.g. "{0.__globals__}" or "{0[__builtins__]}". Such traversals live inside a
@@ -97,6 +97,32 @@ _FORMAT_FIELD_DUNDER_RE = re.compile(r"\{[^{}]*__")
 # code uses constantly for logging and error messages.
 _INERT_DUNDER_ATTRS: frozenset[str] = frozenset({"__name__", "__qualname__", "__module__", "__doc__"})
 _RUNTIME_LOADER_NAMES: frozenset[str] = frozenset({"__loader__", "__spec__"})
+_PLATFORM_SERVICE_PACKAGES: tuple[str, ...] = ("langflow", "lfx")
+_PLATFORM_SERVICE_ACCESSORS: frozenset[str] = frozenset(
+    {
+        "get_service",
+        "get_service_manager",
+        "get_settings_service",
+        "get_db_service",
+        "session_scope",
+        "session_scope_readonly",
+        "get_variable_service",
+    }
+)
+_PLATFORM_SERVICE_ACCESSOR_HOSTS: frozenset[str] = frozenset(
+    f"{package}.{module}" for package in _PLATFORM_SERVICE_PACKAGES for module in ("base.data.utils", "utils.util")
+)
+
+# These helpers execute a second source string or syntax tree outside the
+# generated component's AST. Keep static helpers such as validate_code available.
+_SOURCE_LOADERS = (
+    "eval_function",
+    "execute_function",
+    "create_function",
+    "create_class",
+    "prepare_global_scope",
+    "build_class_constructor",
+)
 
 
 def _is_blocked_attribute(attr: str | None, *, include_expression_methods: bool = True) -> bool:
@@ -123,6 +149,11 @@ def _is_blocked_attribute(attr: str | None, *, include_expression_methods: bool 
 # Secret/env exfiltration is the concrete threat — components must use
 # Langflow's variable/secret service, never raw process env.
 DANGEROUS_ATTRIBUTE_READS: list[tuple[str, str, str]] = [
+    # Generated components must use the component APIs for access to application data.
+    *[
+        (package, "services", f"{package}.services is forbidden in components")
+        for package in _PLATFORM_SERVICE_PACKAGES
+    ],
     # These shipped modules expose the real inspect module, including legacy
     # wildcard re-exports. Restrict the member, not safe classes or functions
     # from the same module. This also protects aliases and opaque transfers.
@@ -164,8 +195,57 @@ DANGEROUS_ATTRIBUTE_READS: list[tuple[str, str, str]] = [
     ("os", "environ", "os.environ is forbidden — use Langflow's variable/secret service"),
     ("os", "environb", "os.environb is forbidden. Use Langflow's variable/secret service"),
     ("gc", "garbage", "gc.garbage is forbidden in components (server object recovery)"),
+    ("logging", "config", "logging.config is forbidden in components — use logging.getLogger() for logging"),
+    ("unittest.mock", "_get_target", "unittest.mock._get_target is forbidden in components"),
+    ("unittest.mock", "_dot_lookup", "unittest.mock._dot_lookup is forbidden in components"),
     ("os.path", "os", "os.path.os is forbidden in components"),
     ("sys", "modules", "sys.modules is forbidden in components"),
+    # Import state is mutable even if it is passed through an alias first.
+    *[
+        ("sys", name, f"sys.{name} is forbidden in components (interpreter import state)")
+        for name in ("path", "meta_path", "path_hooks", "path_importer_cache")
+    ],
+    # Keep public temporary-file APIs available without exposing process-wide state.
+    *[
+        ("tempfile", name, f"tempfile.{name} is forbidden in components (process-wide state)")
+        for name in ("_os", "_sys", "tempdir")
+    ],
+    # Block the loaders and their public wrappers even when passed around as values.
+    *[
+        (module, name, f"{module}.{name} is forbidden in components (dynamic code execution)")
+        for module, names in (
+            ("lfx.custom.validate", _SOURCE_LOADERS),
+            ("langflow.custom.validate", _SOURCE_LOADERS),
+            ("langflow.utils.validate", _SOURCE_LOADERS),
+            ("langflow.custom", ("create_function", "create_class")),
+            ("lfx.custom.utils", ("get_function", "eval_custom_component_code")),
+            ("langflow.custom.utils", ("get_function", "eval_custom_component_code")),
+            ("lfx.components.prototypes.python_function", ("get_function",)),
+            ("langflow.components.prototypes.python_function", ("get_function",)),
+            ("lfx.custom.eval", ("eval_custom_component_code",)),
+            ("lfx.custom.code_parser.code_parser", ("eval_custom_component_code",)),
+            ("lfx.custom.custom_component.base_component", ("eval_custom_component_code",)),
+            ("lfx.interface.initialize.loading", ("eval_custom_component_code",)),
+            ("langflow.interface.initialize.loading", ("eval_custom_component_code",)),
+        )
+        for name in names
+    ],
+    # Restrict code constructors and direct re-exports without blocking ordinary type helpers.
+    *[
+        (module, name, f"{module}.{name} is forbidden in components (dynamic code construction)")
+        for module, name in (
+            ("types", "CodeType"),
+            ("types", "FunctionType"),
+            ("types", "LambdaType"),
+            ("dataclasses", "FunctionType"),
+            ("unittest.mock", "CodeType"),
+            ("lfx.custom.annotation_validation", "FunctionType"),
+            ("lfx.custom.custom_component.component", "FunctionType"),
+            ("lfx.custom.validate", "FunctionType"),
+            ("lfx.graph.state.model", "FunctionType"),
+            ("langflow.custom.validate", "FunctionType"),
+        )
+    ],
     ("torch.package", "PackageImporter", "torch.package.PackageImporter is forbidden — external code loading"),
     (
         "torch.package.package_importer",
@@ -258,6 +338,11 @@ DANGEROUS_ATTR_CALLS: list[tuple[str, str, str]] = [
     ("os", "remove", "os.remove() is forbidden in components"),
     ("os", "rmdir", "os.rmdir() is forbidden in components"),
     ("os", "unlink", "os.unlink() is forbidden in components"),
+    ("os", "link", "os.link() is forbidden in components"),
+    ("os", "symlink", "os.symlink() is forbidden in components"),
+    ("os", "rename", "os.rename() is forbidden in components"),
+    ("os", "renames", "os.renames() is forbidden in components"),
+    ("os", "replace", "os.replace() is forbidden in components"),
     ("subprocess", "run", "subprocess.run() is forbidden"),
     ("subprocess", "call", "subprocess.call() is forbidden"),
     ("subprocess", "Popen", "subprocess.Popen() is forbidden"),
@@ -382,6 +467,7 @@ DANGEROUS_IMPORTS: set[str] = {
     "codeop",
     "compileall",
     "importlib",
+    "pkgutil",
     # Frozen importlib aliases and ZIP loaders execute code outside this AST.
     "_frozen_importlib",
     "_frozen_importlib_external",
@@ -444,6 +530,9 @@ DANGEROUS_IMPORTS: set[str] = {
     # SQL can write files, load extensions, and issue network requests.
     "duckdb",
     "_duckdb",
+    # SQLite connections can load native extensions.
+    "sqlite3",
+    "_sqlite3",
 }
 
 # Dangerous *submodules* of packages that also expose safe siblings. Block the
@@ -452,11 +541,14 @@ DANGEROUS_IMPORTS: set[str] = {
 # ``urllib.request`` additionally supports ``file://`` / ``ftp://`` schemes, so
 # it is a local-file-read and SSRF bypass beyond what plain HTTP allows.
 DANGEROUS_SUBMODULES: tuple[str, ...] = (
+    *(f"{package}.services" for package in _PLATFORM_SERVICE_PACKAGES),
     "concurrent.futures.process",
     "urllib.request",
     "urllib.error",
     "http.client",
     "http.server",
+    # Components can log messages without configuring process-wide logging.
+    "logging.config",
     # NumPy's native-library helpers expose the otherwise blocked ctypes module.
     "numpy.ctypeslib",
     # All useful members of this module are pickle entry points or re-exports
@@ -510,6 +602,7 @@ RESTRICTED_IMPORT_NAMES: dict[str, set[str]] = {
     # Filesystem openers behind stdlib modules that otherwise stay importable.
     "io": {"open", "open_code", "FileIO"},
     "codecs": {"open"},
+    "operator": {"attrgetter", "methodcaller"},
     # `from yaml import UnsafeLoader` style imports: same deserialization RCE
     # as the dotted attribute reads blocked above.
     "yaml": {
@@ -538,8 +631,16 @@ def _is_dangerous_submodule(dotted: str) -> bool:
 
 
 def _is_forbidden_module_reference(dotted: str) -> bool:
-    """Whether a resolved reference belongs to a forbidden module."""
-    return dotted in DANGEROUS_IMPORTS or dotted in DANGEROUS_SUBMODULES
+    """Whether a resolved reference is a forbidden module or platform service accessor."""
+    return dotted in DANGEROUS_IMPORTS or dotted in DANGEROUS_SUBMODULES or _is_platform_service_accessor(dotted)
+
+
+def _is_platform_service_accessor(dotted: str) -> bool:
+    """Catch internal accessors also imported by shipped helper modules."""
+    package, separator, _ = dotted.partition(".")
+    return bool(
+        separator and package in _PLATFORM_SERVICE_PACKAGES and dotted.rsplit(".", 1)[-1] in _PLATFORM_SERVICE_ACCESSORS
+    )
 
 
 def _dotted_parts(node: ast.AST) -> list[str] | None:
@@ -807,24 +908,25 @@ _DANGEROUS_CALL_MEMBERS, _DANGEROUS_READ_MEMBERS = _build_dangerous_members()
 # Packages without ``__all__`` also export their already-imported public children.
 _KNOWN_WILDCARD_SUBMODULE_EXPORTS: dict[str, frozenset[str]] = {
     "concurrent": frozenset({"futures"}),
-    "langflow": frozenset({"agentic", "base", "custom", "interface", "schema", "services"}),
+    "langflow": frozenset({"agentic", "base", "custom", "interface", "schema", "services", "utils"}),
     "langflow.agentic": frozenset({"services"}),
     "langflow.agentic.services": frozenset({"helpers"}),
     "langflow.base": frozenset({"mcp"}),
     "langflow.base.mcp": frozenset({"preset", "util"}),
-    "langflow.custom": frozenset({"custom_component", "utils"}),
-    "langflow.custom.custom_component": frozenset({"component"}),
+    "langflow.custom": frozenset({"custom_component", "utils", "validate"}),
+    "langflow.custom.custom_component": frozenset({"component", "custom_component"}),
     "langflow.interface": frozenset({"components", "initialize"}),
     "langflow.interface.initialize": frozenset({"loading"}),
     "langflow.services.auth": frozenset({"external", "utils"}),
     "langflow.services.knowledge_base_storage": frozenset({"runtime"}),
+    "langflow.utils": frozenset({"validate"}),
     "lfx": frozenset(
         {"base", "cli", "custom", "events", "extension", "graph", "interface", "run", "services", "utils"}
     ),
     "lfx.base": frozenset({"mcp"}),
     "lfx.base.mcp": frozenset({"preset", "util"}),
     "lfx.custom": frozenset({"custom_component", "utils"}),
-    "lfx.custom.custom_component": frozenset({"component"}),
+    "lfx.custom.custom_component": frozenset({"component", "custom_component"}),
     "lfx.events": frozenset({"event_manager"}),
     "lfx.graph.vertex": frozenset({"base"}),
     "lfx.interface": frozenset({"components", "initialize"}),
@@ -841,6 +943,17 @@ _KNOWN_WILDCARD_SUBMODULE_EXPORTS: dict[str, frozenset[str]] = {
 # These verified wildcard exports use a different path from their owning package.
 _SHIPPED_MODULE_REEXPORTS: dict[str, dict[str, str]] = {
     "langflow.custom": {"custom": "lfx.custom"},
+    **{
+        module: {"validate": "lfx.custom.validate"}
+        for module in (
+            "lfx.custom.utils",
+            "langflow.custom.utils",
+            "lfx.custom.eval",
+            "lfx.custom.custom_component.base_component",
+            "lfx.custom.custom_component.custom_component",
+            "langflow.custom.custom_component.custom_component",
+        )
+    },
 }
 
 
@@ -860,6 +973,8 @@ def _build_wildcard_submodule_bindings() -> dict[str, dict[str, str]]:
     sink_paths.update(_NUMPY_PICKLE_READER_ARG_INDEX)
     module_paths = {path.rpartition(".")[0] for path in sink_paths}
     module_paths.update(DANGEROUS_SUBMODULES)
+    # A parent can export a module whose only restricted member is itself a re-export.
+    module_paths.update(_SHIPPED_MODULE_REEXPORTS)
 
     bindings = {package: dict(exports) for package, exports in _SHIPPED_MODULE_REEXPORTS.items()}
     for module_path in module_paths:
@@ -926,13 +1041,14 @@ _RESTRICTED_MODULE_REEXPORTS: dict[str, dict[str, str]] = {
     "pathlib": {"os": "os", "sys": "sys"},
     "platform": {"os": "os", "sys": "sys"},
     "tempfile": {"_os": "os", "_sys": "sys"},
+    "unittest.mock": {"pkgutil": "pkgutil"},
 }
 
 # Stdlib reexports retain the original module's restrictions. For example,
 # dataclasses.inspect and traceback.linecache expose the same runtime and file
 # readers as direct imports. Third-party attributes with these names may be
 # unrelated objects, so canonicalization remains limited to stdlib hosts.
-_STDLIB_REEXPORTED_MODULE_NAMES: frozenset[str] = frozenset({"os", "sys", "inspect", "linecache", "fileinput"})
+_STDLIB_REEXPORTED_MODULE_NAMES: frozenset[str] = frozenset({"os", "sys", "inspect", "linecache", "fileinput", "types"})
 _STDLIB_MODULE_NAMES: frozenset[str] = frozenset(sys.stdlib_module_names)
 
 
@@ -954,6 +1070,9 @@ _RESTRICTED_MODULE_REFERENCES: set[str] = {
     *_DANGEROUS_READ_MEMBERS,
     *(prefix.split(".")[0] for prefix in DANGEROUS_SUBMODULES),
     *_RESTRICTED_MODULE_REEXPORTS,
+    # These helpers re-export service accessors alongside public utilities.
+    # Restrict the module object at opaque boundaries while allowing direct utility use.
+    *_PLATFORM_SERVICE_ACCESSOR_HOSTS,
     "builtins",
     "__builtins__",
 }
@@ -1665,6 +1784,9 @@ class _SecurityChecker(ast.NodeVisitor):
                     self._bind_name(reader_name, frozenset({reader_path}))
                 for binding, submodule in _WILDCARD_SUBMODULE_BINDINGS.get(node.module, {}).items():
                     self._bind_name(binding, frozenset({submodule}))
+                if root_module in _PLATFORM_SERVICE_PACKAGES:
+                    for name in _PLATFORM_SERVICE_ACCESSORS:
+                        self._bind_name(name, frozenset({f"{node.module}.{name}"}))
             else:
                 binding = alias.asname or alias.name
                 imported_name = _reexported_restricted_module(node.module, alias.name) or f"{node.module}.{alias.name}"
@@ -2181,6 +2303,7 @@ class _SecurityChecker(ast.NodeVisitor):
             return self.generic_visit(node)
         if not mapping_values:
             return self.generic_visit(node)
+        self._check_platform_service_reference(node)
         restricted_mapping_names = frozenset(name for name in mapping_values if _is_restricted_module_reference(name))
         if member_name is None:
             if restricted_mapping_names:
@@ -2231,6 +2354,13 @@ class _SecurityChecker(ast.NodeVisitor):
             None,
         )
 
+    def _check_platform_service_reference(self, node: ast.Call | ast.Subscript) -> None:
+        if name := next(
+            (name for name in sorted(self._resolved_assignment_value(node)) if _is_platform_service_accessor(name)),
+            None,
+        ):
+            self.violations.append(f"Access to '{name}' is forbidden in components")
+
     def visit_Name(self, node: ast.Name):
         """Catch wildcard-imported reads (``from os import *``; ``environ[...]``)."""
         if isinstance(node.ctx, ast.Load):
@@ -2264,6 +2394,7 @@ class _SecurityChecker(ast.NodeVisitor):
         getattr_arguments_validated = self._check_getattr_access(node)
         self._check_dunder_mapping_read(node)
         self._check_namespace_mapping_method(node)
+        self._check_platform_service_reference(node)
         resolved_call_names = self._resolved_assignment_value(node.func)
         self._check_numpy_pickle_load(node, resolved_call_names)
         if resolved_call_names & _NUMPY_ARCHIVE_READER_CALLS:

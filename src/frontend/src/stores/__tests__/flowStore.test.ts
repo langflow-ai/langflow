@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { v5 as uuidv5 } from "uuid";
 import { queryClient } from "@/contexts";
 import { getGlobalVariablesQueryKey } from "@/controllers/API/queries/variables";
@@ -153,6 +153,7 @@ jest.mock("@/utils/utils", () => ({
 // without touching the network.
 jest.mock("@/controllers/API/agui/run-flow-bridge", () => ({
   runFlowAGUI: jest.fn(),
+  runFlowHITL: jest.fn(),
 }));
 
 // Keep reactflowUtils' real behaviour for the rest of the suite; only flip
@@ -288,6 +289,7 @@ describe("useFlowStore", () => {
       useUtilityStore.setState({
         blockedComponentTypes: new Set<string>(),
         allowCustomComponents: true,
+        retiredComponents: {},
         substituteOutdatedComponentCode: true,
       });
       useFlowStore.setState({
@@ -1112,7 +1114,11 @@ describe("useFlowStore", () => {
       ]);
     });
 
-    it("updateComponentsToUpdate should pass the custom-component policy flag into code validation", () => {
+    it("passes the custom-component policy and release retirement metadata into code validation", () => {
+      const retirement = {
+        retired_in: "1.13.0",
+        replacement: ["files_and_knowledge.Knowledge"],
+      };
       const { result } = renderHook(() => useFlowStore());
       const mockedCheckCodeValidity = checkCodeValidity as jest.Mock;
 
@@ -1124,7 +1130,10 @@ describe("useFlowStore", () => {
       });
 
       act(() => {
-        useUtilityStore.setState({ allowCustomComponents: false });
+        useUtilityStore.setState({
+          allowCustomComponents: false,
+          retiredComponents: { [updatedNode.data.type]: retirement },
+        });
         useFlowStore.setState({
           nodes: [updatedNode],
           componentsToUpdate: [],
@@ -1140,6 +1149,7 @@ describe("useFlowStore", () => {
         {},
         false,
         new Set(),
+        retirement,
       );
     });
 
@@ -1333,6 +1343,7 @@ describe("useFlowStore", () => {
         {},
         true,
         new Set(),
+        undefined,
       );
       expect(useFlowStore.getState().componentsToUpdate).toEqual([]);
     });
@@ -2484,6 +2495,284 @@ describe("useFlowStore", () => {
           threadId: "session-123",
         }),
       );
+    });
+
+    describe("stopBuilding during node updates", () => {
+      const createDeferred = <T = void>() => {
+        let resolve!: (value: T | PromiseLike<T>) => void;
+        let reject!: (reason?: unknown) => void;
+        const promise = new Promise<T>((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
+      };
+
+      beforeEach(() => {
+        act(() => {
+          useFlowStore.setState({ buildController: new AbortController() });
+        });
+      });
+
+      it("aborts the pending build when stopBuilding is called while waiting for node updates", async () => {
+        registerNodeUpdate("updating-node");
+        try {
+          const buildPromise = useFlowStore.getState().buildFlow({});
+
+          await waitFor(() => {
+            expect(useFlowStore.getState().isBuilding).toBe(true);
+          });
+
+          act(() => {
+            useFlowStore.getState().stopBuilding();
+          });
+
+          expect(useFlowStore.getState().isBuilding).toBe(false);
+
+          completeNodeUpdate("updating-node");
+          await buildPromise;
+
+          expect(mockedRunFlow).not.toHaveBeenCalled();
+          expect(useFlowStore.getState().isBuilding).toBe(false);
+        } finally {
+          completeNodeUpdate("updating-node");
+        }
+      });
+
+      it("keeps an active valid build's controller intact when an overlapping build fails synchronous validation", async () => {
+        const check1 = createDeferred<{ outcome: string }>();
+        const check2 = createDeferred<{ outcome: string }>();
+        const runDeferred = createDeferred<void>();
+        let activeSignal: AbortSignal | undefined;
+
+        mockCheckFlowVersion
+          .mockReturnValueOnce(check1.promise)
+          .mockReturnValueOnce(check2.promise);
+        mockedRunFlow.mockImplementationOnce(
+          async ({ signal }: { signal?: AbortSignal }) => {
+            activeSignal = signal;
+            await runDeferred.promise;
+          },
+        );
+
+        const build1 = useFlowStore.getState().buildFlow({});
+        const build2 = useFlowStore.getState().buildFlow({});
+
+        try {
+          check1.resolve({ outcome: "current" });
+          await waitFor(() => {
+            expect(mockedRunFlow).toHaveBeenCalledTimes(1);
+          });
+          expect(activeSignal).toBeDefined();
+          expect(activeSignal?.aborted).toBe(false);
+
+          mockValidateNodes.mockReturnValueOnce([
+            { id: "node-1", errors: ["Missing required field"] },
+          ]);
+          check2.resolve({ outcome: "current" });
+
+          await expect(build2).rejects.toThrow("Invalid components");
+          expect(activeSignal?.aborted).toBe(false);
+
+          act(() => {
+            useFlowStore.getState().stopBuilding();
+          });
+
+          expect(activeSignal?.aborted).toBe(true);
+        } finally {
+          runDeferred.resolve();
+          await build1;
+        }
+      });
+
+      it("aborts both builds when stopBuilding is called during overlapping node-update waits", async () => {
+        const check1 = createDeferred<{ outcome: string }>();
+        const check2 = createDeferred<{ outcome: string }>();
+        mockCheckFlowVersion
+          .mockReturnValueOnce(check1.promise)
+          .mockReturnValueOnce(check2.promise);
+
+        registerNodeUpdate("updating-node");
+        try {
+          const build1 = useFlowStore.getState().buildFlow({});
+          const build2 = useFlowStore.getState().buildFlow({});
+
+          check1.resolve({ outcome: "current" });
+          await waitFor(() => {
+            expect(useFlowStore.getState().isBuilding).toBe(true);
+          });
+          const controller1 = useFlowStore.getState().buildController;
+
+          check2.resolve({ outcome: "current" });
+          await waitFor(() => {
+            expect(useFlowStore.getState().buildController).not.toBe(
+              controller1,
+            );
+          });
+
+          act(() => {
+            useFlowStore.getState().stopBuilding();
+          });
+
+          expect(controller1.signal.aborted).toBe(true);
+          expect(useFlowStore.getState().isBuilding).toBe(false);
+
+          completeNodeUpdate("updating-node");
+          await Promise.all([build1, build2]);
+
+          expect(mockedRunFlow).not.toHaveBeenCalled();
+        } finally {
+          completeNodeUpdate("updating-node");
+        }
+      });
+
+      it("invokes runFlowAGUI once pending node updates resolve when not cancelled", async () => {
+        registerNodeUpdate("updating-node");
+        mockedRunFlow.mockResolvedValueOnce(undefined);
+
+        try {
+          const buildPromise = useFlowStore.getState().buildFlow({});
+
+          await waitFor(() => {
+            expect(useFlowStore.getState().isBuilding).toBe(true);
+          });
+          expect(mockedRunFlow).not.toHaveBeenCalled();
+
+          completeNodeUpdate("updating-node");
+          await buildPromise;
+
+          expect(mockedRunFlow).toHaveBeenCalledTimes(1);
+          expect(mockedRunFlow).toHaveBeenCalledWith(
+            expect.objectContaining({
+              signal: expect.any(AbortSignal),
+            }),
+          );
+        } finally {
+          completeNodeUpdate("updating-node");
+        }
+      });
+    });
+  });
+
+  describe("buildFlow — Human Input flow in the shareable playground", () => {
+    const humanInputNode = {
+      ...mockNode,
+      id: "HumanInput-1",
+      data: { ...mockNode.data, id: "HumanInput-1", type: "HumanInput" },
+    } as AllNodeType;
+    let runFlowHITL: jest.Mock;
+    let runFlowAGUI: jest.Mock;
+
+    beforeAll(() => {
+      const bridge = jest.requireMock(
+        "@/controllers/API/agui/run-flow-bridge",
+      ) as { runFlowAGUI: jest.Mock; runFlowHITL: jest.Mock };
+      runFlowHITL = bridge.runFlowHITL;
+      runFlowAGUI = bridge.runFlowAGUI;
+      const flowsManager = jest.requireMock("../flowsManagerStore") as {
+        default: {
+          __setCurrentFlow: (flow: {
+            id: string;
+            name: string;
+            user_id: string;
+          }) => void;
+        };
+      };
+      flowsManager.default.__setCurrentFlow({
+        id: "flow-abc",
+        name: "HITL",
+        user_id: "owner-1",
+      });
+    });
+
+    beforeEach(() => {
+      runFlowHITL.mockReset();
+      runFlowAGUI.mockReset();
+      act(() => {
+        useFlowStore.setState({
+          nodes: [humanInputNode],
+          edges: [],
+          buildInfo: null,
+          flowBuildStatus: {},
+          isBuilding: false,
+          componentsToUpdate: [],
+          playgroundPage: true,
+        });
+      });
+    });
+
+    it("tells an anonymous visitor the flow cannot run instead of failing silently", async () => {
+      useUtilityStore.setState({ clientId: "client-123" });
+      useAuthStore.setState({
+        isAuthenticated: false,
+        autoLogin: false,
+        userData: null,
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowHITL).not.toHaveBeenCalled();
+      expect(runFlowAGUI).not.toHaveBeenCalled();
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "humanInput.sharedPlaygroundUnsupported",
+      });
+      expect(useFlowStore.getState().buildInfo).toEqual({
+        success: false,
+        error: ["humanInput.sharedPlaygroundUnsupported"],
+      });
+      expect(useFlowStore.getState().isBuilding).toBe(false);
+    });
+
+    it("runs the signed-in owner through the background path, filing messages under the playground flow id", async () => {
+      const visitorFlowId = uuidv5("user:owner-1_flow-abc", uuidv5.DNS);
+      useAuthStore.setState({
+        isAuthenticated: true,
+        autoLogin: false,
+        userData: { id: "owner-1" },
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowHITL).toHaveBeenCalledWith(
+        expect.objectContaining({
+          flowId: "flow-abc",
+          threadId: "s1",
+          messageFlowId: visitorFlowId,
+        }),
+      );
+    });
+
+    it("tells a signed-in visitor who is not the owner the flow cannot run, without a request", async () => {
+      useAuthStore.setState({
+        isAuthenticated: true,
+        autoLogin: false,
+        userData: { id: "user-456" },
+      });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(runFlowHITL).not.toHaveBeenCalled();
+      expect(useFlowStore.getState().buildInfo).toEqual({
+        success: false,
+        error: ["humanInput.sharedPlaygroundUnsupported"],
+      });
+    });
+
+    it("shows the same message when the owner's run is refused", async () => {
+      useAuthStore.setState({
+        isAuthenticated: true,
+        autoLogin: false,
+        userData: { id: "owner-1" },
+      });
+      runFlowHITL.mockRejectedValue({ response: { status: 404 } });
+
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+
+      expect(useFlowStore.getState().buildInfo).toEqual({
+        success: false,
+        error: ["humanInput.sharedPlaygroundUnsupported"],
+      });
+      expect(useFlowStore.getState().isBuilding).toBe(false);
     });
   });
 

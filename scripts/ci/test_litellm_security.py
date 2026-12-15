@@ -14,58 +14,83 @@ import tomllib
 from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFESTS = [
-    "src/backend/base/pyproject.toml",
-    "src/bundles/toolguard/pyproject.toml",
-    "src/bundles/lfx-bundles/pyproject.toml",
-]
 
 
-@pytest.fixture(params=MANIFESTS)
-def litellm_guard(request: pytest.FixtureRequest) -> Requirement:
-    """Read the published LiteLLM guard without relying on the workspace lock."""
-    project = tomllib.loads((ROOT / request.param).read_text())["project"]
+@pytest.fixture(
+    params=[
+        ("src/backend/base/pyproject.toml", "3.14", "linux", "1.109.5"),
+        ("src/bundles/toolguard/pyproject.toml", "3.14", "linux", "1.109.5"),
+        ("src/bundles/toolguard/pyproject.toml", "3.15", "linux", "1.110.4"),
+        ("src/bundles/lfx-bundles/pyproject.toml", "3.13", "linux", "1.109.5"),
+        ("src/bundles/lfx-bundles/pyproject.toml", "3.13", "darwin", "1.109.5"),
+    ]
+)
+def litellm_guard(request: pytest.FixtureRequest) -> tuple[Requirement, str]:
+    """Select the published requirement for the target environment before running pip locally."""
+    manifest, python_version, platform, expected = request.param
+    project = tomllib.loads((ROOT / manifest).read_text())["project"]
     dependencies = (
         project["optional-dependencies"]["cuga"] if project["name"] == "lfx-bundles" else project["dependencies"]
     )
     guards = [Requirement(value) for value in dependencies if Requirement(value).name == "litellm"]
     assert guards, "Standalone installs need a published requirement, not just a workspace constraint"
-    for guard in guards:
-        assert "1.107.0" not in guard.specifier
-        assert "1.103.0" not in guard.specifier
-        assert "1.103.10" in guard.specifier
-        assert "1.103.11" in guard.specifier, "Do not freeze installs to the current lockfile version"
-        if project["name"] != "lfx-bundles":
-            assert guard.marker is None
-    # Exercise CUGA's version restriction independently of its platform markers.
-    guard = guards[0]
+    env = {
+        "python_version": python_version,
+        "python_full_version": f"{python_version}.0",
+        "sys_platform": platform,
+        "platform_machine": "arm64" if platform == "darwin" else "x86_64",
+    }
+    active = [guard for guard in guards if guard.marker is None or guard.marker.evaluate(env)]
+    assert len(active) == 1, f"Expected one LiteLLM requirement for {request.param}, got {active}"
+    guard = active[0]
+    if project["name"] == "langflow-base":
+        assert guard.marker is None
+    assert "1.107.0" not in guard.specifier
+    assert "1.103.0" not in guard.specifier
+    if python_version != "3.15":
+        assert "1.109.1" in guard.specifier
+    assert expected in guard.specifier
+    # The local pip process may run on a different Python or platform.
     guard.marker = None
-    return guard
+    return guard, expected
 
 
 def test_workspace_excludes_compromised_release_without_overriding_upstream_caps() -> None:
     settings = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["uv"]
     assert not any(Requirement(value).name == "litellm" for value in settings["override-dependencies"])
-    guard = next(
+    guards = [
         Requirement(value) for value in settings["constraint-dependencies"] if Requirement(value).name == "litellm"
-    )
-    assert "1.107.0" not in guard.specifier
+    ]
+    for guard in guards:
+        assert "1.107.0" not in guard.specifier
+        assert "1.109.0" not in guard.specifier
     lock = tomllib.loads((ROOT / "uv.lock").read_text())
     versions = {package["version"] for package in lock["package"] if package["name"] == "litellm"}
     assert versions
-    assert all(version in guard.specifier for version in versions)
+    for python_version in ("3.11", "3.12", "3.13", "3.14", "3.15"):
+        env = {"python_version": python_version, "python_full_version": f"{python_version}.0"}
+        active = [guard for guard in guards if guard.marker is None or guard.marker.evaluate(env)]
+        assert len(active) == 1, f"Expected one workspace constraint on Python {python_version}, got {active}"
+        expected = {"1.110.4"} if python_version == "3.15" else versions
+        assert all(version in active[0].specifier for version in expected)
 
 
 @pytest.fixture
 def offline_resolver(tmp_path: Path):
     """Resolve harmless metadata-only wheels with pip; never download or execute the malicious artifact."""
 
-    def resolve(guard: Requirement | None, *, force_compromised: bool = False) -> subprocess.CompletedProcess[str]:
+    def resolve(guard: Requirement | None, *, pinned_version: str | None = None) -> subprocess.CompletedProcess[str]:
         """Resolve harmless local wheels to exercise the published version guard."""
         dependencies = ["upstream"] + ([str(guard)] if guard else [])
         for name, version, requirements in (
             ("litellm", "1.103.10", []),
             ("litellm", "1.103.11", []),
+            ("litellm", "1.109.0", []),
+            ("litellm", "1.109.1", []),
+            ("litellm", "1.109.5", []),
+            ("litellm", "1.110.0", []),
+            ("litellm", "1.110.4", []),
+            ("litellm", "1.110.5", []),
             ("litellm", "1.107.0", []),
             ("upstream", "1.0.0", ["litellm>=1.103.1"]),
             ("consumer", "1.0.0", dependencies),
@@ -95,7 +120,7 @@ def offline_resolver(tmp_path: Path):
                 "--report",
                 str(tmp_path / "resolved.json"),
                 "consumer",
-                *(["litellm==1.107.0"] if force_compromised else []),
+                *([f"litellm=={pinned_version}"] if pinned_version else []),
             ],
             cwd=tmp_path,
             env=env,
@@ -109,24 +134,28 @@ def offline_resolver(tmp_path: Path):
 
 
 def test_published_requirement_protects_transitive_install_without_lockfile(
-    litellm_guard: Requirement, offline_resolver, tmp_path: Path
+    litellm_guard: tuple[Requirement, str], offline_resolver, tmp_path: Path
 ) -> None:
-    """Keep a transitive install within the patched LiteLLM maintenance line."""
+    """Resolve the expected LiteLLM release for each published constraint."""
+    guard, expected = litellm_guard
     unprotected = offline_resolver(None)
     assert unprotected.returncode == 0, unprotected.stdout + unprotected.stderr
     before = json.loads((tmp_path / "resolved.json").read_text())
-    assert any(item["metadata"]["version"] == "1.107.0" for item in before["install"])
+    before_versions = {item["metadata"]["name"]: item["metadata"]["version"] for item in before["install"]}
+    assert before_versions["litellm"] == "1.110.5"
 
-    protected = offline_resolver(litellm_guard)
+    protected = offline_resolver(guard)
     assert protected.returncode == 0, protected.stdout + protected.stderr
     after = json.loads((tmp_path / "resolved.json").read_text())
     versions = {item["metadata"]["name"]: item["metadata"]["version"] for item in after["install"]}
-    assert versions["litellm"] == "1.103.11"
+    assert versions["litellm"] == expected
 
 
-def test_published_requirement_rejects_explicit_compromised_release(
-    litellm_guard: Requirement, offline_resolver
+@pytest.mark.parametrize("pinned_version", ["1.107.0", "1.109.0"])
+def test_published_requirement_rejects_explicit_unsafe_release(
+    litellm_guard: tuple[Requirement, str], offline_resolver, pinned_version: str
 ) -> None:
-    result = offline_resolver(litellm_guard, force_compromised=True)
+    guard, _ = litellm_guard
+    result = offline_resolver(guard, pinned_version=pinned_version)
     assert result.returncode != 0
     assert "ResolutionImpossible" in result.stderr

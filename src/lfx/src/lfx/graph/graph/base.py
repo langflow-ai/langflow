@@ -22,9 +22,11 @@ from lfx.exceptions.component import ComponentBuildError
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
+from lfx.graph.graph.cycle_control import check_cycles_are_controlled
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
 from lfx.graph.graph.state_model import create_state_model_from_graph
+from lfx.graph.graph.unbuilt_terminals import never_built_message, never_built_terminal_ids
 from lfx.graph.graph.utils import (
     find_all_cycle_edges,
     find_cycle_vertices,
@@ -58,12 +60,26 @@ try:
     from opentelemetry import trace as otel_trace
     from opentelemetry.context import Context as OtelContext
 except ImportError:
-    # lfx does not depend on opentelemetry. Under langflow it is installed and the application
-    # span is emitted; under bare lfx this stays None and the span code path is a no-op.
+    # lfx does not depend on opentelemetry directly, though opentelemetry-api can still be
+    # installed without opentelemetry-sdk (e.g., via FastAPI >= 0.142). So otel_trace is not None
+    # does not imply tracing is configured; see _has_configured_tracer_provider().
     otel_trace = None
     OtelContext = None
 
 FLOW_EXECUTION_SPAN_NAME = "flow.execute"
+
+
+def _has_configured_tracer_provider() -> bool:
+    """Return True when a real OpenTelemetry TracerProvider has been installed.
+
+    ``opentelemetry-api`` may be installed without ``opentelemetry-sdk`` (FastAPI >= 0.142
+    pulls in the API package), leaving the default ``ProxyTracerProvider`` in place where
+    every span is non-recording even after the caller opens ``flow_execution_span()``.
+    """
+    if otel_trace is None:
+        return False
+    provider = otel_trace.get_tracer_provider()
+    return not isinstance(provider, (otel_trace.ProxyTracerProvider, otel_trace.NoOpTracerProvider))
 
 
 class FlowSpanScope:
@@ -142,6 +158,7 @@ class Graph:
         instantiate_components: bool = True,
         snapshot_history_limit: int | None = None,
         authorized_legacy_flow_ids: set[str] | frozenset[str] | None = None,
+        authorized_extra_file_scopes: set[str] | frozenset[str] | None = None,
     ) -> None:
         """Initializes a new Graph instance.
 
@@ -164,7 +181,12 @@ class Graph:
         # Server-set provenance for a public flow whose execution uses a virtual
         # flow_id. Request data must never populate this storage scope.
         self.source_flow_id: str | None = None
+        # False for a shipped flow run under another flow's id: no stored copy holds its tool settings.
+        self.runs_stored_flow = True
         self.authorized_legacy_flow_ids = frozenset(authorized_legacy_flow_ids or ())
+        # Server-stamped extra storage scopes for THIS run's user (for example a deployer's folder a service
+        # account may read). Never taken from request data; a run copy gets its own, never the template's.
+        self.authorized_extra_file_scopes = frozenset(authorized_extra_file_scopes or ())
         self.flow_name = flow_name
         self.description = description
         self.user_id = user_id
@@ -203,6 +225,10 @@ class Graph:
         # anonymous serving-plane runs (ephemeral); bound per component execution
         # in get_instance_results so astore_message can skip the DB write.
         self.persist_messages: bool = True
+        # The caller's error policy, set by the API per run: True for the flow's owner,
+        # False for any other caller, who must not get raw component errors or server
+        # tracebacks. None when nothing sets it, as in lfx serve.
+        self.expose_error_details: bool | None = None
         self._start_time = datetime.now(timezone.utc)
         self.inactivated_vertices: set = set()
         # Branch stops are transient and must be released by the vertex that
@@ -238,6 +264,8 @@ class Graph:
         self._is_cyclic: bool | None = None
         self._cycles: list[tuple[str, str]] | None = None
         self._cycle_vertices: set[str] | None = None
+        # Every vertex a branch stop made inactive this run; a stop releases its hold on completion.
+        self.branch_skipped_vertices: set[str] = set()
         self._call_order: list[str] = []
         self._snapshots: list[dict[str, Any]] = []
         self._end_trace_tasks: set[asyncio.Task] = set()
@@ -518,7 +546,13 @@ class Graph:
             with self.flow_execution_span(make_current=False):
                 yield
             return
-        if otel_trace is not None and not otel_trace.get_current_span().is_recording():
+        if (
+            otel_trace is not None
+            and not self._is_subgraph
+            and _has_configured_tracer_provider()
+            # A sampled-out span still has a valid context.
+            and not otel_trace.get_current_span().get_span_context().is_valid
+        ):
             logger.warning(
                 "async_start was told the caller owns the flow span, but no span is current, "
                 "so this run will not be recorded. The caller should open "
@@ -888,6 +922,10 @@ class Graph:
         self._run_id = str(run_id)
 
     def request_pause(self, reason: str = "pause_requested", data: dict[str, Any] | None = None) -> None:
+        if self._is_subgraph:
+            # A Loop runs each row in an isolated graph without a resumable checkpoint.
+            msg = "A Loop iteration cannot pause for a human decision. Move the approval outside the Loop."
+            raise ValueError(msg)
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
@@ -982,7 +1020,8 @@ class Graph:
     async def initialize_run(self) -> None:
         if not self._run_id:
             self.set_run_id()
-        if self.tracing_service:
+        # The parent run owns tracing for Loop iteration subgraphs.
+        if self.tracing_service and not self._is_subgraph:
             # Serving-plane telemetry attribution: surface the end user as the SEPARATE tracing label
             # (never the primary trace user_id, which stays the SID). Gated OFF by default: the
             # end-user id is PII and tracing providers are third-party SaaS, so it is forwarded only
@@ -1299,6 +1338,8 @@ class Graph:
                     ),
                 )
                 self.increment_run_count()
+                if never_built := never_built_terminal_ids(self):
+                    raise ValueError(never_built_message(self, never_built))
             except (GraphPausedException, asyncio.CancelledError):
                 # Why: a HITL pause/cancel must propagate UNWRAPPED so the job/runner layer suspends the
                 # run instead of finalizing it; wrapping it as ValueError terminalizes the job (LE-1440).
@@ -1601,6 +1642,7 @@ class Graph:
         """Record which source holds each stopped vertex so a completion releases only its own stops."""
         if state == VertexStates.INACTIVE:
             stopped = branch_vertices & self.inactivated_vertices
+            self.branch_skipped_vertices |= stopped
             if stopped:
                 held = self.branch_inactivation_sources.get(source_vertex_id, set())
                 self.branch_inactivation_sources[source_vertex_id] = held | stopped
@@ -1736,7 +1778,9 @@ class Graph:
             "edges": self.edges,
             "flow_id": self.flow_id,
             "source_flow_id": self.source_flow_id,
+            "runs_stored_flow": self.runs_stored_flow,
             "authorized_legacy_flow_ids": self.authorized_legacy_flow_ids,
+            "authorized_extra_file_scopes": self.authorized_extra_file_scopes,
             "flow_name": self.flow_name,
             "description": self.description,
             "user_id": self.user_id,
@@ -1764,6 +1808,7 @@ class Graph:
             "has_session_id_vertices": self.has_session_id_vertices,
             "_sorted_vertices_layers": self._sorted_vertices_layers,
             "_instantiate_components_on_initialize": self._instantiate_components_on_initialize,
+            "branch_skipped_vertices": self.branch_skipped_vertices,
         }
 
     def _copy_graph(
@@ -1772,6 +1817,7 @@ class Graph:
         *,
         user_id: str | None,
         instantiate_components: bool,
+        authorized_extra_file_scopes: frozenset[str],
         before_initialize: Callable[[Graph], None] | None = None,
     ) -> Graph:
         """Copy this graph, optionally binding component construction to one user.
@@ -1786,6 +1832,10 @@ class Graph:
             return memo[id(self)]
 
         policy_kwargs = self._snapshot_history_kwargs(self.snapshot_history_limit)
+        # Passed only when set, so a Graph subclass with an older constructor still copies.
+        scope_kwargs = (
+            {"authorized_extra_file_scopes": authorized_extra_file_scopes} if authorized_extra_file_scopes else {}
+        )
         if self._start is not None and self._end is not None:
             # Deep copy start and end components
             start_copy = copy.deepcopy(self._start, memo)
@@ -1800,6 +1850,7 @@ class Graph:
                 instantiate_components=instantiate_components,
                 authorized_legacy_flow_ids=self.authorized_legacy_flow_ids,
                 **policy_kwargs,
+                **scope_kwargs,
             )
             self._verify_snapshot_history_policy(new_graph, self.snapshot_history_limit)
             if before_initialize is not None:
@@ -1816,6 +1867,7 @@ class Graph:
                 instantiate_components=instantiate_components,
                 authorized_legacy_flow_ids=self.authorized_legacy_flow_ids,
                 **policy_kwargs,
+                **scope_kwargs,
             )
             self._verify_snapshot_history_policy(new_graph, self.snapshot_history_limit)
             # add_nodes_and_edges synchronously builds FileInput parameters, so
@@ -1851,6 +1903,7 @@ class Graph:
 
         new_graph.requires_extension_event_replay = self.requires_extension_event_replay
         new_graph.execution_principal = self.execution_principal
+        new_graph.runs_stored_flow = self.runs_stored_flow
         if user_id == self.user_id:
             new_graph._headless_filesystem_user_id = self._headless_filesystem_user_id  # noqa: SLF001
 
@@ -1864,6 +1917,7 @@ class Graph:
             memo,
             user_id=copy.deepcopy(self.user_id, memo),
             instantiate_components=self._instantiate_components_on_initialize,
+            authorized_extra_file_scopes=self.authorized_extra_file_scopes,
             before_initialize=None,
         )
 
@@ -1872,8 +1926,12 @@ class Graph:
         *,
         user_id: str | None,
         before_instantiate: Callable[[Graph], None] | None = None,
+        authorized_extra_file_scopes: set[str] | frozenset[str] | None = None,
     ) -> Graph:
         """Return an isolated executable graph whose constructors see run defaults.
+
+        ``authorized_extra_file_scopes`` is the server's answer for this run's user. The template's own stamp is
+        never inherited: a template is user-agnostic, so a copy for one user must not carry another user's access.
 
         ``before_instantiate`` can apply request-local raw-parameter overrides
         (for example the implicit streaming value) after frontend-data copying,
@@ -1883,6 +1941,7 @@ class Graph:
             {},
             user_id=user_id,
             instantiate_components=False,
+            authorized_extra_file_scopes=frozenset(authorized_extra_file_scopes or ()),
             before_initialize=before_instantiate,
         )
         new_graph._instantiate_components_in_vertices()  # noqa: SLF001
@@ -1899,13 +1958,18 @@ class Graph:
         # Graphs cached before source-flow provenance was introduced remain
         # loadable and simply have no additional trusted storage namespace.
         state.setdefault("source_flow_id", None)
+        state.setdefault("runs_stored_flow", True)
         state.setdefault("authorized_legacy_flow_ids", frozenset())
+        state.setdefault("authorized_extra_file_scopes", frozenset())
         state.setdefault("execution_principal", ExecutionPrincipal.unknown())
         state.setdefault("_headless_filesystem_user_id", None)
         state.setdefault("branch_inactivation_sources", {})
+        state.setdefault("branch_skipped_vertices", set())
         # __getstate__ omits end_user_id, so graphs restored from cache/checkpoint
         # payloads need the default for _vertex_result_cache_key to read it safely.
         state.setdefault("end_user_id", None)
+        # The caller's error policy is per run, so __getstate__ omits it too.
+        state.setdefault("expose_error_details", None)
         run_manager = state["run_manager"]
         if isinstance(run_manager, RunnableVerticesManager):
             state["run_manager"] = run_manager
@@ -1931,6 +1995,7 @@ class Graph:
         snapshot_history_limit: int | None = None,
         emit_extension_events: bool = True,
         authorized_legacy_flow_ids: set[str] | frozenset[str] | None = None,
+        authorized_extra_file_scopes: set[str] | frozenset[str] | None = None,
     ) -> Graph:
         """Creates a graph from a payload.
 
@@ -1950,6 +2015,8 @@ class Graph:
                 this because it is not scoped to an active caller.
             authorized_legacy_flow_ids: Server-authorized non-colliding flow IDs
                 whose raw legacy storage namespaces remain readable.
+            authorized_extra_file_scopes: Server-authorized extra storage scopes for the run's user
+                (set before components read their file parameters).
 
         Returns:
             Graph: The created graph.
@@ -2083,6 +2150,8 @@ class Graph:
                 **Graph._snapshot_history_kwargs(snapshot_history_limit),
             )
             Graph._verify_snapshot_history_policy(graph, snapshot_history_limit)
+            # Set before add_nodes_and_edges: that call builds the file parameters the scopes guard.
+            graph.authorized_extra_file_scopes = frozenset(authorized_extra_file_scopes or ())
             graph.add_nodes_and_edges(vertices, edges)
             graph.requires_extension_event_replay = bool(migration_report.any_rewritten or migration_report.errors)
         except KeyError as exc:
@@ -2713,8 +2782,10 @@ class Graph:
         await self.initialize_run()
         lock = asyncio.Lock()
         while to_process:
+            current_batch = list(to_process)
+            # Log before spawning tasks so cancellation reaches them through the gather.
+            await logger.adebug(f"Running layer {layer_index} with {len(current_batch)} tasks, {current_batch}")
             await self.check_and_handle_pause()
-            current_batch = list(to_process)  # Copy current deque items to a list
             to_process.clear()  # Clear the deque for new items
             tasks = []
             for vertex_id in current_batch:
@@ -2734,7 +2805,6 @@ class Graph:
                 tasks.append(task)
                 vertex_task_run_count[vertex_id] = vertex_task_run_count.get(vertex_id, 0) + 1
 
-            await logger.adebug(f"Running layer {layer_index} with {len(tasks)} tasks, {current_batch}")
             try:
                 next_runnable_vertices = await self._execute_tasks(
                     tasks, lock=lock, has_webhook_component=has_webhook_component
@@ -3266,6 +3336,10 @@ class Graph:
         start_component_id: str | None = None,
     ) -> list[str]:
         """Sorts the vertices in the graph."""
+        # Every run sorts before it builds; an uncontrolled cycle makes the whole flow invalid.
+        if self.is_cyclic:
+            check_cycles_are_controlled(self)
+        self.branch_skipped_vertices = set()
         self.mark_all_vertices("ACTIVE")
 
         first_layer, remaining_layers = get_sorted_vertices(
@@ -3281,6 +3355,7 @@ class Graph:
             get_vertex_predecessors=self.get_vertex_predecessors_ids,
             get_vertex_successors=self.get_vertex_successors_ids,
             is_cyclic=self.is_cyclic,
+            loop_entry_ids=self._loop_entry_vertex_ids() if self._is_subgraph and self.is_cyclic else None,
         )
 
         # A run that explicitly targets the tool-mode node (the node's play button sets
@@ -3299,6 +3374,23 @@ class Graph:
         self.build_run_map()
         self._first_layer = first_layer
         return first_layer
+
+    def _loop_entry_vertex_ids(self) -> list[str]:
+        """Loops whose only incoming edges are their own feedback, as in a loop-body subgraph.
+
+        Such a Loop received its items from outside the graph, so a run must start there. No other
+        vertex leads to it, so a sort that does not start there never reaches it.
+        """
+        entry_ids = []
+        for vertex in self.vertices:
+            if not vertex.is_loop:
+                continue
+            feedback_inputs = {output["name"] for output in vertex.outputs if output.get("allows_loop")}
+            if vertex.incoming_edges and all(
+                getattr(edge.target_handle, "field_name", None) in feedback_inputs for edge in vertex.incoming_edges
+            ):
+                entry_ids.append(vertex.id)
+        return entry_ids
 
     @staticmethod
     def sort_interface_components_first(vertices_layers: list[list[str]]) -> list[list[str]]:
@@ -3456,6 +3548,7 @@ class Graph:
             user_id=self.user_id,
             context=dict(self.context) if self.context else None,
             authorized_legacy_flow_ids=self.authorized_legacy_flow_ids,
+            authorized_extra_file_scopes=self.authorized_extra_file_scopes,
             snapshot_history_limit=self.snapshot_history_limit,
         )
 
@@ -3469,10 +3562,14 @@ class Graph:
         # A subgraph extends the parent's run, so it inherits the ephemeral
         # (no-persist) decision too.
         subgraph.persist_messages = self.persist_messages
+        # A loop iteration streams its events to the parent's caller, so it follows the
+        # caller's error policy too.
+        subgraph.expose_error_details = self.expose_error_details
         # Sub-flows and loop iterations run under the same end user as the parent, so
         # the identity carrier propagates down (memory scopes to the same end user).
         subgraph.end_user_id = self.end_user_id
         subgraph.source_flow_id = self.source_flow_id
+        subgraph.runs_stored_flow = self.runs_stored_flow
         subgraph._is_subgraph = True
 
         # Add the filtered nodes and edges

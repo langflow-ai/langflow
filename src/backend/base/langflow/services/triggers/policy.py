@@ -5,8 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
+from uuid import NAMESPACE_URL, uuid5
 
 from lfx.services import deps as lfx_deps
+from lfx.services.authorization import AuthorizationPrincipal
 from lfx.services.integration_policy import (
     IntegrationPolicyError,
     IntegrationPolicyPurpose,
@@ -20,6 +22,9 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from langflow.services.triggers.service import TriggerService
+
+
+_POLICY_REFRESH_ACTOR_ID = uuid5(NAMESPACE_URL, "urn:langflow:principal:trigger-policy-refresh")
 
 
 class TriggerPolicyPurpose(str, Enum):
@@ -109,6 +114,7 @@ async def pause_disallowed_triggers(session, *, limit: int = 200) -> int:
     """
     from sqlmodel import col, select, update
 
+    from langflow.services.authorization.audit import AUDIT_ACTOR_SYSTEM, stage_audit_decision
     from langflow.services.database.models.trigger.model import Trigger
     from langflow.services.database.models.trigger.schemas import TriggerState
 
@@ -120,6 +126,7 @@ async def pause_disallowed_triggers(session, *, limit: int = 200) -> int:
     if available:
         statement = statement.where(col(Trigger.kind).not_in(sorted(kinds)))
     rows = (await session.exec(statement.order_by(Trigger.id).limit(limit))).all()
+    principal = AuthorizationPrincipal(actor_type=AUDIT_ACTOR_SYSTEM, actor_id=_POLICY_REFRESH_ACTOR_ID)
     paused = 0
     for row in rows:
         result = await session.exec(
@@ -132,7 +139,16 @@ async def pause_disallowed_triggers(session, *, limit: int = 200) -> int:
         )
         if result.rowcount != 1:
             continue
-        stage_policy_denial(session, row=row, purpose=TriggerPolicyPurpose.ENABLE)
+        stage_audit_decision(
+            session=session,
+            required=True,
+            user_id=None,
+            principal=principal,
+            action="trigger:policy_denied",
+            obj=f"trigger:{row.id}",
+            result="deny",
+            details={"kind": row.kind, "purpose": "policy_refresh", "flow_id": str(row.flow_id)},
+        )
         paused += 1
     return paused
 

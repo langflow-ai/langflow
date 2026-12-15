@@ -393,6 +393,11 @@ async def stream_workflow_frames(
                     event_manager=event_manager,
                     user_id=user_id,
                 )
+            # Component threads schedule queue writes with call_soon_threadsafe.
+            # Let those callbacks enqueue their events before we enqueue the end.
+            events_enqueued = asyncio.Event()
+            asyncio.get_running_loop().call_soon(events_enqueued.set)
+            await events_enqueued.wait()
             # lfx's async_start does not emit a terminal ``end`` event (the
             # langflow build loop does). Emit one so the adapter closes the run
             # cleanly: the agui adapter rides RUN_FINISHED on translating ``end``,

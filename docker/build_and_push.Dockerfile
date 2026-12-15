@@ -4,8 +4,8 @@
 # Both public images are built from this checkout. Keep toolchain versions here
 # so the base and full targets cannot silently resolve different build tools.
 ARG UV_VERSION=0.10.4
-ARG PYTHON_IMAGE=registry.access.redhat.com/ubi10/python-314-minimal:10.3-1793860470
-ARG NODE_VERSION=24.22.2
+ARG PYTHON_IMAGE=registry.access.redhat.com/ubi10/python-314-minimal:10.3-1795234906
+ARG NODE_VERSION=24.22.3
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-installer
 
@@ -201,7 +201,7 @@ RUN microdnf update -y \
     && microdnf remove -y shadow-utils \
     && microdnf clean all
 
-RUN python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.1"
+RUN python3.14 -m pip install --no-cache-dir --upgrade "pip==26.2.2"
 
 COPY --from=builder-base /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=builder-base /usr/local/bin/uvx /usr/local/bin/uvx
@@ -254,6 +254,7 @@ CMD ["langflow", "run"]
 FROM runtime AS base
 
 COPY --from=base-builder --chown=1000:0 /app/.venv /app/.venv
+RUN /app/.venv/bin/python -c 'from importlib.metadata import distributions; raise SystemExit("accelerate is forbidden in release images (CVE-2026-69112)" if any(distributions(name="accelerate")) else 0)'
 RUN /app/.venv/bin/python /tmp/verify_lxml_runtime.py && rm /tmp/verify_lxml_runtime.py
 LABEL org.opencontainers.image.title=langflow-base
 
@@ -264,6 +265,7 @@ LABEL org.opencontainers.image.title=langflow-base
 FROM runtime AS full-bundles
 
 COPY --from=full-bundles-builder --chown=1000:0 /app/.venv /app/.venv
+RUN /app/.venv/bin/python -c 'from importlib.metadata import distributions; raise SystemExit("accelerate is forbidden in release images (CVE-2026-69112)" if any(distributions(name="accelerate")) else 0)'
 RUN /app/.venv/bin/python /tmp/verify_lxml_runtime.py && rm /tmp/verify_lxml_runtime.py
 LABEL org.opencontainers.image.title=langflow-all
 
@@ -274,5 +276,6 @@ LABEL org.opencontainers.image.title=langflow-all
 FROM runtime AS full
 
 COPY --from=full-builder --chown=1000:0 /app/.venv /app/.venv
+RUN /app/.venv/bin/python -c 'from importlib.metadata import distributions; raise SystemExit("accelerate is forbidden in release images (CVE-2026-69112)" if any(distributions(name="accelerate")) else 0)'
 RUN /app/.venv/bin/python /tmp/verify_lxml_runtime.py && rm /tmp/verify_lxml_runtime.py
 LABEL org.opencontainers.image.title=langflow

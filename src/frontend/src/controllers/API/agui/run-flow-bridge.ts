@@ -60,6 +60,21 @@ function showWorkflowWarning(message: string): void {
   });
 }
 
+function workflowRequestError(message: string): string {
+  // HttpAgent wraps failed response text in an HTTP error. FastAPI uses a
+  // plain detail string for maintenance refusals.
+  const prefix = "HTTP 503: ";
+  if (message.startsWith(prefix)) {
+    try {
+      const { detail } = JSON.parse(message.slice(prefix.length));
+      if (typeof detail === "string" && detail) return detail;
+    } catch {
+      // A proxy may return a non-JSON response.
+    }
+  }
+  return message;
+}
+
 interface JsonPatchOp {
   op: string;
   path: string;
@@ -86,7 +101,15 @@ function handleRunMessageEvent(
   data: unknown,
   opts: RunFlowOptions,
 ): void {
-  const message = data as Partial<Message> | null;
+  let message = data as Partial<Message> | null;
+  if (
+    opts.messageFlowId &&
+    message &&
+    typeof message === "object" &&
+    "flow_id" in message
+  ) {
+    message = { ...message, flow_id: opts.messageFlowId };
+  }
   if (
     eventType === "add_message" &&
     message?.sender === "User" &&
@@ -96,7 +119,7 @@ function handleRunMessageEvent(
   ) {
     opts.onUserMessage?.(message as Message);
   }
-  handleMessageEvent(eventType, data);
+  handleMessageEvent(eventType, message);
 }
 
 /**
@@ -464,7 +487,11 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
       terminalEventSeen = true;
       markRunningAsError = true;
       flowStore.setBuildInfo({ error: [message], success: false });
-      setErrorData({ title: i18n.t("humanInput.runFailed"), list: [message] });
+      // A shared-playground visitor gets a sanitized error, so say what they can act on.
+      const list = usePublicEndpoint
+        ? [message, i18n.t("playground.sharedRunFailedHint")]
+        : [message];
+      setErrorData({ title: i18n.t("humanInput.runFailed"), list });
     },
   };
 
@@ -524,10 +551,11 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
       },
       error: (err: Error) => {
         markRunningAsError = true;
-        flowStore.setBuildInfo({ error: [err.message], success: false });
+        const message = workflowRequestError(err.message);
+        flowStore.setBuildInfo({ error: [message], success: false });
         setErrorData({
           title: i18n.t("humanInput.runFailed"),
-          list: [err.message],
+          list: [message],
         });
         subscription.unsubscribe();
         finish();
@@ -605,7 +633,7 @@ export async function consumeBackgroundEvents(
       handleRunMessageEvent(eventType, data, opts),
     // The background replay routes 'end' through the same message handler (as before the
     // end/log split); logs aren't surfaced separately on the reattach path.
-    handleEndEvent: (data) => handleMessageEvent("end", data),
+    handleEndEvent: (data) => handleRunMessageEvent("end", data, opts),
     handleLogEvent: () => {},
     onWarning: showWorkflowWarning,
     onHumanInput: (payload) => {

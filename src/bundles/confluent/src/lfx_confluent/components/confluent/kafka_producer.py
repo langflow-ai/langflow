@@ -11,6 +11,7 @@ from lfx.io import DictInput, DropdownInput, HandleInput, IntInput, MessageTextI
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
+from lfx.utils.secrets import unwrap_secret_value
 from lfx_confluent.components.confluent._common import kafka_client_config, validate_bootstrap_servers
 
 SERIALIZATION_JSON = "json"
@@ -151,7 +152,9 @@ class ConfluentKafkaProducerComponent(Component):
             raw = merged
         if not isinstance(raw, dict) or not raw:
             return None
-        return [(str(k), str(v).encode("utf-8")) for k, v in raw.items() if k]
+        # A Credential-bound entry is SecretStr; ``str()`` of it is the mask, so reveal it here.
+        # A header whose bound variable did not resolve is left out, not published as b"None".
+        return [(str(k), str(unwrap_secret_value(v)).encode("utf-8")) for k, v in raw.items() if k and v is not None]
 
     # -------------------------------------------------------------- produce
     def _produce_sync(
@@ -228,6 +231,7 @@ class ConfluentKafkaProducerComponent(Component):
                 if isinstance(item, dict):
                     merged.update(item)
             extra = merged
+        extra = {k: unwrap_secret_value(v) for k, v in extra.items()} if isinstance(extra, dict) else extra
         config = kafka_client_config(bootstrap, self.api_key, self.api_secret, extra=extra)
         flush_timeout = self._flush_timeout()
         reports = await asyncio.to_thread(self._produce_sync, config, topic, records, flush_timeout)

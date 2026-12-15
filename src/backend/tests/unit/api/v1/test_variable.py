@@ -1,5 +1,4 @@
 import importlib.util
-import socket
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest import mock
@@ -7,7 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException, status
-from httpx import AsyncClient
+from httpx import AsyncClient, Request, Response
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
 
 pytestmark = pytest.mark.no_blockbuster
@@ -364,6 +363,68 @@ async def test_delete_variable(client: AsyncClient, generic_variable, logged_in_
 
 
 @pytest.mark.usefixtures("active_user")
+async def test_delete_variable_runs_the_deletion_hooks(
+    deletion_registry, client: AsyncClient, generic_variable, logged_in_headers, active_user
+):
+    saved = (await client.post("api/v1/variables/", json=generic_variable, headers=logged_in_headers)).json()
+    seen = []
+
+    async def pre(context):
+        from langflow.services.database.models.variable.model import Variable
+
+        seen.append(("pre", context, await context.session.get(Variable, context.resource_id) is not None))
+
+    async def post(context):
+        from langflow.services.database.models.variable.model import Variable
+        from langflow.services.deps import session_scope
+
+        # No session is handed over, and the row is already gone for everyone else: the delete committed.
+        async with session_scope() as other:
+            seen.append(("post", context, await other.get(Variable, context.resource_id) is not None))
+
+    deletion_registry.register_pre_deletion_hook("variable", pre)
+    deletion_registry.register_post_deletion_hook("variable", post)
+    response = await client.delete(f"api/v1/variables/{saved['id']}", headers=logged_in_headers)
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    await deletion_registry.wait_for_post_deletion_runs()
+
+    assert [(phase, row_visible) for phase, _, row_visible in seen] == [("pre", True), ("post", False)]
+    _, pre_context, _ = seen[0]
+    _, post_context, _ = seen[1]
+    assert pre_context.session is not None
+    assert post_context.session is None
+    for context in (pre_context, post_context):
+        assert context.resource == "variable"
+        assert str(context.resource_id) == saved["id"]
+        assert context.owner_id == active_user.id
+        assert context.name == generic_variable["name"]
+
+
+@pytest.mark.usefixtures("active_user")
+async def test_a_pre_deletion_refusal_keeps_the_variable(
+    deletion_registry, client: AsyncClient, generic_variable, logged_in_headers
+):
+    saved = (await client.post("api/v1/variables/", json=generic_variable, headers=logged_in_headers)).json()
+    post_ran = []
+
+    async def refuse(_context):
+        raise HTTPException(status_code=409, detail="in use")
+
+    async def post(context):
+        post_ran.append(context)
+
+    deletion_registry.register_pre_deletion_hook("variable", refuse)
+    deletion_registry.register_post_deletion_hook("variable", post)
+    response = await client.delete(f"api/v1/variables/{saved['id']}", headers=logged_in_headers)
+    await deletion_registry.wait_for_post_deletion_runs()
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    listed = await client.get("api/v1/variables/", headers=logged_in_headers)
+    assert generic_variable["name"] in [item["name"] for item in listed.json()]
+    assert post_ran == []
+
+
+@pytest.mark.usefixtures("active_user")
 async def test_delete_variable__not_found(client: AsyncClient, logged_in_headers):
     # A missing variable is a 404 (UUID privacy), consistent with PATCH and with
     # the share-aware deny_to_404 path — not a 500.
@@ -524,9 +585,8 @@ async def test_create_variable__ollama_base_url_validation_success(client: Async
     }
 
     # Mock successful Ollama API call
-    with mock.patch("requests.get") as mock_get:
-        mock_get.return_value.status_code = 200
-        mock_get.return_value.json.return_value = {"models": []}
+    ok = Response(200, json={"models": []}, request=Request("GET", "http://localhost:11434/api/tags"))
+    with mock.patch("lfx.base.models.unified_models.credentials.ssrf_safe_httpx_get", return_value=ok) as mock_get:
         response = await client.post("api/v1/variables/", json=ollama_variable, headers=logged_in_headers)
         result = response.json()
 
@@ -551,13 +611,8 @@ async def test_create_variable__ollama_base_url_validation_failure(client: Async
         "default_fields": [],
     }
 
-    # Keep DNS deterministic so SSRF validation reaches the mocked Ollama API call.
-    public_address = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 0))]
-    with (
-        mock.patch("socket.getaddrinfo", return_value=public_address),
-        mock.patch("requests.get") as mock_get,
-    ):
-        mock_get.return_value.status_code = 404
+    missing = Response(404, request=Request("GET", "http://invalid-url/api/tags"))
+    with mock.patch("lfx.base.models.unified_models.credentials.ssrf_safe_httpx_get", return_value=missing) as mock_get:
         response = await client.post("api/v1/variables/", json=ollama_variable, headers=logged_in_headers)
         result = response.json()
 
@@ -1096,4 +1151,4 @@ async def test_a_provider_key_that_no_longer_decrypts_can_be_replaced(client: As
 
     assert replaced.status_code == status.HTTP_200_OK, replaced.text
     validated.assert_called_once()
-    assert validated.call_args.args[1]["OPENAI_API_KEY"] == "sk-new-key"
+    assert validated.call_args.args[1]["OPENAI_API_KEY"] == "sk-new-key"  # pragma: allowlist secret

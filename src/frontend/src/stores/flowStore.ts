@@ -144,6 +144,10 @@ function retiredComponentMessage(component: ComponentsToUpdateType): string {
   );
 }
 
+// Tracks controllers for every build that has passed synchronous validation
+// and not yet finished so stopBuilding() cancels overlapping builds too.
+const activeBuildControllers = new Set<AbortController>();
+
 // this is our useStore hook that we can use in our components to get parts of the store and call actions
 const useFlowStore = create<FlowStoreType>((set, get) => ({
   playgroundPage: false,
@@ -191,8 +195,8 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
   updateComponentsToUpdate: (nodes, edges = get().edges) => {
     const outdatedNodes: ComponentsToUpdateType[] = [];
     const templates = useTypesStore.getState().templates;
-    const allowCustomComponents =
-      useUtilityStore.getState().allowCustomComponents;
+    const { allowCustomComponents, retiredComponents } =
+      useUtilityStore.getState();
     const fieldsByEdges = new Map<
       EdgeType[],
       ReturnType<typeof connectedFieldsByNode>
@@ -216,6 +220,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
           connectedFields && fields !== null
             ? (fields ?? new Set())
             : undefined,
+          retiredComponents?.[node.data.type],
         );
         if (
           codeValidity &&
@@ -254,6 +259,10 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
   buildingSessionId: null,
   stopBuilding: () => {
     get().buildController.abort();
+    for (const controller of activeBuildControllers) {
+      controller.abort();
+    }
+    activeBuildControllers.clear();
     get().updateEdgesRunningByNodes(
       get().nodes.map((n) => n.id),
       false,
@@ -1068,173 +1077,217 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       throw new Error("Invalid components");
     }
 
-    // Wait for any in-progress component updates (e.g. user clicked "Update"
-    // then immediately clicked "Run") before checking outdated state.
-    await waitForNodeUpdates();
-
-    // Recalculate from current nodes.
-    // Unknown code-bearing types always block in restricted mode; known drift only blocks when
-    // the server-side trusted-code substitution policy is disabled.
-    get().updateComponentsToUpdate(get().nodes);
-    const {
-      allowCustomComponents,
-      substituteOutdatedComponentCode,
-      blockedComponentTypes,
-    } = useUtilityStore.getState();
-    // A missing template is the normal state of a user-authored custom
-    // component when those are allowed, so it only stops a run under
-    // restricted mode or when the policy names this component.
-    const stopsExecution = (component: { type?: string }) =>
-      blockedStopsExecution(
-        allowCustomComponents,
-        blockedComponentTypes,
-        component.type,
-      );
-    // A partial build only executes its own subgraph, so only that subgraph can
-    // block it. componentsToUpdate stays whole-flow for the update banner.
-    const validatedNodeIds = new Set(
-      Array.from(walkFlowNodes(nodesToValidate), ({ node }) => node.id),
-    );
-    const componentsToPreflight = get().componentsToUpdate.filter((component) =>
-      validatedNodeIds.has(component.id),
-    );
-    // A cold shareable Playground intentionally has no component-template registry, so it cannot
-    // distinguish a known server component from an unknown custom type. Its public endpoint owns
-    // that decision and sanitizes the stored graph before execution. Keep this client preflight
-    // for editor runs, where the template registry is loaded and its classification is reliable.
-    if (!get().playgroundPage && componentsToPreflight.length > 0) {
-      // A missing template blocks the run either way. Outdated components are
-      // only enforced in restricted mode, as before. A retired component fails
-      // when the flow runs in every mode, whether or not its code is current.
-      const blockedComponents = componentsToPreflight.filter(
-        (component) => component.blocked && stopsExecution(component),
-      );
-      // A retired component has no update to take, so it is named with its replacement.
-      const retiredComponents = componentsToPreflight.filter(
-        (component) => component.retired,
-      );
-      const outdatedComponents =
-        substituteOutdatedComponentCode || allowCustomComponents
-          ? []
-          : componentsToPreflight.filter(
-              (component) => component.outdated && !component.retired,
-            );
-      const mustBlockBuild =
-        blockedComponents.length > 0 ||
-        outdatedComponents.length > 0 ||
-        retiredComponents.length > 0;
-      if (mustBlockBuild) {
-        const errorList: string[] = [];
-
-        if (blockedComponents.length > 0) {
-          const names = blockedComponents
-            .map((component) => component.display_name ?? component.id)
-            .join(", ");
-          errorList.push(
-            allowCustomComponents
-              ? `The following components are no longer available in the approved catalog: ${names}`
-              : `The following custom components cannot run while custom components are disabled: ${names}`,
-          );
-        }
-
-        if (outdatedComponents.length > 0) {
-          errorList.push(
-            `The following components are outdated and must be updated: ${outdatedComponents
-              .map((component) => component.display_name ?? component.id)
-              .join(", ")}`,
-          );
-        }
-
-        errorList.push(...retiredComponents.map(retiredComponentMessage));
-
-        const blockedTitle = allowCustomComponents
-          ? "Components disabled by an administrator must be removed before building"
-          : "Custom components are blocked while custom components are disabled";
-        const outdatedTitle = i18n.t(
-          outdatedComponents.length > 0
-            ? "errors.outdatedComponents"
-            : "errors.retiredComponents",
-        );
-        const outdatedBuildTitle = i18n.t(
-          outdatedComponents.length > 0
-            ? "errors.outdatedComponentsBeforeBuilding"
-            : "errors.retiredComponentsBeforeBuilding",
-        );
-
-        setErrorData({
-          title:
-            blockedComponents.length > 0 ? blockedTitle : outdatedBuildTitle,
-          list: errorList,
-        });
-        get().setIsBuilding(false);
-        throw new Error(
-          blockedComponents.length > 0 ? blockedTitle : outdatedTitle,
-        );
-      }
-    }
-
-    // One AbortController per build so stopBuilding cancels only the in-flight run;
-    // the signal reaches runFlowAGUI so Stop aborts the actual SSE request.
+    // Register after synchronous validation so an overlapping invalid build
+    // cannot replace an in-flight build's controller, while still covering
+    // waitForNodeUpdates() before the first yield after setIsBuilding(true).
+    const previousBuildController = get().buildController;
     const buildController = new AbortController();
+    activeBuildControllers.add(buildController);
     get().setBuildController(buildController);
 
-    // Playground runs are namespaced by visitor id so unsaved tweaks run as the user sees them.
-    let buildingFlowId = currentFlow!.id;
-    if (get().playgroundPage) {
-      const authState = useAuthStore.getState();
-      const authenticatedVisitorId =
-        authState.isAuthenticated && authState.autoLogin === false
-          ? authState.userData?.id
-          : undefined;
-      const visitorId =
-        authenticatedVisitorId ?? useUtilityStore.getState().clientId;
-      const principalType = authenticatedVisitorId ? "user" : "client";
-      buildingFlowId = uuidv5(
-        `${principalType}:${visitorId}_${currentFlow!.id}`,
-        uuidv5.DNS,
+    try {
+      // Wait for any in-progress component updates (e.g. user clicked "Update"
+      // then immediately clicked "Run") before checking outdated state.
+      await waitForNodeUpdates();
+      if (buildController.signal.aborted) return;
+
+      // Recalculate from current nodes.
+      // Unknown code-bearing types always block in restricted mode; known drift only blocks when
+      // the server-side trusted-code substitution policy is disabled.
+      get().updateComponentsToUpdate(get().nodes);
+      const {
+        allowCustomComponents,
+        substituteOutdatedComponentCode,
+        blockedComponentTypes,
+      } = useUtilityStore.getState();
+      // A missing template is the normal state of a user-authored custom
+      // component when those are allowed, so it only stops a run under
+      // restricted mode or when the policy names this component.
+      const stopsExecution = (component: { type?: string }) =>
+        blockedStopsExecution(
+          allowCustomComponents,
+          blockedComponentTypes,
+          component.type,
+        );
+      // A partial build only executes its own subgraph, so only that subgraph can
+      // block it. componentsToUpdate stays whole-flow for the update banner.
+      const validatedNodeIds = new Set(
+        Array.from(walkFlowNodes(nodesToValidate), ({ node }) => node.id),
       );
+      const componentsToPreflight = get().componentsToUpdate.filter(
+        (component) => validatedNodeIds.has(component.id),
+      );
+      // A cold shareable Playground intentionally has no component-template registry, so it cannot
+      // distinguish a known server component from an unknown custom type. Its public endpoint owns
+      // that decision and sanitizes the stored graph before execution. Keep this client preflight
+      // for editor runs, where the template registry is loaded and its classification is reliable.
+      if (!get().playgroundPage && componentsToPreflight.length > 0) {
+        // A missing template blocks the run either way. Outdated components are
+        // only enforced in restricted mode, as before. A retired component fails
+        // when the flow runs in every mode, whether or not its code is current.
+        const blockedComponents = componentsToPreflight.filter(
+          (component) => component.blocked && stopsExecution(component),
+        );
+        // A retired component has no update to take, so it is named with its replacement.
+        const retiredComponents = componentsToPreflight.filter(
+          (component) => component.retired,
+        );
+        const outdatedComponents =
+          substituteOutdatedComponentCode || allowCustomComponents
+            ? []
+            : componentsToPreflight.filter(
+                (component) => component.outdated && !component.retired,
+              );
+        const mustBlockBuild =
+          blockedComponents.length > 0 ||
+          outdatedComponents.length > 0 ||
+          retiredComponents.length > 0;
+        if (mustBlockBuild) {
+          const errorList: string[] = [];
+
+          if (blockedComponents.length > 0) {
+            const names = blockedComponents
+              .map((component) => component.display_name ?? component.id)
+              .join(", ");
+            errorList.push(
+              allowCustomComponents
+                ? `The following components are no longer available in the approved catalog: ${names}`
+                : `The following custom components cannot run while custom components are disabled: ${names}`,
+            );
+          }
+
+          if (outdatedComponents.length > 0) {
+            errorList.push(
+              `The following components are outdated and must be updated: ${outdatedComponents
+                .map((component) => component.display_name ?? component.id)
+                .join(", ")}`,
+            );
+          }
+
+          errorList.push(...retiredComponents.map(retiredComponentMessage));
+
+          const blockedTitle = allowCustomComponents
+            ? "Components disabled by an administrator must be removed before building"
+            : "Custom components are blocked while custom components are disabled";
+          const outdatedTitle = i18n.t(
+            outdatedComponents.length > 0
+              ? "errors.outdatedComponents"
+              : "errors.retiredComponents",
+          );
+          const outdatedBuildTitle = i18n.t(
+            outdatedComponents.length > 0
+              ? "errors.outdatedComponentsBeforeBuilding"
+              : "errors.retiredComponentsBeforeBuilding",
+          );
+
+          setErrorData({
+            title:
+              blockedComponents.length > 0 ? blockedTitle : outdatedBuildTitle,
+            list: errorList,
+          });
+          if (get().buildController === buildController) {
+            get().setBuildController(previousBuildController);
+          }
+          get().setIsBuilding(false);
+          throw new Error(
+            blockedComponents.length > 0 ? blockedTitle : outdatedTitle,
+          );
+        }
+      }
+
+      // Playground runs are namespaced by visitor id so unsaved tweaks run as the user sees them.
+      let buildingFlowId = currentFlow!.id;
+      if (get().playgroundPage) {
+        const authState = useAuthStore.getState();
+        const authenticatedVisitorId =
+          authState.isAuthenticated && authState.autoLogin === false
+            ? authState.userData?.id
+            : undefined;
+        const visitorId =
+          authenticatedVisitorId ?? useUtilityStore.getState().clientId;
+        const principalType = authenticatedVisitorId ? "user" : "client";
+        buildingFlowId = uuidv5(
+          `${principalType}:${visitorId}_${currentFlow!.id}`,
+          uuidv5.DNS,
+        );
+      }
+      get().setBuildingSession(buildingFlowId, session ?? null);
+
+      // Only the durable background path supports a mid-run pause/resume.
+      const runArgs = {
+        flowId: currentFlow!.id,
+        message: input_value,
+        threadId: session,
+        startComponentId: startNodeId,
+        stopComponentId: stopNodeId,
+        flowData: { nodes: get().nodes, edges: get().edges },
+        files,
+        signal: buildController.signal,
+        silent,
+        onUserMessage,
+      };
+      const canSuspend = get().nodes.some((node) => {
+        if (node.data?.type === "HumanInput") return true;
+        const rows = node.data?.node?.template?.tools_metadata?.value;
+        return (
+          Array.isArray(rows) &&
+          rows.some((row) => (row?.approval_actions?.length ?? 0) > 0)
+        );
+      });
+      if (!canSuspend) {
+        await runFlowAGUI(runArgs);
+      } else if (!get().playgroundPage) {
+        await runFlowHITL(runArgs);
+      } else {
+        // The shareable playground has no public background run. Only the signed-in owner
+        // may use the authenticated one: a visitor's run would land in the owner's history.
+        const refuse = () => {
+          const message = i18n.t("humanInput.sharedPlaygroundUnsupported");
+          get().setBuildInfo({ error: [message], success: false });
+          get().setIsBuilding(false);
+          // Not every playground chat renders buildInfo errors, so alert here too.
+          useAlertStore.getState().setErrorData({ title: message });
+        };
+        const { isAuthenticated, userData } = useAuthStore.getState();
+        const isOwner =
+          isAuthenticated &&
+          !!userData?.id &&
+          userData.id === currentFlow?.user_id;
+        if (!isOwner) {
+          refuse();
+        } else {
+          try {
+            await runFlowHITL({ ...runArgs, messageFlowId: buildingFlowId });
+          } catch (error) {
+            const status = (error as { response?: { status?: number } })
+              ?.response?.status;
+            if (status !== 401 && status !== 403 && status !== 404) throw error;
+            refuse();
+          }
+        }
+      }
+
+      // Invalidate KB caches so a KnowledgeIngestion run surfaces updated stats on the
+      // next read; cheap when no subscribers are mounted (queries refetch only if read).
+      queryClient.invalidateQueries({ queryKey: ["useGetKnowledgeBases"] });
+      queryClient.invalidateQueries({ queryKey: ["useGetIngestionRuns"] });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetKnowledgeBaseChunks"],
+      });
+
+      // Mirror v1 build analytics: every attempt logs success/error. runFlowAGUI always
+      // resolves and writes failures into buildInfo; a null buildInfo counts as success.
+      const finalBuildInfo = get().buildInfo;
+      const hasError = finalBuildInfo?.success === false;
+      trackFlowBuild(currentFlow?.name ?? "Unknown", hasError, {
+        flowId: currentFlow?.id,
+        ...(hasError && finalBuildInfo?.error
+          ? { error: finalBuildInfo.error }
+          : {}),
+      });
+    } finally {
+      activeBuildControllers.delete(buildController);
     }
-    get().setBuildingSession(buildingFlowId, session ?? null);
-
-    // Only the durable background path supports a mid-run pause/resume.
-    const runArgs = {
-      flowId: currentFlow!.id,
-      message: input_value,
-      threadId: session,
-      startComponentId: startNodeId,
-      stopComponentId: stopNodeId,
-      flowData: { nodes: get().nodes, edges: get().edges },
-      files,
-      signal: buildController.signal,
-      silent,
-      onUserMessage,
-    };
-    const canSuspend = get().nodes.some((node) => {
-      if (node.data?.type === "HumanInput") return true;
-      const rows = node.data?.node?.template?.tools_metadata?.value;
-      return (
-        Array.isArray(rows) &&
-        rows.some((row) => (row?.approval_actions?.length ?? 0) > 0)
-      );
-    });
-    await (canSuspend ? runFlowHITL(runArgs) : runFlowAGUI(runArgs));
-
-    // Invalidate KB caches so a KnowledgeIngestion run surfaces updated stats on the
-    // next read; cheap when no subscribers are mounted (queries refetch only if read).
-    queryClient.invalidateQueries({ queryKey: ["useGetKnowledgeBases"] });
-    queryClient.invalidateQueries({ queryKey: ["useGetIngestionRuns"] });
-    queryClient.invalidateQueries({ queryKey: ["useGetKnowledgeBaseChunks"] });
-
-    // Mirror v1 build analytics: every attempt logs success/error. runFlowAGUI always
-    // resolves and writes failures into buildInfo; a null buildInfo counts as success.
-    const finalBuildInfo = get().buildInfo;
-    const hasError = finalBuildInfo?.success === false;
-    trackFlowBuild(currentFlow?.name ?? "Unknown", hasError, {
-      flowId: currentFlow?.id,
-      ...(hasError && finalBuildInfo?.error
-        ? { error: finalBuildInfo.error }
-        : {}),
-    });
   },
   getFlow: () => {
     return {
@@ -1388,6 +1441,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
     set({ currentBuildingNodeId: nodeIds });
   },
   resetFlowState: () => {
+    activeBuildControllers.clear();
     set({
       nodes: [],
       edges: [],
@@ -1631,6 +1685,13 @@ export function syncNoteTranslations(
     };
   });
   useFlowStore.setState({ nodes: updatedNodes });
+}
+
+// Playwright helpers flush autosave through this hook. Only dev and the Playwright CI build set it.
+if (import.meta.env.DEV || import.meta.env.PW_FRONTEND_BUILD) {
+  (
+    window as unknown as { __LANGFLOW_FLOW_STORE__?: typeof useFlowStore }
+  ).__LANGFLOW_FLOW_STORE__ = useFlowStore;
 }
 
 export default useFlowStore;

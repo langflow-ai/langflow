@@ -20,6 +20,8 @@ import pytest
 from fastapi import HTTPException
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.folder.model import Folder
+from langflow.services.database.models.user.model import User
+from langflow.services.database.models.variable.model import Variable
 from langflow.services.deployment_artifacts import (
     LFPKG_MEDIA_TYPE,
     EmptyProjectArtifactError,
@@ -28,9 +30,12 @@ from langflow.services.deployment_artifacts import (
     ProjectArtifactLimits,
     ProjectArtifactNotFoundError,
     ProjectArtifactRequiredConnection,
+    ProjectArtifactVariableBindingError,
     build_project_artifact,
     build_project_deployment_snapshot,
 )
+from langflow.services.deps import get_settings_service
+from langflow.services.variable.constants import GENERIC_TYPE
 
 MODULE = "langflow.services.deployment_artifacts.builder"
 FIXED_ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
@@ -473,7 +478,8 @@ async def test_cancelled_package_waits_for_archive_worker_before_releasing_capac
 
 
 @pytest.mark.asyncio
-async def test_build_project_artifact_scrubs_secret_fields_without_resolving_references() -> None:
+@pytest.mark.parametrize("field_name", ["password", "client_secret", "curl_input"])
+async def test_build_project_artifact_refuses_unbound_secret_fields(field_name: str) -> None:
     actor_id = uuid4()
     project_id = uuid4()
     project = Folder(id=project_id, name="Secrets", user_id=actor_id)
@@ -484,13 +490,15 @@ async def test_build_project_artifact_scrubs_secret_fields_without_resolving_ref
                 "data": {
                     "node": {
                         "template": {
-                            "password": {"name": "password", "password": True, "value": "raw-password"},
-                            "client_secret": {"name": "client_secret", "value": "raw-client-secret"},
-                            "headers": {
-                                "name": "headers",
-                                "value": {"Authorization": "Bearer raw-token", "safe": "kept"},
+                            field_name: {
+                                "name": field_name,
+                                "password": field_name == "password",
+                                "value": (
+                                    "curl https://example.test -H 'Authorization: fixture-value'"
+                                    if field_name == "curl_input"
+                                    else "fixture-value"
+                                ),
                             },
-                            "variable": {"name": "model", "value": "${MODEL_NAME}"},
                         }
                     }
                 }
@@ -501,18 +509,46 @@ async def test_build_project_artifact_scrubs_secret_fields_without_resolving_ref
     session = _session_with_flows([flow])
     user = SimpleNamespace(id=actor_id, is_superuser=False)
 
-    artifact, *_ = await _build_authorized(session=session, user=user, project=project)
+    with pytest.raises(ProjectArtifactVariableBindingError, match=rf"'{field_name}'.*holds a credential") as raised:
+        await _build_authorized(session=session, user=user, project=project)
+    assert "fixture-value" not in str(raised.value)
 
-    assert b"raw-password" not in artifact.content
-    assert b"raw-client-secret" not in artifact.content
-    assert b"raw-token" not in artifact.content
-    with zipfile.ZipFile(io.BytesIO(artifact.content)) as archive:
-        exported = json.loads(archive.read(f"flows/{flow.id}.json"))
-    template = exported["data"]["nodes"][0]["data"]["node"]["template"]
-    assert template["password"]["value"] is None
-    assert template["client_secret"]["value"] is None
-    assert template["headers"]["value"] == {"Authorization": None, "safe": "kept"}
-    assert template["variable"]["value"] == "${MODEL_NAME}"
+
+@pytest.mark.asyncio
+async def test_build_project_artifact_refuses_a_credential_it_would_drop() -> None:
+    """A literal credential the package cannot carry refuses the deploy and names the field.
+
+    Emptying it and reporting ready shipped a flow that called its API unauthenticated.
+    """
+    actor_id = uuid4()
+    project_id = uuid4()
+    project = Folder(id=project_id, name="Secrets", user_id=actor_id)
+    flow = _flow(owner_id=actor_id, project_id=project_id)
+    flow.data = {
+        "nodes": [
+            {
+                "id": "Cloudflare-1",
+                "data": {
+                    "node": {
+                        "template": {
+                            "headers": {
+                                "name": "headers",
+                                "type": "dict",
+                                "value": {"Authorization": "Bearer raw-token", "safe": "kept"},
+                            },
+                        }
+                    }
+                },
+            }
+        ],
+        "edges": [],
+    }
+    session = _session_with_flows([flow])
+    user = SimpleNamespace(id=actor_id, is_superuser=False)
+
+    with pytest.raises(ProjectArtifactError, match=r"'headers' on node 'Cloudflare-1'.*holds a credential") as raised:
+        await _build_authorized(session=session, user=user, project=project)
+    assert "raw-token" not in str(raised.value)
 
 
 @pytest.mark.asyncio
@@ -579,15 +615,12 @@ async def test_strict_snapshot_refuses_graph_changes_from_secret_scrubbing() -> 
     }
     user = SimpleNamespace(id=actor_id, is_superuser=False)
 
-    ordinary, *_ = await _build_authorized(session=_session_with_flows([flow]), user=user, project=project)
-    assert b"literal-secret" not in ordinary.content
-
     with (
         patch(f"{MODULE}.authorized_or_owner_scoped", new_callable=AsyncMock, return_value=project),
         patch(f"{MODULE}.ensure_project_permission", new_callable=AsyncMock),
         patch(f"{MODULE}.ensure_flows_permission", new_callable=AsyncMock),
         patch(f"{MODULE}._known_variable_names", new_callable=AsyncMock, return_value=frozenset()),
-        pytest.raises(ProjectArtifactError, match="cannot be safely captured"),
+        pytest.raises(ProjectArtifactVariableBindingError, match="holds a credential"),
     ):
         await build_project_artifact(
             _session_with_flows([flow]),
@@ -615,14 +648,8 @@ async def test_build_project_artifact_preserves_variable_references_and_lists_re
                                 "load_from_db": True,
                                 "value": "OPENAI_API_KEY",
                             },
-                            "password": {"name": "password", "password": True, "value": "raw-password"},
+                            "password": {"name": "password", "password": True, "value": None},
                             "endpoint": {"name": "endpoint", "load_from_db": True, "value": "MY_INTERNAL_API_URL"},
-                            "mislabeled": {
-                                "name": "token",
-                                "password": True,
-                                "load_from_db": True,
-                                "value": "raw-mislabeled-secret\nwith-newline",
-                            },
                         }
                     }
                 }
@@ -640,8 +667,6 @@ async def test_build_project_artifact_preserves_variable_references_and_lists_re
         known_variable_names=frozenset({"OPENAI_API_KEY", "MY_INTERNAL_API_URL"}),
     )
 
-    assert b"raw-password" not in artifact.content
-    assert b"raw-mislabeled-secret" not in artifact.content
     assert artifact.flows[0].required_variables == ("MY_INTERNAL_API_URL", "OPENAI_API_KEY")
     with zipfile.ZipFile(io.BytesIO(artifact.content)) as archive:
         exported = json.loads(archive.read(f"flows/{flow.id}.json"))
@@ -651,57 +676,39 @@ async def test_build_project_artifact_preserves_variable_references_and_lists_re
     assert template["api_key"]["load_from_db"] is True
     assert template["password"]["value"] is None
     assert template["endpoint"]["value"] == "MY_INTERNAL_API_URL"
-    assert template["mislabeled"]["value"] is None
     assert manifest["required_variables"] == ["MY_INTERNAL_API_URL", "OPENAI_API_KEY"]
     assert manifest["flows"][0]["required_variables"] == ["MY_INTERNAL_API_URL", "OPENAI_API_KEY"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("owner_has_variables", [False, True])
-async def test_build_project_artifact_scrubs_unknown_name_shaped_bindings(*, owner_has_variables: bool) -> None:
-    owner_id = uuid4()
-    caller_id = uuid4()
-    project = Folder(id=uuid4(), name="Owner bindings", user_id=owner_id)
-    flow = _flow(owner_id=owner_id, project_id=project.id)
-    fields = {
-        "api_key": {"name": "api_key", "password": True, "load_from_db": True, "value": "OWNER_KEY"},
-        "token": {"name": "token", "password": True, "load_from_db": True, "value": "STALE_SECRET"},
-        "endpoint": {"name": "endpoint", "load_from_db": True, "value": "CALLER_ONLY"},
-    }
-    flow.data = {"nodes": [{"data": {"node": {"template": fields}}}], "edges": []}
-    original = deepcopy(flow.data)
-    session = _session_with_flows([flow])
-    user = SimpleNamespace(id=caller_id, is_superuser=False)
-    variable_service = AsyncMock()
-    variable_service.list_variables.return_value = ["OWNER_KEY"] if owner_has_variables else []
-    with (
-        patch(f"{MODULE}.authorized_or_owner_scoped", new_callable=AsyncMock, return_value=project),
-        patch(f"{MODULE}.ensure_project_permission", new_callable=AsyncMock),
-        patch(f"{MODULE}.ensure_flows_permission", new_callable=AsyncMock),
-        patch(f"{MODULE}.get_variable_service", return_value=variable_service),
-    ):
-        artifact = await build_project_artifact(session, user, project.id)
+@pytest.mark.parametrize("typed", [False, True])
+async def test_project_artifact_resolves_saved_bindings_against_project_owner(async_session, monkeypatch, *, typed):
+    owner = User(username="project-owner", password=str(uuid4()))
+    editor = User(username="project-editor", password=str(uuid4()))
+    project = Folder(name="Owner bindings", user_id=owner.id)
+    flow = _flow(owner_id=owner.id, project_id=project.id, name="Report")
+    flow.last_modified_by = editor.id
+    field = {"name": "label", "load_from_db": True, "value": "DISPLAY_LABEL"}
+    flow.data = {"nodes": [{"data": {"node": {"template": {"label": field}}}}], "edges": []}
+    variable = Variable(user_id=editor.id, name="DISPLAY_LABEL", type=GENERIC_TYPE, value="Example")
+    async_session.add_all([owner, editor, project, flow, variable])
+    await async_session.commit()
+    monkeypatch.setattr(get_settings_service().settings, "deployment_typed_variables_enabled", typed)
 
+    with pytest.raises(ProjectArtifactVariableBindingError, match="Rebind field 'label' in flow 'Report'") as raised:
+        await build_project_artifact(async_session, owner, project.id)
+    assert "DISPLAY_LABEL" not in str(raised.value)
+    await async_session.refresh(flow)
+    assert flow.data["nodes"][0]["data"]["node"]["template"]["label"] == field
+
+    async_session.add(Variable(user_id=owner.id, name="DISPLAY_LABEL", type=GENERIC_TYPE, value="Owner label"))
+    await async_session.commit()
+    artifact = await build_project_artifact(async_session, owner, project.id)
     with zipfile.ZipFile(io.BytesIO(artifact.content)) as archive:
-        for name in archive.namelist():
-            content = archive.read(name)
-            assert b"STALE_SECRET" not in content
-            assert b"CALLER_ONLY" not in content
-            if not owner_has_variables:
-                assert b"OWNER_KEY" not in content
-        exported = json.loads(archive.read(f"flows/{flow.id}.json"))
         manifest = json.loads(archive.read("manifest.json"))
-    template = exported["data"]["nodes"][0]["data"]["node"]["template"]
-    assert template["api_key"]["value"] == ("OWNER_KEY" if owner_has_variables else None)
-    assert template["token"]["value"] is None
-    assert template["endpoint"]["value"] is None
-    expected_names = ["OWNER_KEY"] if owner_has_variables else []
-    assert manifest["required_variables"] == expected_names
-    assert manifest["flows"][0]["required_variables"] == expected_names
-    assert artifact.flows[0].required_variables == tuple(expected_names)
-    assert flow.data == original
-    variable_service.list_variables.assert_awaited_once_with(user_id=owner_id, session=session)
-    variable_service.get_variable.assert_not_awaited()
+        packaged = json.loads(archive.read(f"flows/{flow.id}.json"))
+    assert manifest["required_variables"] == manifest["flows"][0]["required_variables"] == ["DISPLAY_LABEL"]
+    assert packaged["data"]["nodes"][0]["data"]["node"]["template"]["label"] == field
 
 
 @pytest.mark.asyncio
@@ -737,7 +744,7 @@ async def test_strict_project_artifact_refuses_unknown_name_shaped_binding() -> 
         patch(f"{MODULE}.ensure_project_permission", new_callable=AsyncMock),
         patch(f"{MODULE}.ensure_flows_permission", new_callable=AsyncMock),
         patch(f"{MODULE}.get_variable_service", return_value=variable_service),
-        pytest.raises(ProjectArtifactError, match="cannot be safely captured"),
+        pytest.raises(ProjectArtifactError, match="Rebind field 'api_key'"),
     ):
         await build_project_artifact(session, user, project.id, strict_snapshot=True)
 
@@ -972,7 +979,7 @@ def test_secret_scrub_uses_bounded_memory_for_wide_deep_structured_value() -> No
                         "data": {
                             "node": {
                                 "template": {
-                                    "malformed": {"name": None, "password": True, "value": "retained"},
+                                    "malformed": {"name": None, "password": True, "value": None},
                                 }
                             }
                         }
@@ -1025,7 +1032,7 @@ def test_normalized_flow_bytes_does_not_mutate_shared_flow_data() -> None:
                 "data": {
                     "node": {
                         "template": {
-                            "password": {"name": "password", "password": True, "value": "raw-password"},
+                            "password": {"name": "password", "password": True, "value": None},
                         }
                     }
                 },

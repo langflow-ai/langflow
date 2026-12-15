@@ -14,6 +14,8 @@ For example, you can make sure agent flows use the appropriate tools to respond 
 
 The **Playground** allows you to quickly iterate over your flow's logic and behavior, making it easier to prototype and refine your applications.
 
+To replay a saved set of inputs and score every answer, see [Evaluate flows](./evaluations).
+
 ## Run a flow in the Playground
 
 To run a flow in the **Playground**, open the flow, and then click <Icon name="Play" aria-hidden="true"/> **Playground**.
@@ -34,6 +36,27 @@ For flows that require another type of input, such as a webhook event, file uplo
 ![Playground window](/img/playground.png)
 
 For technical details about how the **Playground** works, see [Monitor endpoints](/api-monitor).
+
+### Display math in chat
+
+Chat messages render LaTeX math written with these delimiters:
+
+| Delimiters | Renders as |
+|------------|------------|
+| `$$x^2$$` within a sentence | An inline formula. |
+| `$$x^2$$` alone on its own line, or `$$` on the lines before and after the formula | A display equation. |
+| `\(x^2\)` | An inline formula. |
+| `\[x^2\]` | A display equation. Inside a table cell or heading, an inline formula. |
+
+For example, this message renders as a display equation:
+
+```text
+$$
+\frac{1}{2}
+$$
+```
+
+Single-dollar delimiters are treated as ordinary text, so prices such as `$5 and $10` and text such as `$E=mc^2$` stay as written. To show a delimiter as text, escape its backslash, as in `\\(`. Inline code and fenced code blocks with other language tags remain literal. Fenced code blocks tagged `math` render as display equations.
 
 ### Review agent logic
 

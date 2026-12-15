@@ -16,6 +16,7 @@ else:
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CRYPTOGRAPHY_FLOOR = Version("50.0.0")
+WORKSPACE_CRYPTOGRAPHY_FLOOR = Version("50.0.2")
 LANGCHAIN_LITELLM_COMPAT_VERSION = Version("0.5.1")
 
 PACKAGE_MANIFESTS = {
@@ -65,13 +66,15 @@ def test_published_core_packages_require_patched_cryptography() -> None:
         assert _requires_at_least(cryptography[0], CRYPTOGRAPHY_FLOOR)
 
 
-def test_uv_overrides_enforce_the_security_floor_and_compatibility_valve() -> None:
-    """Universal uv resolution must not retain a vulnerable or incompatible fork."""
-    overrides = _load_toml(REPO_ROOT / "pyproject.toml")["tool"]["uv"]["override-dependencies"]
+def test_uv_enforces_the_security_floor_and_compatibility_pin() -> None:
+    """The workspace floor must preserve downstream version bounds."""
+    uv_settings = _load_toml(REPO_ROOT / "pyproject.toml")["tool"]["uv"]
+    overrides = uv_settings["override-dependencies"]
 
-    cryptography = _requirements(overrides, "cryptography")
+    cryptography = _requirements(uv_settings["constraint-dependencies"], "cryptography")
     assert len(cryptography) == 1
-    assert _requires_at_least(cryptography[0], CRYPTOGRAPHY_FLOOR)
+    assert _requires_at_least(cryptography[0], WORKSPACE_CRYPTOGRAPHY_FLOOR)
+    assert not _requirements(overrides, "cryptography")
 
     langchain_litellm = _requirements(overrides, "langchain-litellm")
     assert len(langchain_litellm) == 1
@@ -130,5 +133,5 @@ def test_lock_contains_only_patched_cryptography_and_explicit_compat_release() -
     }
 
     assert cryptography_versions
-    assert min(cryptography_versions) >= CRYPTOGRAPHY_FLOOR
+    assert min(cryptography_versions) >= WORKSPACE_CRYPTOGRAPHY_FLOOR
     assert langchain_litellm_versions == {LANGCHAIN_LITELLM_COMPAT_VERSION}
