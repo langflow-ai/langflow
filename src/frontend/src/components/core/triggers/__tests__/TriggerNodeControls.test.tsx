@@ -248,9 +248,9 @@ describe("TriggerNodeControls", () => {
     render(<TriggerNodeControls nodeId="n1" />);
 
     expect(
-      screen.getByText(/Inbound Webhook has its own URL/),
+      screen.getByText(/Send signed requests to this URL/),
     ).toHaveTextContent(
-      "Inbound Webhook has its own URL for signed requests. Webhook uses the flow’s webhook URL.",
+      "Send signed requests to this URL. Use the signing secret to sign the request body.",
     );
     expect(screen.getByLabelText("Endpoint URL")).toHaveValue(
       "https://example.com/trigger",
@@ -265,7 +265,7 @@ describe("TriggerNodeControls", () => {
     mockConnections = [connection(true)];
     render(<TriggerNodeControls nodeId="n1" />);
 
-    expect(screen.queryByText(/Inbound Webhook has its own URL/)).toBeNull();
+    expect(screen.queryByText(/Send signed requests to this URL/)).toBeNull();
     expect(screen.getByText(/runs the flow automatically/)).toHaveTextContent(
       "Open the status badge to sample the next real event.",
     );

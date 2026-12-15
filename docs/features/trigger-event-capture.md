@@ -4,6 +4,16 @@ A builder can listen for one real event on a trigger while building its flow. Th
 
 This note covers the backend (the capture table, four routes, the dispatcher hook, and the capability answers) and the frontend (the node control, the badge, and the events drawer). It also covers sample-only mode, which lets a builder listen on a trigger that is not on without running the flow.
 
+## Webhook modes
+
+Add **Webhook** from **Input & Output**. By default, the sender uses the flow's webhook URL and a Langflow API key. Turn on **Signed requests** and save the flow to create a pending trigger. Create a signing secret and point the sender at the trigger URL. Use **Enabled** for automatic runs or **Listen for test event** to capture a sample.
+
+The Webhook node keeps the same JSON output in both modes. For example, a Parser that reads `{order}` still works after the switch. The event inspector shows the full event, including the request body under `payload.delivery`.
+
+Turning off **Signed requests** and saving pauses the trigger and restores the flow URL for this node. Turning signing back on reuses the trigger and its history. The owner must enable it again to resume automatic runs.
+
+Existing **Inbound Webhook** nodes keep their Event output, including the event metadata. The editor keeps their template available to load saved flows and omits it from the sidebar when Webhook supports signing.
+
 ## Behavior
 
 A capture is a listening window on one trigger. It opens in one of two modes, chosen by the trigger's state when the builder starts listening:

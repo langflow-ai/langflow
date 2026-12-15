@@ -1708,7 +1708,10 @@ export function validateSelection(
   // A grouped trigger is not reconciled, so its schedule or endpoint would stop.
   if (
     clonedSelection.nodes.some((node) =>
-      isTriggerComponent((node.data as NodeDataType).node),
+      isTriggerComponent(
+        (node.data as NodeDataType).node,
+        (node.data as NodeDataType).type,
+      ),
     )
   ) {
     errorsArray.push(i18n.t("errors.groupTriggerSelection"));

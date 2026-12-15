@@ -787,7 +787,7 @@ function GenericNode({
                 shownOutputs={shownOutputs}
                 showHiddenOutputs={showHiddenOutputs}
               />{" "}
-              {ENABLE_TRIGGERS && isTriggerComponent(data.node) && (
+              {ENABLE_TRIGGERS && isTriggerComponent(data.node, data.type) && (
                 <TriggerNodeControls nodeId={data.id} />
               )}
               <div

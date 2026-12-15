@@ -8,14 +8,25 @@ def get_webhook_component_in_flow(flow_data: dict):
     return next(iter(get_all_webhook_components_in_flow(flow_data)), None)
 
 
-def get_all_webhook_components_in_flow(flow_data: dict | None):
-    """Get all webhook components in flow data.
+def is_signed_webhook(node_data: dict) -> bool:
+    """Only an explicit opt-in on a Webhook node uses the signed trigger route."""
+    if node_data.get("type") != "Webhook":
+        return False
+    node = node_data.get("node")
+    template = node.get("template") if isinstance(node, dict) else None
+    field = template.get("signed_requests") if isinstance(template, dict) else None
+    return isinstance(field, dict) and field.get("value") is True
 
-    Matches the node type, not the id: trigger node ids, such as InboundWebhookTrigger-..., contain "Webhook" too.
-    """
+
+def get_all_webhook_components_in_flow(flow_data: dict | None):
+    """Return only Webhook nodes served by the flow's API-key endpoint."""
     if not flow_data:
         return []
-    return [node for node in flow_data.get("nodes", []) if (node.get("data") or {}).get("type") == "Webhook"]
+    return [
+        node
+        for node in flow_data.get("nodes", [])
+        if (data := node.get("data") or {}).get("type") == "Webhook" and not is_signed_webhook(data)
+    ]
 
 
 def get_components_versions(flow: Flow):

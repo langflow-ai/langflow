@@ -27,7 +27,7 @@ test.describe("Listen for a test event", () => {
         timeout: 10_000,
       });
       await expect(listen).toContainText("runs the flow automatically");
-      await expect(node).toContainText("Webhook uses the flow’s webhook URL");
+      await expect(node).toContainText("Send signed requests to this URL");
       await expect(node.getByTestId("trigger-node-listen")).toHaveCount(0);
       await startListening(node);
 
@@ -110,7 +110,7 @@ test.describe("Listen for a test event", () => {
       await node.getByTestId("trigger-node-badge").click();
       await send.click();
       await expect(
-        page.getByText("Sent a test event to Inbound Webhook"),
+        page.getByText("Sent a test event to Webhook"),
       ).toBeVisible();
       await popover.getByTestId("trigger-node-events").click();
 
