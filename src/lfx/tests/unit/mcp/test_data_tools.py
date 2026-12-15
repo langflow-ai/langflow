@@ -169,11 +169,11 @@ async def test_app_data_is_refused_when_the_home_is_spelled_in_another_unicode_f
 
     from lfx.mcp.tools.files import upload_file
 
-    home = tmp_path / unicodedata.normalize("NFC", "joão")
+    home = tmp_path / unicodedata.normalize("NFC", "zoë")
     target = home / "Library" / "Cookies"
     target.mkdir(parents=True)
     (target / "Cookies").write_text("session", encoding="utf-8")
-    other_spelling = tmp_path / unicodedata.normalize("NFD", "joão") / "Library" / "Cookies" / "Cookies"
+    other_spelling = tmp_path / unicodedata.normalize("NFD", "zoë") / "Library" / "Cookies" / "Cookies"
     if not other_spelling.exists():
         pytest.skip("this filesystem keeps NFC and NFD names apart")
     monkeypatch.setattr(Path, "home", lambda: home)
@@ -318,10 +318,10 @@ async def test_list_files_matches_the_name_with_its_extension_in_any_unicode_for
 
     from lfx.mcp.tools.files import list_files
 
-    nfd_name = unicodedata.normalize("NFD", "relatório")
+    nfd_name = unicodedata.normalize("NFD", "résumé")
     fake.on("GET", FILES_API, [{"id": "a", "name": nfd_name, "path": f"user-1/{nfd_name}.md"}])
     async with client_scope(fake):
-        result = await list_files(query=unicodedata.normalize("NFC", "Relatório.md"))
+        result = await list_files(query=unicodedata.normalize("NFC", "Résumé.md"))
 
     assert [f["file_id"] for f in result["files"]] == ["a"]
 
@@ -397,11 +397,11 @@ async def test_a_tiny_read_window_still_recognizes_a_binary_file(fake: FakeLangf
 async def test_read_file_decodes_text_with_a_byte_order_mark(fake: FakeLangflow, encoding: str) -> None:
     from lfx.mcp.tools.files import read_file
 
-    fake.on("GET", f"{FILES_API}/{FILE}", ("São Paulo;42\r\n".encode(encoding), "text/plain"))
+    fake.on("GET", f"{FILES_API}/{FILE}", ("Café;42\r\n".encode(encoding), "text/plain"))
     async with client_scope(fake):
         result = await read_file(FILE)
 
-    assert result["text"] == "São Paulo;42\r\n"
+    assert result["text"] == "Café;42\r\n"
 
 
 async def test_create_knowledge_base_ingests_uploaded_files(fake: FakeLangflow) -> None:
