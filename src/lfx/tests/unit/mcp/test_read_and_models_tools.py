@@ -154,6 +154,18 @@ async def test_list_models_reads_the_map_of_the_requested_model_type(fake: FakeL
     assert _names(result, "Untracked") == ["kept"]
 
 
+async def test_list_models_keeps_every_configured_embedding_model(fake: FakeLangflow) -> None:
+    """The server marks embedding models off by default, and a knowledge base accepts any configured one."""
+    from lfx.mcp.tools.catalog import list_models
+
+    fake.on("GET", "/models", [_provider("OpenAI", "text-embedding-3-small")])
+    fake.on("GET", ENABLED_MODELS, _switches({"OpenAI": {"text-embedding-3-small": False}}, model_type="embeddings"))
+    async with client_scope(fake):
+        result = await list_models(model_type="embeddings")
+
+    assert _names(result, "OpenAI") == ["text-embedding-3-small"]
+
+
 async def test_list_models_lists_every_model_of_a_provider_not_set_up_yet(fake: FakeLangflow) -> None:
     from lfx.mcp.tools.catalog import list_models
 

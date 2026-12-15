@@ -32,6 +32,9 @@ def _provider_switches(enabled: dict[str, Any] | None, entry: dict[str, Any], mo
     """
     if not enabled or not entry.get("is_configured"):
         return None
+    # The server marks embedding models off by default, while a knowledge base accepts any configured one.
+    if model_type != "llm":
+        return None
     provider = entry.get("provider")
     typed = (enabled.get("enabled_models_by_type") or {}).get(provider)
     if typed is not None:

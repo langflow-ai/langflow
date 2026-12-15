@@ -182,7 +182,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 | `list_flow_versions` | core | `GET /api/v1/flows/{id}`, `GET .../versions/` | read-only |
 | `restore_flow_version` | core | `POST .../versions/{vid}/activate` with `If-Match` | destructive |
 | `get_flow_trace` | core | `GET /api/v1/monitor/traces`, `GET .../{trace_id}`; `GET /flows/{id}` when the flow has no traces or a run carries an Assistant run name | read-only |
-| `list_models` | core | `GET /api/v1/models`, `GET /api/v1/models/enabled_models` (drops models the user turned off) | read-only |
+| `list_models` | core | `GET /api/v1/models`, `GET /api/v1/models/enabled_models` (drops language models the user turned off) | read-only |
 | `list_variable_names` | core | `GET /api/v1/variables/` (values dropped) | read-only |
 | `upload_file` | data | `GET /api/v1/config`, `POST /api/v2/files`; attach: `GET`/`PATCH /flows/{id}` | write |
 | `list_files` | data | `GET /api/v2/files` | read-only |
