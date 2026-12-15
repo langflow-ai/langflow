@@ -71,7 +71,9 @@ class ComponentStructuredTool(StructuredTool):
         component = self._component
         if component is None:
             return
-        graph = getattr(component, "graph", None)
+        # Agent Tool Catalog tools have no node; the Agent's node and the row id locate their saved settings.
+        owner, catalog_row_id = getattr(component, "_tool_catalog_owner", (component, None))
+        graph = getattr(owner, "graph", None)
         if not isinstance(graph, Graph):
             return
         auth = get_auth_service()
@@ -84,14 +86,17 @@ class ComponentStructuredTool(StructuredTool):
             raise ToolException(msg) from exc
         if not graph.flow_id or not graph.runs_stored_flow:
             return
+        # Only catalog calls pass the row id, so auth services without the parameter keep serving wired tools.
+        catalog_kwargs = {"catalog_row_id": catalog_row_id} if catalog_row_id else {}
         try:
             await auth.validate_tool_call(
                 flow_id=str(graph.source_flow_id or graph.flow_id),
-                component_id=component.get_id(),
+                component_id=owner.get_id(),
                 tool_tag=self._policy_tag,
                 tool_name=self._policy_name,
                 approval_actions=self._approval_actions,
                 metadata_configured=self._metadata_configured,
+                **catalog_kwargs,
             )
         except Exception as exc:
             msg = "Tool settings changed or are unavailable. Start a new run before calling this tool."
@@ -402,9 +407,17 @@ def _instance_suffix(tool: BaseTool, position: int) -> str:
     Falls back to the tool's position for tools built outside
     ``ComponentToolkit``, which carry no source component.
     """
-    source_id = (getattr(tool, "metadata", None) or {}).get("source_id")
-    slug = re.sub(r"[^a-zA-Z0-9_]", "_", str(source_id or "")).strip("_")
+    slug = _slug(str((getattr(tool, "metadata", None) or {}).get("source_id") or ""))
     return slug[-_MAX_INSTANCE_SUFFIX_LENGTH:] if slug else str(position)
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_]", "_", text).strip("_")
+
+
+def _instance_label(tool: BaseTool) -> str:
+    """Return the user-facing label of the copy a tool runs (node display name or catalog row label)."""
+    return str((getattr(tool, "metadata", None) or {}).get("source_label") or "").strip()
 
 
 def _rename_tool(tool: BaseTool, name: str) -> None:
@@ -436,20 +449,30 @@ def disambiguate_tool_names(tools: list[BaseTool]) -> list[BaseTool]:
     itself, since ``update_tools_metadata`` keeps only the tools it finds in
     that metadata.
 
+    A clashing tool is named after its copy's label (wired node display name or
+    catalog row label), and the label is added to its description, so the model
+    can tell the copies apart. Copies whose labels also clash, or that have none,
+    keep the instance suffix.
+
     Renamed tools are shallow copies so other consumers keep their original
     names, while each copy still executes against the same component instance.
+    Policy checks keep the build-time name captured before the rename.
     """
     named = [(position, tool) for position, tool in enumerate(tools) if isinstance(tool, BaseTool)]
     duplicated = {name for name, count in Counter(tool.name for _, tool in named).items() if count > 1}
     if not duplicated:
         return tools
 
+    label_counts = Counter((tool.name, _slug(_instance_label(tool))) for _, tool in named if tool.name in duplicated)
     resolved = list(tools)
     taken = {tool.name for _, tool in named}
     for position, tool in named:
         if tool.name not in duplicated:
             continue
-        suffix = _instance_suffix(tool, position + 1)
+        label = _instance_label(tool)
+        label_slug = _slug(label)
+        use_label = bool(label_slug) and label_counts[(tool.name, label_slug)] == 1
+        suffix = label_slug[:_MAX_INSTANCE_SUFFIX_LENGTH] if use_label else _instance_suffix(tool, position + 1)
         base = _format_tool_name(tool.name)[: _MAX_TOOL_NAME_LENGTH - len(suffix) - 1]
         candidate = f"{base}_{suffix}"
         ordinal = 2
@@ -460,6 +483,8 @@ def disambiguate_tool_names(tools: list[BaseTool]) -> list[BaseTool]:
         # Outputs can be shared by multiple graph consumers. Keep renames local
         # while preserving the callable and its component execution context.
         resolved[position] = tool.model_copy()
+        if use_label:
+            resolved[position].description = f"{tool.description} (from {label})"
         _rename_tool(resolved[position], candidate)
     return resolved
 
@@ -566,6 +591,7 @@ class ComponentToolkit:
                 "display_name": formatted_name,
                 "display_description": build_description(self.component, output),
                 "source_id": self.component.get_id(),
+                "source_label": getattr(self.component.get_vertex(), "display_name", None),
             }
             if asyncio.iscoroutinefunction(output_method):
                 tools.append(

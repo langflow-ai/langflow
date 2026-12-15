@@ -5,7 +5,9 @@ The v1 run endpoint cannot suspend/resume, so flows that pause for a human
 rejected up front with a clear pointer to the v2 workflows API.
 """
 
-from langflow.api.v1.run_validation import flow_requires_hitl
+import pytest
+from httpx import codes
+from langflow.api.v1.run_validation import HITL_UNSUPPORTED_DETAIL, flow_requires_hitl
 
 
 def _node(node_id: str, node_type: str, template: dict | None = None) -> dict:
@@ -101,3 +103,76 @@ class TestFlowRequiresHitlInGroups:
             "data": {"id": "b", "type": "GroupNode", "node": {"template": {}, "flow": {"data": {"edges": []}}}},
         }
         assert flow_requires_hitl({"nodes": [wired, broken], "edges": []}) is True
+
+
+def _catalog_template(approval_actions: list[str], *, status: bool = True) -> dict:
+    """An Agent template whose Tool Catalog holds one URL row with a single ``fetch_content`` action."""
+    action = {
+        "name": "fetch_content",
+        "tags": ["fetch_content"],
+        "status": status,
+        "approval_actions": approval_actions,
+    }
+    row = {"id": "row-1", "component_type": "URLComponent", "label": "URL", "status": status, "actions": [action]}
+    return {"tool_catalog": {"type": "tool_catalog", "value": [row]}}
+
+
+class TestFlowRequiresHitlForToolCatalog:
+    """An approval on a catalog action pauses the run exactly like one on a wired tool."""
+
+    def test_catalog_action_with_approval_requires_hitl(self):
+        data = {"nodes": [_node("agent", "Agent", _catalog_template(["approve", "reject"]))], "edges": []}
+        assert flow_requires_hitl(data) is True
+
+    def test_switched_off_catalog_row_with_approval_still_counts(self):
+        # Status is ignored, like the wired check: fail closed.
+        data = {"nodes": [_node("agent", "Agent", _catalog_template(["approve"], status=False))], "edges": []}
+        assert flow_requires_hitl(data) is True
+
+    def test_catalog_row_without_approval_does_not(self):
+        data = {"nodes": [_node("agent", "Agent", _catalog_template([]))], "edges": []}
+        assert flow_requires_hitl(data) is False
+
+    def test_catalog_approval_inside_a_nested_group_requires_hitl(self):
+        inner = _group("inner", [_node("agent", "Agent", _catalog_template(["approve"]))], [])
+        outer = _group("outer", [inner], [])
+        assert flow_requires_hitl({"nodes": [outer], "edges": []}) is True
+
+    def test_catalog_approval_is_found_when_a_group_cannot_be_flattened(self):
+        grouped = _group("a", [_node("agent", "Agent", _catalog_template(["approve"]))], [])
+        broken = {
+            "id": "b",
+            "data": {"id": "b", "type": "GroupNode", "node": {"template": {}, "flow": {"data": {"edges": []}}}},
+        }
+        assert flow_requires_hitl({"nodes": [grouped, broken], "edges": []}) is True
+
+    @pytest.mark.parametrize(
+        "tool_catalog",
+        [
+            "not a field",
+            {"value": "not a list"},
+            {"value": ["not a row", 3, None]},
+            {"value": [{"id": "row-1"}]},
+            {"value": [{"id": "row-1", "actions": "not a list"}]},
+            {"value": [{"id": "row-1", "actions": ["not an action", None]}]},
+        ],
+    )
+    def test_malformed_tool_catalog_does_not_raise(self, tool_catalog):
+        data = {"nodes": [_node("agent", "Agent", {"tool_catalog": tool_catalog})], "edges": []}
+        assert flow_requires_hitl(data) is False
+
+
+async def test_v1_run_of_catalog_approval_flow_points_to_v2_background(
+    client, created_api_key, save_catalog_agent_flow
+):
+    """Before the fix this built the Agent and failed mid-run instead of refusing up front."""
+    flow_id = await save_catalog_agent_flow(_catalog_template(["approve", "reject"])["tool_catalog"]["value"])
+
+    response = await client.post(
+        f"api/v1/run/{flow_id}",
+        json={"input_value": "fetch example.com"},
+        headers={"x-api-key": created_api_key.api_key},
+    )
+
+    assert response.status_code == codes.BAD_REQUEST, response.text
+    assert response.json()["detail"] == HITL_UNSUPPORTED_DETAIL

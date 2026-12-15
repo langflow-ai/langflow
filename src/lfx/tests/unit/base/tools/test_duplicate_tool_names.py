@@ -389,3 +389,93 @@ def test_renaming_preserves_additional_tracing_tags():
     resolved = disambiguate_tool_names(tools)
 
     assert all(tool.tags == [tool.name, "tracing"] for tool in resolved)
+
+
+# --- Labels name the copies (Agent Tool Catalog, AC 10) ----------------
+
+
+def _labeled(name: str, label: str | None, source_id: str) -> StructuredTool:
+    return StructuredTool.from_function(
+        func=lambda: name,
+        name=name,
+        description="Fetch a page.",
+        tags=[name],
+        metadata={"source_label": label, "source_id": source_id},
+    )
+
+
+def test_clashing_tools_are_renamed_with_their_labels():
+    resolved = disambiguate_tool_names([_labeled("fetch", "Docs site", "n-1"), _labeled("fetch", "Blog", "row-2")])
+
+    assert [tool.name for tool in resolved] == ["fetch_Docs_site", "fetch_Blog"]
+    assert [tool.tags[0] for tool in resolved] == ["fetch_Docs_site", "fetch_Blog"]
+
+
+def test_label_is_added_to_the_renamed_description():
+    resolved = disambiguate_tool_names([_labeled("fetch", "Docs site", "n-1"), _labeled("fetch", "Blog", "row-2")])
+
+    assert [tool.description for tool in resolved] == ["Fetch a page. (from Docs site)", "Fetch a page. (from Blog)"]
+
+
+def test_clashing_labels_fall_back_to_the_instance_suffix():
+    resolved = disambiguate_tool_names([_labeled("fetch", "URL", "node-a"), _labeled("fetch", "URL", "node-b")])
+
+    assert [tool.name for tool in resolved] == ["fetch_node_a", "fetch_node_b"]
+    assert all(tool.description == "Fetch a page." for tool in resolved)
+
+
+def test_labels_that_only_differ_in_punctuation_count_as_clashing():
+    resolved = disambiguate_tool_names([_labeled("fetch", "My Docs", "node-a"), _labeled("fetch", "My-Docs", "node-b")])
+
+    assert [tool.name for tool in resolved] == ["fetch_node_a", "fetch_node_b"]
+
+
+def test_a_unique_label_is_used_while_its_clashing_siblings_keep_suffixes():
+    resolved = disambiguate_tool_names(
+        [_labeled("fetch", "URL", "node-a"), _labeled("fetch", "URL", "node-b"), _labeled("fetch", "Docs", "row-c")]
+    )
+
+    assert [tool.name for tool in resolved] == ["fetch_node_a", "fetch_node_b", "fetch_Docs"]
+
+
+def test_missing_or_blank_label_falls_back_to_the_instance_suffix():
+    resolved = disambiguate_tool_names([_labeled("fetch", None, "node-a"), _labeled("fetch", "  ", "node-b")])
+
+    assert [tool.name for tool in resolved] == ["fetch_node_a", "fetch_node_b"]
+
+
+def test_labels_leave_non_clashing_names_unchanged():
+    resolved = disambiguate_tool_names(
+        [_labeled("fetch", "Docs", "n-1"), _labeled("fetch", "Blog", "n-2"), _labeled("search", "Web", "n-3")]
+    )
+
+    assert resolved[2].name == "search"
+    assert resolved[2].description == "Fetch a page."
+
+
+def test_long_label_keeps_the_name_within_the_provider_limit():
+    resolved = disambiguate_tool_names([_labeled("f" * 60, "L" * 80, "n-1"), _labeled("f" * 60, "Blog", "n-2")])
+
+    assert all(len(tool.name) <= 64 for tool in resolved)
+    assert len({tool.name for tool in resolved}) == 2
+
+
+def test_toolkit_labels_tools_with_their_node_display_name():
+    component = RemoteAgentCall(_id="RemoteAgentCall-alpha", target="alpha")
+    component.set_vertex(type("V", (), {"display_name": "Billing agent", "graph": None})())
+
+    assert _tool_for(component).metadata["source_label"] == "Billing agent"
+
+
+async def test_graph_names_renamed_nodes_after_their_display_names():
+    alpha = RemoteAgentCall(_id="RemoteAgentCall-alpha", target="alpha")
+    beta = RemoteAgentCall(_id="RemoteAgentCall-beta", target="beta")
+    collector = ToolNameCollector(_id="ToolNameCollector-1")
+    collector.set(tools=[alpha, beta])
+    graph = Graph(start=alpha, end=collector)
+    graph.get_vertex("RemoteAgentCall-alpha").display_name = "Billing"
+    graph.get_vertex("RemoteAgentCall-beta").display_name = "Support"
+
+    results = [result async for result in graph.async_start()]
+
+    assert sorted(_collected_names(results).split(",")) == ["send_to_agent_Billing", "send_to_agent_Support"]

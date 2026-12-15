@@ -28,6 +28,7 @@ from lfx.components.models_and_agents.agent_helpers.single_tool_call_middleware 
 )
 from lfx.components.models_and_agents.agent_helpers.tool_approval import ToolApprovalMixin
 from lfx.components.models_and_agents.agent_helpers.tool_call_id_middleware import ToolCallIDMiddleware
+from lfx.components.models_and_agents.agent_helpers.tool_catalog import CATALOG_ROW_ID_KEY, build_catalog_tools
 from lfx.components.models_and_agents.memory import MemoryComponent, _safe_graph_user_id, aget_agent_chat_history
 
 if TYPE_CHECKING:
@@ -50,13 +51,14 @@ from lfx.base.models.unified_models import (
     handle_model_input_update,
 )
 from lfx.base.models.watsonx_constants import IBM_WATSONX_URLS
+from lfx.base.tools.component_tool import disambiguate_tool_names
 from lfx.components.agentics.helpers.model_config import validate_model_selection
 from lfx.components.helpers import CalculatorComponent, CurrentDateComponent
 from lfx.components.langchain_utilities.ibm_granite_handler import is_watsonx_model
 from lfx.components.langchain_utilities.tool_calling import ToolCallingAgentComponent
 from lfx.custom.custom_component.component import get_component_toolkit
 from lfx.field_typing.range_spec import RangeSpec
-from lfx.inputs.inputs import BoolInput, DropdownInput, ModelInput, StrInput
+from lfx.inputs.inputs import BoolInput, DropdownInput, ModelInput, StrInput, ToolCatalogInput
 from lfx.io import IntInput, MessageTextInput, MultilineInput, Output, SecretStrInput, TableInput
 from lfx.log.logger import logger
 from lfx.memory import delete_message
@@ -318,6 +320,13 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             ),
             value=True,
         ),
+        ToolCatalogInput(
+            name="tool_catalog",
+            display_name="Tool Catalog",
+            info="Tools attached to this Agent without canvas nodes.",
+            # Hidden fields are skipped at build time; the catalog must still reach the run.
+            override_skip=True,
+        ),
     ]
     outputs = [
         Output(name="response", display_name="Response", method="message_response"),
@@ -464,6 +473,15 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         await logger.adebug(f"Retrieved {len(self.chat_history)} chat history messages")
         if isinstance(self.chat_history, Message):
             self.chat_history = [self.chat_history]
+
+        # A retried attempt passes the previous attempt's tools back in, so rebuild only the catalog part.
+        wired_tools = [
+            tool
+            for tool in (self.tools if isinstance(self.tools, list) else [])  # type: ignore[has-type]
+            if not (isinstance(metadata := getattr(tool, "metadata", None), dict) and CATALOG_ROW_ID_KEY in metadata)
+        ]
+        catalog_tools = await build_catalog_tools(self, getattr(self, "tool_catalog", None))
+        self.tools = disambiguate_tool_names([*wired_tools, *catalog_tools])
 
         # Add current date tool if enabled
         if self.add_current_date_tool:
