@@ -181,15 +181,15 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 | `save_flow_version` | core | `POST /api/v1/flows/{id}/versions/` | write, destructive (prunes versions past the per-flow limit) |
 | `list_flow_versions` | core | `GET /api/v1/flows/{id}`, `GET .../versions/` | read-only |
 | `restore_flow_version` | core | `POST .../versions/{vid}/activate` with `If-Match` | destructive |
-| `get_flow_trace` | core | `GET /api/v1/monitor/traces`, `GET .../{trace_id}` | read-only |
-| `list_models` | core | `GET /api/v1/models` | read-only |
+| `get_flow_trace` | core | `GET /api/v1/monitor/traces`, `GET .../{trace_id}`; `GET /flows/{id}` when the flow has no traces or a run carries an Assistant run name | read-only |
+| `list_models` | core | `GET /api/v1/models`, `GET /api/v1/models/enabled_models` (drops models the user turned off) | read-only |
 | `list_variable_names` | core | `GET /api/v1/variables/` (values dropped) | read-only |
 | `upload_file` | data | `GET /api/v1/config`, `POST /api/v2/files`; attach: `GET`/`PATCH /flows/{id}` | write |
 | `list_files` | data | `GET /api/v2/files` | read-only |
 | `read_file` | data | `GET /api/v2/files/{id}` (streamed, capped) | read-only |
-| `create_knowledge_base` | data | `POST /api/v1/knowledge_bases/`, `POST .../{kb}/ingest` | write, open world (embedding provider) |
+| `create_knowledge_base` | data | `GET /api/v1/models` (embedding check), `POST /api/v1/knowledge_bases/`, `POST .../{kb}/ingest`; `DELETE .../{kb}` when ingestion cannot start | write, open world (embedding provider) |
 | `get_knowledge_base` | data | `GET .../{kb}`, `GET .../{kb}/runs` | read-only |
-| `schedule_flow` | automation | add + configure a `ScheduleTrigger` node, `GET /triggers`, `POST /triggers/{id}/enable`; removes the node again when Langflow refuses the schedule | write, open world |
+| `schedule_flow` | automation | add + configure a `ScheduleTrigger` node, `GET /triggers`, `POST /triggers/{id}/enable`; removes the node and deletes its trigger when Langflow refuses the schedule, and returns `warning` when a concurrent edit dropped or duplicated the node | write, open world |
 | `list_triggers` | automation | `GET /api/v1/triggers` | read-only |
 | `pause_trigger` | automation | `POST /api/v1/triggers/{id}/disable` | idempotent write |
 | `create_dataset` | evals | `POST /api/v1/datasets/`, `POST .../{id}/items` | write |
@@ -199,7 +199,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 
 `configure_component` gains an optional `use_variable` (`{field: variable_name}`) and accepts `params` or `use_variable`.
 
-**Limits:** `read_file` windows of at most 40,000 characters with `next_offset`, over the first 8 MB of a file; uploads checked against the server's `max_file_size_upload` before reading, and a knowledge base call's files together too; at most 20 files per knowledge base call; knowledge base names follow the server's rule (3+ characters, no `/`, `\`, NUL, `.` or `..`) and chunks are checked before anything is created (size 1–10,000, overlap 0–5,000 and not above the size); trace text clipped (400 characters concise, 1,500 detailed), at most 100 steps and 100 failed step names, failures found at any depth; dataset calls take 1–200 items.
+**Limits:** `read_file` windows of at most 40,000 characters with `next_offset`, over the first 8 MB of a file; uploads checked against the server's `max_file_size_upload` before reading, and a knowledge base call's files together too; at most 20 files per knowledge base call; knowledge base names follow the server's rule (3+ characters, no `/`, `\`, NUL, `.` or `..`), files must be a type the UI accepts, the embedding provider and model must be configured, and chunks are checked before anything is created (size 1–10,000, overlap 0–5,000 and not above the size); trace text clipped (400 characters concise, 1,500 detailed), at most 100 steps and 100 failed step names, failures found at any depth; dataset calls take 1–200 items.
 
 **Error handling**
 
