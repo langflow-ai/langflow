@@ -130,6 +130,7 @@ test_frontend_verbose: frontend_deps_check ## run frontend tests with verbose ou
 # workflow (a11y-unit-tests.yml).
 test_frontend_ci: frontend_deps_check ## run frontend tests in CI mode
 	@echo "Running frontend tests in CI mode..."
+	@cd $(FRONTEND_DIR) && $(NPM) run test:jsonpath-plus
 	@cd $(FRONTEND_DIR) && CI=true npx jest --ci --coverage --watchAll=false --testPathIgnorePatterns="/node_modules/" "test-utils.tsx" "\.a11y\.test\."
 
 # Run only the a11y component tests (jest-axe)
