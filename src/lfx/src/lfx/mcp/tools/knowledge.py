@@ -8,6 +8,8 @@ whose ``knowledge_base`` field holds the returned ``kb_name``.
 from __future__ import annotations
 
 import mimetypes
+import re
+from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 
@@ -29,6 +31,40 @@ _FILES_API = "/api/v2/files"
 _KB_NAME_LENGTH = (3, 255)
 _CHUNK_SIZE = (1, 10_000)
 _CHUNK_OVERLAP = (0, 5_000)
+# What the UI lets in: KB_INGEST_FORMATS in src/frontend/src/modals/knowledgeBaseUploadModal/constants.ts.
+_INGEST_EXTENSIONS = (
+    "txt",
+    "md",
+    "mdx",
+    "html",
+    "htm",
+    "xhtml",
+    "xml",
+    "adoc",
+    "asciidoc",
+    "asc",
+    "pdf",
+    "docx",
+    "csv",
+    "py",
+    "js",
+    "ts",
+    "tsx",
+    "sh",
+    "sql",
+    "json",
+    "yaml",
+    "yml",
+)
+
+
+def _ingestible(file_name: str) -> str:
+    _, dot, extension = file_name.rpartition(".")
+    if not dot or extension.lower() not in _INGEST_EXTENSIONS:
+        accepted = ", ".join(f".{ext}" for ext in _INGEST_EXTENSIONS)
+        msg = f"{file_name} can't go into a knowledge base. Accepted file types: {accepted}"
+        raise ToolInputError(msg)
+    return file_name
 
 
 def _clean_kb_name(kb_name: str) -> str:
@@ -43,6 +79,39 @@ def _clean_kb_name(kb_name: str) -> str:
 
 def _kb_path(kb_name: str) -> str:
     return f"/knowledge_bases/{quote(_clean_kb_name(kb_name), safe='')}"
+
+
+def _stored_kb_name(kb_name: str) -> str:
+    """The server's normalize_kb_name: the name shown in Langflow becomes the one it is stored under."""
+    return re.sub(r"\s", "_", _clean_kb_name(kb_name))
+
+
+async def _embedding_choice(provider: str, model: str) -> tuple[str, str]:
+    """Return the provider and model as the server spells them, or refuse a pair no configured provider offers."""
+    try:
+        catalog = await _get_client().get("/models", params={"model_type": "embeddings"})
+    except LangflowAPIError as exc:
+        # A server without the model catalog can't be checked; a failed ingest start still frees the name.
+        if exc.status_code == HTTPStatus.NOT_FOUND:
+            return provider, model
+        raise ToolCallError(describe_api_error(exc)) from exc
+    configured = [entry for entry in catalog or [] if isinstance(entry, dict) and entry.get("is_configured")]
+    entry = next((e for e in configured if str(e.get("provider") or "").casefold() == provider.casefold()), None)
+    if entry is None:
+        names = (
+            ", ".join(str(e.get("provider")) for e in configured) or "none (set one up in Settings > Model Providers)"
+        )
+        msg = f"Embedding provider '{provider}' is not configured. Configured embedding providers: {names}"
+        raise ToolInputError(msg)
+    models = [
+        str(m.get("model_name")) for m in entry.get("models") or [] if isinstance(m, dict) and m.get("model_name")
+    ]
+    if model not in models:
+        msg = (
+            f"'{model}' is not an embedding model of {entry.get('provider')}. Its models: {', '.join(models) or 'none'}"
+        )
+        raise ToolInputError(msg)
+    return str(entry.get("provider")), model
 
 
 def _check_chunks(chunk_size: int, chunk_overlap: int) -> None:
@@ -84,15 +153,16 @@ async def _collect_files(file_ids: list[str], paths: list[str]) -> list[tuple[st
             if record is None:
                 msg = f"File {file_id} not found in this user's files"
                 raise ToolInputError(msg)
+            name = _ingestible(str(record.get("path") or record.get("name")).rsplit("/", 1)[-1])
             body, _, truncated = await call_api(_get_client().get_bytes(f"{_FILES_API}/{file_id}", max_bytes=limit))
             if truncated:
                 msg = f"File {file_id} is larger than this server's upload limit"
                 raise ToolInputError(msg)
             total = _check_total(total + len(body), limit)
-            name = str(record.get("path") or record.get("name")).rsplit("/", 1)[-1]
             parts.append(("files", (name, body, mimetypes.guess_type(name)[0] or "application/octet-stream")))
     for path in paths:
         local, data = read_local_file(path, limit)
+        _ingestible(local.name)
         total = _check_total(total + len(data), limit)
         parts.append(("files", (local.name, data, mimetypes.guess_type(local.name)[0] or "text/plain")))
     return parts
@@ -124,11 +194,12 @@ async def create_knowledge_base(
         chunk_overlap: Characters shared by consecutive chunks, 0-5000 and not above chunk_size (default 200).
     """
     _check_chunks(chunk_size, chunk_overlap)
-    body = {
-        "name": _clean_kb_name(require_text(name, "name", max_length=100)),
-        "embedding_provider": require_text(embedding_provider, "embedding_provider", max_length=100),
-        "embedding_model": require_text(embedding_model, "embedding_model", max_length=200),
-    }
+    kb_display_name = _clean_kb_name(require_text(name, "name", max_length=100))
+    provider, model = await _embedding_choice(
+        require_text(embedding_provider, "embedding_provider", max_length=100),
+        require_text(embedding_model, "embedding_model", max_length=200),
+    )
+    body = {"name": kb_display_name, "embedding_provider": provider, "embedding_model": model}
     files = await _collect_files(file_ids or [], paths or [])
     created = await call_api(_get_client().post("/knowledge_bases/", json_data=body))
     kb_name = created.get("dir_name") or created.get("name")
@@ -139,14 +210,39 @@ async def create_knowledge_base(
     form = {"chunk_size": str(chunk_size), "chunk_overlap": str(chunk_overlap)}
     try:
         job = await _get_client().post_files(f"{_kb_path(kb_name)}/ingest", files=files, data=form)
-    except LangflowAPIError as exc:
-        msg = f"Knowledge base '{kb_name}' was created, but starting ingestion failed: {describe_api_error(exc)}"
-        raise ToolCallError(msg) from exc
-    except RuntimeError as exc:
-        msg = f"Knowledge base '{kb_name}' was created, but starting ingestion failed: {exc}"
+    except (LangflowAPIError, RuntimeError) as exc:
+        msg = (
+            f"Knowledge base '{kb_name}' was created, but starting ingestion failed: {_reason(exc)}. "
+            f"{await _discard(kb_name)}"
+        )
         raise ToolCallError(msg) from exc
     result.update({"status": "ingesting", "ingestion_job_id": job.get("id"), "files_queued": len(files)})
     return result
+
+
+def _reason(exc: LangflowAPIError | RuntimeError) -> str:
+    return describe_api_error(exc) if isinstance(exc, LangflowAPIError) else str(exc)
+
+
+async def _discard(kb_name: str) -> str:
+    """Delete a knowledge base this call just created, since no tool can delete it later and its name stays taken."""
+    try:
+        await _get_client().delete(_kb_path(kb_name))
+    except (LangflowAPIError, RuntimeError) as exc:
+        return f"Deleting it also failed ({_reason(exc)}); delete it in the Langflow UI before reusing the name."
+    return "It was deleted, so the same name can be used again."
+
+
+async def _read_kb(kb_name: str) -> tuple[str, dict[str, Any]]:
+    """Read a knowledge base by the name as given, then by the name the server stores it under."""
+    path, stored_path = _kb_path(kb_name), _kb_path(_stored_kb_name(kb_name))
+    try:
+        return path, await _get_client().get(path)
+    except LangflowAPIError as exc:
+        # The name as given comes first: canvas-made bases kept their spaces before the server normalized names.
+        if exc.status_code != HTTPStatus.NOT_FOUND or stored_path == path:
+            raise ToolCallError(describe_api_error(exc)) from exc
+    return stored_path, await call_api(_get_client().get(stored_path))
 
 
 @mcp.tool(**tool_kwargs("get_knowledge_base"))
@@ -155,10 +251,9 @@ async def get_knowledge_base(kb_name: str) -> dict[str, Any]:
     """Get a knowledge base's status, size, embedding model, and its latest ingestion run.
 
     Args:
-        kb_name: The kb_name returned by create_knowledge_base.
+        kb_name: The kb_name returned by create_knowledge_base, or the name shown in Langflow.
     """
-    path = _kb_path(kb_name)
-    kb = await call_api(_get_client().get(path))
+    path, kb = await _read_kb(kb_name)
     runs = await call_api(_get_client().get(f"{path}/runs", params={"limit": 1}))
     latest = (runs.get("runs") or [None])[0] if isinstance(runs, dict) else None
     result: dict[str, Any] = {
