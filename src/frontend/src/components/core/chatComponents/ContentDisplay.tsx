@@ -9,8 +9,8 @@ import type {
 } from "@/types/chat";
 import { extractLanguage, isCodeBlock } from "@/utils/codeBlockUtils";
 import {
-  chatRemarkPlugins,
   rehypeKatexPlugin,
+  useChatRemarkPlugins,
 } from "@/utils/markdownMathPlugins";
 import ForwardedIconComponent from "../../common/genericIconComponent";
 import SimplifiedCodeTabComponent from "../codeTabsComponent";
@@ -50,6 +50,7 @@ export default function ContentDisplay({
     decision: HumanInputDecision,
   ) => void;
 }) {
+  const chatRemarkPlugins = useChatRemarkPlugins();
   // Reasoning blocks surface their own duration inline via ReasoningDisplay's
   // "Thought for Xs" label, so skip the absolute top-right DurationDisplay
   // there to avoid rendering the same duration twice.

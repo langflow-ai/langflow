@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, within } from "@testing-library/react";
 import { SanitizedMarkdown } from "@/components/core/sanitizedMarkdown";
+import { ChatStreamingContext } from "@/utils/markdownMathPlugins";
 import ContentDisplay from "../ContentDisplay";
 import { ToolOutputDisplay } from "../ToolOutputDisplay";
 
@@ -64,14 +65,14 @@ for (const [name, renderer] of Object.entries(renderers)) {
       expect(container).not.toHaveTextContent("\\(");
     });
 
-    it("renders the ticket message: a $$ line as display, $x$ as text", () => {
+    it("renders inline and display math while leaving single dollars literal", () => {
       const { container } = render(
-        renderer("Inline: $E=mc^2$\n$$\\int_0^1 x^2\\,dx$$"),
+        renderer("Inline: $E=mc^2$ and \\(E=mc^2\\)\n$$\\int_0^1 x^2\\,dx$$"),
       );
       expect(container).toHaveTextContent("Inline: $E=mc^2$");
       const display = container.querySelectorAll(".katex-display");
       expect(display).toHaveLength(1);
-      expect(texOf(container)).toEqual(["\\int_0^1 x^2\\,dx"]);
+      expect(texOf(container)).toEqual(["E=mc^2", "\\int_0^1 x^2\\,dx"]);
     });
 
     it("keeps TeX backslashes, the thin space and \\frac", () => {
@@ -230,8 +231,119 @@ for (const [name, renderer] of Object.entries(renderers)) {
       );
     });
 
+    it.each(["\n", "\r\n", "\r"])("respects %j line endings", (eol) => {
+      const { container } = render(
+        renderer(
+          ["before", "$$x$$", "after", "$$", "y", "$$", "$$", "**bold**"].join(
+            eol,
+          ),
+        ),
+      );
+      expect(texOf(container)).toEqual(["x", "y"]);
+      expect(container.querySelectorAll(".katex-display")).toHaveLength(2);
+      expect(container.querySelector("strong")).toHaveTextContent("bold");
+    });
+
+    it.each(["+ y^2", "- y^2", "="])("keeps %s inside bracket math", (line) => {
+      const formula = ["x^2", line, "z^2"].join("\n");
+      const { container } = render(
+        renderer("Before\n\\[\n" + formula + "\n\\]\nAfter"),
+      );
+      expect(texOf(container)).toEqual([formula]);
+      expect(container.querySelector(".katex-display")).not.toBeNull();
+      expect(container.querySelector("li, h1")).toBeNull();
+      expect(container).toHaveTextContent("After");
+    });
+
+    it("preserves containers and code around bracket blocks", () => {
+      const { container } = render(
+        renderer(
+          "> \\[\n> a\n> - b\n> \\]\n\n1. \\[\n   a\n   + b\n   \\]\n2. end\n\n" +
+            "```text\n\\[\na\n- b\n\\]\n```",
+        ),
+      );
+      expect(texOf(container)).toEqual(["a\n- b", "a\n+ b"]);
+      expect(
+        container.querySelector("blockquote .katex-display"),
+      ).not.toBeNull();
+      expect(container.querySelector("ol .katex-display")).not.toBeNull();
+      expect(container.querySelectorAll("ol > li")).toHaveLength(2);
+      expect(container.querySelector("pre")).toHaveTextContent("\\[ a - b \\]");
+    });
+
+    it("keeps Markdown after an unmatched bracket opener", () => {
+      const { container } = render(
+        renderer("\\[\nx\n- item **one**\n- item two\n\n\\[y\\]"),
+      );
+      expect(container.querySelectorAll("li")).toHaveLength(2);
+      expect(container.querySelector("strong")).toHaveTextContent("one");
+      expect(texOf(container)).toEqual(["y"]);
+    });
+
+    it("uses the parser's closing fence length and indentation", () => {
+      for (const closing of ["$$", "    $$$$"]) {
+        const { container } = render(renderer("$$$$\nx\n" + closing));
+        expect(container.querySelector(".katex, .katex-error")).toBeNull();
+        expect(container).toHaveTextContent("$$$$ x " + closing.trim());
+      }
+      const { container } = render(
+        renderer("$$$$\nx\n$$$$$\n\n> $$\n> y\n> $$"),
+      );
+      expect(texOf(container)).toEqual(["x", "y"]);
+    });
+
+    it.each([
+      "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}",
+      "\\begin{aligned}x&=1\\\\y&=2\\end{aligned}",
+      "\\begin{array}{cc}a&b\\end{array}",
+      "\\color{red}x",
+    ])("renders %s without changing the next equation", (tex) => {
+      const { container } = render(renderer("\\[" + tex + "\\]\n\n\\(y\\)"));
+      expect(container.querySelector(".katex-error")).toBeNull();
+      expect(texOf(container)).toEqual([tex, "y"]);
+      expect(container.querySelector("p .katex [style*='red']")).toBeNull();
+    });
+
+    it("isolates equation tags and preserves starred tags", () => {
+      const { container } = render(
+        renderer("\\[x\\tag{1}\\]\n\n\\[y\\tag*{A}\\]\n\n\\[z\\]"),
+      );
+      expect(texOf(container)).toEqual(["x\\tag{1}", "y\\tag*{A}", "z"]);
+      const tags = container.querySelectorAll(".katex-html .katex-tag");
+      expect(tags).toHaveLength(2);
+      expect(tags[0]).toHaveTextContent("(1)");
+      expect(tags[1].textContent?.trim()).toBe("A");
+    });
+
+    it("rejects duplicate tags and user definitions in tagged math", () => {
+      const { container } = render(
+        renderer("\\[a\\tag{1}\\tag{2}\\]\n\n\\[b\\tag{1}\\gdef\\b{y}\\]"),
+      );
+      expect(container.querySelectorAll(".katex-error")).toHaveLength(2);
+    });
+
+    const streaming = (message: string) => (
+      <ChatStreamingContext.Provider value={true}>
+        {renderer(message)}
+      </ChatStreamingContext.Provider>
+    );
+
+    it("renders the rest of a completed message after a stray fence", () => {
+      const message = "$$\n**bold**\n- one\n- two";
+      const { container, rerender } = render(streaming(message));
+      expect(container.querySelector("strong, li, .katex-error")).toBeNull();
+      rerender(
+        <ChatStreamingContext.Provider value={false}>
+          {renderer(message)}
+        </ChatStreamingContext.Provider>,
+      );
+      expect(container).toHaveTextContent("$$");
+      expect(container.querySelector("strong")).toHaveTextContent("bold");
+      expect(container.querySelectorAll("li")).toHaveLength(2);
+    });
+
     it("shows an unclosed $$ block as text while it streams", () => {
-      const { container } = render(renderer("Working:\n\n$$\n\\frac{1}{"));
+      const { container } = render(streaming("Working:\n\n$$\n\\frac{1}{"));
       expect(container.querySelector(".katex-error")).toBeNull();
       expect(container.querySelector(".katex")).toBeNull();
       expect(container).toHaveTextContent("$$ \\frac{1}{");
@@ -264,7 +376,7 @@ for (const [name, renderer] of Object.entries(renderers)) {
 
     it("keeps a multi-line formula that is still streaming as text", () => {
       const { container } = render(
-        renderer("Working:\n\n$$\n\\frac{1}{2}\n+ \\sqrt{"),
+        streaming("Working:\n\n$$\n\\frac{1}{2}\n+ \\sqrt{"),
       );
       expect(container.querySelector(".katex, .katex-error")).toBeNull();
       expect(container.querySelector("ul")).toBeNull();

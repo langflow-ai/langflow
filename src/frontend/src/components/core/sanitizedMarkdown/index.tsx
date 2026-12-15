@@ -4,8 +4,8 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import CodeTabsComponent from "@/components/core/codeTabsComponent";
 import {
-  chatRemarkPlugins,
   rehypeKatexPlugin,
+  useChatRemarkPlugins,
 } from "@/utils/markdownMathPlugins";
 import { preprocessChatMessage } from "@/utils/markdownUtils";
 import { markdownSanitizeSchema } from "@/utils/sanitizeSchema";
@@ -29,6 +29,7 @@ export const SanitizedMarkdown = ({
   emptyMessage,
   className,
 }: SanitizedMarkdownProps) => {
+  const chatRemarkPlugins = useChatRemarkPlugins();
   const markdownRef = useRef<HTMLDivElement>(null);
   const [showWarning, setShowWarning] = useState(false);
 

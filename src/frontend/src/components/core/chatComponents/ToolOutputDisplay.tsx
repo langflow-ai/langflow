@@ -5,8 +5,8 @@ import SimplifiedCodeTabComponent from "@/components/core/codeTabsComponent";
 import type { JSONValue } from "@/types/chat";
 import { extractLanguage, isCodeBlock } from "@/utils/codeBlockUtils";
 import {
-  chatRemarkPlugins,
   rehypeKatexPlugin,
+  useChatRemarkPlugins,
 } from "@/utils/markdownMathPlugins";
 import { cn } from "@/utils/utils";
 import { ToolSection } from "./ToolSection";
@@ -24,6 +24,7 @@ import {
  * Extracted from ContentDisplay so the tabbed envelope visualizer can
  * reuse the same routing for whichever value lives behind a tab. */
 function FormattedOutput({ value }: { value: JSONValue }) {
+  const chatRemarkPlugins = useChatRemarkPlugins();
   if (value === null || value === undefined) return null;
 
   if (typeof value === "string") {

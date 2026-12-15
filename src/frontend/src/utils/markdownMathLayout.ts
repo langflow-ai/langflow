@@ -7,11 +7,8 @@ import type {
 } from "mdast";
 import type { Math as DisplayMath, InlineMath } from "mdast-util-math";
 
-const LINE_START = /\n[ \t]*$/;
-const LINE_END = /^[ \t]*\n/;
-// The last line of a `$$` block is its closing fence, possibly behind `>`
-// quote markers or list indentation.
-const CLOSING_FENCE = /(?:^|\n)[\s>]*\$\$+[ \t]*$/;
+const LINE_START = /[\r\n][ \t]*$/;
+const LINE_END = /^[ \t]*[\r\n]/;
 
 const sourceOf = (node: RootContent, source: string): string =>
   source.slice(
@@ -113,56 +110,38 @@ const layoutParagraph = (
   return blocks;
 };
 
-type ParseMarkdown = (text: string) => Root;
+type LayoutOptions = {
+  closed: WeakSet<DisplayMath>;
+  isStreaming: boolean;
+  parseMarkdown: (text: string) => Root;
+};
 
-// TeX display math can't hold a blank line, so an unclosed `$$` whose content
-// has one is a stray fence, not a formula still streaming.
-const BLANK_LINE = /(?:^|\n)[ \t]*\n/;
-
-// A `$$` block with no closing fence is either still streaming (KaTeX would
-// show a red error until the fence arrives, so keep it as plain text) or a
-// stray fence, which shows as text while the rest renders as Markdown.
 const layoutUnclosedMath = (
   node: DisplayMath,
   source: string,
-  parseMarkdown: ParseMarkdown,
+  { isStreaming, parseMarkdown }: LayoutOptions,
 ): RootContent[] => {
-  const [openingFence, ...rest] = sourceOf(node, source).split("\n");
-  if (CLOSING_FENCE.test(`\n${rest.join("\n")}`)) return [node];
-  if (!BLANK_LINE.test(node.value))
-    return [
-      {
-        type: "paragraph",
-        children: [{ type: "text", value: `${openingFence}\n${node.value}` }],
-      },
-    ];
-  return [
-    { type: "paragraph", children: [{ type: "text", value: openingFence }] },
-    ...parseMarkdown(node.value).children,
-  ];
+  const [openingFence] = sourceOf(node, source).split(/[\r\n]/, 1);
+  const text = isStreaming ? openingFence + "\n" + node.value : openingFence;
+  const fence: Paragraph = {
+    type: "paragraph",
+    children: [{ type: "text", value: text }],
+  };
+  // Reparse the text after a stray fence only once the message is complete.
+  if (isStreaming || !node.value) return [fence];
+  return [fence, ...parseMarkdown(node.value).children];
 };
 
-const layoutChildren = (
+export const layoutMath = (
   parent: Parent,
   source: string,
-  parseMarkdown: ParseMarkdown,
+  options: LayoutOptions,
 ): void => {
   parent.children = parent.children.flatMap((child): RootContent[] => {
     if (child.type === "paragraph") return layoutParagraph(child, source);
-    if (child.type === "math")
-      return layoutUnclosedMath(child, source, parseMarkdown);
-    if ("children" in child) layoutChildren(child, source, parseMarkdown);
+    if (child.type === "math" && !options.closed.has(child))
+      return layoutUnclosedMath(child, source, options);
+    if ("children" in child) layoutMath(child, source, options);
     return [child];
   });
 };
-
-/**
- * Decides how math is laid out after parsing: `\[x\]` and a line holding only
- * `$$x$$` become display math, other math stays inline, an unclosed `$$`
- * block stays text, and Markdown after a stray `$$` is parsed again.
- */
-export const layoutMath = (
-  tree: Root,
-  source: string,
-  parseMarkdown: ParseMarkdown,
-): void => layoutChildren(tree, source, parseMarkdown);
