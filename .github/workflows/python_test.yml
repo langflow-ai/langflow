@@ -187,6 +187,30 @@ jobs:
           PYLEAK_LOG_LEVEL: debug # enable pyleak logging
           DO_NOT_TRACK: true # disable telemetry reporting
 
+  lfx-mcp-tests-macos:
+    name: LFX MCP Tests - macOS
+    # The MCP file tools match the home folder by file identity; the firmlink and NFD-name cases exist only on macOS.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: "Setup Environment"
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: latest-known
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.12"
+          prune-cache: false
+      - name: Run lfx MCP tests
+        working-directory: src/lfx
+        run: |
+          uv sync --dev --extra otel
+          uv run pytest tests/unit/mcp -q
+        env:
+          DO_NOT_TRACK: true # disable telemetry reporting
+
   lfx-tests:
     name: LFX Tests - Python ${{ matrix.python-version }}
     runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
