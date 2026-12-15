@@ -15,6 +15,7 @@ interface CursorInputProps {
   onFocus?: () => void;
   onBlur?: () => void;
   ariaLabelledBy?: string;
+  disableAutocorrect?: boolean;
 }
 
 export const CursorInput = forwardRef<HTMLInputElement, CursorInputProps>(
@@ -30,6 +31,7 @@ export const CursorInput = forwardRef<HTMLInputElement, CursorInputProps>(
       onFocus,
       onBlur,
       ariaLabelledBy,
+      disableAutocorrect = false,
     },
     ref,
   ) => {
@@ -78,6 +80,11 @@ export const CursorInput = forwardRef<HTMLInputElement, CursorInputProps>(
         onFocus={handleInputFocus}
         onBlur={handleInputBlur}
         aria-labelledby={ariaLabelledBy}
+        {...(disableAutocorrect && {
+          autoCorrect: "off",
+          autoCapitalize: "off",
+          spellCheck: false,
+        })}
       />
     );
   },
