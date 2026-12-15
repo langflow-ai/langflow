@@ -82,9 +82,7 @@ export default function AppHeader(): JSX.Element {
         data-testid="header_right_section_wrapper"
       >
         {false && <ModelProviderCount />}
-        <div className="hidden pr-2 whitespace-nowrap lg:inline-flex lg:items-center">
-          <CustomLangflowCounts />
-        </div>
+        <CustomLangflowCounts />
         <AlertDropdown
           notificationRef={notificationContentRef}
           onClose={() => setActiveState(null)}
