@@ -40,6 +40,7 @@ async def test_trace_reads_the_open_flows_latest_run() -> None:
 
 async def test_a_flow_without_runs_returns_an_error_instead_of_raising() -> None:
     fake = FakeLangflow().on("GET", "/monitor/traces", {"traces": []})
+    fake.on("GET", f"/flows/{FLOW}", {"id": FLOW, "name": "Report"})
     async with client_scope(fake):
         result = await GetFlowTrace().get_flow_trace()
 

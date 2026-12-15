@@ -23,6 +23,7 @@ _DEFAULT_STATUS_MESSAGES: dict[int, str] = {
     429: "Too many requests; wait and retry",
 }
 _SERVER_ERROR = "Langflow failed to complete the request; retry later"
+FLOW_HINTS: dict[int, str] = {404: "Flow not found, or not visible to this user"}
 
 
 class ToolInputError(ValueError):

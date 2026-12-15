@@ -13,7 +13,7 @@ from lfx.mcp.client import LangflowAPIError
 from lfx.mcp.redact import is_sensitive_field
 from lfx.mcp.server import _get_client, _tracked, mcp
 from lfx.mcp.tool_meta import tool_kwargs
-from lfx.mcp.tools._common import ToolCallError, call_api, clip, require_uuid
+from lfx.mcp.tools._common import FLOW_HINTS, ToolCallError, call_api, clip, require_uuid
 
 _CONCISE_TEXT = 400
 _DETAILED_TEXT = 1500
@@ -143,6 +143,9 @@ async def _latest_trace_id(flow_id: str) -> str:
                     continue
             return trace["id"]
         if len(traces) < _TRACE_PAGE_SIZE:
+            if page == 1 and not traces:
+                # Langflow lists no traces for an unknown flow either; only the flow itself tells them apart.
+                await call_api(_get_client().get(f"/flows/{flow_id}"), FLOW_HINTS)
             msg = "This flow has no recorded runs yet. Run it, then read its trace."
             raise ToolCallError(msg)
     msg = (

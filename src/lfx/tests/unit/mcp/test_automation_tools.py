@@ -42,8 +42,17 @@ def scheduled(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _fake(*, nodes: list[dict] | None = None, trigger: dict | None = None) -> FakeLangflow:
+    """The first flow read is before the schedule node is added; later reads hold it, as on the server."""
+    reads = {"count": 0}
+    added = {"id": "ScheduleTrigger-1", "data": {"id": "ScheduleTrigger-1", "type": "ScheduleTrigger"}}
+
+    def flow(_request: object) -> dict:
+        reads["count"] += 1
+        held = [*(nodes or []), *([added] if reads["count"] > 1 else [])]
+        return {"id": FLOW, "data": {"nodes": held, "edges": []}}
+
     fake = FakeLangflow()
-    fake.on("GET", f"/flows/{FLOW}", {"id": FLOW, "data": {"nodes": nodes or [], "edges": []}})
+    fake.on("GET", f"/flows/{FLOW}", flow)
     fake.on("GET", "/triggers", [trigger] if trigger else [])
     fake.on("POST", f"/triggers/{TRIGGER}/enable", {**(trigger or {}), "state": "active"})
     return fake
@@ -63,6 +72,7 @@ async def test_interval_schedule_adds_the_node_and_arms_its_trigger(scheduled: d
     }
     assert result["state"] == "active"
     assert result["interval_minutes"] == 15
+    assert "warning" not in result
 
 
 async def test_cron_schedule_uses_the_custom_type(scheduled: dict[str, Any]) -> None:

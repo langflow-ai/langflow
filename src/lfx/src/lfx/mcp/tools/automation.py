@@ -8,6 +8,7 @@ the tool removes the node again, so a retry starts clean. Pausing leaves the nod
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from http import HTTPStatus
 from typing import Annotated, Any
 from zoneinfo import available_timezones
 
@@ -15,12 +16,15 @@ from pydantic import Field
 
 from lfx.base.triggers.schedule import SCHEDULE_CUSTOM, SCHEDULE_INTERVAL, ScheduleTriggerError, picker_timing
 from lfx.log.logger import logger
+from lfx.mcp.client import LangflowAPIError
 from lfx.mcp.server import _get_client, _get_flow, _tracked, add_component, configure_component, mcp, remove_component
 from lfx.mcp.tool_meta import tool_kwargs
-from lfx.mcp.tools._common import ToolCallError, ToolInputError, call_api, require_uuid
+from lfx.mcp.tools._common import FLOW_HINTS, ToolCallError, ToolInputError, call_api, require_uuid
 
 _SCHEDULE_NODE = "ScheduleTrigger"
 _MAX_LIST = 100
+_NODE_REMOVED = ". The schedule node was removed, so the flow is unchanged"
+_NODE_DROPPED = ". Another edit saved the flow at the same time and dropped this call's schedule node"
 
 
 def _timing_params(cron: str, interval_minutes: int | None, timezone: str) -> dict[str, Any]:
@@ -57,6 +61,11 @@ def _utc(value: Any) -> str | None:
     except ValueError:
         return str(value)
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).isoformat()
+
+
+def _schedule_node_ids(flow: dict[str, Any]) -> list[str]:
+    nodes = flow.get("data", {}).get("nodes", [])
+    return [n.get("id") for n in nodes if n.get("data", {}).get("type") == _SCHEDULE_NODE]
 
 
 def _trigger_summary(trigger: dict[str, Any]) -> dict[str, Any]:
@@ -100,10 +109,7 @@ async def schedule_flow(
     """
     flow_id = require_uuid(flow_id, "flow_id")
     params = _timing_params(cron, interval_minutes, timezone)
-    flow = await _get_flow(flow_id)
-    existing = [
-        n.get("id") for n in flow.get("data", {}).get("nodes", []) if n.get("data", {}).get("type") == _SCHEDULE_NODE
-    ]
+    existing = _schedule_node_ids(await call_api(_get_flow(flow_id), FLOW_HINTS))
     if existing:
         msg = f"This flow already has a schedule (component {existing[0]}). Pause it, or edit it on the canvas."
         raise ToolInputError(msg)
@@ -113,7 +119,9 @@ async def schedule_flow(
     except Exception as exc:
         msg = f"{str(exc).rstrip('.')}{await _remove_schedule_node(flow_id, node_id)}"
         raise ToolCallError(msg) from exc
-    return _trigger_summary(armed)
+    summary = _trigger_summary(armed)
+    warning = await _concurrent_edit_warning(flow_id, node_id)
+    return {**summary, "warning": warning} if warning else summary
 
 
 async def _arm_schedule(flow_id: str, node_id: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -130,13 +138,65 @@ async def _arm_schedule(flow_id: str, node_id: str, params: dict[str, Any]) -> d
 
 
 async def _remove_schedule_node(flow_id: str, node_id: str) -> str:
-    """Take the half-made schedule off the canvas; the returned text ends the error message."""
+    """Take the half-made schedule off the canvas and the trigger list; the returned text ends the error message."""
     try:
         await remove_component(flow_id, node_id)
+    except ValueError:
+        # remove_component re-reads the flow and finds no such node: another save replaced the canvas.
+        outcome = _NODE_DROPPED
     except Exception as exc:  # noqa: BLE001 - the original error is the one to report
         logger.debug("lfx-mcp: could not remove schedule node %s: %s", node_id, type(exc).__name__)
+        await _delete_node_triggers(flow_id, node_id)
         return f". The schedule node {node_id} is still on the canvas: remove it before you retry."
-    return ". The schedule node was removed, so the flow is unchanged."
+    else:
+        outcome = _NODE_REMOVED
+    if not await _delete_node_triggers(flow_id, node_id):
+        return f"{outcome}, but its paused trigger may still be listed in Settings > Triggers."
+    if outcome == _NODE_DROPPED:
+        return f"{outcome}, so nothing of this call remains: read the flow before you retry."
+    return f"{outcome}."
+
+
+async def _delete_node_triggers(flow_id: str, node_id: str) -> bool:
+    """Delete the trigger rows saving the node created, as removing a node only pauses them. False if one may remain."""
+    try:
+        triggers = await _get_client().get("/triggers", params={"flow_id": flow_id})
+        for trigger in triggers or []:
+            if trigger.get("node_id") == node_id:
+                await _delete_trigger(trigger["id"])
+    except RuntimeError as exc:
+        logger.debug("lfx-mcp: could not delete the trigger of schedule node %s: %s", node_id, type(exc).__name__)
+        return False
+    return True
+
+
+async def _delete_trigger(trigger_id: str) -> None:
+    try:
+        await _get_client().delete(f"/triggers/{trigger_id}")
+    except LangflowAPIError as exc:
+        if exc.status_code != HTTPStatus.NOT_FOUND:
+            raise
+
+
+async def _concurrent_edit_warning(flow_id: str, node_id: str) -> str | None:
+    """Another save can land after the existing-schedule check: say so rather than report a plain success."""
+    try:
+        schedules = _schedule_node_ids(await _get_flow(flow_id))
+    except RuntimeError as exc:
+        logger.debug("lfx-mcp: could not re-read flow %s after scheduling: %s", flow_id, type(exc).__name__)
+        return None
+    if node_id not in schedules:
+        return (
+            "Another edit saved the flow at the same time and dropped this schedule's node, so Langflow paused "
+            "its trigger: read the flow before you schedule it again."
+        )
+    others = [n for n in schedules if n != node_id]
+    if others:
+        return (
+            f"Another edit added a schedule at the same time ({', '.join(others)}), so the flow now runs on each. "
+            "Pause the one you do not want with pause_trigger."
+        )
+    return None
 
 
 @mcp.tool(**tool_kwargs("list_triggers"))
@@ -151,7 +211,7 @@ async def list_triggers(flow_id: str = "", limit: Annotated[int, Field(ge=1, le=
     params: dict[str, Any] = {"limit": limit}
     if flow_id:
         params["flow_id"] = require_uuid(flow_id, "flow_id")
-    triggers = await call_api(_get_client().get("/triggers", params=params))
+    triggers = await call_api(_get_client().get("/triggers", params=params), FLOW_HINTS if flow_id else None)
     return {"triggers": [_trigger_summary(t) for t in triggers or []]}
 
 

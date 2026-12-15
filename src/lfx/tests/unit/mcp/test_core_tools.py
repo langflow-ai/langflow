@@ -297,6 +297,7 @@ async def test_trace_without_runs_says_so(fake: FakeLangflow) -> None:
     from lfx.mcp.tools.traces import get_flow_trace
 
     fake.on("GET", "/monitor/traces", {"traces": []})
+    fake.on("GET", f"/flows/{FLOW}", {"id": FLOW, "name": "Report"})
     async with client_scope(fake):
         with pytest.raises(ToolCallError, match="no recorded runs"):
             await get_flow_trace(FLOW)
