@@ -62,7 +62,8 @@ export function identifyUser() {
 }
 
 /**
- * Enhanced track function that includes common properties
+ * Enhanced track function that includes common properties and the page the
+ * event happened on
  */
 export function trackEvent(eventName, properties = {}) {
   if (typeof window === 'undefined' || !window.analytics?.track) {
@@ -70,7 +71,12 @@ export function trackEvent(eventName, properties = {}) {
   }
 
   const commonProps = getCommonProperties();
-  const mergedProperties = { ...commonProps, ...properties };
+  const pageProps = {
+    path: window.location.pathname,
+    url: window.location.href,
+    pageTitle: document.title,
+  };
+  const mergedProperties = { ...commonProps, ...pageProps, ...properties };
 
   window.analytics.track(eventName, mergedProperties);
 }
