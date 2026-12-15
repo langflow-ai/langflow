@@ -11,6 +11,7 @@ Test Organization:
     - TestWorkflowIDORProtection: cross-user ownership enforcement
 """
 
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -43,9 +44,34 @@ class TestWorkflowDeveloperAPIProtection:
 
         assert response.status_code == 404
         result = response.json()
-        assert result["detail"]["code"] == "JOB_NOT_FOUND"
-        assert "550e8400-e29b-41d4-a716-446655440001" in result["detail"]["job_id"]
+        assert result["code"] == "JOB_NOT_FOUND"
+        assert "550e8400-e29b-41d4-a716-446655440001" in result["job_id"]
         assert "This endpoint is not available" not in response.text
+
+    async def test_run_rejects_legacy_global_var_header(
+        self,
+        client: AsyncClient,
+        created_api_key,
+    ):
+        """GA: a v2 run carrying a legacy X-LANGFLOW-GLOBAL-VAR-* header is rejected at the router.
+
+        Hits the mounted route so the injected guard dependency is exercised, not
+        just the guard function in isolation. The guard runs before the flow is
+        fetched, so a non-existent flow_id still 400s on the header.
+        """
+        headers = {
+            "x-api-key": created_api_key.api_key,
+            "X-LANGFLOW-GLOBAL-VAR-OPENAI_API_KEY": "sk-should-not-be-accepted",  # pragma: allowlist secret
+        }
+        response = await client.post(
+            "api/v2/workflows",
+            json={"flow_id": str(uuid4()), "mode": "sync", "input_value": "hi"},
+            headers=headers,
+        )
+
+        assert response.status_code == 400
+        assert "globals" in response.text
+        assert "sk-should-not-be-accepted" not in response.text
 
     async def test_stop_workflow_allowed_when_dev_api_enabled_job_not_found(
         self,
@@ -67,8 +93,8 @@ class TestWorkflowDeveloperAPIProtection:
         # Should return 404 because job doesn't exist, NOT because endpoint is disabled
         assert response.status_code == 404
         result = response.json()
-        assert result["detail"]["code"] == "JOB_NOT_FOUND"
-        assert "550e8400-e29b-41d4-a716-446655440001" in result["detail"]["job_id"]
+        assert result["code"] == "JOB_NOT_FOUND"
+        assert "550e8400-e29b-41d4-a716-446655440001" in result["job_id"]
         assert "This endpoint is not available" not in response.text
 
     async def test_get_workflow_allowed_when_dev_api_enabled_job_exists(
@@ -87,7 +113,7 @@ class TestWorkflowDeveloperAPIProtection:
 
         assert response.status_code == 404
         result = response.json()
-        assert result["detail"]["code"] == "JOB_NOT_FOUND"
+        assert result["code"] == "JOB_NOT_FOUND"
         assert "This endpoint is not available" not in response.text
 
     async def test_stop_workflow_allowed_when_dev_api_enabled_job_exists(
@@ -109,7 +135,7 @@ class TestWorkflowDeveloperAPIProtection:
 
         assert response.status_code == 404
         result = response.json()
-        assert result["detail"]["code"] == "JOB_NOT_FOUND"
+        assert result["code"] == "JOB_NOT_FOUND"
         assert "This endpoint is not available" not in response.text
 
 
@@ -147,6 +173,59 @@ class TestWorkflowStatus:
             assert result["status"] == "queued"
             assert result["flow_id"] == str(flow_id)
 
+    async def test_get_status_gives_a_naive_created_timestamp_a_utc_offset(
+        self,
+        client: AsyncClient,
+        created_api_key,
+    ):
+        """SQLite returns created_timestamp without tzinfo; the poll must still say it is UTC."""
+        mock_job = MagicMock()
+        mock_job.job_id = uuid4()
+        mock_job.flow_id = uuid4()
+        mock_job.status = JobStatus.QUEUED
+        mock_job.type = JobType.WORKFLOW
+        mock_job.user_id = None
+        mock_job.created_timestamp = datetime(2026, 12, 4, 13, 24, 59, 584217)  # noqa: DTZ001 - naive, as SQLite returns it
+
+        with patch("langflow.api.v2.workflow.get_job_service") as mock_get_job_service:
+            mock_service = MagicMock()
+            mock_service.get_job_by_job_id = AsyncMock(return_value=mock_job)
+            mock_get_job_service.return_value = mock_service
+
+            response = await client.get(
+                f"api/v2/workflows?job_id={mock_job.job_id}", headers={"x-api-key": created_api_key.api_key}
+            )
+
+        assert response.status_code == 200
+        assert response.json()["created_timestamp"] == "2026-12-04T13:24:59.584217+00:00"
+
+    async def test_job_not_found_is_top_level_and_keeps_a_detail_copy(
+        self,
+        client: AsyncClient,
+        created_api_key,
+    ):
+        """Backend-only (the test client serves no frontend): documented top level, plus `detail` for old clients."""
+        with patch("langflow.api.v2.workflow.get_job_service") as mock_get_job_service:
+            mock_service = MagicMock()
+            mock_service.get_job_by_job_id = AsyncMock(return_value=None)
+            mock_get_job_service.return_value = mock_service
+
+            response = await client.get(
+                f"api/v2/workflows?job_id={uuid4()}", headers={"x-api-key": created_api_key.api_key}
+            )
+
+        assert response.status_code == 404
+        body = response.json()
+        assert body["code"] == "JOB_NOT_FOUND"
+        assert {"error", "message"} <= body.keys()
+        assert body["detail"]["code"] == "JOB_NOT_FOUND"
+
+    async def test_other_api_404s_keep_the_detail_wrapper(self, client: AsyncClient):
+        response = await client.get("api/v1/no-such-route")
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Not Found"}
+
     async def test_get_status_not_found(
         self,
         client: AsyncClient,
@@ -165,7 +244,7 @@ class TestWorkflowStatus:
 
             assert response.status_code == 404
             result = response.json()
-            assert result["detail"]["code"] == "JOB_NOT_FOUND"
+            assert result["code"] == "JOB_NOT_FOUND"
 
     async def test_get_status_failed(
         self,
@@ -525,7 +604,7 @@ class TestWorkflowStop:
 
             assert response.status_code == 404
             result = response.json()
-            assert result["detail"]["code"] == "JOB_NOT_FOUND"
+            assert result["code"] == "JOB_NOT_FOUND"
 
     async def test_stop_workflow_already_cancelled(
         self,
@@ -596,8 +675,8 @@ class TestWorkflowIDORProtection:
 
             assert response.status_code == 404
             result = response.json()
-            assert result["detail"]["code"] == "JOB_NOT_FOUND"
-            assert result["detail"]["job_id"] == str(job_id)
+            assert result["code"] == "JOB_NOT_FOUND"
+            assert result["job_id"] == str(job_id)
         finally:
             async with session_scope() as session:
                 db_job = await session.get(Job, job_id)
@@ -674,8 +753,8 @@ class TestWorkflowIDORProtection:
 
             assert response.status_code == 404
             result = response.json()
-            assert result["detail"]["code"] == "JOB_NOT_FOUND"
-            assert result["detail"]["job_id"] == str(job_id)
+            assert result["code"] == "JOB_NOT_FOUND"
+            assert result["job_id"] == str(job_id)
         finally:
             async with session_scope() as session:
                 db_job = await session.get(Job, job_id)
@@ -844,7 +923,7 @@ class TestWorkflowIDORProtection:
 
             assert response.status_code == 404
             result = response.json()
-            assert result["detail"]["code"] == "JOB_NOT_FOUND"
+            assert result["code"] == "JOB_NOT_FOUND"
         finally:
             async with session_scope() as session:
                 db_job = await session.get(Job, job_id)
@@ -880,7 +959,7 @@ class TestWorkflowIDORProtection:
 
             assert response.status_code == 404
             result = response.json()
-            assert result["detail"]["code"] == "JOB_NOT_FOUND"
+            assert result["code"] == "JOB_NOT_FOUND"
         finally:
             async with session_scope() as session:
                 db_job = await session.get(Job, job_id)
@@ -951,7 +1030,7 @@ class TestWorkflowIDORProtection:
                 f"Expected 404 Not Found but got {response.status_code}. "
                 "user_id is not being persisted in create_job — Bob can access Alice's job."
             )
-            assert response.json()["detail"]["code"] == "JOB_NOT_FOUND"
+            assert response.json()["code"] == "JOB_NOT_FOUND"
 
         finally:
             async with session_scope() as session:
@@ -1054,3 +1133,43 @@ class TestWorkflowErrorSanitization:
         assert result["detail"]["code"] == "INTERNAL_SERVER_ERROR"
         assert result["detail"]["message"] == "Failed to retrieve job status. Please try again."
         assert self.SENTINEL not in str(result)
+
+
+class TestBackendOnlyNotFoundHandler:
+    """The 404 handler create_app registers; the frontend's own handler replaces it when served."""
+
+    @staticmethod
+    def _request(path: str):
+        from starlette.requests import Request
+
+        return Request(
+            {"type": "http", "method": "GET", "path": path, "root_path": "", "headers": [], "query_string": b""}
+        )
+
+    async def test_keeps_a_starlette_404_message(self):
+        from langflow.main import backend_only_not_found_handler
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        response = await backend_only_not_found_handler(
+            self._request("/api/v1/files/abc"), StarletteHTTPException(404, detail="File abc not found")
+        )
+
+        assert json.loads(response.body) == {"detail": "File abc not found"}
+
+    async def test_leaves_a_dict_detail_outside_the_workflow_api_wrapped(self):
+        from fastapi import HTTPException
+        from langflow.main import backend_only_not_found_handler
+
+        detail = {"code": "SOMETHING_ELSE", "message": "m"}
+        response = await backend_only_not_found_handler(
+            self._request("/api/v1/other"), HTTPException(404, detail=detail)
+        )
+
+        assert json.loads(response.body) == {"detail": detail}
+
+    async def test_route_not_found_says_not_found(self):
+        from langflow.main import backend_only_not_found_handler
+
+        response = await backend_only_not_found_handler(self._request("/api/v2/workflows/x/y"), LookupError())
+
+        assert json.loads(response.body) == {"detail": "Not Found"}

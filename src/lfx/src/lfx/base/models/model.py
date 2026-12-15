@@ -5,7 +5,6 @@ from abc import abstractmethod
 from collections.abc import Mapping
 from typing import Any
 
-from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.llms import LLM
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.output_parsers import BaseOutputParser
@@ -18,6 +17,7 @@ from lfx.log.logger import logger
 from lfx.schema.message import Message
 from lfx.schema.properties import Usage
 from lfx.schema.token_usage import extract_usage_from_message
+from lfx.services.tracing.base import ScopedAsyncIterator, callback_invocation_scope
 from lfx.template.field.base import Output
 from lfx.utils.constants import MESSAGE_SENDER_AI
 
@@ -92,17 +92,21 @@ class LCModelComponent(Component):
         return str(e)
 
     def supports_tool_calling(self, model: LanguageModel) -> bool:
+        # Binding a tool succeeds for every model of a provider class, so the
+        # per-model profile decides when it knows; new models fall back to the probe.
+        profile = getattr(model, "profile", None)
+        if isinstance(profile, dict) and isinstance(profile.get("tool_calling"), bool):
+            return profile["tool_calling"]
         try:
-            # Check if the bind_tools method is the same as the base class's method
-            if model.bind_tools is BaseChatModel.bind_tools:
-                return False
 
             def test_tool(x: int) -> int:
                 return x
 
             model_with_tool = model.bind_tools([test_tool])
-            return hasattr(model_with_tool, "tools") and len(model_with_tool.tools) > 0
-        except (AttributeError, TypeError, ValueError):
+            # Most providers return a RunnableBinding, which keeps the tools in its kwargs.
+            tools = getattr(model_with_tool, "tools", None) or getattr(model_with_tool, "kwargs", {}).get("tools")
+            return bool(tools)
+        except (AttributeError, TypeError, ValueError, NotImplementedError):
             return False
 
     def _validate_outputs(self) -> None:
@@ -298,19 +302,21 @@ class LCModelComponent(Component):
                 if hasattr(self, "output_parser") and self.output_parser is not None:
                     active |= self.output_parser
 
+                callbacks = self.get_langchain_callbacks()
                 active = active.with_config(
                     {
                         "run_name": self.display_name,
                         "project_name": self.get_project_name(),
-                        "callbacks": self.get_langchain_callbacks(),
+                        "callbacks": callbacks,
                     }
                 )
-                if stream:
-                    lf_message, result, message = await self._handle_stream(active, inputs)
-                else:
-                    message = await active.ainvoke(inputs)
-                    result = message.content if hasattr(message, "content") else message
-                    result = _normalize_message_content(result)
+                with callback_invocation_scope(callbacks):
+                    if stream:
+                        lf_message, result, message = await self._handle_stream(active, inputs, callbacks)
+                    else:
+                        message = await active.ainvoke(inputs)
+                        result = message.content if hasattr(message, "content") else message
+                        result = _normalize_message_content(result)
                 if isinstance(message, AIMessage):
                     status_message = self.build_status_message(message)
                     self.status = status_message
@@ -361,16 +367,19 @@ class LCModelComponent(Component):
         )
         return True
 
-    async def _handle_stream(self, runnable, inputs):
+    async def _handle_stream(self, runnable, inputs, callbacks=None):
         """Handle streaming responses from the language model.
 
         Args:
             runnable: The language model configured for streaming
             inputs: The inputs to send to the model
+            callbacks: Callbacks whose scopes span stream consumption
 
         Returns:
             tuple: (Message object if connected to chat output, model result, AIMessage or None)
         """
+        if callbacks is None:
+            callbacks = self.get_langchain_callbacks()
         lf_message = None
         ai_message = None
         if self.is_connected_to_chat_output():
@@ -391,7 +400,7 @@ class LCModelComponent(Component):
             event_manager = getattr(self, "_event_manager", None)
             if session_id and event_manager:
                 model_message = Message(
-                    text=runnable.astream(inputs),
+                    text=ScopedAsyncIterator(runnable.astream(inputs), callbacks),
                     sender=MESSAGE_SENDER_AI,
                     sender_name="AI",
                     properties={"icon": self.icon, "state": "partial"},

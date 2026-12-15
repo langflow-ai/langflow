@@ -1,24 +1,29 @@
+import asyncio
 import hashlib
 import os
 import re
+from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from http import HTTPStatus
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
+from lfx.log.logger import logger
 from lfx.services.settings.service import SettingsService
 from lfx.utils.file_path_security import flow_storage_scope
 from lfx.utils.helpers import build_content_type_from_extension
 from python_multipart.exceptions import MultipartParseError
-from starlette.datastructures import UploadFile
+from starlette.datastructures import FormData, UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from langflow.api.utils import (
+    EMPTY_FILE_DETAIL,
     CurrentActiveUser,
     DbSession,
     ValidatedFileName,
@@ -27,13 +32,27 @@ from langflow.api.utils import (
     release_db_transaction,
 )
 from langflow.api.v1.schemas import UploadFileResponse
+from langflow.services.auth.context import current_auth_is_restricted_api_key
 from langflow.services.authorization import FlowAction, ensure_flow_permission
 from langflow.services.database.models.flow.model import Flow
-from langflow.services.database.models.user.model import User
+from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import get_settings_service, get_storage_service
 from langflow.services.storage.service import StorageService
+from langflow.services.task.temp_flow_cleanup import UPLOAD_TIME_FORMAT
 
 router = APIRouter(tags=["Files"], prefix="/files")
+
+
+def _spooled_sha256(handle) -> str:
+    """The SHA-256 of an upload's spooled body, for a name when it came without one, rewound for the save."""
+    from langflow.api.v2.files import UPLOAD_READ_CHUNK
+
+    digest = hashlib.sha256()
+    handle.seek(0)
+    while chunk := handle.read(UPLOAD_READ_CHUNK):
+        digest.update(chunk)
+    handle.seek(0)
+    return digest.hexdigest()
 
 
 async def _get_file_with_legacy_fallback(
@@ -136,6 +155,29 @@ async def get_flow(
     # Return 404 for both non-existent flows and unauthorized access to prevent information disclosure
     if not flow or flow.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Flow not found")
+    if current_auth_is_restricted_api_key():
+        session.expunge(flow)
+        await session.rollback()
+    return flow
+
+
+async def get_readable_flow(
+    flow: Annotated[Flow, Depends(get_flow)],
+    current_user: CurrentActiveUser,
+    session: DbSession,
+):
+    if current_auth_is_restricted_api_key():
+        if flow in session:
+            session.expunge(flow)
+        await session.rollback()
+        await ensure_flow_permission(
+            current_user,
+            FlowAction.READ,
+            flow_id=flow.id,
+            flow_user_id=flow.user_id,
+            workspace_id=flow.workspace_id,
+            folder_id=flow.folder_id,
+        )
     return flow
 
 
@@ -144,10 +186,33 @@ async def get_flow_for_image(flow_id: str, current_user: CurrentActiveUser, sess
         parsed_flow_id = UUID(flow_id.removeprefix("flow-"))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Flow not found") from exc
-    return await get_flow(parsed_flow_id, current_user, session)
+    flow = await get_flow(parsed_flow_id, current_user, session)
+    return await get_readable_flow(flow, current_user, session)
 
 
-async def _validate_upload_boundary(request: Request) -> None:
+class _InvalidUploadBoundary(MultiPartException):
+    """Malformed framing on a flow upload."""
+
+    def __init__(self) -> None:
+        super().__init__("Invalid multipart formatting")
+
+
+# The body cap counts the multipart delimiters and part headers too; the stored file is checked exactly.
+_MULTIPART_FRAMING_ALLOWANCE = 64 * 1024
+
+
+class _UploadTooLarge(MultiPartException):
+    """A flow upload body past the route's size limit."""
+
+    def __init__(self, max_size_mb: int) -> None:
+        super().__init__(_too_large_detail(max_size_mb))
+
+
+def _too_large_detail(max_size_mb: int) -> str:
+    return f"File size is larger than the maximum file size {max_size_mb}MB."
+
+
+def _upload_boundary(request: Request) -> bytes:
     content_type = request.headers.get("content-type", "")
     if "multipart/form-data" not in content_type or "boundary=" not in content_type:
         raise HTTPException(
@@ -158,11 +223,29 @@ async def _validate_upload_boundary(request: Request) -> None:
     if not re.fullmatch(r"[\w\-]{1,70}", boundary):
         raise HTTPException(status_code=422, detail="Invalid boundary format")
 
-    body = await request.body()
-    boundary_start = f"--{boundary}".encode()
-    boundary_end = boundary_start + b"--"
-    if not body.startswith(boundary_start) or not body.endswith((boundary_end, boundary_end + b"\r\n")):
-        raise HTTPException(status_code=422, detail="Invalid multipart formatting")
+    return f"--{boundary}".encode()
+
+
+async def _validated_upload_stream(
+    request: Request, boundary: bytes, max_size_mb: int | None = None
+) -> AsyncGenerator[bytes, None]:
+    """Validate the first and last delimiters as the parser spools the file, and stop a body past the limit."""
+    closing_boundary = boundary + b"--"
+    tail_size = len(closing_boundary) + 2
+    prefix = tail = b""
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if max_size_mb is not None and received > max_size_mb * 1024 * 1024 + _MULTIPART_FRAMING_ALLOWANCE:
+            raise _UploadTooLarge(max_size_mb)
+        if len(prefix) < len(boundary):
+            prefix += chunk[: len(boundary) - len(prefix)]
+            if not boundary.startswith(prefix):
+                raise _InvalidUploadBoundary
+        tail = (tail + chunk[-tail_size:])[-tail_size:]
+        yield chunk
+    if prefix != boundary or not tail.endswith((closing_boundary, closing_boundary + b"\r\n")):
+        raise _InvalidUploadBoundary
 
 
 @router.post(
@@ -209,52 +292,88 @@ async def upload_file(
     # Return the connection used by the flow lookup to the pool before reading the upload.
     await release_db_transaction(session)
 
-    # A declared UploadFile parameter makes FastAPI parse the form before running auth dependencies.
-    await _validate_upload_boundary(request)
-    try:
-        async with request.form() as form:
-            file = form.get("file")
-            if not isinstance(file, UploadFile):
-                error = (
-                    {"type": "missing", "msg": "Field required"}
-                    if file is None
-                    else {"type": "value_error", "msg": "Expected an uploaded file"}
-                )
-                raise RequestValidationError([{**error, "loc": ("body", "file")}])
-            return await _store_flow_upload(file, flow_id, storage_service, settings_service)
-    except MultipartParseError as exc:
-        raise HTTPException(status_code=400, detail="There was an error parsing the body") from exc
-
-
-async def _store_flow_upload(
-    file: UploadFile, flow_id: UUID, storage_service: StorageService, settings_service: SettingsService
-) -> UploadFileResponse:
     try:
         max_file_size_upload = settings_service.settings.max_file_size_upload
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-    if file.size > max_file_size_upload * 1024 * 1024:
-        raise HTTPException(
-            status_code=413, detail=f"File size is larger than the maximum file size {max_file_size_upload}MB."
+    # A declared UploadFile parameter makes FastAPI parse the form before running auth dependencies.
+    form = await _parse_upload_form(request)
+    try:
+        file = _form_upload_file(form)
+        return await _store_flow_upload(file, flow_id, current_user, storage_service, max_file_size_upload)
+    finally:
+        await form.close()
+
+
+async def _parse_upload_form(request: Request, *, max_size_mb: int | None = None) -> FormData:
+    boundary = _upload_boundary(request)
+    parser = MultiPartParser(request.headers, _validated_upload_stream(request, boundary, max_size_mb))
+    try:
+        return await parser.parse()
+    except _InvalidUploadBoundary as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from exc
+    except _UploadTooLarge as exc:
+        raise HTTPException(status_code=413, detail=exc.message) from exc
+    except MultiPartException as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    except MultipartParseError as exc:
+        raise HTTPException(status_code=400, detail="There was an error parsing the body") from exc
+
+
+def _form_upload_file(form: FormData) -> UploadFile:
+    file = form.get("file")
+    if not isinstance(file, UploadFile):
+        error = (
+            {"type": "missing", "msg": "Field required"}
+            if file is None
+            else {"type": "value_error", "msg": "Expected an uploaded file"}
         )
+        raise RequestValidationError([{**error, "loc": ("body", "file")}])
+    return file
+
+
+async def _store_flow_upload(
+    file: UploadFile,
+    flow_id: UUID,
+    current_user: User | UserRead,
+    storage_service: StorageService,
+    max_size_mb: int,
+    *,
+    unguessable_name: bool = False,
+) -> UploadFileResponse:
+    if file.size == 0:
+        raise HTTPException(status_code=400, detail=EMPTY_FILE_DETAIL)
+
+    if file.size is not None and file.size > max_size_mb * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=_too_large_detail(max_size_mb))
+
+    from langflow.api.v2.files import save_file_routine  # v2's router imports would loop back here
 
     try:
-        file_content = await file.read()
-        timestamp = datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-        file_name = file.filename or hashlib.sha256(file_content).hexdigest()
-        full_file_name = f"{timestamp}_{file_name}"
+        now = datetime.now(tz=timezone.utc)
+        file_name = file.filename or await asyncio.to_thread(_spooled_sha256, file.file)
+        if unguessable_name:
+            # The public run accepts any name in the flow's folder, so a visitor's key must not be guessable.
+            # Stamped in UTC: the expiry sweep may run on a replica in another time zone.
+            full_file_name = f"{now.strftime(UPLOAD_TIME_FORMAT)}_{uuid4().hex}_{file_name}"
+        else:
+            full_file_name = f"{now.astimezone().strftime(UPLOAD_TIME_FORMAT)}_{file_name}"
         folder = flow_storage_scope(flow_id)
-        await storage_service.save_file(flow_id=folder, file_name=full_file_name, data=file_content)
+        # Streamed as the v2 route streams: reading the body whole took an Editor's memory up by
+        # twice the file's size.
+        await save_file_routine(file, storage_service, current_user, file_name=full_file_name, namespace=folder)
         return UploadFileResponse(flow_id=str(flow_id), file_path=f"{folder}/{full_file_name}")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        # The raw error can name the storage's address, bucket and key, no use to whoever uploaded.
+        await logger.aexception("Error saving an upload to a flow's storage")
+        raise HTTPException(status_code=500, detail="Error saving the file") from e
 
 
 @router.get("/download/{flow_id}/{file_name}")
 async def download_file(
     file_name: ValidatedFileName,
-    flow: Annotated[Flow, Depends(get_flow)],
+    flow: Annotated[Flow, Depends(get_readable_flow)],
     *,
     session: DbSession = None,
     storage_service: Annotated[StorageService, Depends(get_storage_service)],
@@ -428,7 +547,7 @@ async def list_profile_pictures(
 
 @router.get("/list/{flow_id}")
 async def list_files(
-    flow: Annotated[Flow, Depends(get_flow)],
+    flow: Annotated[Flow, Depends(get_readable_flow)],
     *,
     session: DbSession = None,
     storage_service: Annotated[StorageService, Depends(get_storage_service)],

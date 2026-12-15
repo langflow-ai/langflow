@@ -1,4 +1,5 @@
 import type { ModelProviderWithStatus } from "@/controllers/API/queries/models/use-get-model-providers";
+import type { ModelType } from "@/types/models";
 import type { ModelOption } from "../types";
 import { canonicalProviderName, providerNamesMatch } from "./provider-identity";
 
@@ -8,7 +9,7 @@ export interface BuildGroupedOptionsParams {
   options: ModelOption[];
   enabledModels: EnabledModels | undefined;
   providers: ModelProviderWithStatus[] | undefined;
-  modelType: string;
+  modelType: ModelType;
   savedValue: ModelOption | undefined;
   modelFilters: Record<string, unknown> | undefined;
   /**
@@ -17,6 +18,11 @@ export interface BuildGroupedOptionsParams {
    * dropped for being disconnected.
    */
   providerStatusIsReliable: boolean;
+  /**
+   * Whether the catalog flags the saved model deprecated. `providers` has no
+   * deprecated rows, so this is the only way such a model can be listed.
+   */
+  savedModelIsDeprecated?: boolean;
 }
 
 function passesModelFilters(
@@ -50,6 +56,7 @@ export function buildGroupedOptions({
   savedValue,
   modelFilters,
   providerStatusIsReliable,
+  savedModelIsDeprecated = false,
 }: BuildGroupedOptionsParams): Record<string, ModelOption[]> {
   const grouped: Record<string, ModelOption[]> = {};
   const seen = new Set<string>();
@@ -89,11 +96,16 @@ export function buildGroupedOptions({
     // an imported flow may include models from providers the current user
     // hasn't enabled (e.g. WatsonX). When the provider is tracked in
     // enabled_models, the model must be explicitly enabled (=== true); a
-    // `false` or missing entry means the model should be hidden.
+    // `false` or missing entry means the model should be hidden. A decision
+    // model must be enabled even when its provider is not tracked at all.
     if (enabledModels) {
       const providerModels =
         enabledModels[provider] ?? enabledModels[providerIdentity];
-      if (providerModels && providerModels[option.name] !== true) {
+      const mustBeTracked = modelType === "decision";
+      if (
+        (providerModels || mustBeTracked) &&
+        providerModels?.[option.name] !== true
+      ) {
         continue;
       }
     }
@@ -156,7 +168,11 @@ export function buildGroupedOptions({
   }
 
   // Keeps an Assistant-applied registry model selectable while it is missing
-  // from enabled_models; a disconnected provider must inject nothing.
+  // from enabled_models, and keeps a saved deprecated model listed, marked
+  // deprecated, so it is never replaced; a disconnected provider must inject
+  // nothing. Never for a decision field: its saved model is only listed when
+  // switched on, and the trigger names it, marked switched off, without
+  // offering it.
   const savedKey = savedValue?.name
     ? `${canonicalProviderName(savedValue.provider || "Unknown")}::${savedValue.name}`
     : null;
@@ -174,27 +190,36 @@ export function buildGroupedOptions({
     (providers?.some(
       (p) =>
         providerNamesMatch(p.provider, savedValue.provider) &&
-        (p.models ?? []).some((m) => m.model_name === savedValue.name),
+        (p.models ?? []).some(
+          // A decision row never stands in for a language model, nor the reverse.
+          (m) =>
+            m.model_name === savedValue.name &&
+            (m.metadata?.model_type === "decision") ===
+              (modelType === "decision"),
+        ),
     ) ??
       false);
   const shouldInjectSaved =
+    modelType !== "decision" &&
     !!savedValue?.name &&
     !!savedKey &&
     !seen.has(savedKey) &&
     savedProviderConfigured &&
-    savedInRegistry;
+    (savedInRegistry || savedModelIsDeprecated);
   if (shouldInjectSaved && savedValue) {
     const providerName = savedValue.provider || "Unknown";
+    // A deprecated model cannot be turned on, so it has nothing to configure.
+    const { not_enabled_locally: _notEnabledLocally, ...savedMetadata } =
+      savedValue.metadata ?? {};
     grouped[providerName] = grouped[providerName] ?? [];
     grouped[providerName].push({
       ...(savedValue.id && { id: savedValue.id }),
       name: savedValue.name,
       icon: savedValue.icon || "Bot",
       provider: providerName,
-      metadata: {
-        ...(savedValue.metadata ?? {}),
-        not_enabled_locally: true,
-      },
+      metadata: savedModelIsDeprecated
+        ? { ...savedMetadata, deprecated: true }
+        : { ...savedMetadata, not_enabled_locally: true },
     } as ModelOption);
   }
 

@@ -63,6 +63,11 @@ module.exports = {
           items: [
             {
               type: "doc",
+              id: "Flows/triggers",
+              label: "Triggers"
+            },
+            {
+              type: "doc",
               id: "Flows/concepts-publish",
               label: "Trigger flows with the Langflow API"
             },
@@ -82,6 +87,11 @@ module.exports = {
           type: "doc",
           id: "Flows/concepts-playground",
           label: "Test flows"
+        },
+        {
+          type: "doc",
+          id: "Flows/evaluations",
+          label: "Evaluate flows"
         },
         {
           type: "doc",
@@ -239,6 +249,16 @@ module.exports = {
         },
         {
           type: "doc",
+          id: "Deployment/upgrade-check",
+          label: "Check flows before an upgrade"
+        },
+        {
+          type: "doc",
+          id: "Deployment/maintenance-mode",
+          label: "Maintenance mode"
+        },
+        {
+          type: "doc",
           id: "Deployment/deployment-public-server",
           label: "Deploy a public Langflow server"
         },
@@ -339,12 +359,12 @@ module.exports = {
         {
           type: "doc",
           id: "Deployment/deployment-trigger-listeners",
-          label: "Deploy Langflow trigger listeners",
+          label: "Call an outside provider for events",
         },
         {
           type: "doc",
           id: "Deployment/deployment-trigger-webhooks",
-          label: "Receive provider events with trigger webhooks",
+          label: "Receive events sent to Langflow",
         },
         {
           type: "doc",
@@ -387,6 +407,11 @@ module.exports = {
           type: "doc",
           id: "Lfx/lfx-run",
           label: "Run flows with LFX"
+        },
+        {
+          type: "doc",
+          id: "Lfx/lfx-dependency-ready",
+          label: "Start components when their inputs are ready"
         },
         {
           type: "doc",
@@ -491,6 +516,7 @@ module.exports = {
               label: "LLM Operations",
               items: [
                 "Components/batch-run",
+                "Components/decision-model",
                 "Components/guardrails",
                 "Components/policies",
                 "Components/llm-selector",
@@ -549,10 +575,12 @@ module.exports = {
             "Components/bundles-cometapi",
             "Components/bundles-composio",
             "Components/bundles-confluent",
+            "Components/bundles-confluence",
             "Components/bundles-couchbase",
             "Components/bundles-cuga",
             "Components/bundles-datastax",
             "Components/bundles-deepseek",
+            "Components/bundles-discord",
             "Components/bundles-docling",
             "Components/bundles-duckduckgo",
             "Components/bundles-elastic",
@@ -563,11 +591,15 @@ module.exports = {
             "Components/bundles-files-ingestion",
             "Components/bundles-firecrawl",
             "Components/bundles-glean",
+            "Components/bundles-github",
+            "Components/bundles-gitlab",
             "Components/bundles-google",
             "Components/bundles-groq",
             "Components/bundles-huggingface",
             "Components/bundles-ibm",
             "Components/bundles-icosacomputing",
+            "Components/bundles-jira",
+            "Components/bundles-keenable",
             "Components/bundles-langchain",
             "Components/bundles-lite-llm",
             "Components/bundles-lmstudio",
@@ -583,6 +615,7 @@ module.exports = {
             "Components/bundles-novita",
             "Components/bundles-nvidia",
             "Components/bundles-ollama",
+            "Components/bundles-olostep",
             "Components/bundles-openai",
             "Components/bundles-openai-compatible",
             "Components/bundles-openrouter",
@@ -593,21 +626,27 @@ module.exports = {
             "Components/bundles-pgvector",
             "Components/bundles-pinecone",
             "Components/bundles-plivo",
+            "Components/bundles-popnow",
             "Components/bundles-qdrant",
             "Components/bundles-redis",
+            "Components/bundles-salesforce",
             "Components/bundles-sambanova",
             "Components/bundles-searchapi",
             "Components/bundles-serper",
             "Components/bundles-serpingapi",
             "Components/bundles-serply",
+            "Components/bundles-servicenow",
             "Components/bundles-slack",
+            "Components/bundles-socialscrape",
             "Components/bundles-supabase",
+            "Components/bundles-telegram",
             "Components/bundles-upstash",
             "Components/bundles-valkey",
             "Components/bundles-vectara",
             "Components/bundles-vertexai",
             "Components/bundles-vllm",
             "Components/bundles-weaviate",
+            "Components/bundles-whatsapp",
             "Components/bundles-wikipedia",
             "Components/bundles-xai",
           ],
@@ -648,7 +687,7 @@ module.exports = {
         },
         {
           type: "category",
-          label: "Developer API (Beta)",
+          label: "Developer API",
           items: [
             "API-Reference/workflow-api-quickstart",
             "API-Reference/workflows-api",
@@ -685,6 +724,7 @@ module.exports = {
         "Contributing/contributing-components",
         "Contributing/contributing-bundles",
         "Contributing/contributing-component-tests",
+        "Contributing/contributing-component-compatibility",
         "Contributing/contributing-templates",
       ],
     },

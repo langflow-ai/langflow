@@ -6,6 +6,7 @@ into the SQLite job store, and ``POST /{job_id}/resume`` completes the chosen br
 including after a "process restart" (a fresh app + host on the same DB file).
 """
 
+import asyncio
 import contextlib
 import json
 import sqlite3
@@ -19,6 +20,7 @@ from lfx.components.flow_controls.human_input import HumanInput
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.graph import Graph
 from lfx.graph.checkpoint.store import set_default_checkpoint_store
+from lfx.services.deps import get_settings_service
 
 _ECHO_FLOW_ID = "67ccd2be-17f0-4190-81ff-3bb2cf6508e6"
 _HITL_FLOW_ID = "aaccd2be-17f0-4190-81ff-3bb2cf6508e6"
@@ -160,6 +162,130 @@ def _read_events(client: TestClient, job_id: str, *, last_event_id: str | None =
     return events
 
 
+def test_restart_fails_stale_running_job_and_closes_events(durable_db):
+    job_id = "fb2bd060-4b29-4ff7-8263-aceb35a6740a"
+    # An old database can contain an in-progress row without a lease.
+    stale = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    with contextlib.closing(sqlite3.connect(durable_db)) as conn, conn:
+        conn.execute(
+            "CREATE TABLE jobs (job_id TEXT PRIMARY KEY, flow_id TEXT NOT NULL, user_id TEXT NOT NULL, "
+            "job_type TEXT NOT NULL, status TEXT NOT NULL, result TEXT, error TEXT, "
+            "job_metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO jobs (job_id, flow_id, user_id, job_type, status, created_at, updated_at) "
+            "VALUES (?, ?, '', 'workflow', 'in_progress', ?, ?)",
+            (job_id, _ECHO_FLOW_ID, stale, stale),
+        )
+
+    with TestClient(create_multi_serve_app(registry=_build_registry())) as client:
+        body = _get_status(client, job_id)
+        assert body["status"] == "failed"
+        assert body["errors"][0]["code"] == "worker_lost"
+        assert [event["event"] for event in _read_events(client, job_id)] == ["error", "end"]
+
+
+def test_watchdog_fails_a_job_whose_lease_expires_after_startup(durable_db, monkeypatch):
+    settings = get_settings_service().settings
+    monkeypatch.setattr(settings, "background_lease_ttl_s", 1.0)
+    monkeypatch.setattr(settings, "background_watchdog_interval_s", 0.05)
+    job_id = "d5de845d-b2fc-46d5-83a9-65781ff1306c"
+
+    with TestClient(create_multi_serve_app(registry=_build_registry())) as client:
+        # Simulate a lost peer by planting a fresh lease after the startup sweep.
+        now = datetime.now(timezone.utc).isoformat()
+        with contextlib.closing(sqlite3.connect(durable_db)) as conn, conn:
+            conn.execute(
+                "INSERT INTO jobs (job_id, flow_id, user_id, job_type, status, "
+                "created_at, updated_at, owner, heartbeat_at) "
+                "VALUES (?, ?, '', 'workflow', 'in_progress', ?, ?, 'lost-worker', ?)",
+                (job_id, _ECHO_FLOW_ID, now, now, now),
+            )
+
+        assert _get_status(client, job_id)["status"] == "in_progress"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            body = _get_status(client, job_id)
+            if body["status"] == "failed":
+                break
+            time.sleep(0.05)
+        assert body["status"] == "failed"
+        assert body["errors"][0]["code"] == "worker_lost"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("detect_at", ["heartbeat", "layer_boundary"])
+async def test_live_worker_stops_after_peer_sweeps_its_lease(durable_db, monkeypatch, detect_at):
+    from lfx.cli.serve_durable import DurableServeWorkflowHost
+    from lfx.services.durable.models import JobStatus as DurableJobStatus
+    from lfx.services.durable.sqlite_store import SqliteDurableJobStore
+    from lfx.workflow.converters import ParsedWorkflowRun
+    from lfx.workflow.host import ResolvedFlow
+
+    host = DurableServeWorkflowHost(FlowRegistry(), lambda: None, db_path=durable_db)
+    peer = SqliteDurableJobStore(durable_db)
+    monkeypatch.setattr(get_settings_service().settings, "background_heartbeat_interval_s", 0.01)
+    graph = _echo_graph()
+    input_started = asyncio.Event()
+    release_input = asyncio.Event()
+    input_exited = asyncio.Event()
+    release_heartbeat = asyncio.Event()
+    started_vertices = []
+    build_vertex = graph.build_vertex
+    heartbeat = host.jobs.heartbeat
+
+    async def hold_input(vertex_id, **kwargs):
+        started_vertices.append(vertex_id)
+        if vertex_id == "chat_input":
+            input_started.set()
+            try:
+                await release_input.wait()
+            finally:
+                input_exited.set()
+        return await build_vertex(vertex_id=vertex_id, **kwargs)
+
+    async def hold_heartbeat(job_id, *, owner):
+        await release_heartbeat.wait()
+        return await heartbeat(job_id, owner=owner)
+
+    monkeypatch.setattr(graph, "build_vertex", hold_input)
+    monkeypatch.setattr(host.jobs, "heartbeat", hold_heartbeat)
+    response = await host.submit_background(
+        ParsedWorkflowRun(flow_id=_ECHO_FLOW_ID, input_value="hello", mode="background"),
+        ResolvedFlow(flow_id=_ECHO_FLOW_ID, graph=graph),
+        None,
+        stream_protocol="legacy",
+    )
+    job_id = str(response.job_id)
+    task = host._tasks[job_id]
+    try:
+        await asyncio.wait_for(input_started.wait(), timeout=_WAIT_S)
+        stale = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        with contextlib.closing(sqlite3.connect(durable_db)) as conn, conn:
+            conn.execute("UPDATE jobs SET heartbeat_at = ? WHERE job_id = ?", (stale, job_id))
+        await peer.sweep_orphans(lease_ttl_s=45)
+        assert (await peer.get_job(job_id)).error["code"] == "worker_lost"
+
+        if detect_at == "heartbeat":
+            release_heartbeat.set()
+        else:
+            release_input.set()
+        done, _ = await asyncio.wait({task}, timeout=2)
+        assert task in done, "the original worker kept running after its lease was swept"
+        assert input_exited.is_set()
+        assert started_vertices == ["chat_input"]
+        assert task.cancelled()
+        job = await peer.get_job(job_id)
+        assert job.status == DurableJobStatus.FAILED
+        assert job.error["code"] == "worker_lost"
+        assert [event.event_type for event in await peer.read_events(job_id)] == ["error", "end"]
+    finally:
+        release_input.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 def test_background_echo_completes_with_execution_response(client):
     job_id = _submit(client, _ECHO_FLOW_ID)
     body = _wait_for_status(client, job_id, "completed")
@@ -246,8 +372,6 @@ def test_supersede_does_not_clobber_a_run_claimed_for_resume(tmp_path):
 
     No CANCELLED write, no lingering STOP signal, pending metadata intact.
     """
-    import asyncio
-
     from lfx.cli.serve_durable import DurableServeWorkflowHost
     from lfx.services.durable.models import JobStatus as DurableJobStatus
 

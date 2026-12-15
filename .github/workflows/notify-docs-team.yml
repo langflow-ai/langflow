@@ -1,0 +1,172 @@
+# Posts the docs notice from the default branch after Docs files changed
+# completes. workflow_run keeps the write token for fork pull requests without
+# using pull_request_target. Do not check out or run code from the pull request.
+name: Notify docs team
+
+on:
+  workflow_run:
+    workflows: [Docs files changed]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    name: Flag the docs team
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request'
+    concurrency:
+      group: notify-docs-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      - name: Download the triggering pull request number
+        uses: actions/download-artifact@v8
+        with:
+          name: docs-pull-number
+          path: ${{ runner.temp }}/docs-pull-number
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Flag the docs team
+        uses: actions/github-script@v9
+        env:
+          DOCS_PULL_NUMBER_FILE: ${{ runner.temp }}/docs-pull-number/docs-pull-number
+        with:
+          script: |
+            const fs = require("node:fs");
+            const run = context.payload.workflow_run;
+            const headRepository = run.head_repository;
+            // Every skip is logged so a green run with no notice explains itself.
+            // The messages never echo the artifact text, which a fork controls.
+            const skip = (reason) => core.info(`Skipped the docs notice: ${reason}`);
+            if (!headRepository?.id || !run.head_branch || !run.head_sha) {
+              skip("the triggering run has no head repository, branch, or commit.");
+              return;
+            }
+
+            const pullNumberText = fs.readFileSync(process.env.DOCS_PULL_NUMBER_FILE, "utf8").trim();
+            if (!/^\d+$/.test(pullNumberText)) {
+              skip("the recorded pull request number is not a number.");
+              return;
+            }
+            const pullNumber = Number(pullNumberText);
+            if (!Number.isSafeInteger(pullNumber) || pullNumber < 1) {
+              skip("the recorded pull request number is out of range.");
+              return;
+            }
+
+            // The artifact comes from a run a fork can control, so the number is
+            // trusted only when the pull request's current head matches the run.
+            const { data: pullRequest } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: pullNumber,
+            });
+            if (pullRequest.state !== "open") {
+              skip(`#${pullNumber} is not open.`);
+              return;
+            }
+            if (
+              pullRequest.number !== pullNumber ||
+              pullRequest.head.sha !== run.head_sha ||
+              pullRequest.head.ref !== run.head_branch ||
+              pullRequest.head.repo?.id !== headRepository.id
+            ) {
+              skip(`the head of #${pullNumber} no longer matches the triggering run.`);
+              return;
+            }
+            // Runs from forks list no pull requests, so this second check applies
+            // only when GitHub attached the pull request to the run.
+            const workflowPull = (run.pull_requests ?? []).find((pull) => pull.number === pullNumber);
+            if (
+              workflowPull &&
+              (workflowPull.head?.sha !== run.head_sha ||
+                workflowPull.head?.ref !== run.head_branch ||
+                workflowPull.head?.repo?.id !== headRepository.id)
+            ) {
+              skip(`the run's own record of #${pullNumber} does not match its head.`);
+              return;
+            }
+
+            const prAuthor = pullRequest.user.login;
+            const marker = "<!-- docs-team-notice -->";
+            const repo = {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+            };
+
+            const reviewers = "${{ vars.DOCS_TEAM_MEMBERS }}"
+              .split(",")
+              .map((user) => user.trim())
+              .filter((user) => user.length > 0 && user !== prAuthor);
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...repo,
+              pull_number: pullNumber,
+              per_page: 100,
+            });
+            const docsFiles = files.filter(
+              (file) =>
+                file.filename.startsWith("docs/") ||
+                file.previous_filename?.startsWith("docs/"),
+            );
+            if (docsFiles.length === 0) {
+              skip(`#${pullNumber} has no files under docs/.`);
+              return;
+            }
+            const listed = docsFiles.slice(0, 40).map((file) => `- \`${file.filename}\` (${file.status})`);
+            if (docsFiles.length > listed.length) {
+              listed.push(`- …and ${docsFiles.length - listed.length} more`);
+            }
+
+            const body = [
+              marker,
+              "Docs files changed in this pull request. The docs team has been flagged.",
+              "This review request is optional and does not block merge.",
+              "",
+              listed.join("\n"),
+            ].join("\n");
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...repo,
+              issue_number: pullNumber,
+              per_page: 100,
+            });
+            const existing = comments.find((comment) => comment.body?.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                ...repo,
+                comment_id: existing.id,
+                body,
+              });
+              core.info(`Updated the existing docs notice on #${pullNumber}.`);
+              return;
+            }
+
+            await github.rest.issues.createComment({
+              ...repo,
+              issue_number: pullNumber,
+              body,
+            });
+
+            if (reviewers.length === 0) {
+              core.warning("No eligible docs reviewers. Set the DOCS_TEAM_MEMBERS repository variable.");
+              return;
+            }
+
+            try {
+              await github.rest.pulls.requestReviewers({
+                ...repo,
+                pull_number: pullNumber,
+                reviewers,
+              });
+              core.info(`Requested review from: ${reviewers.join(", ")}`);
+            } catch (error) {
+              core.warning(`Could not request docs reviewers on #${pullNumber}: ${error.message}`);
+            }

@@ -56,6 +56,13 @@ def _wire_guard_services(monkeypatch):
     install_audit_recorder(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def unpaused_database(monkeypatch):
+    # These tests set up no database. Keep admission from reading whatever
+    # database another test left on this worker.
+    monkeypatch.setattr("langflow.api.utils.migration_pause._database_pause_status", AsyncMock(return_value=False))
+
+
 def _viewer_ceiling() -> ExternalAccessContext:
     return ExternalAccessContext(provider="openrag", subject="s-1", level="viewer")
 

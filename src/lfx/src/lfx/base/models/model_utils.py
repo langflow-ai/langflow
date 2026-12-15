@@ -7,9 +7,9 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 from uuid import UUID
 
 import httpx
-import requests
 from cachetools import TTLCache
 
+from lfx.base.models.decision_constants import DECISION_CAPABILITIES, LIVE_DECISION_PROVIDERS, is_decision_row
 from lfx.base.models.model_metadata import (
     CONDITIONAL_LIVE_MODEL_PROVIDERS,
     EXPLICIT_ENABLE_ONLY_PROVIDERS,
@@ -28,6 +28,7 @@ from lfx.base.models.watsonx_constants import (
 )
 from lfx.log.logger import logger
 from lfx.services.deps import get_variable_service, session_scope
+from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.async_helpers import run_until_complete
 from lfx.utils.secrets import unwrap_secret_value
 from lfx.utils.ssrf_httpx import ssrf_safe_httpx_get
@@ -380,10 +381,7 @@ def get_watsonx_llm_models(
             "version": "2024-09-16",
             "filters": "function_text_chat,!lifecycle_withdrawn",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -415,10 +413,7 @@ def get_watsonx_embedding_models(
             "version": "2024-09-16",
             "filters": "function_embedding,!lifecycle_withdrawn:and",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -490,12 +485,21 @@ def get_provider_variable_value(user_id: UUID | str | None, variable_key: str) -
                     field="",
                     session=session,
                 )
+            except RuntimeVariableError:
+                raise
             except ValueError:
                 # ``get_variable_object`` raises ValueError on missing var;
                 # treat absence as "no value" rather than propagating.
                 return None
 
-    return _to_str(run_until_complete(_get_variable())) or _environment_variable_value(variable_key)
+    try:
+        value = run_until_complete(_get_variable())
+    except RuntimeVariableError as exc:
+        if exc.reason not in {"absent", "variable_not_approved"}:
+            raise
+        # An account policy's absence must not resolve from a shared environment.
+        return None
+    return _to_str(value) or _environment_variable_value(variable_key)
 
 
 def fetch_live_ollama_models(user_id: UUID | str | None, model_type: str = "llm") -> list[dict]:
@@ -541,6 +545,8 @@ OPENROUTER_FETCH_TIMEOUT = 10.0
 
 
 OPENAI_COMPATIBLE_FETCH_TIMEOUT = 10.0
+# OpenAI's own endpoint: the one destination a server-provisioned OPENAI_API_KEY may always reach.
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 AZURE_AI_FOUNDRY_FETCH_TIMEOUT = 10.0
 # Shared wall-clock bound for Foundry HTTP (discovery) and SDK (validate/get_llm).
@@ -698,6 +704,15 @@ def fetch_live_openai_compatible_models(user_id: UUID | str | None, model_type: 
     base_url = transform_localhost_url(base_url)
 
     api_key = get_provider_variable_value(user_id, "OPENAI_API_KEY")
+    # OPENAI_BASE_URL is always the user's own stored value, but the key can resolve from
+    # the server environment (directly, or through a variable seeded from it). As in
+    # get_llm and credential validation, a server key may only go to OpenAI's own endpoint
+    # or an operator-allowlisted host, so discovery is skipped rather than sending it elsewhere.
+    try:
+        ensure_credential_endpoint_allowed(api_key, base_url, default_url=OPENAI_DEFAULT_BASE_URL)
+    except ValueError as exc:
+        logger.debug(f"Skipping live OpenAI-compatible model discovery: {exc}")
+        return []
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     try:
@@ -1008,6 +1023,10 @@ def fetch_live_openrouter_models(user_id: UUID | str | None, model_type: str = "
     """
     from lfx.base.models.openrouter_constants import OPENROUTER_MODELS_DETAILED
 
+    if model_type == "decision":
+        from lfx.base.models.decisions.openrouter import get_models
+
+        return get_models()
     if model_type != "llm":
         return []
 
@@ -1157,6 +1176,13 @@ def get_live_models_for_provider(
     Returns:
         List of model metadata dicts, or empty list if live models not available
     """
+    if provider == "TypeSafe":
+        if model_type != "decision":
+            return []
+        from lfx.base.models.decisions.typesafe import get_models
+
+        key = (get_provider_variable_value(user_id, "TYPESAFE_API_KEY") or "").strip()
+        return get_models(key) if key else []
     if provider == "Ollama":
         return fetch_live_ollama_models(user_id, model_type)
     if provider == "IBM WatsonX":
@@ -1272,7 +1298,8 @@ def inject_custom_enabled_models(
     # Stable order across processes (set iteration is unordered).
     for entry in sorted(explicitly_enabled_models):
         provider, custom_name, persisted_type = parse_model_status_key(entry)
-        if provider not in EXPLICIT_ENABLE_ONLY_PROVIDERS:
+        openrouter_decision = provider == "OpenRouter" and persisted_type == "decision"
+        if provider not in EXPLICIT_ENABLE_ONLY_PROVIDERS and not openrouter_decision:
             continue
         custom_name = custom_name.strip()
         if not provider or not custom_name:
@@ -1294,6 +1321,8 @@ def inject_custom_enabled_models(
             "tool_calling": resolved_type == "llm",
             "default": False,
         }
+        if openrouter_decision:
+            metadata["capabilities"] = list(DECISION_CAPABILITIES)
         if metadata_filters and any(metadata.get(k) != v for k, v in metadata_filters.items()):
             continue
 
@@ -1330,6 +1359,8 @@ def replace_with_live_models(
     enabled_providers: set[str] | list[str],
     model_type: str | None = None,
     provider_metadata: dict | None = None,
+    *,
+    tolerate_discovery_errors: bool = False,
 ) -> list[dict]:
     """Replace static model entries with live models for providers in LIVE_MODEL_PROVIDERS.
 
@@ -1343,23 +1374,43 @@ def replace_with_live_models(
         enabled_providers: Set/list of provider names that are currently enabled/configured.
         model_type: ``"llm"``, ``"embeddings"``, or ``None`` (fetch both and concatenate).
         provider_metadata: Optional dict of extra provider metadata to merge into the entry.
+        tolerate_discovery_errors: Return decision discovery errors on provider entries so settings stay editable.
 
     Returns:
         The (possibly modified) provider_models list.
     """
-    if not user_id or not enabled_providers:
+    if not enabled_providers:
         return provider_models
 
-    for provider in (*LIVE_MODEL_PROVIDERS, *CONDITIONAL_LIVE_MODEL_PROVIDERS):
+    for provider in (*LIVE_MODEL_PROVIDERS, *CONDITIONAL_LIVE_MODEL_PROVIDERS, "TypeSafe"):
         if provider not in enabled_providers:
             continue
+        if model_type == "decision" and provider not in LIVE_DECISION_PROVIDERS:
+            continue
+        if provider == "TypeSafe" and model_type not in (None, "decision"):
+            continue
+        if not user_id and model_type != "decision":
+            continue
 
+        discovery_error = None
         if model_type is None:
             live_llm = get_live_models_for_provider(user_id, provider, "llm")
             live_emb = get_live_models_for_provider(user_id, provider, "embeddings")
             live_models = live_llm + live_emb
+        elif model_type == "decision":
+            live_models = []
         else:
             live_models = get_live_models_for_provider(user_id, provider, model_type)
+        if provider in LIVE_DECISION_PROVIDERS and model_type in (None, "decision"):
+            from lfx.base.models.decisions.schema import DecisionConfigurationError
+
+            try:
+                live_models += get_live_models_for_provider(user_id, provider, "decision")
+            except DecisionConfigurationError as exc:
+                if not tolerate_discovery_errors:
+                    raise
+                # Keep credentials editable without presenting stale decision rows as live results.
+                discovery_error = str(exc)
 
         if provider in CONDITIONAL_LIVE_MODEL_PROVIDERS and not live_models:
             continue
@@ -1370,12 +1421,25 @@ def replace_with_live_models(
         replaced = False
         for provider_dict in provider_models:
             if provider_dict.get("provider") == provider:
-                provider_dict["models"] = catalog_models
-                provider_dict["num_models"] = len(catalog_models)
+                # Replace only the kinds just discovered: chat/embedding discovery does not
+                # establish decision capability, and decision discovery says nothing about chat.
+                rows = provider_dict.get("models", [])
+                if model_type == "decision":
+                    preserved = [row for row in rows if not is_decision_row(row)]
+                elif model_type is None and provider in LIVE_DECISION_PROVIDERS:
+                    preserved = []
+                else:
+                    preserved = [row for row in rows if is_decision_row(row)]
+                provider_dict["models"] = [*catalog_models, *preserved]
+                provider_dict["num_models"] = len(provider_dict["models"])
+                if discovery_error:
+                    provider_dict["discovery_error"] = discovery_error
+                else:
+                    provider_dict.pop("discovery_error", None)
                 replaced = True
                 break
 
-        if not replaced and catalog_models:
+        if not replaced and (catalog_models or discovery_error):
             entry: dict = {
                 "provider": provider,
                 "models": catalog_models,
@@ -1383,6 +1447,8 @@ def replace_with_live_models(
             }
             if provider_metadata and provider in provider_metadata:
                 entry.update(provider_metadata[provider])
+            if discovery_error:
+                entry["discovery_error"] = discovery_error
             provider_models.append(entry)
 
     return provider_models

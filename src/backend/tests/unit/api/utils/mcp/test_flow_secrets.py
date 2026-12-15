@@ -13,6 +13,7 @@ import pytest
 from fastapi import HTTPException
 from langflow.api.utils.mcp.flow_secrets import strip_config_secrets, variable_name_for
 from langflow.utils.flow_secrets import mcp_header_scope
+from langflow.utils.mcp_config_secrets import MAX_SLUG_LENGTH
 
 AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"  # pragma: allowlist secret
 UPPERCASE_HEX_TOKEN = "A3F5C9D2E1B8074F"  # noqa: S105  # pragma: allowlist secret
@@ -67,6 +68,36 @@ class TestVariableNameIsInjective:
     generate the same name means the second silently authenticates with the first
     server's key — against a different target.
     """
+
+    def test_should_keep_a_capped_name_inside_the_deploy_planes_limit(self):
+        """Both halves are free text, and the deploy plane caps a variable name at 512.
+
+        The readiness check rejects the whole request rather than the one oversized name,
+        so a single flow with an absurd header name blocked the gate for every flow
+        beside it.
+        """
+        name = variable_name_for("s" * 5000, "x-api-key" * 500, max_slug=MAX_SLUG_LENGTH)
+
+        assert len(name) <= 512, f"minted a {len(name)}-character name"
+
+    def test_should_not_cap_by_default_so_an_existing_mcp_binding_still_matches(self):
+        """``_is_mcp_header_reference`` recomputes this name to recognise a stored one.
+
+        Capping by default would stop it matching what an older flow saved, and the scrub
+        clears a header reference it cannot recognise.
+        """
+        uncapped = variable_name_for("s" * 5000, "x-api-key")
+
+        assert len(uncapped) > 512
+
+    def test_should_still_separate_names_that_share_a_truncated_slug(self):
+        """Truncation must not reintroduce the collision the digest exists to prevent."""
+        names = {
+            variable_name_for("s" * 300 + "alpha", "x-api-key", max_slug=MAX_SLUG_LENGTH),
+            variable_name_for("s" * 300 + "beta", "x-api-key", max_slug=MAX_SLUG_LENGTH),
+        }
+
+        assert len(names) == 2, f"names collapsed to {names}"
 
     def test_should_not_collide_across_separator_spellings(self):
         names = {
@@ -649,6 +680,27 @@ class TestTheComponentsOwnHeadersBox:
 
         assert self._headers(flow_data) == {"Authorization": None}
 
+    @pytest.mark.parametrize("as_rows", [False, True])
+    def test_strict_scrub_requires_the_selected_servers_header_alias(self, as_rows):
+        from langflow.utils.flow_secrets import UnresolvedVariableBindingError, strip_secret_field_values_in_place
+
+        alias = variable_name_for(mcp_header_scope("ui_svc"), "Authorization")
+        headers = {"Accept": "application/json", "Authorization": alias}
+        stored = [{"key": "Incomplete"}, *self._rows(headers)] if as_rows else headers
+        flow_data = self._flow(deepcopy(stored), server={"name": "new_server"})
+        refs = set()
+        with pytest.raises(UnresolvedVariableBindingError) as raised:
+            strip_secret_field_values_in_place(
+                flow_data, variable_references=refs, known_variable_names={alias}, reject_unknown_bindings=True
+            )
+        assert str(raised.value) == ("'headers', row 3, column 'value'" if as_rows else "'headers', header 2")
+        flow_data["nodes"][0]["data"]["node"]["template"]["mcp_server"]["value"]["name"] = "ui_svc"
+        strip_secret_field_values_in_place(
+            flow_data, variable_references=refs, known_variable_names={alias}, reject_unknown_bindings=True
+        )
+        assert refs == {alias}
+        assert self._headers(flow_data) == stored
+
     def test_should_null_it_for_a_reader_with_no_variable_manifest(self):
         """A public share resolves nothing, so it gets the name as little as the secret."""
         from langflow.utils.flow_secrets import strip_secret_field_values_in_place
@@ -770,3 +822,34 @@ class TestTheComponentsOwnHeadersBox:
         assert list(variables) == [reference]
         assert reference.startswith(variable_name_for(mcp_header_scope("ui_svc"), "Authorization"))
         assert self._headers(flow_data) == {"X-Tenant": "acme", "Authorization": reference}
+
+
+def test_mcp_headers_box_keeps_mcp_names_not_the_generic_dict_binding():
+    from langflow.api.utils.mcp.flow_secrets import extract_and_strip_mcp_secrets
+
+    """The generic dict binding must not claim the MCP Tools Headers box before MCP does."""
+    flow_data = {
+        "nodes": [
+            {
+                "id": "MCPTools-1",
+                "data": {
+                    "node": {
+                        "template": {
+                            "mcp_server": {"value": {"name": "ext-auth"}},
+                            "headers": {"type": "dict", "value": {"x-api-key": "raw-key"}},  # pragma: allowlist secret
+                        }
+                    }
+                },
+            }
+        ],
+        "edges": [],
+    }
+
+    _, variables = extract_and_strip_mcp_secrets(flow_data)
+
+    headers = flow_data["nodes"][0]["data"]["node"]["template"]["headers"]
+    ((name, value),) = variables.items()
+    assert name.startswith("MCP_")
+    assert value == "raw-key"  # pragma: allowlist secret
+    assert name in repr(headers["value"])
+    assert "load_from_db_keys" not in headers

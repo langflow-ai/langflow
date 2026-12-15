@@ -33,8 +33,7 @@ To create, read, update, and delete flows, see [Flow management endpoints](/api-
 ## Run flow
 
 :::tip
-Langflow automatically generates Python, JavaScript, and curl code snippets for the `/v1/run/$FLOW_ID` endpoint for all flows.
-In the [**API access** pane](/concepts-publish#api-access), select **v1** for `/run` snippets, or **v2** (Beta) for [Workflow API](/workflow-api) snippets.
+These snippets call `/api/v1/run/$FLOW_ID`. In the [**API access** pane](/concepts-publish#api-access), select **v1**.
 :::
 
 Execute a specified flow by ID or name.
@@ -235,6 +234,8 @@ If your flow components reference variables that aren't provided in headers or y
 ## Webhook run flow
 
 Use the `/webhook` endpoint to start a flow by sending an HTTP `POST` request.
+The flow must contain a **Webhook** component.
+For any other flow, including a flow that has only an [**Inbound Webhook** trigger](/deployment-trigger-webhooks), the endpoint returns the same `404` as for a flow that doesn't exist.
 
 :::tip
 After you add a [**Webhook** component](/webhook) to a flow, open the [**API access** pane](/concepts-publish), and then click the **Webhook curl** tab to get an automatically generated `POST /webhook` request for your flow.

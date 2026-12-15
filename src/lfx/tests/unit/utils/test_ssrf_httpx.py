@@ -451,3 +451,16 @@ class TestSSRFProtectionErrorIsNotFlattened:
             ssrf_protected_strict_httpx_client_kwargs_for_url("http://169.254.169.254/v1")
         with pytest.raises(SSRFProtectionError, match="SSRF Protection"):
             ssrf_protected_httpx_client_kwargs_for_url("http://169.254.169.254/v1")
+
+
+def test_cross_origin_redirect_drops_custom_credential_headers_but_an_https_upgrade_keeps_them():
+    """X-API-Key is the caller's secret like Authorization; same-host https upgrades keep both."""
+    from lfx.utils.ssrf_httpx import _headers_for_redirect
+
+    headers = {"X-API-Key": "k", "Authorization": "Bearer t", "Cookie": "c", "Accept": "a"}  # pragma: allowlist secret
+
+    moved = _headers_for_redirect(headers, "https://a.test/x", "https://b.test/x")
+    upgraded = _headers_for_redirect(headers, "http://a.test/x", "https://a.test/x")
+
+    assert dict(moved) == {"accept": "a"}
+    assert dict(upgraded) == {"x-api-key": "k", "authorization": "Bearer t", "accept": "a"}  # pragma: allowlist secret

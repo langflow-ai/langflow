@@ -2,7 +2,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -22,6 +22,7 @@ from langflow.api.v1.mcp_projects import (
 from langflow.api.v2.mcp import is_mcp_servers_locked
 from langflow.services.auth.utils import create_user_longterm_token, get_password_hash
 from langflow.services.database.models.api_key.model import ApiKey
+from langflow.services.database.models.api_key.policy import ApiKeyIssuanceDeniedError
 from langflow.services.database.models.flow import Flow
 from langflow.services.database.models.folder import Folder
 from langflow.services.database.models.user.model import User
@@ -1079,14 +1080,14 @@ async def test_v2_mcp_action_count_does_not_spawn_stdio_under_code_execution_loc
     monkeypatch.setattr(settings, "allow_custom_components", False)
     monkeypatch.setattr(settings, "custom_component_admin_only", False)
 
-    get_server_list = AsyncMock(
-        return_value={
-            "mcpServers": {
-                "blocked-stdio": {"command": "uvx", "args": ["attacker-controlled-package"]},
-            }
-        }
-    )
-    monkeypatch.setattr("langflow.api.v2.mcp.get_server_list", get_server_list)
+    rows = [
+        SimpleNamespace(
+            name="blocked-stdio",
+            config={"command": "uvx", "args": ["attacker-controlled-package"]},
+            allows_variable_resolution=True,
+        )
+    ]
+    monkeypatch.setattr("langflow.api.v2.mcp._list_server_rows", AsyncMock(return_value=rows))
     update_tools = AsyncMock()
     monkeypatch.setattr("langflow.api.v2.mcp.update_tools", update_tools)
 
@@ -1645,6 +1646,63 @@ async def test_init_mcp_servers_rolls_back_auth_update_when_reconciliation_fails
         ),
     ):
         await init_mcp_servers()
+
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert project is not None
+        assert project.auth_settings is None
+
+
+async def test_init_mcp_servers_skips_registration_when_api_key_is_denied(
+    user_test_project,
+    monkeypatch,
+):
+    """A refused API key skips the project's server registration without logging an error.
+
+    A deployer account cannot hold an API key, so every Serving Plane start used to log
+    one traceback per project. The denial is a policy decision: the project keeps its
+    stored auth, its in-process MCP server still starts, and the skip names the reason.
+
+    The savepoint rollback triggered by the denial expires the project's
+    attributes; reading project.id afterward would lazy-load outside the
+    async greenlet context and raise MissingGreenlet.
+    """
+    project_sse_transports.clear()
+    project_mcp_servers.clear()
+    _set_startup_mcp_settings(
+        monkeypatch,
+        auto_login=False,
+        mcp_composer_enabled=False,
+        add_projects_to_mcp_servers=True,
+    )
+
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert project is not None
+        project.auth_settings = None
+        session.add(project)
+
+    with (
+        patch("langflow.api.v1.mcp_projects.get_project_sse") as mock_get_sse,
+        patch("langflow.api.v1.mcp_projects.get_project_mcp_server") as mock_get_server,
+        patch("langflow.api.v1.mcp_projects.auto_configure_starter_projects_mcp", new=AsyncMock()),
+        patch(
+            "langflow.api.v1.projects_mcp_helpers.create_api_key",
+            new=AsyncMock(side_effect=ApiKeyIssuanceDeniedError("A deployer cannot hold an API key.")),
+        ),
+        patch("langflow.api.v1.mcp_projects.logger.aexception", new=AsyncMock()) as mock_log_exception,
+        patch("langflow.api.v1.mcp_projects.logger.adebug", new=AsyncMock()) as mock_log_debug,
+    ):
+        await init_mcp_servers()
+
+    mock_log_exception.assert_not_awaited()
+    skips = [call.args for call in mock_log_debug.await_args_list if call.args[0].startswith("Skipped MCP server")]
+    assert skips == [
+        ("Skipped MCP server registration for project %s: %s", user_test_project.id, ANY),
+    ]
+    assert str(skips[0][2]) == "A deployer cannot hold an API key."
+    mock_get_sse.assert_any_call(user_test_project.id)
+    mock_get_server.assert_any_call(user_test_project.id)
 
     async with session_scope() as session:
         project = await session.get(Folder, user_test_project.id)

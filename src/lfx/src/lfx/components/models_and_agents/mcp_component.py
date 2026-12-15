@@ -12,6 +12,7 @@ from langchain_core.tools import StructuredTool  # noqa: TC002
 from pydantic import BaseModel
 
 from lfx.base.agents.utils import maybe_unflatten_dict, safe_cache_get, safe_cache_set
+from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
 from lfx.base.mcp.util import (
     MCPStdioClient,
     MCPStreamableHttpClient,
@@ -26,7 +27,8 @@ from lfx.io.schema import schema_to_langflow_inputs
 from lfx.log.logger import logger
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
-from lfx.services.deps import get_storage_service, session_scope
+from lfx.services.deps import session_scope
+from lfx.services.variable.exceptions import RuntimeVariableError
 
 
 def resolve_mcp_config(
@@ -86,6 +88,7 @@ class MCPToolsComponent(ComponentWithCache):
     # Upper bound on the shared cross-request ``servers`` cache. Each
     # server and session combination can add entries even without header changes.
     SHARED_SERVERS_CACHE_MAX_ENTRIES: int = 64
+    SHARED_SELECTIONS_CACHE_MAX_ENTRIES: int = 64
 
     schema_inputs: list = []
     tools: list[StructuredTool] = []
@@ -130,11 +133,6 @@ class MCPToolsComponent(ComponentWithCache):
         servers_value = safe_cache_get(self._shared_component_cache, "servers")
         if servers_value is None:
             safe_cache_set(self._shared_component_cache, "servers", {})
-
-        # Check if last_selected_server key exists and is not CacheMiss
-        last_server_value = safe_cache_get(self._shared_component_cache, "last_selected_server")
-        if last_server_value is None:
-            safe_cache_set(self._shared_component_cache, "last_selected_server", "")
 
     def _normalized_headers_for_cache(self) -> dict[str, str]:
         """Component headers as a dict for stable cache keying (auth / tweaks)."""
@@ -187,6 +185,8 @@ class MCPToolsComponent(ComponentWithCache):
             "timeout": max(0.0, float(raw_timeout)),
             "verify_ssl": getattr(self, "verify_ssl", True),
             "config": server_config or {},
+            # Ignore tool clients cached before server variable access was scoped.
+            "managed_server_variables": True,
         }
 
         try:
@@ -195,6 +195,29 @@ class MCPToolsComponent(ComponentWithCache):
             return ""
         digest = hashlib.sha256(payload.encode()).hexdigest()[:16]
         return f"{server_name}:{digest}"
+
+    def _mcp_selected_server_cache_key(self, build_config: dict) -> str | None:
+        """Keep selection history within the authenticated editor node's flow."""
+        user_id = self._mcp_cache_user_id()
+        flow_id = getattr(self, "_flow_id", None)
+        node_context = build_config.get("_frontend_node_id")
+        node_id = node_context.get("value") if isinstance(node_context, dict) else None
+        if not user_id or not flow_id or not isinstance(node_id, str) or not node_id:
+            return None
+        payload = json.dumps([user_id, str(flow_id), node_id])
+        return f"mcp_selected_server:{hashlib.sha256(payload.encode()).hexdigest()}"
+
+    def _remember_selected_server(self, selection_cache_key: str | None, server_name: str) -> None:
+        self._last_selected_server = server_name
+        if not selection_cache_key:
+            return
+        selections = safe_cache_get(self._shared_component_cache, "mcp_selected_servers", {})
+        if not isinstance(selections, dict):
+            selections = {}
+        while len(selections) >= self.SHARED_SELECTIONS_CACHE_MAX_ENTRIES and selection_cache_key not in selections:
+            selections.pop(next(iter(selections)))
+        selections[selection_cache_key] = server_name
+        safe_cache_set(self._shared_component_cache, "mcp_selected_servers", selections)
 
     def _mcp_cache_user_id(self) -> str | None:
         """Return the authenticated user id without requiring a fully attached graph.
@@ -380,6 +403,24 @@ class MCPToolsComponent(ComponentWithCache):
 
         ensure_mcp_stdio_access(server_config, current_user, get_settings_service().settings)
 
+    async def _account_bound_variables(self) -> dict[str, str] | None:
+        """Resolve current account policy before any credential-bearing tool cache."""
+        try:
+            from lfx.services.deps import get_variable_service
+
+            variable_service = get_variable_service()
+            resolve_bound = getattr(type(variable_service), "get_account_bound_variables", None)
+            policy_enabled = getattr(variable_service, "account_bound_variables_enabled", lambda: True)
+            if resolve_bound is not None and policy_enabled():
+                async with session_scope() as db:
+                    return await resolve_bound(variable_service, user_id=self.user_id, session=db)
+        except RuntimeVariableError:
+            raise
+        except Exception as exc:
+            msg = f"Error updating tool list: {exc!s}"
+            raise ValueError(msg) from exc
+        return None
+
     @staticmethod
     def _normalize_mcp_server_value(mcp_server: Any) -> tuple[str | None, dict | None]:
         if isinstance(mcp_server, dict):
@@ -401,6 +442,7 @@ class MCPToolsComponent(ComponentWithCache):
         return server_name, server_config
 
     async def update_tool_list(self, mcp_server_value=None):
+        """Resolve account variables and refresh the selected server's available tools."""
         # Accepts mcp_server_value as dict {name, config} or uses self.mcp_server
         mcp_server = mcp_server_value if mcp_server_value is not None else getattr(self, "mcp_server", None)
         server_name, server_config_from_value = self._normalize_mcp_server_value(mcp_server)
@@ -411,8 +453,13 @@ class MCPToolsComponent(ComponentWithCache):
 
         servers_cache_key = self._mcp_servers_cache_key(server_name, server_config_from_value)
 
+        # Account-bound credentials and approvals can change between invocations.
+        # Resolve before either cache hit, and do not retain tools whose clients
+        # captured a previous credential snapshot.
+        bound_variables = await self._account_bound_variables()
+
         # Shared reuse requires both an authenticated user and a session.
-        use_cache = getattr(self, "use_cache", False)
+        use_cache = getattr(self, "use_cache", False) and bound_variables is None
         use_shared_cache = use_cache and bool(servers_cache_key) and self._mcp_cache_user_id() is not None
         header_keys = sorted(self._normalized_headers_for_cache().keys())
         await logger.adebug(
@@ -429,6 +476,9 @@ class MCPToolsComponent(ComponentWithCache):
             if use_shared_cache:
                 servers_cache = safe_cache_get(self._shared_component_cache, "servers", {})
                 cached = servers_cache.get(servers_cache_key) if isinstance(servers_cache, dict) else None
+                # Older cache entries may retain clients bound to deleted variables.
+                if isinstance(cached, dict) and config_uses_global_variables(cached.get("config")):
+                    cached = None
 
             if cached is not None:
                 try:
@@ -468,17 +518,18 @@ class MCPToolsComponent(ComponentWithCache):
                 # database may not be available — in that case we skip the DB lookup
                 # and fall back to the config embedded in the flow (server_config_from_value).
                 server_config_from_db = None
+                allows_variable_resolution = False
                 current_user = None
                 settings_service = None
                 ensure_mcp_stdio_access = None
                 try:
-                    from langflow.api.v2.mcp import ensure_mcp_stdio_access, get_server
+                    from langflow.api.v2.mcp import ensure_mcp_stdio_access, get_server_for_execution
                     from langflow.services.database.models.user.crud import get_user_by_id
 
                     from lfx.services.deps import get_settings_service
                 except ModuleNotFoundError as e:
                     # Deliberately `except ModuleNotFoundError` (not `except ImportError`): a
-                    # plain ImportError here means `get_server` / `get_user_by_id` was removed
+                    # plain ImportError here means a required symbol is missing
                     # from an installed Langflow — a real API break that should NOT be
                     # swallowed as "standalone mode". ModuleNotFoundError alone covers the
                     # "Langflow absent" case.
@@ -505,12 +556,8 @@ class MCPToolsComponent(ComponentWithCache):
                         settings_service = get_settings_service()
 
                         # Try to get server config from DB/API
-                        server_config_from_db = await get_server(
-                            server_name,
-                            current_user,
-                            db,
-                            storage_service=get_storage_service(),
-                            settings_service=settings_service,
+                        server_config_from_db, allows_variable_resolution = await get_server_for_execution(
+                            server_name, current_user, db
                         )
 
                 # Resolve config with proper precedence: DB takes priority, falls back to value
@@ -587,13 +634,18 @@ class MCPToolsComponent(ComponentWithCache):
                     # to allowlisted internal MCP targets by update_tools (fail-closed).
                     end_user_id = getattr(self.graph, "end_user_id", None)
 
-                # Load global variables only when the config actually references them, so a
-                # static config still costs no query -- but a URL-only reference now counts.
-                # The load must NOT be skipped just because the request carried overrides: a
-                # request that overrides one variable still needs every other referenced
-                # variable resolved from the database.
-                db_variables: dict[str, str] | None = None
-                if config_uses_global_variables(discovery_config):
+                # A flow may choose a server or carry its own connection settings.
+                # Only servers saved through the server manager receive account variables.
+                # Deployment-bound variables are the exception: an approved deploy activated them
+                # for this account, and a deployed flow embeds its server config with no saved row.
+                # A server that a tweak supplied is not the one the deploy approved, so it is left out.
+                set_by_tweak = isinstance(mcp_server, dict) and MCP_SERVER_SET_BY_TWEAK in mcp_server
+                db_variables = bound_variables if allows_variable_resolution or not set_by_tweak else None
+                if (
+                    allows_variable_resolution
+                    and bound_variables is None
+                    and config_uses_global_variables(discovery_config)
+                ):
                     try:
                         from lfx.services.deps import get_variable_service
 
@@ -606,18 +658,18 @@ class MCPToolsComponent(ComponentWithCache):
                                 db_variables = await variable_service.get_all_decrypted_variables(
                                     user_id=self.user_id, session=db
                                 )
+                    except RuntimeVariableError:
+                        raise
                     except Exception as e:  # noqa: BLE001
                         await logger.awarning("Failed to load global variables for MCP component", exc_info=e)
 
-                # Headers may resolve from either source, per-request values winning on
-                # conflict (matching ``CustomComponent.get_variable``). Dropping the database
-                # side whenever the request carried anything would send an unresolved variable
-                # *name* upstream as the header value (#14604).
-                #
-                # The URL still resolves from the database only, via ``url_variables`` below:
-                # request_variables carry the caller's X-Langflow-Global-Var-* values, and a
-                # caller must not be able to choose where this flow connects.
-                request_variables = {**(db_variables or {}), **(request_variables or {})} or None
+                # Per-request overrides are limited to headers on managed servers.
+                if bound_variables is not None:
+                    request_variables = db_variables
+                elif not allows_variable_resolution:
+                    request_variables = None
+                else:
+                    request_variables = {**(db_variables or {}), **(request_variables or {})} or None
 
                 await logger.adebug(
                     "MCP update_tool_list: calling update_tools server=%r mode_headers=%s",
@@ -645,6 +697,7 @@ class MCPToolsComponent(ComponentWithCache):
                     mcp_streamable_http_client=self.streamable_http_client,
                     request_variables=request_variables,
                     url_variables=db_variables,
+                    strict_variables=bound_variables is not None,
                     tool_execution_timeout=timeout,
                     current_user_id=self.user_id,
                     end_user_id=end_user_id,
@@ -662,7 +715,7 @@ class MCPToolsComponent(ComponentWithCache):
 
                 # Cache the result only if caching is enabled. The entry keeps ``server_config``
                 # (no component header overrides) because a cache hit returns it for write-back.
-                if use_shared_cache:
+                if use_shared_cache and not config_uses_global_variables(discovery_config):
                     cache_data = {
                         "tools": tool_list,
                         "tool_names": self.tool_names,
@@ -688,6 +741,8 @@ class MCPToolsComponent(ComponentWithCache):
                             len(current_servers_cache),
                         )
 
+            except RuntimeVariableError:
+                raise
             except (TimeoutError, asyncio.TimeoutError) as e:
                 msg = (
                     f"Timeout updating tool list: {e!s}. "
@@ -788,7 +843,13 @@ class MCPToolsComponent(ComponentWithCache):
                     else build_config_server_value
                 )
                 servers_cache_key_ui = self._mcp_servers_cache_key(current_server_name or "", server_config_from_value)
-                _last_selected_server = safe_cache_get(self._shared_component_cache, "last_selected_server", "")
+                selection_cache_key = self._mcp_selected_server_cache_key(build_config)
+                selections = safe_cache_get(self._shared_component_cache, "mcp_selected_servers", {})
+                _last_selected_server = self._last_selected_server or ""
+                if selection_cache_key:
+                    _last_selected_server = (
+                        selections.get(selection_cache_key, "") if isinstance(selections, dict) else ""
+                    )
                 # Only treat as a server change if there was a previous server selection.
                 # Cold cache (_last_selected_server="") on initial flow load is NOT a server change —
                 # the user didn't switch anything, the backend just hasn't seen this component yet.
@@ -816,7 +877,7 @@ class MCPToolsComponent(ComponentWithCache):
                     else:
                         if not is_in_tool_mode:
                             build_config["tool"]["show"] = True
-                        safe_cache_set(self._shared_component_cache, "last_selected_server", current_server_name)
+                        self._remember_selected_server(selection_cache_key, current_server_name)
                         return build_config
 
                 # To avoid unnecessary updates, only proceed if the server has actually changed
@@ -838,7 +899,7 @@ class MCPToolsComponent(ComponentWithCache):
                                     return build_config
                     else:
                         return build_config
-                safe_cache_set(self._shared_component_cache, "last_selected_server", current_server_name)
+                self._remember_selected_server(selection_cache_key, current_server_name)
 
                 # When cache is disabled, clear any cached data for this server
                 # This ensures we always fetch fresh data from the database
@@ -870,6 +931,13 @@ class MCPToolsComponent(ComponentWithCache):
                 # This ensures fresh tools are fetched after database edits
                 if is_refresh or not cached_tools or not use_cache:
                     self.tools = []  # Clear previous tools to force refresh
+
+                selected_tool = build_config.get("tool", {}).get("value")
+                previous_inputs = {
+                    key: value.copy()
+                    for key, value in build_config.items()
+                    if key not in self.default_keys and isinstance(value, dict)
+                }
 
                 # Clear previous tool inputs if:
                 # 1. Server actually changed
@@ -911,6 +979,8 @@ class MCPToolsComponent(ComponentWithCache):
                     # server_changed is only True for real user-initiated changes (not initial load).
                     if server_changed:
                         build_config["tool"]["value"] = uuid.uuid4()
+                    elif selected_tool and any(tool.name == selected_tool for tool in self.tools):
+                        await self._update_tool_config(build_config, selected_tool, previous_inputs=previous_inputs)
                 else:
                     # Keep the tool dropdown hidden if in tool_mode
                     self._not_load_actions = True
@@ -1049,7 +1119,9 @@ class MCPToolsComponent(ComponentWithCache):
             if key not in self.default_keys:
                 build_config.pop(key)
 
-    async def _update_tool_config(self, build_config: dict, tool_name: str) -> None:
+    async def _update_tool_config(
+        self, build_config: dict, tool_name: str, *, previous_inputs: dict[str, dict[str, Any]] | None = None
+    ) -> None:
         """Update tool configuration with proper error handling."""
         tools_refreshed = not self.tools
         server_info = None
@@ -1114,6 +1186,13 @@ class MCPToolsComponent(ComponentWithCache):
                     # Preserve existing value if the parameter name exists in current_values
                     if name in current_values:
                         build_config[name]["value"] = current_values[name]
+                    if previous_inputs is not None and name in previous_inputs:
+                        saved_input = previous_inputs[name]
+                        if "value" in saved_input:
+                            build_config[name]["value"] = saved_input["value"]
+                        for key in ("show", "advanced", "load_from_db"):
+                            if isinstance(saved_input.get(key), bool):
+                                build_config[name][key] = saved_input[key]
 
                 except (AttributeError, KeyError, TypeError) as e:
                     msg = f"Error processing schema input {schema_input}: {e!s}"
@@ -1180,15 +1259,17 @@ class MCPToolsComponent(ComponentWithCache):
         ``_not_load_actions`` only applies to UI build_config flows (tool dropdown). Agent
         runs must always bind the current tool list (including after header/tweak changes).
 
-        A short-lived TTL cache (``TOOL_TTL_SECS``) skips the MCP round-trip when the same
-        session and caller context are re-queried quickly. The cache is per component lineage (including
-        isolated invocation copies) and bounded by ``TOOL_TTL_MAX_ENTRIES``; it is distinct from
-        the "Use Cached Server" (``use_cache``) toggle which controls the shared cross-request cache.
+        A short-lived TTL cache (``TOOL_TTL_SECS``) skips discovery within the same session and
+        caller context. Configs with headers, environment variables, or a URL that references
+        variables reload them on every invocation. Each component shares up to ``TOOL_TTL_MAX_ENTRIES``
+        entries with its invocation copies. "Use Cached Server" controls the separate shared server cache.
         """
         mcp_server = getattr(self, "mcp_server", None)
         srv, server_config = self._normalize_mcp_server_value(mcp_server)
 
-        ttl = self.TOOL_TTL_SECS
+        bound_variables = await self._account_bound_variables()
+        has_component_headers = bool(self._normalized_headers_for_cache())
+        ttl = self.TOOL_TTL_SECS if bound_variables is None and not has_component_headers else 0
         ttl_key = self._mcp_servers_cache_key(srv or "", server_config) if ttl > 0 else ""
 
         # TTL cache lookup + expired-entry eviction.
@@ -1221,7 +1302,7 @@ class MCPToolsComponent(ComponentWithCache):
         await logger.adebug("MCP _get_tools: fetched %d tools server=%r", len(tools), srv)
 
         # TTL cache store with bounded size (FIFO eviction of the oldest entry).
-        if ttl > 0 and ttl_key and tools:
+        if ttl > 0 and ttl_key and tools and not config_uses_global_variables(server_info.get("config")):
             if len(self._ttl_tool_cache) >= self.TOOL_TTL_MAX_ENTRIES:
                 # dict preserves insertion order — pop the oldest entry.
                 oldest_key = next(iter(self._ttl_tool_cache))

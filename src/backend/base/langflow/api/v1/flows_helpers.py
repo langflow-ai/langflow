@@ -573,9 +573,6 @@ async def _new_flow(
             db_flow.id = effective_id
 
         db_flow.updated_at = datetime.now(timezone.utc)
-        # Stamped at creation so the very first concurrent edit is already protected;
-        # without it a brand-new flow has nothing to compare and saves unconditionally.
-        db_flow.version_token = uuid4()
         db_flow.last_modified_by = user_id
         await _validate_and_assign_folder(session, db_flow, owner_id, widen_for_authz=widen_for_authz)
 
@@ -860,7 +857,7 @@ async def _update_existing_flow(
         project_before=existing_folder_id,
         project_after=existing_flow.folder_id,
     )
-    if reconcile_triggers:
+    if reconcile_triggers and "data" in update_data:
         await _reconcile_flow_triggers(
             session, flow_id=existing_flow.id, owner_id=existing_flow.user_id, flow_data=existing_flow.data
         )
@@ -1006,7 +1003,8 @@ async def _patch_flow(
         project_before=existing_folder_id,
         project_after=db_flow.folder_id,
     )
-    await _reconcile_flow_triggers(session, flow_id=db_flow.id, owner_id=db_flow.user_id, flow_data=db_flow.data)
+    if "data" in update_data:
+        await _reconcile_flow_triggers(session, flow_id=db_flow.id, owner_id=db_flow.user_id, flow_data=db_flow.data)
     # Writes happen under the owner's storage namespace, not the actor's.
     await _save_flow_to_fs(db_flow, owner_user_id, storage_service)
 

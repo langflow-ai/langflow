@@ -36,16 +36,24 @@ class NativeCallbackHandler(BaseCallbackHandler):
     - Retriever operations
     """
 
-    def __init__(self, tracer: NativeTracer, parent_span_id: UUID | None = None) -> None:
+    def __init__(
+        self,
+        tracer: NativeTracer,
+        parent_span_id: UUID | None = None,
+        *,
+        component_span_id: str | None = None,
+    ) -> None:
         """Initialize the callback handler.
 
         Args:
             tracer: The NativeTracer instance to report spans to.
             parent_span_id: Optional parent span ID for nested operations.
+            component_span_id: Component build that owns this callback.
         """
         super().__init__()
         self.tracer = tracer
         self.parent_span_id = parent_span_id
+        self.component_span_id = component_span_id
         # Keyed by LangChain run_id so on_*_end callbacks can look up the matching on_*_start data.
         self._spans: dict[UUID, dict[str, Any]] = {}
 
@@ -204,6 +212,7 @@ class NativeCallbackHandler(BaseCallbackHandler):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
+            component_span_id=self.component_span_id,
         )
         self._cleanup_run(run_id)
 
