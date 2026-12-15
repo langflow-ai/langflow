@@ -33,7 +33,7 @@ For example, 1,000 claimable events need at least 40 passes with a batch of 25. 
 
 A source notification creates a hint row, then its change-feed scan can produce many canonical rows that submit flows. Count hints, expanded changes, and jobs separately. Canonical source events are inserted in batches of at most 100 within the same transaction as their cursor and stored item versions.
 
-The default `concurrency_limit` is one per trigger. Claimed rows and dispatched jobs consume that capacity until accounting releases it. A job suspended on a human decision does not, so later events of the trigger run while it waits; it counts again once resumed. A single busy trigger therefore cannot consume the whole global batch at that setting. Raising its concurrency can increase throughput, but also permits overlapping flows and does not establish event ordering.
+The default `concurrency_limit` is one per trigger. Claimed rows and dispatched jobs consume that capacity until accounting releases it. A job suspended on a human decision does not, so later events of the trigger run while it waits; it counts again once resumed. A resumed run can therefore overlap a run that started while it waited, even at a limit of one, and with the shared session policy both runs write to the same session. A single busy trigger therefore cannot consume the whole global batch at that setting. Raising its concurrency can increase throughput, but also permits overlapping flows and does not establish event ordering.
 
 ## Source polling and latency
 
@@ -70,7 +70,7 @@ Rate-limit storage defaults to `memory://`, which makes counters local to each A
 | `LANGFLOW_TRIGGER_MAX_EVENTS_PER_POLL` | `25` | Larger batches amortize pass overhead but increase transaction work and in-flight claims. |
 | `LANGFLOW_TRIGGER_DISPATCHER_POLL_INTERVAL_S` | `5` | Wait after partly full or blocked dispatch passes, and between source-maintenance passes. Full dispatch batches drain immediately. |
 | `LANGFLOW_TRIGGER_LEASE_TTL_S` | `30` | Controls trigger worker, scheduler, and event-claim leases. Longer values delay takeover. |
-| Per-trigger `concurrency_limit` | `1` | Limits claimed and dispatched work for one trigger, except runs suspended on a human decision. Increase only when overlapping flows are acceptable. |
+| Per-trigger `concurrency_limit` | `1` | Limits claimed and dispatched work for one trigger, except runs suspended on a human decision; a resumed run can overlap a later one. Increase only when overlapping flows are acceptable. |
 | `LANGFLOW_LISTENER_POLL_INTERVAL_S` | `30` | Polling delay after work, with jitter; Microsoft and Google sources enforce a 30-second minimum. |
 | `LANGFLOW_LISTENER_RECONCILE_INTERVAL_S` | `5` | Each replica scans active connected triggers; more replicas add database work. |
 | `LANGFLOW_LISTENER_LEASE_TTL_S` | `30` | Listener ownership lifetime. |
