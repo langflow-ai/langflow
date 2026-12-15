@@ -30,7 +30,7 @@ Before starting, prepare the following:
 - If the source instance uses PostgreSQL and has local knowledge bases, set `PGVECTOR_CONNECTION_STRING` on the source instance to that database, and then restart Langflow before you start the migration. Enabling the extension alone leaves the knowledge base test and copy blocked with `pgvector_env_missing`.
 - Create an [S3-compatible bucket and access keys](/concepts-file-management#configure-file-storage) if the source instance has locally stored files.
 - Locate the source instance's [`LANGFLOW_SECRET_KEY`](/api-keys-and-authentication#langflow-secret-key).
-- If you're in the middle of a [key rotation](./rotate-keys.mdx), finish its re-encrypt step first. Run `langflow secrets reencrypt --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID`, with the key IDs of the new and old keys, until it exits with `0`. The database copy doesn't start while any stored value is still encrypted with a fallback key.
+- If you're in the middle of a [key rotation](./rotate-keys.mdx), finish its re-encrypt step first. Run the `langflow secrets reencrypt` command from [step 3 of the scheduled rotation](./rotate-keys.mdx#rotate-the-secret-key-on-a-schedule), with the key IDs that the processes show and the required `--encryption-format` option, until it exits with `0`. The database copy doesn't start while any stored value is still encrypted with a fallback key.
 - Choose storage outside the source instance for [backups](/database-migrations#upgrade-langflow-safely).
 - Schedule a maintenance window during which Langflow can pause changes.
 
@@ -91,6 +91,14 @@ To migrate a Langflow instance, do the following:
 11. Start the target instance with the settings displayed in the migration page.
 
     The migration page provides the target instance environment variables but does not display passwords or secret keys.
+    Depending on how the source instance is configured, the settings also include the following:
+
+    - If the source instance has [`LANGFLOW_TOKEN_SIGNING_KEY`](../Develop/api-keys-and-authentication.mdx#langflow-token-signing-key) set, the settings list it as a value to fill in, like `LANGFLOW_SECRET_KEY`.
+      Set it to the source instance's token-signing key, so that existing sessions stay valid.
+    - If the source instance runs with `LANGFLOW_SECRET_KEY_MODE=legacy`, the settings include that setting, so that the target instance writes the same format as the source instance.
+
+    The settings don't carry `LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS`.
+    A session whose token was signed with a key that is only listed there must sign in again on the target instance.
 
 12. In the target instance, verify that you can sign in, open a saved credential, download a migrated flow, and open a migrated knowledge base.
     When the source instance has them, also download a migrated uploaded file and a chat attachment. Downloading a flow only exports its records and can succeed when the target instance cannot read files from S3.

@@ -287,14 +287,38 @@ These defaults don't apply when using the Langflow CLI command [`langflow superu
 
 ### LANGFLOW_SECRET_KEY {#langflow-secret-key}
 
-This environment variable stores a secret key used for encrypting sensitive data like API keys and for JWT signing when using the HS256 algorithm.
-Langflow uses the [Fernet](https://pypi.org/project/cryptography/) library for secret key encryption.
+This environment variable stores the root key that Langflow derives its encryption and signing keys from.
+In the default [`derived` mode](#langflow-secret-key-mode), Langflow derives a separate key from it for each operation: encrypting sensitive data like API keys, signing JWTs when using the HS256 algorithm, and signing internal maintenance tasks.
+If you set [`LANGFLOW_TOKEN_SIGNING_KEY`](#langflow-token-signing-key), Langflow derives the HS256 signing key from that key instead.
 For JWT-specific configuration, see [Configure JWT token signing](#configure-jwt-token-signing).
+
+By default, Langflow encrypts stored credentials with AES-256-GCM.
+Values that earlier versions stored in the legacy Fernet format, which uses AES-128, stay readable.
+To convert them, see [Upgrade to AES-256 encryption](../Deployment/rotate-keys.mdx#upgrade-to-aes-256-encryption).
+SSO client secrets keep their own AES-256-GCM format.
 
 If no secret key is provided, Langflow automatically generates one.
 
 However, you should generate and explicitly set your own key in production environments.
 This is particularly important for multi-instance deployments like Kubernetes to ensure consistent encryption across instances.
+Langflow uses the key string exactly as you set it, so give every process the identical string, byte for byte.
+For example, a trailing newline or an added `=` makes a different key.
+For more information, see [Give every process the identical key string](../Deployment/rotate-keys.mdx#give-every-process-the-identical-key-string).
+
+Keep the following limits in mind:
+
+* An AES-256-GCM value has 256 bits of strength only when `LANGFLOW_SECRET_KEY` has that much randomness.
+  A key generated as described in the following steps does.
+  A short, hand-typed key doesn't, in either format.
+  Langflow logs a warning at startup when the key is shorter than 32 characters.
+* A secret key that was ever used with the legacy Fernet format, by an earlier version or in `legacy` mode, was used there as two 128-bit halves.
+  Values under that key have about 128 bits of strength, even after you convert them to AES-256-GCM, until you [rotate to a new secret key](../Deployment/rotate-keys.mdx#rotate-the-secret-key-on-a-schedule) that has only ever been used in `derived` mode.
+* Each value is encrypted with a random 96-bit nonce, which is safe for about four billion values under one key.
+  Rotating the secret key starts the count again.
+
+Derived keys separate operations, not secrets.
+Anyone who learns `LANGFLOW_SECRET_KEY` can derive every key that comes from it, so treat a leaked secret key as a full leak.
+To keep a leaked secret key from being used to forge tokens, [give token signing its own key](../Deployment/rotate-keys.mdx#give-token-signing-its-own-key), or use RS256 or RS512.
 
 To generate a secret encryption key for `LANGFLOW_SECRET_KEY`, do the following:
 
@@ -362,6 +386,50 @@ Langflow offers two ways to rotate the key without losing access to stored crede
 * To rotate while Langflow keeps serving, list the old key in `LANGFLOW_SECRET_KEY_FALLBACKS` and follow [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
   Fallback keys only decrypt stored values and verify tokens. They never encrypt or sign.
 * To rotate with every Langflow process stopped, use [`langflow secrets rotate`](./configuration-cli.mdx#langflow-secrets-rotate).
+
+### LANGFLOW_SECRET_KEY_MODE {#langflow-secret-key-mode}
+
+This variable controls what a Langflow process writes and signs.
+It never changes what the process reads or verifies: every process reads both stored formats and accepts what a process in either mode signs.
+
+| Value | Writes stored credentials as | Signs HS256 tokens and maintenance tasks with |
+|-------|------------------------------|-----------------------------------------------|
+| `derived` (default) | AES-256-GCM, as values that start with `lf:v2:` | Keys derived from `LANGFLOW_SECRET_KEY`. HS256 tokens use a key derived from `LANGFLOW_TOKEN_SIGNING_KEY` when it's set. |
+| `legacy` | The legacy Fernet format, as earlier versions write | `LANGFLOW_SECRET_KEY` itself, as earlier versions do |
+
+Use `legacy` only during a rolling upgrade from a version without AES-256 encryption and before a downgrade to one.
+For the procedures, see [Upgrade to AES-256 encryption](../Deployment/rotate-keys.mdx#upgrade-to-aes-256-encryption) and [Prepare a downgrade to an earlier version](../Deployment/rotate-keys.mdx#prepare-a-downgrade-to-an-earlier-version).
+
+Langflow refuses to start when the value is anything other than `derived` or `legacy`.
+With HS256, it also refuses to start when the value is `legacy` and `LANGFLOW_TOKEN_SIGNING_KEY` is set.
+The mode doesn't change SSO client secrets or RS256 and RS512 tokens.
+
+### LANGFLOW_TOKEN_SIGNING_KEY and LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS {#langflow-token-signing-key}
+
+`LANGFLOW_TOKEN_SIGNING_KEY` gives HS256 token signing its own root key, so you can rotate it and `LANGFLOW_SECRET_KEY` on separate schedules.
+When it's set, Langflow signs HS256 tokens with a key derived from it.
+When it's empty, which is the default, Langflow signs HS256 tokens with a key derived from `LANGFLOW_SECRET_KEY`.
+
+`LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS` lists previous token-signing keys, separated by commas.
+They only verify HS256 tokens, and they never sign.
+It's empty by default.
+
+When `LANGFLOW_TOKEN_SIGNING_KEY` is set, `LANGFLOW_SECRET_KEY` and `LANGFLOW_SECRET_KEY_FALLBACKS` verify no token unless you also list them in `LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS`.
+To set a token-signing key without signing anyone out, follow [Give token signing its own key](../Deployment/rotate-keys.mdx#give-token-signing-its-own-key).
+
+* A token-signing key is as sensitive as the secret key.
+  Store and pass it the same way.
+* Langflow reads both variables from the environment or the settings `.env` file only, and never writes them to `LANGFLOW_CONFIG_DIR`.
+* Langflow doesn't generate a token-signing key.
+  Generate one the same way as [`LANGFLOW_SECRET_KEY`](#langflow-secret-key), and give every process the identical string.
+* A key that contains a comma can't be listed as a fallback.
+* Langflow logs a warning at startup when `LANGFLOW_TOKEN_SIGNING_KEY` is shorter than 32 characters.
+  It also logs a warning when the variable is set but blank, holding only whitespace, and then ignores it, so `LANGFLOW_SECRET_KEY` signs tokens.
+* Langflow logs a warning at startup when `LANGFLOW_TOKEN_SIGNING_KEY` is the same as `LANGFLOW_SECRET_KEY`.
+  That setting separates nothing, and sessions from before the upgrade end, because a token without a key ID isn't verified with the active token-signing key.
+* Langflow refuses to start when a token-signing fallback is the same as `LANGFLOW_TOKEN_SIGNING_KEY`, or the same as `LANGFLOW_SECRET_KEY` when no token-signing key is set.
+  Empty entries in the list are ignored.
+* With RS256 or RS512, Langflow ignores both variables and logs a warning.
 
 ### LANGFLOW_NEW_USER_IS_ACTIVE {#langflow-new-user-is-active}
 
@@ -740,11 +808,13 @@ Each part of the JWT is Base64URL-encoded. You can paste this example JWT to dec
 
 </details>
 
-The following environment variables control JWT signing. `LANGFLOW_SECRET_KEY` is also used for data encryption and is documented separately in [`LANGFLOW_SECRET_KEY`](#langflow-secret-key).
+The following environment variables control JWT signing. With HS256, Langflow signs tokens with a key derived from `LANGFLOW_SECRET_KEY` unless `LANGFLOW_TOKEN_SIGNING_KEY` is set. `LANGFLOW_SECRET_KEY` is also used for data encryption and is documented separately in [`LANGFLOW_SECRET_KEY`](#langflow-secret-key).
 
 | Variable | Description | Default |
 |---|---|---|
 | `LANGFLOW_ALGORITHM` | JWT signing algorithm: `HS256`, `RS256`, or `RS512` | `HS256` |
+| `LANGFLOW_TOKEN_SIGNING_KEY` | Optional root key for HS256 token signing, in place of `LANGFLOW_SECRET_KEY`. See [`LANGFLOW_TOKEN_SIGNING_KEY`](#langflow-token-signing-key). | Empty |
+| `LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS` | Previous token-signing keys, separated by commas, that still verify HS256 tokens | Empty |
 | `LANGFLOW_PRIVATE_KEY` | RSA private key for RS256/RS512 signing | Auto-generated |
 | `LANGFLOW_PUBLIC_KEY` | RSA public key for RS256/RS512 verification | Derived from private key |
 | `LANGFLOW_PUBLIC_KEY_FALLBACKS` | Previous RSA public keys, as concatenated PEM blocks, that still verify RS256/RS512 tokens during a [key rotation](../Deployment/rotate-keys.mdx#rotate-the-rsa-private-key-on-a-schedule) | Empty |
@@ -756,6 +826,7 @@ The following environment variables control JWT signing. `LANGFLOW_SECRET_KEY` i
 HS256 is the default JWT algorithm, suitable for single-server deployments.
 Langflow automatically generates and persists a secret key via `LANGFLOW_SECRET_KEY`.
 No configuration is necessary beyond what is already covered in the [`LANGFLOW_SECRET_KEY`](#langflow-secret-key) section above.
+To give HS256 token signing its own key, see [`LANGFLOW_TOKEN_SIGNING_KEY`](#langflow-token-signing-key).
 
 To explicitly set the algorithm in your `.env`:
 

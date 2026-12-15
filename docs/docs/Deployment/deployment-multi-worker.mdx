@@ -309,6 +309,9 @@ The scaled backend requires the following:
 
 - Every API process and every worker uses the same database. Use PostgreSQL when processes run on more than one host. SQLite only works when every process runs on the same host.
 - Every process uses the same `LANGFLOW_SECRET_KEY`, because workers decrypt stored credentials and request overrides. During a [key rotation](./rotate-keys.mdx), every process also uses the same `LANGFLOW_SECRET_KEY_FALLBACKS`.
+  Every process also uses the same `LANGFLOW_SECRET_KEY_MODE`, `LANGFLOW_TOKEN_SIGNING_KEY`, and `LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS`, set or unset alike.
+  These settings differ between processes only while you roll out a step of a procedure in [Rotate keys without downtime](./rotate-keys.mdx).
+  Give every process the [identical key strings](./rotate-keys.mdx#give-every-process-the-identical-key-string), byte for byte, and compare the key IDs in each process's startup line.
 - Workers run the same Langflow version, with the same components and bundles installed, as the API. Workers build and run the flows themselves.
 - At least one worker is running. Without a worker, background runs stay `queued`. The API logs a reminder at startup when the scaled backend is enabled.
 
