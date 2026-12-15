@@ -1250,6 +1250,7 @@ async def run_flow(
 
     result: dict[str, Any] = {}
     token_count = 0
+    error: str | None = None
     async for event in client.stream_post(f"/run/{flow_id}?stream=true", json_data=request):
         event_type = event.get("event", "")
         data = event.get("data", {})
@@ -1263,9 +1264,12 @@ async def run_flow(
             result = data.get("result", data)
             break
 
-        elif event_type == "error":
-            raise RuntimeError(_extract_build_error(data, default="Flow execution failed"))
+        elif event_type == "error" and error is None:
+            # Read on to the end: closing the stream early cancels the run before Langflow records its trace.
+            error = _extract_build_error(data, default="Flow execution failed")
 
+    if error is not None:
+        raise RuntimeError(error)
     if not result:
         logger.warning("Streaming produced no result for flow %s, falling back to synchronous execution", flow_id)
         return await client.post(f"/run/{flow_id}", json_data=request, timeout=300.0)
