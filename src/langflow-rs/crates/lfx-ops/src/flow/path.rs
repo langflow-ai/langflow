@@ -44,7 +44,7 @@ impl Segment {
     pub(crate) fn into_value(self) -> FlowValue {
         match self {
             Self::Key(key) => FlowValue::String(key),
-            Self::Item(key) => flow_value!({"key": FlowValue::String(key)}),
+            Self::Item(key) => flow_value!({"key": (FlowValue::String(key))}),
         }
     }
 }

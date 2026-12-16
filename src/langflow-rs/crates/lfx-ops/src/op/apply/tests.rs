@@ -15,9 +15,9 @@ fn edge(id: &str, field: &str) -> FlowValue {
         flow_value!({"dataType": "X", "id": "S", "name": "out", "output_types": ["Message"]});
     flow_value!({
         "id": id, "source": "S", "target": "T",
-        "sourceHandle": escape_handle(&source),
-        "targetHandle": escape_handle(&target_handle(field)),
-        "data": {"sourceHandle": source, "targetHandle": target_handle(field)},
+        "sourceHandle": (escape_handle(&source)),
+        "targetHandle": (escape_handle(&target_handle(field))),
+        "data": {"sourceHandle": source, "targetHandle": (target_handle(field))},
     })
 }
 
@@ -31,9 +31,9 @@ fn deletion_options_preserve_cascade_order_duplicates_and_rollback() {
     let graph = flow_value!({
         "nodes": [
             {"id": "S", "data": {"node": {"template": {}, "outputs": [{"name": "out"}]}}},
-            {"id": "T", "data": {"node": {"template": {"A": &field, "B": &field}}}},
+            {"id": "T", "data": {"node": {"template": {"A": (&field), "B": (&field)}}}},
         ],
-        "edges": [edge("e1", "A"), edge("e2", "B")],
+        "edges": [(edge("e1", "A")), (edge("e2", "B"))],
     });
     for forward in [false, true] {
         for backward in [false, true] {
@@ -117,20 +117,20 @@ fn a_kept_state_swaps_two_edges_by_deleting_and_adding_them() {
     let graph = flow_value!({
         "nodes": [
             {"id": "S", "data": {"node": {"template": {}, "outputs": [{"name": "out"}]}}},
-            {"id": "T", "data": {"node": {"template": {"A": &field, "B": &field, "C": &field}}}},
+            {"id": "T", "data": {"node": {"template": {"A": (&field), "B": (&field), "C": (&field)}}}},
         ],
-        "edges": [edge("e1", "B"), edge("e2", "A")],
+        "edges": [(edge("e1", "B")), (edge("e2", "A"))],
     });
     let mut state = GraphState::new(graph).unwrap();
     // This batch indexes the connections of T, which the next
     // batch reuses.
-    let add = flow_value!([{"type": "add_edges", "edges": [edge("e3", "C")]}]);
+    let add = flow_value!([{"type": "add_edges", "edges": [(edge("e3", "C"))]}]);
     state
         .apply(operations(add), ApplyOptions::default())
         .unwrap();
     let swap = flow_value!([
         {"type": "delete_edges", "ids": ["e1", "e2"]},
-        {"type": "add_edges", "edges": [edge("e1", "A"), edge("e2", "B")]},
+        {"type": "add_edges", "edges": [(edge("e1", "A")), (edge("e2", "B"))]},
     ]);
     state
         .apply(operations(swap), ApplyOptions::default())
@@ -143,12 +143,12 @@ fn a_refused_batch_keeps_the_indexes_earlier_batches_built() {
     let graph = flow_value!({
         "nodes": [
             {"id": "S", "data": {"node": {"template": {}, "outputs": [{"name": "out"}]}}},
-            {"id": "T", "data": {"node": {"template": {"A": &field, "B": &field}}}},
+            {"id": "T", "data": {"node": {"template": {"A": (&field), "B": (&field)}}}},
         ],
-        "edges": [edge("e1", "A")],
+        "edges": [(edge("e1", "A"))],
     });
     let mut state = GraphState::new(graph).unwrap();
-    let add = flow_value!([{"type": "add_edges", "edges": [edge("e2", "B")]}]);
+    let add = flow_value!([{"type": "add_edges", "edges": [(edge("e2", "B"))]}]);
     state
         .apply(operations(add), ApplyOptions::default())
         .unwrap();
@@ -159,7 +159,7 @@ fn a_refused_batch_keeps_the_indexes_earlier_batches_built() {
         {"type": "update_nodes", "updates": [
             {"id": "T", "op": "set_field", "path": ["data", "node", "template", "A", "value"], "value": "x"},
         ]},
-        {"type": "add_edges", "edges": [edge("e3", "A")]},
+        {"type": "add_edges", "edges": [(edge("e3", "A"))]},
     ]);
     let before = state.to_value();
     state
@@ -184,7 +184,7 @@ fn updates(updates: Vec<FlowValue>) -> Vec<Operation> {
 fn table_node() -> FlowValue {
     let row = |id: &str, pos: i64| flow_value!({"__id__": id, "__pos__": pos, "v": "x"});
     flow_value!({"id": "t", "data": {"node": {"template": {
-        "rows": {"type": "table", "value": [row("r1", 1), row("r2", 2), row("r3", 3)]},
+        "rows": {"type": "table", "value": [(row("r1", 1)), (row("r2", 2)), (row("r3", 3))]},
         "text": {"type": "str", "value": ""},
     }}}})
 }
@@ -220,7 +220,7 @@ fn same_as_fresh(state: &mut GraphState, batch: Vec<Operation>) -> Result<()> {
 
 #[test]
 fn a_kept_table_keeps_its_index_through_writes_and_refused_batches() {
-    let mut state = GraphState::new(flow_value!({"nodes": [table_node()], "edges": []})).unwrap();
+    let mut state = GraphState::new(flow_value!({"nodes": [(table_node())], "edges": []})).unwrap();
     let row = |id: &str, pos: f64| flow_value!({"__id__": id, "__pos__": pos, "v": "n"});
     same_as_fresh(
         &mut state,
@@ -315,11 +315,11 @@ fn a_field_type_written_in_the_batch_decides_whether_its_value_is_a_table() {
 
 #[test]
 fn a_list_written_in_the_batch_is_checked_when_a_write_reads_its_items() {
-    let graph = flow_value!({"nodes": [table_node()], "edges": []});
+    let graph = flow_value!({"nodes": [(table_node())], "edges": []});
     let update = |update: FlowValue| flow_value!({"type": "update_nodes", "updates": [update]});
     let batch = operations(flow_value!([
-        update(set("t", rows_path(None), flow_value!([1i64, 2i64]))),
-        update(delete("t", rows_path(Some("r1")))),
+        (update(set("t", rows_path(None), flow_value!([1i64, 2i64])))),
+        (update(delete("t", rows_path(Some("r1"))))),
     ]));
     let error = apply_flow_operations(graph, batch, ApplyOptions::default()).unwrap_err();
     assert!(
@@ -333,13 +333,13 @@ fn a_list_written_in_the_batch_is_checked_when_a_write_reads_its_items() {
 fn an_output_deleted_and_added_again_in_one_batch_takes_its_new_position() {
     let output = |name: &str, position: i64| flow_value!({"name": name, "__pos__": position});
     let node = flow_value!({"id": "n", "data": {"node": {"template": {},
-        "outputs": [output("a", 1), output("b", 2), output("c", 3)]}}});
+        "outputs": [(output("a", 1)), (output("b", 2)), (output("c", 3))]}}});
     let outputs = |key: &str| flow_value!(["data", "node", "outputs", {"key": key}]);
     let update = |update: FlowValue| flow_value!({"type": "update_nodes", "updates": [update]});
     let batch = operations(flow_value!([
-        update(delete("n", outputs("a"))),
-        update(set("n", outputs("d"), output("d", 4))),
-        update(set("n", outputs("a"), output("a", 5))),
+        (update(delete("n", outputs("a")))),
+        (update(set("n", outputs("d"), output("d", 4)))),
+        (update(set("n", outputs("a"), output("a", 5)))),
     ]));
     let mut state = GraphState::new(flow_value!({"nodes": [node], "edges": []})).unwrap();
     state.apply(batch, ApplyOptions::default()).unwrap();
@@ -365,10 +365,10 @@ fn an_output_deleted_and_added_again_in_one_batch_takes_its_new_position() {
 fn a_node_deleted_and_added_again_takes_the_writes_after_it() {
     let node = flow_value!({"id": "n", "data": {"node": {"template": {"f": {"value": 1i64}}}}});
     let batch = flow_value!([
-        {"type": "update_nodes", "updates": [set("n", flow_value!(["data", "node", "template", "f", "value"]), flow_value!(4i64))]},
+        {"type": "update_nodes", "updates": [(set("n", flow_value!(["data", "node", "template", "f", "value"]), flow_value!(4i64)))]},
         {"type": "delete_nodes", "ids": ["n"]},
         {"type": "add_nodes", "nodes": [{"id": "n", "data": {"node": {"template": {"g": {"value": 2i64}}}}}]},
-        {"type": "update_nodes", "updates": [set("n", flow_value!(["data", "node", "template", "g", "value"]), flow_value!(3i64))]},
+        {"type": "update_nodes", "updates": [(set("n", flow_value!(["data", "node", "template", "g", "value"]), flow_value!(3i64)))]},
     ]);
     let (graph, _) = apply_flow_operations(
         flow_value!({"nodes": [node], "edges": []}),
@@ -390,12 +390,12 @@ fn an_edge_rule_reads_a_field_written_in_the_batch() {
             {"id": "S", "data": {"node": {"template": {}, "outputs": [{"name": "out"}]}}},
             {"id": "T", "data": {"node": {"template": {"A": field}}}},
         ],
-        "edges": [edge("e1", "A")],
+        "edges": [(edge("e1", "A"))],
     });
-    let second = flow_value!({"type": "add_edges", "edges": [edge("e2", "A")]});
+    let second = flow_value!({"type": "add_edges", "edges": [(edge("e2", "A"))]});
     let error = apply_flow_operations(
         graph.clone(),
-        operations(flow_value!([&second])),
+        operations(flow_value!([(&second)])),
         ApplyOptions::default(),
     )
     .unwrap_err();
@@ -417,7 +417,7 @@ fn an_edge_rule_reads_a_field_written_in_the_batch() {
 
 #[test]
 fn a_write_over_earlier_writes_undoes_to_the_graph_before_the_batch() {
-    let graph = flow_value!({"nodes": [table_node()], "edges": []});
+    let graph = flow_value!({"nodes": [(table_node())], "edges": []});
     let field = flow_value!(["data", "node", "template", "rows"]);
     let batch = updates(vec![
         set("t", cell_path("r1"), flow_value!("y")),
@@ -438,7 +438,7 @@ fn a_write_over_earlier_writes_undoes_to_the_graph_before_the_batch() {
 
 #[test]
 fn a_staged_batch_is_not_read_until_it_is_kept() {
-    let mut state = GraphState::new(flow_value!({"nodes": [table_node()], "edges": []})).unwrap();
+    let mut state = GraphState::new(flow_value!({"nodes": [(table_node())], "edges": []})).unwrap();
     let before = state.to_value();
     let batch = updates(vec![
         set("t", cell_path("r2"), flow_value!("y")),
@@ -486,12 +486,12 @@ fn a_dropped_batch_leaves_the_graph_and_its_indexes() {
     let graph = flow_value!({
         "nodes": [
             {"id": "S", "data": {"node": {"template": {}, "outputs": [{"name": "out"}]}}},
-            {"id": "T", "data": {"node": {"template": {"A": &field, "B": &field}}}},
+            {"id": "T", "data": {"node": {"template": {"A": (&field), "B": (&field)}}}},
         ],
-        "edges": [edge("e1", "A")],
+        "edges": [(edge("e1", "A"))],
     });
     let mut state = GraphState::new(graph).unwrap();
-    let add = flow_value!([{"type": "add_edges", "edges": [edge("e2", "B")]}]);
+    let add = flow_value!([{"type": "add_edges", "edges": [(edge("e2", "B"))]}]);
     state
         .apply(operations(add), ApplyOptions::default())
         .unwrap();
@@ -499,9 +499,9 @@ fn a_dropped_batch_leaves_the_graph_and_its_indexes() {
     let batch = flow_value!([
         {"type": "delete_edges", "ids": ["e1"]},
         {"type": "update_nodes", "updates": [
-            set("T", flow_value!(["data", "node", "template", "A", "value"]), flow_value!("x")),
+            (set("T", flow_value!(["data", "node", "template", "A", "value"]), flow_value!("x"))),
         ]},
-        {"type": "add_edges", "edges": [edge("e3", "A")]},
+        {"type": "add_edges", "edges": [(edge("e3", "A"))]},
     ]);
     state
         .stage(operations(batch.clone()), ApplyOptions::default())
@@ -512,7 +512,7 @@ fn a_dropped_batch_leaves_the_graph_and_its_indexes() {
     assert!(state.edge_index.has_connections("T"));
     // The indexes still hold e1 in A: a second edge into A is
     // refused.
-    let second = flow_value!([{"type": "add_edges", "edges": [edge("e3", "A")]}]);
+    let second = flow_value!([{"type": "add_edges", "edges": [(edge("e3", "A"))]}]);
     state
         .apply(operations(second), ApplyOptions::default())
         .unwrap_err();
@@ -525,7 +525,7 @@ fn a_dropped_batch_leaves_the_graph_and_its_indexes() {
 
 #[test]
 fn a_refused_batch_is_not_staged() {
-    let mut state = GraphState::new(flow_value!({"nodes": [table_node()], "edges": []})).unwrap();
+    let mut state = GraphState::new(flow_value!({"nodes": [(table_node())], "edges": []})).unwrap();
     let before = state.to_value();
     let refused = updates(vec![
         set("t", cell_path("r2"), flow_value!("y")),

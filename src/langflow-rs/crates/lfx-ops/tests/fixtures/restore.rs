@@ -13,12 +13,12 @@ fn restore(case: &FlowObject) -> Result<(), Failed> {
         Operation::list_from_value(case["fixes"].clone()).map_err(|error| error.to_string())?;
     let actual = match apply_restore_fixes(&case["revision"], &case["stored"], fixes) {
         Ok(graph) => flow_value!({"expected": graph}),
-        Err(error) => flow_value!({"error": error_json(&error)}),
+        Err(error) => flow_value!({"error": (error_json(&error))}),
     };
     let expected = if let Some(error) = case.get("error") {
         flow_value!({"error": error})
     } else {
-        flow_value!({"expected": &case["expected"]})
+        flow_value!({"expected": (&case["expected"])})
     };
     assert_json_eq("restored revision", &actual, &expected)
 }

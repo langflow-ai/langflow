@@ -92,10 +92,7 @@ pub fn repair_flow_data(flow: &FlowValue, base: Option<&FlowValue>) -> Result<Re
     let mut fixes = Fixes::default();
     let FlowValue::Object(flow) = flow else {
         fixes.add(ViolationCode::FlowDataNotObject, Vec::new());
-        let empty = flow_value!({
-            "nodes": FlowValue::Array(Vec::new()),
-            "edges": FlowValue::Array(Vec::new()),
-        });
+        let empty = flow_value!({"nodes": [], "edges": []});
         return Ok(Repaired {
             flow_data: empty,
             fixes: fixes.0,

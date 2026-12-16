@@ -98,7 +98,7 @@ fn undo_case(case: &FlowObject) -> Result<(), Failed> {
     assert_json_matches(
         "undo",
         &unordered(&flow_value!([shown])),
-        &unordered(&flow_value!([&case["undo"]])),
+        &unordered(&flow_value!([(&case["undo"])])),
     )?;
     state
         .apply(undo, ApplyOptions::default())
@@ -130,9 +130,9 @@ fn append(case: &FlowObject) -> Result<(), Failed> {
 }
 
 fn assign_nodes(case: &FlowObject) -> Result<(), Failed> {
-    let mut target = flow_value!({"nodes": &case["nodes"]});
+    let mut target = flow_value!({"nodes": (&case["nodes"])});
     assign_changed_table_row_ids(
-        &flow_value!({"nodes": &case["previous"]}),
+        &flow_value!({"nodes": (&case["previous"])}),
         &mut target,
         Renumber::WhenNoRoom,
     );

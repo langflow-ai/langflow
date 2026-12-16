@@ -15,23 +15,23 @@ impl Operation {
         match self {
             Self::AddNodes(nodes) => flow_value!({
                 "type": "add_nodes",
-                "nodes": nodes.iter().map(|node| node.as_map().clone()).collect::<FlowValue>(),
+                "nodes": (nodes.iter().map(|node| node.as_map().clone()).collect::<FlowValue>()),
             }),
             Self::UpdateNodes(updates) => flow_value!({
                 "type": "update_nodes",
-                "updates": updates.iter().map(FieldUpdate::to_value).collect::<FlowValue>(),
+                "updates": (updates.iter().map(FieldUpdate::to_value).collect::<FlowValue>()),
             }),
             Self::DeleteNodes(ids) => flow_value!({
                 "type": "delete_nodes",
-                "ids": ids.iter().cloned().map(FlowValue::String).collect::<FlowValue>(),
+                "ids": (ids.iter().cloned().map(FlowValue::String).collect::<FlowValue>()),
             }),
             Self::AddEdges(edges) => flow_value!({
                 "type": "add_edges",
-                "edges": edges.iter().map(|edge| edge.as_map().clone()).collect::<FlowValue>(),
+                "edges": (edges.iter().map(|edge| edge.as_map().clone()).collect::<FlowValue>()),
             }),
             Self::DeleteEdges(ids) => flow_value!({
                 "type": "delete_edges",
-                "ids": ids.iter().cloned().map(FlowValue::String).collect::<FlowValue>(),
+                "ids": (ids.iter().cloned().map(FlowValue::String).collect::<FlowValue>()),
             }),
         }
     }
@@ -74,14 +74,15 @@ impl FieldUpdate {
     /// The update as JSON. It copies the value; see [`Self::into_value`].
     #[must_use]
     pub fn to_value(&self) -> FlowValue {
+        let id = self.id.as_str();
         let path = FlowValue::Array(self.path.iter().map(Segment::to_value).collect());
         match &self.change {
             Change::Set(value) => {
                 let value = value.clone();
-                flow_value!({"id": self.id.as_str(), "path": path, "op": "set_field", "value": value})
+                flow_value!({"id": id, "path": path, "op": "set_field", "value": value})
             }
             Change::Delete => {
-                flow_value!({"id": self.id.as_str(), "path": path, "op": "delete_field"})
+                flow_value!({"id": id, "path": path, "op": "delete_field"})
             }
         }
     }

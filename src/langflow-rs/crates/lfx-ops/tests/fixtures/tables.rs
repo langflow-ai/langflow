@@ -45,7 +45,7 @@ fn fill_positions(case: &FlowObject) -> Result<(), Failed> {
     assert_json_matches(
         "filled positions",
         &flow_value!({"rows": rows, "filled": filled}),
-        &flow_value!({"rows": &case["expected"], "filled": &case["filled"]}),
+        &flow_value!({"rows": (&case["expected"]), "filled": (&case["filled"])}),
     )
 }
 

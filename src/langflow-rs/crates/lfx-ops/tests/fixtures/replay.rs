@@ -198,7 +198,7 @@ fn replay_case(case: &FlowObject) -> Result<(), Failed> {
         assert_json_eq(
             &format!("error ({error})"),
             &actual,
-            &flow_value!({"error": expected_error, "code": &case["code"]}),
+            &flow_value!({"error": expected_error, "code": (&case["code"])}),
         )?;
         // A failed replay leaves the state as it was.
         return match state {
