@@ -43,7 +43,7 @@ class PerplexitySearchComponent(Component):
         SecretStrInput(
             name="api_key",
             display_name="Perplexity API Key",
-            info="Your Perplexity API key. Create one at https://www.perplexity.ai/account/api/keys.",
+            info="Your Perplexity API key. Create one at https://console.perplexity.ai/project/keys.",
             required=True,
         ),
         MessageTextInput(

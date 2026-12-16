@@ -169,6 +169,12 @@ def test_domain_filter_help_text_states_the_api_limits():
     assert "One list can include and exclude entries." in domain_filter.info
 
 
+def test_api_key_help_text_links_to_the_api_console():
+    """The field help gives the API Console page where a user creates a key."""
+    api_key = next(i for i in PerplexitySearchComponent.inputs if i.name == "api_key")
+    assert "https://console.perplexity.ai/project/keys" in api_key.info
+
+
 def test_max_results_is_clamped_high(component):
     """max_results above the range is clamped to the 20 upper bound."""
     component.max_results = 500
