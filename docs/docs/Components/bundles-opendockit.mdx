@@ -32,6 +32,7 @@ Use it in place of the [**Read File** component](/read-file) for file types that
 
 The files of a run are converted one at a time in a worker process, and the worker is closed when the run ends.
 Each file is limited to 2 minutes and 2 GB of memory.
+The memory limit applies where the operating system lets the worker be limited: on Windows, a server that can't create the job object for its workers runs them without it.
 A file that exceeds a limit, such as a file built to expand to gigabytes, fails on its own and doesn't affect the Langflow server.
 If the server can't start worker processes at all, the files are converted in the Langflow process without these limits, and a warning is logged.
 A file larger than 50 MB is refused, and a document longer than 10,000,000 characters is cut and has `exceeded` set to `true` in its metadata.
@@ -44,9 +45,11 @@ The component has two outputs:
     A row of a page, slide, or sheet also has `section_kind`, `section_index`, and `section_title`, which you can use for citations.
     A document without pages, such as a Word, Hangul, or HTML document, is one row in either mode.
 
-If a file can't be read, the run fails with an error that names the file and the reason.
+If a file can't be read or converted, the run fails with an error that names the file and the reason.
 The reason is a fixed sentence that doesn't quote the document or show server paths.
 To skip such files and continue with the others, enable **Silent Errors**.
+This covers what happens once the component reads a file.
+Langflow checks the file paths before that, as it does for **Read File**: a path it refuses stops the run even with **Silent Errors**, and a missing uploaded file is reported with its path unless **Silent Errors** is enabled.
 
 The component reads files from [Langflow file management](/concepts-file-management), including **AWS S3** storage, and Langflow's local file access rules apply as they do for **Read File**.
 
