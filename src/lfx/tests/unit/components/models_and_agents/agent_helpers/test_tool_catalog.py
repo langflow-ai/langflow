@@ -452,6 +452,135 @@ async def test_agent_rebuilds_catalog_tools_on_a_retried_attempt(agent):
     assert sorted(tool.name for tool in second) == ["alpha", "get_current_date"]
 
 
+def _wired_alpha():
+    tool = ComponentToolkit(eval_custom_component_code(ECHO_CODE)(_id="Echo-node", api_key="k")).get_tools()[0]
+    tool.metadata["source_label"] = "Echo node"
+    return tool
+
+
+async def _retry(agent: AgentComponent) -> list:
+    """Run another attempt the way the Agent's retry loop does: same instance, no new inputs."""
+    llm = _ToolCapableFakeChat(responses=[])
+    with (
+        patch.object(AgentComponent, "_get_llm", return_value=llm),
+        patch.object(AgentComponent, "get_memory_data", new=AsyncMock(return_value=[])),
+    ):
+        _, _, tools = await agent.get_agent_requirements()
+    return tools
+
+
+def _named(tools: list) -> dict:
+    return {tool.name: tool for tool in tools}
+
+
+async def test_retry_should_drop_wired_label_once_catalog_clash_is_gone(agent):
+    wired = _wired_alpha()
+    agent.set_attributes({"tool_catalog": [_row()]})
+    first = _named(await _requirements(agent, [wired]))
+    assert {"alpha_Echo_node", "alpha_Echo_copy"} <= first.keys()
+
+    agent.set_attributes({"tool_catalog": [_row(status=False)]})
+    second = _named(await _retry(agent))
+
+    assert sorted(second) == ["alpha", "get_current_date"]
+    assert second["alpha"].description == wired.description
+    assert "(from" not in second["alpha"].description
+
+
+async def test_retry_should_add_wired_label_once_catalog_starts_to_clash(agent):
+    wired = _wired_alpha()
+    agent.set_attributes({"tool_catalog": [_row(status=False)]})
+    first = _named(await _requirements(agent, [wired]))
+    assert sorted(first) == ["alpha", "get_current_date"]
+
+    agent.set_attributes({"tool_catalog": [_row()]})
+    second = _named(await _retry(agent))
+
+    assert sorted(second) == ["alpha_Echo_copy", "alpha_Echo_node", "get_current_date"]
+    assert second["alpha_Echo_node"].description == f"{wired.description} (from Echo node)"
+
+
+async def test_retry_with_unchanged_clash_should_name_every_tool_as_the_first_attempt(agent):
+    agent.set_attributes({"tool_catalog": [_row()]})
+    first = await _requirements(agent, [_wired_alpha()])
+
+    second = await _retry(agent)
+    third = await _retry(agent)
+
+    assert [(t.name, t.description) for t in second] == [(t.name, t.description) for t in first]
+    assert [(t.name, t.description) for t in third] == [(t.name, t.description) for t in first]
+
+
+async def test_retry_should_keep_policy_name_and_leave_the_wired_tool_untouched(agent):
+    wired = _wired_alpha()
+    original = (wired.name, wired.description, list(wired.tags))
+    agent.set_attributes({"tool_catalog": [_row()]})
+    await _requirements(agent, [wired])
+
+    agent.set_attributes({"tool_catalog": [_row(label="Other copy")]})
+    second = _named(await _retry(agent))
+
+    assert second["alpha_Echo_node"]._policy_name == "alpha"
+    assert second["alpha_Other_copy"]._policy_name == "alpha"
+    assert (wired.name, wired.description, list(wired.tags)) == original
+
+
+async def test_new_tools_input_should_not_reuse_the_previous_wired_tools(agent):
+    agent.set_attributes({"tool_catalog": [_row()]})
+    await _requirements(agent, [_wired_alpha()])
+
+    agent.tools = []
+    tools = await _retry(agent)
+
+    assert sorted(tool.name for tool in tools) == ["alpha", "get_current_date"]
+
+
+@pytest.mark.parametrize("tools_value", [None, "unset"])
+async def test_agent_without_wired_tools_should_build_requirements(agent, tools_value):
+    llm = _ToolCapableFakeChat(responses=[])
+    attrs = {"model": llm, "add_current_date_tool": True, "add_calculator_tool": False, "tool_catalog": [_row()]}
+    if tools_value != "unset":
+        attrs["tools"] = tools_value
+    agent.set_attributes(attrs)
+
+    tools = await _retry(agent)
+
+    assert sorted(tool.name for tool in tools) == ["alpha", "get_current_date"]
+
+
+async def test_agent_without_wired_or_catalog_tools_should_build_requirements(agent):
+    llm = _ToolCapableFakeChat(responses=[])
+    agent.set_attributes({"model": llm, "tools": None, "add_current_date_tool": False, "add_calculator_tool": False})
+
+    assert await _retry(agent) == []
+
+
+async def test_retry_through_set_should_name_tools_as_the_first_attempt(agent):
+    """The real loop assigns the returned list and calls self.set(tools=...) before the next attempt."""
+    llm = _ToolCapableFakeChat(responses=[])
+    agent.set_attributes(
+        {
+            "model": llm,
+            "tools": [_wired_alpha()],
+            "add_current_date_tool": False,
+            "add_calculator_tool": False,
+            "tool_catalog": [_row()],
+        }
+    )
+    names = []
+    for _ in range(2):
+        with (
+            patch.object(AgentComponent, "_get_llm", return_value=llm),
+            patch.object(AgentComponent, "get_memory_data", new=AsyncMock(return_value=[])),
+        ):
+            llm_model, agent.chat_history, agent.tools = await agent.get_agent_requirements()
+        agent.set(llm=llm_model, tools=agent.tools or [], chat_history=agent.chat_history, input_value="hi")
+        names.append([(t.name, t.description) for t in agent.tools])
+
+    assert names[0][0][0] == "alpha_Echo_node"
+    assert names[1] == names[0]
+
+
 async def test_agent_run_fails_naming_unavailable_catalog_tool(agent):
     agent.set_attributes({"tool_catalog": [_row(component_type="NoSuchComponent")]})
 

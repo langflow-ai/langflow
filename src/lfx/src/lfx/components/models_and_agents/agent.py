@@ -474,14 +474,18 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         if isinstance(self.chat_history, Message):
             self.chat_history = [self.chat_history]
 
-        # A retried attempt passes the previous attempt's tools back in, so rebuild only the catalog part.
-        wired_tools = [
-            tool
-            for tool in (self.tools if isinstance(self.tools, list) else [])  # type: ignore[has-type]
-            if not (isinstance(metadata := getattr(tool, "metadata", None), dict) and CATALOG_ROW_ID_KEY in metadata)
-        ]
+        # A retried attempt gets back the list this method returned, whose wired tools carry the previous
+        # attempt's renames; rename again from the tools as wired so every attempt names them alike.
+        if "_agent_tools" not in self.__dict__ or self.tools is not self._agent_tools:  # type: ignore[has-type]
+            self._wired_tools = [
+                tool
+                for tool in (self.tools if isinstance(self.tools, list) else [])  # type: ignore[has-type]
+                if not (
+                    isinstance(metadata := getattr(tool, "metadata", None), dict) and CATALOG_ROW_ID_KEY in metadata
+                )
+            ]
         catalog_tools = await build_catalog_tools(self, getattr(self, "tool_catalog", None))
-        self.tools = disambiguate_tool_names([*wired_tools, *catalog_tools])
+        self.tools = self._agent_tools = disambiguate_tool_names([*self._wired_tools, *catalog_tools])
 
         # Add current date tool if enabled
         if self.add_current_date_tool:
