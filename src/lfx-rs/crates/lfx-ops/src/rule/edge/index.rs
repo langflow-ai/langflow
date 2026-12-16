@@ -3,7 +3,7 @@
 
 use crate::flow::model::EntryExt;
 use crate::json::serialize::quoted;
-use crate::json::{FlowObj, FlowString};
+use crate::json::{FlowObject, FlowString};
 use crate::map::hash::{HashMap, IndexSet};
 use crate::map::pending::PendingMap;
 use crate::violation::error::{Result, invalid};
@@ -59,7 +59,7 @@ impl Default for EdgeIndex {
 
 impl EdgeIndex {
     /// An edge's handles, read strictly the first time.
-    pub fn handles(&mut self, edge: &FlowObj) -> Result<Handles> {
+    pub fn handles(&mut self, edge: &FlowObject) -> Result<Handles> {
         let id = edge.id().as_str();
         if let Some(handles) = self.handles.get(id) {
             return Ok(handles.clone());
@@ -90,7 +90,7 @@ impl EdgeIndex {
 
     /// Index a new edge at the nodes whose connections are built.
     /// If its handles do not read, those nodes are indexed again on next use.
-    pub fn insert(&mut self, edge: &FlowObj) {
+    pub fn insert(&mut self, edge: &FlowObject) {
         let ends = [endpoint(edge, "source"), endpoint(edge, "target")];
         if !ends.iter().any(|end| self.connections.contains(end)) {
             return;
@@ -111,7 +111,7 @@ impl EdgeIndex {
     }
 
     /// Drop an edge from the index, before it is removed.
-    pub fn forget(&mut self, edge: &FlowObj) {
+    pub fn forget(&mut self, edge: &FlowObject) {
         let id = edge.id().as_str();
         let Some(handles) = self.handles.get(id).cloned() else {
             return;
@@ -150,7 +150,7 @@ impl EdgeIndex {
     }
 }
 
-fn connect(connections: &mut Connections, node_id: &str, edge: &FlowObj, handles: &Handles) {
+fn connect(connections: &mut Connections, node_id: &str, edge: &FlowObject, handles: &Handles) {
     let id = edge.id().clone();
     if endpoint(edge, "target") == node_id {
         connections
@@ -172,7 +172,7 @@ fn connect(connections: &mut Connections, node_id: &str, edge: &FlowObj, handles
 fn is_connected(
     connections: &Connections,
     node_id: &str,
-    edge: &FlowObj,
+    edge: &FlowObject,
     handles: &Handles,
 ) -> bool {
     let id = edge.id().as_str();
@@ -181,7 +181,7 @@ fn is_connected(
         || (endpoint(edge, "source") == node_id && has(connections.outputs.get(&handles.output)))
 }
 
-fn disconnect(connections: &mut Connections, node_id: &str, edge: &FlowObj, handles: &Handles) {
+fn disconnect(connections: &mut Connections, node_id: &str, edge: &FlowObject, handles: &Handles) {
     let id = edge.id().as_str();
     if endpoint(edge, "target") == node_id
         && let Some(ids) = connections.inputs.get_mut(&handles.input)

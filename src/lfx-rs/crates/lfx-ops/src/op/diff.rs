@@ -25,7 +25,7 @@
 
 use std::borrow::Cow;
 
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 use crate::map::hash::{HashSet, IndexMap, State};
 
 use crate::compare::{KnownEqual, graphs_equal_given, values_equal};
@@ -114,7 +114,7 @@ fn diff_proving(
                 if let Some(known_equal) = known_equal.as_deref_mut() {
                     known_equal.insert(
                         before.entries_ptr(),
-                        (FlowObj::clone(before), node.entries_ptr()),
+                        (FlowObject::clone(before), node.entries_ptr()),
                     );
                 }
                 continue;
@@ -141,8 +141,8 @@ fn diff_proving(
 
 /// The ids in `base` that `target` drops or `replaced` names.
 fn gone(
-    base: &IndexMap<&FlowString, &FlowObj>,
-    target: &IndexMap<&FlowString, &FlowObj>,
+    base: &IndexMap<&FlowString, &FlowObject>,
+    target: &IndexMap<&FlowString, &FlowObject>,
     replaced: &HashSet<&FlowString>,
 ) -> Vec<FlowString> {
     base.keys()
@@ -153,10 +153,10 @@ fn gone(
 
 /// The nodes or edges of `target` that `base` lacks or
 /// `replaced` names, without their view state.
-fn added<T: TryFrom<FlowObj, Error = DeserializeError>>(
+fn added<T: TryFrom<FlowObject, Error = DeserializeError>>(
     root: &str,
-    base: &IndexMap<&FlowString, &FlowObj>,
-    target: &IndexMap<&FlowString, &FlowObj>,
+    base: &IndexMap<&FlowString, &FlowObject>,
+    target: &IndexMap<&FlowString, &FlowObject>,
     replaced: &HashSet<&FlowString>,
     view_state: &KeySet,
 ) -> Result<Vec<T>> {
@@ -209,7 +209,7 @@ fn derive_checked(base: FlowValue, target: &FlowValue) -> Result<Derived> {
 
 /// A validated graph's nodes or edges, by id, in the graph's
 /// order.
-fn by_id<'g>(graph: &'g FlowValue, key: &str) -> IndexMap<&'g FlowString, &'g FlowObj> {
+fn by_id<'g>(graph: &'g FlowValue, key: &str) -> IndexMap<&'g FlowString, &'g FlowObject> {
     graph
         .get(key)
         .and_then(FlowValue::as_array)
@@ -220,7 +220,7 @@ fn by_id<'g>(graph: &'g FlowValue, key: &str) -> IndexMap<&'g FlowString, &'g Fl
         .collect()
 }
 
-fn without(map: &FlowObj, hidden: impl Fn(&str) -> bool) -> FlowObj {
+fn without(map: &FlowObject, hidden: impl Fn(&str) -> bool) -> FlowObject {
     map.iter()
         .filter(|(key, _)| !hidden(key))
         .map(|(key, value)| (key.clone(), value.clone()))
@@ -273,7 +273,7 @@ impl NodeDiff<'_> {
 
     /// Diff two objects key by key. Each step pushes its
     /// segment onto `path` and pops it when done.
-    fn object(&mut self, base: &FlowObj, target: &FlowObj, path: &mut Path) -> Result<()> {
+    fn object(&mut self, base: &FlowObject, target: &FlowObject, path: &mut Path) -> Result<()> {
         for (key, value) in target {
             if Self::skipped(path, key) {
                 continue;
@@ -303,7 +303,7 @@ impl NodeDiff<'_> {
         &mut self,
         base: &FlowValue,
         target: &FlowValue,
-        parent: &FlowObj,
+        parent: &FlowObject,
         path: &mut Path,
     ) -> Result<()> {
         let keyed = FLOW_MODEL.keyed_list_by(path, |_, key| parent.get(key).map(Cow::Borrowed));
@@ -382,8 +382,8 @@ fn keyed_list<'v>(
 /// The writes that turn one keyed-list item into another, key
 /// by key. `path` names the item.
 fn item_writes<'v>(
-    target: &'v FlowObj,
-    base: &'v FlowObj,
+    target: &'v FlowObject,
+    base: &'v FlowObject,
     path: &mut Path,
     writes: &mut Vec<Write<'v>>,
 ) {

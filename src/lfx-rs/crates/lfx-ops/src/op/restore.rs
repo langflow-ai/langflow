@@ -4,7 +4,7 @@
 //! back with other handles. It may also delete any edge into an input that
 //! accepts only one edge.
 
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 use crate::map::hash::{HashMap, HashSet};
 
 use crate::compare::values_equal;
@@ -56,7 +56,7 @@ pub fn check_restore_fixes(
 /// The edge fixes that the violations of a revision allow.
 struct AllowedFixes<'r> {
     /// The revision's edges, by id.
-    by_id: HashMap<&'r str, &'r FlowObj>,
+    by_id: HashMap<&'r str, &'r FlowObject>,
     /// The edges a fix may delete.
     deletable: HashSet<String>,
     /// The edges a fix may add back with other handles, after it deletes them.
@@ -66,14 +66,14 @@ struct AllowedFixes<'r> {
 impl<'r> AllowedFixes<'r> {
     /// The fixes allowed for the violations of `revision` against `stored`.
     fn find(revision: &'r FlowValue, stored: &FlowValue) -> Result<Self> {
-        let edges: Vec<&FlowObj> = revision
+        let edges: Vec<&FlowObject> = revision
             .get("edges")
             .and_then(FlowValue::as_array)
             .into_iter()
             .flatten()
             .filter_map(FlowValue::as_object)
             .collect();
-        let by_id: HashMap<&str, &FlowObj> = edges
+        let by_id: HashMap<&str, &FlowObject> = edges
             .iter()
             .map(|edge| (edge.id().as_str(), *edge))
             .collect();
@@ -153,7 +153,7 @@ fn refused(id: &str, why: &str) -> Error {
 }
 
 /// The ids of the edges into the same input as `edge`.
-fn edges_into_the_same_input(edges: &[&FlowObj], edge: &FlowObj) -> Result<HashSet<String>> {
+fn edges_into_the_same_input(edges: &[&FlowObject], edge: &FlowObject) -> Result<HashSet<String>> {
     let taken = read_handles(edge)?.input;
     let target = endpoint(edge, "target");
     Ok(edges
@@ -166,13 +166,13 @@ fn edges_into_the_same_input(edges: &[&FlowObj], edge: &FlowObj) -> Result<HashS
 }
 
 /// Whether two versions of an edge differ only in their handles.
-fn only_handles_differ(before: &FlowObj, after: &FlowObj) -> bool {
+fn only_handles_differ(before: &FlowObject, after: &FlowObject) -> bool {
     values_equal(&without_handles(before), &without_handles(after))
 }
 
 /// An edge without its handles, and without a `data` that is not an object
 /// or holds nothing else.
-fn without_handles(edge: &FlowObj) -> FlowValue {
+fn without_handles(edge: &FlowObject) -> FlowValue {
     let mut edge = edge.clone();
     for key in HANDLE_KEYS {
         edge.remove(key);
@@ -201,7 +201,7 @@ fn without_handles(edge: &FlowObj) -> FlowValue {
 ///
 /// A rewritten edge is invalid.
 pub fn edge_fixes(read: &[FlowValue], shown: &[FlowValue]) -> Result<Vec<Operation>> {
-    let shown_by_id: HashMap<&str, &FlowObj> = shown
+    let shown_by_id: HashMap<&str, &FlowObject> = shown
         .iter()
         .filter_map(FlowValue::as_object)
         .map(|edge| (edge.id().as_str(), edge))
@@ -234,11 +234,11 @@ pub fn edge_fixes(read: &[FlowValue], shown: &[FlowValue]) -> Result<Vec<Operati
 }
 
 /// `edge` with the handles of `shown`, at the top level and in `data`.
-fn with_handles_of(edge: &FlowObj, shown: &FlowObj) -> FlowObj {
+fn with_handles_of(edge: &FlowObject, shown: &FlowObject) -> FlowObject {
     let mut edge = edge.clone();
     let shown_data = shown.get("data").and_then(FlowValue::as_object);
     if !edge.get("data").is_some_and(FlowValue::is_object) {
-        edge.insert("data".into(), FlowValue::Object(FlowObj::new()));
+        edge.insert("data".into(), FlowValue::Object(FlowObject::new()));
     }
     for key in HANDLE_KEYS {
         match shown.get(key) {

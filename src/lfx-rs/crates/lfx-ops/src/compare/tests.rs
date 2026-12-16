@@ -171,7 +171,7 @@ fn graphs_equal_answers_as_the_eager_comparison() {
         let cases = file
             .as_object()
             .into_iter()
-            .flat_map(crate::json::FlowObj::values)
+            .flat_map(crate::json::FlowObject::values)
             .filter_map(FlowValue::as_array)
             .flatten();
         for case in cases {

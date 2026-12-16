@@ -1,6 +1,6 @@
 //! The graph structure every stored flow has: the flow, its nodes and its edges.
 
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 use crate::map::hash::HashSet;
 
 use crate::flow::model::EntryExt;
@@ -16,7 +16,7 @@ pub(crate) fn not_an_object() -> Violation {
 }
 
 /// The structural rules `graph` breaks, in the order the graph lists them.
-pub(crate) fn structure_violations(graph: &FlowObj) -> Vec<Violation> {
+pub(crate) fn structure_violations(graph: &FlowObject) -> Vec<Violation> {
     let mut violations = Vec::new();
     let nodes = graph.get("nodes").and_then(FlowValue::as_array);
     let edges = graph.get("edges").and_then(FlowValue::as_array);
@@ -93,7 +93,7 @@ fn node_violations<'a>(
 }
 
 /// The first of `data`, `data.node` and `data.node.template` that is not an object.
-fn missing_node_object(node: &FlowObj) -> Option<&'static [&'static str]> {
+fn missing_node_object(node: &FlowObject) -> Option<&'static [&'static str]> {
     let mut value = node;
     for object_path in NODE_OBJECT_PATHS {
         let key = object_path[object_path.len() - 1];

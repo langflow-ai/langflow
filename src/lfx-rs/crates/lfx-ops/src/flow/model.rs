@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 
 use crate::flow::list::is_row_position;
 use crate::flow::path::{AsKey, PathExt};
@@ -126,7 +126,7 @@ pub struct FlowModel {
     pub edge_view_state: KeySet,
     named_lists: Vec<(Vec<String>, KeyedList)>,
     table_input_path: Vec<String>,
-    table_input_when_field: Vec<FlowObj>,
+    table_input_when_field: Vec<FlowObject>,
     /// The table list, which every table field's value is.
     pub table_input: KeyedList,
     /// The keys of a table row, the same ones `table` reads.
@@ -222,7 +222,7 @@ impl FlowModel {
 
     /// The keyed list a template field's `value` is, given the field itself.
     #[must_use]
-    pub fn field_value_list(&self, name: &str, field: &FlowObj) -> Option<&KeyedList> {
+    pub fn field_value_list(&self, name: &str, field: &FlowObject) -> Option<&KeyedList> {
         self.keyed_list_by(&field_value_path(name), |_, key| {
             field.get(key).map(Cow::Borrowed)
         })
@@ -391,7 +391,7 @@ pub(crate) trait EntryExt {
     fn id(&self) -> &FlowString;
 
     /// A node's template: `data.node.template`.
-    fn template(&self) -> Option<&FlowObj>;
+    fn template(&self) -> Option<&FlowObject>;
 
     /// The value of a node's template field: `data.node.template.<field>.value`.
     fn field_value(&self, field: &str) -> Option<&FlowValue> {
@@ -399,7 +399,7 @@ pub(crate) trait EntryExt {
     }
 }
 
-impl EntryExt for FlowObj {
+impl EntryExt for FlowObject {
     fn non_empty_str(&self, key: &str) -> Option<&str> {
         self.get(key)?.as_str().filter(|text| !text.is_empty())
     }
@@ -411,7 +411,7 @@ impl EntryExt for FlowObj {
         }
     }
 
-    fn template(&self) -> Option<&FlowObj> {
+    fn template(&self) -> Option<&FlowObject> {
         self.get("data")?.get("node")?.get("template")?.as_object()
     }
 }
@@ -425,7 +425,7 @@ impl EntryExt for FlowValue {
         self.as_object().map_or(&NO_ID, EntryExt::id)
     }
 
-    fn template(&self) -> Option<&FlowObj> {
+    fn template(&self) -> Option<&FlowObject> {
         self.as_object()?.template()
     }
 }

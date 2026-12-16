@@ -1,6 +1,6 @@
 //! [`Node`]: a node object that passed its checks, and [`NodeRef`].
 
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue};
 use crate::flow::model::EntryExt;
@@ -16,7 +16,7 @@ use crate::json::serialize::quoted;
 ///
 /// A node is shared, not copied: a clone of a node, a snapshot of a graph
 /// ([`crate::GraphSnapshot`]) and the forward operations of a batch all
-/// hold the same objects ([`FlowObj`]). A write copies only the objects on
+/// hold the same objects ([`FlowObject`]). A write copies only the objects on
 /// the way to the value it writes, and only while another holder still has
 /// them.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,7 +31,7 @@ impl Node {
 
     /// The node as a JSON object.
     #[must_use]
-    pub fn as_map(&self) -> &FlowObj {
+    pub fn as_map(&self) -> &FlowObject {
         match &self.0 {
             FlowValue::Object(node) => node,
             _ => unreachable!("a node is a JSON object"),
@@ -40,7 +40,7 @@ impl Node {
 
     /// The node as a JSON object, moved out.
     #[must_use]
-    pub fn into_map(self) -> FlowObj {
+    pub fn into_map(self) -> FlowObject {
         match self.into_value() {
             FlowValue::Object(node) => node,
             _ => unreachable!("a node is a JSON object"),
@@ -65,7 +65,7 @@ impl Node {
     }
 
     /// Check that `node` has the shape of a node.
-    fn check(node: &FlowObj) -> Result<(), DeserializeError> {
+    fn check(node: &FlowObject) -> Result<(), DeserializeError> {
         NodeRef::read(node).map(|_| ())
     }
 }
@@ -77,20 +77,20 @@ impl Node {
 /// compares through it, so neither checks a node's shape twice.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NodeRef<'a> {
-    node: &'a FlowObj,
-    body: &'a FlowObj,
-    template: &'a FlowObj,
+    node: &'a FlowObject,
+    body: &'a FlowObject,
+    template: &'a FlowObject,
 }
 
 impl<'a> NodeRef<'a> {
     /// Check that `node` has the shape of a node, and borrow it.
-    pub(crate) fn new(node: &'a FlowObj) -> Result<Self, DeserializeError> {
+    pub(crate) fn new(node: &'a FlowObject) -> Result<Self, DeserializeError> {
         Self::read(node)
     }
 
     /// Borrow `node` and find its objects. For example, a node without
     /// `data.node` fails with `data.node: must be an object (node 'a')`.
-    fn read(node: &'a FlowObj) -> Result<Self, DeserializeError> {
+    fn read(node: &'a FlowObject) -> Result<Self, DeserializeError> {
         let Some(id) = node.non_empty_str("id") else {
             return Err(DeserializeError::new("must be a non-empty string").at_key("id"));
         };
@@ -124,21 +124,21 @@ impl<'a> NodeRef<'a> {
     }
 
     /// The node's `data.node`.
-    pub(crate) fn body(self) -> &'a FlowObj {
+    pub(crate) fn body(self) -> &'a FlowObject {
         self.body
     }
 
     /// The node's `data.node.template`.
-    pub(crate) fn template(self) -> &'a FlowObj {
+    pub(crate) fn template(self) -> &'a FlowObject {
         self.template
     }
 }
 
-impl TryFrom<FlowObj> for Node {
+impl TryFrom<FlowObject> for Node {
     type Error = DeserializeError;
 
     /// Check `node`, and keep it as a node.
-    fn try_from(node: FlowObj) -> Result<Self, DeserializeError> {
+    fn try_from(node: FlowObject) -> Result<Self, DeserializeError> {
         Self::check(&node)?;
         Ok(Self(FlowValue::Object(node)))
     }
@@ -146,7 +146,7 @@ impl TryFrom<FlowObj> for Node {
 
 impl FromFlowValue for Node {
     fn from_value(value: FlowValue) -> Result<Self, DeserializeError> {
-        let node = FlowObj::from_value(value)?;
+        let node = FlowObject::from_value(value)?;
         Self::check(&node)?;
         Ok(Self(FlowValue::Object(node)))
     }

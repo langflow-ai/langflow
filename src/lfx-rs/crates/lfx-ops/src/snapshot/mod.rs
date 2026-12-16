@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::flow::{edge::Edge, node::Node};
-use crate::json::FlowObj;
+use crate::json::FlowObject;
 use crate::json::serialize;
 
 use crate::compare;
@@ -37,7 +37,7 @@ pub struct GraphSnapshot {
 pub(crate) struct SnapshotData {
     /// The flow's top-level object; `nodes` and `edges` hold
     /// placeholders.
-    pub(crate) root: FlowObj,
+    pub(crate) root: FlowObject,
     pub(crate) nodes: Vec<Node>,
     pub(crate) edges: Vec<Edge>,
     /// The length of the state's last JSON text, shared with
@@ -105,9 +105,9 @@ pub(crate) fn sized_text(text_len: &AtomicUsize, write: impl FnOnce(&mut Vec<u8>
 /// `encode_node`.
 pub(crate) fn encode_graph<'g, N>(
     buf: &mut Vec<u8>,
-    root: &FlowObj,
+    root: &FlowObject,
     nodes: impl IntoIterator<Item = N>,
-    edges: impl IntoIterator<Item = &'g FlowObj>,
+    edges: impl IntoIterator<Item = &'g FlowObject>,
     encode_node: impl FnMut(&mut Vec<u8>, N),
 ) {
     let mut nodes = Some((nodes, encode_node));

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use lfx_ops::flow_value;
-use lfx_ops::json::{FlowObj, FlowValue};
+use lfx_ops::json::{FlowObject, FlowValue};
 use libtest_mimic::{Failed, Trial};
 
 /// The fixture files every runtime runs.
@@ -186,7 +186,7 @@ pub fn listed_rules() -> HashSet<String> {
 /// The rule each case of a fixture file names, by section and case.
 ///
 /// Every case names the rule it checks, and the README lists that rule.
-fn case_rules(name: &str, document: &FlowObj) -> Result<Vec<String>, Failed> {
+fn case_rules(name: &str, document: &FlowObject) -> Result<Vec<String>, Failed> {
     let listed = listed_rules();
     let mut rules = Vec::new();
     for (section, cases) in document {

@@ -5,7 +5,7 @@
 
 use crate::flow_value;
 use crate::json::serialize;
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 
 use crate::compare;
 use crate::flow::deserialize::FromFlowValue;
@@ -181,8 +181,8 @@ fn renumber(editor: bool) -> Renumber {
 /// What a batch did, as JSON: the forward operations with `forward`, and the
 /// backward operations with `backward`.
 #[must_use]
-pub fn applied_json(applied: Applied, options: ApplyOptions) -> FlowObj {
-    let mut out = FlowObj::new();
+pub fn applied_json(applied: Applied, options: ApplyOptions) -> FlowObject {
+    let mut out = FlowObject::new();
     if options.forward {
         out.insert(
             "forward_operations".into(),
@@ -249,8 +249,8 @@ pub fn apply_to(
 
 /// What a replay did, as JSON: the backward operations with `backward`.
 #[must_use]
-pub fn replayed_json(replayed: Replayed, options: ReplayOptions) -> FlowObj {
-    let mut out = FlowObj::new();
+pub fn replayed_json(replayed: Replayed, options: ReplayOptions) -> FlowObject {
+    let mut out = FlowObject::new();
     if options.backward {
         out.insert(
             "backward_operations".into(),
@@ -329,7 +329,7 @@ pub fn repair(flow: Input<'_>, base: Option<Input<'_>>) -> BindingResult<FlowVal
     let base = optional(base)?;
     let repaired = repair_flow_data(&data(flow)?, base.as_ref())?;
     let fixes: Vec<FlowValue> = repaired.fixes.iter().map(Fix::to_value).collect();
-    let mut out = FlowObj::new();
+    let mut out = FlowObject::new();
     out.insert("flow_data".into(), repaired.flow_data);
     out.insert("fixes".into(), FlowValue::Array(fixes));
     Ok(FlowValue::Object(out))
