@@ -1,3 +1,4 @@
+import type { NodeDataType } from "@/types/flow";
 import { makeSecretFlow } from "@/utils/__tests__/fixtures/secret-flow";
 import * as reactflowUtils from "@/utils/reactflowUtils";
 import { useGetDownloadFlows } from "../use-get-download-flows";
@@ -99,6 +100,27 @@ describe("useGetDownloadFlows", () => {
       expect(mockCustomDownloadFlow.mock.calls[0][2]).toBe("flow");
     },
   );
+
+  it("should_clear_file_input_paths_and_keep_server_scrubbed_values", async () => {
+    const flow = serverFlow();
+    const template = (flow.data!.nodes[0].data as NodeDataType).node!.template;
+    template.path = {
+      ...template.model_name,
+      name: "path",
+      type: "file",
+      value: "user-1/report.pdf",
+    };
+    template.api_key.value = null;
+    mockServer({ contentType: "application/json", json: flow });
+
+    await useGetDownloadFlows().mutateAsync({ ids: ["flow-secret"] });
+
+    const saved = JSON.parse(mockCustomDownloadFlow.mock.calls[0][1]);
+    const savedTemplate = saved.data.nodes[0].data.node.template;
+    expect(savedTemplate.path.value).toBe("");
+    expect(savedTemplate.api_key.value).toBeNull();
+    expect(savedTemplate.model_name.value).toBe("gpt-4o-mini");
+  });
 
   it("should_save_a_flow_with_no_nodes", async () => {
     mockServer({

@@ -1,6 +1,7 @@
 import { customDownloadFlow } from "@/customization/utils/custom-reactFlowUtils";
 import type { FlowType } from "@/types/flow";
 import { parseContentDispositionFilename } from "@/utils/parse-content-disposition-filename";
+import { removeFileNameFromComponents } from "@/utils/reactflowUtils";
 import type { useMutationFunctionType } from "../../../../types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
@@ -37,6 +38,8 @@ export const useGetDownloadFlows: useMutationFunctionType<
       contentType.includes("application/json")
     ) {
       const flow: FlowType = JSON.parse(await blob.text());
+      // Uploaded file paths are server-local; the old client export cleared them too.
+      if (flow.data) removeFileNameFromComponents(flow);
       customDownloadFlow(
         flow,
         JSON.stringify(flow, null, 2),
