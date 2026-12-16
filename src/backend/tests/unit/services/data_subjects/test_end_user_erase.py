@@ -1,3 +1,6 @@
+import io
+import json
+import zipfile
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -5,6 +8,7 @@ import pytest
 from langflow.services.data_subjects.dry_run import end_user_dry_run
 from langflow.services.data_subjects.engine import run_request
 from langflow.services.data_subjects.errors import InvalidEndUserIdError
+from langflow.services.data_subjects.export import export_end_user
 from langflow.services.data_subjects.identity import end_user_keys
 from langflow.services.data_subjects.requests import approve, create_end_user_request
 from langflow.services.database.models.data_subject_request import (
@@ -25,7 +29,7 @@ from lfx.services.authorization.base import PUBLIC_ANONYMOUS_ACTOR_ID
 from sqlalchemy import func
 from sqlmodel import col, select
 
-from tests.unit.services.data_subjects._seed import create_user, end_user_message
+from tests.unit.services.data_subjects._seed import create_user, end_user_message, message
 
 
 def _now():
@@ -144,6 +148,29 @@ async def test_should_erase_only_that_end_users_session_summaries_even_when_rena
     assert status == DataSubjectRequestStatus.DONE.value
     async with session_scope() as session:
         assert (await session.exec(select(SessionMemoryStateTable.session_id))).all() == ["bob::s1"]
+
+
+@pytest.mark.usefixtures("client")
+async def test_should_count_export_and_erase_the_messages_of_a_renamed_session():
+    # LE-3489-29: a builder renamed one of alice's sessions, so it no longer carries her prefix.
+    admin = await create_user("dsr-eu-admin-4", superuser=True)
+    _, flow_id, _ = await _seed_end_users()
+    async with session_scope() as session:
+        session.add(message(flow_id, "renamed-by-builder", "alice renamed", derive_message_owner_uuid("alice")))
+
+    async with session_scope() as session:
+        summary = await end_user_dry_run(session, end_user_keys("alice"), ())
+        exported = await export_end_user(session, end_user_keys("alice"), (), None)
+    _, status = await _erase("alice", admin)
+
+    assert summary.counts["messages"] == 3
+    exported.seek(0)
+    rows = json.loads(zipfile.ZipFile(io.BytesIO(exported.read())).read("messages.json"))
+    assert "alice renamed" in [row["text"] for row in rows]
+    assert status == DataSubjectRequestStatus.DONE.value
+    async with session_scope() as session:
+        assert await _messages_of(session, "alice") == 0
+        assert await _messages_of(session, "bob") == 1
 
 
 @pytest.mark.usefixtures("client")
