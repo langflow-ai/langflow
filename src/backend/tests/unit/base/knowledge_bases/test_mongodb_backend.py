@@ -1044,3 +1044,152 @@ class TestLifecycle:
         await backend.count()
         await backend.teardown()
         await backend.teardown()
+
+
+# ---- PR 7: streaming reads -------------------------------------------------
+
+
+@pytest.fixture
+async def big_kb(atlas_backend):
+    """10,000 chunks in three jobs, inserted straight into the collection (no embedding model needed)."""
+    backend = atlas_backend()
+    await backend.ensure_index(4)
+    rows = [
+        {
+            "_id": f"c{i:05d}",
+            "text": f"chunk {i}",
+            "embedding": [0.1, 0.2, 0.3, float(i)],
+            "metadata": {"job_id": f"j{i % 3}"},
+        }
+        for i in range(10_000)
+    ]
+    await backend._collection().insert_many(rows)
+    return backend
+
+
+@pytest.fixture
+def closed_cursors(monkeypatch):
+    """Record every pymongo cursor close, to prove a stream never leaves one open on the server."""
+    from pymongo.asynchronous.cursor import AsyncCursor
+
+    closed: list[AsyncCursor] = []
+    real_close = AsyncCursor.close
+
+    async def recording_close(self):
+        closed.append(self)
+        await real_close(self)
+
+    monkeypatch.setattr(AsyncCursor, "close", recording_close)
+    return closed
+
+
+class TestStreaming:
+    @pytest.mark.parametrize("name", ["iter_documents", "iter_job_documents"])
+    async def test_readers_pass_the_storage_guard(self, big_kb, monkeypatch, name):
+        """The app reads through langflow-base's storage guard, which refuses anything but async generators.
+
+        The real Atlas run found this: plain ``def`` readers made every uploaded KB look empty.
+        """
+        import contextlib
+
+        from langflow.services.knowledge_base_storage import runtime
+
+        @contextlib.asynccontextmanager
+        async def no_fence(*_args, **_kwargs):  # the guard's database lease, not under test here
+            yield
+
+        monkeypatch.setattr(runtime, "operation", no_fence)
+        guarded = runtime._GuardedMethods(big_kb, record=None)
+        reader = getattr(guarded, name)
+        batches = reader(batch_size=4000) if name == "iter_documents" else reader("j0", batch_size=4000)
+        assert sum([len(batch) async for batch in batches]) == (10_000 if name == "iter_documents" else 3334)
+
+    async def test_streams_everything_in_batches(self, big_kb):
+        sizes, ids = [], []
+        async for batch in big_kb.iter_documents(batch_size=1000):
+            sizes.append(len(batch))
+            ids += [doc.id for doc in batch]
+            assert all(doc.embedding is None for doc in batch)  # vectors only when asked for
+        assert sizes == [1000] * 10
+        assert len(set(ids)) == 10_000
+
+    async def test_memory_stays_flat(self, big_kb):
+        import tracemalloc
+
+        tracemalloc.start()
+        try:
+            async for _batch in big_kb.iter_documents(batch_size=200, include_embeddings=True):
+                pass
+            _, streaming_peak = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+            everything = await big_kb._collection().find({}).to_list()
+            _, all_at_once_peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert len(everything) == 10_000
+        assert streaming_peak < all_at_once_peak / 3
+
+    async def test_include_embeddings(self, big_kb):
+        async for batch in big_kb.iter_documents(batch_size=5, include_embeddings=True):
+            assert batch[0].embedding == [0.1, 0.2, 0.3, 0.0]
+            assert batch[0].metadata == {"job_id": "j0"}
+            break
+
+    async def test_stopping_early_closes_the_cursor(self, big_kb, closed_cursors):
+        from contextlib import aclosing
+
+        async with aclosing(big_kb.iter_documents(batch_size=100)) as batches:
+            async for _batch in batches:
+                assert closed_cursors == []
+                break
+        assert len(closed_cursors) == 1
+        assert not closed_cursors[0].alive
+
+    async def test_cancelling_closes_the_cursor(self, big_kb, closed_cursors):
+        import asyncio
+
+        started = asyncio.Event()
+
+        async def consume():
+            from contextlib import aclosing
+
+            # Like every Langflow caller, wrap the stream in aclosing so a cancel closes it.
+            async with aclosing(big_kb.iter_documents(batch_size=100)) as batches:
+                async for _batch in batches:
+                    started.set()
+                    await asyncio.sleep(30)
+
+        task = asyncio.create_task(consume())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(closed_cursors) == 1
+        assert not closed_cursors[0].alive
+
+    async def test_job_documents_are_only_that_job_in_stable_order(self, big_kb):
+        async def read(job):
+            return [doc.id async for batch in big_kb.iter_job_documents(job, batch_size=700) for doc in batch]
+
+        first, second = await read("j1"), await read("j1")
+        assert first == second == sorted(first)
+        assert len(first) == await big_kb.count_job("j1") == 3333
+        assert all(int(i[1:]) % 3 == 1 for i in first)
+
+    async def test_job_documents_carry_vectors_and_resume_after_id(self, big_kb):
+        batches = [b async for b in big_kb.iter_job_documents("j2", batch_size=1000)]
+        assert all(doc.embedding is not None for doc in batches[0])
+        last = batches[0][-1].id
+        resumed = [d.id async for b in big_kb.iter_job_documents("j2", batch_size=1000, after_id=last) for d in b]
+        assert resumed[0] > last
+        assert len(resumed) + 1000 == await big_kb.count_job("j2")
+
+    async def test_none_job_reads_every_chunk(self, big_kb):
+        total = sum([len(b) async for b in big_kb.iter_job_documents(None, batch_size=5000)])
+        assert total == 10_000
+
+    async def test_kb_with_no_uploads_streams_nothing(self, atlas_backend):
+        backend = atlas_backend()
+        assert [b async for b in backend.iter_documents()] == []
+        assert [b async for b in backend.iter_job_documents("j", batch_size=10)] == []
+        assert await backend.count_job("j") == 0

@@ -39,6 +39,8 @@ from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import SSRFProtectionError, validate_connector_hostname_for_ssrf
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, AsyncIterator
+
     from langchain_core.documents import Document
     from langchain_core.vectorstores import VectorStore
 
@@ -486,6 +488,66 @@ class MongoDBBackend(BaseVectorStoreBackend):
         await self.ensure_ready()
         await self._collection().drop()
         self._index_dimension = None  # a later upload must build a fresh index
+
+    # Both must be ``async def`` generators: the storage guard in langflow-base only passes
+    # async generators through (anything else is refused as a synchronous operation). They
+    # delegate to ``_stream`` inside ``aclosing``, so closing them early closes the server cursor.
+    async def iter_documents(
+        self, *, batch_size: int = 5000, include_embeddings: bool = False
+    ) -> AsyncIterator[list[IngestedDocument]]:
+        """Stream every chunk in batches, so a large KB is never loaded into memory at once."""
+        async with contextlib.aclosing(
+            self._stream({}, batch_size=batch_size, include_embeddings=include_embeddings)
+        ) as batches:
+            async for batch in batches:
+                yield batch
+
+    async def iter_job_documents(
+        self, job_id: str | None, *, batch_size: int = 5000, after_id: str | None = None
+    ) -> AsyncIterator[list[IngestedDocument]]:
+        """Stream one job's chunks (every chunk when ``job_id`` is None) with vectors, in ``_id`` order.
+
+        ``after_id`` resumes after the last chunk a copy already handled. Sorting by ``_id``
+        uses the collection's built-in index and gives the same order on every run.
+        """
+        query: dict[str, Any] = {} if job_id is None else {f"metadata.{METADATA_KEY_JOB_ID}": str(job_id)}
+        if after_id is not None:
+            query["_id"] = {"$gt": after_id}
+        async with contextlib.aclosing(self._stream(query, batch_size=batch_size, include_embeddings=True)) as batches:
+            async for batch in batches:
+                yield batch
+
+    async def count_job(self, job_id: str) -> int:
+        """How many chunks one ingestion job wrote."""
+        await self.ensure_ready()
+        return await self._collection().count_documents({f"metadata.{METADATA_KEY_JOB_ID}": str(job_id)})
+
+    async def _stream(
+        self, query: dict[str, Any], *, batch_size: int, include_embeddings: bool
+    ) -> AsyncGenerator[list[IngestedDocument], None]:
+        """Read ``query``'s chunks in ``_id`` order, ``batch_size`` at a time, through one server cursor."""
+        await self.ensure_ready()
+        projection = None if include_embeddings else {EMBEDDING_FIELD: 0}
+        cursor = self._collection().find(query, projection, batch_size=batch_size).sort("_id", 1)
+        try:
+            batch: list[IngestedDocument] = []
+            async for row in cursor:
+                batch.append(
+                    IngestedDocument(
+                        id=row["_id"],
+                        content=row.get("text", ""),
+                        metadata=row.get("metadata", {}),
+                        embedding=row.get(EMBEDDING_FIELD) if include_embeddings else None,
+                    )
+                )
+                if len(batch) >= batch_size:
+                    yield batch
+                    batch = []
+            if batch:
+                yield batch
+        finally:
+            # Runs when the caller stops early or is cancelled too, so the server cursor never lingers.
+            await cursor.close()
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored."""
