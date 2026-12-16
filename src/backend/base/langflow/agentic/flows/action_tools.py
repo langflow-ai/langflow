@@ -258,9 +258,11 @@ class ProposeSchedule(Component):
             return _turned_down(str(exc))
         except RuntimeError as exc:
             return _turned_down(f"Reading the flow failed: {exc}")
-        if existing := _schedule_node_ids(flow):
+        if _schedule_node_ids(flow):
+            # Name the component as the canvas shows it; its node id means nothing to the person.
             return _turned_down(
-                f"This flow already has a schedule (component {existing[0]}). Pause or edit it on the canvas."
+                "This flow already has a schedule: its Schedule component on the canvas. "
+                "The person changes or pauses it there, or in Settings > Triggers."
             )
         shown = propose_action(
             "schedule_flow",

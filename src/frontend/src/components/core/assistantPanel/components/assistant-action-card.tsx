@@ -24,9 +24,21 @@ import type {
   AssistantActionStatus,
 } from "../assistant-panel.types";
 import { useAssistantRevert } from "../hooks/use-assistant-revert";
-import { useAssistantSchedule } from "../hooks/use-assistant-schedule";
+import {
+  type ScheduleOutcome,
+  useAssistantSchedule,
+} from "../hooks/use-assistant-schedule";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const SCHEDULE_MESSAGES: Record<Exclude<ScheduleOutcome, "done">, string> = {
+  reloadFailed: "assistant.action.schedule.reloadFailed",
+  changed: "assistant.action.schedule.changed",
+  alreadyScheduled: "assistant.action.schedule.alreadyScheduled",
+  notFound: "assistant.action.schedule.notFound",
+  failed: "assistant.action.schedule.failed",
+  notSaved: "",
+};
 
 interface AssistantActionCardProps {
   proposal: AssistantActionProposal;
@@ -168,12 +180,16 @@ export function AssistantActionCard({
         });
         return;
       } else if (kind === "schedule_flow") {
-        await schedule({
+        const outcome = await schedule({
           flow_id: asText(payload.flow_id),
           cron: asText(payload.cron),
           interval_minutes: intervalMinutes,
           timezone: asText(payload.timezone) || "UTC",
         });
+        const message = outcome === "done" ? "" : SCHEDULE_MESSAGES[outcome];
+        if (message) setErrorData({ title: t(message) });
+        // Only a schedule that is on resolves the card; otherwise the person can retry or dismiss.
+        if (outcome !== "done" && outcome !== "reloadFailed") return;
       } else {
         const expiresAt = new Date(
           Date.now() + asNumber(payload.expires_in_days) * DAY_MS,

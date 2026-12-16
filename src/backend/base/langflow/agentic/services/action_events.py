@@ -81,6 +81,7 @@ def hold_sent_kinds() -> None:
     """Start a retried attempt: the model starts over, but the cards it already showed stay the only ones."""
     turn = _turn()
     turn.held.update(turn.sent)
+    turn.refused = False
 
 
 def reset_action_events() -> None:

@@ -68,11 +68,13 @@ Intent Classification:
 - "workspace": User wants to INSPECT or ACT ON their Langflow workspace around the flow, without
   editing the open canvas: why a run failed or what it did (run trace), list or restore saved
   versions of this flow, which models are available, which files they uploaded, a knowledge
-  base's status, create a NEW separate flow (not on this canvas), or create a Langflow API key.
+  base's status, create a NEW separate flow (not on this canvas), create a Langflow API key, or
+  schedule this flow to run on its own (every N minutes, or on days and times).
   Examples: "why did the last run fail?", "show me the trace of the last run", "list the versions
   of this flow", "restore the previous version", "which models can I use?", "what files did I
   upload?", "is my knowledge base ready?", "create a new separate flow that echoes the input",
-  "create an API key to call my flow from a script".
+  "create an API key to call my flow from a script", "schedule this flow to run every hour",
+  "run this flow every Monday at 9am".
 - "question": User is ASKING A QUESTION about Langflow, seeking help with Langflow, wants \
 information about Langflow features/components/flows, OR is just being conversational \
 (a greeting, a thank-you, an acknowledgement, a goodbye — in ANY language).
@@ -116,6 +118,7 @@ IMPORTANT rules:
 - "why did the last run fail" / "list this flow's versions" / "restore the previous version" /
   "create a Langflow API key" / "create a NEW separate flow" = workspace (acting on the user's
   Langflow workspace; a Langflow API key is always on-topic, never off_topic)
+- "schedule this flow to run every hour" = workspace (Langflow schedules flows itself; never a question)
 - "create a flow" / "build a flow" with no "new"/"separate" = build_flow (builds on the open canvas)
 
 Session context (CRITICAL for multi-turn correctness):
@@ -260,6 +263,9 @@ Output: {{"translation": "create a Langflow API key so I can call my flows", "in
 Input: "list the saved versions of this flow and restore the previous one"
 Output: {{"translation": "list the saved versions of this flow and restore the previous one", \
 "intent": "workspace"}}
+
+Input: "agende esse flow para rodar toda segunda às 9h"
+Output: {{"translation": "schedule this flow to run every Monday at 9am", "intent": "workspace"}}
 
 Input: "crie um flow novo, separado, que responda o input"
 Output: {{"translation": "create a new separate flow that answers the input", "intent": "workspace"}}

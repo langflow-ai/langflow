@@ -76,7 +76,8 @@ async def test_an_invalid_schedule_changes_nothing(client: AsyncClient, logged_i
     response = await client.post(SCHEDULE, json={"flow_id": flow_id, "cron": "every hour"}, headers=logged_in_headers)
 
     assert response.status_code == 400
-    assert "cron" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "invalid_schedule"
+    assert "cron" in response.json()["detail"]["message"]
     assert await _schedule_nodes(client, logged_in_headers, flow_id) == []
 
 
@@ -89,7 +90,7 @@ async def test_a_flow_gets_one_schedule(client: AsyncClient, logged_in_headers):
 
     assert first.status_code == 200, first.text
     assert second.status_code == 400
-    assert "already has a schedule" in second.json()["detail"]
+    assert second.json()["detail"]["code"] == "already_scheduled"
     assert len(await _schedule_nodes(client, logged_in_headers, flow_id)) == 1
 
 
@@ -100,7 +101,7 @@ async def test_a_flow_the_person_cannot_see_is_not_found(client: AsyncClient, lo
     )
 
     assert response.status_code == 404
-    assert "Flow not found" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "not_found"
 
 
 async def test_the_route_needs_a_signed_in_person(client: AsyncClient):
@@ -118,3 +119,48 @@ async def test_oversized_fields_are_refused_before_any_call(client: AsyncClient,
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.usefixtures("in_process_loopback")
+async def test_another_persons_flow_is_not_found_and_stays_unscheduled(
+    client: AsyncClient, logged_in_headers, user_two_api_key
+):
+    # The jar holds user one's session cookie, which would make every call below act as user one.
+    client.cookies.clear()
+    owner = {"x-api-key": user_two_api_key}
+    flow_id = await _new_flow(client, owner)
+
+    response = await client.post(SCHEDULE, json={"flow_id": flow_id, "interval_minutes": 5}, headers=logged_in_headers)
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "not_found"
+    assert await _schedule_nodes(client, owner, flow_id) == []
+
+
+@pytest.mark.usefixtures("in_process_loopback")
+async def test_a_failure_inside_langflow_is_reported_as_a_bad_gateway(
+    client: AsyncClient, logged_in_headers, monkeypatch: pytest.MonkeyPatch
+):
+    async def unavailable(*_args, **_kwargs):
+        msg = "Could not load the component list"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr("lfx.mcp.tools.automation.add_component", unavailable)
+    flow_id = await _new_flow(client, logged_in_headers)
+
+    response = await client.post(SCHEDULE, json={"flow_id": flow_id, "interval_minutes": 5}, headers=logged_in_headers)
+
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "schedule_failed"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(400, 400), (401, 404), (403, 404), (404, 404), (409, 409), (500, 502), (503, 502)],
+)
+def test_a_rest_failure_maps_to_a_status_the_ui_can_show(status, expected):
+    from langflow.agentic.api.actions_router import _status_for
+    from lfx.mcp.client import LangflowAPIError
+
+    # 401 and 403 would make the UI renew the session instead of showing the error.
+    assert _status_for(LangflowAPIError("failed", status_code=status)) == expected

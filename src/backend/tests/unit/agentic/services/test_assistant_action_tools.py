@@ -226,6 +226,7 @@ async def test_a_flow_with_a_schedule_gets_no_second_one():
         result = await ProposeSchedule(interval_minutes=60).propose_schedule()
 
     assert "already has a schedule" in result.data["error"]
+    assert "ScheduleTrigger-1" not in result.data["error"]
     assert drain_action_events() == []
     assert any_action_refused()
 
@@ -307,3 +308,12 @@ def test_workspace_requests_get_their_own_progress_label():
     )
 
     assert step == ("generating", "Checking your workspace...")
+
+
+def test_a_retried_attempt_forgets_the_last_refusal():
+    from langflow.agentic.services.action_events import hold_sent_kinds, refuse_action
+
+    refuse_action()
+    hold_sent_kinds()
+
+    assert not any_action_refused()

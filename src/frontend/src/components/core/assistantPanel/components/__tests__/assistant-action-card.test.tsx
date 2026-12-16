@@ -314,7 +314,7 @@ describe("AssistantActionCard schedule", () => {
 
   it("should_schedule_the_open_flow_only_after_the_click", async () => {
     const onResolve = jest.fn();
-    mockSchedule.mockResolvedValue(undefined);
+    mockSchedule.mockResolvedValue("done");
     render(
       <AssistantActionCard proposal={schedule({})} onResolve={onResolve} />,
     );
@@ -371,11 +371,9 @@ describe("AssistantActionCard schedule", () => {
     ).toBeVisible();
   });
 
-  it("should_say_why_a_schedule_failed_and_keep_the_card_open", async () => {
+  it("should_say_why_a_schedule_failed_in_plain_words_and_keep_the_card_open", async () => {
     const onResolve = jest.fn();
-    mockSchedule.mockRejectedValue({
-      response: { data: { detail: "This flow already has a schedule" } },
-    });
+    mockSchedule.mockResolvedValue("alreadyScheduled");
     render(
       <AssistantActionCard proposal={schedule({})} onResolve={onResolve} />,
     );
@@ -383,12 +381,27 @@ describe("AssistantActionCard schedule", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Schedule$/i }));
 
     await waitFor(() =>
-      expect(useAlertStore.getState().errorData.list).toEqual([
-        "This flow already has a schedule",
-      ]),
+      expect(useAlertStore.getState().errorData.title).toBe(
+        "This flow already has a schedule. Change it on the Schedule component.",
+      ),
     );
     expect(onResolve).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /^Schedule$/i })).toBeEnabled();
+  });
+
+  it("should_count_a_schedule_as_done_when_only_the_canvas_reload_failed", async () => {
+    const onResolve = jest.fn();
+    mockSchedule.mockResolvedValue("reloadFailed");
+    render(
+      <AssistantActionCard proposal={schedule({})} onResolve={onResolve} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Schedule$/i }));
+
+    await waitFor(() => expect(onResolve).toHaveBeenCalledWith("done"));
+    expect(useAlertStore.getState().errorData.title).toBe(
+      "Scheduled. Reload the page to see the Schedule component.",
+    );
   });
 
   it("should_have_no_axe_violations", async () => {
