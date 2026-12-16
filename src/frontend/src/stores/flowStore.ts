@@ -28,6 +28,7 @@ import type { GlobalVariable } from "@/types/global_variables";
 import type { Message } from "@/types/messages";
 import { nodeWithGroupValues, walkFlowNodes } from "@/utils/grouped-nodes";
 import { clearLoadRefreshes } from "@/utils/load-refreshes";
+import { nodesCanSuspend } from "@/utils/tool-approval";
 import { brokenEdgeMessage } from "@/utils/utils";
 import { BuildStatus, EventDeliveryType } from "../constants/enums";
 import i18n from "../i18n";
@@ -1226,14 +1227,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
         silent,
         onUserMessage,
       };
-      const canSuspend = get().nodes.some((node) => {
-        if (node.data?.type === "HumanInput") return true;
-        const rows = node.data?.node?.template?.tools_metadata?.value;
-        return (
-          Array.isArray(rows) &&
-          rows.some((row) => (row?.approval_actions?.length ?? 0) > 0)
-        );
-      });
+      const canSuspend = nodesCanSuspend(get().nodes);
       if (!canSuspend) {
         await runFlowAGUI(runArgs);
       } else if (!get().playgroundPage) {

@@ -17,6 +17,7 @@ import {
 } from "@/controllers/API/queries/flow-version";
 import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
+import { useTypesStore } from "@/stores/typesStore";
 import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { FlowVersionEntry } from "@/types/flow/version";
 import {
@@ -46,6 +47,7 @@ export function useFlowVersionSidebar(
   }, [storePreviewId]);
 
   const currentFlow = useFlowStore((s) => s.currentFlow);
+  const templates = useTypesStore((s) => s.templates);
 
   useEffect(() => {
     if (!requestedVersionId || currentFlow?.id !== flowId) return;
@@ -326,14 +328,17 @@ export function useFlowVersionSidebar(
           return;
         }
         const flowName = `${currentFlow?.name || "flow"}_${tag}`;
-        const flowToExport = removeApiKeys({
-          id: currentFlow?.id ?? "",
-          data,
-          name: flowName,
-          description: currentFlow?.description ?? "",
-          is_component: false,
-          // biome-ignore lint/suspicious/noExplicitAny: legacy
-        } as any);
+        const flowToExport = removeApiKeys(
+          {
+            id: currentFlow?.id ?? "",
+            data,
+            name: flowName,
+            description: currentFlow?.description ?? "",
+            is_component: false,
+            // biome-ignore lint/suspicious/noExplicitAny: legacy
+          } as any,
+          templates,
+        );
         downloadFlow(flowToExport, flowName, currentFlow?.description ?? "");
         // biome-ignore lint/suspicious/noExplicitAny: legacy
       } catch (err: any) {
@@ -345,7 +350,7 @@ export function useFlowVersionSidebar(
         });
       }
     },
-    [flowId, currentFlow, setErrorData],
+    [flowId, currentFlow, templates, setErrorData],
   );
 
   const handleDelete = useCallback(

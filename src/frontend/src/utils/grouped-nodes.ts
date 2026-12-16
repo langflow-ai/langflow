@@ -43,7 +43,7 @@ export function* walkFlowNodes(
     yield { node, edges, ancestors };
     if (node.type !== "genericNode") continue;
     const nested = node.data.node?.flow?.data;
-    if (!nested?.nodes) continue;
+    if (!Array.isArray(nested?.nodes)) continue;
 
     let nestedEdges: EdgeType[] | undefined;
     const unknownIncoming = edges?.some((edge) => {
