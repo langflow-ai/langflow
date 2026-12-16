@@ -14,7 +14,7 @@ REQUEST_TIMEOUT_SECONDS = 60.0
 DEFAULT_MAX_RESULTS = 10
 MIN_RESULTS = 1
 MAX_RESULTS = 20
-MAX_DOMAIN_FILTERS = 20
+MAX_DOMAIN_FILTERS = 200
 SEARCH_TYPES = ["web", "fast"]
 RECENCY_FILTERS = ["hour", "day", "week", "month", "year"]
 INTEGRATION_HEADERS = {
@@ -73,9 +73,9 @@ class PerplexitySearchComponent(Component):
             name="search_domain_filter",
             display_name="Domain Filter",
             info=(
-                "Comma-separated list of up to 20 domains to restrict results to, for example "
-                "'wikipedia.org, arxiv.org'. To exclude domains instead, prefix every domain with '-'. "
-                "Use one mode (include or exclude) per request."
+                f"Comma-separated list of up to {MAX_DOMAIN_FILTERS} domains or URLs to restrict results to, "
+                "for example 'wikipedia.org, arxiv.org'. Prefix an entry with '-' to exclude it. "
+                "One list can include and exclude entries."
             ),
             advanced=True,
         ),
@@ -111,7 +111,7 @@ class PerplexitySearchComponent(Component):
         domains = [d.strip() for d in (self.search_domain_filter or "").split(",") if d.strip()]
         if domains:
             if len(domains) > MAX_DOMAIN_FILTERS:
-                msg = f"Domain Filter accepts at most {MAX_DOMAIN_FILTERS} domains."
+                msg = f"Domain Filter accepts at most {MAX_DOMAIN_FILTERS} entries."
                 raise ValueError(msg)
             payload["search_domain_filter"] = domains
 
