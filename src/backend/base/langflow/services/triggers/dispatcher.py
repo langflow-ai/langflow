@@ -40,7 +40,6 @@ from sqlmodel import and_, col, func, or_, select, update
 from langflow.api.utils.migration_pause import async_writing, writes_paused
 from langflow.services.database.models.trigger.model import Trigger, TriggerEvent, TriggerSubscription
 from langflow.services.database.models.trigger.schemas import (
-    IN_FLIGHT_EVENT_STATES,
     TriggerEventState,
     TriggerState,
 )
@@ -58,7 +57,7 @@ from langflow.services.triggers.constants import (
 from langflow.services.triggers.correlation import derive_session_id
 from langflow.services.triggers.error_codes import CodedTriggerError, TriggerErrorCode
 from langflow.services.triggers.errors import BindingUnsupportedError
-from langflow.services.triggers.ledger import purge_events
+from langflow.services.triggers.ledger import holds_concurrency_slot, purge_events
 from langflow.services.triggers.principal import connection_preflight, family_for, provider_availability_denial
 from langflow.services.triggers.providers.registry import collecting_kinds, push_mechanisms, source_kinds
 from langflow.services.triggers.source_delivery import SOURCE_HINT_FIELD
@@ -117,7 +116,7 @@ async def _due_trigger_ids(session: AsyncSession, *, limit: int, source_hints: b
     """
     in_flight = (
         select(TriggerEvent.trigger_id, func.count().label("count"))
-        .where(col(TriggerEvent.state).in_(sorted(IN_FLIGHT_EVENT_STATES)))
+        .where(holds_concurrency_slot())
         .group_by(col(TriggerEvent.trigger_id))
         .subquery()
     )
@@ -237,10 +236,7 @@ async def claim_batch(
             await session.exec(
                 select(func.count())
                 .select_from(TriggerEvent)
-                .where(
-                    TriggerEvent.trigger_id == trigger_id,
-                    col(TriggerEvent.state).in_(sorted(IN_FLIGHT_EVENT_STATES)),
-                )
+                .where(TriggerEvent.trigger_id == trigger_id, holds_concurrency_slot())
             )
         ).one()
         headroom = min(trigger.concurrency_limit - in_flight, remaining)
@@ -365,8 +361,34 @@ async def reconcile_dispatched(session: AsyncSession, *, limit: int = 200) -> in
             await _terminalize(session, event=event, state=TriggerEventState.COMPLETED)
         else:
             await _terminalize(session, event=event, state=TriggerEventState.FAILED, error=f"job_{job.status.value}")
+            await _reconnect_after_rejected_whatsapp_token(session, trigger_id=event.trigger_id)
         closed += 1
     return closed
+
+
+async def _reconnect_after_rejected_whatsapp_token(session: AsyncSession, *, trigger_id: UUID) -> None:
+    """Ask the owner to reconnect when a failed run left the trigger's connection unusable.
+
+    A run records a token Meta rejected on the saved connection. WhatsApp ingress
+    then refuses deliveries for that connection, so no later event would reach
+    the delivery check that reports an unusable connection on the trigger.
+    """
+    from langflow.services.database.models.connection.model import Connection
+    from langflow.services.triggers.listeners.supervisor import mark_needs_reconnect
+    from langflow.services.triggers.locking import lock_trigger
+    from langflow.services.triggers.ownership import UNUSABLE_CONNECTION_STATUSES
+
+    trigger = await session.get(Trigger, trigger_id)
+    if trigger is None or trigger.provider != "whatsapp":
+        return
+    # Read the state under the trigger's write lock, so a Pause that lands first is kept.
+    trigger = await lock_trigger(session, trigger_id)
+    if trigger is None or trigger.state != TriggerState.ACTIVE.value or trigger.connection_id is None:
+        return
+    connection = await session.get(Connection, trigger.connection_id)
+    if connection is None or connection.status not in UNUSABLE_CONNECTION_STATUSES:
+        return
+    await mark_needs_reconnect(session, trigger_ids=[trigger.id], reason=TriggerErrorCode.CONNECTION_UNUSABLE.value)
 
 
 # --------------------------------------------------------------------------- #

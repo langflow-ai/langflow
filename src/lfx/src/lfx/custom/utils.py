@@ -923,6 +923,8 @@ async def update_rebuilt_node(
     separately from the saved node. Omitting it preserves the legacy node-only return
     behavior, which does not encode uncertainty. Authorization refusals continue to raise.
     """
+    if saved_node is not None and isinstance(component_instance, Component):
+        saved_node = component_instance.migrate_saved_node(saved_node)
     generated_fields = (
         _saved_generated_fields(component_instance, frontend_node, saved_node)
         if saved_node is not None and isinstance(component_instance, Component)

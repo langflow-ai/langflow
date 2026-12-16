@@ -39,7 +39,7 @@ from langflow.services.database.models.jobs.model import JobStatus, JobType, Sig
 from langflow.services.deps import get_job_service
 from langflow.services.jobs.exceptions import DuplicateJobError
 from langflow.services.telemetry.context import get_current_telemetry_user_id
-from langflow.services.triggers.constants import PINNED_TRIGGER_CANVAS
+from langflow.services.triggers.constants import EXECUTION_FAMILY_KWARG, PINNED_TRIGGER_CANVAS, TRIGGER_FAMILIES
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -444,9 +444,10 @@ class BackgroundExecutionService(Service):
             if existing is not None:
                 return existing
             raise
-        # After create_job so an idempotent retry returns the existing job instead of
-        # cancelling it; the new job is QUEUED, so the suspended-only query skips it.
-        await self.supersede_suspended_runs(flow_id=flow_id, user_id=user.id, session_id=request.get("session_id"))
+        # Each trigger event needs its own decision, even in a shared session.
+        # Only supersede on a rerun, after duplicate submissions have returned.
+        if request.get(EXECUTION_FAMILY_KWARG) not in TRIGGER_FAMILIES:
+            await self.supersede_suspended_runs(flow_id=flow_id, user_id=user.id, session_id=request.get("session_id"))
         # In-process: build and submit the runner. Scaled: the QUEUED row
         # persisted above IS the queue entry, so dispatch is a no-op and a
         # worker lease-claims it off the shared DB.
@@ -1114,5 +1115,15 @@ class BackgroundExecutionService(Service):
         # the matching separators by protocol so replay == live for both wires.
         from fastapi.sse import format_sse_event
 
+        payload = row.payload
+        if row.event_type == "run_failed" and isinstance(payload, dict) and "event" not in payload:
+            # The watchdog and queue persist failures before an adapter can frame them.
+            if protocol != "agui":
+                payload = {"event": "error", "data": payload}
+            elif payload.get("type") != "RUN_ERROR":
+                code = payload.get("type")
+                message = "Workflow worker was lost." if code == "worker_lost" else "Background workflow failed."
+                payload = {"type": "RUN_ERROR", "message": message, "code": code}
+
         separators = (",", ":") if protocol == "agui" else None
-        return format_sse_event(data_str=json.dumps(row.payload, separators=separators), id=str(row.seq))
+        return format_sse_event(data_str=json.dumps(payload, separators=separators), id=str(row.seq))

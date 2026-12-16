@@ -12,6 +12,7 @@ from fastapi_pagination import Params
 from lfx.base.mcp.constants import GLOBAL_VARIABLE_PLACEHOLDER_PATTERN
 from lfx.log.logger import logger
 from lfx.services.deps import injectable_session_scope, injectable_session_scope_readonly
+from lfx.utils import exceptions as _exceptions
 from lfx.utils import flow_code as _flow_code
 from lfx.utils.validate_cloud import raise_error_if_astra_cloud_disable_component
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -31,6 +32,9 @@ if TYPE_CHECKING:
 
 API_WORDS = _flow_secrets.API_WORDS
 normalize_code_for_import = _flow_code.normalize_code_for_import
+format_exception_message = _exceptions.format_exception_message
+format_syntax_error_message = _exceptions.format_syntax_error_message
+get_causing_exception = _exceptions.get_causing_exception
 has_api_terms = _flow_secrets.has_api_terms
 remove_api_keys = _flow_secrets.remove_api_keys
 strip_flow_secrets = _flow_secrets.strip_flow_secrets
@@ -303,45 +307,6 @@ def format_elapsed_time(elapsed_time: float) -> str:
     minutes_unit = "minute" if minutes == 1 else "minutes"
     seconds_unit = "second" if seconds == 1 else "seconds"
     return f"{minutes} {minutes_unit}, {seconds} {seconds_unit}"
-
-
-def format_syntax_error_message(exc: SyntaxError) -> str:
-    """Format a SyntaxError message for returning to the frontend."""
-    if exc.text is None:
-        return f"Syntax error in code. Error on line {exc.lineno}"
-    return f"Syntax error in code. Error on line {exc.lineno}: {exc.text.strip()}"
-
-
-def get_causing_exception(exc: BaseException) -> BaseException:
-    """Get the causing exception from an exception.
-
-    Walks the ``__cause__`` chain to the root, but stops at a bundle-shim
-    ``ModuleNotFoundError`` whose curated "components moved to ..." message is
-    raised ``from`` the raw ``No module named '<x>'`` it wraps, so the curated
-    message wins instead of unwrapping past it to the bare cause underneath.
-    """
-    # A raw import error reads "No module named '<x>'"; anything else is a
-    # curated message (e.g. a bundle shim) that should win over its cause.
-    if isinstance(exc, ModuleNotFoundError) and not str(exc).startswith("No module named"):
-        return exc
-    if getattr(exc, "__cause__", None):
-        return get_causing_exception(exc.__cause__)
-    return exc
-
-
-def format_exception_message(exc: Exception) -> str:
-    """Format an exception message for returning to the frontend."""
-    # We need to check if the __cause__ is a SyntaxError
-    # If it is, we need to return the message of the SyntaxError
-    from lfx.utils.exceptions import module_not_found_hint
-
-    causing_exception = get_causing_exception(exc)
-    if isinstance(causing_exception, SyntaxError):
-        return format_syntax_error_message(causing_exception)
-    hint = module_not_found_hint(causing_exception)
-    if hint is not None:
-        return hint
-    return str(exc)
 
 
 def get_top_level_vertices(graph, vertices_ids):

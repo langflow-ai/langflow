@@ -33,6 +33,7 @@ from lfx.schema.message import Message
 from lfx.schema.table import EditMode
 from lfx.schema.token_usage import extract_usage_from_message
 from lfx.services.tracing.base import callback_invocation_scope
+from lfx.utils.format_security import format_template
 
 _MAX_ROUTE_NUMBER = 9999
 # Choice and Language Model mode route through the routes table; Score keeps its own levels, so
@@ -481,6 +482,27 @@ class SmartRouterComponent(Component):
             raise DecisionConfigurationError(msg)
         return _DECISION_KINDS[kind]
 
+    def migrate_saved_node(self, saved_node: dict[str, Any]) -> dict[str, Any]:
+        template = saved_node.get("template", {})
+        routes = template.get("routes")
+        if "last_route_number" in template or not isinstance(routes, dict) or routes.get("type") != "table":
+            return saved_node
+        rows = routes.get("value")
+        if not rows:
+            return saved_node
+
+        # Refreshes replay saved field values. Migrate the rows and counter together so each
+        # refresh starts from the same IDs and existing edges still match the output names.
+        keyed_rows, last = assign_route_ids(rows, 0)
+        return {
+            **saved_node,
+            "template": {
+                **template,
+                "routes": {**routes, "value": keyed_rows},
+                "last_route_number": {"type": "int", "value": last},
+            },
+        }
+
     async def update_frontend_node(self, new_frontend_node: dict, current_frontend_node: dict):
         """Re-apply the saved mode's fields and route IDs after a code update.
 
@@ -671,7 +693,7 @@ class SmartRouterComponent(Component):
             simple_routes = ", ".join(
                 [f'"{cat.get("route_category", f"Category {i + 1}")}"' for i, cat in enumerate(categories)]
             )
-            formatted_custom = custom_prompt.format(input_text=input_text, routes=simple_routes)
+            formatted_custom = format_template(custom_prompt, {"input_text": input_text, "routes": simple_routes})
             prompt = f"{base_prompt}\n\nAdditional Instructions:\n{formatted_custom}"
         else:
             self.status = "Using default prompt for LLM categorization"
