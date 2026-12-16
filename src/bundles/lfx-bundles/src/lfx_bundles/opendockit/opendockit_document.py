@@ -110,7 +110,8 @@ class OpenDocKitComponent(BaseFileComponent):
             if converter is not None:
                 await converter.aclose()
         _same_keys(rows)
-        return self.rollup_data(file_list, rows)
+        processed: list[Data | None] = list(rows)
+        return self.rollup_data(file_list, processed)
 
     async def _read(
         self, file: BaseFileComponent.BaseFile, converter: IsolatedConverter | None, mode: str
@@ -121,11 +122,7 @@ class OpenDocKitComponent(BaseFileComponent):
         # else is a bug, and is raised as it is.
         try:
             data = await self._content(file.path, options)
-        except LocalFileAccessError:
-            # Langflow refused the path: that is not a file to skip quietly.
-            raise
-        except (OSError, ValueError, RuntimeError):
-            # A local read, or Langflow's storage: a key it cannot parse, or a storage service that is not available.
+        except OSError:
             return self._failed(name, NOT_READ)
         try:
             result = await _convert(converter, data, name, options)
@@ -150,15 +147,18 @@ class OpenDocKitComponent(BaseFileComponent):
         # A local file that Langflow has already checked (`_validate_and_resolve_paths`), or under S3 a storage key,
         # read through Langflow's storage as the File component reads one. A local file is read only up to the size
         # limit, so that a file over it is refused without being read whole.
-        if get_settings_service().settings.storage_type == "s3":
-            return await read_file_bytes(str(path))
+        settings_service = get_settings_service()
+        if settings_service is not None and settings_service.settings.storage_type == "s3":
+            return await _from_storage(path)
         return await asyncio.to_thread(_read_local, path, options.max_file_bytes)
 
     def _failed(self, name: str, reason: str) -> list[Data]:
         message = f"{name}: {reason}"
         self.log(message)
         if not self.silent_errors:
-            raise ValueError(message)
+            # Without what it was raised from: Langflow shows the trace of a failed component and logs it, and the
+            # error a file failed with names its path, its bucket or its key.
+            raise ValueError(message) from None
         return []
 
 
@@ -194,6 +194,25 @@ def _same_keys(rows: list[Data]) -> None:
     for row in rows:
         for key, value in empty.items():
             row.data.setdefault(key, value)
+
+
+async def _from_storage(path: Path) -> bytes:
+    """Read the file under a storage key, or raise an ``OSError`` that says only that it could not be read.
+
+    Langflow's storage raises more than ``OSError``: a ``ValueError`` for a key it cannot parse, a ``RuntimeError`` when
+    no storage service is there, and the S3 client's own errors as they are. Their messages name the bucket, the key
+    or the server, and each is a file that could not be read; only the name of the error is logged. A path Langflow
+    refuses (``LocalFileAccessError``) is its own decision and is raised as it is, and so is an error of code calling
+    code wrongly, which would otherwise leave out every file under Silent Errors without a word.
+    """
+    try:
+        return await read_file_bytes(str(path))
+    except (LocalFileAccessError, OSError, TypeError, AttributeError, NameError):
+        raise
+    except Exception as exc:
+        _LOG.warning("Langflow's storage could not read %s (%s).", path.name, type(exc).__name__)
+        msg = "The storage could not read the file."
+        raise OSError(msg) from exc
 
 
 def _read_local(path: Path, limit: int) -> bytes:

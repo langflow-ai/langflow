@@ -3,6 +3,8 @@
 import asyncio
 import json
 import logging
+import sys
+import traceback
 import zipfile
 from dataclasses import replace
 from io import BytesIO
@@ -25,6 +27,12 @@ from lfx_bundles.opendockit.opendockit_document import (  # noqa: E402
 )
 
 ONE_PER_SECTION = "One per page, slide or sheet"
+
+
+class _ClientError(Exception):
+    """Stands in for botocore's ``ClientError``, which Langflow's S3 storage raises as it is."""
+
+
 _HWPX_NS = (
     'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" '
     'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" '
@@ -124,6 +132,43 @@ def _scanned_pdf() -> bytes:
     buffer = BytesIO()
     Image.new("RGB", (600, 800), "white").save(buffer, "PDF")
     return buffer.getvalue()
+
+
+def test_the_production_bundle_loader_registers_the_component():
+    """The loader imports a provider under ``_lfx_ext.official.<bundle>`` and registers its components at @official."""
+    from lfx.extension import SLOT_OFFICIAL, LoadResult
+    from lfx.extension.loader._orchestrator import _load_bundle_directory
+
+    provider = Path(module.__file__).parent
+    result = LoadResult(
+        slot=SLOT_OFFICIAL,
+        source_path=provider,
+        bundle="opendockit",
+        extension_id="lfx-bundles",
+        extension_version="1.0.0",
+        manifestless=True,
+    )
+    prefix = "_lfx_ext.official.opendockit"
+    prior = {name: loaded for name, loaded in sys.modules.items() if name.startswith(prefix)}
+    try:
+        _load_bundle_directory(
+            bundle_root=provider,
+            bundle_name="opendockit",
+            extension_id="lfx-bundles",
+            extension_version="1.0.0",
+            slot=SLOT_OFFICIAL,
+            distribution=None,
+            result=result,
+        )
+    finally:
+        for name in [name for name in sys.modules if name.startswith(prefix)]:
+            sys.modules.pop(name, None)
+        sys.modules.update(prior)
+
+    assert result.ok, [(error.code, error.message) for error in result.errors]
+    assert [(component.class_name, component.namespaced_id) for component in result.components] == [
+        ("OpenDocKitComponent", "ext:opendockit:OpenDocKitComponent@official")
+    ]
 
 
 def test_picture_files_are_not_offered():
@@ -254,9 +299,11 @@ class TestFailures:
         monkeypatch.setattr(module, "_read_local", denied)
 
         with pytest.raises(ValueError, match=r"^notice\.hwpx: ") as raised:
-            _rows([_file(tmp_path, "notice.hwpx", _hwpx())])
+            asyncio.run(OpenDocKitComponent(path=[_file(tmp_path, "notice.hwpx", _hwpx())]).aload_files())
 
         assert str(raised.value) == f"notice.hwpx: {NOT_READ}"
+        # Langflow shows the trace of a failed component and logs it: what the error came from names the path.
+        assert str(tmp_path) not in "".join(traceback.format_exception(raised.value))
 
     def test_with_silent_errors_a_file_that_cannot_be_read_is_left_out(self, tmp_path, monkeypatch):
         read = module._read_local
@@ -466,12 +513,16 @@ class TestLangflowStillDecides:
     @pytest.mark.parametrize(
         "failure",
         [
-            ValueError("Invalid S3 path format: /srv/data/flow-1/locked.hwpx"),
-            StorageServiceUnavailableError("Storage service unavailable at 10.0.0.5"),
-            OSError(5, "Input/output error"),
+            ValueError("Invalid S3 path format: /srv/langflow/flow-1/locked.hwpx. Expected 'flow_id/filename'"),
+            StorageServiceUnavailableError("Storage service is not available at s3://acme-private/"),
+            FileNotFoundError(2, "No such file", "acme-private/flow-1/locked.hwpx"),
+            _ClientError("An error occurred (AccessDenied) when calling GetObject: acme-private/flow-1/locked.hwpx"),
         ],
+        ids=["key-not-parsed", "no-storage-service", "not-found", "s3-client-error"],
     )
-    def test_a_storage_failure_is_a_fixed_sentence_and_silent_errors_skip_it(self, monkeypatch, failure):
+    def test_a_storage_failure_is_a_fixed_sentence_and_silent_errors_skip_it(self, monkeypatch, caplog, failure):
+        """Langflow's storage raises its errors, and the S3 client's, as they are: they name the bucket and the key."""
+
         async def from_storage(key: str) -> bytes:
             if key.endswith("locked.hwpx"):
                 raise failure
@@ -479,12 +530,27 @@ class TestLangflowStillDecides:
 
         monkeypatch.setattr(module, "read_file_bytes", from_storage)
 
-        with pytest.raises(ValueError, match=r"^locked\.hwpx: ") as raised:
-            _rows(["flow-1/locked.hwpx"])
+        with caplog.at_level(logging.WARNING), pytest.raises(ValueError, match=r"^locked\.hwpx: ") as raised:
+            asyncio.run(OpenDocKitComponent(path=["flow-1/locked.hwpx"]).aload_files())
+
         assert str(raised.value) == f"locked.hwpx: {NOT_READ}"
+        trace = "".join(traceback.format_exception(raised.value))
+        assert [word for word in ("acme-private", "/srv/") if word in trace + caplog.text] == []
 
         rows = _rows(["flow-1/locked.hwpx", "flow-1/notice.hwpx"], silent_errors=True)
         assert [row["source"] for row in rows] == ["notice.hwpx"]
+
+    @pytest.mark.usefixtures("s3")
+    def test_a_fault_of_the_code_reading_the_storage_is_raised(self, monkeypatch):
+        """A ``read_file_bytes`` called wrongly would otherwise leave out every file under Silent Errors."""
+
+        async def changed(_key: str, _encoding: str) -> bytes:
+            return b""
+
+        monkeypatch.setattr(module, "read_file_bytes", changed)
+
+        with pytest.raises(TypeError):
+            _rows(["flow-1/notice.hwpx"], silent_errors=True)
 
     @pytest.mark.usefixtures("s3")
     def test_a_storage_key_langflow_refuses_is_not_skipped(self, monkeypatch):
