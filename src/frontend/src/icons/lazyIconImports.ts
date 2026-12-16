@@ -456,6 +456,8 @@ export const lazyIconsMapping = {
     import("@/icons/reddit").then((mod) => ({ default: mod.RedditIcon })),
   SambaNova: () =>
     import("@/icons/SambaNova").then((mod) => ({ default: mod.SambaNovaIcon })),
+  Scaleway: () =>
+    import("@/icons/Scaleway").then((mod) => ({ default: mod.ScalewayIcon })),
   ScrapeGraph: () =>
     import("@/icons/ScrapeGraphAI").then((mod) => ({
       default: mod.ScrapeGraph,

@@ -367,6 +367,7 @@
         "qdrant",
         "redis",
         "sambanova",
+        "scaleway",
         "scrapegraph",
         "searchapi",
         "serpapi",
