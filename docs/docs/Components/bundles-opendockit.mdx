@@ -1,0 +1,66 @@
+---
+title: OpenDocKit
+slug: /bundles-opendockit
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the component that is available in the **OpenDocKit** bundle.
+
+[OpenDocKit](https://github.com/hyeonsang010716/OpenDocKit) is an open-source (MIT) library that converts documents to Markdown on the Langflow server.
+It needs no API key and no model, and it sends nothing to an outside service.
+
+It reads PDF, Word (`.docx`, `.doc`), PowerPoint (`.pptx`, `.ppt`), Excel (`.xlsx`, `.xls`), Hangul (`.hwp`, `.hwpx`), OpenDocument, RTF, EPUB, HTML, email (`.eml`, `.mbox`), and text and code files.
+The legacy `.doc`, `.ppt`, and `.xls` formats don't need LibreOffice.
+Headings, lists, and tables are kept.
+
+OpenDocKit doesn't run OCR: a scanned page or a picture holds no text for it.
+The bundle requires Python 3.11.5 or later.
+
+For more information, see the [OpenDocKit documentation](https://github.com/hyeonsang010716/OpenDocKit#readme).
+
+## OpenDocKit
+
+This component converts the files it is given to Markdown.
+Use it in place of the [**Read File** component](/read-file) for file types that **Read File** doesn't read, such as `.hwp`, `.hwpx`, `.doc`, and `.ppt`, or for file types that **Read File** reads only with Docling, such as `.pptx` and `.xlsx`.
+
+The files of a run are converted one at a time in a worker process, and the worker is closed when the run ends.
+Each file is limited to 2 minutes and 2 GB of memory.
+A file that exceeds a limit, such as a file built to expand to gigabytes, fails on its own and doesn't affect the Langflow server.
+If the server can't start worker processes at all, the files are converted in the Langflow process without these limits, and a warning is logged.
+A file larger than 50 MB is refused, and a document longer than 10,000,000 characters is cut and has `exceeded` set to `true` in its metadata.
+
+The component has two outputs:
+
+* **Raw Content**: A [`Message`](/data-types#message) with the Markdown of all files, joined by the **Separator**.
+* **Files**: A [`Table`](/data-types#table) with one row per file, or one row per page, slide, or sheet if you set **Rows** to **One per page, slide or sheet**.
+    Each row has the Markdown in `text`, the server path in `file_path`, the file name in `source`, the `format`, the metadata the document holds, such as `title`, `author`, and `page_count`, and `warnings` when the converter skipped or approximated something.
+    A row of a page, slide, or sheet also has `section_kind`, `section_index`, and `section_title`, which you can use for citations.
+    A document without pages, such as a Word, Hangul, or HTML document, is one row in either mode.
+
+If a file can't be read, the run fails with an error that names the file and the reason.
+The reason is a fixed sentence that doesn't quote the document or show server paths.
+To skip such files and continue with the others, enable **Silent Errors**.
+
+The component reads files from [Langflow file management](/concepts-file-management), including **AWS S3** storage, and Langflow's local file access rules apply as they do for **Read File**.
+
+### OpenDocKit parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Files (`path`) | File | Input parameter. The files to convert. |
+| Server File Path (`file_path`) | JSON or Message | Input parameter. A `JSON` object with a `file_path` property, or a `Message` object with a path to a file. Supersedes **Files** (`path`). |
+| Rows (`rows`) | String | Input parameter. **One per file** (default), or **One per page, slide or sheet**. |
+| Separator (`separator`) | String | Input parameter. The separator between the files in **Raw Content**. Default: two newlines. |
+| Silent Errors (`silent_errors`) | Boolean | Input parameter. If `true`, a file that can't be read is left out instead of failing the run. Default: `false`. |
+| Delete Server File After Processing (`delete_server_file_after_processing`) | Boolean | Input parameter. If `true`, the **Server File Path** is deleted after processing. Default: `true`. |
+| Ignore Unsupported Extensions (`ignore_unsupported_extensions`) | Boolean | Input parameter. If `true`, files with unsupported extensions aren't processed. Default: `true`. |
+| Ignore Unspecified Files (`ignore_unspecified_files`) | Boolean | Input parameter. If `true`, `JSON` objects without a `file_path` property are ignored. Default: `false`. |
