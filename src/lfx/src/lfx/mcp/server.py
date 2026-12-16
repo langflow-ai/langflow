@@ -21,6 +21,7 @@ from uuid import UUID
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+import httpx
 from mcp.server.fastmcp import Context, FastMCP
 
 from lfx.base.mcp.pydantic_compat import ensure_fastmcp_settings_ready
@@ -1251,22 +1252,27 @@ async def run_flow(
     result: dict[str, Any] = {}
     token_count = 0
     error: str | None = None
-    async for event in client.stream_post(f"/run/{flow_id}?stream=true", json_data=request):
-        event_type = event.get("event", "")
-        data = event.get("data", {})
+    try:
+        async for event in client.stream_post(f"/run/{flow_id}?stream=true", json_data=request):
+            event_type = event.get("event", "")
+            data = event.get("data", {})
 
-        if event_type == "token" and ctx is not None:
-            token_count += 1
-            chunk = data.get("chunk", "")
-            await ctx.report_progress(token_count, message=chunk)
+            if event_type == "token" and ctx is not None:
+                token_count += 1
+                chunk = data.get("chunk", "")
+                await ctx.report_progress(token_count, message=chunk)
 
-        elif event_type == "end":
-            result = data.get("result", data)
-            break
+            elif event_type == "end":
+                result = data.get("result", data)
+                break
 
-        elif event_type == "error" and error is None:
-            # Read on to the end: closing the stream early cancels the run before Langflow records its trace.
-            error = _extract_build_error(data, default="Flow execution failed")
+            elif event_type == "error" and error is None:
+                # Read on to the end: closing the stream early cancels the run before Langflow records its trace.
+                error = _extract_build_error(data, default="Flow execution failed")
+    except (httpx.HTTPError, RuntimeError):
+        # A connection that breaks after the run's error must not hide that error.
+        if error is None:
+            raise
 
     if error is not None:
         raise RuntimeError(error)

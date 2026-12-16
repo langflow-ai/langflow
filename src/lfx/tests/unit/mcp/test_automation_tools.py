@@ -75,6 +75,39 @@ async def test_interval_schedule_adds_the_node_and_arms_its_trigger(scheduled: d
     assert "warning" not in result
 
 
+@pytest.mark.usefixtures("scheduled")
+async def test_the_schedule_node_goes_left_of_the_flow_it_starts() -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    nodes = [
+        {"id": "ChatInput-1", "position": {"x": 0, "y": 0}, "data": {"type": "ChatInput"}},
+        {"id": "ChatOutput-1", "position": {"x": 480, "y": -120}, "data": {"type": "ChatOutput"}},
+    ]
+    fake = _fake(nodes=nodes, trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "config": {}})
+    fake.on("PATCH", f"/flows/{FLOW}", lambda request: request.json)
+    async with client_scope(fake):
+        result = await schedule_flow(FLOW, interval_minutes=15)
+
+    (moved,) = fake.sent("PATCH", f"/flows/{FLOW}")
+    positions = {n["id"]: n.get("position") for n in moved.json["data"]["nodes"]}
+    assert positions["ScheduleTrigger-1"] == {"x": -480, "y": -120}
+    assert positions["ChatInput-1"] == {"x": 0, "y": 0}
+    assert result["state"] == "active"
+
+
+async def test_a_schedule_still_runs_when_its_node_cannot_be_moved(scheduled: dict[str, Any]) -> None:
+    from lfx.mcp.tools.automation import schedule_flow
+
+    nodes = [{"id": "ChatInput-1", "position": {"x": 0, "y": 0}, "data": {"type": "ChatInput"}}]
+    fake = _fake(nodes=nodes, trigger={"id": TRIGGER, "node_id": "ScheduleTrigger-1", "config": {}})
+    fake.on("PATCH", f"/flows/{FLOW}", api_error(409, "flow_version_conflict"))
+    async with client_scope(fake):
+        result = await schedule_flow(FLOW, interval_minutes=15)
+
+    assert result["state"] == "active"
+    assert "removed" not in scheduled
+
+
 async def test_cron_schedule_uses_the_custom_type(scheduled: dict[str, Any]) -> None:
     from lfx.mcp.tools.automation import schedule_flow
 

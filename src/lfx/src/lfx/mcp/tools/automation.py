@@ -15,6 +15,7 @@ from zoneinfo import available_timezones
 from pydantic import Field
 
 from lfx.base.triggers.schedule import SCHEDULE_CUSTOM, SCHEDULE_INTERVAL, ScheduleTriggerError, picker_timing
+from lfx.graph.flow_builder.layout import LAYER_SPACING_X
 from lfx.log.logger import logger
 from lfx.mcp.client import LangflowAPIError
 from lfx.mcp.server import _get_client, _get_flow, _tracked, add_component, configure_component, mcp, remove_component
@@ -25,6 +26,10 @@ _SCHEDULE_NODE = "ScheduleTrigger"
 _MAX_LIST = 100
 _NODE_REMOVED = ". The schedule node was removed, so the flow is unchanged"
 _NODE_DROPPED = ". Another edit saved the flow at the same time and dropped this call's schedule node"
+
+
+class ScheduleExistsError(ToolInputError):
+    """The flow already has a Schedule Trigger; a flow gets one schedule."""
 
 
 def _timing_params(cron: str, interval_minutes: int | None, timezone: str) -> dict[str, Any]:
@@ -112,8 +117,9 @@ async def schedule_flow(
     existing = _schedule_node_ids(await call_api(_get_flow(flow_id), FLOW_HINTS))
     if existing:
         msg = f"This flow already has a schedule (component {existing[0]}). Pause it, or edit it on the canvas."
-        raise ToolInputError(msg)
+        raise ScheduleExistsError(msg)
     node_id = (await add_component(flow_id, _SCHEDULE_NODE))["id"]
+    await _place_before_flow(flow_id, node_id)
     try:
         armed = await _arm_schedule(flow_id, node_id, params)
     except Exception as exc:
@@ -122,6 +128,30 @@ async def schedule_flow(
     summary = _trigger_summary(armed)
     warning = await _concurrent_edit_warning(flow_id, node_id)
     return {**summary, "warning": warning} if warning else summary
+
+
+async def _place_before_flow(flow_id: str, node_id: str) -> None:
+    """Move the new node left of the flow it starts: add_component leaves it at (0, 0), on top of another node.
+
+    Canvas nodes share one width, so a column left of the leftmost node never overlaps. A failed move
+    leaves the node where it is; the schedule works either way.
+    """
+    try:
+        flow = await _get_flow(flow_id)
+        nodes = flow.get("data", {}).get("nodes", [])
+        node = next((n for n in nodes if n.get("id") == node_id), None)
+        others = [n.get("position") or {} for n in nodes if n.get("id") != node_id]
+        if node is None or not others:
+            return
+        node["position"] = {
+            "x": min(p.get("x", 0) for p in others) - LAYER_SPACING_X,
+            "y": min(p.get("y", 0) for p in others),
+        }
+        token = flow.get("version_token")
+        headers = {"If-Match": f'"{token}"'} if token else None
+        await _get_client().patch(f"/flows/{flow_id}", json_data={"data": flow["data"]}, headers=headers)
+    except (LangflowAPIError, RuntimeError) as exc:
+        logger.warning("Could not move the schedule node %s of flow %s: %s", node_id, flow_id, exc)
 
 
 async def _arm_schedule(flow_id: str, node_id: str, params: dict[str, Any]) -> dict[str, Any]:

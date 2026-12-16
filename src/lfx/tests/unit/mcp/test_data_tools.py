@@ -104,10 +104,48 @@ async def test_a_flow_saved_during_attach_is_not_overwritten(fake: FakeLangflow)
     fake.on("GET", f"/flows/{FLOW}", {**_file_flow(is_list=False), "version_token": FILE})
     fake.on("PATCH", f"/flows/{FLOW}", api_error(409, "flow_version_conflict"))
     async with client_scope(fake):
-        with pytest.raises(ToolCallError, match=f"Uploaded as file {FILE}, but attaching it failed: .*saved"):
+        with pytest.raises(ToolCallError, match=f"Uploaded as file {FILE}, but attaching it failed: .*not attached"):
             await upload_file(content="x", file_name="a.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-1")
 
     assert fake.events == []
+
+
+async def test_attach_retries_once_over_a_flow_saved_in_between(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    tokens = iter(["77777777-7777-4777-8777-777777777771", "77777777-7777-4777-8777-777777777772"] * 3)
+    fake.on("GET", f"/flows/{FLOW}", lambda _request: {**_file_flow(is_list=False), "version_token": next(tokens)})
+    answers = iter([api_error(409, "flow_version_conflict"), None])
+
+    def patch(request):
+        if (error := next(answers)) is not None:
+            raise error
+        return request.json
+
+    fake.on("PATCH", f"/flows/{FLOW}", patch)
+    async with client_scope(fake):
+        result = await upload_file(
+            content="x", file_name="a.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-1"
+        )
+
+    first, second = fake.sent("PATCH", f"/flows/{FLOW}")
+    assert first.headers != second.headers
+    assert result["attached_to"]["field"] == "path"
+    assert len(fake.sent("POST", FILES_API)) == 1
+
+
+async def test_a_flow_that_keeps_changing_gets_no_attach_and_no_second_upload(fake: FakeLangflow) -> None:
+    from lfx.mcp.tools.files import upload_file
+
+    fake.on("GET", f"/flows/{FLOW}", {**_file_flow(is_list=False), "version_token": FILE})
+    fake.on("PATCH", f"/flows/{FLOW}", api_error(409, "flow_version_conflict"))
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match="not attached") as raised:
+            await upload_file(content="x", file_name="a.txt", attach_to_flow_id=FLOW, attach_to_component_id="File-1")
+
+    assert "again" not in str(raised.value)
+    assert len(fake.sent("PATCH", f"/flows/{FLOW}")) == 2
+    assert len(fake.sent("POST", FILES_API)) == 1
 
 
 async def test_a_failed_attach_still_returns_the_uploaded_file_id(

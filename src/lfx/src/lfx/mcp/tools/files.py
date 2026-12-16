@@ -14,14 +14,23 @@ import re
 import stat
 import tempfile
 import unicodedata
+from http import HTTPStatus
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
 from pydantic import Field
 
+from lfx.mcp.client import LangflowAPIError
 from lfx.mcp.server import _get_client, _get_flow, _tracked, in_http_request, mcp
 from lfx.mcp.tool_meta import tool_kwargs
-from lfx.mcp.tools._common import ToolCallError, ToolInputError, call_api, require_text, require_uuid
+from lfx.mcp.tools._common import (
+    ToolCallError,
+    ToolInputError,
+    call_api,
+    describe_api_error,
+    require_text,
+    require_uuid,
+)
 
 _FILES_API = "/api/v2/files"
 _MB = 1024 * 1024
@@ -37,7 +46,8 @@ _SECRET_FILE = re.compile(r"^(id_[a-z0-9_]+|.+\.(pem|key|ppk|p12|pfx|kdbx|keysto
 _SYSTEM_ROOTS = frozenset({"proc", "sys", "dev"})
 # macOS, Windows and Linux snaps keep browser profiles and app secrets here; Linux otherwise uses dot-folders.
 _APP_DATA_DIRS = frozenset({"library", "appdata", "snap"})
-_ATTACH_HINTS = {409: "The flow was saved after it was read, so the file was not attached; attach it again"}
+_ATTACH_HINTS = {409: "The flow kept changing while the file was being attached, so it was not attached"}
+_ATTACH_TRIES = 2
 # Cloud drives (iCloud, OneDrive, Google Drive, Dropbox) hold the user's own documents under ~/Library on macOS.
 _CLOUD_DRIVE_DIRS = frozenset({"cloudstorage", "mobile documents"})
 # Windows keeps the user's temp folder in AppData; Linux and macOS keep theirs outside the home.
@@ -190,10 +200,8 @@ def _as_list(value: Any) -> list[Any]:
     return [value] if isinstance(value, str) and value else []
 
 
-async def _attach(flow_id: str, component_id: str, name: str, server_path: str) -> str:
-    """Point the component's file field at the upload, as the UI does: names follow paths, one entry per path."""
-    flow = await _get_flow(flow_id)
-    field_name, field = _file_field(flow, component_id)
+def _point_at(field: dict[str, Any], name: str, server_path: str) -> None:
+    """Set the file field as the UI does: names follow paths, one entry per path."""
     if field.get("list"):
         names, paths = _as_list(field.get("value")), _as_list(field.get("file_path"))
         kept = [(n, p) for n, p in zip(names, paths, strict=False) if p != server_path]
@@ -202,11 +210,25 @@ async def _attach(flow_id: str, component_id: str, name: str, server_path: str) 
     else:
         field["value"] = name
         field["file_path"] = server_path
-    token = flow.get("version_token")
-    headers = {"If-Match": f'"{token}"'} if token else None
-    await call_api(
-        _get_client().patch(f"/flows/{flow_id}", json_data={"data": flow["data"]}, headers=headers), _ATTACH_HINTS
-    )
+
+
+async def _attach(flow_id: str, component_id: str, name: str, server_path: str) -> str:
+    """Point the component's file field at the upload, saving only over the flow it read.
+
+    A save in between gets one fresh try: the attach changes one field, so it can be applied again.
+    """
+    for attempt in range(_ATTACH_TRIES):
+        flow = await _get_flow(flow_id)
+        field_name, field = _file_field(flow, component_id)
+        _point_at(field, name, server_path)
+        token = flow.get("version_token")
+        headers = {"If-Match": f'"{token}"'} if token else None
+        try:
+            await _get_client().patch(f"/flows/{flow_id}", json_data={"data": flow["data"]}, headers=headers)
+            break
+        except LangflowAPIError as exc:
+            if exc.status_code != HTTPStatus.CONFLICT or attempt == _ATTACH_TRIES - 1:
+                raise ToolCallError(describe_api_error(exc, _ATTACH_HINTS)) from exc
     await _get_client().post_event(flow_id, "component_configured", f"Attached file {name}")
     return field_name
 

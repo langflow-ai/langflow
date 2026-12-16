@@ -56,3 +56,21 @@ async def test_a_successful_run_returns_the_end_result() -> None:
         result = await run_flow(flow_id=FLOW, input_value="hi")
 
     assert result == {"outputs": ["ok"]}
+
+
+async def test_a_stream_that_breaks_after_an_error_still_reports_that_error() -> None:
+    import httpx
+    from lfx.mcp.server import run_flow
+
+    async def broken(*_args: Any, **_kwargs: Any):
+        yield {"event": "error", "data": {"text": "Error code: 401 - invalid_api_key"}}
+        msg = "read timed out"
+        raise httpx.ReadTimeout(msg)
+
+    client = MagicMock()
+    client.stream_post = broken
+    with (
+        patch("lfx.mcp.server._get_client", return_value=client),
+        pytest.raises(RuntimeError, match="401 - invalid_api_key"),
+    ):
+        await run_flow(flow_id=FLOW, input_value="hi")
