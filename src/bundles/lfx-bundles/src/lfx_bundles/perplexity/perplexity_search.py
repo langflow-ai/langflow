@@ -152,7 +152,7 @@ class PerplexitySearchComponent(Component):
     def _error_result(self, error_message: str) -> list[Data]:
         error_message = self._redact(error_message)
         logger.error(error_message)
-        return [Data(text=error_message, data={"error": error_message})]
+        return [Data(data={"error": error_message, "text": error_message})]
 
     def _search(self) -> dict:
         """POST the search request and return the decoded JSON body."""
@@ -200,13 +200,13 @@ class PerplexitySearchComponent(Component):
 
         data_results = [
             Data(
-                text=item.get("snippet", ""),
                 data={
                     "title": item.get("title", ""),
                     "url": item.get("url", ""),
                     "snippet": item.get("snippet", ""),
                     "date": item.get("date"),
                     "last_updated": item.get("last_updated"),
+                    "text": item.get("snippet", ""),
                 },
             )
             for item in body.get("results") or []
