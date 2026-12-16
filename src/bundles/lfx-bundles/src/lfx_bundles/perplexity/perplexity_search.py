@@ -22,14 +22,20 @@ INTEGRATION_HEADERS = {
     "User-Agent": "langflow-perplexity-bundle",
 }
 REDACTED = "[REDACTED]"
-INVALID_KEY_FORMAT_MESSAGE = (
-    "Perplexity API Key contains characters that cannot be sent in an HTTP header "
-    "(for example a newline). Paste the key again without extra whitespace."
+INVALID_KEY_FORMAT_MESSAGE = "The API key contains an invalid character. Copy the key again from the API Console."
+INVALID_MAX_RESULTS_MESSAGE = f"Enter an integer from {MIN_RESULTS} to {MAX_RESULTS} for Max Results."
+INVALID_INPUT_MESSAGE = (
+    "Perplexity Search could not build the request. "
+    "Enter plain text in the Search Query, Search Type, Domain Filter, and Recency Filter inputs."
 )
 UNEXPECTED_RESPONSE_MESSAGE = (
     "Perplexity Search API returned an unexpected response. "
-    "Retry the request; contact Perplexity API support if it persists."
+    "Retry the request. Contact Perplexity API support if the problem continues."
 )
+
+
+class _FixedMessageError(ValueError):
+    """Only use fixed messages that the component can show to users and write to the log."""
 
 
 class PerplexitySearchComponent(Component):
@@ -74,8 +80,8 @@ class PerplexitySearchComponent(Component):
             display_name="Domain Filter",
             info=(
                 f"Comma-separated list of up to {MAX_DOMAIN_FILTERS} domains or URLs to restrict results to, "
-                "for example 'wikipedia.org, arxiv.org'. Prefix an entry with '-' to exclude it. "
-                "One list can include and exclude entries."
+                "for example 'wikipedia.org, arxiv.org'. Use at most 253 characters per entry. "
+                "Prefix an entry with '-' to exclude it. One list can include and exclude entries."
             ),
             advanced=True,
         ),
@@ -97,9 +103,13 @@ class PerplexitySearchComponent(Component):
         query = (self.query or "").strip()
         if not query:
             msg = "Search Query is required."
-            raise ValueError(msg)
+            raise _FixedMessageError(msg)
 
-        requested = DEFAULT_MAX_RESULTS if self.max_results is None else int(self.max_results)
+        try:
+            requested = DEFAULT_MAX_RESULTS if self.max_results is None else int(self.max_results)
+        except (TypeError, ValueError, OverflowError):
+            # The int() message repeats the submitted value.
+            raise _FixedMessageError(INVALID_MAX_RESULTS_MESSAGE) from None
         max_results = max(MIN_RESULTS, min(MAX_RESULTS, requested))
 
         payload: dict = {
@@ -112,7 +122,7 @@ class PerplexitySearchComponent(Component):
         if domains:
             if len(domains) > MAX_DOMAIN_FILTERS:
                 msg = f"Domain Filter accepts at most {MAX_DOMAIN_FILTERS} entries."
-                raise ValueError(msg)
+                raise _FixedMessageError(msg)
             payload["search_domain_filter"] = domains
 
         if self.search_recency_filter:
@@ -159,7 +169,10 @@ class PerplexitySearchComponent(Component):
         api_key = self._api_key_value()
         if not api_key:
             msg = "Perplexity API Key is required."
-            raise ValueError(msg)
+            raise _FixedMessageError(msg)
+        if not api_key.isascii():
+            # httpx cannot encode this header value, and its codec message describes the key.
+            raise _FixedMessageError(INVALID_KEY_FORMAT_MESSAGE)
 
         payload = self._build_payload()
         headers = {
@@ -172,9 +185,13 @@ class PerplexitySearchComponent(Component):
             response = client.post(SEARCH_URL, json=payload, headers=headers)
 
         response.raise_for_status()
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError:
+            # The body is not JSON. The parser message is not forwarded.
+            raise _FixedMessageError(UNEXPECTED_RESPONSE_MESSAGE) from None
         if not isinstance(body, dict) or not isinstance(body.get("results"), list | None):
-            raise TypeError(UNEXPECTED_RESPONSE_MESSAGE)
+            raise _FixedMessageError(UNEXPECTED_RESPONSE_MESSAGE)
         return body
 
     def fetch_content(self) -> list[Data]:
@@ -195,8 +212,11 @@ class PerplexitySearchComponent(Component):
             return self._error_result(
                 f"Perplexity Search API request failed ({type(exc).__name__}). Check your network connection and retry."
             )
-        except (ValueError, TypeError) as exc:
+        except _FixedMessageError as exc:
             return self._error_result(str(exc))
+        except (ValueError, TypeError):
+            # httpx could not encode an input value. The encoder message is not forwarded.
+            return self._error_result(INVALID_INPUT_MESSAGE)
 
         data_results = [
             Data(
