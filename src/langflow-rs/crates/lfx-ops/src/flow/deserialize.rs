@@ -5,7 +5,7 @@
 //! `Vec<FlowString>` refuses `["a", 5]`.
 
 use crate::flow::path::Segment;
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 
 use crate::json::serialize::quoted;
 
@@ -75,7 +75,7 @@ impl FromFlowValue for FlowString {
     }
 }
 
-impl FromFlowValue for FlowObj {
+impl FromFlowValue for FlowObject {
     fn from_value(value: FlowValue) -> Result<Self, DeserializeError> {
         match value {
             FlowValue::Object(object) => Ok(object),

@@ -1,6 +1,6 @@
 //! The canonical form of a graph, and [`graphs_equal`], which compares two forms.
 
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 use crate::map::hash::{HashMap, HashSet, State};
 
 use crate::compare::graph_hash::canonical_json;
@@ -27,7 +27,7 @@ pub(super) enum CanonicalForm<'a> {
     Edge(&'a FlowValue),
 }
 
-fn without(map: &FlowObj, hidden: impl Fn(&str) -> bool) -> HashMap<&str, CanonicalForm<'_>> {
+fn without(map: &FlowObject, hidden: impl Fn(&str) -> bool) -> HashMap<&str, CanonicalForm<'_>> {
     map.iter()
         .filter(|(key, _)| !hidden(key))
         .map(|(key, value)| (key.as_str(), CanonicalForm::Raw(value)))
@@ -268,7 +268,7 @@ const NODE_READ: &str = "canonical_equal makes a node canonical before it reads 
 /// Nodes known to be equal: the address of the left node's keys and values maps to a copy of the
 /// left node and the address of the right node's keys and values. The copy makes a write to
 /// the left node copy it first, so a changed node gets a new address.
-pub(crate) type KnownEqual = HashMap<usize, (FlowObj, usize)>;
+pub(crate) type KnownEqual = HashMap<usize, (FlowObject, usize)>;
 
 pub(super) fn canonical_equal(
     left: CanonicalRef<'_, '_>,

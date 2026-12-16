@@ -4,7 +4,7 @@ use lfx_ops::bindings::json_text;
 use lfx_ops::compare::{graph_hash, graphs_equal};
 use lfx_ops::flow::model::FLOW_MODEL;
 use lfx_ops::flow_value;
-use lfx_ops::json::{FlowObj, FlowValue};
+use lfx_ops::json::{FlowObject, FlowValue};
 use lfx_ops::{ApplyOptions, GraphState, Operation, ReplayOptions};
 use libtest_mimic::{Failed, Trial};
 
@@ -139,7 +139,7 @@ fn backward_round_trip(case: &FlowValue) -> Result<(), Failed> {
 fn merge_case(base: &FlowValue, case: &FlowValue) -> Result<(), Failed> {
     let mut state =
         GraphState::new(base.clone()).map_err(|error| format!("base does not index: {error}"))?;
-    let mut outcomes = FlowObj::new();
+    let mut outcomes = FlowObject::new();
     for name in case["order"].as_array().into_iter().flatten() {
         let name = name.as_str().unwrap_or_default();
         let before = state.to_value();

@@ -2,7 +2,7 @@
 
 use std::ops::{Index, IndexMut};
 
-use super::{FlowNumber, FlowObj, FlowString};
+use super::{FlowNumber, FlowObject, FlowString};
 
 /// A JSON value.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -19,7 +19,7 @@ pub enum FlowValue {
     /// An array.
     Array(Vec<FlowValue>),
     /// An object, its keys in insertion order.
-    Object(FlowObj),
+    Object(FlowObject),
 }
 
 /// Equality is reflexive: NaN equals NaN.
@@ -133,7 +133,7 @@ impl FlowValue {
 
     /// The object, when the value is one.
     #[must_use]
-    pub fn as_object(&self) -> Option<&FlowObj> {
+    pub fn as_object(&self) -> Option<&FlowObject> {
         match self {
             FlowValue::Object(map) => Some(map),
             _ => None,
@@ -141,7 +141,7 @@ impl FlowValue {
     }
 
     /// The object, when the value is one, to change it.
-    pub fn as_object_mut(&mut self) -> Option<&mut FlowObj> {
+    pub fn as_object_mut(&mut self) -> Option<&mut FlowObject> {
         match self {
             FlowValue::Object(map) => Some(map),
             _ => None,
@@ -189,7 +189,7 @@ impl FlowValueIndex for str {
     /// added as `null`.
     fn index_or_insert<'v>(&self, value: &'v mut FlowValue) -> &'v mut FlowValue {
         if value.is_null() {
-            *value = FlowValue::Object(FlowObj::new());
+            *value = FlowValue::Object(FlowObject::new());
         }
         match value {
             FlowValue::Object(map) => map.entry_or_null(self),
@@ -313,8 +313,8 @@ impl<T: Into<FlowValue>> From<Vec<T>> for FlowValue {
     }
 }
 
-impl From<FlowObj> for FlowValue {
-    fn from(map: FlowObj) -> Self {
+impl From<FlowObject> for FlowValue {
+    fn from(map: FlowObject) -> Self {
         FlowValue::Object(map)
     }
 }
@@ -337,10 +337,10 @@ macro_rules! flow_value {
         $crate::types::FlowValue::Array($crate::flow_value_tokens!(@array [] $($items)* ,))
     };
     ({}) => {
-        $crate::types::FlowValue::Object($crate::types::FlowObj::new())
+        $crate::types::FlowValue::Object($crate::types::FlowObject::new())
     };
     ({$($entries:tt)+}) => {{
-        let mut object = $crate::types::FlowObj::new();
+        let mut object = $crate::types::FlowObject::new();
         $crate::flow_value_tokens!(@object object [] $($entries)+ ,);
         $crate::types::FlowValue::Object(object)
     }};

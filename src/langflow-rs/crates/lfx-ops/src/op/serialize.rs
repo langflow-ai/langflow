@@ -1,7 +1,7 @@
 //! Operations → JSON: as a value, and as text without building the value.
 
 use crate::flow_value;
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 
 use crate::flow::edge::Edge;
 use crate::flow::node::Node;
@@ -50,14 +50,14 @@ impl Operation {
             Self::AddEdges(edges) => ("add_edges", "edges", objects(edges, Edge::into_map)),
             Self::DeleteEdges(ids) => ("delete_edges", "ids", strings(ids)),
         };
-        let mut operation = FlowObj::new();
+        let mut operation = FlowObject::new();
         operation.insert("type".into(), FlowValue::from(kind));
         operation.insert(key.into(), payload);
         FlowValue::Object(operation)
     }
 }
 
-fn objects<T>(objects: Vec<T>, into_map: fn(T) -> FlowObj) -> FlowValue {
+fn objects<T>(objects: Vec<T>, into_map: fn(T) -> FlowObject) -> FlowValue {
     FlowValue::Array(
         objects
             .into_iter()
@@ -89,7 +89,7 @@ impl FieldUpdate {
     /// The update as JSON, with its path and value moved into the result instead of copied.
     #[must_use]
     pub fn into_value(self) -> FlowValue {
-        let mut update = FlowObj::new();
+        let mut update = FlowObject::new();
         update.insert("id".into(), FlowValue::String(self.id));
         update.insert(
             "path".into(),

@@ -7,7 +7,7 @@ mod flow_value;
 mod intern;
 
 pub use flow_number::FlowNumber;
-pub use flow_object::FlowObj;
+pub use flow_object::FlowObject;
 pub(crate) use flow_object::{Entries, entries_of, small_and_unique};
 pub use flow_string::FlowString;
 pub use flow_value::{FlowValue, FlowValueIndex};

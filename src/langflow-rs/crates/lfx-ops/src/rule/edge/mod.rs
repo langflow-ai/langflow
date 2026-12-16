@@ -21,7 +21,7 @@ use std::fmt;
 
 use crate::flow::model::{EntryExt, TEMPLATE_PATH};
 use crate::json::serialize::quoted;
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 use crate::violation::ViolationCode;
 use crate::violation::error::{Error, ErrorCode, Result, bail};
 
@@ -45,7 +45,7 @@ pub const NOTE_NODE_TYPE: &str = "noteNode";
 pub(crate) fn check_edge(
     graph: &impl GraphRead,
     index: &mut EdgeIndex,
-    edge: &FlowObj,
+    edge: &FlowObject,
 ) -> Result<Handles> {
     check_no_note(graph, edge)?;
     let handles = index.handles(edge)?;
@@ -64,7 +64,7 @@ enum Takes {
 }
 
 /// The edge has no note at either end, because a note has no handles.
-fn check_no_note(graph: &impl GraphRead, edge: &FlowObj) -> Result<()> {
+fn check_no_note(graph: &impl GraphRead, edge: &FlowObject) -> Result<()> {
     for end in ["source", "target"] {
         let node_id = endpoint(edge, end);
         if !graph.has_node(node_id) {
@@ -89,7 +89,7 @@ fn check_no_note(graph: &impl GraphRead, edge: &FlowObj) -> Result<()> {
 }
 
 /// The source node has the output the edge leaves from.
-fn check_source_output(graph: &impl GraphRead, edge: &FlowObj, handles: &Handles) -> Result<()> {
+fn check_source_output(graph: &impl GraphRead, edge: &FlowObject, handles: &Handles) -> Result<()> {
     let source = endpoint(edge, "source");
     let found =
         node_outputs(graph, source)?.is_some_and(|outputs| outputs.get(&handles.output).is_some());
@@ -107,7 +107,11 @@ fn check_source_output(graph: &impl GraphRead, edge: &FlowObj, handles: &Handles
 }
 
 /// The target node has the input the edge enters. Returns how many edges it accepts.
-fn check_target_input(graph: &impl GraphRead, edge: &FlowObj, handles: &Handles) -> Result<Takes> {
+fn check_target_input(
+    graph: &impl GraphRead,
+    edge: &FlowObject,
+    handles: &Handles,
+) -> Result<Takes> {
     let target = endpoint(edge, "target");
     let name = &handles.input.name;
     match handles.input.kind {
@@ -155,7 +159,7 @@ fn check_target_input(graph: &impl GraphRead, edge: &FlowObj, handles: &Handles)
 fn check_input_free(
     graph: &impl GraphRead,
     index: &mut EdgeIndex,
-    edge: &FlowObj,
+    edge: &FlowObject,
     handles: &Handles,
 ) -> Result<()> {
     let id = edge.id().as_str();
@@ -188,15 +192,15 @@ fn check_input_free(
     ))
 }
 
-fn error(edge: &FlowObj, code: ViolationCode, reason: impl std::fmt::Display) -> Error {
+fn error(edge: &FlowObject, code: ViolationCode, reason: impl std::fmt::Display) -> Error {
     Error::edge(edge.id().as_str(), code, reason)
 }
 
-fn invalid(edge: &FlowObj, reason: impl std::fmt::Display) -> Error {
+fn invalid(edge: &FlowObject, reason: impl std::fmt::Display) -> Error {
     error(edge, ViolationCode::EdgeHandleInvalid, reason)
 }
 
-fn not_found(edge: &FlowObj, reason: impl std::fmt::Display) -> Error {
+fn not_found(edge: &FlowObject, reason: impl std::fmt::Display) -> Error {
     error(edge, ViolationCode::EdgeHandleNotFound, reason)
 }
 

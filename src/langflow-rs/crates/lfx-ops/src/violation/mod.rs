@@ -2,7 +2,7 @@
 
 pub(crate) mod error;
 
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 
 /// The stable code of a graph rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -166,7 +166,7 @@ impl Violation {
     /// The violation as the API reports it.
     #[must_use]
     pub fn to_value(&self) -> FlowValue {
-        let mut object = FlowObj::new();
+        let mut object = FlowObject::new();
         object.insert("code".into(), FlowValue::from(self.code.as_str()));
         object.insert(
             "path".into(),

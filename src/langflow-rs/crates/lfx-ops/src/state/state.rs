@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 
 use crate::json::serialize;
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 use crate::map::ordered::OrderedMap;
 use crate::map::pending::{PendingMap, Write};
 
@@ -38,7 +38,7 @@ pub struct GraphState {
     /// The flow's top-level object; `nodes` and `edges` hold
     /// placeholders. No operation writes its other keys, which
     /// are view state.
-    root: FlowObj,
+    root: FlowObject,
     pub(crate) graph: Graph,
     pub(crate) edge_index: EdgeIndex,
     pub(crate) lists: Lists,
@@ -126,7 +126,7 @@ impl GraphState {
     /// The graph as a JSON value.
     #[must_use]
     pub fn to_value(&self) -> FlowValue {
-        let mut out = FlowObj::with_capacity(self.root.len());
+        let mut out = FlowObject::with_capacity(self.root.len());
         for (key, value) in &self.root {
             let value = match key.as_str() {
                 "nodes" => FlowValue::Array(
@@ -446,7 +446,7 @@ fn removed_values<V: Clone>(map: &PendingMap<V>) -> impl Iterator<Item = V> {
     })
 }
 
-fn id_key(item: &FlowObj) -> FlowString {
+fn id_key(item: &FlowObject) -> FlowString {
     let Some(FlowValue::String(id)) = item.get("id") else {
         unreachable!("a checked graph item has a string id");
     };
@@ -457,7 +457,7 @@ fn id_key(item: &FlowObj) -> FlowString {
 fn by_id<T>(
     items: Vec<FlowValue>,
     root: &str,
-    make: fn(FlowObj) -> Result<T, DeserializeError>,
+    make: fn(FlowObject) -> Result<T, DeserializeError>,
 ) -> Result<PendingMap<T>>
 where
     T: Clone,
@@ -508,13 +508,13 @@ pub struct Edges<'s>(&'s OrderedMap<Edge>);
 
 impl<'s> Edges<'s> {
     /// Each edge's JSON object.
-    pub fn iter(self) -> impl Iterator<Item = &'s FlowObj> {
+    pub fn iter(self) -> impl Iterator<Item = &'s FlowObject> {
         values(self.0).map(Edge::as_map)
     }
 }
 
 /// The list at `key`, moved out.
-fn take_list(root: &mut FlowObj, key: &str) -> Vec<FlowValue> {
+fn take_list(root: &mut FlowObject, key: &str) -> Vec<FlowValue> {
     match root.get_mut(key).map(std::mem::take) {
         Some(FlowValue::Array(items)) => items,
         _ => unreachable!("the load check refuses nodes and edges that are not lists"),

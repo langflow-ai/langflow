@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::de::{Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use crate::json::{FlowObj, FlowString, FlowValue, Interner};
+use crate::json::{FlowObject, FlowString, FlowValue, Interner};
 use crate::types::{Entries, entries_of, small_and_unique};
 
 impl<'de> Deserialize<'de> for FlowValue {
@@ -122,7 +122,7 @@ impl<'de> Visitor<'de> for FlowValueVisitor<'_> {
         } else {
             entries_of(builder.entries.drain(start..).collect())
         };
-        Ok(FlowValue::Object(FlowObj { entries }))
+        Ok(FlowValue::Object(FlowObject { entries }))
     }
 }
 

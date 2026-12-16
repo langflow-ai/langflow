@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 use crate::map::hash::{HashMap, IndexSet};
 use crate::map::pending::PendingMap;
 
@@ -161,7 +161,7 @@ impl GraphRead for Graph {
         Some(Cow::Borrowed(value))
     }
 
-    fn edge(&self, id: &str) -> Option<&FlowObj> {
+    fn edge(&self, id: &str) -> Option<&FlowObject> {
         self.edges.get(id).map(Edge::as_map)
     }
 

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::types::{FlowObj, FlowString, FlowValue};
+use crate::types::{FlowObject, FlowString, FlowValue};
 
 /// Encode a [`FlowValue`] for JSON serialization.
 pub(crate) fn encode_value(buf: &mut Vec<u8>, value: &FlowValue, ensure_ascii: bool) {
@@ -27,7 +27,7 @@ pub(crate) fn encode_value(buf: &mut Vec<u8>, value: &FlowValue, ensure_ascii: b
 }
 
 /// Encode an object as JSON text
-pub(crate) fn encode_map(buf: &mut Vec<u8>, map: &FlowObj, ensure_ascii: bool) {
+pub(crate) fn encode_map(buf: &mut Vec<u8>, map: &FlowObject, ensure_ascii: bool) {
     encode_entries(
         buf,
         map.iter(),

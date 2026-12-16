@@ -4,7 +4,7 @@
 use std::str::FromStr;
 
 use crate::json::pointer::{PathPart, resolve};
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 use crate::map::hash::HashSet;
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue, missing, read, unexpected};
@@ -58,7 +58,7 @@ impl TryFrom<FlowValue> for Operation {
 
 impl FromFlowValue for Operation {
     fn from_value(value: FlowValue) -> Result<Self, DeserializeError> {
-        let object = FlowObj::from_value(value)?;
+        let object = FlowObject::from_value(value)?;
         Ok(match OperationKind::from_map(&object)? {
             OperationKind::AddNodes => {
                 let nodes: Vec<Node> = payload(object, "nodes")?;
@@ -116,7 +116,7 @@ fn no_repeated_paths(updates: &[FieldUpdate]) -> Result<(), DeserializeError> {
 
 /// The value of an operation's one payload key, read as `T`.
 /// The operation may hold only `type` and `key`.
-fn payload<T: FromFlowValue>(object: FlowObj, key: &'static str) -> Result<T, DeserializeError> {
+fn payload<T: FromFlowValue>(object: FlowObject, key: &'static str) -> Result<T, DeserializeError> {
     let mut payload = None;
     for (name, value) in object {
         match name.as_str() {
@@ -130,7 +130,7 @@ fn payload<T: FromFlowValue>(object: FlowObj, key: &'static str) -> Result<T, De
 
 impl FromFlowValue for FieldUpdate {
     fn from_value(value: FlowValue) -> Result<Self, DeserializeError> {
-        let object = FlowObj::from_value(value)?;
+        let object = FlowObject::from_value(value)?;
         let set = match object.get("op") {
             None => return Err(DeserializeError::new("op is missing")),
             Some(FlowValue::String(op)) if op == "set_field" => true,

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use crate::compare::values_equal;
 use crate::flow::model::EntryExt;
 use crate::flow::node::NodeRef;
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 use crate::map::hash::{HashMap, HashSet, IndexMap};
 use crate::violation::error::{ErrorCode, ErrorKind, Result};
 use crate::violation::{PathPart, Violation};
@@ -22,7 +22,7 @@ use super::outputs::index_outputs;
 /// A cut edge goes from or into a field or output that `target` removes.
 /// Replay deletes that edge, so `target` must not keep it.
 pub(crate) fn changed_edges(base: &FlowValue, target: &FlowValue) -> Result<Vec<usize>> {
-    let stored: HashMap<&str, &FlowObj> = list(base, "edges")
+    let stored: HashMap<&str, &FlowObject> = list(base, "edges")
         .iter()
         .filter_map(FlowValue::as_object)
         .filter_map(|edge| Some((edge.get("id")?.as_str()?, edge)))
@@ -53,7 +53,7 @@ struct RemovedEnds {
 
 /// The template fields and outputs `target` removes from the nodes it keeps, by node id.
 fn removed_ends(base: &FlowValue, target: &FlowValue) -> Result<HashMap<String, RemovedEnds>> {
-    let stored: HashMap<&str, &FlowObj> = list(base, "nodes")
+    let stored: HashMap<&str, &FlowObject> = list(base, "nodes")
         .iter()
         .filter_map(FlowValue::as_object)
         .map(|node| (node.id().as_str(), node))
@@ -78,7 +78,7 @@ fn removed_ends(base: &FlowValue, target: &FlowValue) -> Result<HashMap<String, 
 }
 
 /// The template keys `before` has and `after` does not.
-fn removed_fields(before: &FlowObj, after: &FlowObj) -> HashSet<String> {
+fn removed_fields(before: &FlowObject, after: &FlowObject) -> HashSet<String> {
     before
         .keys()
         .filter(|key| !after.contains_key(key))
@@ -87,7 +87,11 @@ fn removed_fields(before: &FlowObj, after: &FlowObj) -> HashSet<String> {
 }
 
 /// The output names `before` has and `after` does not.
-fn removed_outputs(before: &FlowObj, after: &FlowObj, node_id: &str) -> Result<HashSet<String>> {
+fn removed_outputs(
+    before: &FlowObject,
+    after: &FlowObject,
+    node_id: &str,
+) -> Result<HashSet<String>> {
     let Some(outputs_before) = before.get("outputs") else {
         return Ok(HashSet::default());
     };
@@ -113,7 +117,7 @@ fn removed_outputs(before: &FlowObj, after: &FlowObj, node_id: &str) -> Result<H
 
 /// Whether a kept edge goes from or into a field or output that the write removes.
 /// An edge at such a node with handles that do not read also counts.
-fn is_cut(edge: &FlowObj, removed: &HashMap<String, RemovedEnds>) -> bool {
+fn is_cut(edge: &FlowObject, removed: &HashMap<String, RemovedEnds>) -> bool {
     let source = removed.get(endpoint(edge, "source"));
     let target = removed.get(endpoint(edge, "target"));
     if source.is_none() && target.is_none() {

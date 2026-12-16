@@ -1,6 +1,6 @@
 //! The rules for the table rows and keyed list positions a write adds or changes.
 
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 use crate::map::hash::{HashMap, HashSet};
 
 use crate::compare::values_equal;
@@ -103,7 +103,7 @@ pub(crate) fn find_list_position_violations(
 
 /// The tables that `target` changes relative to `base`, in graph order.
 pub(crate) fn changed_tables<'a>(base: &FlowValue, target: &'a FlowValue) -> Vec<ChangedTable<'a>> {
-    let mut stored: HashMap<&str, &FlowObj> = HashMap::default();
+    let mut stored: HashMap<&str, &FlowObject> = HashMap::default();
     for node in list(base, "nodes") {
         if let (Some(template), Some(id)) =
             (node.template(), node.get("id").and_then(FlowValue::as_str))

@@ -1,6 +1,6 @@
 //! [`Edge`]: an edge object that passed its checks.
 
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue};
 use crate::flow::model::EntryExt;
@@ -13,7 +13,7 @@ use crate::flow::model::EntryExt;
 /// depends on the flow, so apply checks that. Like a [`Node`](crate::Node), an edge is
 /// shared, not copied.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Edge(FlowObj);
+pub struct Edge(FlowObject);
 
 impl Edge {
     /// The edge's id.
@@ -36,18 +36,18 @@ impl Edge {
 
     /// The edge as a JSON object.
     #[must_use]
-    pub fn as_map(&self) -> &FlowObj {
+    pub fn as_map(&self) -> &FlowObject {
         &self.0
     }
 
     /// The edge as a JSON object, moved out.
     #[must_use]
-    pub fn into_map(self) -> FlowObj {
+    pub fn into_map(self) -> FlowObject {
         self.0
     }
 
     /// Check that `edge` has the shape of an edge.
-    fn check(edge: &FlowObj) -> Result<(), DeserializeError> {
+    fn check(edge: &FlowObject) -> Result<(), DeserializeError> {
         for key in ["id", "source", "target"] {
             if edge.non_empty_str(key).is_none() {
                 return Err(DeserializeError::new("must be a non-empty string").at_key(key));
@@ -57,11 +57,11 @@ impl Edge {
     }
 }
 
-impl TryFrom<FlowObj> for Edge {
+impl TryFrom<FlowObject> for Edge {
     type Error = DeserializeError;
 
     /// Check `edge`, and keep it as an edge.
-    fn try_from(edge: FlowObj) -> Result<Self, DeserializeError> {
+    fn try_from(edge: FlowObject) -> Result<Self, DeserializeError> {
         Self::check(&edge)?;
         Ok(Self(edge))
     }
@@ -69,7 +69,7 @@ impl TryFrom<FlowObj> for Edge {
 
 impl FromFlowValue for Edge {
     fn from_value(value: FlowValue) -> Result<Self, DeserializeError> {
-        let edge = FlowObj::from_value(value)?;
+        let edge = FlowObject::from_value(value)?;
         Self::check(&edge)?;
         Ok(Self(edge))
     }

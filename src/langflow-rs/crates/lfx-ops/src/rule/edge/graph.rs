@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use crate::flow::model::EntryExt;
 use crate::flow::node::NodeRef;
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 use crate::map::hash::HashMap;
 use crate::violation::error::Result;
 
@@ -16,13 +16,13 @@ pub(crate) trait GraphRead {
     /// The value at the object keys `path` of the node `id`, with the batch's writes.
     fn node_value(&self, id: &str, path: &[&str]) -> Option<Cow<'_, FlowValue>>;
     /// The edge with `id`.
-    fn edge(&self, id: &str) -> Option<&FlowObj>;
+    fn edge(&self, id: &str) -> Option<&FlowObject>;
     /// The ids of the edges at a node.
     fn edge_ids_at(&self, node_id: &str) -> impl Iterator<Item = &str>;
 }
 
 /// The source or target of an edge that passed structural validation.
-pub(crate) fn endpoint<'e>(edge: &'e FlowObj, end: &str) -> &'e str {
+pub(crate) fn endpoint<'e>(edge: &'e FlowObject, end: &str) -> &'e str {
     edge.get(end)
         .and_then(FlowValue::as_str)
         .unwrap_or_default()
@@ -32,7 +32,7 @@ pub(crate) fn endpoint<'e>(edge: &'e FlowObj, end: &str) -> &'e str {
 #[derive(Debug)]
 pub(crate) struct GraphView<'a> {
     nodes: HashMap<&'a str, &'a FlowValue>,
-    edges: HashMap<&'a str, &'a FlowObj>,
+    edges: HashMap<&'a str, &'a FlowObject>,
     edges_at: HashMap<&'a str, Vec<&'a str>>,
 }
 
@@ -85,7 +85,7 @@ impl GraphRead for GraphView<'_> {
             .map(Cow::Borrowed)
     }
 
-    fn edge(&self, id: &str) -> Option<&FlowObj> {
+    fn edge(&self, id: &str) -> Option<&FlowObject> {
         self.edges.get(id).copied()
     }
 

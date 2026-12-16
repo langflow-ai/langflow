@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 
 use crate::json::serialize;
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 use sha2::{Digest, Sha256};
 
 use crate::flow::edge_handle::{HANDLE_KEYS, parse_handle};
@@ -137,11 +137,11 @@ type HashParts<'a> = Vec<(FlowString, HashPart<'a>)>;
 #[derive(Debug, Clone, Copy)]
 pub(super) enum EdgeIn<'a> {
     Value(&'a FlowValue),
-    Map(&'a FlowObj),
+    Map(&'a FlowObject),
 }
 
 /// The members of an object without the ones `hidden` names.
-fn visible(map: &FlowObj, hidden: impl Fn(&str) -> bool) -> HashParts<'_> {
+fn visible(map: &FlowObject, hidden: impl Fn(&str) -> bool) -> HashParts<'_> {
     map.iter()
         .filter(|(key, _)| !hidden(key))
         .map(|(key, value)| (key.clone(), HashPart::Raw(value)))
@@ -157,7 +157,7 @@ fn set<'a>(parts: &mut HashParts<'a>, key: &str, part: HashPart<'a>) {
 }
 
 /// A graph's top-level members in canonical form, without view state.
-fn graph_parts(flow: &FlowObj) -> HashParts<'_> {
+fn graph_parts(flow: &FlowObject) -> HashParts<'_> {
     let mut parts = visible(flow, |key| FLOW_MODEL.is_flow_view_state(key));
     for (key, part) in &mut parts {
         if let HashPart::Raw(FlowValue::Array(entries)) = part {
@@ -246,7 +246,7 @@ fn edge_part(edge: EdgeIn<'_>) -> HashPart<'_> {
 }
 
 /// The `id` a node or an edge is ordered by, unless view state hides `id`.
-fn entry_order_id(map: Option<&FlowObj>, hidden: bool) -> Option<&str> {
+fn entry_order_id(map: Option<&FlowObject>, hidden: bool) -> Option<&str> {
     if hidden {
         return None;
     }
@@ -345,9 +345,9 @@ pub fn graph_hash(flow: &FlowValue) -> String {
 
 /// [`graph_hash`] of a loaded graph, from its top-level keys, nodes and edges.
 pub(crate) fn loaded_graph_hash<'a>(
-    root: &'a FlowObj,
+    root: &'a FlowObject,
     nodes: Vec<Cow<'a, FlowValue>>,
-    edges: Vec<&'a FlowObj>,
+    edges: Vec<&'a FlowObject>,
 ) -> String {
     let mut parts = visible(root, |key| FLOW_MODEL.is_flow_view_state(key));
     set(&mut parts, "nodes", HashPart::Nodes(nodes));
