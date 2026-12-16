@@ -5344,7 +5344,7 @@
     {
       "bare_class_name": "PerplexitySearchComponent",
       "target": "ext:perplexity:PerplexitySearchComponent@official",
-      "added_in": "1.14.0"
+      "added_in": "1.15.0"
     }
   ],
   "ambiguous_bare_names": [
