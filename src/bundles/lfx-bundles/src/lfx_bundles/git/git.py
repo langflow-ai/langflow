@@ -1,8 +1,8 @@
 import ntpath
 import os
 import re
-import stat
 import shutil
+import stat
 import tempfile
 from contextlib import ExitStack, asynccontextmanager
 from fnmatch import fnmatch
