@@ -15,6 +15,7 @@ import {
   updateMessageProperties,
 } from "@/components/core/playgroundComponent/chat-view/utils/message-utils";
 import { BuildStatus } from "@/constants/enums";
+import { formatRunRefusal } from "@/controllers/API/helpers/format-run-refusal";
 import { persistMessageProperties } from "@/controllers/API/helpers/persist-message-properties";
 import { getFetchCredentials } from "@/customization/utils/get-fetch-credentials";
 import i18n from "@/i18n";
@@ -60,19 +61,13 @@ function showWorkflowWarning(message: string): void {
   });
 }
 
-function workflowRequestError(message: string): string {
-  // HttpAgent wraps failed response text in an HTTP error. FastAPI uses a
-  // plain detail string for maintenance refusals.
-  const prefix = "HTTP 503: ";
-  if (message.startsWith(prefix)) {
-    try {
-      const { detail } = JSON.parse(message.slice(prefix.length));
-      if (typeof detail === "string" && detail) return detail;
-    } catch {
-      // A proxy may return a non-JSON response.
-    }
-  }
-  return message;
+// HttpAgent puts the HTTP status and the parsed body on a refused request's error.
+function workflowRequestError(
+  err: Error & { status?: number; payload?: unknown },
+): string {
+  if (!err.status) return err.message;
+  const detail = (err.payload as { detail?: unknown } | null)?.detail;
+  return formatRunRefusal(err.status, detail);
 }
 
 interface JsonPatchOp {
@@ -551,7 +546,7 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
       },
       error: (err: Error) => {
         markRunningAsError = true;
-        const message = workflowRequestError(err.message);
+        const message = workflowRequestError(err);
         flowStore.setBuildInfo({ error: [message], success: false });
         setErrorData({
           title: i18n.t("humanInput.runFailed"),

@@ -2,10 +2,12 @@ import { useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { queryClient } from "@/contexts";
 import { extractApiErrorMessage } from "@/controllers/API/helpers/extract-api-error-message";
+import { formatRunRefusal } from "@/controllers/API/helpers/format-run-refusal";
 import i18n from "@/i18n";
 import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import { usePlaygroundStore } from "@/stores/playgroundStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import { useGetFlowId } from "../../hooks/use-get-flow-id";
 import {
@@ -39,6 +41,7 @@ export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
     }): Promise<void> => {
       // sessionId is always provided from store's activeSessionId. Fallback to flowId.
       const actualSession = sessionId ?? flowId;
+      usePlaygroundStore.getState().setRunError(null);
       const previousError = useAlertStore.getState().errorData;
       let messageAccepted = false;
       // Add placeholder user message immediately
@@ -102,14 +105,27 @@ export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
           useFlowStore.getState().setIsBuilding(false);
           useUtilityStore.getState().setAwaitingBotResponse(false);
           const title = i18n.t("humanInput.runFailed");
-          const message = extractApiErrorMessage(
-            err && typeof err === "object" ? err : {},
-            title,
-          );
+          const response = (
+            err as {
+              response?: { status?: number; data?: { detail?: unknown } };
+            }
+          )?.response;
+          const message = response?.status
+            ? formatRunRefusal(response.status, response.data?.detail)
+            : extractApiErrorMessage(
+                err && typeof err === "object" ? err : {},
+                title,
+              );
           const alerts = useAlertStore.getState();
           if (alerts.errorData === previousError) {
             alerts.setErrorData({ title, list: [message] });
           }
+          // Nothing reached the chat, so show the reason there, as the alert put it.
+          const shown = useAlertStore.getState().errorData;
+          usePlaygroundStore.getState().setRunError({
+            flowId: currentFlowId,
+            message: shown.list?.join("\n") || shown.title || message,
+          });
           throw err;
         });
     },

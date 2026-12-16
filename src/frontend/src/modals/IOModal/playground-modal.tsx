@@ -1,6 +1,6 @@
 //import LangflowLogoColor from "@/assets/LangflowLogocolor.svg?react";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import ThemeButtons from "@/components/core/appHeaderComponent/components/ThemeButtons";
@@ -29,6 +29,7 @@ import { ChatViewWrapper } from "./components/chat-view-wrapper";
 import { createNewSessionName } from "./components/chatView/chatInput/components/voice-assistant/helpers/create-new-session-name";
 import { SelectedViewField } from "./components/selected-view-field";
 import { SidebarOpenView } from "./components/sidebar-open-view";
+import { useIOSendMessage } from "./hooks/use-io-send-message";
 import { useGetFlowId } from "./hooks/useGetFlowId";
 
 export default function IOModal({
@@ -45,9 +46,6 @@ export default function IOModal({
   const inputs = useFlowStore((state) => state.inputs);
   const outputs = useFlowStore((state) => state.outputs);
   const nodes = useFlowStore((state) => state.nodes);
-  const buildFlow = useFlowStore((state) => state.buildFlow);
-  const setIsBuilding = useFlowStore((state) => state.setIsBuilding);
-  const isBuilding = useFlowStore((state) => state.isBuilding);
   const newChatOnPlayground = useFlowStore(
     (state) => state.newChatOnPlayground,
   );
@@ -195,36 +193,10 @@ export default function IOModal({
   const { isFetched: messagesFetched, refetch: refetchMessages } =
     messageHistory;
 
-  const chatValue = useUtilityStore((state) => state.chatValueStore);
-  const setChatValue = useUtilityStore((state) => state.setChatValueStore);
-  const eventDeliveryConfig = useUtilityStore((state) => state.eventDelivery);
-
-  const sendMessage = useCallback(
-    async ({
-      repeat = 1,
-      files,
-    }: {
-      repeat: number;
-      files?: string[];
-    }): Promise<void> => {
-      if (isBuilding) return;
-      setChatValue("");
-      for (let i = 0; i < repeat; i++) {
-        await buildFlow({
-          input_value: chatValue,
-          startNodeId: chatInput?.id,
-          files: files,
-          silent: true,
-          session: sessionId,
-          eventDelivery: eventDeliveryConfig,
-        }).catch((err) => {
-          console.error(err);
-          throw err;
-        });
-      }
-    },
-    [isBuilding, setIsBuilding, chatValue, chatInput?.id, sessionId, buildFlow],
-  );
+  const sendMessage = useIOSendMessage({
+    sessionId,
+    chatInputId: chatInput?.id,
+  });
 
   useEffect(() => {
     if (playgroundPage && !isAuthenticatedPlayground() && messages.length > 0) {
