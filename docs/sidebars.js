@@ -611,6 +611,7 @@ module.exports = {
             "Components/bundles-mongodb",
             "Components/bundles-mrscraper",
             "Components/bundles-nextplaid",
+            "Components/bundles-nodecode",
             "Components/bundles-notion",
             "Components/bundles-novita",
             "Components/bundles-nvidia",
