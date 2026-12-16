@@ -125,7 +125,7 @@ def test_search_includes_optional_filters(component):
 
 
 def test_search_exclusion_domain_filter_keeps_prefix(component):
-    """An exclusion-only filter keeps the '-' prefix the API expects (one mode per request)."""
+    """An exclusion-only filter keeps the '-' prefix the API expects."""
     component.search_domain_filter = "-pinterest.com, -quora.com"
     mock_post = _mock_post(SAMPLE_PAYLOAD)
     with patch(POST_PATCH_TARGET, mock_post):
@@ -133,14 +133,40 @@ def test_search_exclusion_domain_filter_keeps_prefix(component):
     assert mock_post.call_args.kwargs["json"]["search_domain_filter"] == ["-pinterest.com", "-quora.com"]
 
 
+def test_search_mixed_domain_filter_keeps_each_entry(component):
+    """One list can include and exclude entries; each entry is sent in the given order."""
+    component.search_domain_filter = "reddit.com, -reddit.com/r/all"
+    mock_post = _mock_post(SAMPLE_PAYLOAD)
+    with patch(POST_PATCH_TARGET, mock_post):
+        component._search()
+    assert mock_post.call_args.kwargs["json"]["search_domain_filter"] == ["reddit.com", "-reddit.com/r/all"]
+
+
+def test_domain_filter_sends_the_maximum_entry_count(component):
+    """A list of 200 entries, the API maximum, is sent in full."""
+    domains = [f"site{i}.com" for i in range(200)]
+    component.search_domain_filter = ",".join(domains)
+    mock_post = _mock_post(SAMPLE_PAYLOAD)
+    with patch(POST_PATCH_TARGET, mock_post):
+        component._search()
+    assert mock_post.call_args.kwargs["json"]["search_domain_filter"] == domains
+
+
 def test_too_many_domains_is_an_error_row(component):
-    """The API accepts at most 20 domains; the component reports that before sending."""
-    component.search_domain_filter = ",".join(f"site{i}.com" for i in range(21))
+    """The API accepts at most 200 entries; the component reports that before sending."""
+    component.search_domain_filter = ",".join(f"site{i}.com" for i in range(201))
     mock_post = _mock_post(SAMPLE_PAYLOAD)
     with patch(POST_PATCH_TARGET, mock_post):
         results = component.fetch_content()
     mock_post.assert_not_called()
-    assert "at most 20 domains" in results[0].data["error"]
+    assert "at most 200 entries" in results[0].data["error"]
+
+
+def test_domain_filter_help_text_states_the_api_limits():
+    """The field help gives the 200-entry maximum and does not require one mode."""
+    domain_filter = next(i for i in PerplexitySearchComponent.inputs if i.name == "search_domain_filter")
+    assert "up to 200 domains or URLs" in domain_filter.info
+    assert "One list can include and exclude entries." in domain_filter.info
 
 
 def test_max_results_is_clamped_high(component):

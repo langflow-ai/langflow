@@ -59,7 +59,7 @@ In [tool mode](/agents-tools), the component exposes a single tool named `perple
 | Search Query (`query`) | String | Input parameter. The search query to send to the Perplexity Search API. |
 | Max Results (`max_results`) | Integer | Input parameter. The number of results to return, from `1` to `20`. Default: `10`. |
 | Search Type (`search_type`) | String | Input parameter. `web` runs standard web search. Choose `fast` for lower latency. Default: `web`. |
-| Domain Filter (`search_domain_filter`) | String | Input parameter. Comma-separated list of up to 20 domains to restrict results to, for example `wikipedia.org, arxiv.org`. To exclude domains instead, prefix every domain with `-`. Use one mode (include or exclude) per request. Optional. |
+| Domain Filter (`search_domain_filter`) | String | Input parameter. Comma-separated list of up to 200 domains or URLs to restrict results to, for example `wikipedia.org, arxiv.org`. Prefix an entry with `-` to exclude it. One list can include and exclude entries. Optional. |
 | Recency Filter (`search_recency_filter`) | String | Input parameter. Only return results published within this window: `hour`, `day`, `week`, `month`, or `year`. Optional. |
 
 ## See also
