@@ -154,7 +154,7 @@ LANGFLOW_ALLOW_PUBLIC_CUSTOM_COMPONENTS=true
 LANGFLOW_CUSTOM_COMPONENT_ADMIN_ONLY=false
 ```
 
-`LANGFLOW_CUSTOM_COMPONENT_ADMIN_ONLY=false` lets every user on the server author and run Python as the server process, so set it only where flow authors and server operators are the same trusted people. If you leave it at `true` — the default — install the component on the server with [`LANGFLOW_COMPONENTS_PATH`](#configure-a-custom-component-allow-list) instead: a public build then runs the operator-installed copy, and the flow works without relaxing anything.
+`LANGFLOW_CUSTOM_COMPONENT_ADMIN_ONLY=false` lets every user on the server author and run Python as the server process, so set it only where flow authors and server operators are the same trusted people. If you leave it at `true` — the default — install the component on the server with [`LANGFLOW_COMPONENTS_PATH`](#configure-a-custom-component-allow-list) instead. Installing it does not repair a saved-source mismatch on its own: the admin-only check compares the code saved in the flow with the installed server template, so a public build is still refused with HTTP 400 until the saved component in the flow is updated to that installed version. If the flow still carries older source, leave [`LANGFLOW_ALLOW_PUBLIC_CUSTOM_COMPONENTS`](#public-flow-custom-components) at `false`: a public build then substitutes the server's own copy of that component for the saved bytes, and the flow runs.
 
 The three settings combine as follows.
 
