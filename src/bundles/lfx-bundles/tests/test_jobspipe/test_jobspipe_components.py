@@ -275,6 +275,8 @@ class TestJobsPipeStackScan:
             ("stripe.com", "stripe.com"),
             ("https://www.Stripe.com/pricing?x=1", "www.stripe.com"),
             ("  stripe.com/docs ", "stripe.com"),
+            ("stripe.com/docs//intro", "stripe.com"),
+            ("//stripe.com/docs", "stripe.com"),
             ("", ""),
             ("http://[bad", ""),
         ],
@@ -307,14 +309,23 @@ class TestJobsPipeStackScan:
         request.assert_not_called()
         assert "Enter a domain" in data[0].data["error"]
 
-    def test_unreachable_domain_returns_no_rows(self) -> None:
+    def test_unreachable_domain_is_an_error(self) -> None:
         body = {"domain": "nowhere.invalid", "http_status": 0, "detected": []}
         component = _make(JobsPipeStackScanComponent, domain="nowhere.invalid")
         with patch("httpx.Client.request", return_value=_response(json_body=body)):
             data = component.scan()
 
+        assert data[0].data["error"] == "JobsPipe could not reach nowhere.invalid."
+        assert component.status == "JobsPipe could not reach nowhere.invalid."
+
+    def test_reachable_domain_without_technologies_returns_no_rows(self) -> None:
+        body = {"domain": "example.com", "http_status": 200, "detected": []}
+        component = _make(JobsPipeStackScanComponent, domain="example.com")
+        with patch("httpx.Client.request", return_value=_response(json_body=body)):
+            data = component.scan()
+
         assert data == []
-        assert component.status == "Detected 0 technologies on nowhere.invalid."
+        assert component.status == "Detected 0 technologies on example.com."
 
     def test_response_without_detected_list_is_an_error(self) -> None:
         with patch("httpx.Client.request", return_value=_response(json_body={"domain": "stripe.com"})):

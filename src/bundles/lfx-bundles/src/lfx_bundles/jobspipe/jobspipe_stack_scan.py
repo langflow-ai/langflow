@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -20,6 +21,7 @@ from lfx_bundles.jobspipe.jobspipe_common import (
 )
 
 SCAN_MODES = ["auto", "html", "render"]
+_URL_PREFIX = re.compile(r"(?:[a-z][a-z0-9+.-]*:)?//", re.IGNORECASE)
 
 
 def normalize_domain(value: Any) -> str:
@@ -28,7 +30,7 @@ def normalize_domain(value: Any) -> str:
     if not text:
         return ""
     try:
-        host = urlsplit(text if "//" in text else f"//{text}").hostname or ""
+        host = urlsplit(text if _URL_PREFIX.match(text) else f"//{text}").hostname or ""
     except ValueError:
         return ""
     return host.lower()
@@ -100,6 +102,9 @@ class JobsPipeStackScanComponent(Component):
             detected = body.get("detected")
             if not isinstance(detected, list):
                 msg = "JobsPipe API returned a scan response without a detected list."
+                raise JobsPipeAPIError(msg)
+            if body.get("http_status") == 0:
+                msg = f"JobsPipe could not reach {domain}."
                 raise JobsPipeAPIError(msg)
         except JobsPipeAPIError as exc:
             logger.error(str(exc))
