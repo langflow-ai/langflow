@@ -578,7 +578,11 @@ mod tests {
         use crate::flow_value;
         use crate::{ApplyOptions, Operation};
         let node = |id: &str| flow_value!({"id": id, "data": {"node": {"template": {"t": {"value": "x", "type": "str"}}}}});
-        let flow = flow_value!({"nodes": [node("a"), node("b")], "edges": [{"id": "e", "source": "a", "target": "b"}], "name": "f"});
+        let flow = flow_value!({
+            "nodes": [(node("a")), (node("b"))],
+            "edges": [{"id": "e", "source": "a", "target": "b"}],
+            "name": "f",
+        });
         let mut state = GraphState::new(flow).unwrap();
         let (text, hash) = (state.to_json(), state.graph_hash());
         let snapshot = state.snapshot();
@@ -624,7 +628,7 @@ mod tests {
     #[test]
     fn cached_snapshots_follow_kept_batches_and_ignore_refused_or_dropped_batches() {
         let mut state = GraphState::new(
-            crate::flow_value!({"nodes":[snapshot_node("a").into_value()],"edges":[]}),
+            crate::flow_value!({"nodes": [(snapshot_node("a").into_value())], "edges": []}),
         )
         .unwrap();
         let before = state.snapshot();
@@ -653,7 +657,7 @@ mod tests {
     #[test]
     fn concurrent_snapshot_last_owners_transfer_one_old_payload() {
         let mut state = GraphState::new(
-            crate::flow_value!({"nodes":[snapshot_node("a").into_value()],"edges":[]}),
+            crate::flow_value!({"nodes": [(snapshot_node("a").into_value())], "edges": []}),
         )
         .unwrap();
         let first = state.snapshot();
@@ -782,7 +786,11 @@ mod tests {
 
     #[test]
     fn snapshots_release_deleted_and_replaced_payloads_immediately() {
-        let mut state = GraphState::new(crate::flow_value!({"nodes":[snapshot_node("a").into_value(),snapshot_node("b").into_value()],"edges":[]})).unwrap();
+        let mut state = GraphState::new(crate::flow_value!({
+            "nodes": [(snapshot_node("a").into_value()), (snapshot_node("b").into_value())],
+            "edges": [],
+        }))
+        .unwrap();
         // A cached snapshot must not keep a deleted node
         // either.
         drop(state.snapshot());
@@ -802,7 +810,11 @@ mod tests {
 
     #[test]
     fn removed_items_no_caller_takes_wait_at_most_one_batch() {
-        let mut state = GraphState::new(crate::flow_value!({"nodes":[snapshot_node("a").into_value(),snapshot_node("b").into_value()],"edges":[]})).unwrap();
+        let mut state = GraphState::new(crate::flow_value!({
+            "nodes": [(snapshot_node("a").into_value()), (snapshot_node("b").into_value())],
+            "edges": [],
+        }))
+        .unwrap();
         state.remove_node("a");
         state.commit();
         assert_eq!(state.released.nodes.len(), 1);

@@ -16,8 +16,8 @@ pub fn trials() -> Vec<Trial> {
                 let flow = graph_of(&case, "flow");
                 let actual = match repair_flow_data(&flow, case.get("base")) {
                     Ok(repaired) => flow_value!({
-                        "expected": repaired.flow_data,
-                        "fixes": repaired.fixes.iter().map(Fix::to_value).collect::<Vec<_>>(),
+                        "expected": (repaired.flow_data),
+                        "fixes": (repaired.fixes.iter().map(Fix::to_value).collect::<Vec<_>>()),
                     }),
                     Err(error) => {
                         let mut recorded = error_json(&error);
@@ -31,7 +31,7 @@ pub fn trials() -> Vec<Trial> {
                 let expected = if let Some(error) = case.get("error") {
                     flow_value!({"error": error})
                 } else {
-                    flow_value!({"expected": &case["expected"], "fixes": &case["fixes"]})
+                    flow_value!({"expected": (&case["expected"]), "fixes": (&case["fixes"])})
                 };
                 assert_json_matches("repair", &actual, &expected)
             })
