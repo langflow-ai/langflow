@@ -1,8 +1,7 @@
 """Unit tests for the Perplexity Search component (``lfx_bundles.perplexity``).
 
-The component calls the Perplexity Search API with ``httpx``; the tests patch
-``httpx.Client.post`` to return real ``httpx.Response`` objects, so no network
-access is required.
+The tests replace HTTPX calls with local responses or transport errors. They
+need no network access.
 """
 
 from __future__ import annotations
@@ -13,7 +12,13 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 from lfx_bundles.perplexity import PerplexitySearchComponent
-from lfx_bundles.perplexity.perplexity_search import INVALID_KEY_FORMAT_MESSAGE, REDACTED, UNEXPECTED_RESPONSE_MESSAGE
+from lfx_bundles.perplexity.perplexity_search import (
+    INVALID_INPUT_MESSAGE,
+    INVALID_KEY_FORMAT_MESSAGE,
+    INVALID_MAX_RESULTS_MESSAGE,
+    REDACTED,
+    UNEXPECTED_RESPONSE_MESSAGE,
+)
 
 SEARCH_ENDPOINT = "https://api.perplexity.ai/search"
 
@@ -108,7 +113,7 @@ def test_search_sends_bearer_token_integration_headers_and_json_body(component):
 
 
 def test_search_includes_optional_filters(component):
-    """Domain and recency filters are sent only when set; domains are split and trimmed."""
+    """The component sends only selected filters and removes whitespace around each domain."""
     component.search_type = "fast"
     component.search_domain_filter = " wikipedia.org ,arxiv.org "
     component.search_recency_filter = "week"
@@ -134,7 +139,7 @@ def test_search_exclusion_domain_filter_keeps_prefix(component):
 
 
 def test_search_mixed_domain_filter_keeps_each_entry(component):
-    """One list can include and exclude entries; each entry is sent in the given order."""
+    """The request must keep the order of included and excluded entries."""
     component.search_domain_filter = "reddit.com, -reddit.com/r/all"
     mock_post = _mock_post(SAMPLE_PAYLOAD)
     with patch(POST_PATCH_TARGET, mock_post):
@@ -143,8 +148,10 @@ def test_search_mixed_domain_filter_keeps_each_entry(component):
 
 
 def test_domain_filter_sends_the_maximum_entry_count(component):
-    """A list of 200 entries, the API maximum, is sent in full."""
-    domains = [f"site{i}.com" for i in range(200)]
+    """A list of 200 entries, the API maximum, is sent in full. One entry has the 253-character maximum."""
+    domains = [f"site{i}.com" for i in range(199)]
+    domains.append(".".join(["a" * 63] * 3 + ["b" * 56, "test"]))
+    assert len(domains[-1]) == 253
     component.search_domain_filter = ",".join(domains)
     mock_post = _mock_post(SAMPLE_PAYLOAD)
     with patch(POST_PATCH_TARGET, mock_post):
@@ -153,7 +160,7 @@ def test_domain_filter_sends_the_maximum_entry_count(component):
 
 
 def test_too_many_domains_is_an_error_row(component):
-    """The API accepts at most 200 entries; the component reports that before sending."""
+    """The component must reject 201 entries before it sends a request."""
     component.search_domain_filter = ",".join(f"site{i}.com" for i in range(201))
     mock_post = _mock_post(SAMPLE_PAYLOAD)
     with patch(POST_PATCH_TARGET, mock_post):
@@ -163,9 +170,10 @@ def test_too_many_domains_is_an_error_row(component):
 
 
 def test_domain_filter_help_text_states_the_api_limits():
-    """The field help gives the 200-entry maximum and does not require one mode."""
+    """The field help gives the 200-entry and 253-character maximums and does not require one mode."""
     domain_filter = next(i for i in PerplexitySearchComponent.inputs if i.name == "search_domain_filter")
     assert "up to 200 domains or URLs" in domain_filter.info
+    assert "Use at most 253 characters per entry." in domain_filter.info
     assert "One list can include and exclude entries." in domain_filter.info
 
 
@@ -203,6 +211,20 @@ def test_max_results_none_uses_default(component):
     assert mock_post.call_args.kwargs["json"]["max_results"] == 10
 
 
+@pytest.mark.parametrize("value", ["SUBMITTED-abc", "3.5", [3], float("nan"), float("inf")])
+def test_max_results_that_is_not_an_integer_is_a_fixed_error_row(component, value):
+    """The row and the log must not repeat the submitted value or the int() message."""
+    component.max_results = value
+    mock_post = _mock_post(SAMPLE_PAYLOAD)
+    with patch(POST_PATCH_TARGET, mock_post), patch("lfx_bundles.perplexity.perplexity_search.logger") as mock_logger:
+        results = component.fetch_content()
+    mock_post.assert_not_called()
+    expected = "Enter an integer from 1 to 20 for Max Results."
+    assert expected == INVALID_MAX_RESULTS_MESSAGE
+    assert [r.data for r in results] == [{"error": expected, "text": expected}]
+    mock_logger.error.assert_called_once_with(expected)
+
+
 def test_max_results_range_spec_matches_clamp():
     """The UI range matches the bounds the request clamps to."""
     max_results = next(i for i in PerplexitySearchComponent.inputs if i.name == "max_results")
@@ -212,12 +234,12 @@ def test_max_results_range_spec_matches_clamp():
 
 
 def test_fetch_content_maps_results(component):
-    """Results map to Data(text=snippet, data={title,url,snippet,date,last_updated})."""
+    """Each result must retain the snippet in both snippet and text."""
     mock_post = _mock_post(SAMPLE_PAYLOAD)
     with patch(POST_PATCH_TARGET, mock_post):
         results = component.fetch_content()
     assert len(results) == 2
-    assert results[0].text == "First snippet."
+    assert results[0].get_text() == results[0].data["snippet"] == "First snippet."
     assert results[0].data["title"] == "Result one"
     assert results[0].data["url"] == "https://example.com/one"
     assert results[0].data["date"] == "2026-01-02"
@@ -256,6 +278,58 @@ def test_fetch_content_rejects_unexpected_payload_shape(component, payload):
     assert mock_logger.error.call_count == 1
 
 
+@pytest.mark.parametrize("body", [{"text": "<html>BODY-MARKER</html>"}, {"content": b"\xff\xfe{"}, {"content": b""}])
+def test_fetch_content_reports_a_body_that_is_not_json_with_the_fixed_message(component, body):
+    """The row and the log must not carry the parser message, the codec message, or the body."""
+    mock_post = MagicMock(return_value=_response(200, **body))
+    with patch(POST_PATCH_TARGET, mock_post), patch("lfx_bundles.perplexity.perplexity_search.logger") as mock_logger:
+        results = component.fetch_content()
+    expected = (
+        "Perplexity Search API returned an unexpected response. "
+        "Retry the request. Contact Perplexity API support if the problem continues."
+    )
+    assert expected == UNEXPECTED_RESPONSE_MESSAGE
+    assert [r.data for r in results] == [{"error": expected, "text": expected}]
+    mock_logger.error.assert_called_once_with(expected)
+
+
+def test_value_that_httpx_cannot_encode_is_a_fixed_error_row(component):
+    """HTTPX rejects the value before it sends. The row and the log must not carry the encoder message."""
+
+    class SubmittedMarker:
+        pass
+
+    component.search_type = SubmittedMarker()
+    logger_patch = patch("lfx_bundles.perplexity.perplexity_search.logger")
+    with patch("httpx.Client.send") as mock_send, logger_patch as mock_logger:
+        results = component.fetch_content()
+    mock_send.assert_not_called()
+    expected = (
+        "Perplexity Search could not build the request. "
+        "Enter plain text in the Search Query, Search Type, Domain Filter, and Recency Filter inputs."
+    )
+    assert expected == INVALID_INPUT_MESSAGE
+    assert [r.data for r in results] == [{"error": expected, "text": expected}]
+    mock_logger.error.assert_called_once_with(expected)
+
+
+def test_request_limits(component):
+    """The client has the 60 second timeout, and the 20 result maximum reaches the API."""
+    component.max_results = 20
+    with patch("httpx.Client", autospec=True) as client:
+        post = client.return_value.__enter__.return_value.post
+        post.return_value = _response(json=SAMPLE_PAYLOAD)
+        component.fetch_content()
+    client.assert_called_once_with(timeout=60.0)
+    assert post.call_args.kwargs["json"]["max_results"] == 20
+
+
+def test_recency_choices():
+    """The dropdown offers each recency value of the API."""
+    field = next(i for i in PerplexitySearchComponent.inputs if i.name == "search_recency_filter")
+    assert field.options == ["hour", "day", "week", "month", "year"]
+
+
 def test_fetch_content_wraps_timeout(component):
     """A timeout is surfaced as a single error Data, not raised."""
     mock_post = MagicMock(side_effect=httpx.ReadTimeout("slow"))
@@ -287,7 +361,7 @@ def test_api_key_whitespace_is_stripped_before_building_headers(component):
 
 
 def test_malformed_api_key_never_reaches_error_row_or_log(component):
-    """An embedded newline makes h11 reject the header; the key must not appear anywhere we surface."""
+    """An embedded newline can expose a key in a protocol error. Neither the row nor the log can contain the key."""
     malformed_key = "pplx-first\npplx-second"  # pragma: allowlist secret
     component.api_key = malformed_key
 
@@ -309,6 +383,20 @@ def test_malformed_api_key_never_reaches_error_row_or_log(component):
         assert fragment not in logged
 
 
+@pytest.mark.parametrize("key", ["pplx-first\u00a0pplx-second", "pplx-cl\u00e9", "pplx-\udc80"])
+def test_non_ascii_api_key_is_a_fixed_error_row_without_request(component, key):
+    """HTTPX cannot encode the header. The row and the log must not carry the codec message."""
+    component.api_key = key
+    mock_post = _mock_post(SAMPLE_PAYLOAD)
+    with patch(POST_PATCH_TARGET, mock_post), patch("lfx_bundles.perplexity.perplexity_search.logger") as mock_logger:
+        results = component.fetch_content()
+    mock_post.assert_not_called()
+    expected = "The API key contains an invalid character. Copy the key again from the API Console."
+    assert expected == INVALID_KEY_FORMAT_MESSAGE
+    assert [r.data for r in results] == [{"error": expected, "text": expected}]
+    mock_logger.error.assert_called_once_with(expected)
+
+
 ECHOED_KEY_FORMS = (
     "test-key",
     "test%2Dkey",  # percent-encoded
@@ -319,7 +407,7 @@ ECHOED_KEY_FORMS = (
 
 @pytest.mark.parametrize("status_code", [400, 422, 500])
 def test_error_bodies_are_never_forwarded(component, status_code):
-    """400, 422 and 500 bodies may echo the request in any encoding; the row and log carry only the fixed message."""
+    """HTTP 400, 422 and 500 bodies can echo a key. Only the fixed message can reach the row or log."""
     body = {"detail": "bad request with Authorization: Bearer " + " / ".join(ECHOED_KEY_FORMS)}
     mock_post = MagicMock(return_value=_response(status_code, json=body))
     with patch(POST_PATCH_TARGET, mock_post), patch("lfx_bundles.perplexity.perplexity_search.logger") as mock_logger:
@@ -399,7 +487,8 @@ def test_perplexity_search_dataframe_shape(component):
     with patch(POST_PATCH_TARGET, mock_post):
         frame = component.perplexity_search()
     assert len(frame) == 2
-    assert {"title", "url", "snippet"} <= set(frame.columns)
+    assert list(frame.columns) == ["title", "url", "snippet", "date", "last_updated", "text"]
+    assert frame["snippet"].tolist() == frame["text"].tolist() == ["First snippet.", "Second snippet."]
 
 
 def test_tool_mode_exposes_a_perplexity_specific_tool():
@@ -415,3 +504,5 @@ def test_tool_mode_exposes_a_perplexity_specific_tool():
         output = asyncio.run(tools[0].ainvoke({"query": "langflow"}))
     assert mock_post.call_args.kwargs["json"] == {"query": "langflow", "max_results": 10, "search_type": "web"}
     assert "Result one" in str(output)
+    assert list(output.columns) == ["title", "url", "snippet", "date", "last_updated", "text"]
+    assert output["snippet"].tolist() == output["text"].tolist() == ["First snippet.", "Second snippet."]
