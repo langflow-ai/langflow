@@ -185,4 +185,31 @@ test.describe("Flow Agent Events", () => {
       await expect(page.getByText(flowName, { exact: true })).toBeVisible();
     },
   );
+  test(
+    "should tell an agent which flow is open on screen",
+    { tag: ["@release", "@api"] },
+    async ({ page }) => {
+      await awaitBootstrapTest(page);
+      await page.getByTestId("blank-flow").click();
+      await page.waitForSelector('[data-testid="sidebar-search-input"]', {
+        timeout: 30000,
+      });
+      const flowId = page.url().match(/flow\/([a-f0-9-]+)/)![1];
+
+      // The flow page's own poll is what marks the flow as open.
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(async () => {
+              const response = await fetch("/api/v1/flows/events/open", {
+                headers: {},
+              });
+              const { flows } = await response.json();
+              return flows[0] ? [flows[0].id, flows[0].on_screen] : [];
+            }),
+          { timeout: 15000 },
+        )
+        .toEqual([flowId, true]);
+    },
+  );
 });

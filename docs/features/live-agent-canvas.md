@@ -34,11 +34,19 @@ On any signed-in page, Langflow tells the person when an outside agent finished 
 
 Measured with `lfx-mcp`: with the flow list open, `create_flow_from_spec` showed the notice and the new flow in the list about 5 seconds later. An edit with no `notify_done` is announced 30 to 35 seconds later: 30 seconds of quiet plus the next poll.
 
+## Open flows
+
+An agent can ask which flows the person has open in the UI, so "this flow" or "the flow on my screen" needs no guessing.
+
+- The flow page's poll of `GET /api/v1/flows/{flow_id}/events` sends `visible` (the tab is in view). Each poll records the user, the flow, the time and `visible` in a `flow_viewers` table of the event store, written at most every 4 seconds per tab and worker unless `visible` changes.
+- `GET /api/v1/flows/events/open` returns the user's flows polled in the last 15 seconds, the one in view first: `{flows: [{id, name, on_screen, seen_seconds_ago}]}`. Other users' tabs are never listed, and a deleted flow is left out.
+- The `lfx-mcp` tool `get_open_flows` (group `builder`, read-only) calls that route. With no flow open, it says to ask the person or call `list_flows`. Against an older Langflow without the route, it says the server cannot tell.
+
 ## Cost
 
 While an agent works, the page makes one extra `GET /api/v1/flows/{flow_id}` for each poll that returns a change, at most one a second. No requests are added while no agent works.
 
-The finish notice adds one `GET /api/v1/flows/events/finished` every 5 seconds per visible signed-in tab. Besides the sign-in check every request makes, it reads only the event store (SQLite, 60-second rows); it reads the flow table only when work finished, to get the names.
+Each flow-page poll now also writes its viewer row, at most every 4 seconds per tab and worker, in the local SQLite store. The finish notice adds one `GET /api/v1/flows/events/finished` every 5 seconds per visible signed-in tab. Besides the sign-in check every request makes, it reads only the event store (SQLite, 60-second rows); it reads the flow table only when work finished, to get the names.
 
 ## Tests
 

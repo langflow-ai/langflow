@@ -36,6 +36,7 @@ TOOL_META: dict[str, ToolMeta] = {
     "create_flow_from_spec": ToolMeta("Create flow from spec", open_world=True),
     "list_flows": _read_only_tool("List flows"),
     "get_flow_info": _read_only_tool("Get flow info"),
+    "get_open_flows": _read_only_tool("Get flows open in the UI"),
     "delete_flow": ToolMeta("Delete flow", destructive=True, idempotent=True),
     "duplicate_flow": ToolMeta("Duplicate flow"),
     "list_starter_projects": _read_only_tool("List starter projects"),

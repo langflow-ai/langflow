@@ -1923,6 +1923,7 @@ from lfx.mcp.tools import catalog as _catalog_tools  # noqa: E402, F401
 from lfx.mcp.tools import evals as _eval_tools  # noqa: E402, F401
 from lfx.mcp.tools import files as _file_tools  # noqa: E402, F401
 from lfx.mcp.tools import knowledge as _knowledge_tools  # noqa: E402, F401
+from lfx.mcp.tools import open_flows as _open_flow_tools  # noqa: E402, F401
 from lfx.mcp.tools import projects as _project_tools  # noqa: E402, F401
 from lfx.mcp.tools import traces as _trace_tools  # noqa: E402, F401
 from lfx.mcp.tools import versions as _version_tools  # noqa: E402, F401

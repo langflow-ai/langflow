@@ -39,6 +39,51 @@ class FinishedFlow(BaseModel):
     finished_at: float
 
 
+class OpenFlowResponse(BaseModel):
+    id: str
+    name: str
+    on_screen: bool = Field(description="The tab showing this flow was in view at its last poll")
+    seen_seconds_ago: float
+
+
+class OpenFlowsResponse(BaseModel):
+    flows: list[OpenFlowResponse]
+
+
+@router.get("/events/open", response_model=OpenFlowsResponse)
+async def get_open_flows(
+    current_user: CurrentActiveUser,
+    session: DbSession,
+    *,
+    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+) -> OpenFlowsResponse:
+    """List the flows the current user has open in the UI, the one in view first."""
+    open_flows = service.open_flows(str(current_user.id))
+    ids = []
+    for flow in open_flows:
+        try:
+            ids.append(UUID(flow.flow_id))
+        except ValueError:
+            continue
+    if not ids:
+        return OpenFlowsResponse(flows=[])
+    rows = await session.exec(select(Flow.id, Flow.name).where(col(Flow.id).in_(ids)))
+    names = {str(flow_id): name for flow_id, name in rows.all()}
+    now = time.time()
+    return OpenFlowsResponse(
+        flows=[
+            OpenFlowResponse(
+                id=flow.flow_id,
+                name=names[flow.flow_id],
+                on_screen=flow.on_screen,
+                seen_seconds_ago=round(max(now - flow.seen_at, 0.0), 1),
+            )
+            for flow in open_flows
+            if flow.flow_id in names
+        ]
+    )
+
+
 class FinishedFlowsResponse(BaseModel):
     flows: list[FinishedFlow]
     now: float = Field(description="Cursor to pass as the next `since`; it trails the server clock")
@@ -81,10 +126,14 @@ async def get_finished_agent_work(
 @router.get("/{flow_id}/events", response_model=FlowEventsResponse)
 async def get_flow_events(
     flow: AuthorizedReadFlow,
+    current_user: CurrentActiveUser,
     since: Annotated[float, Query(description="UTC timestamp to get events after")] = 0.0,
     *,
+    visible: Annotated[bool, Query(description="The polling tab is in view")] = False,
     service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
 ) -> FlowEventsResponse:
+    # The flow page is the only poller, so a poll means the flow is open in a tab.
+    service.mark_viewed(str(current_user.id), str(flow.id), on_screen=visible)
     events, settled = service.get_since(str(flow.id), since)
     return FlowEventsResponse(
         events=[FlowEventResponse(type=e.type, timestamp=e.timestamp, summary=e.summary) for e in events],

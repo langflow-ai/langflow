@@ -34,6 +34,13 @@ class FinishedWork:
     finished_at: float
 
 
+@dataclass(frozen=True)
+class OpenFlow:
+    flow_id: str
+    seen_at: float
+    on_screen: bool
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS flow_events (
     flow_id    TEXT NOT NULL,
@@ -45,6 +52,13 @@ CREATE TABLE IF NOT EXISTS flow_events (
 );
 CREATE INDEX IF NOT EXISTS idx_flow_events_flow_ts ON flow_events(flow_id, ts);
 CREATE INDEX IF NOT EXISTS idx_flow_events_expires ON flow_events(expires_at);
+CREATE TABLE IF NOT EXISTS flow_viewers (
+    user_id   TEXT NOT NULL,
+    flow_id   TEXT NOT NULL,
+    seen_at   REAL NOT NULL,
+    on_screen INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, flow_id)
+);
 """
 
 
@@ -72,6 +86,12 @@ class FlowEventsService(Service):
     # An event can commit up to the busy timeout after its timestamp, so the
     # finished-work cursor trails the clock; callers drop repeats.
     CURSOR_GRACE_SECONDS: float = 10.0
+    # The flow page polls every 5 s while idle, so a flow it polled within this
+    # window is still open in a tab.
+    OPEN_WINDOW_SECONDS: float = 15.0
+    # A steady poll refreshes a viewer row at most this often per worker.
+    VIEW_WRITE_INTERVAL: float = 4.0
+    _VIEW_CACHE_LIMIT: int = 1024
     MAX_EVENTS_PER_FLOW: int = 1000
 
     _VALID_EVENT_TYPES: frozenset[str] = frozenset(get_args(FLOW_EVENT_TYPES))
@@ -93,6 +113,7 @@ class FlowEventsService(Service):
         # Serialize use of the single connection across asyncio tasks / FastAPI threads
         # in this worker. WAL handles cross-worker concurrency.
         self._lock = threading.Lock()
+        self._last_view_writes: dict[tuple[str, str], tuple[float, bool]] = {}
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
@@ -219,6 +240,44 @@ class FlowEventsService(Service):
             if since < finished_at <= now:
                 finished.append(FinishedWork(flow_id=flow_id, finished_at=finished_at))
         return finished, now - self.CURSOR_GRACE_SECONDS
+
+    def mark_viewed(self, user_id: str, flow_id: str, *, on_screen: bool) -> None:
+        """Record that this user's browser has the flow open, and whether that tab is in view."""
+        now = time.time()
+        key = (user_id, flow_id)
+        last = self._last_view_writes.get(key)
+        if last is not None and last[1] == on_screen and now - last[0] < self.VIEW_WRITE_INTERVAL:
+            return
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO flow_viewers (user_id, flow_id, seen_at, on_screen) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(user_id, flow_id)"
+                " DO UPDATE SET seen_at = excluded.seen_at, on_screen = excluded.on_screen",
+                (user_id, flow_id, now, int(on_screen)),
+            )
+            self._conn.execute("DELETE FROM flow_viewers WHERE seen_at < ?", (now - self.TTL_SECONDS,))
+        self._last_view_writes[key] = (now, on_screen)
+        if len(self._last_view_writes) > self._VIEW_CACHE_LIMIT:
+            cutoff = now - self.TTL_SECONDS
+            self._last_view_writes = {k: v for k, v in self._last_view_writes.items() if v[0] >= cutoff}
+
+    def open_flows(self, user_id: str) -> list[OpenFlow]:
+        """Return the flows this user's browser polled recently, the one in view first."""
+        now = time.time()
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT flow_id, seen_at, on_screen
+                FROM flow_viewers
+                WHERE user_id = ? AND seen_at >= ?
+                ORDER BY on_screen DESC, seen_at DESC
+                """,
+                (user_id, now - self.OPEN_WINDOW_SECONDS),
+            ).fetchall()
+        return [
+            OpenFlow(flow_id=flow_id, seen_at=seen_at, on_screen=bool(on_screen))
+            for flow_id, seen_at, on_screen in rows
+        ]
 
     async def teardown(self) -> None:
         with self._lock:

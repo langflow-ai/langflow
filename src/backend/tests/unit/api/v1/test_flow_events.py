@@ -388,3 +388,38 @@ async def test_finished_work_skips_a_flow_that_no_longer_exists(client: AsyncCli
     response = await client.get("api/v1/flows/events/finished", params={"since": 0.0}, headers=logged_in_headers)
 
     assert deleted_flow_id not in [f["id"] for f in response.json()["flows"]]
+
+
+async def test_open_flows_requires_login(client: AsyncClient):
+    response = await client.get("api/v1/flows/events/open")
+    assert response.status_code in {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN}
+
+
+async def test_the_flow_page_poll_makes_the_flow_open(client: AsyncClient, logged_in_headers):
+    flow_id = await _create_flow(client, logged_in_headers)
+
+    await client.get(f"api/v1/flows/{flow_id}/events", params={"visible": True}, headers=logged_in_headers)
+    response = await client.get("api/v1/flows/events/open", headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_200_OK
+    flows = response.json()["flows"]
+    assert [(f["id"], f["name"], f["on_screen"]) for f in flows][:1] == [(flow_id, "event-test-flow", True)]
+    assert flows[0]["seen_seconds_ago"] >= 0
+
+
+async def test_open_flows_hides_other_users_tabs(client: AsyncClient, logged_in_headers, user_two):
+    flow_id = await _create_flow(client, logged_in_headers)
+    get_flow_events_service().mark_viewed(str(user_two.id), flow_id, on_screen=True)
+
+    response = await client.get("api/v1/flows/events/open", headers=logged_in_headers)
+
+    assert flow_id not in [f["id"] for f in response.json()["flows"]]
+
+
+async def test_open_flows_skips_a_flow_that_was_deleted(client: AsyncClient, logged_in_headers, active_user):
+    deleted_flow_id = "5d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6"
+    get_flow_events_service().mark_viewed(str(active_user.id), deleted_flow_id, on_screen=True)
+
+    response = await client.get("api/v1/flows/events/open", headers=logged_in_headers)
+
+    assert deleted_flow_id not in [f["id"] for f in response.json()["flows"]]
