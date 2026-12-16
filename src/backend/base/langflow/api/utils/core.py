@@ -160,8 +160,8 @@ def _split_code_to_lines(flow: dict) -> None:
     ``list[str]`` (one element per line) when the field type is ``"code"``.
     This gives git line-level diffs instead of a single opaque blob.
     """
-    for node in flow.get("data", {}).get("nodes", []):
-        template = node.get("data", {}).get("node", {}).get("template", {})
+    for node in (flow.get("data") or {}).get("nodes") or []:
+        template = ((node.get("data") or {}).get("node") or {}).get("template")
         if not isinstance(template, dict):
             continue
         for field_data in template.values():
@@ -203,7 +203,8 @@ def normalize_flow_for_export(flow: dict) -> dict:
         flow.pop(key, None)
 
     # Strip node UI state
-    for node in flow.get("data", {}).get("nodes", []):
+    # A flow saved without a graph stores ``data`` as null.
+    for node in (flow.get("data") or {}).get("nodes") or []:
         for key in _VOLATILE_NODE_FIELDS:
             node.pop(key, None)
 
