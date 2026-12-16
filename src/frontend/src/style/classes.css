@@ -511,47 +511,13 @@ input[type="search"]::-webkit-search-cancel-button {
   animation: banner-slide-down 0.25s ease-in forwards;
 }
 
-@keyframes agent-badge-in {
-  0% {
-    transform: translateY(-12px);
-    opacity: 0;
-  }
-  100% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
-.agent-badge-enter {
-  animation: agent-badge-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes agent-badge-out {
-  0% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(-12px);
-    opacity: 0;
-  }
-}
-
-.agent-badge-exit {
-  animation: agent-badge-out 0.35s ease-in forwards;
-}
-
-@keyframes agent-text-swap {
-  0% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.agent-text-enter {
-  animation: agent-text-swap 0.25s ease-out forwards;
+/* The Assistant's brand color marks a component an outside agent just changed.
+   Two classes outrank the node's shadow and border utilities; the node's
+   transition fades the mark in and out. */
+.generic-node-div.agent-touched-node,
+.generic-node-div.agent-touched-node:hover {
+  border-color: hsl(var(--accent-assistant-brand) / 0.8);
+  box-shadow:
+    0 0 0 1px hsl(var(--accent-assistant-brand) / 0.5),
+    0 0 24px hsl(var(--accent-assistant-brand) / 0.35);
 }

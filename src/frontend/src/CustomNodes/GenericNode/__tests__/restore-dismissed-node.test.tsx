@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useAgentActivityStore } from "@/stores/agentActivityStore";
 import type { OutputFieldType } from "@/types/api";
 import GenericNode from "../index";
 
@@ -324,6 +325,31 @@ describe("GenericNode dismissed update recovery", () => {
       expect(mockRemoveDismissedNodes).toHaveBeenCalledWith(["node-1"]);
       expect(mockCompleteNodeUpdate).toHaveBeenCalledWith("node-1");
     });
+  });
+
+  it("marks the component an outside agent is changing", () => {
+    const { container } = render(
+      <GenericNode
+        selected={false}
+        data={{
+          id: "node-1",
+          type: "Prompt",
+          node: {
+            display_name: "Prompt",
+            description: "Prompt node",
+            documentation: "",
+            template: {},
+            outputs: [],
+          },
+        }}
+      />,
+    );
+    expect(container.querySelector("[data-agent-touched]")).toBeNull();
+
+    act(() => useAgentActivityStore.getState().markTouched(["node-1"]));
+
+    expect(container.querySelector("[data-agent-touched]")).not.toBeNull();
+    act(() => useAgentActivityStore.getState().clearTouched());
   });
 
   it("requires confirmation when an update drops saved tool settings", async () => {

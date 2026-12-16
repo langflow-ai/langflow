@@ -1,15 +1,19 @@
 import { useEffect } from "react";
 import { api } from "@/controllers/API/api";
 import { getURL } from "@/controllers/API/helpers/constants";
+import { agentTouchedNodeIds } from "@/hooks/flows/agent-touched-nodes";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
+import { useAgentActivityStore } from "@/stores/agentActivityStore";
+import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { FlowType } from "@/types/flow";
 import type { FlowEvent } from "@/types/flow-events";
 
 /**
  * Paints each edit an outside agent saves while it works, instead of waiting
- * for the work to settle. The canvas is locked for the whole run, so a reload
- * cannot overwrite edits of the person watching.
+ * for the work to settle, and marks the components it changed. The canvas is
+ * locked for the whole run, so a reload cannot overwrite edits of the person
+ * watching.
  */
 export function useAgentLiveRefresh(
   flowId: string | undefined,
@@ -32,10 +36,20 @@ export function useAgentLiveRefresh(
       .then((response) => {
         if (controller.signal.aborted) return;
         if (useFlowsManagerStore.getState().currentFlowId !== flowId) return;
+        const { nodes, edges } = useFlowStore.getState();
         applyFlowToCanvas(response.data, {
           fitView: false,
           refreshModels: false,
         });
+        const painted = useFlowStore.getState();
+        useAgentActivityStore
+          .getState()
+          .markTouched(
+            agentTouchedNodeIds(
+              { nodes, edges },
+              { nodes: painted.nodes, edges: painted.edges },
+            ),
+          );
       })
       .catch((error) => {
         if (error?.name === "CanceledError") return;
@@ -45,4 +59,9 @@ export function useAgentLiveRefresh(
 
     return () => controller.abort();
   }, [flowId, isAgentWorking, changeCount, applyFlowToCanvas]);
+
+  useEffect(
+    () => () => useAgentActivityStore.getState().clearTouched(),
+    [flowId],
+  );
 }

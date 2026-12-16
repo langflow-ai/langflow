@@ -23,7 +23,23 @@ jest.mock("@/stores/flowsManagerStore", () => ({
   default: { getState: () => ({ currentFlowId }) },
 }));
 
+type CanvasNode = { id: string; data: { node: { template: object } } };
+let mockCanvas: { nodes: CanvasNode[]; edges: object[] } = {
+  nodes: [],
+  edges: [],
+};
+jest.mock("@/stores/flowStore", () => ({
+  __esModule: true,
+  default: { getState: () => mockCanvas },
+}));
+
+import { useAgentActivityStore } from "@/stores/agentActivityStore";
 import { useAgentLiveRefresh } from "../use-agent-live-refresh";
+
+const canvasNode = (id: string): CanvasNode => ({
+  id,
+  data: { node: { template: {} } },
+});
 
 type Props = {
   flowId: string | undefined;
@@ -62,6 +78,37 @@ describe("useAgentLiveRefresh", () => {
     jest.clearAllMocks();
     currentFlowId = "flow-1";
     apiGetMock.mockResolvedValue(flowResponse("v1"));
+    mockCanvas = { nodes: [], edges: [] };
+    useAgentActivityStore.getState().clearTouched();
+  });
+
+  it("marks the components the agent changed", async () => {
+    mockCanvas = { nodes: [canvasNode("ChatInput-1")], edges: [] };
+    applyFlowToCanvasMock.mockImplementationOnce(() => {
+      mockCanvas = {
+        nodes: [canvasNode("ChatInput-1"), canvasNode("TextInput-2")],
+        edges: [],
+      };
+    });
+    mount({
+      flowId: "flow-1",
+      isAgentWorking: true,
+      events: [event("component_added", "Added TextInput")],
+    });
+    await act(async () => {});
+
+    expect(
+      Object.keys(useAgentActivityStore.getState().touchedNodeIds),
+    ).toEqual(["TextInput-2"]);
+  });
+
+  it("drops the marks when the person opens another flow", async () => {
+    const hook = mount({ flowId: "flow-1", isAgentWorking: false, events: [] });
+    useAgentActivityStore.getState().markTouched(["ChatInput-1"]);
+
+    hook.rerender({ flowId: "flow-2", isAgentWorking: false, events: [] });
+
+    expect(useAgentActivityStore.getState().touchedNodeIds).toEqual({});
   });
 
   it("applies the saved flow to the canvas as soon as the agent changes it", async () => {

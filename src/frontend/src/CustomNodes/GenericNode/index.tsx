@@ -17,6 +17,7 @@ import { CustomNodeStatus } from "@/customization/components/custom-NodeStatus";
 import { ENABLE_TRIGGERS } from "@/customization/feature-flags";
 import UpdateComponentModal from "@/modals/updateComponentModal";
 import { useAlternate } from "@/shared/hooks/use-alternate";
+import { useAgentActivityStore } from "@/stores/agentActivityStore";
 import type { FlowStoreType } from "@/types/zustand/flow";
 import { isTriggerComponent } from "@/utils/trigger-component";
 import { Button } from "../../components/ui/button";
@@ -108,6 +109,9 @@ function GenericNode({
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const takeSnapshot = useFlowsManagerStore((state) => state.takeSnapshot);
   const edges = useFlowStore((state) => state.edges);
+  const isAgentTouched = useAgentActivityStore((state) =>
+    Boolean(state.touchedNodeIds[data.id]),
+  );
   const setEdges = useFlowStore((state) => state.setEdges);
   const shortcuts = useShortcutsStore((state) => state.shortcuts);
   const buildStatus = useBuildStatus(data, data.id);
@@ -630,7 +634,9 @@ function GenericNode({
           showNode ? "w-80" : `w-48`,
           "generic-node-div group/node relative rounded-xl border shadow-sm hover:shadow-md",
           !hasOutputs && "pb-4",
+          isAgentTouched && "agent-touched-node",
         )}
+        data-agent-touched={isAgentTouched || undefined}
       >
         {openUpdateModal && !isReadOnly && (
           <UpdateComponentModal

@@ -3,7 +3,7 @@ import { awaitBootstrapTest } from "../../utils/await-bootstrap-test";
 
 test.describe("Flow Agent Events", () => {
   test(
-    "should show agent working banner when events are posted and dismiss on settle",
+    "should announce agent work to screen readers and clear it on settle",
     { tag: ["@release", "@api"] },
     async ({ page }) => {
       await awaitBootstrapTest(page);
@@ -34,10 +34,12 @@ test.describe("Flow Agent Events", () => {
         });
       }, flowId);
 
-      // Wait for the agent banner to appear (text updates to latest event summary)
-      await expect(page.getByText("Agent: Added OpenAI Model")).toBeVisible({
-        timeout: 15000,
-      });
+      // The canvas marks the components the agent changes; the status region
+      // carries the latest event summary for screen readers.
+      const agentStatus = page
+        .getByRole("status")
+        .filter({ hasText: "Agent: Added OpenAI Model" });
+      await expect(agentStatus).toHaveCount(1, { timeout: 15000 });
 
       // Post a flow_settled event
       await page.evaluate(async (fid: string) => {
@@ -51,10 +53,7 @@ test.describe("Flow Agent Events", () => {
         });
       }, flowId);
 
-      // Wait for the banner to disappear
-      await expect(page.getByText("Agent: Added OpenAI Model")).toBeHidden({
-        timeout: 15000,
-      });
+      await expect(agentStatus).toHaveCount(0, { timeout: 15000 });
     },
   );
 
@@ -136,7 +135,12 @@ test.describe("Flow Agent Events", () => {
       await expect(page.getByTestId("title-Chat Output")).toBeVisible({
         timeout: 8000,
       });
-      await expect(page.getByText("Agent: Added ChatOutput")).toBeVisible();
+      await expect(
+        page
+          .locator("[data-agent-touched]")
+          .filter({ has: page.getByTestId("title-Chat Output") }),
+      ).toHaveCount(1);
+      await page.runA11yScan("flow-agent-live-edit");
     },
   );
 
