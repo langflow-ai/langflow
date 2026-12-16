@@ -22,7 +22,7 @@ import contextlib
 import math
 import os
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import parse_qsl
 
 from lfx.base.knowledge_bases.backends.base import (
@@ -52,6 +52,8 @@ SERVER_SELECTION_TIMEOUT_MS = 5_000
 # Once connected, wait at most this long for any one reply, so a stalled connection can't hang
 # a search or an upload. Long server-side work (``$merge``) sets its own, longer limit.
 SOCKET_TIMEOUT_MS = 120_000
+# A ``$merge`` moves a whole KB inside Atlas before it answers. Allow it this long.
+MERGE_TIMEOUT_S = 1_800
 # URI options only the operator may set: TLS files make pymongo read files on the server, and
 # MONGODB-AWS / MONGODB-OIDC sign in with the server's own cloud identity instead of a password.
 _SERVER_ONLY_OPTIONS = frozenset(
@@ -140,6 +142,8 @@ class MongoDBBackend(BaseVectorStoreBackend):
     """MongoDB Atlas Vector Search as a Langflow KB backend."""
 
     backend_type = BackendType.MONGODB
+    # A deploy stages chunks in a hidden collection of its own (collection_name reads staging_token).
+    supports_staging = True
 
     async def _lookup(self, field: str, default_name: str) -> tuple[str | None, str]:
         """Read one setting: the user's Langflow variable first, then the server env.
@@ -237,6 +241,11 @@ class MongoDBBackend(BaseVectorStoreBackend):
         tier's index limit), the user sees a short message and the raw error is logged.
         """
         if getattr(self, "_index_dimension", None) == dimension:
+            return
+        if self.staging_token:
+            # Nothing searches a staging collection, so it gets no index: an index there
+            # would only use up the tier's index quota. The collection appears on first write.
+            self._index_dimension = dimension
             return
         from pymongo.errors import CollectionInvalid, OperationFailure
         from pymongo.operations import IndexModel, SearchIndexModel
@@ -548,6 +557,56 @@ class MongoDBBackend(BaseVectorStoreBackend):
         finally:
             # Runs when the caller stops early or is cancelled too, so the server cursor never lingers.
             await cursor.close()
+
+    def staging(self, token: str) -> MongoDBBackend:
+        """The base class's staging copy, typed as this class."""
+        return cast("MongoDBBackend", super().staging(token))
+
+    async def _run_merge(self, source: Any, pipeline: list[dict[str, Any]]) -> None:
+        """Run a ``$merge`` pipeline under its own, longer time limit.
+
+        Atlas answers only when the whole move is done, which for a large KB can take longer
+        than ``SOCKET_TIMEOUT_MS`` allows any reply.
+        """
+        import pymongo
+
+        with pymongo.timeout(MERGE_TIMEOUT_S):
+            await (await source.aggregate(pipeline)).to_list()
+
+    async def merge_staging(self, token: str, *, limit: int | None = None) -> int:
+        """Move one deploy's staged chunks into this live collection with ``$merge``, then drop staging.
+
+        ``$merge`` runs inside Atlas, so no chunk passes through Langflow. Upserting by ``_id``
+        makes a rerun safe. Without ``limit`` everything moves in one step; with it, the
+        ``limit`` lowest ids move and leave staging, and staging is dropped once empty.
+        """
+        if limit is not None and limit < 1:
+            msg = f"limit must be at least 1, got {limit}"
+            raise ValueError(msg)
+        await self.ensure_ready()
+        staged = self.staging(token)
+        source = self._get_client()[self._db_name][staged.collection_name]
+        first = await source.find_one({}, {EMBEDDING_FIELD: 1}, sort=[("_id", 1)])
+        if first is None:
+            await source.drop()  # nothing staged, or an earlier run already merged it all
+            return 0
+        # Builds the live index on a first deploy, and refuses a dimension the live index doesn't have.
+        await self.ensure_index(len(first[EMBEDDING_FIELD]))
+        pipeline: list[dict[str, Any]] = []
+        if limit is not None:
+            ids = [d["_id"] async for d in source.find({}, {"_id": 1}, sort=[("_id", 1)], limit=limit)]
+            pipeline.append({"$match": {"_id": {"$in": ids}}})
+        merge = {"into": self.collection_name, "on": "_id", "whenMatched": "replace", "whenNotMatched": "insert"}
+        await self._run_merge(source, [*pipeline, {"$merge": merge}])
+        if limit is None:
+            moved = await source.count_documents({})
+            await source.drop()
+            return moved
+        # Merge before delete: a cut between the two leaves chunks in both, and the rerun re-upserts them.
+        await source.delete_many({"_id": {"$in": ids}})
+        if await source.find_one({}, {"_id": 1}) is None:
+            await source.drop()
+        return len(ids)
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored."""

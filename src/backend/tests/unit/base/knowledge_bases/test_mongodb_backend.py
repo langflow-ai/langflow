@@ -1185,3 +1185,173 @@ class TestStreaming:
         assert [b async for b in backend.iter_documents()] == []
         assert [b async for b in backend.iter_job_documents("j", batch_size=10)] == []
         assert await backend.count_job("j") == 0
+
+
+# ---- PR 9: deploy staging and $merge ----------------------------------------
+
+
+def _embedded(ids, *, text: str = "v1", width: int = 8):
+    from lfx.base.knowledge_bases.backends import IngestedDocument
+
+    return [
+        IngestedDocument(
+            id=f"c{i}", content=f"{text} {i}", metadata={"job_id": "job-1"}, embedding=[(i + 1) / 10] * width
+        )
+        for i in ids
+    ]
+
+
+async def _texts(backend: MongoDBBackend) -> dict[str, str]:
+    """Every chunk in the store, id to text; a missing collection reads as empty."""
+    found: dict[str, str] = {}
+    async for batch in backend.iter_documents(batch_size=50, include_embeddings=False):
+        found.update({doc.id: doc.content for doc in batch})
+    return found
+
+
+@pytest.fixture
+def staged_pair(atlas_backend):
+    """A live KB and one deploy's staging copy of it, both on Atlas Local."""
+
+    def _make(token: str = "op-1") -> tuple[MongoDBBackend, MongoDBBackend]:  # noqa: S107 - a deploy id, not a secret
+        live = atlas_backend()
+        staged = live.staging(token)
+        # The staging copy is a fresh instance; give it the same test-only variable lookup.
+        staged.resolve_secret_with_source = live.resolve_secret_with_source  # type: ignore[method-assign]
+        return live, staged
+
+    return _make
+
+
+async def _collections(backend: MongoDBBackend) -> set[str]:
+    await backend.ensure_ready()
+    return set(await backend._get_client()[backend._db_name].list_collection_names())
+
+
+class TestStaging:
+    def test_staging_collection_is_never_the_live_one(self):
+        live = make_backend("mongodb://localhost", collection_name="ops-managed")
+        staged = live.staging("op-1")
+        # An operator override names the live collection; staging must not follow it there.
+        assert staged.collection_name != live.collection_name
+        assert staged.collection_name != "ops-managed"
+        assert isinstance(staged, MongoDBBackend)
+
+    async def test_staged_chunks_stay_hidden_until_the_merge(self, staged_pair):
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(3)))  # last deploy: c0..c2 at v1
+        await staged.add_embedded_documents(_embedded(range(2, 6), text="v2"))  # c2 changed, c3..c5 new
+
+        assert await _texts(live) == {f"c{i}": f"v1 {i}" for i in range(3)}  # flows see nothing staged
+
+        assert await live.merge_staging("op-1") == 4
+        assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"} | {f"c{i}": f"v2 {i}" for i in range(2, 6)}
+        assert staged.collection_name not in await _collections(live)  # staging dropped
+        assert await live.merge_staging("op-1") == 0  # a retry after success changes nothing
+
+    async def test_staging_collection_gets_no_search_index(self, staged_pair):
+        _live, staged = staged_pair()
+        await staged.add_embedded_documents(_embedded(range(3)))
+        assert await _search_indexes(staged) == []  # an index there would only spend the tier's quota
+
+    async def test_sliced_merge_moves_at_most_limit_per_call(self, staged_pair):
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(2)))
+        await staged.add_embedded_documents(_embedded(range(1, 6), text="v2"))
+
+        moved, left = [], []
+        while (step := await live.merge_staging("op-1", limit=2)) > 0:
+            moved.append(step)
+            left.append(await staged.count())
+
+        assert moved == [2, 2, 1]
+        assert left == [3, 1, 0]
+        assert await _texts(live) == {"c0": "v1 0"} | {f"c{i}": f"v2 {i}" for i in range(1, 6)}
+        assert staged.collection_name not in await _collections(live)
+
+    async def test_a_multiple_of_the_slice_leaves_no_staging_collection(self, staged_pair):
+        live, staged = staged_pair()
+        await staged.add_embedded_documents(_embedded(range(4)))
+        assert await live.merge_staging("op-1", limit=2) == 2
+        assert await live.merge_staging("op-1", limit=2) == 2
+        assert staged.collection_name not in await _collections(live)
+
+    async def test_first_deploy_merge_builds_a_searchable_live_kb(self, staged_pair, embeddings):
+        live, staged = staged_pair()
+        live.embedding_function = embeddings
+        from dataclasses import replace
+
+        docs = [replace(d, embedding=list(map(float, embeddings.embed_query(d.content)))) for d in _embedded(range(3))]
+        await staged.add_embedded_documents(docs)
+
+        assert await live.merge_staging("op-1") == 3
+        assert [i["name"] for i in await _search_indexes(live)] == [mongodb.INDEX_NAME]
+        await _wait_searchable(live, 3)
+        hits = await live.similarity_search("v1 1", k=1)
+        assert hits[0][0].page_content == "v1 1"
+
+    async def test_cancel_drops_staging_and_leaves_live_alone(self, staged_pair):
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(2)))
+        await staged.add_embedded_documents(_embedded(range(5), text="v2"))
+        await staged.delete_collection()  # what a cancelled deploy does
+        assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"}
+        assert await live.merge_staging("op-1") == 0
+
+    async def test_staged_dimension_mismatch_leaves_live_unchanged(self, staged_pair):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(2)))  # live index is 8 wide
+        await staged.add_embedded_documents(_embedded(range(2, 4), width=4))  # someone swapped the model
+        with pytest.raises(BackendConfigurationError):
+            await live.merge_staging("op-1")
+        assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"}
+        assert await staged.count() == 2  # staging kept, so the deploy can be fixed or cancelled
+
+    async def test_a_cut_between_merge_and_delete_is_safe_to_rerun(self, staged_pair, monkeypatch):
+        from pymongo.asynchronous.collection import AsyncCollection
+
+        live, staged = staged_pair()
+        await staged.add_embedded_documents(_embedded(range(3)))
+        real_delete = AsyncCollection.delete_many
+
+        async def crash(*_args, **_kwargs):
+            msg = "worker killed"
+            raise RuntimeError(msg)
+
+        monkeypatch.setattr(AsyncCollection, "delete_many", crash)
+        with pytest.raises(RuntimeError, match="worker killed"):
+            await live.merge_staging("op-1", limit=2)
+        monkeypatch.setattr(AsyncCollection, "delete_many", real_delete)
+
+        # c0, c1 now sit in both; the rerun re-upserts them, so nothing is lost or doubled.
+        while await live.merge_staging("op-1", limit=2):
+            pass
+        assert await _texts(live) == {f"c{i}": f"v1 {i}" for i in range(3)}
+
+    @pytest.mark.parametrize("limit", [0, -1])
+    async def test_a_slice_below_one_is_refused(self, limit):
+        live = make_backend("mongodb://localhost")
+        with pytest.raises(ValueError, match="at least 1"):
+            await live.merge_staging("op-1", limit=limit)
+
+
+async def test_merge_gets_its_own_longer_time_limit():
+    # A big $merge answers only when done; under the 2-minute reply limit it would be cut off.
+    seen: list[float | None] = []
+
+    class Cursor:
+        async def to_list(self):
+            from pymongo import _csot  # where pymongo.timeout() keeps the current limit
+
+            seen.append(_csot.get_timeout())
+            return []
+
+    class Source:
+        async def aggregate(self, _pipeline):
+            return Cursor()
+
+    await make_backend("mongodb://h")._run_merge(Source(), [{"$merge": {}}])
+    assert seen == [mongodb.MERGE_TIMEOUT_S]
+    assert mongodb.MERGE_TIMEOUT_S * 1000 > mongodb.SOCKET_TIMEOUT_MS
