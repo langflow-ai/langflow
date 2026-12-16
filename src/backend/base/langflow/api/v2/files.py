@@ -61,7 +61,7 @@ _WINDOWS_DEVICE_NAME = re.compile(
 )
 _UNSAFE_UNICODE_CATEGORIES = frozenset({"Cf", "Zl", "Zp"})
 # Windows refuses these in a file name and drops a trailing space or period; a colon writes into another file.
-_WINDOWS_UNSTORABLE_NAME = re.compile(r'[<>:"|?*]|[ .]$')
+_WINDOWS_UNSTORABLE_NAME = re.compile(r'[<>:"|?*\x00-\x1f]|[ .]$')
 _WINDOWS_LOCAL_DISK = sys.platform == "win32"
 
 
@@ -122,8 +122,8 @@ def _require_storable_name(name: str, storage_service: StorageService) -> None:
     ):
         raise HTTPException(
             status_code=400,
-            detail='Invalid file name: on this Windows server a name cannot contain < > : " | ? * '
-            "or end with a space or a period.",
+            detail='Invalid file name: on this Windows server a name cannot contain < > : " | ? *, '
+            "a control character such as a tab, or end with a space or a period.",
         )
 
 
