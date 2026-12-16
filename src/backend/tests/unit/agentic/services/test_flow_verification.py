@@ -10,6 +10,7 @@ leak secrets in the caveat.
 from __future__ import annotations
 
 import pytest
+from langflow.agentic.helpers.error_handling import extract_friendly_error
 from langflow.agentic.services.flow_probe_input import PROBE_INPUT_TEXT
 from langflow.agentic.services.flow_verification import (
     FlowVerificationStatus,
@@ -182,6 +183,110 @@ class TestVerifyBuiltFlow:
 
         assert result.status is FlowVerificationStatus.FAILED
         assert len(runs) == 1
+
+
+def _run_failing_with(raw_error):
+    # flow_run reports extract_friendly_error(str(exc)), so the loop classifies that text.
+    async def run_fn(_flow):
+        return {"error": extract_friendly_error(raw_error)}
+
+    return run_fn
+
+
+class TestVerifyBuiltFlowOnComponentErrors:
+    # Raw shapes follow the vertex wrapper "Error building Component <name>: \n\n<str(exc)>".
+    # flow_run also sees an outer "Error running graph: " prefix, which maps the same.
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "raw_error",
+        [
+            "Error building Component Agent: \n\nError code: 429 - {'error': {'message': 'You have no credits "
+            "remaining. Add credits to continue using the API at "
+            "https://platform.openai.com/settings/organization/billing/.', 'type': 'insufficient_quota', "
+            "'param': None, 'code': 'credit_balance_exhausted'}}",
+            "Error building Component Agent: \n\nError code: 400 - {'type': 'error', 'error': {'type': "
+            "'invalid_request_error', 'message': 'Your credit balance is too low to access the Anthropic API. "
+            "Please go to Plans & Billing to upgrade or purchase credits.'}, 'request_id': "
+            "'req_example'}",
+            "Error building Component DeepSeek: \n\nError code: 402 - {'error': {'message': 'Insufficient "
+            "Balance', 'type': 'unknown_error', 'param': None, 'code': 'invalid_request_error'}}",
+        ],
+        ids=["openai", "anthropic", "deepseek"],
+    )
+    async def test_should_caveat_an_account_out_of_credit_once_without_a_fix_turn(self, raw_error):
+        fix_calls = []
+
+        async def fix_fn(err):
+            fix_calls.append(err)
+            return _flow_with_chat_input(f"fix {len(fix_calls)}")
+
+        result = await verify_built_flow(
+            flow=_flow_with_chat_input(), run_fn=_run_failing_with(raw_error), fix_fn=fix_fn
+        )
+
+        assert result.status is FlowVerificationStatus.NEEDS_CAVEAT
+        assert result.attempts == 1
+        assert fix_calls == []  # only the user can add credit
+        assert "out of credit. Please check your account billing. It should work" in result.caveat
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "raw_error",
+        [
+            "Error building Component Billing Summary: \n\n'NoneType' object has no attribute 'get'",
+            "Error building Component Quota Tracker: \n\n'NoneType' object has no attribute 'get'",
+            "Error building Component Stats: \n\nInsufficient data points to fit the trend line",
+            "Error building Component Bank Transfer: \n\nCredit balance is too low for this transfer",
+        ],
+        ids=["billing-named", "quota-named", "insufficient-data", "credit-balance-text"],
+    )
+    async def test_should_keep_fix_turns_for_a_component_bug_that_mentions_billing_or_quota(self, raw_error):
+        fix_calls = []
+
+        async def fix_fn(err):
+            fix_calls.append(err)
+            return _flow_with_chat_input(f"fix {len(fix_calls)}")
+
+        result = await verify_built_flow(
+            flow=_flow_with_chat_input(), run_fn=_run_failing_with(raw_error), fix_fn=fix_fn, max_attempts=3
+        )
+
+        assert result.status is FlowVerificationStatus.FAILED
+        assert len(fix_calls) == 2
+        assert not result.caveat.endswith("..")
+
+    @pytest.mark.asyncio
+    async def test_should_keep_the_ellipsis_of_a_truncated_error_in_the_caveat(self):
+        raw_error = "Error building Component File: \n\n[Errno 2] No such file or directory " + "/data/x" * 30
+
+        async def fix_fn(_err):
+            return _flow_with_chat_input("unused")
+
+        result = await verify_built_flow(
+            flow=_flow_with_chat_input(), run_fn=_run_failing_with(raw_error), fix_fn=fix_fn
+        )
+
+        assert result.status is FlowVerificationStatus.NEEDS_CAVEAT
+        assert "... It should work" in result.caveat
+
+    @pytest.mark.asyncio
+    async def test_should_hand_a_missing_credit_balance_key_to_the_fix_turn(self):
+        # str(KeyError("credit_balance")) is just the quoted key, with no "KeyError" prefix.
+        raw_error = "Error building Component Bank Lookup: \n\n'credit_balance'"
+        fix_calls = []
+
+        async def fix_fn(err):
+            fix_calls.append(err)
+            return _flow_with_chat_input(f"fix {len(fix_calls)}")
+
+        result = await verify_built_flow(
+            flow=_flow_with_chat_input(), run_fn=_run_failing_with(raw_error), fix_fn=fix_fn, max_attempts=3
+        )
+
+        assert result.status is FlowVerificationStatus.FAILED
+        assert len(fix_calls) == 2
+        assert all("'credit_balance'" in err for err in fix_calls)
 
 
 class TestVerifyLoopStructure:
