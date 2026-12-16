@@ -152,7 +152,7 @@ mod tests {
     fn a_replay_that_deletes_a_node_but_not_its_edges_does_not_refuse() {
         let node = |id: &str| flow_value!({"id": id, "data": {"node": {"template": {"f": {"value": "", "type": "str"}}}}});
         let edge = flow_value!({"id": "e", "source": "a", "target": "b"});
-        let flow = flow_value!({"nodes": [node("a"), node("b")], "edges": [edge]});
+        let flow = flow_value!({"nodes": [(node("a")), (node("b"))], "edges": [edge]});
         let mut state = GraphState::new(flow).unwrap();
         let delete = flow_value!([{"type": "delete_nodes", "ids": ["a"]}]);
         let delete = Operation::list_from_value(delete).unwrap();

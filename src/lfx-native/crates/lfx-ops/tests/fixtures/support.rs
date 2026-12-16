@@ -169,7 +169,7 @@ pub fn graph_of(case: &FlowObject, key: &str) -> FlowValue {
 /// An engine error as fixtures record it.
 pub fn error_json(error: &lfx_ops::Error) -> FlowValue {
     let error = lfx_ops::bindings::BindingError(error.clone());
-    flow_value!({"error": error.kind(), "code": error.code()})
+    flow_value!({"error": (error.kind()), "code": (error.code())})
 }
 
 /// One line of JSON, for failure messages.

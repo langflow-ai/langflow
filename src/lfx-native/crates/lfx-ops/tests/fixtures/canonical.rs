@@ -22,8 +22,8 @@ pub fn trials() -> Vec<Trial> {
                 format!("canonical_cases::{section}::{name}"),
                 move || {
                     let value = parse(case["json"].as_str().unwrap_or_default())?;
-                    let actual = flow_value!({"canonical": canonical_json(&value)});
-                    let expected = flow_value!({"canonical": &case["canonical"]});
+                    let actual = flow_value!({"canonical": (canonical_json(&value))});
+                    let expected = flow_value!({"canonical": (&case["canonical"])});
                     assert_json_eq("canonical form", &actual, &expected)
                 },
             ));
@@ -59,16 +59,23 @@ pub fn trials() -> Vec<Trial> {
         },
     ));
     for (name, case) in section_cases(&document, "graphs") {
-        trials.push(Trial::test(format!("canonical_cases::graphs::{name}"), move || {
-            let (left, right) = (&case["left"], &case["right"]);
-            let actual = flow_value!({
-                "equal": graphs_equal(left, right),
-                "left_hash": graph_hash(left),
-                "right_hash": graph_hash(right),
-            });
-            let expected = flow_value!({"equal": &case["equal"], "left_hash": &case["left_hash"], "right_hash": &case["right_hash"]});
-            assert_json_eq("graph comparison", &actual, &expected)
-        }));
+        trials.push(Trial::test(
+            format!("canonical_cases::graphs::{name}"),
+            move || {
+                let (left, right) = (&case["left"], &case["right"]);
+                let actual = flow_value!({
+                    "equal": (graphs_equal(left, right)),
+                    "left_hash": (graph_hash(left)),
+                    "right_hash": (graph_hash(right)),
+                });
+                let expected = flow_value!({
+                    "equal": (&case["equal"]),
+                    "left_hash": (&case["left_hash"]),
+                    "right_hash": (&case["right_hash"]),
+                });
+                assert_json_eq("graph comparison", &actual, &expected)
+            },
+        ));
     }
     for (name, case) in section_cases(&document, "handles") {
         trials.push(Trial::test(
@@ -97,13 +104,13 @@ fn limit_trials() -> Vec<Trial> {
                     ) {
                         Ok(text) => flow_value!({"canonical": text}),
                         Err(error) => {
-                            flow_value!({"error": {"error": error.kind(), "code": error.code()}})
+                            flow_value!({"error": {"error": (error.kind()), "code": (error.code())}})
                         }
                     };
                     let expected = if let Some(error) = case.get("error") {
                         flow_value!({"error": error})
                     } else {
-                        flow_value!({"canonical": &case["canonical"]})
+                        flow_value!({"canonical": (&case["canonical"])})
                     };
                     assert_json_eq("reading the text", &actual, &expected)
                 },
