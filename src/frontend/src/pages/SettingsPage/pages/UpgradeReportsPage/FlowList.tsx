@@ -80,7 +80,7 @@ const COLUMNS =
 export const STATUS_TONE: Record<ReportFlow["status"], string> = {
   ok: "bg-accent-emerald text-accent-emerald-foreground",
   warn: "bg-accent-amber text-accent-amber-foreground",
-  fail: "bg-destructive text-destructive-foreground",
+  fail: "bg-error-background text-error-foreground",
 };
 
 export default function FlowList({

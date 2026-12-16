@@ -463,11 +463,6 @@ const ModelSelection = ({
             className="h-4 w-4 shrink-0 transition-transform group-open/models:rotate-180"
           />
         </summary>
-        {selectedModelType === "decision" && (
-          <p className="pt-1 text-xs text-muted-foreground">
-            {t("modelProviders.decisionModelsNote")}
-          </p>
-        )}
         <div className="flex flex-col gap-2 pt-4">
           {activeModels.map((model) =>
             renderModelRow(model, selectedModelType),

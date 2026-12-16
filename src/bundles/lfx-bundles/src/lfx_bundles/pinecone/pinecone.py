@@ -1,9 +1,19 @@
+from math import isfinite
+
 import numpy as np
 from langchain_core.vectorstores import VectorStore
 from lfx.base.vectorstores.model import LCVectorStoreComponent, check_cached_vector_store
 from lfx.helpers.data import docs_to_data
 from lfx.io import DropdownInput, HandleInput, IntInput, SecretStrInput, StrInput
 from lfx.schema.data import Data
+
+
+def _is_pinecone_metadata_value(value: object) -> bool:
+    if isinstance(value, float):
+        return isfinite(value)
+    if isinstance(value, list):
+        return all(isinstance(item, str) for item in value)
+    return isinstance(value, (str, int, bool))
 
 
 class PineconeVectorStoreComponent(LCVectorStoreComponent):
@@ -55,9 +65,12 @@ class PineconeVectorStoreComponent(LCVectorStoreComponent):
             # Wrap the embedding model to ensure float32 output
             wrapped_embeddings = Float32Embeddings(self.embedding)
 
-            # Convert distance strategy
-            distance_strategy = self.distance_strategy.replace(" ", "_").upper()
-            distance_strategy = DistanceStrategy[distance_strategy]
+            strategy_name = self.distance_strategy.replace(" ", "_").upper()
+            strategy_name = {
+                "EUCLIDEAN": "EUCLIDEAN_DISTANCE",
+                "DOT_PRODUCT": "MAX_INNER_PRODUCT",
+            }.get(strategy_name, strategy_name)
+            distance_strategy = DistanceStrategy[strategy_name]
 
             # Initialize Pinecone instance with wrapped embeddings
             pinecone = PineconeVectorStore(
@@ -74,19 +87,19 @@ class PineconeVectorStoreComponent(LCVectorStoreComponent):
         else:
             self.ingest_data = self._prepare_ingest_data()
 
-            # Process documents if any
             documents = []
-            if self.ingest_data:
-                # Convert DataFrame to Data if needed using parent's method
+            for doc in self.ingest_data:
+                document = doc.to_lc_document() if isinstance(doc, Data) else doc
+                # Pinecone vector metadata only supports flat fields with scalar or string-list values.
+                metadata = {
+                    key: value
+                    for key, value in document.metadata.items()
+                    if isinstance(key, str) and not key.startswith("$") and _is_pinecone_metadata_value(value)
+                }
+                documents.append(document.model_copy(update={"metadata": metadata}))
 
-                for doc in self.ingest_data:
-                    if isinstance(doc, Data):
-                        documents.append(doc.to_lc_document())
-                    else:
-                        documents.append(doc)
-
-                if documents:
-                    pinecone.add_documents(documents)
+            if documents:
+                pinecone.add_documents(documents)
 
             return pinecone
 
@@ -94,6 +107,8 @@ class PineconeVectorStoreComponent(LCVectorStoreComponent):
         """Search documents in the vector store."""
         try:
             if not self.search_query or not isinstance(self.search_query, str) or not self.search_query.strip():
+                if self.ingest_data:
+                    self.build_vector_store()
                 return []
 
             vector_store = self.build_vector_store()

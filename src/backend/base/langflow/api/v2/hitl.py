@@ -8,6 +8,7 @@ session renders it as resolved instead of re-offering the decision.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from uuid import UUID
 
 from lfx.log import logger
@@ -24,7 +25,20 @@ __all__ = [
     "persist_human_input_card",
     "record_resume_decision",
     "reroute_decision_on_timeout",
+    "utc_isoformat",
 ]
+
+
+def utc_isoformat(value: datetime | None) -> str | None:
+    """ISO-8601 in UTC (+00:00), like the submit response.
+
+    SQLite returns naive datetimes that were stored as UTC; PostgreSQL returns them in the
+    session's time zone. The status poll and the pending list both use this, so their
+    timestamps cannot drift apart.
+    """
+    if value is None:
+        return None
+    return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)).isoformat()
 
 
 async def ensure_resume_execute_permission(current_user, flow_id: UUID) -> None:
@@ -95,7 +109,7 @@ async def list_pending_human_requests(
                 "job_id": str(job.job_id),
                 "flow_id": str(job.flow_id),
                 "session_id": session_id,
-                "created_at": job.created_timestamp.isoformat() if job.created_timestamp else None,
+                "created_at": utc_isoformat(job.created_timestamp),
                 "request_id": request.get("request_id"),
                 "kind": request.get("kind"),
                 "prompt": request.get("prompt"),

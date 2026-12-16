@@ -11,6 +11,8 @@ from typing import Any
 # component metadata. Most legacy names are inferred from `_type`,
 # `name`, and `display_name`.
 LEGACY_TYPE_ALIASES: dict[str, str] = {
+    # The MCP sidebar saves its node as type "MCP"; its code is the built-in MCP Tools.
+    "MCP": "MCPTools",
     "Prompt": "Prompt Template",
     "TavilyAISearch": "ext:tavily:TavilySearchComponent@official",
     "TavilySearchToolComponent": "ext:tavily:TavilySearchComponent@official",

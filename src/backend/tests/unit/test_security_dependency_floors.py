@@ -204,14 +204,14 @@ def test_workspace_constraints_enforce_patched_pymongo() -> None:
     constraints = _load_pyproject("pyproject.toml")["tool"]["uv"]["constraint-dependencies"]
 
     pymongo = _requirement(constraints, "pymongo")
-    _assert_floor(pymongo, "4.20.1")
+    _assert_floor(pymongo, "4.20.2")
     _assert_specifier(pymongo, "<", "5.0.0")
 
     with (REPO_ROOT / "uv.lock").open("rb") as lock_file:
         packages = tomllib.load(lock_file)["package"]
     versions = [Version(package["version"]) for package in packages if package["name"] == "pymongo"]
     assert versions
-    assert min(versions) >= Version("4.20.1")
+    assert min(versions) >= Version("4.20.2")
 
 
 @pytest.mark.parametrize(("python_version", "minimum"), [("3.11", "6.6.1"), ("3.14", "6.6.1"), ("3.15", "6.6.1")])
@@ -248,10 +248,14 @@ def test_published_packages_enforce_patched_pymongo_floor() -> None:
     for requirements in (
         base_project["dependencies"],
         base_project["optional-dependencies"]["mongodb"],
-        bundle_extras["mongodb"],
     ):
         pymongo = _requirement(requirements, "pymongo")
-        _assert_floor(pymongo, "4.20.1")
+        _assert_floor(pymongo, "4.20.2")
+        _assert_specifier(pymongo, "<", "5.0.0")
+
+    for python_version, minimum in (("3.10", "4.18.3"), ("3.11", "4.20.2")):
+        pymongo = _requirement_for_python(bundle_extras["mongodb"], "pymongo", python_version)
+        _assert_floor(pymongo, minimum)
         _assert_specifier(pymongo, "<", "5.0.0")
 
     generator = runpy.run_path(str(REPO_ROOT / "scripts/migrate/consolidate_bundles.py"))
@@ -303,7 +307,7 @@ def test_workspace_security_overrides_enforce_current_python_floors() -> None:
     for name, minimum in (("authlib", "1.8.0"), ("virtualenv", "21.14.2"), ("Werkzeug", "3.1.9")):
         _assert_floor(_requirement(overrides, name), minimum)
 
-    litellm = _requirement(constraints, "litellm")
+    litellm = _requirement_for_python(constraints, "litellm", "3.14")
     _assert_floor(litellm, "1.109.1")
     _assert_specifier(litellm, "!=", "1.104.0rc1")
     _assert_specifier(litellm, "!=", "1.107.0")
@@ -381,10 +385,28 @@ def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None
     legacy_bundle = _requirement(extras["bundles"], "lfx-bundles")
     assert "1.3.9" not in legacy_bundle.specifier
     assert "1.3.10" not in legacy_bundle.specifier
-    assert "1.3.11" in legacy_bundle.specifier
-    assert "1.3.11rc1" in legacy_bundle.specifier
+    # 1.4.4 includes the updated YouTube starter flow and the clone fix from 1.4.3 (#16994).
+    assert "1.4.2" not in legacy_bundle.specifier
+    assert "1.4.3" not in legacy_bundle.specifier
+    assert "1.4.4" in legacy_bundle.specifier
 
     toolguard = _requirement(extras["toolguard"], "lfx-toolguard")
     assert "0.3.3" not in toolguard.specifier
-    assert "0.3.4" in toolguard.specifier
-    assert "0.3.4rc1" in toolguard.specifier
+    assert "0.3.5" not in toolguard.specifier
+    assert "0.3.6" not in toolguard.specifier
+    assert "0.4.0" in toolguard.specifier
+    assert "0.4.0rc1" in toolguard.specifier
+
+
+def test_toolguard_publishes_python_315_litellm_release_constraint() -> None:
+    """Keep ToolGuard's supported floor while isolating its experimental 3.15 release."""
+    dependencies = _load_pyproject("src/bundles/toolguard/pyproject.toml")["project"]["dependencies"]
+
+    stable = _requirement_for_python(dependencies, "litellm", "3.14")
+    _assert_floor(stable, "1.109.1")
+    _assert_specifier(stable, "<", "1.110.0")
+    _assert_specifier(stable, "!=", "1.104.0rc1")
+    _assert_specifier(stable, "!=", "1.107.0")
+
+    preview = _requirement_for_python(dependencies, "litellm", "3.15")
+    assert str(preview.specifier) == "==1.110.4"

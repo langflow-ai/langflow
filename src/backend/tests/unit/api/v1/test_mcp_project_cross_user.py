@@ -11,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 from langflow.api.v1 import mcp_utils
 from langflow.api.v1.mcp_utils import ensure_project_reachable, project_flow_owner
+from langflow.services.authorization import FlowAction
 from langflow.services.database.models.flow import Flow
 from langflow.services.database.models.folder import Folder
 from langflow.services.database.models.user.model import User
@@ -179,13 +180,33 @@ async def test_a_non_owner_runs_its_flow_and_is_refused_the_others(user_two, dep
         assert await mcp_utils.handle_call_tool(f"flow_{exposed_id.hex[:6]}", {}, None, project_id=project_id) == []
         as_caller.assert_awaited_once()
 
-        with pytest.raises(HTTPException) as refused:
+        # A flow it may not see answers exactly like a name that does not exist.
+        with pytest.raises(ValueError, match="not found") as hidden:
             await mcp_utils.handle_call_tool(f"other_{other_id.hex[:6]}", {}, None, project_id=project_id)
-        assert refused.value.status_code == 403
+        with pytest.raises(ValueError, match="not found") as missing:
+            await mcp_utils.handle_call_tool("no_such_tool", {}, None, project_id=project_id)
+        assert str(hidden.value).replace(f"other_{other_id.hex[:6]}", "X") == str(missing.value).replace(
+            "no_such_tool", "X"
+        )
         as_caller.assert_awaited_once()
     finally:
         async with session_scope() as session:
             await session.delete(await session.get(Flow, other_id))
+
+
+async def test_a_caller_that_may_read_but_not_run_a_flow_is_told_so(deployer_project, monkeypatch, as_caller):
+    project_id, exposed_id, _ = deployer_project
+    _plugin(monkeypatch, cross_user=True, executable={exposed_id})
+
+    async def ensure(_user, act, **_):
+        if act == FlowAction.EXECUTE:
+            raise HTTPException(status_code=403, detail="Forbidden")
+
+    monkeypatch.setattr(mcp_utils, "ensure_flow_permission", ensure)
+    with pytest.raises(HTTPException) as refused:
+        await mcp_utils.handle_call_tool(f"flow_{exposed_id.hex[:6]}", {}, None, project_id=project_id)
+    assert refused.value.status_code == 403
+    as_caller.assert_not_awaited()
 
 
 async def test_a_deactivated_owner_closes_its_project_to_shared_callers(

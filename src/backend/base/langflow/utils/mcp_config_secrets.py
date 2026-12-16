@@ -36,6 +36,10 @@ HEADER_ARG_FLAG = "--headers"
 
 VARIABLE_PREFIX = "MCP_"
 
+# Keeps a minted name inside the deploy plane's 512-character limit for a global
+# variable name, with room for a prefix, the digest and a per-node scope suffix.
+MAX_SLUG_LENGTH = 200
+
 PLACEHOLDER_PATTERN = re.compile(r"^\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*\s*\}\}$")
 
 # Sub-maps of an ``mcpServers`` entry whose *values* carry secrets (API keys,
@@ -122,20 +126,39 @@ def _strip_header_args(args: list[Any]) -> tuple[list[Any], bool]:
     return cleaned, found
 
 
-def variable_name_for(server_name: str, key: str) -> str:
+def variable_name_for(server_name: str, key: str, *, prefix: str = VARIABLE_PREFIX, max_slug: int | None = None) -> str:
     """Build the global-variable name that replaces a literal secret.
 
     Deterministic so a re-save of the same server lands on the same variable instead of
     minting a new one on every write.
 
+    ``prefix`` lets a non-MCP caller mint in its own namespace while sharing the digest,
+    which is the part that has to stay identical: two schemes that slugify alike but
+    digest differently would collide on one name for two different credentials.
+
     The digest is what makes the name injective. Slugifying alone collapsed
     ``billing-mcp``, ``billing_mcp`` and ``billing.mcp`` onto one name, and because an
     existing variable is never overwritten the second server would silently authenticate
     to its own target using the first server's credential.
+
+    ``max_slug`` bounds the slug, because both halves are free text a user types: a long
+    name pushed the minted name past the deploy plane's 512-character limit, and the
+    readiness check rejects the whole request rather than that one name, so one oversized
+    entry blocked the gate for every flow beside it. Truncating costs nothing the name
+    relies on -- the digest is taken from the full inputs, so two entries that share a
+    truncated slug still get different names.
+
+    It is off by default, and MCP leaves it off on purpose. ``_is_mcp_header_reference``
+    recomputes this name to recognise a reference a flow already holds, so capping it
+    there would stop matching what an older flow stored and the scrub would clear the
+    header as a stale reference. MCP's own long-name case is older than this parameter
+    and is fixed where that recomputation can be fixed with it.
     """
     slug = re.sub(r"[^A-Za-z0-9]+", "_", f"{server_name}_{key}").strip("_").upper()
+    if max_slug is not None:
+        slug = slug[:max_slug].rstrip("_")
     digest = hashlib.sha256(f"{server_name}\0{key}".encode()).hexdigest()[:8].upper()
-    return f"{VARIABLE_PREFIX}{slug}_{digest}"
+    return f"{prefix}{slug}_{digest}"
 
 
 def mcp_url_variable_name(server_name: str) -> str:
@@ -234,6 +257,7 @@ def strip_config_secrets(config: dict[str, Any], server_name: str) -> tuple[dict
 
 __all__ = [
     "HEADER_ARG_FLAG",
+    "MAX_SLUG_LENGTH",
     "MCP_SECRET_CONFIG_MAPS",
     "NON_SECRET_HEADERS",
     "PLACEHOLDER_PATTERN",

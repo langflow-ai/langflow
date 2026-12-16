@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import platform
 from asyncio.subprocess import create_subprocess_exec
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from lfx.base.mcp.uvx import mcp_sdk_constraint_args
 from lfx.log import logger
 from lfx.services.deps import get_settings_service
 from sqlalchemy import or_
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -229,7 +231,9 @@ async def validate_mcp_server_for_project(
             conflict_message=_conflict_message(server_name, project_name, project_id, operation),
         )
 
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
+        if operation == "delete" and isinstance(e, SQLAlchemyError):
+            raise
         await logger.awarning(f"Could not validate MCP server for project {project_id}: {e}")
         # Return result allowing operation to proceed on validation failure
         return MCPServerValidationResult(
@@ -237,6 +241,22 @@ async def validate_mcp_server_for_project(
             server_exists=False,
             server_name=server_name,
         )
+
+
+async def communicate_or_kill(proc: asyncio.subprocess.Process) -> tuple[bytes, bytes]:
+    """Wait for a child's output, killing and reaping it when the wait is cancelled or fails.
+
+    A cancelled request raises ``CancelledError``, which the callers' ``except OSError`` does not
+    catch, so without this the child kept running with its pipes open.
+    """
+    try:
+        return await proc.communicate()
+    except BaseException:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        await asyncio.shield(proc.wait())
+        raise
 
 
 async def get_url_by_os(host: str, port: int, url: str) -> str:
@@ -252,7 +272,7 @@ async def get_url_by_os(host: str, port: int, url: str) -> str:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, _ = await proc.communicate()
+            stdout, _ = await communicate_or_kill(proc)
 
             if proc.returncode == 0 and stdout.strip():
                 wsl_ip = stdout.decode().strip().split()[0]  # Get first IP address

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -32,6 +34,8 @@ from langflow.services.auth.context import (
 from langflow.services.deps import get_settings_service
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from lfx.services.authorization import AuthorizationPrincipal
     from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -42,6 +46,7 @@ AUDIT_OWNER_OVERRIDE = "owner_override"
 AUDIT_SKIP = "skip"
 
 AUDIT_ACTOR_API_KEY = "api_key"  # pragma: allowlist secret
+AUDIT_ACTOR_SYSTEM = "system"
 AUDIT_ACTOR_UNKNOWN = "unknown"
 AUDIT_ACTOR_USER = "user"
 
@@ -619,6 +624,21 @@ async def drain_pending_audit_writes(timeout: float = 5.0) -> None:
     _audit_writer_task = None
 
 
+_deferred_guard_decisions: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "langflow_deferred_guard_decisions", default=None
+)
+
+
+@contextmanager
+def collect_guard_decisions(decisions: list[dict[str, Any]]) -> Generator[None]:
+    """Collect decisions from guards and authorization plugins under a database lock."""
+    token = _deferred_guard_decisions.set(decisions)
+    try:
+        yield
+    finally:
+        _deferred_guard_decisions.reset(token)
+
+
 async def audit_decision(
     *,
     user_id: UUID | None,
@@ -643,6 +663,20 @@ async def audit_decision(
     # defaults to ``False`` (see lfx/services/settings/auth.py) because the
     # background writer still consumes a DB connection; operators opt in.
     if not getattr(auth_settings, "AUTHZ_AUDIT_ENABLED", False):
+        return
+
+    pending = _deferred_guard_decisions.get()
+    if pending is not None:
+        pending.append(
+            {
+                "user_id": user_id,
+                "principal": principal,
+                "action": action,
+                "obj": obj,
+                "result": result,
+                "details": details,
+            }
+        )
         return
 
     durable = bool(getattr(auth_settings, "AUTHZ_AUDIT_DURABLE", False))

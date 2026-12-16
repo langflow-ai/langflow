@@ -11,6 +11,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { IS_MAC } from "@/constants/constants";
 import { usePermissions } from "@/contexts/permissionsContext";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useDeleteFlow from "@/hooks/flows/use-delete-flow";
@@ -31,12 +32,10 @@ const ListComponent = ({
   flowData,
   selected,
   setSelected,
-  shiftPressed,
 }: {
   flowData: FlowType;
   selected: boolean;
-  setSelected: (selected: boolean) => void;
-  shiftPressed: boolean;
+  setSelected: (selected: boolean, extendRange: boolean) => void;
 }) => {
   const { t } = useTranslation();
   const navigate = useCustomNavigate();
@@ -53,9 +52,12 @@ const ListComponent = ({
 
   const editFlowLink = `/flow/${flowData.id}${folderId ? `/folder/${folderId}` : ""}`;
 
-  const handleClick = async () => {
-    if (shiftPressed) {
-      setSelected(!selected);
+  // Read the modifiers from the click itself: a keyup the page never sees
+  // (released in a text field, or taken by an OS shortcut) must not leave
+  // every later click selecting.
+  const handleClick = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (event.shiftKey || event.metaKey || (!IS_MAC && event.ctrlKey)) {
+      setSelected(!selected, event.shiftKey);
     } else {
       if (!isComponent) {
         navigate(editFlowLink);
@@ -154,8 +156,10 @@ const ListComponent = ({
             >
               <Checkbox
                 checked={selected}
-                onCheckedChange={(checked) => setSelected(checked as boolean)}
-                onClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelected(!selected, e.shiftKey);
+                }}
                 className={cn(
                   "ml-2 transition-opacity",
                   !selected &&

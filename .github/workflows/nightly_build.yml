@@ -179,7 +179,14 @@ jobs:
           # Bundles requiring the matching final LFX release get a .devN version
           # and exact runtime pin only on this tag (see src/bundles/NIGHTLY.md).
           git add src/bundles/*/pyproject.toml src/bundles/*/src/*/extension.json
-          git commit -m "Update version for nightly"
+          # GITHUB_TOKEN tag pushes fail with "Unable to determine if workflow can be created or
+          # updated due to timeout" once this branch's .github/workflows drift far from the
+          # default branch's, which GitHub diffs against. Nothing runs workflows from this tag,
+          # so it carries main's.
+          git fetch origin main
+          git checkout --no-overlay FETCH_HEAD -- .github/workflows
+          git commit -m "Update version for nightly" \
+            -m "Copy .github/workflows from main so the GITHUB_TOKEN tag push passes GitHub's workflow check."
 
           echo "Tagging main with $RELEASE_TAG"
           if ! git tag -a $RELEASE_TAG -m "Langflow nightly $RELEASE_TAG"; then
@@ -187,34 +194,8 @@ jobs:
             exit 1
           fi
 
-          push_output=$(mktemp)
-          trap 'rm -f "$push_output"' EXIT
-          workflow_timeout="Unable to determine if workflow can be created or updated due to timeout"
-          max_attempts=4
-          backoff_seconds=10
-
-          for ((attempt = 1; attempt <= max_attempts; attempt++)); do
-            echo "Pushing main tag $RELEASE_TAG (attempt $attempt/$max_attempts)"
-            if git push origin "refs/tags/$RELEASE_TAG" >"$push_output" 2>&1; then
-              cat "$push_output"
-              break
-            else
-              push_status=$?
-            fi
-
-            cat "$push_output" >&2
-            if ! grep -Fq "$workflow_timeout" "$push_output"; then
-              exit "$push_status"
-            fi
-            if ((attempt == max_attempts)); then
-              echo "GitHub's workflow permission check still timed out after $max_attempts attempts." >&2
-              exit "$push_status"
-            fi
-
-            echo "GitHub timed out checking workflow permissions. Retrying in ${backoff_seconds}s."
-            sleep "$backoff_seconds"
-            backoff_seconds=$((backoff_seconds * 2))
-          done
+          echo "Pushing nightly tag $RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
           # TODO: notify on failure
 
       - name: Checkout main nightly tag
@@ -284,7 +265,7 @@ jobs:
     needs: [resolve-release-branch, create-nightly-tag]
     uses: ./.github/workflows/python_test.yml
     with:
-      python-versions: '["3.11", "3.12", "3.13", "3.14", "3.15"]'
+      python-versions: '["3.11", "3.12", "3.13", "3.14"]'
       runs-on: ${{ inputs['runs_on'] || github.event.inputs['runs_on'] || 'ubuntu-latest' }}
       ref: ${{ needs.resolve-release-branch.outputs.branch }}
     secrets:

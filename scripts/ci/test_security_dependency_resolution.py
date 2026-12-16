@@ -87,7 +87,7 @@ def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, 
         "msgpack": "1.2.3",
         "nltk": "3.10.4",
         "pyasn1": "0.6.5",
-        "pymongo": "4.20.1",
+        "pymongo": "4.20.2",
         "python-multipart": "0.0.31",
         "setuptools": "84.1.0",
     }.items():
@@ -185,10 +185,19 @@ def test_published_security_floors_reject_affected_versions(
     assert requirements, f"{manifest} must declare its {dependency} security floor"
     for requirement in requirements:
         assert affected not in requirement.specifier, str(requirement)
+        if dependency == "litellm" and (
+            requirement.marker is not None
+            and requirement.marker.evaluate({"python_version": "3.15", "python_full_version": "3.15.0"})
+            and not requirement.marker.evaluate({"python_version": "3.14", "python_full_version": "3.14.0"})
+        ):
+            # Python-3.15-only release pin; the stable floor below applies to older Pythons.
+            assert str(requirement.specifier) == "==1.110.4", str(requirement)
+            continue
         assert patched in requirement.specifier, str(requirement)
         if dependency == "litellm":
             assert "1.104.0rc1" not in requirement.specifier
             assert "1.107.0" not in requirement.specifier
+            assert "1.109.0" not in requirement.specifier
             for affected_branch in ("1.104.7", "1.105.5", "1.106.4"):
                 assert affected_branch not in requirement.specifier
         if dependency == "fastmcp":

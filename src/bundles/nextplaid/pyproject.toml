@@ -1,6 +1,6 @@
 [project]
 name = "lfx-nextplaid"
-version = "0.3.1"
+version = "0.3.2"
 description = "NextPlaid multi-vector vector store (+ vLLM multivector embeddings) as a standalone Langflow Extension Bundle."
 readme = "README.md"
 requires-python = ">=3.10,<3.16"
@@ -27,7 +27,7 @@ keywords = ["langflow", "lfx", "extension", "bundle", "nextplaid", "colbert", "p
 # scripts/ci/sync_bundle_lfx_pin.py.  Fine-grained BUNDLE_API compatibility is
 # enforced via extension.json's "lfx": {"compat": [...]} contract.
 dependencies = [
-    "lfx>=1.14.0.dev0,<2.0.0",
+    "lfx>=1.15.0.dev0,<2.0.0",
     "langchain-plaid>=0.1.0,<1.0.0",
     "httpx>=0.28.1,<1.0.0",
     # Pillow 13 dropped Python 3.10 support.

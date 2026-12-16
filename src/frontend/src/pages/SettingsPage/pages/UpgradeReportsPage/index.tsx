@@ -1,5 +1,5 @@
 import { keepPreviousData } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -42,7 +42,13 @@ function UpgradeReports() {
   );
   const items = history.data?.items ?? [];
   const total = history.data?.total ?? 0;
-  const id = params.get("report") ?? items[0]?.id ?? "";
+  const shownOffset = history.data?.offset ?? offset;
+  const landed = pickAfterPageLoad !== null && history.data?.offset === offset;
+  // Pick during the render the page lands in. A render with no report selected marks the pressed button unavailable and loses the position.
+  const picked = landed
+    ? items[pickAfterPageLoad === "first" ? 0 : items.length - 1]
+    : undefined;
+  const id = picked?.id ?? params.get("report") ?? items[0]?.id ?? "";
   const report = useGetUpgradeReport({ id });
   const [focusReport, setFocusReport] = useState<string | null>(null);
   useEffect(() => {
@@ -52,31 +58,38 @@ function UpgradeReports() {
     heading?.focus({ preventScroll: true });
     setFocusReport(null);
   }, [id, report.data?.id, focusReport]);
+  // The router updates the URL in a transition. Pager state changes go in one too, so no render pairs them with the old URL.
   useEffect(() => {
-    if (!pickAfterPageLoad || history.isFetching || !history.data) return;
-    const pick =
-      pickAfterPageLoad === "first" ? items[0] : items[items.length - 1];
-    setPickAfterPageLoad(null);
-    if (pick) setParams({ report: pick.id });
-  }, [pickAfterPageLoad, history.isFetching, history.data]);
+    if (!landed || history.isFetching) return;
+    startTransition(() => {
+      setPickAfterPageLoad(null);
+      if (picked) setParams({ report: picked.id });
+    });
+  }, [landed, history.isFetching, picked?.id]);
   const select = (reportId: string, focus = false) => {
-    setPickAfterPageLoad(null);
     setFocusReport(focus ? reportId : null);
-    setParams({ report: reportId });
+    // Until the page lands, drop its pick now so the landing can't override this choice.
+    if (!landed) setPickAfterPageLoad(null);
+    startTransition(() => {
+      setPickAfterPageLoad(null);
+      setParams({ report: reportId });
+    });
   };
   const index = items.findIndex((item) => item.id === id);
-  const position = index >= 0 ? offset + index + 1 : null;
-  const firstOnPage = position === null ? offset === 0 : position <= 1;
+  const position = index >= 0 ? shownOffset + index + 1 : null;
+  const firstOnPage = position === null ? shownOffset === 0 : position <= 1;
   const lastOnPage =
     position === null
-      ? offset + UPGRADE_REPORTS_PAGE_SIZE >= total
+      ? shownOffset + UPGRADE_REPORTS_PAGE_SIZE >= total
       : position >= total;
   const step = (by: -1 | 1) => {
-    if (history.isFetching) return;
+    if (history.isFetching || (by < 0 ? firstOnPage : lastOnPage)) return;
     const next = items[index + by];
     if (next) return select(next.id);
-    setOffset(offset + by * UPGRADE_REPORTS_PAGE_SIZE);
-    setPickAfterPageLoad(by < 0 ? "last" : "first");
+    startTransition(() => {
+      setOffset(offset + by * UPGRADE_REPORTS_PAGE_SIZE);
+      setPickAfterPageLoad(by < 0 ? "last" : "first");
+    });
   };
   const importLink = (label: string) => (
     <Button
@@ -137,11 +150,12 @@ function UpgradeReports() {
           </div>
           {items.length > 0 && (
             <div className="flex items-center gap-2">
+              {/* aria-disabled at either end: native disabled drops the pressed button's focus. */}
               <Button
                 variant="outline"
                 size="sm"
                 aria-label={t("settings.upgrade.previousReport")}
-                disabled={firstOnPage}
+                aria-disabled={firstOnPage}
                 onClick={() => step(-1)}
                 ignoreTitleCase
               >
@@ -156,7 +170,7 @@ function UpgradeReports() {
                 variant="outline"
                 size="sm"
                 aria-label={t("settings.upgrade.nextReport")}
-                disabled={lastOnPage}
+                aria-disabled={lastOnPage}
                 onClick={() => step(1)}
                 ignoreTitleCase
               >

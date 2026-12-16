@@ -1,11 +1,13 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useState } from "react";
 import Markdown from "react-markdown";
-import rehypeMathjax from "rehype-mathjax/browser";
-import remarkGfm from "remark-gfm";
 import SimplifiedCodeTabComponent from "@/components/core/codeTabsComponent";
 import type { JSONValue } from "@/types/chat";
 import { extractLanguage, isCodeBlock } from "@/utils/codeBlockUtils";
+import {
+  rehypeKatexPlugin,
+  useChatRemarkPlugins,
+} from "@/utils/markdownMathPlugins";
 import { cn } from "@/utils/utils";
 import { ToolSection } from "./ToolSection";
 import {
@@ -22,6 +24,7 @@ import {
  * Extracted from ContentDisplay so the tabbed envelope visualizer can
  * reuse the same routing for whichever value lives behind a tab. */
 function FormattedOutput({ value }: { value: JSONValue }) {
+  const chatRemarkPlugins = useChatRemarkPlugins();
   if (value === null || value === undefined) return null;
 
   if (typeof value === "string") {
@@ -30,8 +33,8 @@ function FormattedOutput({ value }: { value: JSONValue }) {
     }
     return (
       <Markdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeMathjax]}
+        remarkPlugins={chatRemarkPlugins}
+        rehypePlugins={[rehypeKatexPlugin]}
         className="markdown prose max-w-full text-sm font-normal dark:prose-invert"
         components={{
           pre({ node, ...props }) {

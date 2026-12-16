@@ -259,6 +259,10 @@ def _lfx_series_admission(specifier: str, lfx_version: str) -> bool | None:
                 return False
             known = False
             continue
+        if op == "<" and bound[3:] == (0, 0):
+            # PEP 440: <V excludes V's own pre-releases unless V is one, so installers read <1.15.0 as
+            # <1.15.0.dev0 and no 1.15 nightly or RC satisfies it.
+            bound = (*bound[:3], -4, 0)
         if (
             (op in {">=", ">"} and bound >= series_end)
             or (op == "<" and bound <= series_start)
@@ -771,6 +775,22 @@ def _replace_bundle_floor(content: str, bundle_name: str, version: str) -> str:
             f"{bundle_name} {version}: could not update a bounded >= dependency in pyproject.toml; add one explicitly"
         )
     return updated
+
+
+def prepare_lfx_bundle_extras(*, base_dir: Path = BASE_DIR) -> None:
+    """Allow preview bundles only when building a preview LFX wheel."""
+    manifest = base_dir / "src" / "lfx" / "pyproject.toml"
+    content = manifest.read_text(encoding="utf-8")
+    project = tomllib.loads(content)["project"]
+    if parse_version(project["version"])[3] == 0:
+        return
+
+    for extra in ("toolguard", "bundles"):
+        (requirement,) = project["optional-dependencies"][extra]
+        name, specifier = _requirement_parts(requirement)
+        floor = specifier.removeprefix(">=").split(",", 1)[0]
+        content = _replace_bundle_floor(content, name, restamp_version(floor, ".dev0"))
+    manifest.write_text(content, encoding="utf-8")
 
 
 def _toml_string_spans(content: str) -> Iterable[tuple[int, int]]:
@@ -1403,6 +1423,8 @@ def build_parser() -> argparse.ArgumentParser:
     restamp.add_argument("--lfx-version", required=True)
     restamp.add_argument("--output", type=Path)
 
+    subparsers.add_parser("prepare-lfx-extras", help="adjust bundle requirements for a preview LFX wheel")
+
     artifacts = subparsers.add_parser("artifacts", help="dry-run a content-aware public-index artifact plan")
     artifacts.add_argument("wheels", nargs="+")
     artifacts.add_argument("--output", type=Path)
@@ -1451,6 +1473,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 PyPIClient(),
             )
             _write_json(_version_payload(version_plan), args.output)
+            return 0
+
+        if args.command == "prepare-lfx-extras":
+            prepare_lfx_bundle_extras()
             return 0
 
         paths = _glob_wheels(args.wheels)

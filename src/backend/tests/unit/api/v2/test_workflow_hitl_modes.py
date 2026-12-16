@@ -312,3 +312,17 @@ async def test_public_run_is_refused_when_human_input_is_inside_a_group(client: 
     assert response.status_code == codes.BAD_REQUEST, response.text
     assert "Human-in-the-Loop" in response.json()["detail"]
     assert await _branch_message_count() == before
+
+
+def test_pending_created_at_carries_a_utc_offset_for_a_naive_timestamp():
+    """SQLite returns created_timestamp without tzinfo; the pending list must still say it is UTC."""
+    from datetime import datetime, timedelta, timezone
+
+    from langflow.api.v2.hitl import utc_isoformat
+
+    naive = datetime(2026, 12, 4, 13, 24, 59, 584217)  # noqa: DTZ001 - naive, as SQLite returns it
+    assert utc_isoformat(naive) == "2026-12-04T13:24:59.584217+00:00"
+    # PostgreSQL returns the session's time zone; the API still answers in UTC.
+    aware = datetime(2026, 12, 4, 10, 24, 59, tzinfo=timezone(timedelta(hours=-3)))
+    assert utc_isoformat(aware) == "2026-12-04T13:24:59+00:00"
+    assert utc_isoformat(None) is None
