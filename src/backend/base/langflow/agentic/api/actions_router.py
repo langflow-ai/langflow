@@ -52,7 +52,8 @@ async def schedule_flow_action(body: ScheduleFlowRequest, request: Request) -> d
     from lfx.mcp.tools.automation import schedule_flow
 
     try:
-        async with _workspace_client(request):
+        # The person clicked this in the Assistant: the canvas must not show an outside agent at work.
+        async with _workspace_client(request, post_events=False):
             return await schedule_flow(
                 str(body.flow_id), cron=body.cron, interval_minutes=body.interval_minutes, timezone=body.timezone
             )

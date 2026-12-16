@@ -95,7 +95,7 @@ _HTTP_INSTRUCTIONS = (
 server: Server = Server("langflow-mcp", version=server_version(), instructions=_HTTP_INSTRUCTIONS)
 
 
-async def _loopback_client(request: Request) -> LangflowClient:
+async def _loopback_client(request: Request, *, post_events: bool = True) -> LangflowClient:
     """Build a REST client using the same credentials as MCP authentication.
 
     Tokens (Bearer, cookie, or external) take precedence over API keys, and
@@ -146,6 +146,7 @@ async def _loopback_client(request: Request) -> LangflowClient:
         use_env_api_key=False,
         use_env_proxies=False,
         pinned_ips={pin_host_for_url(str(server_url)): [host]},
+        post_events=post_events,
     )
 
 

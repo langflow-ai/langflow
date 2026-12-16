@@ -185,6 +185,11 @@ test.describe("Assistant action cards", { tag: ["@release"] }, () => {
     expect(
       (await triggers.json()).map((t: { state: string }) => t.state),
     ).toEqual(["active"]);
+    // The person clicked it in the Assistant, so the canvas must not show an outside agent at work.
+    const events = await page.request.get(
+      `/api/v1/flows/${openFlowId(page)}/events?since=0`,
+    );
+    expect((await events.json()).events).toEqual([]);
     await page.getByTestId("assistant-button").click();
     await expect(card).toContainText("Done");
     await expect(card.getByRole("button", { name: /^schedule$/i })).toHaveCount(

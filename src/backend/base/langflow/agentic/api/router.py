@@ -371,7 +371,7 @@ async def assist(
 
 
 @contextlib.asynccontextmanager
-async def _workspace_client(http_request: Request) -> AsyncGenerator[None]:
+async def _workspace_client(http_request: Request, *, post_events: bool = True) -> AsyncGenerator[None]:
     """Bind a REST client with the caller's own credentials for the assistant's workspace tools.
 
     Those tools call the REST API in loopback, like the MCP HTTP mount, so the
@@ -381,7 +381,7 @@ async def _workspace_client(http_request: Request) -> AsyncGenerator[None]:
 
     from langflow.api.v1.agentic_mcp import _loopback_client
 
-    client = await _loopback_client(http_request)
+    client = await _loopback_client(http_request, post_events=post_events)
     try:
         async with client_scope(client):
             yield

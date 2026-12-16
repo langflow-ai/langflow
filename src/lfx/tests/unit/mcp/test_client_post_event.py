@@ -34,3 +34,12 @@ class TestPostEvent:
             for exc in [RuntimeError("500"), ConnectionError("refused"), TimeoutError("timeout")]:
                 mock_post.side_effect = exc
                 await client.post_event("flow-123", "component_added")  # should not raise
+
+    async def test_a_client_built_without_flow_events_posts_none(self):
+        quiet = LangflowClient(
+            server_url="http://localhost:7860", api_key="test-key", post_events=False
+        )  # pragma: allowlist secret
+        with patch.object(quiet, "post", new_callable=AsyncMock) as mock_post:
+            await quiet.post_event("flow-123", "component_added", "Added OpenAI")
+
+        mock_post.assert_not_called()

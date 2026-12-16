@@ -100,6 +100,7 @@ class LangflowClient:
         use_env_proxies: bool = True,
         pinned_ips: dict[str, list[str]] | None = None,
         auth_headers: dict[str, str] | None = None,
+        post_events: bool = True,
     ):
         self.server_url = (server_url or os.environ.get("LANGFLOW_SERVER_URL", "http://localhost:7860")).rstrip("/")
         # HTTP mounts must not substitute process credentials for their caller.
@@ -112,6 +113,8 @@ class LangflowClient:
         self._pinned_ips = {host: list(addresses) for host, addresses in (pinned_ips or {}).items()}
         self._http: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
+        # Flow events tell an open canvas that an outside agent is editing; a person's own action sends none.
+        self._post_events = post_events
 
     async def _client(self) -> httpx.AsyncClient:
         async with self._lock:
@@ -357,6 +360,8 @@ class LangflowClient:
 
     async def post_event(self, flow_id: str, event_type: str, summary: str = "") -> None:
         """Post an event to the flow events queue. Best-effort -- does not raise on failure."""
+        if not self._post_events:
+            return
         try:
             await self.post(f"/flows/{flow_id}/events", json_data={"type": event_type, "summary": summary})
         except Exception:  # noqa: BLE001

@@ -18,8 +18,8 @@ def in_process_loopback(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) ->
 
     real_loopback = agentic_mcp._loopback_client
 
-    async def loopback(request):
-        langflow = await real_loopback(request)
+    async def loopback(request, **kwargs):
+        langflow = await real_loopback(request, **kwargs)
         langflow._http = httpx.AsyncClient(transport=client._transport, base_url=client.base_url)
         return langflow
 
@@ -56,6 +56,17 @@ async def test_approving_the_card_adds_and_turns_on_the_schedule(client: AsyncCl
     assert body["component_id"] in await _schedule_nodes(client, logged_in_headers, flow_id)
     triggers = (await client.get("api/v1/triggers", params={"flow_id": flow_id}, headers=logged_in_headers)).json()
     assert [t["state"] for t in triggers] == ["active"]
+
+
+@pytest.mark.usefixtures("in_process_loopback")
+async def test_a_schedule_from_the_card_does_not_show_an_outside_agent_at_work(client: AsyncClient, logged_in_headers):
+    flow_id = await _new_flow(client, logged_in_headers)
+
+    response = await client.post(SCHEDULE, json={"flow_id": flow_id, "interval_minutes": 60}, headers=logged_in_headers)
+
+    assert response.status_code == 200, response.text
+    events = await client.get(f"api/v1/flows/{flow_id}/events", params={"since": 0}, headers=logged_in_headers)
+    assert events.json()["events"] == []
 
 
 @pytest.mark.usefixtures("in_process_loopback")
