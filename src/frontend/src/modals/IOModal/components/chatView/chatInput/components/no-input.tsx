@@ -28,11 +28,10 @@ const NoInputView: React.FC<NoInputViewProps> = ({
           <Button
             data-testid="button-send"
             className="font-semibold"
-            onClick={async () => {
-              await sendMessage({
-                repeat: 1,
-              });
-            }}
+            onClick={() =>
+              // The hook already shows a refused run's reason in the chat.
+              sendMessage({ repeat: 1 }).catch(() => {})
+            }
           >
             {t("playground.runFlow")}
           </Button>

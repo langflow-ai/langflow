@@ -329,7 +329,8 @@ export default function IOModal({
       disable={disable}
       type={isPlayground ? "full-screen" : undefined}
       ariaLabel="Playground"
-      onSubmit={async () => await sendMessage({ repeat: 1 })}
+      // The hook already shows a refused run's reason in the chat.
+      onSubmit={() => sendMessage({ repeat: 1 }).catch(() => {})}
       size="x-large"
       className="!rounded-[12px] p-0"
     >
