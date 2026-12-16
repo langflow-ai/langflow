@@ -2076,7 +2076,7 @@ export function expandGroupNode(
     }
   });
   outputs?.forEach((output) => {
-    const nodeIndex = gNodes.findIndex((n) => n.id === output.proxy!.id);
+    const nodeIndex = gNodes.findIndex((n) => n.id === output.proxy?.id);
     if (nodeIndex !== -1) {
       const node = gNodes[nodeIndex];
       if (node.type === "genericNode") {
@@ -2116,14 +2116,29 @@ export function expandGroupNode(
         source.id = child.id;
         source.name = proxy.name;
         source.dataType = child.data.type;
+        // A group can switch the connected output while the child is hidden.
+        const choices =
+          child.data.node.outputs?.filter((o) => !o.group_outputs) ?? [];
+        const active = choices.find((o) => o.name === source.name);
+        if (active && choices.length > 1) {
+          child.data.selected_output = active.name;
+          for (const choice of choices) {
+            choice.selected =
+              choice === active
+                ? (source.output_types[0] ?? active.types[0])
+                : undefined;
+          }
+        }
       }
     }
     return withHandles(edge, source, target);
   });
-  setNodesAndEdges(
-    [...outerNodes.filter((n) => n.id !== id), ...gNodes],
-    [...outerEdges, ...gEdges],
-  );
+  const nodes = [...outerNodes.filter((n) => n.id !== id), ...gNodes];
+  const edges = [...outerEdges, ...gEdges];
+  // The store cleans edges before autosaving. Keep the group if any would be lost.
+  const checked = cleanEdges(nodes, edges);
+  if (checked.edges.length !== edges.length) return checked.brokenEdges;
+  setNodesAndEdges(nodes, edges);
 }
 
 export function getGroupStatus(

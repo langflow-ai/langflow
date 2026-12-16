@@ -134,4 +134,74 @@ describe("connections across a group", () => {
     expect(grouped.brokenEdges[0].target.displayName).toBe("out");
     expect(a.id).toBe("a");
   });
+
+  it.each([false, true])(
+    "restores the connected output after changing the group selection (group_outputs: %s)",
+    (independent) => {
+      const grouped = groupSelection(selection, nodes, edges, "Group");
+      const group = grouped.nodes[2] as GenericNodeType;
+      const { flow, template, outputs } = group.data.node;
+      const child = flow!.data!.nodes[1] as GenericNodeType;
+      const first = child.data.node.outputs![0];
+      child.data.selected_output = first.name;
+      first.group_outputs = independent;
+      child.data.node.outputs!.push({
+        ...first,
+        name: "other",
+        selected: independent ? "Message" : undefined,
+      });
+      const next = {
+        ...outputs![0],
+        name: child.id + "_other",
+        proxy: { ...outputs![0].proxy!, name: "other" },
+        group_outputs: independent,
+      };
+      outputs![0].selected = independent ? "Message" : undefined;
+      outputs!.push(next);
+      const outgoing = grouped.edges[1];
+      outgoing.data!.sourceHandle.name = next.name;
+      outgoing.sourceHandle = scapedJSONStringfy(outgoing.data!.sourceHandle);
+      useFlowStore.setState({ nodes: grouped.nodes, edges: grouped.edges });
+      expandGroupNode(
+        group.id,
+        flow!,
+        template,
+        initial.setNodesAndEdges,
+        outputs,
+      );
+      const state = useFlowStore.getState();
+      const restored = state.nodes.at(-1) as GenericNodeType;
+      expect(
+        state.edges.find((e) => e.target === output.id)?.data?.sourceHandle
+          .name,
+      ).toBe("other");
+      expect(restored.data.selected_output).toBe(
+        independent ? "message" : "other",
+      );
+      expect(restored.data.node.outputs!.map((o) => o.selected)).toEqual([
+        independent ? "Message" : undefined,
+        "Message",
+      ]);
+    },
+  );
+
+  it("keeps a saved group intact if a hidden input invalidates an internal connection", () => {
+    const grouped = groupSelection(selection, nodes, edges, "Group");
+    const group = grouped.nodes[2] as GenericNodeType;
+    const { flow, template, outputs } = group.data.node;
+    const child = flow!.data!.nodes[1] as GenericNodeType;
+    child.data.node.template.text.show = false;
+    useFlowStore.setState({ nodes: grouped.nodes, edges: grouped.edges });
+    const commit = jest.fn();
+    const rejected = expandGroupNode(
+      group.id,
+      flow!,
+      template,
+      commit,
+      outputs,
+    );
+    expect(commit).not.toHaveBeenCalled();
+    expect(rejected).toHaveLength(1);
+    expect(useFlowStore.getState().nodes).toContain(group);
+  });
 });
