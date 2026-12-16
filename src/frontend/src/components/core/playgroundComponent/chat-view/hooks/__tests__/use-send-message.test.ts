@@ -153,6 +153,67 @@ it("puts a coded refusal into the chat as readable text and keeps the draft", as
   expect(queryClient.getQueryData<Message[]>(messagesKey)).toEqual([]);
 });
 
+it("does not show an unrelated alert raised while the run was pending", async () => {
+  global.fetch = jest.fn().mockImplementation(async () => {
+    useAlertStore
+      .getState()
+      .setErrorData({ title: "Could not delete the session" });
+    // The stream closes without RUN_FINISHED or RUN_ERROR.
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "text/event-stream" },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              `data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "session-1", runId: "run-1" })}\n\n`,
+            ),
+          );
+          controller.close();
+        },
+      }),
+    };
+  });
+  const { result } = renderHook(() =>
+    useSendMessage({ sessionId: "session-1" }),
+  );
+
+  await act(async () => {
+    await expect(
+      result.current.sendMessage({ inputValue: "Keep this draft" }),
+    ).rejects.toThrow("Workflow run ended unexpectedly");
+  });
+
+  expect(usePlaygroundStore.getState().runError?.message).toBe(
+    "Workflow run ended unexpectedly",
+  );
+});
+
+it("does not report an earlier run's failure when buildFlow returns without running", async () => {
+  const realBuildFlow = useFlowStore.getState().buildFlow;
+  // As the editor's conflict guard does: return before buildInfo is reset.
+  useFlowStore.setState({
+    buildFlow: jest.fn().mockResolvedValue(undefined),
+    buildInfo: { success: false, error: ["Earlier failure"] },
+  });
+  const { result } = renderHook(() =>
+    useSendMessage({ sessionId: "session-1" }),
+  );
+
+  try {
+    await act(async () => {
+      await expect(
+        result.current.sendMessage({ inputValue: "Hello" }),
+      ).resolves.toBeUndefined();
+    });
+  } finally {
+    useFlowStore.setState({ buildFlow: realBuildFlow });
+  }
+
+  expect(usePlaygroundStore.getState().runError).toBeNull();
+});
+
 it("maps a coded refusal of the background run request", async () => {
   useFlowStore.setState({
     nodes: [

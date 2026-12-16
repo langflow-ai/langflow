@@ -147,12 +147,62 @@ it("maps a coded refusal and gives the draft back", async () => {
       }),
   });
 
-  await send();
+  const { result } = renderHook(() =>
+    useIOSendMessage({ sessionId: "session-1", chatInputId: "ChatInput-1" }),
+  );
+  // Rejecting lets ChatInput give back the attachments it cleared, not only the text.
+  await act(async () => {
+    await expect(result.current({ repeat: 1 })).rejects.toThrow(
+      "Too many runs in a short time.",
+    );
+  });
 
   expect(usePlaygroundStore.getState().runError?.message).toBe(
     "Too many runs in a short time. Wait a minute, then send your message again.",
   );
   expect(useUtilityStore.getState().chatValueStore).toBe("Hello");
+});
+
+it("does not show an unrelated alert raised while the run was pending", async () => {
+  global.fetch = jest.fn().mockImplementation(async () => {
+    useAlertStore
+      .getState()
+      .setErrorData({ title: "Could not delete the session" });
+    // The stream closes without RUN_FINISHED or RUN_ERROR.
+    return sse([
+      { type: "RUN_STARTED", threadId: "session-1", runId: "run-1" },
+    ]);
+  });
+  const { result } = renderHook(() =>
+    useIOSendMessage({ sessionId: "session-1", chatInputId: "ChatInput-1" }),
+  );
+
+  await act(async () => {
+    await expect(result.current({ repeat: 1 })).rejects.toBeDefined();
+  });
+
+  expect(usePlaygroundStore.getState().runError?.message).toBe(
+    "Workflow run ended unexpectedly",
+  );
+});
+
+it("does not report an earlier run's failure when buildFlow returns without running", async () => {
+  const realBuildFlow = useFlowStore.getState().buildFlow;
+  // As the editor's conflict guard does: return before buildInfo is reset.
+  const buildFlow = jest.fn().mockResolvedValue(undefined);
+  useFlowStore.setState({
+    buildFlow,
+    buildInfo: { success: false, error: ["Earlier failure"] },
+  });
+
+  try {
+    await send();
+  } finally {
+    useFlowStore.setState({ buildFlow: realBuildFlow });
+  }
+
+  expect(buildFlow).toHaveBeenCalledTimes(1);
+  expect(usePlaygroundStore.getState().runError).toBeNull();
 });
 
 it("clears the previous error when the user sends again and the run succeeds", async () => {

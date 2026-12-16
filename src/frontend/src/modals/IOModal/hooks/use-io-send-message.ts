@@ -39,12 +39,22 @@ export const useIOSendMessage = ({
       setChatValue("");
       for (let i = 0; i < repeat; i++) {
         const previousError = useAlertStore.getState().errorData;
-        // The reason as the alert put it, when this run raised one.
-        const alertedReason = () => {
+        // Set again by every run that starts, so an unchanged value is not this send's.
+        const previousBuildInfo = useFlowStore.getState().buildInfo;
+        // The reason as the alert put it, when this run raised one. With
+        // `runError`, only an alert that names it counts: another part of the
+        // app may have raised one while the run was pending.
+        const alertedReason = (runError?: string) => {
           const shown = useAlertStore.getState().errorData;
-          return shown === previousError
-            ? ""
-            : shown.list?.join("\n") || shown.title;
+          if (shown === previousError) return "";
+          if (
+            runError &&
+            shown.title !== runError &&
+            !shown.list?.includes(runError)
+          ) {
+            return "";
+          }
+          return shown.list?.join("\n") || shown.title;
         };
         let accepted = false;
         await buildFlow({
@@ -66,13 +76,19 @@ export const useIOSendMessage = ({
           throw err;
         });
         const { buildInfo } = useFlowStore.getState();
-        if (buildInfo?.success === false && buildInfo.error?.length) {
-          setRunError({
-            flowId,
-            message: alertedReason() || buildInfo.error.join("\n"),
-          });
-          if (!accepted) setChatValue(chatValue);
-          return;
+        if (
+          buildInfo !== previousBuildInfo &&
+          buildInfo?.success === false &&
+          buildInfo.error?.length
+        ) {
+          const message =
+            alertedReason(buildInfo.error[0]) || buildInfo.error.join("\n");
+          setRunError({ flowId, message });
+          if (accepted) return;
+          // Nothing reached the chat: reject so ChatInput gives back the text
+          // and the attachments it already cleared.
+          setChatValue(chatValue);
+          throw new Error(message);
         }
       }
     },

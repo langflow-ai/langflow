@@ -43,7 +43,11 @@ export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
       const actualSession = sessionId ?? flowId;
       usePlaygroundStore.getState().setRunError(null);
       const previousError = useAlertStore.getState().errorData;
+      // Set again by every run that starts, so an unchanged value is not this send's.
+      const previousBuildInfo = useFlowStore.getState().buildInfo;
       let messageAccepted = false;
+      // This run's own failure, when the run itself reported one.
+      let runFailure: string | undefined;
       // Add placeholder user message immediately
       const placeholderId = addUserMessage({
         id: null,
@@ -76,12 +80,14 @@ export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
           // The streaming bridge resolves failed requests. Reject an unsent message so
           // ChatInput restores its draft, while keeping messages the server accepted.
           if (
+            buildInfo !== previousBuildInfo &&
             buildInfo?.success === false &&
             buildInfo.error?.length &&
             !messageAccepted
           ) {
+            runFailure = buildInfo.error[0];
             throw new Error(
-              buildInfo.error?.join("\n") || i18n.t("humanInput.runFailed"),
+              buildInfo.error.join("\n") || i18n.t("humanInput.runFailed"),
             );
           }
           if (messageAccepted) {
@@ -120,11 +126,18 @@ export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
           if (alerts.errorData === previousError) {
             alerts.setErrorData({ title, list: [message] });
           }
-          // Nothing reached the chat, so show the reason there, as the alert put it.
+          // Nothing reached the chat, so show the reason there, as the alert put it,
+          // unless the alert is about something else than this run's own failure.
           const shown = useAlertStore.getState().errorData;
+          const alertIsThisRun =
+            !runFailure ||
+            shown.title === runFailure ||
+            !!shown.list?.includes(runFailure);
           usePlaygroundStore.getState().setRunError({
             flowId: currentFlowId,
-            message: shown.list?.join("\n") || shown.title || message,
+            message: alertIsThisRun
+              ? shown.list?.join("\n") || shown.title || message
+              : (err as Error).message,
           });
           throw err;
         });
