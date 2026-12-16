@@ -5325,6 +5325,26 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "AnySearchSearchComponent",
+      "target": "ext:anysearch:AnySearchSearchComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "AnySearchDirectoryComponent",
+      "target": "ext:anysearch:AnySearchDirectoryComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "AnySearchBatchSearchComponent",
+      "target": "ext:anysearch:AnySearchBatchSearchComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "AnySearchExtractComponent",
+      "target": "ext:anysearch:AnySearchExtractComponent@official",
+      "added_in": "1.15.0"
     }
   ],
   "ambiguous_bare_names": [

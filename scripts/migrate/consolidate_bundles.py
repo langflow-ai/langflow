@@ -50,7 +50,7 @@ MIGRATION_RELEASE = "1.11.0"
 # ``PROVIDER_DEPS`` so re-running the script keeps their extras managed, but the
 # move + migration-discovery steps are skipped for them.
 PRE_CONSOLIDATED_PROVIDERS: frozenset[str] = frozenset(
-    {"figranium", "keenable", "mrscraper", "olostep", "socialscrape"}
+    {"anysearch", "figranium", "keenable", "mrscraper", "olostep", "socialscrape"}
 )
 
 # Shared spec for providers whose components go through langchain_community
@@ -148,6 +148,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "homeassistant": ["requests>=2.32.0"],  # REST via requests; no vendor SDK
     "olivya": [],  # httpx REST only (lfx core)
     "agentql": [],  # httpx REST only (lfx core)
+    "anysearch": [],  # httpx REST only (lfx core); new in 1.15.0, never lived under lfx.components
     "figranium": [],  # httpx REST only (lfx core); new in 1.13.0, never lived under lfx.components
     "keenable": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     "olostep": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
@@ -212,6 +213,9 @@ _OPTIONAL_DEPS_HEADER = (
 # generated ``all-no-torch`` aggregate so it resolves torch-free. Keep in sync with
 # the per-provider extras above: cuga -> cuga, codeagents -> smolagents.
 TORCH_EXTRAS = frozenset({"cuga", "codeagents"})
+
+# Retired extras kept for component compatibility but excluded from the aggregates.
+RETIRED_EXTRAS = frozenset({"chroma"})
 
 # Deprecated aliases for providers that graduated to standalone bundles. They
 # remain installable for compatibility but are intentionally excluded from the
@@ -347,7 +351,7 @@ def move_provider(provider: str, *, apply: bool) -> list[tuple[str, str]]:
 
 def _render_optional_deps(extras: dict[str, list[str]]) -> str:
     keys = sorted(k for k in extras if k not in ("all", "all-no-torch"))
-    aggregate_keys = [key for key in keys if key not in COMPATIBILITY_EXTRAS]
+    aggregate_keys = [key for key in keys if key not in COMPATIBILITY_EXTRAS and key not in RETIRED_EXTRAS]
     lines = ["[project.optional-dependencies]", _OPTIONAL_DEPS_HEADER]
     for key in keys:
         deps = extras[key]
