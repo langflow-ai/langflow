@@ -1,0 +1,61 @@
+---
+title: Pipeworx
+slug: /bundles-pipeworx
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Pipeworx** bundle.
+
+[Pipeworx](https://pipeworx.io) is an open MCP gateway that gives AI agents live data from public sources, such as SEC filings, FDA records, economic statistics, and weather.
+
+Both components work without an API key.
+To raise the anonymous limits, create a key at [pipeworx.io](https://pipeworx.io) and enter it in the **Pipeworx API Key** field, or store it in a [global variable](/configuration-global-variables).
+
+For more information, see the [Pipeworx documentation](https://pipeworx.io/docs).
+
+## Pipeworx Ask
+
+This component asks Pipeworx a plain-language question.
+Pipeworx picks the matching data source, runs it, and returns the answer with the source it came from.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` field holds the answer, and the `data` field holds the full response from Pipeworx.
+
+When the component is used as a [tool](/agents-tools), the agent can set the question.
+
+### Pipeworx Ask parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Pipeworx API Key (`api_key`) | SecretString | Input parameter. Optional. Without a key, the component calls Pipeworx anonymously. |
+| Question (`question`) | String | Input parameter. The question to answer from live data, such as `latest Apple 10-K revenue`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Pipeworx to answer. Default: `90`. |
+
+## Pipeworx Discover Tools
+
+This component searches the Pipeworx tool catalog by keyword.
+
+It returns the results as a [`Table`](/data-types#table), with one row per tool.
+Each row has the tool's `name`, `pack`, `description`, and `inputSchema`.
+
+### Pipeworx Discover Tools parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Pipeworx API Key (`api_key`) | SecretString | Input parameter. Optional. Without a key, the component calls Pipeworx anonymously. |
+| Search Query (`query`) | String | Input parameter. What you need a tool for, such as `weather forecast`. |
+| Limit (`limit`) | Integer | Input parameter. The number of tools to return, from 1 to 50. Default: `10`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Pipeworx to answer. Default: `30`. |
+
+## See also
+
+* [**Web Search** component](/web-search)

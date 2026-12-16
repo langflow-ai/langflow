@@ -150,6 +150,13 @@ def test_root_registers_each_provider_at_official(tmp_path: Path) -> None:
             },
         ),
         (
+            "pipeworx",
+            {
+                "PipeworxAskComponent",
+                "PipeworxDiscoverToolsComponent",
+            },
+        ),
+        (
             "olostep",
             {
                 "OlostepAnswerComponent",
