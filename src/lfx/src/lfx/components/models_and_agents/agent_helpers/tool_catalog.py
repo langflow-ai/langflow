@@ -94,7 +94,8 @@ async def _resolve_settings(component: Component, row: dict, label: str) -> dict
     from lfx.run._defaults import resolve_fallback_to_env_vars
 
     inputs = {i.name: i for i in component.inputs if i.name and not getattr(i, "tool_mode", False)}
-    settings = row.get("settings") if isinstance(row.get("settings"), dict) else {}
+    raw_settings = row.get("settings")
+    settings = raw_settings if isinstance(raw_settings, dict) else {}
     # A nulled setting (a scrubbed run, a variable that resolved to nothing) is not provided, as on a node.
     params = {key: value for key, value in settings.items() if key in inputs and value is not None}
     listed = row.get("settings_load_from_db")

@@ -224,6 +224,12 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Agent tool catalog input (2026-12-16).** `ToolCatalogInput` (field type
+  `tool_catalog`, `FieldTypes.TOOL_CATALOG`) is added to `lfx.inputs` and
+  `lfx.io`. It holds the tools attached to an Agent without canvas nodes, one
+  row per component copy. Existing inputs are unchanged, so
+  `BUNDLE_API_VERSION` remains `1`.
+
 - **Rejected token on a credential lease (2026-12-07).**
   `CredentialLease.get_token_after_auth_error()` now reports the token named in
   `rejected_token` to the resolver. It reported the lease's cached token before,
