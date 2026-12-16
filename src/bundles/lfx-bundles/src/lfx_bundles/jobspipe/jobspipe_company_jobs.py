@@ -121,7 +121,8 @@ class JobsPipeCompanyJobsComponent(Component):
             return [Data(data={"error": str(exc), "text": str(exc)})]
 
         data = [
-            Data(data={**job, "text": f"{job.get('job_title', '')} at {job.get('company', '')}".strip()}) for job in jobs
+            Data(data={**job, "text": f"{job.get('job_title', '')} at {job.get('company', '')}".strip()})
+            for job in jobs
         ]
         remaining = metadata.get("credits_remaining")
         self.status = f"Found {len(data)} jobs." + (f" {remaining} credits remaining." if remaining is not None else "")
