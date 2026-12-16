@@ -2,6 +2,14 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { useShortcutsStore } from "@/stores/shortcuts";
 import isWrappedWithClass from "../../PageComponent/utils/is-wrapped-with-class";
 
+// The code shortcut is Space by default, which a focused control needs for itself
+// (a switch toggles on it), so the shortcut only applies when focus is elsewhere.
+const FOCUSED_CONTROL_SELECTOR =
+  "button, a[href], input, select, textarea, [contenteditable], [role='switch'], [role='checkbox'], [role='button']";
+
+const isFocusedControl = (e: KeyboardEvent): boolean =>
+  e.target instanceof Element && !!e.target.closest(FOCUSED_CONTROL_SELECTOR);
+
 export default function useShortcuts({
   showOverrideModal,
   advancedSurfaceOpen,
@@ -123,7 +131,10 @@ export default function useShortcuts({
   useHotkeys(minimize, handleMinimizeWShortcut, { preventDefault: true });
   useHotkeys(group, handleGroupWShortcut, { preventDefault: true });
   useHotkeys(componentShare, handleShareWShortcut, { preventDefault: true });
-  useHotkeys(code, handleCodeWShortcut, { preventDefault: true });
+  useHotkeys(code, handleCodeWShortcut, {
+    preventDefault: true,
+    ignoreEventWhen: isFocusedControl,
+  });
   useHotkeys(advancedSettings, handleAdvancedWShortcut, {
     preventDefault: true,
   });
