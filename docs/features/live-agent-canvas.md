@@ -25,11 +25,11 @@ The logic lives in `useAgentLiveRefresh` (`src/frontend/src/hooks/flows/use-agen
 On any signed-in page, Langflow tells the person when an outside agent finished its work on one of their flows: "The agent finished its work on "<flow name>"". The notice does not name the agent. The flow list refreshes at the same time, so a flow the agent created shows up without a reload.
 
 - Each `POST /api/v1/flows/{flow_id}/events` records the user who sent it, in a `user_id` column of the event store. A store written by an older version gets the column when the service starts. Two workers that add it at the same time are fine.
-- Work on a flow ends with a `flow_settled` event (`notify_done`, `create_flow_from_spec`, `update_flow_from_spec`, `restore_flow_version`), or 10 seconds after the last event.
-- `GET /api/v1/flows/events/finished?since=<server time>` returns `{flows: [{id, name, finished_at}], now}` for the current user. Without `since`, it returns only `now`, so a page that opens never announces older work. The name comes only from flows the user owns; other flows get `name: null` and a notice without a name.
+- Work on a flow ends with a `flow_settled` event (`notify_done`, `create_flow_from_spec`, `update_flow_from_spec`, `restore_flow_version`), or 30 seconds after the last event. The canvas settles after 10 seconds, but a model can pause that long between two calls, so the notice waits longer.
+- `GET /api/v1/flows/events/finished?since=<server time>` returns `{flows: [{id, name, finished_at}], now}` for the current user. Without `since`, it returns only `now`, so a page that opens announces nothing older than a few seconds. `now` trails the server clock by 10 seconds, because an event can commit up to the store's busy timeout after its timestamp; the page drops ends it has already shown. A flow that no longer exists is left out: `create_flow_from_spec` deletes the flow when it fails, after posting `flow_settled`. The name comes only from flows the user owns; other flows get `name: null` and a notice without a name.
 - `useAgentFinishedNotices` (`src/frontend/src/hooks/flows/use-agent-finished-notices.ts`), mounted in `AppAuthenticatedPage`, polls that route every 5 seconds while the tab is visible. It skips the flow open on screen, whose canvas already shows a summary toast. It shows one notice per finished flow.
 
-Measured with `lfx-mcp`: with the flow list open, `create_flow_from_spec` showed the notice and the new flow in the list about 5 seconds later. A single `add_component` with no `notify_done` showed the notice 14 seconds later: 10 seconds of quiet plus the next poll.
+Measured with `lfx-mcp`: with the flow list open, `create_flow_from_spec` showed the notice and the new flow in the list about 5 seconds later. An edit with no `notify_done` is announced 30 to 35 seconds later: 30 seconds of quiet plus the next poll.
 
 ## Cost
 

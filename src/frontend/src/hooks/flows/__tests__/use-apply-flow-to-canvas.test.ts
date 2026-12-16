@@ -114,6 +114,17 @@ describe("useApplyFlowToCanvas", () => {
     expect(useFlowStore.getState().fitViewRequest.id).toBe(0);
   });
 
+  it("should skip the model refresh when the caller opts out", () => {
+    const { result } = renderHook(() => useApplyFlowToCanvas());
+
+    act(() => {
+      result.current(makeFlow(), { fitView: false, refreshModels: false });
+    });
+
+    expect(setCurrentFlowMock).toHaveBeenCalledTimes(1);
+    expect(refreshAllModelInputsMock).not.toHaveBeenCalled();
+  });
+
   it("should not touch the canvas when processFlows destroys every node", () => {
     const { processFlows } = jest.requireMock("@/utils/reactflowUtils");
     processFlows.mockImplementationOnce((flows: FlowType[]) => {

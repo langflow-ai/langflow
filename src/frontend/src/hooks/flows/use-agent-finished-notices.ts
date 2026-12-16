@@ -6,6 +6,7 @@ import i18n from "@/i18n";
 import useAlertStore from "@/stores/alertStore";
 
 const POLL_INTERVAL = 5000;
+const SHOWN_MEMORY_SECONDS = 120;
 
 type FinishedFlow = { id: string; name: string | null; finished_at: number };
 type FinishedFlowsResponse = { flows: FinishedFlow[]; now: number };
@@ -29,17 +30,31 @@ export function useAgentFinishedNotices(): void {
     let cursor: number | null = null;
     let polling = false;
     let stopped = false;
+    // The cursor trails the server clock, so a recent end can come back.
+    const shown = new Map<string, number>();
+
+    const unseen = (flows: FinishedFlow[], now: number) => {
+      for (const [key, finishedAt] of shown) {
+        if (finishedAt < now - SHOWN_MEMORY_SECONDS) shown.delete(key);
+      }
+      return flows.filter((flow) => {
+        const key = `${flow.id}:${flow.finished_at}`;
+        if (shown.has(key)) return false;
+        shown.set(key, flow.finished_at);
+        return true;
+      });
+    };
 
     const announce = (flows: FinishedFlow[]) => {
-      const shown = flows.filter((flow) => !isOpenOnScreen(flow.id));
-      for (const flow of shown) {
+      const elsewhere = flows.filter((flow) => !isOpenOnScreen(flow.id));
+      for (const flow of elsewhere) {
         if (flow.name) {
           setSuccessData({
             title: i18n.t("agentActivity.finishedOn", { name: flow.name }),
           });
         }
       }
-      if (shown.some((flow) => !flow.name)) {
+      if (elsewhere.some((flow) => !flow.name)) {
         setSuccessData({ title: i18n.t("agentActivity.finished") });
       }
     };
@@ -54,11 +69,12 @@ export function useAgentFinishedNotices(): void {
         );
         if (stopped) return;
         cursor = data.now;
-        if (data.flows.length === 0) return;
+        const fresh = unseen(data.flows, data.now);
+        if (fresh.length === 0) return;
         queryClientRef.current.invalidateQueries({
           queryKey: ["useGetFolder"],
         });
-        announce(data.flows);
+        announce(fresh);
       } catch (error) {
         console.warn(
           "[useAgentFinishedNotices] Poll failed (will retry):",

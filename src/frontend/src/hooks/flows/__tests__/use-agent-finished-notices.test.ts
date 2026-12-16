@@ -153,6 +153,21 @@ describe("useAgentFinishedNotices", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["useGetFolder"] });
   });
 
+  it("announces an end once when the server sends it again", async () => {
+    const done = { id: "f1", name: "Chat Flow", finished_at: 103 };
+    apiGetMock
+      .mockResolvedValueOnce(reply(100))
+      .mockResolvedValueOnce(reply(105, [done]))
+      .mockResolvedValueOnce(reply(110, [done]));
+    const { invalidate } = mount();
+    await act(async () => {});
+    await nextPoll();
+    await nextPoll();
+
+    expect(setSuccessDataMock).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
   it("does not ask while the tab is hidden", async () => {
     Object.defineProperty(document, "visibilityState", {
       configurable: true,

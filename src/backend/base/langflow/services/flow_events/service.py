@@ -66,6 +66,12 @@ class FlowEventsService(Service):
 
     TTL_SECONDS: float = 60.0
     SETTLE_TIMEOUT: float = 10.0
+    # A finish notice waits longer than the canvas settle, so a model that pauses
+    # mid-run is not announced as done.
+    NOTICE_QUIET_SECONDS: float = 30.0
+    # An event can commit up to the busy timeout after its timestamp, so the
+    # finished-work cursor trails the clock; callers drop repeats.
+    CURSOR_GRACE_SECONDS: float = 10.0
     MAX_EVENTS_PER_FLOW: int = 1000
 
     _VALID_EVENT_TYPES: frozenset[str] = frozenset(get_args(FLOW_EVENT_TYPES))
@@ -185,10 +191,11 @@ class FlowEventsService(Service):
         return after, settled
 
     def finished_since(self, user_id: str, since: float) -> tuple[list[FinishedWork], float]:
-        """Return the flows where this user's agent finished after `since`, and the current time.
+        """Return the flows where this user's agent finished after `since`, and the next cursor.
 
-        Work on a flow ends with a flow_settled event, or SETTLE_TIMEOUT seconds
-        after its last event. Pass the returned time as the next `since`.
+        Work on a flow ends with a flow_settled event, or NOTICE_QUIET_SECONDS
+        after its last event. Pass the returned cursor as the next `since`; it
+        trails the clock, so a recent end can be returned twice.
         """
         now = time.time()
         with self._lock:
@@ -208,10 +215,10 @@ class FlowEventsService(Service):
 
         finished = []
         for flow_id, (ts, event_type) in last_by_flow.items():
-            finished_at = ts if event_type == "flow_settled" else ts + self.SETTLE_TIMEOUT
+            finished_at = ts if event_type == "flow_settled" else ts + self.NOTICE_QUIET_SECONDS
             if since < finished_at <= now:
                 finished.append(FinishedWork(flow_id=flow_id, finished_at=finished_at))
-        return finished, now
+        return finished, now - self.CURSOR_GRACE_SECONDS
 
     async def teardown(self) -> None:
         with self._lock:

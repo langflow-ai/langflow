@@ -376,3 +376,15 @@ async def test_finished_work_never_names_a_flow_the_user_does_not_own(
     finally:
         async with session_scope() as session:
             await session.delete(await session.get(Flow, UUID(flow_id)))
+
+
+async def test_finished_work_skips_a_flow_that_no_longer_exists(client: AsyncClient, logged_in_headers, active_user):
+    # create_flow_from_spec deletes the flow when it fails, after posting flow_settled.
+    deleted_flow_id = "0b6c3f5e-7a51-4d6e-9c1f-2f7d8e9a1b2c"
+    get_flow_events_service().append(
+        deleted_flow_id, "flow_settled", "Failed, rolling back", user_id=str(active_user.id)
+    )
+
+    response = await client.get("api/v1/flows/events/finished", params={"since": 0.0}, headers=logged_in_headers)
+
+    assert deleted_flow_id not in [f["id"] for f in response.json()["flows"]]

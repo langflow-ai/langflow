@@ -32,7 +32,10 @@ export function useAgentLiveRefresh(
       .then((response) => {
         if (controller.signal.aborted) return;
         if (useFlowsManagerStore.getState().currentFlowId !== flowId) return;
-        applyFlowToCanvas(response.data, { fitView: false });
+        applyFlowToCanvas(response.data, {
+          fitView: false,
+          refreshModels: false,
+        });
       })
       .catch((error) => {
         if (error?.name === "CanceledError") return;

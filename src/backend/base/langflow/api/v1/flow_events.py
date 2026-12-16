@@ -41,7 +41,7 @@ class FinishedFlow(BaseModel):
 
 class FinishedFlowsResponse(BaseModel):
     flows: list[FinishedFlow]
-    now: float = Field(description="Server time to pass as the next `since`")
+    now: float = Field(description="Cursor to pass as the next `since`; it trails the server clock")
 
 
 @router.get("/events/finished", response_model=FinishedFlowsResponse)
@@ -54,7 +54,7 @@ async def get_finished_agent_work(
 ) -> FinishedFlowsResponse:
     """List the flows where the current user's agent finished its work since the last call."""
     if since is None:
-        return FinishedFlowsResponse(flows=[], now=time.time())
+        return FinishedFlowsResponse(flows=[], now=time.time() - service.CURSOR_GRACE_SECONDS)
     finished, now = service.finished_since(str(current_user.id), since)
     if not finished:
         return FinishedFlowsResponse(flows=[], now=now)
@@ -65,10 +65,15 @@ async def get_finished_agent_work(
             ids.append(UUID(work.flow_id))
         except ValueError:
             continue
-    rows = await session.exec(select(Flow.id, Flow.name).where(col(Flow.id).in_(ids), Flow.user_id == current_user.id))
-    names = {str(flow_id): name for flow_id, name in rows.all()}
+    rows = await session.exec(select(Flow.id, Flow.name, Flow.user_id).where(col(Flow.id).in_(ids)))
+    # A flow that is gone was rolled back (a failed create); only owned flows are named.
+    names = {str(flow_id): name if owner_id == current_user.id else None for flow_id, name, owner_id in rows.all()}
     return FinishedFlowsResponse(
-        flows=[FinishedFlow(id=w.flow_id, name=names.get(w.flow_id), finished_at=w.finished_at) for w in finished],
+        flows=[
+            FinishedFlow(id=w.flow_id, name=names[w.flow_id], finished_at=w.finished_at)
+            for w in finished
+            if w.flow_id in names
+        ],
         now=now,
     )
 

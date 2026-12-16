@@ -2,6 +2,8 @@ import multiprocessing
 import sqlite3
 import time
 
+import pytest
+from langflow.services.flow_events import service as service_module
 from langflow.services.flow_events.service import FlowEventsService
 
 
@@ -246,34 +248,64 @@ def test_finished_when_the_agent_says_it_is_done(tmp_path):
     svc.append("flow-1", "component_added", "Added OpenAI", user_id="user-1")
     done = svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
 
-    finished, now = svc.finished_since("user-1", 0.0)
+    finished, cursor = svc.finished_since("user-1", 0.0)
 
     assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", done.timestamp)]
-    assert now >= done.timestamp
+    assert cursor <= time.time() - svc.CURSOR_GRACE_SECONDS
 
 
-def test_finished_after_the_agent_goes_quiet(tmp_path):
+class _Clock:
+    def __init__(self, now: float) -> None:
+        self.now = now
+
+    def time(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = _Clock(1_000.0)
+    monkeypatch.setattr(service_module, "time", fake)
+    return fake
+
+
+def test_finished_after_the_agent_goes_quiet(tmp_path, clock):
     svc = FlowEventsService(cache_dir=tmp_path / "cache")
-    svc.SETTLE_TIMEOUT = 0.1
     last = svc.append("flow-1", "component_added", "Added OpenAI", user_id="user-1")
 
+    clock.now += svc.NOTICE_QUIET_SECONDS - 1
     still_working, _ = svc.finished_since("user-1", 0.0)
-    time.sleep(0.15)
+    clock.now += 1
     finished, _ = svc.finished_since("user-1", 0.0)
 
     assert still_working == []
-    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", last.timestamp + 0.1)]
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", last.timestamp + svc.NOTICE_QUIET_SECONDS)]
 
 
-def test_finished_reports_each_end_once(tmp_path):
+def test_a_pause_that_settles_the_canvas_is_not_yet_an_end(tmp_path, clock):
     svc = FlowEventsService(cache_dir=tmp_path / "cache")
-    svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+    svc.append("flow-1", "component_added", "Added OpenAI", user_id="user-1")
 
-    first, cursor = svc.finished_since("user-1", 0.0)
-    again, _ = svc.finished_since("user-1", cursor)
+    clock.now += svc.SETTLE_TIMEOUT + 1
+    _, settled = svc.get_since("flow-1", 0.0)
+    finished, _ = svc.finished_since("user-1", 0.0)
 
-    assert len(first) == 1
-    assert again == []
+    assert settled is True
+    assert finished == []
+
+
+def test_an_end_written_late_is_still_reported(tmp_path, clock):
+    # A worker stamps its event, then waits for the write lock while another
+    # worker answers a poll. The event commits with a time before that poll.
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    _, cursor = svc.finished_since("user-1", 0.0)
+    clock.now -= 2
+    done = svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+    clock.now += 2
+
+    finished, _ = svc.finished_since("user-1", cursor)
+
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", done.timestamp)]
 
 
 def test_new_edits_after_an_end_start_a_new_run(tmp_path):

@@ -79,7 +79,7 @@ describe("useAgentLiveRefresh", () => {
     expect(applyFlowToCanvasMock).toHaveBeenCalledTimes(1);
     expect(applyFlowToCanvasMock).toHaveBeenCalledWith(
       flowResponse("v1").data,
-      { fitView: false },
+      { fitView: false, refreshModels: false },
     );
   });
 
@@ -103,7 +103,7 @@ describe("useAgentLiveRefresh", () => {
     expect(applyFlowToCanvasMock).toHaveBeenCalledTimes(2);
     expect(applyFlowToCanvasMock).toHaveBeenLastCalledWith(
       flowResponse("v2").data,
-      { fitView: false },
+      { fitView: false, refreshModels: false },
     );
   });
 
@@ -163,7 +163,7 @@ describe("useAgentLiveRefresh", () => {
     expect(applyFlowToCanvasMock).toHaveBeenCalledTimes(1);
     expect(applyFlowToCanvasMock).toHaveBeenCalledWith(
       flowResponse("v2").data,
-      { fitView: false },
+      { fitView: false, refreshModels: false },
     );
   });
 
