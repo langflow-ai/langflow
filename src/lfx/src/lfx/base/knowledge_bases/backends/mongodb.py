@@ -73,6 +73,10 @@ WRITE_BATCH_SIZE = 500
 _OUT_OF_DISK_CODE = 14031
 # The server's "document over 16 MB" (BSONObjectTooLarge); pymongo raises DocumentTooLarge when it sees it first.
 _TOO_LARGE_CODE = 10334
+# $vectorSearch looks at this many candidates per result (Atlas recommends 10-20x),
+# capped at Atlas's maximum of 10,000.
+CANDIDATES_PER_RESULT = 20
+MAX_CANDIDATES = 10_000
 # Atlas builds an index in the background. Wait this long on the first upload before writing anyway.
 INDEX_READY_TIMEOUT_S = 60
 
@@ -360,6 +364,74 @@ class MongoDBBackend(BaseVectorStoreBackend):
         logger.error("%s (KB %s)", summary, self.kb_name)
         return BackendConfigurationError(msg)
 
+    def normalize_score(self, score: float) -> float:
+        """Atlas's vectorSearchScore is already higher-is-better (0 to 1 for cosine)."""
+        return float(score)
+
+    async def similarity_search(
+        self,
+        query: str,
+        k: int,
+        *,
+        filter: dict[str, Any] | None = None,  # noqa: A002 — matches the base class
+        with_scores: bool = False,
+    ) -> list[tuple[Document, float]]:
+        """Search with ``$vectorSearch``. Filters on indexed keys run inside the search, others after it."""
+        from langchain_core.documents import Document
+
+        await self.ensure_ready()
+        if self.embedding_function is None:
+            msg = "An embedding function is required to search MongoDB Atlas."
+            raise ValueError(msg)
+        indexed, other = _translate_where(filter or {})
+        vector_field = await self._queryable_vector_field()
+        if vector_field is None or k < 1:
+            return []  # nothing uploaded yet, so there's no index and nothing to find
+        k = min(k, MAX_CANDIDATES)  # Atlas returns at most 10,000 results; a larger k would be refused
+        query_vector = await self.embedding_function.aembed_query(query)
+        if len(query_vector) != vector_field["numDimensions"]:
+            msg = (
+                f"Knowledge base {self.kb_name!r} holds {vector_field['numDimensions']}-dimension embeddings, "
+                f"but the current model makes {len(query_vector)}."
+            )
+            raise BackendConfigurationError(msg)
+        # A filter applied after the search can drop results, so fetch more and trim to k at the end.
+        limit = min(k * CANDIDATES_PER_RESULT, MAX_CANDIDATES) if other else k
+        search: dict[str, Any] = {
+            "index": INDEX_NAME,
+            "path": EMBEDDING_FIELD,
+            "queryVector": list(query_vector),
+            "numCandidates": min(max(limit, k * CANDIDATES_PER_RESULT), MAX_CANDIDATES),
+            "limit": limit,
+        }
+        if indexed:
+            search["filter"] = indexed
+        pipeline = [
+            {"$vectorSearch": search},
+            *([{"$match": other}] if other else []),
+            {"$limit": k},
+            {"$project": {EMBEDDING_FIELD: 0, "score": {"$meta": "vectorSearchScore"}}},
+        ]
+        rows = await (await self._collection().aggregate(pipeline)).to_list()
+        return [
+            (
+                Document(id=r["_id"], page_content=r.get("text", ""), metadata=r.get("metadata", {})),
+                r["score"] if with_scores else 0.0,
+            )
+            for r in rows
+        ]
+
+    async def _queryable_vector_field(self) -> dict[str, Any] | None:
+        """The index's vector field once Atlas can search it. None when there's no index yet."""
+        async for index in await self._collection().list_search_indexes(INDEX_NAME):
+            if not index.get("queryable"):
+                # Atlas builds indexes in the background: say so instead of returning a silent empty result.
+                msg = "MongoDB Atlas is still indexing this knowledge base. Try the search again in a minute."
+                raise RuntimeError(msg)
+            fields = (index.get("latestDefinition") or {}).get("fields", [])
+            return next((f for f in fields if f.get("type") == "vector"), None)
+        return None
+
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored."""
         from langchain_core.documents import Document
@@ -418,3 +490,24 @@ def explain_connection_error(exc: Exception) -> str:
             "server's IP address is on the Atlas Network Access list."
         )
     return "MongoDB Atlas connection failed. See the server log for details."
+
+
+def _translate_where(where: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Split a flat ``{key: value}`` filter into (inside-search filter, after-search ``$match``).
+
+    Keys the index declares (``FILTER_FIELDS``) run inside ``$vectorSearch``. Any other key
+    runs as a ``$match`` after it. Every value must be a plain scalar and every key a plain
+    name, so a caller can't smuggle in an operator like ``{"$ne": None}`` or a dotted path.
+    """
+    indexed: dict[str, Any] = {}
+    other: dict[str, Any] = {}
+    for key, value in where.items():
+        if not isinstance(key, str) or not key or key.startswith("$") or "." in key or "\0" in key:
+            msg = f"Invalid metadata filter key {key!r}."
+            raise ValueError(msg)
+        if value is not None and not isinstance(value, str | int | float | bool):
+            msg = f"Metadata filter {key!r} must be a plain value, not {type(value).__name__}."
+            raise ValueError(msg)
+        # $eq matches the value as a whole, even a string that starts with "$".
+        (indexed if key in FILTER_FIELDS else other)[f"metadata.{key}"] = {"$eq": value}
+    return indexed, other
