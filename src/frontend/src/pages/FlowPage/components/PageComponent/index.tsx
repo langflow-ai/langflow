@@ -45,6 +45,7 @@ import { getURL } from "@/controllers/API/helpers/constants";
 import { useGetBuildsQuery } from "@/controllers/API/queries/_builds";
 import CustomLoader from "@/customization/components/custom-loader";
 import { track } from "@/customization/utils/analytics";
+import { useAgentLiveRefresh } from "@/hooks/flows/use-agent-live-refresh";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useAutoSaveFlow from "@/hooks/flows/use-autosave-flow";
 import { useFlowEvents } from "@/hooks/flows/use-flow-events";
@@ -237,6 +238,7 @@ export default function Page({
   const { isAgentWorking, events, lastSettledAt, clearEvents } = useFlowEvents(
     currentFlowId || undefined,
   );
+  useAgentLiveRefresh(currentFlowId || undefined, isAgentWorking, events);
   const isAssistantProcessing = useAssistantManagerStore(
     (state) => state.isAssistantProcessing,
   );

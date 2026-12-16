@@ -157,7 +157,10 @@ To connect an agent and create a flow on your Langflow server, follow these step
     * List, duplicate, rename, export, and delete flows
     * Create flows from starter projects
     * Batch several tool calls with `$N.field` references between steps
-    * Call `notify_done` when edits are finished so that the Langflow UI refreshes
+    * Call `notify_done` when edits are finished so that the Langflow UI unlocks the canvas right away
+
+    If the flow is open in the Langflow UI, each edit appears on the canvas within a few seconds while the agent works.
+    The canvas stays locked until the agent finishes.
 
 The connected agent can also send the flow building task to Langflow Assistant by calling the `run_assistant` tool.
 The `run_assistant` tool sends one instruction to Langflow Assistant, and Langflow Assistant builds a complete flow by choosing and connecting components.

@@ -57,4 +57,86 @@ test.describe("Flow Agent Events", () => {
       });
     },
   );
+
+  test(
+    "should show each agent edit on the canvas while the agent is still working",
+    { tag: ["@release", "@api"] },
+    async ({ page }) => {
+      let eventPolls = 0;
+      page.on("response", (response) => {
+        if (
+          response.request().method() === "GET" &&
+          /\/flows\/[^/]+\/events/.test(response.url())
+        ) {
+          eventPolls += 1;
+        }
+      });
+
+      await awaitBootstrapTest(page);
+
+      await page.getByTestId("blank-flow").click();
+      await page.waitForSelector('[data-testid="sidebar-search-input"]', {
+        timeout: 30000,
+      });
+
+      const flowIdMatch = page.url().match(/flow\/([a-f0-9-]+)/);
+      expect(flowIdMatch).not.toBeNull();
+      const flowId = flowIdMatch![1];
+
+      // An edit saved while the editor loads would arrive with the load itself;
+      // after the idle poll, only the agent's event can bring it in.
+      await expect
+        .poll(() => eventPolls, { timeout: 15000 })
+        .toBeGreaterThanOrEqual(2);
+
+      // Save a component into the flow the way an outside agent does, then
+      // post the event it sends after each edit.
+      const saved = await page.evaluate(async (fid: string) => {
+        const catalog = await (
+          await fetch("/api/v1/all", { headers: {} })
+        ).json();
+        const template = Object.values(
+          catalog as Record<string, Record<string, unknown>>,
+        )
+          .map((category) => category.ChatOutput)
+          .find(Boolean);
+        const flow = await (
+          await fetch(`/api/v1/flows/${fid}`, { headers: {} })
+        ).json();
+        const node = {
+          id: "ChatOutput-agent1",
+          type: "genericNode",
+          position: { x: 200, y: 200 },
+          data: { id: "ChatOutput-agent1", type: "ChatOutput", node: template },
+        };
+        const patch = await fetch(`/api/v1/flows/${fid}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            data: {
+              ...flow.data,
+              nodes: [...(flow.data?.nodes ?? []), node],
+            },
+          }),
+        });
+        const event = await fetch(`/api/v1/flows/${fid}/events`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "component_added",
+            summary: "Added ChatOutput",
+          }),
+        });
+        return [patch.status, event.status];
+      }, flowId);
+      expect(saved).toEqual([200, 201]);
+
+      // The server calls the work done only after 10 s without events, so a
+      // component that shows up sooner was painted while the agent worked.
+      await expect(page.getByTestId("title-Chat Output")).toBeVisible({
+        timeout: 8000,
+      });
+      await expect(page.getByText("Agent: Added ChatOutput")).toBeVisible();
+    },
+  );
 });
