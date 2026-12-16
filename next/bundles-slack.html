@@ -24,8 +24,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;family=Sora:wght@550;600&amp;display=swap">
 <script>function gtag(){dataLayer.push(arguments)}window.dataLayer=window.dataLayer||[],gtag("consent","default",{ad_storage:"denied",ad_user_data:"denied",ad_personalization:"denied",analytics_storage:"denied"})</script>
 <script>!function(){function e(){if(void 0!==window.truste&&window.truste.cma){var e=window.truste.cma.callApi("getConsent",window.location.href)||{},n=1===e[2],t=1===e[3];gtag("consent","update",{ad_storage:n?"granted":"denied",ad_user_data:n?"granted":"denied",ad_personalization:n?"granted":"denied",analytics_storage:t?"granted":"denied"})}}window.addEventListener&&(window.addEventListener("cm_data_subject_consent_changed",e),window.addEventListener("cm_consent_preferences_set",e)),"complete"===document.readyState?e():window.addEventListener("load",e)}()</script><link rel="stylesheet" href="/assets/css/styles.3382561b.css">
-<script src="/assets/js/runtime~main.7673c1a7.js" defer="defer"></script>
-<script src="/assets/js/main.e3d1d5f0.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.cdd61157.js" defer="defer"></script>
+<script src="/assets/js/main.bb1e27bc.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -148,7 +148,7 @@
 <li class="">In Langflow, go to <strong>Settings</strong> &gt; <strong>Connections</strong> &gt; <strong>Add connection</strong>, choose Slack and <strong>Paste a token</strong>, and paste the app-level token (<code>xapp-</code>). To reply from the flow, add the <strong>Bot User OAuth Token</strong> (<code>xoxb-</code>) the same way, as a second connection.</li>
 <li class="">Choose the app-level token connection on the trigger.</li>
 </ol>
-<p>An app-level token only opens Socket Mode connections. Langflow uses it only in the <a class="" href="/next/deployment-trigger-listeners">trigger listener process</a>, never in a flow, so choosing it on an action component fails. Socket Mode isn&#x27;t available on hosted Langflow.</p>
+<p>An app-level token only opens Socket Mode connections. Langflow uses it only in the <a class="" href="/next/deployment-trigger-listeners">listener</a>, never in a flow, so choosing it on an action component fails.</p>
 <div class="theme-admonition theme-admonition-important admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>important</div><div class="admonitionContent_BuS1"><p>An app-level token is the app&#x27;s whole event stream: every workspace the app is installed in, every conversation it can see. When several people on one Langflow instance each add a token for the same Slack app, Langflow delivers each of the app&#x27;s events to all of their Socket Mode triggers, because Slack spreads an app&#x27;s events across every open connection. Give an app-level token only to people who may read everything the app can see.</p></div></div>
 <h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="allow-background-runs">Allow background runs<a href="#allow-background-runs" class="hash-link" aria-label="Direct link to Allow background runs" title="Direct link to Allow background runs" translate="no">​</a></h4>
 <p>A trigger runs its flow with no one signed in. The connection on the trigger, and every connection the flow uses, must allow that: turn on <strong>Allow background runs</strong> when you add the connection, or on the connection later. Enabling a trigger whose connection doesn&#x27;t allow background runs says so.</p>

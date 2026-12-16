@@ -24,8 +24,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;family=Sora:wght@550;600&amp;display=swap">
 <script>function gtag(){dataLayer.push(arguments)}window.dataLayer=window.dataLayer||[],gtag("consent","default",{ad_storage:"denied",ad_user_data:"denied",ad_personalization:"denied",analytics_storage:"denied"})</script>
 <script>!function(){function e(){if(void 0!==window.truste&&window.truste.cma){var e=window.truste.cma.callApi("getConsent",window.location.href)||{},n=1===e[2],t=1===e[3];gtag("consent","update",{ad_storage:n?"granted":"denied",ad_user_data:n?"granted":"denied",ad_personalization:n?"granted":"denied",analytics_storage:t?"granted":"denied"})}}window.addEventListener&&(window.addEventListener("cm_data_subject_consent_changed",e),window.addEventListener("cm_consent_preferences_set",e)),"complete"===document.readyState?e():window.addEventListener("load",e)}()</script><link rel="stylesheet" href="/assets/css/styles.3382561b.css">
-<script src="/assets/js/runtime~main.7673c1a7.js" defer="defer"></script>
-<script src="/assets/js/main.e3d1d5f0.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.cdd61157.js" defer="defer"></script>
+<script src="/assets/js/main.bb1e27bc.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -110,14 +110,14 @@ Dedicate each bot to one Langflow installation because another application can c
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="polling-without-public-ingress">Polling without public ingress<a href="#polling-without-public-ingress" class="hash-link" aria-label="Direct link to Polling without public ingress" title="Direct link to Polling without public ingress" translate="no">​</a></h3>
 <p>Run <code>langflow listeners</code> alongside the API, or configure <code>LANGFLOW_LISTENERS_MODE=subprocess</code>.
 Use the same database, <code>LANGFLOW_SECRET_KEY</code>, and installed bundle in both processes.
-See <a class="" href="/next/deployment-trigger-listeners">Deploy trigger listeners</a>.</p>
+See <a class="" href="/next/deployment-trigger-listeners">Call an outside provider for events</a>.</p>
 <p>Each poll requests up to 100 updates with a 20-second long-poll timeout.
 The listener then waits around <code>max(LANGFLOW_LISTENER_POLL_INTERVAL_S, 30)</code> seconds with jitter.
 Network failures, rate limits, and processing time can add delay.
 Polling refuses an existing Telegram webhook and never removes it to gain access to the update queue.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="webhooks-with-public-ingress">Webhooks with public ingress<a href="#webhooks-with-public-ingress" class="hash-link" aria-label="Direct link to Webhooks with public ingress" title="Direct link to Webhooks with public ingress" translate="no">​</a></h3>
 <p>Configure <code>LANGFLOW_TRIGGER_INGRESS_ENABLED=true</code> and a public HTTPS <code>LANGFLOW_TRIGGER_INGRESS_ORIGIN</code> on a Telegram-supported port.
-Enable the server&#x27;s trigger workers and follow the <a class="" href="/next/deployment-trigger-webhooks">webhook deployment guide</a>.
+Enable the server&#x27;s trigger workers and follow <a class="" href="/next/deployment-trigger-webhooks">Receive events sent to Langflow</a>.
 Langflow generates the callback URL and webhook secret when it enables the trigger.
 An unrelated existing webhook prevents setup.</p>
 <p>Each delivery must include the matching <code>X-Telegram-Bot-Api-Secret-Token</code> header before its body enters the event ledger.

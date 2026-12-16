@@ -24,8 +24,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;family=Sora:wght@550;600&amp;display=swap">
 <script>function gtag(){dataLayer.push(arguments)}window.dataLayer=window.dataLayer||[],gtag("consent","default",{ad_storage:"denied",ad_user_data:"denied",ad_personalization:"denied",analytics_storage:"denied"})</script>
 <script>!function(){function e(){if(void 0!==window.truste&&window.truste.cma){var e=window.truste.cma.callApi("getConsent",window.location.href)||{},n=1===e[2],t=1===e[3];gtag("consent","update",{ad_storage:n?"granted":"denied",ad_user_data:n?"granted":"denied",ad_personalization:n?"granted":"denied",analytics_storage:t?"granted":"denied"})}}window.addEventListener&&(window.addEventListener("cm_data_subject_consent_changed",e),window.addEventListener("cm_consent_preferences_set",e)),"complete"===document.readyState?e():window.addEventListener("load",e)}()</script><link rel="stylesheet" href="/assets/css/styles.3382561b.css">
-<script src="/assets/js/runtime~main.7673c1a7.js" defer="defer"></script>
-<script src="/assets/js/main.e3d1d5f0.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.cdd61157.js" defer="defer"></script>
+<script src="/assets/js/main.bb1e27bc.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -96,7 +96,7 @@ Opened, closed, and reopened are selected by default.</li>
 <li class="">Enable the trigger.</li>
 </ol>
 <p>Langflow creates the repository webhook for that trigger and stores the signing secret.
-For more information, see <a href="https://docs.github.com/en/webhooks/about-webhooks" target="_blank" rel="noopener noreferrer" class="">About webhooks</a> and <a class="" href="/next/deployment-trigger-webhooks">Receive provider events with trigger webhooks</a>.</p>
+For more information, see <a href="https://docs.github.com/en/webhooks/about-webhooks" target="_blank" rel="noopener noreferrer" class="">About webhooks</a> and <a class="" href="/next/deployment-trigger-webhooks">Receive events sent to Langflow</a>.</p>
 <p><strong>Include Bot Events</strong> is off by default so an update the app writes does not start the flow again.
 Turn it on only when the flow can handle its own updates.</p>
 <p>If GitHub removes or disables the webhook, disable the trigger and enable it again to recreate it.
