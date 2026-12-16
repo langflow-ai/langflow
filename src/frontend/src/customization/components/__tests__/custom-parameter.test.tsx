@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { APIClassType } from "@/types/api";
 import type { targetHandleType } from "@/types/flow";
 import {
@@ -9,7 +10,7 @@ import {
 
 const mockUseIsFlowReadOnly = jest.fn();
 const mockFlowState = {
-  currentFlow: { id: "flow-1" },
+  currentFlow: { id: "flow-1", locked: false },
   edges: [],
 };
 
@@ -63,6 +64,42 @@ describe("CustomParameterComponent", () => {
     jest.clearAllMocks();
     mockUseIsFlowReadOnly.mockReturnValue(false);
   });
+
+  afterEach(() => {
+    mockFlowState.currentFlow.locked = false;
+    useVersionPreviewStore.getState().clearPreview();
+  });
+
+  it("blocks edits while locked without triggering disabled cleanup", () => {
+    mockFlowState.currentFlow.locked = true;
+    const { rerender } = render(<CustomParameterComponent {...defaultProps} />);
+    const gate = screen.getByTestId("parameter-permission-gate");
+    expect(gate).toHaveAttribute("inert");
+    expect(screen.getByTestId("parameter")).toHaveAttribute(
+      "data-disabled",
+      "false",
+    );
+
+    mockFlowState.currentFlow.locked = false;
+    rerender(<CustomParameterComponent {...defaultProps} />);
+    expect(gate).not.toHaveAttribute("inert");
+  });
+
+  it.each([null, "v1"])(
+    "blocks edits during version preview (id: %s)",
+    (id) => {
+      render(<CustomParameterComponent {...defaultProps} />);
+      const gate = screen.getByTestId("parameter-permission-gate");
+      act(() =>
+        useVersionPreviewStore.getState().setPreview([], [], "Preview", id),
+      );
+      expect(gate).toHaveAttribute("inert");
+      expect(gate).toHaveAttribute("aria-disabled", "true");
+
+      act(() => useVersionPreviewStore.getState().clearPreview());
+      expect(gate).not.toHaveAttribute("inert");
+    },
+  );
 
   it("keeps the parameter enabled when the flow is writable", () => {
     render(<CustomParameterComponent {...defaultProps} />);
