@@ -100,6 +100,9 @@ class PerplexitySearchComponent(Component):
     ]
 
     def _build_payload(self) -> dict:
+        if not isinstance(self.query, str | None) or not isinstance(self.search_domain_filter, str | None):
+            raise _FixedMessageError(INVALID_INPUT_MESSAGE)
+
         query = (self.query or "").strip()
         if not query:
             msg = "Search Query is required."

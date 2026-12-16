@@ -212,7 +212,7 @@ def test_max_results_none_uses_default(component):
 
 
 @pytest.mark.parametrize("value", ["SUBMITTED-abc", "3.5", [3], float("nan"), float("inf")])
-def test_max_results_that_is_not_an_integer_is_a_fixed_error_row(component, value):
+def test_max_results_conversion_failure_returns_a_fixed_error_row(component, value):
     """The row and the log must not repeat the submitted value or the int() message."""
     component.max_results = value
     mock_post = _mock_post(SAMPLE_PAYLOAD)
@@ -311,6 +311,60 @@ def test_value_that_httpx_cannot_encode_is_a_fixed_error_row(component):
     assert expected == INVALID_INPUT_MESSAGE
     assert [r.data for r in results] == [{"error": expected, "text": expected}]
     mock_logger.error.assert_called_once_with(expected)
+
+
+def _assert_one_fixed_input_error_and_no_request(search_component: PerplexitySearchComponent) -> None:
+    logger_patch = patch("lfx_bundles.perplexity.perplexity_search.logger")
+    with patch("httpx.Client.send") as mock_send, logger_patch as mock_logger:
+        results = search_component.fetch_content()
+    mock_send.assert_not_called()
+    expected = (
+        "Perplexity Search could not build the request. "
+        "Enter plain text in the Search Query, Search Type, Domain Filter, and Recency Filter inputs."
+    )
+    assert expected == INVALID_INPUT_MESSAGE
+    assert [r.data for r in results] == [{"error": expected, "text": expected}]
+    mock_logger.error.assert_called_once_with(expected)
+
+
+@pytest.mark.parametrize("field", ["query", "search_domain_filter"])
+def test_text_stream_through_set_attributes_is_a_fixed_error_row(field):
+    """Langflow can pass a text stream to a text input. The component must not call a string method on it."""
+    search_component = PerplexitySearchComponent()
+    params = {"api_key": "test-key", "query": "hello"}  # pragma: allowlist secret
+    params[field] = iter(["SUBMITTED-MARKER", "two"])
+    search_component.set_attributes(params)
+    _assert_one_fixed_input_error_and_no_request(search_component)
+
+
+@pytest.mark.parametrize("field", ["query", "search_domain_filter"])
+def test_list_through_the_constructor_is_a_fixed_error_row(field):
+    """The constructor accepts a list for a text input. The component must not send it or turn it into text."""
+    params = {"api_key": "test-key", "query": "hello"}  # pragma: allowlist secret
+    params[field] = ["SUBMITTED-MARKER", "two"]
+    _assert_one_fixed_input_error_and_no_request(PerplexitySearchComponent(**params))
+
+
+def test_null_query_keeps_the_required_query_message(component):
+    """The type check must not replace the message for a query that is not set."""
+    component.query = None
+    mock_post = _mock_post(SAMPLE_PAYLOAD)
+    with patch(POST_PATCH_TARGET, mock_post):
+        results = component.fetch_content()
+    mock_post.assert_not_called()
+    expected = "Search Query is required."
+    assert [r.data for r in results] == [{"error": expected, "text": expected}]
+
+
+def test_null_domain_filter_sends_no_filter(component):
+    """The domain filter stays optional. A value that is not set must not stop the request."""
+    component.search_domain_filter = None
+    mock_post = _mock_post(SAMPLE_PAYLOAD)
+    with patch(POST_PATCH_TARGET, mock_post):
+        results = component.fetch_content()
+    mock_post.assert_called_once()
+    assert "search_domain_filter" not in mock_post.call_args.kwargs["json"]
+    assert len(results) == 2
 
 
 def test_request_limits(component):
