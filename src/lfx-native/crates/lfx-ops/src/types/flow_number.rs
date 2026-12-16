@@ -62,6 +62,12 @@ impl FlowNumber {
         }
     }
 
+    /// The number as an array index, when it is a nonnegative integer that fits.
+    #[must_use]
+    pub fn as_usize(&self) -> Option<usize> {
+        usize::try_from(self.as_u64()?).ok()
+    }
+
     /// The number as a double. A large integer rounds.
     #[must_use]
     #[expect(clippy::cast_precision_loss, reason = "a double is what is asked for")]
@@ -127,6 +133,13 @@ mod tests {
         assert!(!items[1].as_number().unwrap().is_integer());
         assert_eq!(items[2].as_i64(), Some(i64::MIN));
         assert_eq!(items[3].as_u64(), Some(u64::MAX));
+        assert_eq!(items[0].as_number().unwrap().as_usize(), Some(1));
+        assert_eq!(items[1].as_number().unwrap().as_usize(), None);
+        assert_eq!(items[2].as_number().unwrap().as_usize(), None);
+        assert_eq!(
+            items[3].as_number().unwrap().as_usize(),
+            usize::try_from(u64::MAX).ok()
+        );
         let negative_nan = FlowValue::from(f64::NAN.copysign(-1.0));
         assert_eq!(negative_nan, FlowValue::from(f64::NAN.copysign(1.0)));
         assert!(negative_nan.as_f64().unwrap().is_sign_negative());

@@ -2,7 +2,7 @@
 
 use lfx_ops::compare::graphs_equal;
 use lfx_ops::flow_value;
-use lfx_ops::json::FlowValue;
+use lfx_ops::json::{FlowObject, FlowValue};
 use lfx_ops::{GraphState, Operation, ReplayOptions};
 use libtest_mimic::{Failed, Trial};
 
@@ -39,11 +39,14 @@ pub fn trials() -> Vec<Trial> {
     let merge = load("merge_cases.json");
     for (name, case) in cases(&merge) {
         let base = merge["base"].clone();
+        let by_name = case["transactions"]
+            .as_object()
+            .expect("transactions must be an object");
         let transactions: Vec<FlowValue> = case["order"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|name| case["transactions"][name.as_str().unwrap_or_default()].clone())
+            .map(|name| by_name[name.as_str().unwrap_or_default()].clone())
             .collect();
         trials.push(Trial::test(
             format!("merge_cases::{name}::forward_replay"),
@@ -106,7 +109,7 @@ fn log_replay(base: &FlowValue, batches: &[FlowValue]) -> Result<(), Failed> {
 
 /// Derive the operations of a save, as the server does, and replay them on
 /// the base: they give the target.
-fn derived_replay(case: &FlowValue) -> Result<(), Failed> {
+fn derived_replay(case: &FlowObject) -> Result<(), Failed> {
     let derived = lfx_ops::derive_flow_operations(case["base"].clone(), &case["target"])
         .map_err(|error| format!("derive fails: {error}"))?;
     let operations = FlowValue::Array(derived.operations.iter().map(Operation::to_value).collect());
@@ -152,7 +155,7 @@ fn one_call_per_operation(base: &FlowValue, operations: &FlowValue) -> Result<Fl
 
 /// Apply a case, then replay its forward operations on the base: in one
 /// call and one call per operation, both give the graph apply gave.
-fn forward_replay(case: &FlowValue) -> Result<(), Failed> {
+fn forward_replay(case: &FlowObject) -> Result<(), Failed> {
     let base = &case["base"];
     let mut state = GraphState::new(base.clone()).map_err(|error| error.to_string())?;
     let options = lfx_ops::ApplyOptions {
@@ -176,7 +179,7 @@ fn forward_replay(case: &FlowValue) -> Result<(), Failed> {
     .into())
 }
 
-fn replay_case(case: &FlowValue) -> Result<(), Failed> {
+fn replay_case(case: &FlowObject) -> Result<(), Failed> {
     let base = &case["base"];
     let options = ReplayOptions {
         backward: case.get("backward").is_some(),

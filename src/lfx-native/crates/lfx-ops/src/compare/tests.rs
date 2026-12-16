@@ -11,6 +11,7 @@ use crate::compare::canonical_form::{
 use crate::compare::graph_hash::{HashWriter, flow_part, write_part};
 use crate::flow::model::FLOW_MODEL;
 use crate::flow_value;
+use crate::json::pointer::resolve_mut;
 
 use super::*;
 
@@ -47,7 +48,18 @@ fn graphs_compare_their_canonical_forms() {
     assert_eq!(graph_hash(&left), graph_hash(&right));
 
     let mut changed = right.clone();
-    changed["nodes"][1]["data"]["node"]["template"]["x"] = flow_value!(1i64);
+    let path = [
+        "nodes".into(),
+        1.into(),
+        "data".into(),
+        "node".into(),
+        "template".into(),
+    ];
+    resolve_mut(&mut changed, &path)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("x".into(), flow_value!(1i64));
     assert!(!graphs_equal(&left, &changed));
     assert_ne!(graph_hash(&left), graph_hash(&changed));
 }
@@ -148,7 +160,10 @@ fn graphs<'v>(value: &'v FlowValue, out: &mut Vec<&'v FlowValue>) {
 /// on each node.
 fn reshuffled(graph: &FlowValue, key: &str, number: &FlowValue) -> FlowValue {
     let mut graph = graph.clone();
-    if let Some(FlowValue::Array(nodes)) = graph.get_mut("nodes") {
+    if let Some(FlowValue::Array(nodes)) = graph
+        .as_object_mut()
+        .and_then(|graph| graph.get_mut("nodes"))
+    {
         nodes.reverse();
         for node in nodes.iter_mut().filter_map(FlowValue::as_object_mut) {
             node.insert(key.to_owned(), number.clone());

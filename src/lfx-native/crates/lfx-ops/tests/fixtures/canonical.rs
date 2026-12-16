@@ -38,6 +38,9 @@ pub fn trials() -> Vec<Trial> {
                 .into_iter()
                 .flatten()
                 .map(|sample| {
+                    let sample = sample
+                        .as_object()
+                        .ok_or("an equality sample must be an object")?;
                     Ok((
                         parse(sample["json"].as_str().unwrap_or_default())?,
                         sample["canonical"].as_str().unwrap_or_default(),

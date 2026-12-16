@@ -7,7 +7,7 @@ use crate::json::FlowValue;
 use crate::map::hash::{HashMap, HashSet};
 
 use crate::flow::id::{new_table_row_id, unused_id};
-use crate::flow::list::{Position, Renumber, fill_missing_positions, is_row_position, item_order};
+use crate::flow::list::{Position, Renumber, fill_missing_positions, item_order};
 use crate::flow::model::EntryExt;
 use crate::flow::model::{FLOW_MODEL, field_value_path};
 
@@ -59,7 +59,10 @@ pub fn table_fields(node: &FlowValue) -> Vec<String> {
     template
         .iter()
         .filter(|(name, field)| {
-            field.get("value").is_some_and(FlowValue::is_array)
+            field
+                .as_object()
+                .and_then(|field| field.get("value"))
+                .is_some_and(FlowValue::is_array)
                 && FLOW_MODEL.is_table_input_at(node, &field_value_path(name))
         })
         .map(|(name, _)| name.to_string())
@@ -67,12 +70,11 @@ pub fn table_fields(node: &FlowValue) -> Vec<String> {
 }
 
 fn table_value_mut<'n>(node: &'n mut FlowValue, field: &str) -> Option<&'n mut Vec<FlowValue>> {
-    node.get_mut("data")?
-        .get_mut("node")?
-        .get_mut("template")?
-        .get_mut(field)?
-        .get_mut("value")?
-        .as_vec_mut()
+    let data = node.as_object_mut()?.get_mut("data")?.as_object_mut()?;
+    let node = data.get_mut("node")?.as_object_mut()?;
+    let template = node.get_mut("template")?.as_object_mut()?;
+    let field = template.get_mut(field)?.as_object_mut()?;
+    field.get_mut("value")?.as_vec_mut()
 }
 
 /// Order the rows of every table value of a node and strip `__id__` and `__pos__`, in place.
@@ -90,7 +92,8 @@ pub fn strip_node_table_row_keys(node: &mut FlowValue) {
 /// Order and strip the table values of every node of a flow, in place.
 pub fn strip_flow_table_row_keys(flow: &mut FlowValue) {
     for node in flow
-        .get_mut("nodes")
+        .as_object_mut()
+        .and_then(|flow| flow.get_mut("nodes"))
         .and_then(FlowValue::as_array_mut)
         .into_iter()
         .flatten()
@@ -106,7 +109,7 @@ pub fn has_table_row_ids(rows: &[FlowValue]) -> bool {
     rows.iter().all(|row| {
         row.non_empty_str(row_id_key())
             .is_some_and(|id| seen.insert(id))
-            && row.get(row_position_key()).is_some_and(is_row_position)
+            && FLOW_MODEL.table_input.has_position(row)
     })
 }
 
@@ -195,25 +198,27 @@ pub fn assign_changed_node_table_row_ids(
 pub fn assign_changed_table_row_ids(base: &FlowValue, target: &mut FlowValue, renumber: Renumber) {
     let mut stored: HashMap<&str, &FlowValue> = HashMap::default();
     for node in base
-        .get("nodes")
+        .as_object()
+        .and_then(|base| base.get("nodes"))
         .and_then(FlowValue::as_array)
         .into_iter()
         .flatten()
     {
-        if let Some(id) = node.get("id").and_then(FlowValue::as_str) {
+        if let Some(id) = node.as_object().and_then(|node| node.get("id")?.as_str()) {
             stored.entry(id).or_insert(node);
         }
     }
     for node in target
-        .get_mut("nodes")
+        .as_object_mut()
+        .and_then(|target| target.get_mut("nodes"))
         .and_then(FlowValue::as_array_mut)
         .into_iter()
         .flatten()
     {
-        if !node.is_object() {
+        let Some(object) = node.as_object() else {
             continue;
-        }
-        let previous = node
+        };
+        let previous = object
             .get("id")
             .and_then(FlowValue::as_str)
             .and_then(|id| stored.get(id))
@@ -236,10 +241,7 @@ pub fn append_table_rows(rows: &mut Vec<FlowValue>, new_rows: &[FlowValue]) {
         .collect();
     let mut last = rows
         .iter()
-        .filter_map(|row| {
-            row.get(position_key)
-                .and_then(|value| Position::try_from(value).ok())
-        })
+        .filter_map(|row| Position::try_from(row.as_object()?.get(position_key)?).ok())
         .map(|position| position.value)
         .fold(0.0, f64::max);
     for row in new_rows {
@@ -288,10 +290,13 @@ mod tests {
         assign_row_ids(&mut rows, Some(&previous), Renumber::Never);
 
         assert!(has_table_row_ids(&rows));
-        assert_ne!(rows[0]["__id__"], previous[0]["__id__"]);
-        assert_ne!(rows[1]["__id__"], previous[0]["__id__"]);
-        assert_eq!(rows[0]["__pos__"], flow_value!(1i64));
-        assert_eq!(rows[1]["__pos__"], flow_value!(2i64));
+        let previous = previous.as_array().unwrap()[0].as_object().unwrap();
+        let first = rows[0].as_object().unwrap();
+        let second = rows[1].as_object().unwrap();
+        assert_ne!(first["__id__"], previous["__id__"]);
+        assert_ne!(second["__id__"], previous["__id__"]);
+        assert_eq!(first["__pos__"], flow_value!(1i64));
+        assert_eq!(second["__pos__"], flow_value!(2i64));
         assert_eq!(
             without_row_keys(&rows[1]),
             flow_value!({"y": 2i64, "x": 1i64})

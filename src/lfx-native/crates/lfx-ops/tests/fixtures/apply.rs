@@ -51,7 +51,7 @@ fn parse(operations: &FlowValue) -> Result<Vec<Operation>, lfx_ops::Error> {
     Operation::list_from_value(operations.clone())
 }
 
-fn apply_case(case: &FlowValue) -> Result<(), Failed> {
+fn apply_case(case: &FlowObject) -> Result<(), Failed> {
     let base = &case["base"];
     let options = ApplyOptions {
         forward: true,
@@ -101,7 +101,7 @@ fn apply_case(case: &FlowValue) -> Result<(), Failed> {
 }
 
 /// Replaying a case's backward operations, last first, each list in a call of its own, gives back its base.
-fn backward_round_trip(case: &FlowValue) -> Result<(), Failed> {
+fn backward_round_trip(case: &FlowObject) -> Result<(), Failed> {
     let base = &case["base"];
     let mut state =
         GraphState::new(base.clone()).map_err(|error| format!("base does not index: {error}"))?;
@@ -136,14 +136,17 @@ fn backward_round_trip(case: &FlowValue) -> Result<(), Failed> {
     }
 }
 
-fn merge_case(base: &FlowValue, case: &FlowValue) -> Result<(), Failed> {
+fn merge_case(base: &FlowValue, case: &FlowObject) -> Result<(), Failed> {
     let mut state =
         GraphState::new(base.clone()).map_err(|error| format!("base does not index: {error}"))?;
     let mut outcomes = FlowObject::new();
+    let transactions = case["transactions"]
+        .as_object()
+        .ok_or("transactions must be an object")?;
     for name in case["order"].as_array().into_iter().flatten() {
         let name = name.as_str().unwrap_or_default();
         let before = state.to_value();
-        let outcome = parse(&case["transactions"][name])
+        let outcome = parse(&transactions[name])
             .and_then(|operations| state.apply(operations, ApplyOptions::default()));
         let recorded = match outcome {
             Ok(_) => flow_value!("applied"),
@@ -175,7 +178,7 @@ fn merge_case(base: &FlowValue, case: &FlowValue) -> Result<(), Failed> {
 /// Replay a sequence's transactions: on one state, as a handle does, or on a new state each time.
 fn property_sequence(
     base: &FlowValue,
-    sequence: &FlowValue,
+    sequence: &FlowObject,
     one_state: bool,
 ) -> Result<(), Failed> {
     let mut state =
@@ -203,9 +206,14 @@ fn property_sequence(
 /// Compare the ids a delete names as a set: node and edge order is not state.
 fn ignoring_id_order(operations: &FlowValue) -> FlowValue {
     let mut operations = operations.clone();
-    for operation in operations.as_array_mut().into_iter().flatten() {
+    for operation in operations
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .filter_map(FlowValue::as_object_mut)
+    {
         let deletes = matches!(
-            operation["type"].as_str(),
+            operation.get("type").and_then(FlowValue::as_str),
             Some("delete_nodes" | "delete_edges")
         );
         if deletes && let Some(ids) = operation.get_mut("ids").and_then(FlowValue::as_array_mut) {
@@ -219,24 +227,29 @@ fn ignoring_id_order(operations: &FlowValue) -> FlowValue {
 /// order is not state, and a table's order is its rows' positions.
 pub fn ignoring_order(flow: &FlowValue) -> FlowValue {
     let mut flow = flow.clone();
+    let Some(graph) = flow.as_object_mut() else {
+        return flow;
+    };
+    fn id(value: &FlowValue) -> Option<&str> {
+        value.as_object()?.get("id")?.as_str()
+    }
     for key in ["nodes", "edges"] {
-        if let Some(items) = flow.get_mut(key).and_then(FlowValue::as_array_mut) {
-            items.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        if let Some(items) = graph.get_mut(key).and_then(FlowValue::as_array_mut) {
+            items.sort_by(|a, b| id(a).cmp(&id(b)));
         }
     }
-    for node in flow
+    for node in graph
         .get_mut("nodes")
         .and_then(FlowValue::as_array_mut)
         .into_iter()
         .flatten()
     {
         let snapshot = node.clone();
-        let Some(template) = node
-            .get_mut("data")
-            .and_then(|data| data.get_mut("node"))
-            .and_then(|inner| inner.get_mut("template"))
-            .and_then(FlowValue::as_object_mut)
-        else {
+        let Some(template) = node.as_object_mut().and_then(|node| {
+            let data = node.get_mut("data")?.as_object_mut()?;
+            let inner = data.get_mut("node")?.as_object_mut()?;
+            inner.get_mut("template")?.as_object_mut()
+        }) else {
             continue;
         };
         for (name, field) in template.iter_mut() {
@@ -244,9 +257,14 @@ pub fn ignoring_order(flow: &FlowValue) -> FlowValue {
                 .is_table_input_at(&snapshot, &["data", "node", "template", name, "value"]);
             if let (true, Some(rows)) = (
                 is_table,
-                field.get_mut("value").and_then(FlowValue::as_array_mut),
+                field
+                    .as_object_mut()
+                    .and_then(|field| field.get_mut("value")?.as_array_mut()),
             ) {
-                rows.sort_by(|a, b| a["__id__"].as_str().cmp(&b["__id__"].as_str()));
+                fn row_id(value: &FlowValue) -> Option<&str> {
+                    value.as_object()?.get("__id__")?.as_str()
+                }
+                rows.sort_by(|a, b| row_id(a).cmp(&row_id(b)));
             }
         }
     }
