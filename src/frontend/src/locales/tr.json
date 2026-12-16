@@ -1,4 +1,5 @@
 {
+  "agentActivity.badge": "Agent",
   "agentActivity.finished": "Agent işini bitirdi",
   "agentActivity.finishedOn": "Agent, \"{{name}}\" üzerindeki işini bitirdi",
   "connections.add.tokenGenericHelp": "Bu Provider için bir erişim token'ı yapıştırın. Langflow, token'ı kaydetmeden önce doğrular.",

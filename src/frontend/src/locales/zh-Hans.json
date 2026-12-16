@@ -1,4 +1,5 @@
 {
+  "agentActivity.badge": "智能体",
   "agentActivity.finished": "智能体已完成工作",
   "agentActivity.finishedOn": "智能体已完成“{{name}}”的工作",
   "connections.add.tokenGenericHelp": "粘贴此提供商的访问令牌。Langflow 会在保存前验证令牌。",

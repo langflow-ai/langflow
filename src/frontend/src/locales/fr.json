@@ -1,4 +1,5 @@
 {
+  "agentActivity.badge": "Agent",
   "agentActivity.finished": "L'agent a terminé son travail",
   "agentActivity.finishedOn": "L'agent a terminé son travail sur « {{name}} »",
   "connections.add.tokenGenericHelp": "Collez un jeton d'accès pour ce fournisseur. Langflow vérifie le jeton avant de l'enregistrer.",

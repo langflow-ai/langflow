@@ -345,11 +345,14 @@ describe("GenericNode dismissed update recovery", () => {
       />,
     );
     expect(container.querySelector("[data-agent-touched]")).toBeNull();
+    expect(screen.queryByTestId("agent-touched-badge")).toBeNull();
 
     act(() => useAgentActivityStore.getState().markTouched(["node-1"]));
 
     expect(container.querySelector("[data-agent-touched]")).not.toBeNull();
+    expect(screen.getByTestId("agent-touched-badge")).toBeInTheDocument();
     act(() => useAgentActivityStore.getState().clearTouched());
+    expect(screen.queryByTestId("agent-touched-badge")).toBeNull();
   });
 
   it("requires confirmation when an update drops saved tool settings", async () => {

@@ -1,4 +1,5 @@
 {
+  "agentActivity.badge": "エージェント",
   "agentActivity.finished": "エージェントが作業を完了しました",
   "agentActivity.finishedOn": "エージェントが「{{name}}」の作業を完了しました",
   "connections.add.tokenGenericHelp": "このプロバイダーのアクセストークンを貼り付けてください。Langflow は保存する前にトークンを確認します。",

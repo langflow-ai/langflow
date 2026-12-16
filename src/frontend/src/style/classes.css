@@ -511,13 +511,53 @@ input[type="search"]::-webkit-search-cancel-button {
   animation: banner-slide-down 0.25s ease-in forwards;
 }
 
-/* The Assistant's brand color marks a component an outside agent just changed.
+/* The Assistant's gradient marks a component an outside agent just changed.
    Two classes outrank the node's shadow and border utilities; the node's
-   transition fades the mark in and out. */
+   transition fades the glow in and out. CSS has no gradient border, so a
+   masked pseudo-element draws the ring over the node's own border. */
 .generic-node-div.agent-touched-node,
 .generic-node-div.agent-touched-node:hover {
-  border-color: hsl(var(--accent-assistant-brand) / 0.8);
+  border-color: transparent;
   box-shadow:
-    0 0 0 1px hsl(var(--accent-assistant-brand) / 0.5),
-    0 0 24px hsl(var(--accent-assistant-brand) / 0.35);
+    0 0 20px hsl(var(--accent-assistant-purple) / 0.3),
+    0 0 32px hsl(var(--accent-assistant-brand) / 0.25);
+}
+
+.generic-node-div.agent-touched-node::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: var(--agent-touch-gradient);
+  -webkit-mask:
+    linear-gradient(hsl(0 0% 0%) 0 0) content-box,
+    linear-gradient(hsl(0 0% 0%) 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.agent-touched-badge {
+  background: var(--agent-touch-gradient);
+}
+
+/* White text on the dark theme needs a deeper gradient: three quarters of the
+   Assistant colors keeps the hue and passes 4.5:1 for small text. */
+.dark .agent-touched-badge {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, hsl(var(--accent-assistant-purple)) 75%, hsl(0 0% 0%)),
+    color-mix(in srgb, hsl(var(--accent-assistant-brand)) 75%, hsl(0 0% 0%)),
+    color-mix(in srgb, hsl(var(--accent-assistant-purple)) 75%, hsl(0 0% 0%))
+  );
+}
+
+:root {
+  --agent-touch-gradient: linear-gradient(
+    90deg,
+    hsl(var(--accent-assistant-purple)),
+    hsl(var(--accent-assistant-brand)),
+    hsl(var(--accent-assistant-purple))
+  );
 }

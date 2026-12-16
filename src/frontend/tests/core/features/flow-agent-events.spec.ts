@@ -1,5 +1,108 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
 import { awaitBootstrapTest } from "../../utils/await-bootstrap-test";
+
+// Opens a new flow, waits until its page is idle, then saves a Chat Output into
+// it the way an outside agent does and posts the event the agent sends.
+async function addComponentAsAgent(page: Page): Promise<void> {
+  let eventPolls = 0;
+  page.on("response", (response) => {
+    if (
+      response.request().method() === "GET" &&
+      /\/flows\/[^/]+\/events/.test(response.url())
+    ) {
+      eventPolls += 1;
+    }
+  });
+
+  await awaitBootstrapTest(page);
+
+  await page.getByTestId("blank-flow").click();
+  await page.waitForSelector('[data-testid="sidebar-search-input"]', {
+    timeout: 30000,
+  });
+
+  const flowIdMatch = page.url().match(/flow\/([a-f0-9-]+)/);
+  expect(flowIdMatch).not.toBeNull();
+  const flowId = flowIdMatch![1];
+
+  // An edit saved while the editor loads would arrive with the load itself;
+  // after the idle poll, only the agent's event can bring it in.
+  await expect
+    .poll(() => eventPolls, { timeout: 15000 })
+    .toBeGreaterThanOrEqual(2);
+
+  // Save a component into the flow the way an outside agent does, then
+  // post the event it sends after each edit.
+  const saved = await page.evaluate(async (fid: string) => {
+    const catalog = await (await fetch("/api/v1/all", { headers: {} })).json();
+    const template = Object.values(
+      catalog as Record<string, Record<string, unknown>>,
+    )
+      .map((category) => category.ChatOutput)
+      .find(Boolean);
+    const flow = await (
+      await fetch(`/api/v1/flows/${fid}`, { headers: {} })
+    ).json();
+    const node = {
+      id: "ChatOutput-agent1",
+      type: "genericNode",
+      position: { x: 200, y: 200 },
+      data: { id: "ChatOutput-agent1", type: "ChatOutput", node: template },
+    };
+    const patch = await fetch(`/api/v1/flows/${fid}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        data: {
+          ...flow.data,
+          nodes: [...(flow.data?.nodes ?? []), node],
+        },
+      }),
+    });
+    const event = await fetch(`/api/v1/flows/${fid}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "component_added",
+        summary: "Added ChatOutput",
+      }),
+    });
+    return [patch.status, event.status];
+  }, flowId);
+  expect(saved).toEqual([200, 201]);
+}
+
+// axe skips contrast over a gradient, so read the badge's text color and each
+// gradient stop and work out the WCAG ratio here.
+async function lowestTextContrast(page: Page): Promise<number> {
+  return page.getByTestId("agent-touched-badge").evaluate((el) => {
+    const style = getComputedStyle(el);
+    const channels = (color: string): number[] => {
+      const srgb = color.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/);
+      if (srgb) return srgb.slice(1, 4).map(Number);
+      return (color.match(/[\d.]+/g) ?? [])
+        .slice(0, 3)
+        .map((v) => Number(v) / 255);
+    };
+    const luminance = ([r, g, b]: number[]) => {
+      const lin = (c: number) =>
+        c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const text = luminance(channels(style.color));
+    const stops =
+      style.backgroundImage.match(/color\(srgb[^)]*\)|rgba?\([^)]*\)/g) ?? [];
+    return Math.min(
+      ...stops.map((stop) => {
+        const [hi, lo] = [luminance(channels(stop)), text].sort(
+          (a, b) => b - a,
+        );
+        return (hi + 0.05) / (lo + 0.05);
+      }),
+    );
+  });
+}
 
 test.describe("Flow Agent Events", () => {
   test(
@@ -61,85 +164,21 @@ test.describe("Flow Agent Events", () => {
     "should show each agent edit on the canvas while the agent is still working",
     { tag: ["@release", "@api"] },
     async ({ page }) => {
-      let eventPolls = 0;
-      page.on("response", (response) => {
-        if (
-          response.request().method() === "GET" &&
-          /\/flows\/[^/]+\/events/.test(response.url())
-        ) {
-          eventPolls += 1;
-        }
-      });
-
-      await awaitBootstrapTest(page);
-
-      await page.getByTestId("blank-flow").click();
-      await page.waitForSelector('[data-testid="sidebar-search-input"]', {
-        timeout: 30000,
-      });
-
-      const flowIdMatch = page.url().match(/flow\/([a-f0-9-]+)/);
-      expect(flowIdMatch).not.toBeNull();
-      const flowId = flowIdMatch![1];
-
-      // An edit saved while the editor loads would arrive with the load itself;
-      // after the idle poll, only the agent's event can bring it in.
-      await expect
-        .poll(() => eventPolls, { timeout: 15000 })
-        .toBeGreaterThanOrEqual(2);
-
-      // Save a component into the flow the way an outside agent does, then
-      // post the event it sends after each edit.
-      const saved = await page.evaluate(async (fid: string) => {
-        const catalog = await (
-          await fetch("/api/v1/all", { headers: {} })
-        ).json();
-        const template = Object.values(
-          catalog as Record<string, Record<string, unknown>>,
-        )
-          .map((category) => category.ChatOutput)
-          .find(Boolean);
-        const flow = await (
-          await fetch(`/api/v1/flows/${fid}`, { headers: {} })
-        ).json();
-        const node = {
-          id: "ChatOutput-agent1",
-          type: "genericNode",
-          position: { x: 200, y: 200 },
-          data: { id: "ChatOutput-agent1", type: "ChatOutput", node: template },
-        };
-        const patch = await fetch(`/api/v1/flows/${fid}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            data: {
-              ...flow.data,
-              nodes: [...(flow.data?.nodes ?? []), node],
-            },
-          }),
-        });
-        const event = await fetch(`/api/v1/flows/${fid}/events`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            type: "component_added",
-            summary: "Added ChatOutput",
-          }),
-        });
-        return [patch.status, event.status];
-      }, flowId);
-      expect(saved).toEqual([200, 201]);
+      await addComponentAsAgent(page);
 
       // The server calls the work done only after 10 s without events, so a
       // component that shows up sooner was painted while the agent worked.
       await expect(page.getByTestId("title-Chat Output")).toBeVisible({
         timeout: 8000,
       });
-      await expect(
-        page
-          .locator("[data-agent-touched]")
-          .filter({ has: page.getByTestId("title-Chat Output") }),
-      ).toHaveCount(1);
+      const marked = page
+        .locator("[data-agent-touched]")
+        .filter({ has: page.getByTestId("title-Chat Output") });
+      await expect(marked).toHaveCount(1);
+      await expect(marked.getByTestId("agent-touched-badge")).toHaveText(
+        "Agent",
+      );
+      expect(await lowestTextContrast(page)).toBeGreaterThanOrEqual(4.5);
       await page.runA11yScan("flow-agent-live-edit");
     },
   );
@@ -212,4 +251,23 @@ test.describe("Flow Agent Events", () => {
         .toEqual([flowId, true]);
     },
   );
+  test.describe("in the dark theme", () => {
+    test.use({ colorScheme: "dark" });
+
+    test(
+      "should keep the agent tab readable",
+      { tag: ["@release", "@api"] },
+      async ({ page }) => {
+        await addComponentAsAgent(page);
+
+        await expect(page.locator("#body")).toHaveClass(/dark/);
+        await expect(page.getByTestId("agent-touched-badge")).toHaveText(
+          "Agent",
+          { timeout: 8000 },
+        );
+        expect(await lowestTextContrast(page)).toBeGreaterThanOrEqual(4.5);
+        await page.runA11yScan("flow-agent-live-edit-dark");
+      },
+    );
+  });
 });

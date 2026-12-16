@@ -638,6 +638,14 @@ function GenericNode({
         )}
         data-agent-touched={isAgentTouched || undefined}
       >
+        {isAgentTouched && (
+          <div
+            data-testid="agent-touched-badge"
+            className="agent-touched-badge absolute -top-5 right-4 z-10 rounded-t-md px-2 py-0.5 text-xs font-semibold text-black dark:text-white"
+          >
+            {t("agentActivity.badge")}
+          </div>
+        )}
         {openUpdateModal && !isReadOnly && (
           <UpdateComponentModal
             open={openUpdateModal}
