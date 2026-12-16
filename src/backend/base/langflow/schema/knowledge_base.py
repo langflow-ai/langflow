@@ -17,7 +17,14 @@ _REQUIRED_BACKEND_CONFIG: dict[str, tuple[str, ...]] = {}
 # be read back, but creating a new KB on a stubbed backend would just
 # fail at ingest time. Reject up front instead.
 _CREATION_ALLOWED_BACKENDS: frozenset[str] = frozenset(
-    {BackendType.SQLITE.value, BackendType.OPENSEARCH.value, BackendType.POSTGRES.value}
+    {
+        BackendType.SQLITE.value,
+        BackendType.OPENSEARCH.value,
+        BackendType.POSTGRES.value,
+        # MongoDB Atlas: configured like OpenSearch, through Langflow variables with an env
+        # fallback (MONGODB_ATLAS_URI, MONGODB_ATLAS_DB_NAME). Never the automatic default.
+        BackendType.MONGODB.value,
+    }
 )
 
 
@@ -65,7 +72,7 @@ class CreateKnowledgeBaseRequest(BaseModel):
     column_config: list[ColumnConfigItem] | None = None
     # ``None`` means "auto" — the server resolves the default backend at create
     # time (pgVector when PGVECTOR_CONNECTION_STRING is set, else SQLite). An
-    # explicit value (sqlite / opensearch / postgres) is validated and honored.
+    # explicit value (sqlite / opensearch / postgres / mongodb) is validated and honored.
     backend_type: str | None = None
     backend_config: dict[str, Any] = Field(default_factory=dict)
 
