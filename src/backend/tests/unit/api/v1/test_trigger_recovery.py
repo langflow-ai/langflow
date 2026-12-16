@@ -252,6 +252,34 @@ async def test_successful_repair_survives_trigger_and_flow_edits(client, active_
         assert trigger.provider_state["cursor"] == "preserved"
 
 
+@pytest.mark.parametrize("consent", [False, True])
+async def test_listening_is_refused_with_the_reason_the_badge_shows(client, active_user, logged_in_headers, consent):
+    """A start on a trigger waiting on a reconnect answers with its badge's reason, before and after the repair."""
+    connection_id, trigger_id, _ = await make_rejected_trigger(active_user.id, consent=consent)
+    url = f"api/v1/triggers/{trigger_id}"
+
+    for expected in ("consent_required" if consent else "needs_reconnect", "ready_to_resume"):
+        if expected == "ready_to_resume":
+            async with session_scope() as session:
+                connection = await session.get(Connection, connection_id)
+                if consent:
+                    connection.allow_non_interactive = True
+                    session.add(connection)
+                else:
+                    await broker.store_tokens(
+                        session, connection, {"version": 1, "access_token": "replacement"}, [SCOPE]
+                    )
+        shown = (await client.get(url, headers=logged_in_headers)).json()
+        assert shown["reason"] == expected
+        assert shown["blocked_actions"]["listen"] == expected
+
+        refused = await client.post(f"{url}/capture", headers=logged_in_headers)
+
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == expected
+    assert refused.json()["detail"]["message"] == "Turn on the trigger to listen for an event."
+
+
 async def test_rebinding_to_an_existing_ready_connection_does_not_require_reconnecting_it(
     client, active_user, logged_in_headers
 ):

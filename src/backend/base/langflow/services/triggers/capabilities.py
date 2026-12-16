@@ -22,6 +22,10 @@ A trigger paused because its node left the canvas cannot be resumed: with no
 trigger on the canvas, every event it fired would fail. Reconciliation clears
 that reason when the node is added back.
 
+Listening for a real event (``listen``) is offered on a trigger that is on and
+can receive events, and ``stop_listening`` replaces it while a capture is open.
+A trigger that is not on is told why, by its own state reason.
+
 The answer is conservative, never more permissive than the routes: an action
 listed as allowed is one the route accepts. The converse need not hold - a
 test event on a paused trigger is accepted by the route but is retired without
@@ -35,6 +39,7 @@ from typing import TYPE_CHECKING
 
 from langflow.services.database.models.trigger.schemas import TriggerAction, TriggerReason, TriggerState
 from langflow.services.triggers.constants import (
+    CAPTURE_UNSUPPORTED_KINDS,
     CONNECTION_NOT_AUTHORIZED_ERROR,
     KIND_INBOUND_WEBHOOK,
     PROVIDER_GOOGLE,
@@ -150,8 +155,26 @@ def _schedule_block(row: Trigger) -> TriggerReason | None:
     return None
 
 
+def _listen_block(row: Trigger, reason: TriggerReason | None, write: TriggerReason | None) -> TriggerReason | None:
+    """Why ``listen`` is refused, or ``None`` when the start route would accept it.
+
+    A capture observes ordinary delivery, so the trigger must be on. With no
+    listener process, a trigger fed only by one would wait out the whole window.
+    """
+    if row.state != TriggerState.ACTIVE.value:
+        return reason or TriggerReason.ERROR
+    if reason is TriggerReason.LISTENER_UNAVAILABLE:
+        return reason
+    return write
+
+
 def _decide(
-    row: Trigger, reason: TriggerReason | None, caller: TriggerCaller, schedule_block: TriggerReason | None
+    row: Trigger,
+    reason: TriggerReason | None,
+    caller: TriggerCaller,
+    schedule_block: TriggerReason | None,
+    *,
+    capture_open: bool = False,
 ) -> dict[TriggerAction, TriggerReason | None]:
     """Each applicable action mapped to ``None`` (allowed) or the reason it is refused."""
     state = row.state
@@ -172,6 +195,12 @@ def _decide(
         elif schedule_block is not None:
             decisions[TriggerAction.RESUME] = schedule_block
     decisions[TriggerAction.TEST] = run_block
+    if row.kind not in CAPTURE_UNSUPPORTED_KINDS:
+        # Cancel stays available whatever the state: it only ends the window.
+        if capture_open:
+            decisions[TriggerAction.STOP_LISTENING] = write
+        else:
+            decisions[TriggerAction.LISTEN] = _listen_block(row, reason, write)
     if _uses_connection(row):
         if state != TriggerState.NEEDS_RECONNECT.value or reason is TriggerReason.READY_TO_RESUME:
             decisions[TriggerAction.RECONNECT] = TriggerReason.RECONNECT_NOT_NEEDED
@@ -191,18 +220,22 @@ def trigger_capabilities(
     recovery_reason: TriggerReason | None = None,
     resume_block: TriggerReason | None = None,
     listener_unavailable: bool = False,
+    capture_open: bool = False,
 ) -> TriggerCapabilities:
     """The server's answer for ``caller`` on ``row``, in ``TriggerAction`` display order.
 
     ``listener_unavailable`` is the caller's finding that ``row`` is fed only by
-    the listener process and none is running. It changes the reason and no
-    action: the trigger is armed, and starts receiving once a listener is up.
+    the listener process and none is running. It changes the reason and refuses
+    ``listen``: the trigger is armed, and starts receiving once a listener is up.
+
+    ``capture_open`` is whether a capture on ``row`` is still listening. It swaps
+    ``listen`` for ``stop_listening``.
     """
     reason = trigger_reason(row, recovery_reason=recovery_reason, listener_unavailable=listener_unavailable)
     schedule_block = _schedule_block(row)
     if schedule_block is not None and reason in _RESUME_REASONS:
         reason = schedule_block
-    decisions = _decide(row, reason, caller, schedule_block)
+    decisions = _decide(row, reason, caller, schedule_block, capture_open=capture_open)
     if resume_block is not None and TriggerAction.RESUME in decisions and row.state != TriggerState.DEAD.value:
         decisions[TriggerAction.RESUME] = resume_block
     allowed: list[TriggerAction] = []

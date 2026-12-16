@@ -40,6 +40,7 @@ from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.policy_bundle.model import PolicyBundleRevision
 from langflow.services.database.models.project_replacement_operation import ProjectReplacementOperation
 from langflow.services.database.models.transactions.model import TransactionTable
+from langflow.services.database.models.trigger.model import TriggerCapture
 from langflow.services.database.models.upgrade_report import UpgradeReportRepair
 from langflow.services.database.models.variable.model import Variable
 from langflow.services.deletion_hooks import (
@@ -280,4 +281,6 @@ BUILDER_ACCOUNT_STEPS: tuple[tuple[str, Step], ...] = (
     ("maintenance_setter", clear_maintenance_actor),
     ("upgrade_repair_author", _delete_by_user(UpgradeReportRepair, UpgradeReportRepair.created_by)),
     ("upgrade_reports", erase_upgrade_reports),
+    # A collaborator may listen on the owner's trigger; the owner keeps the capture.
+    ("trigger_capture_starter", _clear_reference(TriggerCapture, TriggerCapture.started_by_user_id)),
 )

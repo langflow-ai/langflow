@@ -74,6 +74,7 @@ TABLE_POLICY: dict[str, str] = {
     "trace": END_USER_ROWS,
     "transaction": "erased with each owned flow; an end user's and a builder's own runs matched by run owner",
     "trigger": "deleted when the erase is approved",
+    "trigger_capture": "deleted with its trigger; who started it is set to NULL when that person is erased",
     "trigger_cleanup": "kept until the provider subscription is revoked or its sealed token expires; holds no content",
     "trigger_event": "deleted with its trigger",
     "trigger_lease": NOT_PERSONAL,
