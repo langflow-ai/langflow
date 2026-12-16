@@ -79,8 +79,10 @@ _BLOCKED_INTROSPECTION_ATTRS: frozenset[str] = frozenset(
 _BLOCKED_EXECUTION_ATTRS: frozenset[str] = frozenset({"subprocess_exec", "subprocess_shell"})
 
 # DataFrames and components can arrive as arguments or factory results.
-# Component.get_function builds a function from the instance's stored source.
-_BLOCKED_EXPRESSION_ATTRS: frozenset[str] = frozenset({"eval", "query", "get_function"})
+# Reading template_config can call build_template_config on stored source.
+_BLOCKED_EXPRESSION_ATTRS: frozenset[str] = frozenset(
+    {"eval", "query", "get_function", "build_template_config", "template_config"}
+)
 
 # Matches a dunder reached inside a str.format()/Formatter replacement field,
 # e.g. "{0.__globals__}" or "{0[__builtins__]}". Such traversals live inside a
@@ -122,6 +124,16 @@ _SOURCE_LOADERS = (
     "create_class",
     "prepare_global_scope",
     "build_class_constructor",
+)
+_COMPONENT_SOURCE_LOADERS = (
+    "get_function",
+    "eval_custom_component_code",
+    "get_component_instance",
+    "run_build_config",
+    "build_custom_component_template",
+    "build_custom_component_template_from_inputs",
+    "create_component_template",
+    "build_component",
 )
 
 
@@ -217,11 +229,19 @@ DANGEROUS_ATTRIBUTE_READS: list[tuple[str, str, str]] = [
             ("lfx.custom.validate", _SOURCE_LOADERS),
             ("langflow.custom.validate", _SOURCE_LOADERS),
             ("langflow.utils.validate", _SOURCE_LOADERS),
-            ("langflow.custom", ("create_function", "create_class")),
-            ("lfx.custom.utils", ("get_function", "eval_custom_component_code")),
-            ("langflow.custom.utils", ("get_function", "eval_custom_component_code")),
-            ("lfx.components.prototypes.python_function", ("get_function",)),
-            ("langflow.components.prototypes.python_function", ("get_function",)),
+            ("langflow.custom", ("create_function", "create_class", "build_custom_component_template")),
+            ("langflow.api.v1.endpoints", ("build_custom_component_template",)),
+            ("langflow.upgrade_check.engine", ("build_custom_component_template",)),
+            ("lfx.custom.utils", _COMPONENT_SOURCE_LOADERS),
+            ("langflow.custom.utils", _COMPONENT_SOURCE_LOADERS),
+            ("lfx.interface.components", ("create_component_template",)),
+            ("langflow.interface.components", ("create_component_template",)),
+            ("lfx.components", ("PythonFunctionComponent",)),
+            ("langflow.components", ("PythonFunctionComponent",)),
+            ("lfx.components.prototypes", ("PythonFunctionComponent",)),
+            ("langflow.components.prototypes", ("PythonFunctionComponent",)),
+            ("lfx.components.prototypes.python_function", ("get_function", "PythonFunctionComponent")),
+            ("langflow.components.prototypes.python_function", ("get_function", "PythonFunctionComponent")),
             ("lfx.custom.eval", ("eval_custom_component_code",)),
             ("lfx.custom.code_parser.code_parser", ("eval_custom_component_code",)),
             ("lfx.custom.custom_component.base_component", ("eval_custom_component_code",)),
@@ -908,11 +928,12 @@ _DANGEROUS_CALL_MEMBERS, _DANGEROUS_READ_MEMBERS = _build_dangerous_members()
 # Packages without ``__all__`` also export their already-imported public children.
 _KNOWN_WILDCARD_SUBMODULE_EXPORTS: dict[str, frozenset[str]] = {
     "concurrent": frozenset({"futures"}),
-    "langflow": frozenset({"agentic", "base", "custom", "interface", "schema", "services", "utils"}),
+    "langflow": frozenset({"agentic", "base", "components", "custom", "interface", "schema", "services", "utils"}),
     "langflow.agentic": frozenset({"services"}),
     "langflow.agentic.services": frozenset({"helpers"}),
     "langflow.base": frozenset({"mcp"}),
     "langflow.base.mcp": frozenset({"preset", "util"}),
+    "langflow.components": frozenset({"prototypes"}),
     "langflow.custom": frozenset({"custom_component", "utils", "validate"}),
     "langflow.custom.custom_component": frozenset({"component", "custom_component"}),
     "langflow.interface": frozenset({"components", "initialize"}),
@@ -921,10 +942,11 @@ _KNOWN_WILDCARD_SUBMODULE_EXPORTS: dict[str, frozenset[str]] = {
     "langflow.services.knowledge_base_storage": frozenset({"runtime"}),
     "langflow.utils": frozenset({"validate"}),
     "lfx": frozenset(
-        {"base", "cli", "custom", "events", "extension", "graph", "interface", "run", "services", "utils"}
+        {"base", "cli", "components", "custom", "events", "extension", "graph", "interface", "run", "services", "utils"}
     ),
     "lfx.base": frozenset({"mcp"}),
     "lfx.base.mcp": frozenset({"preset", "util"}),
+    "lfx.components": frozenset({"prototypes"}),
     "lfx.custom": frozenset({"custom_component", "utils"}),
     "lfx.custom.custom_component": frozenset({"component", "custom_component"}),
     "lfx.events": frozenset({"event_manager"}),
