@@ -103,14 +103,14 @@ class TestConfig:
         monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
         backend = make_backend("mongodb://db.example.com")
         await backend.ensure_ready()
-        assert backend.store_location == (("db.example.com",), "langflow")
+        assert backend.store_location[:2] == (("db.example.com",), "langflow")
 
     async def test_db_name_from_variable(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
         backend = make_backend("mongodb://u:p@db.example.com/?x=1", db_name="kbs")  # pragma: allowlist secret
         await backend.ensure_ready()
         # Two KBs on one cluster and database compare equal, and no credential leaks into the location.
-        assert backend.store_location == (("db.example.com",), "kbs")
+        assert backend.store_location[:2] == (("db.example.com",), "kbs")
 
     async def test_location_tells_ports_and_hosts_apart(self, monkeypatch: pytest.MonkeyPatch):
         # Two servers on one machine must not look like one store, or relocate-kb would skip the move.
@@ -122,7 +122,7 @@ class TestConfig:
         assert a.store_location != b.store_location
         c = make_backend("mongodb://u:p@B:2,a:1/db?replicaSet=x")  # pragma: allowlist secret
         await c.ensure_ready()
-        assert c.store_location == (("a:1", "b:2"), "langflow")
+        assert c.store_location[:2] == (("a:1", "b:2"), "langflow")
 
     async def test_client_has_a_reply_timeout(self, monkeypatch: pytest.MonkeyPatch):
         # Without it, a connection that stalls after the server is found hangs a search forever.
@@ -395,3 +395,204 @@ class TestPreflightProbe:
         monkeypatch.setenv("MONGODB_ATLAS_URI", ATLAS_URI)
         result = await preflight.probe_mongodb()
         assert result.status == "ok", result.remediation
+
+
+# ---- PR 3: collection and vector index per KB -------------------------------
+
+
+@pytest.fixture
+async def atlas_backend():
+    """Build backends on Atlas Local, each test in its own database, dropped afterwards."""
+    if not ATLAS_URI:
+        pytest.skip("set LANGFLOW_TEST_MONGODB_ATLAS_URI to an Atlas Local URI")
+    db_name = f"lf_test_{uuid4().hex[:12]}"
+    made: list[MongoDBBackend] = []
+
+    def _make(uri: str = ATLAS_URI, **kwargs) -> MongoDBBackend:
+        backend = make_backend(uri, db_name=db_name, **kwargs)
+        made.append(backend)
+        return backend
+
+    yield _make
+    cleanup = make_backend(ATLAS_URI, db_name=db_name)
+    await cleanup.ensure_ready()
+    await cleanup._get_client().drop_database(db_name)
+    for backend in [*made, cleanup]:
+        await backend.teardown()
+
+
+class TestNaming:
+    async def test_same_kb_name_different_owners_get_different_collections(self):  # 2.3
+        a = make_backend("mongodb://h", kb_name="docs")
+        b = make_backend("mongodb://h", kb_name="docs")
+        assert a.collection_name != b.collection_name
+        assert a.collection_name.startswith("lf_")
+
+    async def test_staging_copy_never_uses_the_live_collection(self):
+        owner = uuid4()
+        live, staged = make_backend("mongodb://h", user_id=owner), make_backend("mongodb://h", user_id=owner)
+        staged.staging_token = "deploy-1"  # what staging() sets; staging() itself arrives in PR 9  # noqa: S105
+        assert staged.collection_name != live.collection_name
+
+    async def test_tenant_cannot_borrow_an_owner_scoped_name(self):
+        other = make_backend("mongodb://h", kb_name="theirs")
+        mine = make_backend("mongodb://h", collection_name=other.collection_name)
+        with pytest.raises(ValueError, match="reserved"):
+            _ = mine.collection_name
+
+    async def test_missing_owner_fails_closed(self):
+        backend = MongoDBBackend("kb", backend_config={})
+        with pytest.raises(ValueError, match="user_id"):
+            _ = backend.collection_name
+
+    @pytest.mark.parametrize(
+        ("similarity", "metric"), [("cosine", "cosine"), ("euclidean", "l2"), ("dotProduct", "inner_product")]
+    )
+    def test_similarity_maps_to_langflow_metric(self, similarity: str, metric: str):
+        assert make_backend("mongodb://h", similarity=similarity).distance_metric == metric
+
+    def test_unknown_similarity_is_rejected(self):
+        with pytest.raises(ValueError, match="similarity"):
+            _ = make_backend("mongodb://h", similarity="manhattan").distance_metric
+
+
+class TestConcurrentFirstUpload:
+    """Two first uploads at once both see no index and both create it (no Atlas needed)."""
+
+    async def _race(self, monkeypatch: pytest.MonkeyPatch, *, winner: dict | None):
+        from pymongo.errors import CollectionInvalid, OperationFailure
+
+        monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+        monkeypatch.setattr(mongodb, "INDEX_READY_TIMEOUT_S", 0)
+        backend = make_backend("mongodb://db.example.com")
+        await backend.ensure_ready()
+        seen = iter([None, winner])  # no index at first; then whatever the other upload left
+
+        async def index_field():
+            return next(seen)
+
+        class Coll:
+            async def create_indexes(self, _models):
+                return []
+
+            async def create_search_index(self, _model):
+                msg = "Index already exists"
+                raise OperationFailure(msg, code=68)
+
+        class Db:
+            async def create_collection(self, _name):
+                msg = "exists"
+                raise CollectionInvalid(msg)
+
+        monkeypatch.setattr(backend, "_index_vector_field", index_field)
+        monkeypatch.setattr(backend, "_collection", Coll)
+        monkeypatch.setattr(backend, "_get_client", lambda: {backend._db_name: Db()})
+        await backend.ensure_index(8)
+        return backend
+
+    async def test_loser_uses_the_winners_index(self, monkeypatch: pytest.MonkeyPatch):
+        backend = await self._race(monkeypatch, winner={"type": "vector", "numDimensions": 8})
+        assert backend._index_dimension == 8
+
+    async def test_winner_with_another_dimension_is_still_refused(self, monkeypatch: pytest.MonkeyPatch):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        with pytest.raises(BackendConfigurationError, match="dimension"):
+            await self._race(monkeypatch, winner={"type": "vector", "numDimensions": 4})
+
+    async def test_real_refusal_still_fails(self, monkeypatch: pytest.MonkeyPatch):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        with pytest.raises(BackendConfigurationError, match="refused"):
+            await self._race(monkeypatch, winner=None)
+
+
+class TestVectorIndex:
+    async def test_first_call_builds_collection_and_index(self, atlas_backend):
+        backend = atlas_backend(similarity="euclidean")
+        await backend.ensure_index(8)
+        indexes = [i async for i in await backend._collection().list_search_indexes()]
+        assert len(indexes) == 1
+        index = indexes[0]
+        assert index["name"] == mongodb.INDEX_NAME
+        assert index["queryable"]
+        fields = index["latestDefinition"]["fields"]
+        assert {"type": "vector", "path": "embedding", "numDimensions": 8, "similarity": "euclidean"} in fields
+        assert {f["path"] for f in fields if f["type"] == "filter"} == {
+            "metadata.job_id",
+            "metadata.session_id",
+            "metadata.end_user_id",
+            "metadata.flow_id",
+        }
+        assert await backend.get_distance_metric() == "l2"
+
+    async def test_second_call_changes_nothing(self, atlas_backend):
+        backend = atlas_backend()
+        await backend.ensure_index(8)
+        await backend.ensure_index(8)
+        indexes = [i async for i in await backend._collection().list_search_indexes()]
+        assert len(indexes) == 1
+
+    async def test_existing_index_is_reused_across_instances(self, atlas_backend):
+        owner = uuid4()
+        first = atlas_backend(user_id=owner)
+        await first.ensure_index(8)
+        before = [i["id"] async for i in await first._collection().list_search_indexes()]
+        second = atlas_backend(user_id=owner)
+        await second.ensure_index(8)
+        after = [i["id"] async for i in await second._collection().list_search_indexes()]
+        assert before == after
+
+    async def test_dimension_mismatch_is_blocked(self, atlas_backend):  # 4.2
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        owner = uuid4()
+        await atlas_backend(user_id=owner).ensure_index(8)
+        with pytest.raises(BackendConfigurationError, match="8-dimension"):
+            await atlas_backend(user_id=owner).ensure_index(16)
+
+    async def test_refused_index_gives_generic_error_and_logs_raw(self, atlas_backend, monkeypatch):  # 3.1, 3.2
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+        from pymongo.asynchronous.collection import AsyncCollection
+        from pymongo.errors import OperationFailure
+
+        raw = "The maximum number of FTS indexes has been reached for this instance size."
+
+        async def refuse(*_args, **_kwargs):
+            raise OperationFailure(raw, code=8)
+
+        monkeypatch.setattr(AsyncCollection, "create_search_index", refuse)
+        logged: list[str] = []
+        monkeypatch.setattr(mongodb.logger, "error", lambda fmt, *a: logged.append(fmt % a))
+        with pytest.raises(BackendConfigurationError) as info:
+            await atlas_backend().ensure_index(8)
+        assert raw not in str(info.value)
+        assert "refused" in str(info.value)
+        assert "delete an unused knowledge base" in str(info.value)  # tells the user what to do
+        assert "outside Langflow" in str(info.value)  # other apps' indexes count toward the limit too
+        assert any(raw in line for line in logged)
+
+    async def test_user_without_write_rights_gets_clear_error(self, atlas_backend):  # 2.1, 2.2
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+        from pymongo.uri_parser import parse_uri
+
+        parsed = parse_uri(ATLAS_URI)
+        if not parsed["username"]:
+            pytest.skip("Atlas Local container runs without auth")
+        admin = atlas_backend()
+        await admin.ensure_ready()
+        user = f"ro_{uuid4().hex[:8]}"
+        await admin._get_client()[admin._db_name].command(
+            "createUser",
+            user,
+            pwd="ro-pass-1",  # noqa: S106  # pragma: allowlist secret
+            roles=[{"role": "read", "db": admin._db_name}],
+        )
+        try:
+            ro_uri = ATLAS_URI.replace(f"{parsed['username']}:{parsed['password']}@", f"{user}:ro-pass-1@")
+            sep = "&" if "?" in ro_uri else "?"
+            reader = atlas_backend(f"{ro_uri}{sep}authSource={admin._db_name}")
+            with pytest.raises(BackendConfigurationError, match="readWrite"):
+                await reader.ensure_index(8)
+        finally:
+            await admin._get_client()[admin._db_name].command("dropUser", user)
