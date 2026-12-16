@@ -88,7 +88,7 @@ class JobsPipeStackScanComponent(Component):
         if not domain:
             error = "Enter a domain to scan, such as stripe.com."
             self.status = error
-            return [Data(text=error, data={"error": error})]
+            return [Data(data={"error": error, "text": error})]
 
         mode = self.mode if self.mode in SCAN_MODES else "auto"
         try:
@@ -109,14 +109,18 @@ class JobsPipeStackScanComponent(Component):
         except JobsPipeAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return [Data(text=str(exc), data={"error": str(exc)})]
+            return [Data(data={"error": str(exc), "text": str(exc)})]
 
         data = []
         for tech in detected:
             if not isinstance(tech, dict):
                 continue
-            row = {"domain": body.get("domain", domain), **{k: v for k, v in tech.items() if v is not None}}
-            data.append(Data(text=str(tech.get("name") or tech.get("slug") or ""), data=row))
+            row = {
+                "domain": body.get("domain", domain),
+                **{k: v for k, v in tech.items() if v is not None},
+                "text": str(tech.get("name") or tech.get("slug") or ""),
+            }
+            data.append(Data(data=row))
         self.status = f"Detected {len(data)} technologies on {domain}."
         return data
 

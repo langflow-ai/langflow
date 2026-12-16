@@ -170,9 +170,11 @@ class JobsPipeSearchComponent(Component):
         except JobsPipeAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
-            return [Data(text=str(exc), data={"error": str(exc)})]
+            return [Data(data={"error": str(exc), "text": str(exc)})]
 
-        data = [Data(text=f"{job.get('job_title', '')} at {job.get('company', '')}".strip(), data=job) for job in jobs]
+        data = [
+            Data(data={**job, "text": f"{job.get('job_title', '')} at {job.get('company', '')}".strip()}) for job in jobs
+        ]
         remaining = metadata.get("credits_remaining")
         self.status = f"Found {len(data)} jobs." + (f" {remaining} credits remaining." if remaining is not None else "")
         return data
