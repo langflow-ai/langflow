@@ -1,8 +1,8 @@
 import { customDownloadFlow } from "@/customization/utils/custom-reactFlowUtils";
-import { getFetchCredentials } from "@/customization/utils/get-fetch-credentials";
 import type { FlowType } from "@/types/flow";
 import { parseContentDispositionFilename } from "@/utils/parse-content-disposition-filename";
 import type { useMutationFunctionType } from "../../../../types/api";
+import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
@@ -19,22 +19,24 @@ export const useGetDownloadFlows: useMutationFunctionType<
   const getDownloadFlowsFn = async (params) => {
     if (!params) return;
     // The server strips secrets on this endpoint: one id returns the flow as
-    // JSON, several return a zip. fetch, because axios can corrupt blob data.
-    const response = await fetch(`${getURL("FLOWS", { mode: "download/" })}`, {
-      method: "POST",
-      body: JSON.stringify(params.ids),
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, application/x-zip-compressed",
+    // JSON, several return a zip. The axios client refreshes an expired
+    // session and replays; responseType blob keeps zip bytes intact.
+    const response = await api.post<Blob>(
+      getURL("FLOWS", { mode: "download/" }),
+      params.ids,
+      {
+        responseType: "blob",
+        headers: { Accept: "application/json, application/x-zip-compressed" },
       },
-      credentials: getFetchCredentials(),
-    });
-    if (!response.ok) {
-      throw new Error(`Failed to download flows: ${response.statusText}`);
-    }
+    );
+    const contentType = response.headers?.["content-type"];
+    const blob = response.data;
 
-    if (response.headers.get("Content-Type")?.includes("application/json")) {
-      const flow: FlowType = await response.json();
+    if (
+      typeof contentType === "string" &&
+      contentType.includes("application/json")
+    ) {
+      const flow: FlowType = JSON.parse(await blob.text());
       customDownloadFlow(
         flow,
         JSON.stringify(flow, null, 2),
@@ -43,11 +45,11 @@ export const useGetDownloadFlows: useMutationFunctionType<
       return {};
     }
 
-    const blob = await response.blob();
     const url = URL.createObjectURL(blob);
 
+    const disposition = response.headers?.["content-disposition"];
     const filename = parseContentDispositionFilename(
-      response.headers.get("Content-Disposition"),
+      typeof disposition === "string" ? disposition : null,
       "flows.zip",
     );
 

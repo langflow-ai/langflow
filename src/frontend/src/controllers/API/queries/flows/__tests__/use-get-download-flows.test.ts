@@ -20,27 +20,30 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
   }),
 }));
 
-const mockFetch = (response: {
-  ok?: boolean;
-  statusText?: string;
+const mockPost = jest.fn();
+jest.mock("@/controllers/API/api", () => ({
+  api: { post: (...args: unknown[]) => mockPost(...args) },
+}));
+
+const mockServer = (response: {
   contentType?: string;
   json?: unknown;
   blob?: Blob;
   disposition?: string;
 }) => {
-  const headers: Record<string, string | undefined> = {
-    "Content-Type": response.contentType,
-    "Content-Disposition": response.disposition,
-  };
-  const fetchMock = jest.fn().mockResolvedValue({
-    ok: response.ok ?? true,
-    statusText: response.statusText ?? "OK",
-    headers: { get: (name: string) => headers[name] ?? null },
-    json: () => Promise.resolve(response.json),
-    blob: () => Promise.resolve(response.blob),
+  // jsdom's Blob has no text(); browsers do.
+  const text = JSON.stringify(response.json);
+  const data =
+    response.blob ??
+    Object.assign(new Blob([text]), { text: () => Promise.resolve(text) });
+  mockPost.mockResolvedValue({
+    data,
+    headers: {
+      "content-type": response.contentType,
+      "content-disposition": response.disposition,
+    },
   });
-  global.fetch = fetchMock as unknown as typeof fetch;
-  return fetchMock;
+  return mockPost;
 };
 
 // The server already scrubbed this flow; what it returns is what gets saved.
@@ -59,19 +62,17 @@ describe("useGetDownloadFlows", () => {
   it("should_post_one_id_to_the_server_download_and_save_its_json_unchanged", async () => {
     const removeApiKeysSpy = jest.spyOn(reactflowUtils, "removeApiKeys");
     const flow = serverFlow();
-    const fetchMock = mockFetch({
+    const postMock = mockServer({
       contentType: "application/json",
       json: flow,
     });
 
     await useGetDownloadFlows().mutateAsync({ ids: ["flow-secret"] });
 
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(postMock).toHaveBeenCalledWith(
       "/api/v1/flows/download/",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify(["flow-secret"]),
-      }),
+      ["flow-secret"],
+      expect.objectContaining({ responseType: "blob" }),
     );
     expect(mockCustomDownloadFlow).toHaveBeenCalledTimes(1);
     const [, json, filename] = mockCustomDownloadFlow.mock.calls[0];
@@ -88,7 +89,7 @@ describe("useGetDownloadFlows", () => {
   ])(
     "should_name_the_file_flow_when_the_server_name_is_%s",
     async (_label, name) => {
-      mockFetch({
+      mockServer({
         contentType: "application/json; charset=utf-8",
         json: { ...serverFlow(), name },
       });
@@ -100,7 +101,7 @@ describe("useGetDownloadFlows", () => {
   );
 
   it("should_save_a_flow_with_no_nodes", async () => {
-    mockFetch({
+    mockServer({
       contentType: "application/json",
       json: { id: "empty", name: "Empty", data: { nodes: [], edges: [] } },
     });
@@ -115,7 +116,7 @@ describe("useGetDownloadFlows", () => {
 
   it("should_save_the_server_zip_when_many_flows_are_downloaded", async () => {
     const zip = new Blob(["zip-bytes"]);
-    const fetchMock = mockFetch({
+    const postMock = mockServer({
       contentType: "application/x-zip-compressed",
       blob: zip,
       disposition: 'attachment; filename="two.zip"',
@@ -123,9 +124,10 @@ describe("useGetDownloadFlows", () => {
 
     await useGetDownloadFlows().mutateAsync({ ids: ["a", "b"] });
 
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(postMock).toHaveBeenCalledWith(
       "/api/v1/flows/download/",
-      expect.objectContaining({ body: JSON.stringify(["a", "b"]) }),
+      ["a", "b"],
+      expect.objectContaining({ responseType: "blob" }),
     );
     expect(createObjectURL).toHaveBeenCalledWith(zip);
     expect(mockCustomDownloadFlow).not.toHaveBeenCalled();
@@ -134,10 +136,11 @@ describe("useGetDownloadFlows", () => {
   it.each([[["a"]], [["a", "b"]]])(
     "should_throw_and_save_nothing_when_the_server_refuses_%j",
     async (ids) => {
-      mockFetch({ ok: false, statusText: "Forbidden" });
+      const refused = new Error("Request failed with status code 403");
+      mockPost.mockRejectedValue(refused);
 
-      await expect(useGetDownloadFlows().mutateAsync({ ids })).rejects.toThrow(
-        "Failed to download flows: Forbidden",
+      await expect(useGetDownloadFlows().mutateAsync({ ids })).rejects.toBe(
+        refused,
       );
       expect(mockCustomDownloadFlow).not.toHaveBeenCalled();
       expect(createObjectURL).not.toHaveBeenCalled();
