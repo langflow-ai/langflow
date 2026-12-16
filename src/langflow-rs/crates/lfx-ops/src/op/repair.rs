@@ -12,7 +12,6 @@ use sha2::{Digest, Sha256};
 use crate::compare::canonical_json;
 use crate::flow::edge_handle::derive_missing_handle_forms;
 use crate::flow::id::{new_edge_id, unused_id};
-use crate::flow::list::is_row_position;
 use crate::flow::list::{Renumber, fill_missing_positions};
 use crate::flow::model::EntryExt;
 use crate::flow::model::{FLOW_MODEL, KeyedList, NODE_OBJECT_PATHS};
@@ -221,7 +220,7 @@ fn repair_node_objects(node: &mut FlowObject, index: usize, fixes: &mut Fixes) {
     if NODE_OBJECT_PATHS.iter().all(|path| {
         let mut value = node.get(path[0]);
         for key in &path[1..] {
-            value = value.and_then(|value| value.get(*key));
+            value = value.and_then(|value| value.as_object()?.get(key));
         }
         value.is_some_and(FlowValue::is_object)
     }) {
@@ -309,14 +308,17 @@ fn repair_added_edges(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes
         if violation.code == ViolationCode::EdgeTouchesNote {
             dropped.insert(index);
         } else if let Some(FlowValue::Object(edge)) = graph
-            .get_mut("edges")
-            .and_then(|edges| edges.get_mut(index))
+            .as_object_mut()
+            .and_then(|graph| graph.get_mut("edges"))
+            .and_then(|edges| edges.as_array_mut()?.get_mut(index))
         {
             derive_missing_handle_forms(edge);
         }
     }
     if !dropped.is_empty()
-        && let Some(FlowValue::Array(edges)) = graph.get_mut("edges")
+        && let Some(FlowValue::Array(edges)) = graph
+            .as_object_mut()
+            .and_then(|graph| graph.get_mut("edges"))
     {
         let mut index = 0;
         edges.retain(|_| {
@@ -374,18 +376,24 @@ fn repair_list_positions(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fi
 fn stored_tables(base: &FlowValue) -> HashMap<(&str, &str), &FlowValue> {
     let mut stored = HashMap::default();
     for node in base
-        .get("nodes")
+        .as_object()
+        .and_then(|base| base.get("nodes"))
         .and_then(FlowValue::as_array)
         .into_iter()
         .flatten()
     {
-        let (Some(id), Some(template)) =
-            (node.get("id").and_then(FlowValue::as_str), node.template())
-        else {
+        let (Some(id), Some(template)) = (
+            node.as_object().and_then(|node| node.get("id")?.as_str()),
+            node.template(),
+        ) else {
             continue;
         };
         for (name, field) in template {
-            if let Some(value) = field.get("value").filter(|value| value.is_array()) {
+            if let Some(value) = field
+                .as_object()
+                .and_then(|field| field.get("value"))
+                .filter(|value| value.is_array())
+            {
                 stored.entry((id, name.as_str())).or_insert(value);
             }
         }
@@ -419,7 +427,7 @@ fn repair_table(
     rows.retain(FlowValue::is_object);
 
     let missing: Vec<usize> = (0..rows.len())
-        .filter(|index| !rows[*index].get(position_key).is_some_and(is_row_position))
+        .filter(|index| !FLOW_MODEL.table_input.has_position(&rows[*index]))
         .collect();
     let mut seen = HashSet::default();
     for (index, row) in rows.iter().enumerate() {
@@ -442,6 +450,7 @@ fn repair_table(
 fn generate_node_id(node: &FlowObject, index: usize, used: &HashSet<String>) -> Result<String> {
     let prefix = node
         .get("data")
+        .and_then(FlowValue::as_object)
         .and_then(|data| data.get("type"))
         .and_then(FlowValue::as_str)
         .filter(|kind| !kind.is_empty())
@@ -494,23 +503,17 @@ impl GraphPlain {
 mod tests {
     use super::*;
     use crate::flow_value;
+    use crate::json::pointer::resolve;
 
     #[test]
     fn repair_keeps_valid_node_objects_shared() {
         let source = flow_value!({"nodes":[{"id":"a","data":{"node":{"template":{"t":{"value":"unchanged"}}}}}],"edges":[]});
         let repaired = repair_flow_data(&source, None).unwrap();
         assert_eq!(repaired.fixes, []);
+        let path = ["nodes".into(), 0.into(), "data".into(), "node".into()];
         assert!(std::ptr::eq(
-            source["nodes"][0]["data"]
-                .as_object()
-                .unwrap()
-                .get("node")
-                .unwrap(),
-            repaired.flow_data["nodes"][0]["data"]
-                .as_object()
-                .unwrap()
-                .get("node")
-                .unwrap()
+            resolve(&source, &path).unwrap(),
+            resolve(&repaired.flow_data, &path).unwrap(),
         ));
     }
 }

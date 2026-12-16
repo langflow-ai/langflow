@@ -211,7 +211,8 @@ fn derive_checked(base: FlowValue, target: &FlowValue) -> Result<Derived> {
 /// order.
 fn by_id<'g>(graph: &'g FlowValue, key: &str) -> IndexMap<&'g FlowString, &'g FlowObject> {
     graph
-        .get(key)
+        .as_object()
+        .and_then(|graph| graph.get(key))
         .and_then(FlowValue::as_array)
         .into_iter()
         .flatten()

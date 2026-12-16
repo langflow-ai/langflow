@@ -677,7 +677,10 @@ mod tests {
             flow_value!({"type": "delete_edges", "ids": ["e"]}),
         ] {
             let parsed = Operation::try_from(operation.clone()).unwrap();
-            assert_eq!(parsed.kind().as_str(), operation["type"]);
+            assert_eq!(
+                parsed.kind().as_str(),
+                operation.as_object().unwrap()["type"]
+            );
             assert_eq!(parsed.to_value(), operation);
             assert_eq!(parsed.into_value(), operation);
         }

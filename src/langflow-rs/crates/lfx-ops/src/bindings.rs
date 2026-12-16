@@ -3,7 +3,6 @@
 //! Each function reads its [`Input`]s, calls the engine and returns a value.
 //! The bindings turn an [`BindingError`] into their language's exception.
 
-use crate::flow_value;
 use crate::json::serialize;
 use crate::json::{FlowObject, FlowString, FlowValue};
 
@@ -56,18 +55,18 @@ impl BindingError {
     /// `edge_id` or `violations` when it has them.
     #[must_use]
     pub fn details(&self) -> FlowValue {
-        let mut out = flow_value!({
-            "kind": self.kind(),
-            "code": self.code(),
-            "message": self.message(),
-        });
+        let mut out = FlowObject::from_entries(vec![
+            ("kind".into(), self.kind().into()),
+            ("code".into(), self.code().into()),
+            ("message".into(), self.message().into()),
+        ]);
         if let Some(edge_id) = &self.0.edge_id {
-            out["edge_id"] = FlowValue::from(edge_id.as_str());
+            out.insert("edge_id".into(), FlowValue::from(edge_id.as_str()));
         }
         if !self.0.violations.is_empty() {
-            out["violations"] = violations(&self.0.violations);
+            out.insert("violations".into(), violations(&self.0.violations));
         }
-        out
+        FlowValue::Object(out)
     }
 }
 

@@ -35,16 +35,20 @@ pub fn fixtures_dir() -> PathBuf {
 }
 
 /// Read and parse one fixture file.
-pub fn load(name: &str) -> FlowValue {
+pub fn load(name: &str) -> FlowObject {
     let path = fixtures_dir().join(name);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
-    serde_json::from_str(&text)
-        .unwrap_or_else(|error| panic!("{} is not valid JSON: {error}", path.display()))
+    let value = serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{} is not valid JSON: {error}", path.display()));
+    let FlowValue::Object(document) = value else {
+        panic!("{} is not an object", path.display());
+    };
+    document
 }
 
 /// The cases of a fixture file, each with its name.
-pub fn cases(document: &FlowValue) -> Vec<(String, FlowValue)> {
+pub fn cases(document: &FlowObject) -> Vec<(String, FlowObject)> {
     let section = if document.get("sequences").is_some() {
         "sequences"
     } else {
@@ -54,7 +58,7 @@ pub fn cases(document: &FlowValue) -> Vec<(String, FlowValue)> {
 }
 
 /// The cases of one section of a fixture file, each with its name.
-pub fn section_cases(document: &FlowValue, section: &str) -> Vec<(String, FlowValue)> {
+pub fn section_cases(document: &FlowObject, section: &str) -> Vec<(String, FlowObject)> {
     let cases = document
         .get(section)
         .and_then(FlowValue::as_array)
@@ -62,6 +66,7 @@ pub fn section_cases(document: &FlowValue, section: &str) -> Vec<(String, FlowVa
     cases
         .iter()
         .map(|case| {
+            let case = case.as_object().expect("every case is an object");
             let name = case["name"]
                 .as_str()
                 .expect("every case has a name")
@@ -153,8 +158,8 @@ fn is_alphanumeric_id(id: &str, length: usize) -> bool {
 }
 
 /// A case's graph: its `<key>_json` text when it has one, so number text is exact, or its `<key>`.
-pub fn graph_of(case: &FlowValue, key: &str) -> FlowValue {
-    match case.get(format!("{key}_json")).and_then(FlowValue::as_str) {
+pub fn graph_of(case: &FlowObject, key: &str) -> FlowValue {
+    match case.get(&format!("{key}_json")).and_then(FlowValue::as_str) {
         Some(text) => serde_json::from_str(text)
             .unwrap_or_else(|error| panic!("{key}_json is not JSON: {error}")),
         None => case.get(key).cloned().unwrap_or(FlowValue::Null),
@@ -192,10 +197,11 @@ fn case_rules(name: &str, document: &FlowObject) -> Result<Vec<String>, Failed> 
     for (section, cases) in document {
         for (index, case) in cases.as_array().into_iter().flatten().enumerate() {
             let label = case
-                .get("name")
+                .as_object()
+                .and_then(|case| case.get("name"))
                 .and_then(FlowValue::as_str)
                 .map_or_else(|| format!("#{index}"), |case| format!("{case:?}"));
-            let Some(rule) = case.get("rule").and_then(FlowValue::as_str) else {
+            let Some(rule) = case.as_object().and_then(|case| case.get("rule")?.as_str()) else {
                 return Err(format!("{name}: case {label} in {section} names no rule").into());
             };
             if !listed.contains(rule) {
@@ -232,13 +238,10 @@ pub fn trials() -> Vec<Trial> {
     let files = FIXTURE_FILES.iter().map(|&name| {
         Trial::test(format!("fixtures::{name}::loads"), move || {
             let document = load(name);
-            let Some(document) = document.as_object() else {
-                return Err(format!("{name} is not an object").into());
-            };
-            for (section, cases) in document {
+            for (section, cases) in &document {
                 let mut names = HashSet::new();
                 for case in cases.as_array().into_iter().flatten() {
-                    if let Some(case) = case.get("name").and_then(FlowValue::as_str)
+                    if let Some(case) = case.as_object().and_then(|case| case.get("name")?.as_str())
                         && !names.insert(case)
                     {
                         return Err(
@@ -247,16 +250,14 @@ pub fn trials() -> Vec<Trial> {
                     }
                 }
             }
-            case_rules(name, document)?;
+            case_rules(name, &document)?;
             Ok(())
         })
     });
     let rules = Trial::test("fixtures::README.md::rules", || {
         let mut used = HashSet::new();
         for name in FIXTURE_FILES {
-            if let Some(document) = load(name).as_object() {
-                used.extend(case_rules(name, document)?);
-            }
+            used.extend(case_rules(name, &load(name))?);
         }
         let mut unused: Vec<String> = listed_rules().difference(&used).cloned().collect();
         unused.sort();

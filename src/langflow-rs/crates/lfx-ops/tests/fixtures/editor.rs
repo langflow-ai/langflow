@@ -3,7 +3,7 @@
 use lfx_ops::compare::graphs_equal;
 use lfx_ops::flow::list::Renumber;
 use lfx_ops::flow_value;
-use lfx_ops::json::FlowValue;
+use lfx_ops::json::{FlowObject, FlowValue};
 use lfx_ops::node_input::table_input::{
     append_table_rows, assign_changed_table_row_ids, assign_row_ids,
 };
@@ -22,8 +22,9 @@ pub fn unordered(operations: &FlowValue) -> FlowValue {
         .into_iter()
         .flatten()
         .flat_map(|list| list.as_array_mut().into_iter().flatten())
+        .filter_map(FlowValue::as_object_mut)
     {
-        let key = match operation["type"].as_str() {
+        let key = match operation.get("type").and_then(FlowValue::as_str) {
             Some("delete_nodes" | "delete_edges") => "ids",
             Some("add_nodes") => "nodes",
             Some("add_edges") => "edges",
@@ -32,7 +33,7 @@ pub fn unordered(operations: &FlowValue) -> FlowValue {
         if let Some(items) = operation.get_mut(key).and_then(FlowValue::as_array_mut) {
             items.sort_by_key(|item| {
                 item.as_str()
-                    .or_else(|| item["id"].as_str())
+                    .or_else(|| item.as_object()?.get("id")?.as_str())
                     .map(str::to_owned)
             });
         }
@@ -40,7 +41,7 @@ pub fn unordered(operations: &FlowValue) -> FlowValue {
     operations
 }
 
-fn backward_case(case: &FlowValue) -> Result<(), Failed> {
+fn backward_case(case: &FlowObject) -> Result<(), Failed> {
     let base = &case["base"];
     let mut state = GraphState::new(base.clone()).map_err(|error| error.to_string())?;
     let operations = Operation::list_from_value(case["operations"].clone())
@@ -80,7 +81,7 @@ fn backward_case(case: &FlowValue) -> Result<(), Failed> {
 
 /// A user's undo: the backward operation lists, last first, in one batch that is
 /// applied under every rule.
-fn undo_case(case: &FlowValue) -> Result<(), Failed> {
+fn undo_case(case: &FlowObject) -> Result<(), Failed> {
     let base = &case["base"];
     let mut state = GraphState::new(base.clone()).map_err(|error| error.to_string())?;
     let operations = Operation::list_from_value(case["operations"].clone())
@@ -109,40 +110,47 @@ fn undo_case(case: &FlowValue) -> Result<(), Failed> {
     Err(format!("the undo does not restore the base: {}", compact(&restored)).into())
 }
 
-fn rows(case: &FlowValue, key: &str) -> Vec<FlowValue> {
-    case[key].as_array().map(<[_]>::to_vec).unwrap_or_default()
+fn rows(case: &FlowObject, key: &str) -> Vec<FlowValue> {
+    case.get(key)
+        .and_then(FlowValue::as_array)
+        .map(<[_]>::to_vec)
+        .unwrap_or_default()
 }
 
-fn assign(case: &FlowValue) -> Result<(), Failed> {
+fn assign(case: &FlowObject) -> Result<(), Failed> {
     let mut assigned = rows(case, "rows");
     assign_row_ids(&mut assigned, case.get("previous"), Renumber::WhenNoRoom);
     assert_json_matches("rows", &FlowValue::Array(assigned), &case["expected"])
 }
 
-fn append(case: &FlowValue) -> Result<(), Failed> {
+fn append(case: &FlowObject) -> Result<(), Failed> {
     let mut appended = rows(case, "rows");
     append_table_rows(&mut appended, &rows(case, "new_rows"));
     assert_json_matches("rows", &FlowValue::Array(appended), &case["expected"])
 }
 
-fn assign_nodes(case: &FlowValue) -> Result<(), Failed> {
+fn assign_nodes(case: &FlowObject) -> Result<(), Failed> {
     let mut target = flow_value!({"nodes": &case["nodes"]});
     assign_changed_table_row_ids(
         &flow_value!({"nodes": &case["previous"]}),
         &mut target,
         Renumber::WhenNoRoom,
     );
-    assert_json_matches("nodes", &target["nodes"], &case["expected"])
+    assert_json_matches(
+        "nodes",
+        &target.as_object().unwrap()["nodes"],
+        &case["expected"],
+    )
 }
 
-fn fixes(case: &FlowValue) -> Result<(), Failed> {
+fn fixes(case: &FlowObject) -> Result<(), Failed> {
     let fixes =
         edge_fixes(&rows(case, "read"), &rows(case, "shown")).map_err(|error| error.to_string())?;
     let fixes = FlowValue::Array(fixes.iter().map(Operation::to_value).collect());
     assert_json_matches("fixes", &fixes, &case["fixes"])
 }
 
-fn for_edges(case: &FlowValue) -> Result<(), Failed> {
+fn for_edges(case: &FlowObject) -> Result<(), Failed> {
     let all =
         Operation::list_from_value(case["fixes"].clone()).map_err(|error| error.to_string())?;
     let ids: Vec<_> = rows(case, "edge_ids")
@@ -158,7 +166,7 @@ fn for_edges(case: &FlowValue) -> Result<(), Failed> {
     assert_json_matches("fixes", &kept, &case["expected"])
 }
 
-type Check = fn(&FlowValue) -> Result<(), Failed>;
+type Check = fn(&FlowObject) -> Result<(), Failed>;
 
 /// Every backward case, undo case and editor case.
 pub fn trials() -> Vec<Trial> {

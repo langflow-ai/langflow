@@ -1,10 +1,17 @@
 //! [`FlowValue`]: a deserialized JSON value.
 
-use std::ops::{Index, IndexMut};
-
 use super::{FlowNumber, FlowObject, FlowString};
 
 /// A JSON value.
+///
+/// Use [`Self::as_object`] for key lookup and [`Self::as_array`] for positional lookup.
+///
+/// ```compile_fail
+/// use lfx_ops::types::FlowValue;
+///
+/// let value = FlowValue::Null;
+/// let _ = &value["key"];
+/// ```
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum FlowValue {
     /// `null`.
@@ -22,23 +29,10 @@ pub enum FlowValue {
     Object(FlowObject),
 }
 
-/// Equality is reflexive: NaN equals NaN.
+/// Require reflexive equality.
 impl Eq for FlowValue {}
 
-/// The value at a missing index, as [`Index`] returns it.
-static NULL: FlowValue = FlowValue::Null;
-
 impl FlowValue {
-    /// The value at a key of an object or an index of an array.
-    pub fn get<I: FlowValueIndex>(&self, index: I) -> Option<&FlowValue> {
-        index.index_into(self)
-    }
-
-    /// The value at a key or an index, to change it.
-    pub fn get_mut<I: FlowValueIndex>(&mut self, index: I) -> Option<&mut FlowValue> {
-        index.index_into_mut(self)
-    }
-
     /// Whether the value is `null`.
     #[must_use]
     pub fn is_null(&self) -> bool {
@@ -55,15 +49,6 @@ impl FlowValue {
     #[must_use]
     pub fn is_object(&self) -> bool {
         matches!(self, FlowValue::Object(_))
-    }
-
-    /// The boolean, when the value is one.
-    #[must_use]
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            FlowValue::Bool(flag) => Some(*flag),
-            _ => None,
-        }
     }
 
     /// The string, when the value is one.
@@ -161,111 +146,6 @@ impl PartialEq<&str> for FlowValue {
 impl PartialEq<FlowValue> for &str {
     fn eq(&self, value: &FlowValue) -> bool {
         value == self
-    }
-}
-
-// --- Indexing ------------------------------------------------
-
-/// What indexes a value: a key of an object, or an index of an
-/// array.
-pub trait FlowValueIndex {
-    /// The value at this index of `value`.
-    fn index_into<'v>(&self, value: &'v FlowValue) -> Option<&'v FlowValue>;
-    /// The value at this index of `value`, to change it.
-    fn index_into_mut<'v>(&self, value: &'v mut FlowValue) -> Option<&'v mut FlowValue>;
-    /// The value at this index, made when it is missing, as
-    /// `value[index] = ...` needs.
-    fn index_or_insert<'v>(&self, value: &'v mut FlowValue) -> &'v mut FlowValue;
-}
-
-impl FlowValueIndex for str {
-    fn index_into<'v>(&self, value: &'v FlowValue) -> Option<&'v FlowValue> {
-        value.as_object()?.get(self)
-    }
-    fn index_into_mut<'v>(&self, value: &'v mut FlowValue) -> Option<&'v mut FlowValue> {
-        value.as_object_mut()?.get_mut(self)
-    }
-    /// `null` becomes an empty object, and a missing key is
-    /// added as `null`.
-    fn index_or_insert<'v>(&self, value: &'v mut FlowValue) -> &'v mut FlowValue {
-        if value.is_null() {
-            *value = FlowValue::Object(FlowObject::new());
-        }
-        match value {
-            FlowValue::Object(map) => map.entry_or_null(self),
-            other => panic!("cannot index {} with a string", kind(other)),
-        }
-    }
-}
-
-impl FlowValueIndex for String {
-    fn index_into<'v>(&self, value: &'v FlowValue) -> Option<&'v FlowValue> {
-        self.as_str().index_into(value)
-    }
-    fn index_into_mut<'v>(&self, value: &'v mut FlowValue) -> Option<&'v mut FlowValue> {
-        self.as_str().index_into_mut(value)
-    }
-    fn index_or_insert<'v>(&self, value: &'v mut FlowValue) -> &'v mut FlowValue {
-        self.as_str().index_or_insert(value)
-    }
-}
-
-impl FlowValueIndex for usize {
-    fn index_into<'v>(&self, value: &'v FlowValue) -> Option<&'v FlowValue> {
-        value.as_array()?.get(*self)
-    }
-    fn index_into_mut<'v>(&self, value: &'v mut FlowValue) -> Option<&'v mut FlowValue> {
-        value.as_array_mut()?.get_mut(*self)
-    }
-    fn index_or_insert<'v>(&self, value: &'v mut FlowValue) -> &'v mut FlowValue {
-        match value {
-            FlowValue::Array(items) => {
-                let len = items.len();
-                items
-                    .get_mut(*self)
-                    .unwrap_or_else(|| panic!("index {self} out of bounds: the len is {len}"))
-            }
-            other => panic!("cannot index {} with a number", kind(other)),
-        }
-    }
-}
-
-impl<T: FlowValueIndex + ?Sized> FlowValueIndex for &T {
-    fn index_into<'v>(&self, value: &'v FlowValue) -> Option<&'v FlowValue> {
-        (**self).index_into(value)
-    }
-    fn index_into_mut<'v>(&self, value: &'v mut FlowValue) -> Option<&'v mut FlowValue> {
-        (**self).index_into_mut(value)
-    }
-    fn index_or_insert<'v>(&self, value: &'v mut FlowValue) -> &'v mut FlowValue {
-        (**self).index_or_insert(value)
-    }
-}
-
-fn kind(value: &FlowValue) -> &'static str {
-    match value {
-        FlowValue::Null => "null",
-        FlowValue::Bool(_) => "a boolean",
-        FlowValue::Number(_) => "a number",
-        FlowValue::String(_) => "a string",
-        FlowValue::Array(_) => "an array",
-        FlowValue::Object(_) => "an object",
-    }
-}
-
-/// `value[key]`: `null` when the key or the index is missing.
-impl<I: FlowValueIndex> Index<I> for FlowValue {
-    type Output = FlowValue;
-    fn index(&self, index: I) -> &FlowValue {
-        index.index_into(self).unwrap_or(&NULL)
-    }
-}
-
-/// `value[key] = ...`: adds a missing key, and makes `null` an
-/// empty object first.
-impl<I: FlowValueIndex> IndexMut<I> for FlowValue {
-    fn index_mut(&mut self, index: I) -> &mut FlowValue {
-        index.index_or_insert(self)
     }
 }
 
@@ -392,15 +272,5 @@ mod tests {
     #[cfg(target_pointer_width = "64")]
     fn a_value_takes_the_room_of_a_string() {
         assert_eq!(std::mem::size_of::<FlowValue>(), 32);
-    }
-
-    #[test]
-    fn indexing_reads_null_when_missing_and_adds_when_written() {
-        let mut value = FlowValue::Null;
-        assert!(value["a"]["b"].is_null());
-        value["a"] = flow_value!({"b": [1i64, 2i64]});
-        value["a"]["c"] = flow_value!(true);
-        assert_eq!(value["a"]["b"][1], flow_value!(2i64));
-        assert_eq!(value.to_string(), r#"{"a":{"b":[1,2],"c":true}}"#);
     }
 }

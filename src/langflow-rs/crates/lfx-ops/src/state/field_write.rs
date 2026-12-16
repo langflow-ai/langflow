@@ -719,7 +719,8 @@ mod tests {
             *read,
             flow_value!({"a": {"value": 5i64, "info": "x"}, "c": 3i64})
         );
-        assert_eq!(node["t"]["a"]["value"], flow_value!(1i64));
+        let table = node.as_object().unwrap()["t"].as_object().unwrap();
+        assert_eq!(table["a"].as_object().unwrap()["value"], flow_value!(1i64));
         let removed = path(&["t", "b", "x"]);
         let reached = read_through(&node, Some(&writes), &removed, scan(&removed)).unwrap();
         assert_eq!(

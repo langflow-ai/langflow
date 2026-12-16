@@ -1,7 +1,7 @@
 //! `diff_cases.json`: the exact operations a whole-flow save records.
 
 use lfx_ops::compare::graphs_equal;
-use lfx_ops::json::FlowValue;
+use lfx_ops::json::{FlowObject, FlowValue};
 use lfx_ops::{ApplyOptions, GraphState, Operation, derive_flow_operations, diff_flow_data};
 use libtest_mimic::{Failed, Trial};
 
@@ -35,7 +35,7 @@ fn same_graph(what: &str, actual: &FlowValue, expected: &FlowValue) -> Result<()
     .into())
 }
 
-fn diff_case(case: &FlowValue) -> Result<(), Failed> {
+fn diff_case(case: &FlowObject) -> Result<(), Failed> {
     let (base, target) = (&case["base"], &case["target"]);
     let operations =
         diff_flow_data(base, target).map_err(|error| format!("diff failed: {error}"))?;
@@ -47,7 +47,7 @@ fn diff_case(case: &FlowValue) -> Result<(), Failed> {
 }
 
 /// Applying the recorded operations one at a time from the base gives the target.
-fn replay_recorded(case: &FlowValue) -> Result<(), Failed> {
+fn replay_recorded(case: &FlowObject) -> Result<(), Failed> {
     let operations = Operation::list_from_value(case["operations"].clone())
         .map_err(|error| error.to_string())?;
     let mut state = GraphState::new(case["base"].clone()).map_err(|error| error.to_string())?;

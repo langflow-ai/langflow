@@ -138,6 +138,7 @@ fn check_target_input(
             let allows_loop = node_outputs(graph, target)?.and_then(|outputs| {
                 outputs
                     .get(name)
+                    .and_then(FlowValue::as_object)
                     .map(|output| output.get("allows_loop") == Some(&FlowValue::Bool(true)))
             });
             if allows_loop == Some(true) {

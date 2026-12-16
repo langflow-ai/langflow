@@ -113,5 +113,6 @@ impl Holder {
 
 /// The value at the object keys `keys` under `value`.
 fn at_keys<'v>(value: &'v FlowValue, keys: &[&str]) -> Option<&'v FlowValue> {
-    keys.iter().try_fold(value, |value, key| value.get(key))
+    keys.iter()
+        .try_fold(value, |value, key| value.as_object()?.get(key))
 }

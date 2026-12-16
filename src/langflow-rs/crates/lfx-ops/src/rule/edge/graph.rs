@@ -81,7 +81,7 @@ impl GraphRead for GraphView<'_> {
     fn node_value(&self, id: &str, path: &[&str]) -> Option<Cow<'_, FlowValue>> {
         let node = self.nodes.get(id)?;
         path.iter()
-            .try_fold(*node, |value, key| value.get(key))
+            .try_fold(*node, |value, key| value.as_object()?.get(key))
             .map(Cow::Borrowed)
     }
 
@@ -96,7 +96,8 @@ impl GraphRead for GraphView<'_> {
 
 pub(crate) fn list<'a>(graph: &'a FlowValue, key: &str) -> &'a [FlowValue] {
     graph
-        .get(key)
+        .as_object()
+        .and_then(|graph| graph.get(key))
         .and_then(FlowValue::as_array)
         .unwrap_or_default()
 }

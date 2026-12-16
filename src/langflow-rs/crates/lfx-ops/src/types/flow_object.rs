@@ -229,22 +229,6 @@ impl FlowObject {
         }
     }
 
-    /// The value at `key`, added as `null` when it is missing.
-    pub(crate) fn entry_or_null(&mut self, key: &str) -> &mut FlowValue {
-        let index = match &self.entries {
-            Entries::Small(v) => v.iter().position(|(k, _)| k.as_str() == key),
-            Entries::Indexed(v) => v.get_index_of(key),
-        };
-        let index = index.unwrap_or_else(|| {
-            self.insert_shared(key.into(), FlowValue::Null);
-            self.len() - 1
-        });
-        match &mut self.entries {
-            Entries::Small(v) => &mut Arc::make_mut(v)[index].1,
-            Entries::Indexed(v) => &mut Arc::make_mut(v)[index],
-        }
-    }
-
     /// The keys and values, in order.
     #[must_use]
     pub fn iter(&self) -> Iter<'_> {
@@ -485,9 +469,9 @@ mod tests {
             );
             assert_eq!(map.keys().next().unwrap().as_str(), "k0");
             assert_eq!(original.get("k0"), Some(&FlowValue::from(0i64)));
-            let mut value = FlowValue::Object(map);
-            value["k0"] = FlowValue::from(100i64);
-            value["added"] = FlowValue::Bool(true);
+            map.insert("k0".into(), FlowValue::from(100i64));
+            map.insert("added".into(), FlowValue::Bool(true));
+            let value = FlowValue::Object(map);
             assert_eq!(
                 serde_json::from_str::<FlowValue>(&value.to_string()).unwrap(),
                 value
