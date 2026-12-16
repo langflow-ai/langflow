@@ -16,6 +16,11 @@ LangChain's `SummarizationMiddleware` with six changes:
 - A compaction that leaves the run at or above the trigger also stops compaction for the rest of the run,
   and one that does not make the messages smaller is dropped. A current request that fills most of the
   window would otherwise compact again on every step.
+- The token count adds the extra tokens of digits and symbols, so a run of CSV or JSON tool output compacts
+  before it passes the window.
+- When the tool results of the newest step alone pass the kept share, each one is cut to its part of that
+  share. The summary cannot split a step from its tool call, so a step that reads many large pages at once
+  would otherwise stay whole.
 - Each compaction writes one log event with tokens before and after and the duration.
 - Each compaction sends a `COMPACTION_EVENT` custom event when it starts and when it ends, so the
   Agent shows it in the chat while the run streams.
@@ -30,14 +35,16 @@ import asyncio
 import uuid
 from contextlib import suppress
 from time import perf_counter
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from langchain.agents.middleware import SummarizationMiddleware
 from langchain_core.callbacks import adispatch_custom_event
-from langchain_core.messages import HumanMessage, RemoveMessage, get_buffer_string
+from langchain_core.messages import HumanMessage, RemoveMessage, ToolMessage, get_buffer_string
 
 from lfx.base.agents.events import COMPACTION_EVENT
+from lfx.base.memory.context_budget import dense_extra_tokens, estimate_tokens
 from lfx.base.memory.session_memory import FOLD_TIMEOUT_SECONDS
+from lfx.components.models_and_agents.agent_helpers.tool_result_cap_middleware import ToolResultCapMiddleware
 from lfx.log.logger import logger
 
 if TYPE_CHECKING:
@@ -83,6 +90,10 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
             summary_prompt=COMPACTION_PROMPT,
         )
         self._trigger_tokens = trigger_tokens
+        self._keep_tokens = int(window * KEEP_SHARE)
+        count, count_suffix = self.token_counter, getattr(self, "_partial_token_counter", self.token_counter)
+        self.token_counter = lambda messages: count(messages) + _dense_extra(messages)
+        self._partial_token_counter = lambda messages: count_suffix(messages) + _dense_extra(messages)
         # The middleware is built for each run, so one failure stops compaction for the rest of the run.
         self._failed = False
 
@@ -93,6 +104,9 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         start = perf_counter()
         # `_acreate_summary` sends the "running" event only when a compaction really starts.
         self._event = {"id": f"compaction-{uuid.uuid4().hex[:12]}", "tokens_before": before, "sent": False}
+        fitted = self._fit_newest_step(state["messages"]) if before >= self._trigger_tokens else None
+        if fitted is not None:
+            state = cast("Any", {**state, "messages": fitted})
         try:
             update = await super().abefore_model(state, runtime)
         except Exception as exc:  # noqa: BLE001
@@ -101,9 +115,9 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
             self._failed = True
             if self._event["sent"]:
                 await self._emit("failed", duration=round((perf_counter() - start) * 1000))
-            return None
+            return None if fitted is None else {"messages": _newest_step(fitted)}
         if update is None:
-            return None
+            return None if fitted is None else await self._fit_only(fitted, start)
         update = {**update, "messages": _keep_request(state["messages"], update["messages"])}
         after = self.token_counter([m for m in update["messages"] if not isinstance(m, RemoveMessage)])
         duration = round((perf_counter() - start) * 1000)
@@ -119,6 +133,33 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         await logger.ainfo(f"in_run_compaction tokens_before={before} tokens_after={after} duration_ms={duration}")
         await self._emit("done", duration=duration, tokens_after=after)
         return update
+
+    def _fit_newest_step(self, messages: list[Any]) -> list[Any] | None:
+        """`messages` with the tool results of the newest step cut to share the kept tokens, or None if they fit.
+
+        Each result keeps its head and tail, in proportion to its size, so every result still reaches the model.
+        """
+        self._ensure_message_ids(messages)
+        results = _newest_step(messages)
+        total = self.token_counter(results)
+        if not results or total <= self._keep_tokens:
+            return None
+        cut = [
+            ToolResultCapMiddleware(max(1, estimate_tokens(_text(m.content)) * self._keep_tokens // total))._cap(m)  # noqa: SLF001
+            for m in results
+        ]
+        return [*messages[: len(messages) - len(results)], *cut]
+
+    async def _fit_only(self, fitted: list[Any], start: float) -> dict[str, Any]:
+        """Replace the newest tool results with their cut copies, by id, when no summary was needed after the cut."""
+        after = self.token_counter(fitted)
+        duration = round((perf_counter() - start) * 1000)
+        await logger.ainfo(
+            f"in_run_compaction_fit tokens_before={self._event['tokens_before']} tokens_after={after} "
+            f"duration_ms={duration}"
+        )
+        await self._emit("done", duration=duration, tokens_after=after)
+        return {"messages": _newest_step(fitted)}
 
     async def _emit(self, state: str, **values: Any) -> None:
         """Send the compaction event. Outside a run there is no parent to receive it, so nothing is sent."""
@@ -164,6 +205,31 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
             msg = "empty summary"
             raise ValueError(msg)
         return text
+
+
+def _text(content: Any) -> str:
+    """The text of a message `content`: a string, or its text blocks joined."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            b if isinstance(b, str) else b["text"]
+            for b in content
+            if isinstance(b, str) or (isinstance(b, dict) and isinstance(b.get("text"), str))
+        )
+    return ""
+
+
+def _dense_extra(messages: list[Any]) -> int:
+    return sum(dense_extra_tokens(_text(getattr(m, "content", ""))) for m in messages)
+
+
+def _newest_step(messages: list[Any]) -> list[Any]:
+    """The tool results at the end of `messages`: the results of the newest step."""
+    start = len(messages)
+    while start > 0 and isinstance(messages[start - 1], ToolMessage):
+        start -= 1
+    return messages[start:]
 
 
 def _current_request(messages: list[Any]) -> Any | None:

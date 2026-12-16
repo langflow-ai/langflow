@@ -91,7 +91,10 @@ stays under 2,184 tokens and one tool result under 2,048. From a window of 60,00
 keep the start values above.
 
 Tokens are estimated at 4 characters for each token. Codex and the Langflow token
-callback use the same estimate. No tokenizer dependency is added.
+callback use the same estimate. No tokenizer dependency is added. In-run compaction
+also adds a quarter token for each digit and symbol: a CSV export or a JSON log holds
+about 2 characters for each token, so the 4-character estimate alone counts about half
+of its real tokens (LE-3489-13).
 
 The gap between the two marks is the reason for two values. The history grows at the end
 from the low mark to the high mark, and the prompt prefix stays the same for all those
@@ -169,6 +172,11 @@ Two parts keep one run under the model window.
   the window, in tokens. Summary input limit: 60% of the window. It uses the same
   streaming-off model and the same summary format as the fold, plus a "Work in progress"
   block for tool state.
+
+The summary cannot split an AI message from its tool results. When the results of the
+newest step alone pass the kept 25%, for example a step that reads 12 large pages at once,
+each result is cut to its share of that 25%, head and tail kept, so every result still
+reaches the model (LE-3489-13).
 
 The in-run summary is not stored. It covers tool calls and tool results, which the
 message table does not hold as history. When the model window is unknown, in-run

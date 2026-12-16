@@ -6,7 +6,10 @@ Langflow token callback, so no tokenizer is needed.
 
 from __future__ import annotations
 
+import re
+
 CHARS_PER_TOKEN = 4
+_DENSE_CHAR = re.compile(r"[^\w\s]|\d")
 
 # Largest tool result that enters the run state, in tokens. A small model window gets a smaller cap.
 TOOL_RESULT_CAP_TOKENS = 10_000
@@ -21,6 +24,15 @@ def tool_result_cap(window: int | None) -> int:
 def estimate_tokens(text: str) -> int:
     """Estimate the tokens of `text` at 4 characters for each token, rounded up."""
     return -(-len(text) // CHARS_PER_TOKEN)
+
+
+def dense_extra_tokens(text: str) -> int:
+    """The tokens that the digits and symbols of `text` add to its 4-character estimate.
+
+    Digits and symbols take about 2 characters for each token, so a CSV export or a JSON log holds about twice
+    the tokens of prose of the same length. Each digit or symbol adds a quarter token.
+    """
+    return len(_DENSE_CHAR.findall(text)) // CHARS_PER_TOKEN
 
 
 def cap_text(text: str, max_tokens: int) -> str:

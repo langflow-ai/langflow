@@ -250,6 +250,62 @@ async def test_should_show_the_compaction_in_the_chat_message_while_the_run_stre
     assert SUMMARY not in final.text
 
 
+class RecordingToolChat(ToolCapableFakeChat):
+    """A main model that records the messages of each call."""
+
+    calls: list = []
+
+    async def _agenerate(self, messages, *args, **kwargs):
+        self.calls.append(messages)
+        return await super()._agenerate(messages, *args, **kwargs)
+
+
+async def test_should_fit_one_step_of_parallel_tool_results_that_passes_the_window():
+    # LE-3489-13: one step reads many large pages. AI/tool pairs cannot be split, so the summary alone
+    # cannot make that step smaller.
+    reads = AIMessage(
+        content="",
+        tool_calls=[
+            {"id": f"call_{i}", "name": "read_page", "args": {"page": i}, "type": "tool_call"} for i in range(6)
+        ],
+    )
+    main = RecordingToolChat(responses=[reads, AIMessage(content="done")], calls=[])
+    summarizer = FakeMessagesListChatModel(responses=[AIMessage(content=SUMMARY)])
+    agent = create_agent(model=main, tools=[read_page], middleware=[InRunCompactionMiddleware(summarizer, WINDOW)])
+
+    state = await agent.ainvoke({"messages": [("user", "read pages 0 to 5")]})
+
+    assert state["messages"][-1].content == "done"
+    sent = main.calls[-1]
+    results = [m for m in sent if isinstance(m, ToolMessage)]
+    assert len(results) == 6  # every page still reaches the model, each with its head
+    assert all(f"page {i}" in m.content for i, m in enumerate(results))
+    assert sum(len(m.content) for m in results) < WINDOW * 4 * 0.8  # under the trigger of the window
+
+
+@tool
+def read_export(page: int) -> str:
+    """Return one page of a CSV export: digits and commas, about twice the tokens of words."""
+    return f"page {page}\n" + "1234,5678,9012,3456\n" * 70
+
+
+async def test_should_compact_dense_tool_output_before_it_passes_the_window():
+    # LE-3489-13: CSV and JSON logs hold about 2 characters per token, not 4, so a 4-character estimate never
+    # reaches the trigger while the real run passes the window.
+    pages = [_call("read_export", {"page": i}, f"call_{i}") for i in range(3)]
+    summarizer = FakeMessagesListChatModel(responses=[AIMessage(content=SUMMARY)])
+    agent = create_agent(
+        model=ToolCapableFakeChat(responses=[*pages, AIMessage(content="done")]),
+        tools=[read_export],
+        middleware=[InRunCompactionMiddleware(summarizer, WINDOW)],
+    )
+
+    state = await agent.ainvoke({"messages": [("user", "read the export")]})
+
+    assert _compacted(state["messages"])
+    assert state["messages"][-1].content == "done"
+
+
 async def test_should_count_the_compaction_call_in_the_run_token_usage():
     from lfx.base.agents.token_callback import TokenUsageCallbackHandler
 
