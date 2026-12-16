@@ -12,7 +12,11 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from lfx.base.tools.component_tool import ComponentToolkit
 from lfx.components.altk.altk_agent import ALTKAgentComponent
 from lfx.components.models_and_agents.agent import AgentComponent
-from lfx.components.models_and_agents.agent_helpers.tool_catalog import CATALOG_ROW_ID_KEY, build_catalog_tools
+from lfx.components.models_and_agents.agent_helpers.tool_catalog import (
+    CATALOG_ROW_ID_KEY,
+    SEARCHABLE_KEY,
+    build_catalog_tools,
+)
 from lfx.custom.eval import eval_custom_component_code
 from lfx.graph.vertex.param_handler import ParameterHandler
 from lfx.interface.components import component_cache
@@ -117,6 +121,17 @@ async def test_should_build_only_enabled_actions_of_enabled_rows(agent):
     assert [tool.name for tool in tools] == ["alpha"]
     assert tools[0].metadata["source_label"] == "Echo copy"
     assert tools[0].metadata[CATALOG_ROW_ID_KEY] == "row-1"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "searchable"),
+    [({}, True), ({"searchable": True}, True), ({"searchable": False}, False), ({"searchable": None}, True)],
+    ids=["missing", "true", "false", "null"],
+)
+async def test_should_carry_the_row_searchable_flag_on_each_tool(agent, overrides, searchable):
+    tools = await build_catalog_tools(agent, [_row(**overrides)])
+
+    assert [tool.metadata[SEARCHABLE_KEY] for tool in tools] == [searchable]
 
 
 async def test_should_run_the_tool_with_saved_settings_and_resolved_global_variable(agent):

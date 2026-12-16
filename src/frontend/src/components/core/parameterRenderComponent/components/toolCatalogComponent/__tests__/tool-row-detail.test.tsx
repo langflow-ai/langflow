@@ -142,6 +142,38 @@ describe("ToolRowDetail", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 
+  it("should_label_the_tool_search_switch_and_save_each_toggle", async () => {
+    const user = userEvent.setup();
+    const p = props();
+    const { rerender } = render(<ToolRowDetail {...p} />);
+
+    const toggle = screen.getByRole("switch", { name: "Use with tool search" });
+    expect(toggle).toHaveAccessibleDescription(
+      "When the Agent has more tools than its tool search threshold, this tool loads only after the model searches for it. Turn off to always load it.",
+    );
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+    expect(p.onUpdateRow).toHaveBeenLastCalledWith("row-1", {
+      searchable: false,
+    });
+
+    rerender(<ToolRowDetail {...p} row={row({ searchable: false })} />);
+    expect(toggle).not.toBeChecked();
+    toggle.focus();
+    await user.keyboard(" ");
+    expect(p.onUpdateRow).toHaveBeenLastCalledWith("row-1", {
+      searchable: true,
+    });
+  });
+
+  it("should_lock_the_tool_search_switch_when_the_node_is_locked", () => {
+    render(<ToolRowDetail {...props()} disabled />);
+    expect(
+      screen.getByRole("switch", { name: "Use with tool search" }),
+    ).toBeDisabled();
+  });
+
   it("should_prompt_for_a_different_label_when_also_wired", () => {
     render(<ToolRowDetail {...props()} isWired />);
     expect(

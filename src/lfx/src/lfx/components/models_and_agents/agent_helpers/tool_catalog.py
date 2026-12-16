@@ -13,6 +13,8 @@ if TYPE_CHECKING:
     from lfx.services.settings.service import SettingsService
 
 CATALOG_ROW_ID_KEY = "tool_catalog_row_id"
+# False keeps the tool's schema in every model request when tool search is on; a row without the key is searchable.
+SEARCHABLE_KEY = "searchable"
 _UNAVAILABLE = (
     "Tool \"{label}\" isn't available here: it isn't installed or your admin has blocked it. "
     "Remove it from the Agent's tools."
@@ -59,7 +61,12 @@ async def _build_row_tools(agent: Component, row: dict) -> list[BaseTool]:
     component.tools_metadata = pd.DataFrame(actions)
     tools = await component.to_toolkit()
     for tool in tools:
-        tool.metadata = {**(tool.metadata or {}), "source_label": label, CATALOG_ROW_ID_KEY: str(row["id"])}
+        tool.metadata = {
+            **(tool.metadata or {}),
+            "source_label": label,
+            CATALOG_ROW_ID_KEY: str(row["id"]),
+            SEARCHABLE_KEY: row.get("searchable") is not False,
+        }
     return tools
 
 

@@ -254,6 +254,8 @@
   "toolCatalog.empty": "No tools yet. Add one with +.",
   "toolCatalog.label": "Label",
   "toolCatalog.labelHint": "Names this copy of the tool in this list and in the Agent's tool names when they clash.",
+  "toolCatalog.searchable": "Use with tool search",
+  "toolCatalog.searchableHint": "When the Agent has more tools than its tool search threshold, this tool loads only after the model searches for it. Turn off to always load it.",
   "toolCatalog.tabActions": "Actions",
   "toolCatalog.tabSettings": "Settings",
   "toolCatalog.advancedSettings": "Advanced settings ({{count}})",

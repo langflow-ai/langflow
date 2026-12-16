@@ -2631,6 +2631,8 @@
   "toolCatalog.empty": "Aucun outil pour l'instant. Ajoutez-en un avec +.",
   "toolCatalog.label": "Libellé",
   "toolCatalog.labelHint": "Nomme cette copie de l'outil dans cette liste et dans les noms d'outils de l'Agent en cas de conflit.",
+  "toolCatalog.searchable": "Utiliser avec la recherche d'outils",
+  "toolCatalog.searchableHint": "Quand l'Agent a plus d'outils que son seuil de recherche d'outils, cet outil n'est chargé qu'après que le modèle l'a recherché. Désactivez pour toujours le charger.",
   "toolCatalog.tabActions": "Actions",
   "toolCatalog.tabSettings": "Paramètres",
   "toolCatalog.advancedSettings": "Paramètres avancés ({{count}})",

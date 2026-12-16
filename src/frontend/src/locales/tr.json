@@ -254,6 +254,8 @@
   "toolCatalog.empty": "Henüz araç yok. + ile bir tane ekleyin.",
   "toolCatalog.label": "Etiket",
   "toolCatalog.labelHint": "Bu listede ve adlar çakıştığında Agent'ın araç adlarında bu kopyayı adlandırır.",
+  "toolCatalog.searchable": "Araç aramasıyla kullan",
+  "toolCatalog.searchableHint": "Agent'ın araç sayısı araç arama eşiğini aştığında, bu araç yalnızca model onu aradıktan sonra yüklenir. Her zaman yüklemek için kapatın.",
   "toolCatalog.tabActions": "Eylemler",
   "toolCatalog.tabSettings": "Ayarlar",
   "toolCatalog.advancedSettings": "Gelişmiş ayarlar ({{count}})",

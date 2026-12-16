@@ -2631,6 +2631,8 @@
   "toolCatalog.empty": "ツールはまだありません。+ で追加してください。",
   "toolCatalog.label": "ラベル",
   "toolCatalog.labelHint": "このリスト内と、名前が重複したときの Agent のツール名で、このコピーを示します。",
+  "toolCatalog.searchable": "ツール検索で使用",
+  "toolCatalog.searchableHint": "Agent のツール数がツール検索のしきい値を超えると、このツールはモデルが検索した後にのみ読み込まれます。常に読み込むにはオフにします。",
   "toolCatalog.tabActions": "アクション",
   "toolCatalog.tabSettings": "設定",
   "toolCatalog.advancedSettings": "詳細設定 ({{count}})",

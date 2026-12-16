@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { Input } from "@/components/ui/input";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import BaseModal from "@/modals/baseModal";
 import ToolsTable from "@/modals/toolsModal/components/toolsTable";
@@ -53,6 +54,7 @@ export function ToolRowDetail({
   );
   const settings = useToolSettings(row, onUpdateRow);
   const labelInputId = `${fieldIdPrefix}-label`;
+  const searchableId = `${fieldIdPrefix}-searchable`;
 
   const commitLabel = () => {
     const next = label.trim() || row.display_name;
@@ -113,6 +115,30 @@ export function ToolRowDetail({
               ? t("toolCatalog.alreadyWiredPrompt")
               : t("toolCatalog.labelHint")}
           </p>
+        </div>
+        <div className="flex items-start gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <label htmlFor={searchableId} className="text-sm font-medium">
+              {t("toolCatalog.searchable")}
+            </label>
+            <p
+              id={`${searchableId}-hint`}
+              className="text-xs text-muted-foreground"
+            >
+              {t("toolCatalog.searchableHint")}
+            </p>
+          </div>
+          <Switch
+            id={searchableId}
+            checked={row.searchable !== false}
+            disabled={disabled}
+            onCheckedChange={(searchable) =>
+              onUpdateRow(row.id, { searchable })
+            }
+            aria-describedby={`${searchableId}-hint`}
+            className="shrink-0"
+            data-testid="tool-catalog-searchable-switch"
+          />
         </div>
         {isUnavailable && (
           <p role="status" className="text-sm text-destructive">

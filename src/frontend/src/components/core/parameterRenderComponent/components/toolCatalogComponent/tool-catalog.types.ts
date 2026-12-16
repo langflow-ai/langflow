@@ -26,6 +26,8 @@ export type CatalogRow = {
   /** Settings whose value is a global-variable name; any other setting is used literally. */
   settings_load_from_db: string[];
   actions: ToolActionRow[];
+  /** Above the Agent's tool search threshold, a searchable tool loads only once the model searches for it. Missing means true. */
+  searchable?: boolean;
 };
 
 type CatalogRowFields = Partial<Omit<CatalogRow, "id">>;

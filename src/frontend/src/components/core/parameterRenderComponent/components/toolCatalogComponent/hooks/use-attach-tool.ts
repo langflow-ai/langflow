@@ -79,6 +79,7 @@ export function useAttachTool({
           settings: {},
           settings_load_from_db: [],
           actions,
+          searchable: true,
         });
         return true;
       } catch (caught) {

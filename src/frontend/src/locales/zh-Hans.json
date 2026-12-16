@@ -2631,6 +2631,8 @@
   "toolCatalog.empty": "还没有工具。使用 + 添加一个。",
   "toolCatalog.label": "标签",
   "toolCatalog.labelHint": "在此列表中以及名称冲突时在 Agent 的工具名称中标识此副本。",
+  "toolCatalog.searchable": "与工具搜索一起使用",
+  "toolCatalog.searchableHint": "当 Agent 的工具数量超过其工具搜索阈值时，此工具仅在模型搜索到它之后才会加载。关闭后将始终加载。",
   "toolCatalog.tabActions": "操作",
   "toolCatalog.tabSettings": "设置",
   "toolCatalog.advancedSettings": "高级设置（{{count}}）",

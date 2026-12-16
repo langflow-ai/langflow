@@ -2631,6 +2631,8 @@
   "toolCatalog.empty": "Noch keine Tools. Fügen Sie eines mit + hinzu.",
   "toolCatalog.label": "Bezeichnung",
   "toolCatalog.labelHint": "Benennt diese Kopie des Tools in dieser Liste und in den Tool-Namen des Agents, wenn sie kollidieren.",
+  "toolCatalog.searchable": "Mit der Tool-Suche verwenden",
+  "toolCatalog.searchableHint": "Wenn der Agent mehr Tools hat als sein Schwellenwert für die Tool-Suche, wird dieses Tool erst geladen, nachdem das Modell danach gesucht hat. Ausschalten, um es immer zu laden.",
   "toolCatalog.tabActions": "Aktionen",
   "toolCatalog.tabSettings": "Einstellungen",
   "toolCatalog.advancedSettings": "Erweiterte Einstellungen ({{count}})",

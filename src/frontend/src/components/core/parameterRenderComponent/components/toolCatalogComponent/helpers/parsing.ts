@@ -64,6 +64,7 @@ export function parseCatalogRows(value: unknown): CatalogRow[] {
             )
           : [],
         actions: parseActions(row.actions),
+        searchable: row.searchable !== false,
       },
     ];
   });

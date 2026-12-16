@@ -90,6 +90,7 @@ describe("useAttachTool", () => {
         status: true,
         settings: {},
         actions,
+        searchable: true,
       }),
     );
     expect(onAttached.mock.calls[0][0].id).toEqual(expect.any(String));

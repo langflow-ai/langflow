@@ -2631,6 +2631,8 @@
   "toolCatalog.empty": "Nenhuma ferramenta ainda. Adicione uma com +.",
   "toolCatalog.label": "Rótulo",
   "toolCatalog.labelHint": "Nomeia esta cópia da ferramenta nesta lista e nos nomes de ferramentas do Agent quando há conflito.",
+  "toolCatalog.searchable": "Usar com a busca de ferramentas",
+  "toolCatalog.searchableHint": "Quando o Agent tem mais ferramentas do que seu limite de busca de ferramentas, esta ferramenta só é carregada depois que o modelo a procura. Desative para sempre carregá-la.",
   "toolCatalog.tabActions": "Ações",
   "toolCatalog.tabSettings": "Configurações",
   "toolCatalog.advancedSettings": "Configurações avançadas ({{count}})",

@@ -36,6 +36,7 @@ describe("parseCatalogRows", () => {
       icon: "Globe",
       category: "data_source",
       status: false,
+      searchable: false,
       settings: { timeout: 5, api_key: "OPENAI_API_KEY" },
       settings_load_from_db: ["api_key"],
       actions: [
@@ -86,6 +87,7 @@ describe("parseCatalogRows", () => {
       settings: {},
       settings_load_from_db: [],
       actions: [],
+      searchable: true,
     });
   });
 
@@ -115,6 +117,24 @@ describe("parseCatalogRows", () => {
       false,
       false,
       false,
+    ]);
+  });
+
+  it("should_make_a_row_unsearchable_only_when_searchable_is_false", () => {
+    const rows = parseCatalogRows(
+      [false, true, undefined, "false", 0, null].map((searchable, index) => ({
+        id: `r${index}`,
+        component_type: "URLComponent",
+        searchable,
+      })),
+    );
+    expect(rows.map((r) => r.searchable)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
     ]);
   });
 });

@@ -254,6 +254,8 @@
   "toolCatalog.empty": "아직 도구가 없습니다. +로 추가하세요.",
   "toolCatalog.label": "레이블",
   "toolCatalog.labelHint": "이 목록과, 이름이 겹칠 때 Agent의 도구 이름에서 이 사본을 나타냅니다.",
+  "toolCatalog.searchable": "도구 검색과 함께 사용",
+  "toolCatalog.searchableHint": "Agent의 도구 수가 도구 검색 임계값보다 많으면, 이 도구는 모델이 검색한 후에만 로드됩니다. 항상 로드하려면 끄세요.",
   "toolCatalog.tabActions": "작업",
   "toolCatalog.tabSettings": "설정",
   "toolCatalog.advancedSettings": "고급 설정 ({{count}})",

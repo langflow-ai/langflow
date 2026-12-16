@@ -173,8 +173,9 @@ class ToolCatalogInput(BaseInputMixin, ListableInputMixin, MetadataTraceMixin):
     """Holds the tools attached to an Agent without canvas nodes, one row per component copy.
 
     Each row is a dict with ``id``, ``component_type``, ``label``, ``status``, ``settings``,
-    ``settings_load_from_db`` (the settings saved as global-variable names) and ``actions``
-    (rows shaped like ``tools_metadata``).
+    ``settings_load_from_db`` (the settings saved as global-variable names), ``actions``
+    (rows shaped like ``tools_metadata``) and an optional ``searchable`` (``False`` keeps the row's tools
+    loaded when tool search is on; missing means ``True``).
     """
 
     field_type: SerializableFieldTypes = FieldTypes.TOOL_CATALOG

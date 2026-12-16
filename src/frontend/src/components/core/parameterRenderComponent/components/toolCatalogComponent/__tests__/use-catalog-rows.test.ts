@@ -51,6 +51,16 @@ describe("useCatalogRows", () => {
     });
   });
 
+  it("should_save_a_row_switched_off_tool_search_and_read_it_back", () => {
+    const { hook, lastWritten } = setup([row()]);
+    expect(hook.result.current.rows[0].searchable).toBe(true);
+
+    act(() => hook.result.current.updateRow("row-1", { searchable: false }));
+    const saved = lastWritten();
+    expect(saved[0].searchable).toBe(false);
+    expect(setup(saved).hook.result.current.rows[0].searchable).toBe(false);
+  });
+
   it("should_not_mark_rows_unavailable_while_the_palette_is_loading", () => {
     const { hook } = setup([row({ component_type: "NoSuchComponent" })]);
     expect(hook.result.current.unavailableIds.size).toBe(0);
