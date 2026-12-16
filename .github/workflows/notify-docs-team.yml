@@ -110,13 +110,16 @@ jobs:
               pull_number: pullNumber,
               per_page: 100,
             });
+            // Only published pages under docs/docs/ flag the docs team.
+            // docs/features/ and the rest of docs/ do not.
+            const publishedDocsPrefix = "docs/docs/";
             const docsFiles = files.filter(
               (file) =>
-                file.filename.startsWith("docs/") ||
-                file.previous_filename?.startsWith("docs/"),
+                file.filename.startsWith(publishedDocsPrefix) ||
+                file.previous_filename?.startsWith(publishedDocsPrefix),
             );
             if (docsFiles.length === 0) {
-              skip(`#${pullNumber} has no files under docs/.`);
+              skip(`#${pullNumber} has no files under docs/docs/.`);
               return;
             }
             const listed = docsFiles.slice(0, 40).map((file) => `- \`${file.filename}\` (${file.status})`);
@@ -126,7 +129,7 @@ jobs:
 
             const body = [
               marker,
-              "Docs files changed in this pull request. The docs team has been flagged.",
+              "Published docs pages under docs/docs changed in this pull request. The docs team has been flagged.",
               "This review request is optional and does not block merge.",
               "",
               listed.join("\n"),

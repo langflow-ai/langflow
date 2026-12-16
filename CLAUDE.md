@@ -9,7 +9,7 @@ This project uses [AGENTS.md](https://agents.md/) as the standard for providing 
 
 Write feature notes in `docs/features/`. That folder is not published. Follow the [Google Developer Documentation Style Guide](https://developers.google.com/style) for feature notes and user-facing docs.
 
-User-facing pages live in `docs/docs/` and `docs/versioned_docs/`, with navigation in `docs/sidebars.js`. Edit those only when the task is a user-facing docs change the docs writer should review. A pull request that touches `docs/` flags the docs team. That notice is optional and does not block merge.
+User-facing pages live in `docs/docs/` and `docs/versioned_docs/`, with navigation in `docs/sidebars.js`. Edit those only when the task is a user-facing docs change the docs writer should review. A pull request that touches files under `docs/docs/` flags the docs team. Changes under `docs/features/` do not. That notice is optional and does not block merge.
 
 Never use a `/next` path in a link, redirect, or published URL. Link to another page with a relative file path, such as `./upgrade-check.mdx`. Use a root slug only for a page that also exists on the default version. Add a redirect only when its destination exists on the default version.
 

@@ -1,13 +1,14 @@
-# Signals that a pull request changes docs. This workflow does not check out
-# the pull request and has no write token. Notify docs team runs afterward
-# from the default branch.
+# Signals that a pull request changes published docs pages. This workflow does
+# not check out the pull request and has no write token. Notify docs team runs
+# afterward from the default branch. Feature notes under docs/features/ are
+# unpublished and do not start this workflow.
 name: Docs files changed
 
 on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
-      - "docs/**"
+      - "docs/docs/**"
 
 permissions:
   contents: read
