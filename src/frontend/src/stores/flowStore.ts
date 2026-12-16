@@ -1631,9 +1631,11 @@ export function syncNodeTranslations(): void {
       }
     }
 
-    // Update output display_names and info
-    const updatedOutputs = node.data.node!.outputs?.map((output, i) => {
-      const freshOut = freshDef.outputs?.[i];
+    // Saved outputs can be a subset of the definition, in a different order.
+    const updatedOutputs = node.data.node!.outputs?.map((output) => {
+      const freshOut = freshDef.outputs?.find(
+        ({ name }) => name === output.name,
+      );
       return freshOut
         ? {
             ...output,
