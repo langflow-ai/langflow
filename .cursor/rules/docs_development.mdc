@@ -25,7 +25,7 @@ Never use a `/next` path in a link, redirect, or published URL. Unreleased pages
 
 `docs/static/llms.txt`, `docs/static/llms-full.txt`, and `docs/static/llms/` are generated when a docs version is cut. Leave them unchanged.
 
-A pull request that touches `docs/` flags the docs team. That notice is optional and does not block merge.
+A pull request that touches files under `docs/docs/` flags the docs team. Changes under `docs/features/` do not. That notice is optional and does not block merge.
 
 ---
 
