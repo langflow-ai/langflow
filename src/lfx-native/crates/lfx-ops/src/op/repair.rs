@@ -5,7 +5,7 @@
 //! Repair runs only when a request asks for it.
 
 use crate::flow_value;
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 use crate::map::hash::{HashMap, HashSet};
 use sha2::{Digest, Sha256};
 
@@ -43,7 +43,7 @@ impl Fix {
     /// The fix as the API reports it.
     #[must_use]
     pub fn to_value(&self) -> FlowValue {
-        let mut object = FlowObj::new();
+        let mut object = FlowObject::new();
         object.insert("code".into(), FlowValue::from(self.code.as_str()));
         object.insert(
             "path".into(),
@@ -139,7 +139,7 @@ pub fn repair_flow_data(flow: &FlowValue, base: Option<&FlowValue>) -> Result<Re
     })
 }
 
-fn take_array(graph: &mut FlowObj, key: &str) -> Vec<FlowValue> {
+fn take_array(graph: &mut FlowObject, key: &str) -> Vec<FlowValue> {
     match graph.get_mut(key).map(std::mem::take) {
         Some(FlowValue::Array(items)) => items,
         _ => Vec::new(),
@@ -147,7 +147,7 @@ fn take_array(graph: &mut FlowObj, key: &str) -> Vec<FlowValue> {
 }
 
 fn repair_nodes(nodes: Vec<FlowValue>, fixes: &mut Fixes) -> Result<Vec<FlowValue>> {
-    let mut kept: Vec<(usize, FlowObj)> = Vec::new();
+    let mut kept: Vec<(usize, FlowObject)> = Vec::new();
     for (index, node) in nodes.into_iter().enumerate() {
         let FlowValue::Object(mut node) = node else {
             fixes.add(
@@ -216,7 +216,7 @@ fn id_fault(
     }
 }
 
-fn repair_node_objects(node: &mut FlowObj, index: usize, fixes: &mut Fixes) {
+fn repair_node_objects(node: &mut FlowObject, index: usize, fixes: &mut Fixes) {
     // A valid node stays shared. Do not detach its objects just to inspect them.
     if NODE_OBJECT_PATHS.iter().all(|path| {
         let mut value = node.get(path[0]);
@@ -235,7 +235,7 @@ fn repair_node_objects(node: &mut FlowObj, index: usize, fixes: &mut Fixes) {
                 .into_iter()
                 .chain(object_path.iter().map(|part| PathPart::from(*part)));
             fixes.add(ViolationCode::NodeDataNotObject, path(parts));
-            parent.insert(key.to_owned(), FlowValue::Object(FlowObj::new()));
+            parent.insert(key.to_owned(), FlowValue::Object(FlowObject::new()));
         }
         let Some(FlowValue::Object(child)) = parent.get_mut(key) else {
             return;
@@ -249,7 +249,7 @@ fn repair_edges(
     node_ids: &HashSet<String>,
     fixes: &mut Fixes,
 ) -> Vec<FlowValue> {
-    let mut kept: Vec<(usize, FlowObj)> = Vec::new();
+    let mut kept: Vec<(usize, FlowObject)> = Vec::new();
     for (index, edge) in edges.into_iter().enumerate() {
         let FlowValue::Object(edge) = edge else {
             fixes.add(
@@ -439,7 +439,7 @@ fn repair_table(
 }
 
 /// A node id from the node's `data.type`, content and index. Example: `Text-a1B2c`.
-fn generate_node_id(node: &FlowObj, index: usize, used: &HashSet<String>) -> Result<String> {
+fn generate_node_id(node: &FlowObject, index: usize, used: &HashSet<String>) -> Result<String> {
     let prefix = node
         .get("data")
         .and_then(|data| data.get("type"))

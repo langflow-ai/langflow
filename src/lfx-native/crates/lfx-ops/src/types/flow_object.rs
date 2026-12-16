@@ -1,4 +1,4 @@
-//! [`FlowObj`]: a JSON object in insertion order. Copies share
+//! [`FlowObject`]: a JSON object in insertion order. Copies share
 //! it until a write.
 
 use ahash::RandomState as State;
@@ -53,7 +53,7 @@ pub(crate) fn entries_of(mut rows: Vec<Row>) -> Entries {
     }
     // A repeated key keeps its first position and its last
     // value.
-    let mut map = FlowObj::with_capacity(rows.len());
+    let mut map = FlowObject::with_capacity(rows.len());
     for (key, value) in rows.drain(..) {
         map.insert_shared(key, value);
     }
@@ -75,20 +75,20 @@ impl Entries {
 /// objects on its path. The object is one pointer wide, so an
 /// [`FlowValue`] fits in a string's room.
 #[derive(Debug, Clone, Default)]
-pub struct FlowObj {
+pub struct FlowObject {
     pub(crate) entries: Entries,
 }
 
 /// Two objects are equal when they hold equal keys and values
 /// in the same order.
-impl PartialEq for FlowObj {
+impl PartialEq for FlowObject {
     fn eq(&self, other: &Self) -> bool {
         (self.entries.ptr() == other.entries.ptr() && self.len() == other.len())
             || (self.len() == other.len() && self.iter().eq(other.iter()))
     }
 }
 
-impl FlowObj {
+impl FlowObject {
     /// The address of the shared keys and values: equal for two
     /// copies that share them.
     #[must_use]
@@ -339,7 +339,7 @@ entries_iter!(
     std::convert::identity
 );
 
-impl<'m> IntoIterator for &'m FlowObj {
+impl<'m> IntoIterator for &'m FlowObject {
     type Item = (&'m FlowString, &'m FlowValue);
     type IntoIter = Iter<'m>;
     fn into_iter(self) -> Iter<'m> {
@@ -347,7 +347,7 @@ impl<'m> IntoIterator for &'m FlowObj {
     }
 }
 
-impl<'m> IntoIterator for &'m mut FlowObj {
+impl<'m> IntoIterator for &'m mut FlowObject {
     type Item = (&'m FlowString, &'m mut FlowValue);
     type IntoIter = IterMut<'m>;
     fn into_iter(self) -> IterMut<'m> {
@@ -355,7 +355,7 @@ impl<'m> IntoIterator for &'m mut FlowObj {
     }
 }
 
-impl IntoIterator for FlowObj {
+impl IntoIterator for FlowObject {
     type Item = Row;
     type IntoIter = IntoIter;
     fn into_iter(self) -> IntoIter {
@@ -366,7 +366,7 @@ impl IntoIterator for FlowObj {
     }
 }
 
-impl<K: Into<FlowString>> FromIterator<(K, FlowValue)> for FlowObj {
+impl<K: Into<FlowString>> FromIterator<(K, FlowValue)> for FlowObject {
     fn from_iter<T: IntoIterator<Item = (K, FlowValue)>>(entries: T) -> Self {
         Self::from_entries(
             entries
@@ -378,7 +378,7 @@ impl<K: Into<FlowString>> FromIterator<(K, FlowValue)> for FlowObj {
 }
 
 /// `map[key]`: panics when the key is missing.
-impl Index<&str> for FlowObj {
+impl Index<&str> for FlowObject {
     type Output = FlowValue;
     fn index(&self, key: &str) -> &FlowValue {
         self.get(key).expect("no entry found for key")
@@ -394,7 +394,7 @@ mod tests {
     }
 
     /// A weak reference to a small object's keys and values.
-    fn weak(map: &FlowObj) -> std::sync::Weak<[Row]> {
+    fn weak(map: &FlowObject) -> std::sync::Weak<[Row]> {
         match &map.entries {
             Entries::Small(v) => Arc::downgrade(v),
             Entries::Indexed(_) => panic!("small object"),
@@ -403,9 +403,9 @@ mod tests {
 
     #[test]
     fn consuming_shared_maps_never_destroys_their_payload() {
-        let child = FlowObj::new();
+        let child = FlowObject::new();
         let weak = weak(&child);
-        let mut map = FlowObj::new();
+        let mut map = FlowObject::new();
         map.insert("child".into(), FlowValue::Object(child));
         let shared = map.clone();
         assert!(map.into_unshared_entries().is_none());
@@ -420,9 +420,9 @@ mod tests {
 
     #[test]
     fn concurrent_last_map_owners_take_at_most_one_payload() {
-        let child = FlowObj::new();
+        let child = FlowObject::new();
         let weak = weak(&child);
-        let mut map = FlowObj::new();
+        let mut map = FlowObject::new();
         map.insert("child".into(), FlowValue::Object(child));
         let other = map.clone();
         let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn remove_keeps_the_order() {
-        let mut map: FlowObj = parse(r#"{"a": 1, "b": 2, "c": 3}"#)
+        let mut map: FlowObject = parse(r#"{"a": 1, "b": 2, "c": 3}"#)
             .as_object()
             .unwrap()
             .clone();
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn adaptive_objects_preserve_order_duplicate_and_cow_across_promotion() {
         for size in [1_usize, 4, 8, 9, 32, 33, 40] {
-            let mut map = FlowObj::with_capacity(size);
+            let mut map = FlowObject::with_capacity(size);
             for i in 0..size {
                 map.insert(format!("k{i}"), FlowValue::from(i as u64));
             }
@@ -508,7 +508,7 @@ mod tests {
             assert!(map.values().all(FlowValue::is_null));
             assert_eq!(map.into_iter().count(), size - 1);
         }
-        let mut map = FlowObj::new();
+        let mut map = FlowObject::new();
         for i in 0..SMALL_OBJECT_KEYS {
             map.insert(format!("k{i}"), FlowValue::Null);
         }
@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn adaptive_iterators_preserve_exact_size_and_both_ends() {
         for size in [4_usize, 16] {
-            let mut map = FlowObj::with_capacity(size);
+            let mut map = FlowObject::with_capacity(size);
             for i in 0..size {
                 map.insert(format!("k{i}"), FlowValue::from(i as u64));
             }

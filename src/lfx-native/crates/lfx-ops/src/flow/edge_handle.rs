@@ -2,7 +2,7 @@
 //! and as a string where `œ` stands for `"`.
 
 use crate::json::serialize;
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 
 /// The quote character of an edge handle's string form.
 pub const HANDLE_QUOTE: char = 'œ';
@@ -12,7 +12,7 @@ pub const HANDLE_KEYS: [&str; 2] = ["sourceHandle", "targetHandle"];
 /// The object a handle string encodes, or `None` for invalid JSON or a
 /// number outside the finite double range.
 #[must_use]
-pub fn parse_handle(handle: &FlowValue) -> Option<FlowObj> {
+pub fn parse_handle(handle: &FlowValue) -> Option<FlowObject> {
     let text = handle.as_str()?.replace(HANDLE_QUOTE, "\"");
     match serde_json::from_str(&text) {
         Ok(FlowValue::Object(object)) => Some(object),
@@ -24,7 +24,7 @@ pub fn parse_handle(handle: &FlowValue) -> Option<FlowObj> {
 /// [`parse_handle`]. Example: `{œidœ: œaœ}` and `{œidœ:œaœ}` spell `{"id": "a"}`.
 /// A `false` does not mean the handle encodes another object.
 #[must_use]
-pub fn handle_spells(handle: &str, object: &FlowObj) -> bool {
+pub fn handle_spells(handle: &str, object: &FlowObject) -> bool {
     // NaN and Infinity have no JSON text to spell.
     fn finite(value: &FlowValue) -> bool {
         match value {
@@ -81,9 +81,9 @@ pub fn escape_handle(handle: &FlowValue) -> String {
 }
 
 /// Write each handle's missing form from the form that is present.
-pub fn derive_missing_handle_forms(edge: &mut FlowObj) {
+pub fn derive_missing_handle_forms(edge: &mut FlowObject) {
     if !edge.contains_key("data") {
-        edge.insert("data".into(), FlowValue::Object(FlowObj::new()));
+        edge.insert("data".into(), FlowValue::Object(FlowObject::new()));
     }
     for key in HANDLE_KEYS {
         let object = edge["data"].get(key).cloned();
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn a_handle_spells_its_object_only_when_it_encodes_it() {
-        let object = |text: &str| -> FlowObj {
+        let object = |text: &str| -> FlowObject {
             match serde_json::from_str(text).unwrap() {
                 FlowValue::Object(map) => map,
                 _ => unreachable!(),
@@ -154,7 +154,7 @@ mod tests {
             &object(r#"{"name": "aœb"}"#)
         ));
         // A number that is not finite has no JSON text.
-        let mut infinite = FlowObj::new();
+        let mut infinite = FlowObject::new();
         infinite.insert("n".into(), FlowValue::from(f64::INFINITY));
         assert!(!handle_spells("{œnœ: null}", &infinite));
     }

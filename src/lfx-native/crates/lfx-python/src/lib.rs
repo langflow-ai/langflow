@@ -16,7 +16,7 @@ use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{LazyLock, PoisonError, RwLock, RwLockWriteGuard, TryLockError};
 
 use lfx_ops::bindings::{self, BindingError, BindingResult, Input};
-use lfx_ops::json::{FlowNumber, FlowObj, FlowValue, Interner};
+use lfx_ops::json::{FlowNumber, FlowObject, FlowValue, Interner};
 use lfx_ops::{
     Applied, ApplyOptions, Change, Entry, Error, FieldUpdate, Operation, ReplayOptions, Segment,
 };
@@ -100,7 +100,7 @@ fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut Interner) -> PyRe
             let key = strings.intern(text_of(key)?);
             rows.push((key, read(&item, depth + 1, strings)?));
         }
-        return Ok(FlowValue::Object(FlowObj::from_entries(rows)));
+        return Ok(FlowValue::Object(FlowObject::from_entries(rows)));
     }
     if let Ok(list) = object.cast::<PyList>() {
         nested(object, depth)?;
@@ -212,7 +212,7 @@ impl<'py, 'v> Builder<'py, 'v> {
         Ok(list)
     }
 
-    fn dict(&mut self, map: &'v FlowObj) -> PyResult<Bound<'py, PyDict>> {
+    fn dict(&mut self, map: &'v FlowObject) -> PyResult<Bound<'py, PyDict>> {
         let dict = PyDict::new(self.py);
         for (key, item) in map {
             let key = self.key(key);
@@ -577,7 +577,7 @@ struct GraphState {
 /// A graph with no node and no edge: what a dropped graph
 /// leaves in its place.
 fn empty_graph() -> FlowValue {
-    let mut root = FlowObj::new();
+    let mut root = FlowObject::new();
     root.insert("nodes".into(), FlowValue::Array(Vec::new()));
     root.insert("edges".into(), FlowValue::Array(Vec::new()));
     FlowValue::Object(root)

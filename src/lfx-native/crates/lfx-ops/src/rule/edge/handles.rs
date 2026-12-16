@@ -5,7 +5,7 @@
 use crate::compare::{edge_data_with_type_sets, handle_with_type_sets, values_equal};
 use crate::flow::edge_handle::{HANDLE_KEYS, handle_spells, parse_handle};
 use crate::flow::model::FLOW_MODEL;
-use crate::json::{FlowObj, FlowValue};
+use crate::json::{FlowObject, FlowValue};
 use crate::map::hash::IndexSet;
 use crate::violation::ViolationCode;
 use crate::violation::error::Result;
@@ -60,7 +60,7 @@ pub struct Handles {
 /// # Errors
 ///
 /// An edge rule the handles break, naming this edge.
-pub fn read_handles(edge: &FlowObj) -> Result<Handles> {
+pub fn read_handles(edge: &FlowObject) -> Result<Handles> {
     let source = handle(edge, "sourceHandle")?;
     let target = handle(edge, "targetHandle")?;
     let output = match source.get("name") {
@@ -97,7 +97,7 @@ pub fn read_handles(edge: &FlowObj) -> Result<Handles> {
     }
 }
 
-fn handle<'e>(edge: &'e FlowObj, key: &str) -> Result<&'e FlowObj> {
+fn handle<'e>(edge: &'e FlowObject, key: &str) -> Result<&'e FlowObject> {
     // A present key counts at any value. Example: `"data": null` is not an object.
     let data = match edge.get("data") {
         None => None,
@@ -158,7 +158,7 @@ fn handle<'e>(edge: &'e FlowObj, key: &str) -> Result<&'e FlowObj> {
 /// Whether an edge changed between two graphs. View state, handle spelling and
 /// the order of a handle's type list do not count.
 #[must_use]
-pub fn edge_changed(before: &FlowObj, after: &FlowObj) -> bool {
+pub fn edge_changed(before: &FlowObject, after: &FlowObject) -> bool {
     let keys: IndexSet<&str> = before
         .keys()
         .chain(after.keys())
@@ -199,7 +199,7 @@ pub fn edge_changed(before: &FlowObj, after: &FlowObj) -> bool {
 }
 
 /// Whether the handle string `handle` spells the object at `data.<key>` ([`handle_spells`]).
-fn spells_data_handle(edge: &FlowObj, key: &str, handle: &FlowValue) -> bool {
+fn spells_data_handle(edge: &FlowObject, key: &str, handle: &FlowValue) -> bool {
     let object = edge
         .get("data")
         .and_then(FlowValue::as_object)

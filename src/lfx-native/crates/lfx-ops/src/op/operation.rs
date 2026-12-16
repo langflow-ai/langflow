@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 
-use crate::json::{FlowObj, FlowString, FlowValue};
+use crate::json::{FlowObject, FlowString, FlowValue};
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue};
 use crate::flow::edge::Edge;
@@ -153,7 +153,7 @@ impl OperationKind {
 
     /// The kind an operation object names in its `type`. It only borrows the
     /// object and reads its `type`, so the caller can consume the object after.
-    pub(crate) fn from_map(object: &FlowObj) -> Result<Self, DeserializeError> {
+    pub(crate) fn from_map(object: &FlowObject) -> Result<Self, DeserializeError> {
         match object.get("type") {
             None => Err(DeserializeError::new("type is missing")),
             Some(FlowValue::String(name)) => name.parse(),
