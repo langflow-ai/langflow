@@ -28,13 +28,20 @@ class FlowEvent:
     summary: str = ""
 
 
+@dataclass(frozen=True)
+class FinishedWork:
+    flow_id: str
+    finished_at: float
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS flow_events (
     flow_id    TEXT NOT NULL,
     ts         REAL NOT NULL,
     type       TEXT NOT NULL,
     summary    TEXT NOT NULL DEFAULT '',
-    expires_at REAL NOT NULL
+    expires_at REAL NOT NULL,
+    user_id    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_flow_events_flow_ts ON flow_events(flow_id, ts);
 CREATE INDEX IF NOT EXISTS idx_flow_events_expires ON flow_events(expires_at);
@@ -85,8 +92,24 @@ class FlowEventsService(Service):
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(_SCHEMA)
+            self._ensure_user_column()
 
-    def append(self, flow_id: str, event_type: str, summary: str = "") -> FlowEvent:
+    def _has_user_column(self) -> bool:
+        columns = self._conn.execute("PRAGMA table_info(flow_events)").fetchall()
+        return any(column[1] == "user_id" for column in columns)
+
+    def _ensure_user_column(self) -> None:
+        # A store written by an older version has no user_id column. Another
+        # worker may add it between our check and our ALTER, so a duplicate is fine.
+        if not self._has_user_column():
+            try:
+                self._conn.execute("ALTER TABLE flow_events ADD COLUMN user_id TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_flow_events_user_ts ON flow_events(user_id, ts)")
+
+    def append(self, flow_id: str, event_type: str, summary: str = "", user_id: str | None = None) -> FlowEvent:
         if event_type not in self._VALID_EVENT_TYPES:
             msg = f"Invalid event type: {event_type!r}. Must be one of {sorted(self._VALID_EVENT_TYPES)}"
             raise ValueError(msg)
@@ -101,8 +124,9 @@ class FlowEventsService(Service):
                 # Opportunistic TTL cleanup across all flows.
                 self._conn.execute("DELETE FROM flow_events WHERE expires_at < ?", (now,))
                 self._conn.execute(
-                    "INSERT INTO flow_events (flow_id, ts, type, summary, expires_at) VALUES (?, ?, ?, ?, ?)",
-                    (flow_id, now, event_type, summary, expires_at),
+                    "INSERT INTO flow_events (flow_id, ts, type, summary, expires_at, user_id)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (flow_id, now, event_type, summary, expires_at, user_id),
                 )
                 # Bound per-flow size: keep only the most recent MAX_EVENTS_PER_FLOW rows.
                 # Order by (ts, rowid) so events appended in the same microsecond have a
@@ -159,6 +183,35 @@ class FlowEventsService(Service):
         settled = last_event_age >= self.SETTLE_TIMEOUT
 
         return after, settled
+
+    def finished_since(self, user_id: str, since: float) -> tuple[list[FinishedWork], float]:
+        """Return the flows where this user's agent finished after `since`, and the current time.
+
+        Work on a flow ends with a flow_settled event, or SETTLE_TIMEOUT seconds
+        after its last event. Pass the returned time as the next `since`.
+        """
+        now = time.time()
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT flow_id, ts, type
+                FROM flow_events
+                WHERE user_id = ? AND expires_at >= ?
+                ORDER BY ts ASC, rowid ASC
+                """,
+                (user_id, now),
+            ).fetchall()
+
+        last_by_flow: dict[str, tuple[float, str]] = {}
+        for flow_id, ts, event_type in rows:
+            last_by_flow[flow_id] = (ts, event_type)
+
+        finished = []
+        for flow_id, (ts, event_type) in last_by_flow.items():
+            finished_at = ts if event_type == "flow_settled" else ts + self.SETTLE_TIMEOUT
+            if since < finished_at <= now:
+                finished.append(FinishedWork(flow_id=flow_id, finished_at=finished_at))
+        return finished, now
 
     async def teardown(self) -> None:
         with self._lock:

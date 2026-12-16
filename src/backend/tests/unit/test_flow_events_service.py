@@ -1,4 +1,5 @@
 import multiprocessing
+import sqlite3
 import time
 
 from langflow.services.flow_events.service import FlowEventsService
@@ -238,3 +239,105 @@ def test_multi_process_visibility(tmp_path):
     events, _ = reader.get_since("flow-mp", 0.0)
     assert len(events) == 1
     assert events[0].summary == "from-other-process"
+
+
+def test_finished_when_the_agent_says_it_is_done(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.append("flow-1", "component_added", "Added OpenAI", user_id="user-1")
+    done = svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+
+    finished, now = svc.finished_since("user-1", 0.0)
+
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", done.timestamp)]
+    assert now >= done.timestamp
+
+
+def test_finished_after_the_agent_goes_quiet(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.SETTLE_TIMEOUT = 0.1
+    last = svc.append("flow-1", "component_added", "Added OpenAI", user_id="user-1")
+
+    still_working, _ = svc.finished_since("user-1", 0.0)
+    time.sleep(0.15)
+    finished, _ = svc.finished_since("user-1", 0.0)
+
+    assert still_working == []
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", last.timestamp + 0.1)]
+
+
+def test_finished_reports_each_end_once(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+
+    first, cursor = svc.finished_since("user-1", 0.0)
+    again, _ = svc.finished_since("user-1", cursor)
+
+    assert len(first) == 1
+    assert again == []
+
+
+def test_new_edits_after_an_end_start_a_new_run(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+    _, cursor = svc.finished_since("user-1", 0.0)
+    svc.append("flow-1", "component_added", "Added Prompt", user_id="user-1")
+
+    working, _ = svc.finished_since("user-1", cursor)
+    done = svc.append("flow-1", "flow_settled", "Done again", user_id="user-1")
+    finished, _ = svc.finished_since("user-1", cursor)
+
+    assert working == []
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", done.timestamp)]
+
+
+def test_finished_only_lists_the_users_own_work(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.append("flow-1", "flow_settled", "Done", user_id="user-2")
+    svc.append("flow-2", "flow_settled", "Done")
+
+    finished, _ = svc.finished_since("user-1", 0.0)
+
+    assert finished == []
+
+
+def test_finished_works_on_a_store_written_by_an_older_version(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    legacy = sqlite3.connect(str(cache / "flow_events.sqlite"))
+    legacy.executescript(
+        """
+        CREATE TABLE flow_events (
+            flow_id TEXT NOT NULL, ts REAL NOT NULL, type TEXT NOT NULL,
+            summary TEXT NOT NULL DEFAULT '', expires_at REAL NOT NULL
+        );
+        """
+    )
+    legacy.execute(
+        "INSERT INTO flow_events VALUES (?, ?, ?, ?, ?)",
+        ("flow-old", time.time(), "flow_settled", "", time.time() + 60),
+    )
+    legacy.commit()
+    legacy.close()
+
+    svc = FlowEventsService(cache_dir=cache)
+    svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+    finished, _ = svc.finished_since("user-1", 0.0)
+    events, _ = svc.get_since("flow-old", 0.0)
+
+    assert [f.flow_id for f in finished] == ["flow-1"]
+    assert len(events) == 1
+
+
+def test_two_workers_can_upgrade_the_same_store(tmp_path):
+    class LateWorker(FlowEventsService):
+        # Both workers read the old schema before either one adds the column.
+        def _has_user_column(self) -> bool:
+            return False
+
+    cache = tmp_path / "cache"
+    first = FlowEventsService(cache_dir=cache)
+    second = LateWorker(cache_dir=cache)
+    second.append("flow-1", "flow_settled", "Done", user_id="user-1")
+
+    finished, _ = first.finished_since("user-1", 0.0)
+    assert [f.flow_id for f in finished] == ["flow-1"]

@@ -308,3 +308,71 @@ async def test_events_enforce_stored_shares_for_non_owners(
     finally:
         async with session_scope() as session:
             await session.delete(await session.get(Flow, flow_id))
+
+
+async def test_finished_work_requires_login(client: AsyncClient):
+    response = await client.get("api/v1/flows/events/finished")
+    assert response.status_code in {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN}
+
+
+async def test_finished_work_first_call_only_sets_the_cursor(client: AsyncClient, logged_in_headers):
+    flow_id = await _create_flow(client, logged_in_headers)
+    await client.post(
+        f"api/v1/flows/{flow_id}/events",
+        json={"type": "flow_settled", "summary": "Done"},
+        headers=logged_in_headers,
+    )
+
+    response = await client.get("api/v1/flows/events/finished", headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body["flows"] == []
+    assert isinstance(body["now"], float)
+
+
+async def test_finished_work_names_the_flow_the_agent_finished(client: AsyncClient, logged_in_headers):
+    flow_id = await _create_flow(client, logged_in_headers)
+    for event_type in ("component_added", "flow_settled"):
+        await client.post(
+            f"api/v1/flows/{flow_id}/events",
+            json={"type": event_type, "summary": ""},
+            headers=logged_in_headers,
+        )
+
+    response = await client.get("api/v1/flows/events/finished", params={"since": 0.0}, headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_200_OK
+    flows = response.json()["flows"]
+    assert [(f["id"], f["name"]) for f in flows] == [(flow_id, "event-test-flow")]
+    assert flows[0]["finished_at"] > 0
+
+
+async def test_finished_work_hides_other_users_work(client: AsyncClient, logged_in_headers, user_two):
+    flow_id = await _create_flow(client, logged_in_headers)
+    get_flow_events_service().append(flow_id, "flow_settled", "Done", user_id=str(user_two.id))
+
+    response = await client.get("api/v1/flows/events/finished", params={"since": 0.0}, headers=logged_in_headers)
+
+    assert flow_id not in [f["id"] for f in response.json()["flows"]]
+
+
+async def test_finished_work_never_names_a_flow_the_user_does_not_own(
+    client: AsyncClient, logged_in_headers, active_user, user_two
+):
+    async with session_scope() as session:
+        flow = Flow(name="someone-elses-flow", data={}, user_id=user_two.id)
+        session.add(flow)
+        await session.flush()
+        flow_id = str(flow.id)
+
+    try:
+        get_flow_events_service().append(flow_id, "flow_settled", "Done", user_id=str(active_user.id))
+
+        response = await client.get("api/v1/flows/events/finished", params={"since": 0.0}, headers=logged_in_headers)
+
+        flows = {f["id"]: f for f in response.json()["flows"]}
+        assert flows[flow_id]["name"] is None
+    finally:
+        async with session_scope() as session:
+            await session.delete(await session.get(Flow, UUID(flow_id)))

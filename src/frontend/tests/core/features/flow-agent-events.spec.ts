@@ -139,4 +139,46 @@ test.describe("Flow Agent Events", () => {
       await expect(page.getByText("Agent: Added ChatOutput")).toBeVisible();
     },
   );
+
+  test(
+    "should tell the person the agent finished, on any page",
+    { tag: ["@release", "@api"] },
+    async ({ page }) => {
+      let finishedPolls = 0;
+      page.on("response", (response) => {
+        if (/\/flows\/events\/finished/.test(response.url())) {
+          finishedPolls += 1;
+        }
+      });
+
+      await awaitBootstrapTest(page, { skipModal: true });
+
+      // The first answer only sets where the next one starts.
+      await expect
+        .poll(() => finishedPolls, { timeout: 15000 })
+        .toBeGreaterThanOrEqual(1);
+
+      const flowName = `Agent Made ${Date.now()}`;
+      const saved = await page.evaluate(async (name: string) => {
+        const created = await fetch("/api/v1/flows/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, data: { nodes: [], edges: [] } }),
+        });
+        const { id } = await created.json();
+        const event = await fetch(`/api/v1/flows/${id}/events`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "flow_settled", summary: "" }),
+        });
+        return [created.status, event.status];
+      }, flowName);
+      expect(saved).toEqual([201, 201]);
+
+      await expect(
+        page.getByText(`The agent finished its work on "${flowName}"`),
+      ).toBeVisible({ timeout: 15000 });
+      await expect(page.getByText(flowName, { exact: true })).toBeVisible();
+    },
+  );
 });
