@@ -63,6 +63,36 @@ class SearchComponent(Component):
             return {}
         return answer if isinstance(answer, dict) else {}
 
+    @staticmethod
+    def _valid_citations(blocks: object, links: object) -> bool:
+        if not isinstance(links, list) or not isinstance(blocks, list):
+            return False
+
+        sources: set[int] = set()
+        for source in links:
+            if not isinstance(source, dict):
+                return False
+            index = source.get("index")
+            link = source.get("link")
+            if type(index) is not int or index < 0 or index in sources or not isinstance(link, str) or not link.strip():
+                return False
+            sources.add(index)
+
+        # Lists can nest citations several levels deep. Source indexes need not be contiguous.
+        pending = blocks.copy()
+        while pending:
+            block = pending.pop()
+            if not isinstance(block, dict):
+                return False
+            indexes = block.get("reference_indexes", [])
+            if not isinstance(indexes, list) or any(type(i) is not int or i not in sources for i in indexes):
+                return False
+            items = block.get("items", [])
+            if not isinstance(items, list):
+                return False
+            pending.extend(items)
+        return True
+
     def _overview_row(self, overview: dict[str, Any], api_key: str) -> Data | None:
         markdown = overview.get("markdown")
         token = overview.get("page_token")
@@ -72,7 +102,11 @@ class SearchComponent(Component):
         if not isinstance(markdown, str) or not markdown.strip():
             return None
 
-        # Keep the complete blocks and references together so nested reference_indexes still resolve.
+        blocks = overview.get("text_blocks", [])
+        links = overview.get("reference_links", [])
+        if not self._valid_citations(blocks, links):
+            return None
+
         return Data(
             data={
                 "title": "Google AI Overview",
@@ -80,8 +114,8 @@ class SearchComponent(Component):
                 "text": markdown,
                 "snippet": markdown[: self.max_snippet_length],
                 "result_type": "ai_overview",
-                "text_blocks": overview.get("text_blocks") or [],
-                "reference_links": overview.get("reference_links") or [],
+                "text_blocks": blocks,
+                "reference_links": links,
             }
         )
 
@@ -89,7 +123,9 @@ class SearchComponent(Component):
         params = self.search_params or {}
         wrapper = self._build_wrapper()
         full_results = wrapper.results(query=self.input_value, **params)
-        include_overview = self.include_ai_overview and params.get("engine", self.engine) == "google"
+        # The wrapper drops None-valued search parameters before applying overrides.
+        engine = self.engine if params.get("engine") is None else params["engine"]
+        include_overview = self.include_ai_overview and engine == "google"
         results = []
         overview = full_results.get("ai_overview")
         if include_overview and self.max_results > 0 and isinstance(overview, dict):

@@ -156,3 +156,48 @@ def test_one_row_limit_prefers_overview_and_does_not_truncate_text(send):
     (row,) = table.to_data_list()
     assert row.get_text() == OVERVIEW["markdown"]
     assert row.data["snippet"] == ""
+
+
+def test_null_engine_override_follows_the_wrappers_google_default(send):
+    send.return_value = response({"ai_overview": OVERVIEW, "organic_results": [ARTICLE]})
+    rows = component(include_ai_overview=True, search_params={"engine": None}).fetch_content()
+    assert parse_qs(urlsplit(send.call_args.args[0].url).query)["engine"] == ["google"]
+    assert rows[0].get_text() == OVERVIEW["markdown"]
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"reference_links": {}},
+        {"reference_links": [None]},
+        {"reference_links": [{"index": 3, "link": " "}]},
+        {"reference_links": OVERVIEW["reference_links"] * 2},
+        {"text_blocks": "not a list"},
+        {"text_blocks": [None]},
+        {"text_blocks": [{"reference_indexes": "3"}]},
+        {"text_blocks": [{"reference_indexes": [[]]}]},
+        {"text_blocks": [{"items": [{"reference_indexes": [4]}]}]},
+    ],
+)
+def test_invalid_deferred_citations_do_not_displace_the_only_organic_result(send, invalid):
+    send.side_effect = [
+        response({"ai_overview": {"page_token": "deferred"}, "organic_results": [ARTICLE]}),
+        response({**OVERVIEW, **invalid}),
+    ]
+    (row,) = component(include_ai_overview=True, max_results=1).fetch_content()
+    assert row.get_text() == ARTICLE["snippet"]
+    assert row.data["result_type"] == "organic"
+
+
+def test_inline_citations_must_resolve_to_a_source(send):
+    send.return_value = response({"ai_overview": {**OVERVIEW, "reference_links": []}, "organic_results": [ARTICLE]})
+    (row,) = component(include_ai_overview=True, max_results=1).fetch_content()
+    assert row.get_text() == ARTICLE["snippet"]
+
+
+def test_nested_citations_preserve_nonconsecutive_source_indexes(send):
+    blocks = [{"type": "unordered_list", "items": OVERVIEW["text_blocks"]}]
+    send.return_value = response({"ai_overview": {**OVERVIEW, "text_blocks": blocks}})
+    (row,) = component(include_ai_overview=True).fetch_content()
+    assert row.data["text_blocks"] == blocks
+    assert row.data["reference_links"] == OVERVIEW["reference_links"]
