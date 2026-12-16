@@ -311,18 +311,18 @@ ECHOED_KEY_FORMS = (
 )
 
 
-@pytest.mark.parametrize("status_code", [422, 500])
+@pytest.mark.parametrize("status_code", [400, 422, 500])
 def test_error_bodies_are_never_forwarded(component, status_code):
-    """422 and 500 bodies may echo the request in any encoding; the row and log carry only the fixed message."""
+    """400, 422 and 500 bodies may echo the request in any encoding; the row and log carry only the fixed message."""
     body = {"detail": "bad request with Authorization: Bearer " + " / ".join(ECHOED_KEY_FORMS)}
     mock_post = MagicMock(return_value=_response(status_code, json=body))
     with patch(POST_PATCH_TARGET, mock_post), patch("lfx_bundles.perplexity.perplexity_search.logger") as mock_logger:
         results = component.fetch_content()
     error = results[0].data["error"]
     expected = (
-        "Perplexity Search API rejected the request parameters (HTTP 422). "
+        f"Perplexity Search API rejected the request parameters (HTTP {status_code}). "
         "Check the query, max results, domain filter, and recency filter inputs."
-        if status_code == 422
+        if status_code in (400, 422)
         else "Perplexity Search API server error (HTTP 500). Retry later."
     )
     assert error == expected

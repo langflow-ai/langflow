@@ -138,9 +138,9 @@ class PerplexitySearchComponent(Component):
         status = exc.response.status_code
         if status == httpx.codes.UNAUTHORIZED:
             return "Perplexity Search API rejected the API key (HTTP 401). Check the Perplexity API Key input."
-        if status == httpx.codes.UNPROCESSABLE_ENTITY:
+        if status in (httpx.codes.BAD_REQUEST, httpx.codes.UNPROCESSABLE_ENTITY):
             return (
-                "Perplexity Search API rejected the request parameters (HTTP 422). "
+                f"Perplexity Search API rejected the request parameters (HTTP {status}). "
                 "Check the query, max results, domain filter, and recency filter inputs."
             )
         if status == httpx.codes.TOO_MANY_REQUESTS:
