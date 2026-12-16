@@ -58,6 +58,8 @@ _SERVER_ONLY_OPTIONS = frozenset(
 # Atlas answers a wrong user or password with one of these codes.
 _AUTH_FAILED_CODES = frozenset({18, 8000})
 _UNAUTHORIZED_CODE = 13
+# A plain MongoDB server (not Atlas or Atlas Local) answers search index commands with this.
+_SEARCH_NOT_ENABLED_CODE = 31082
 
 INDEX_NAME = "lf_vector_index"
 EMBEDDING_FIELD = "embedding"
@@ -205,9 +207,22 @@ class MongoDBBackend(BaseVectorStoreBackend):
     def _collection(self) -> Any:
         return self._get_client()[self._db_name][self.collection_name]
 
+    async def _search_indexes(self) -> list[dict[str, Any]]:
+        """This KB's search index, as a list of zero or one. Fails clearly on a server without Atlas Search."""
+        from pymongo.errors import OperationFailure
+
+        try:
+            return await (await self._collection().list_search_indexes(INDEX_NAME)).to_list()
+        except OperationFailure as exc:
+            if exc.code != _SEARCH_NOT_ENABLED_CODE:
+                raise
+            # Otherwise the first upload would fail with the misleading "index limit" message.
+            msg = "This MongoDB server doesn't support Atlas Vector Search. Use Atlas, or Atlas Local for development."
+            raise BackendConfigurationError(msg) from exc
+
     async def _index_vector_field(self) -> dict[str, Any] | None:
         """The vector field of this KB's index, or None if the index doesn't exist yet."""
-        async for index in await self._collection().list_search_indexes(INDEX_NAME):
+        for index in await self._search_indexes():
             definition = index.get("latestDefinition") or {}
             return next((f for f in definition.get("fields", []) if f.get("type") == "vector"), None)
         return None
@@ -269,7 +284,7 @@ class MongoDBBackend(BaseVectorStoreBackend):
         """Poll until Atlas can search the new index, up to ``INDEX_READY_TIMEOUT_S``."""
         deadline = time.monotonic() + INDEX_READY_TIMEOUT_S
         while time.monotonic() < deadline:
-            async for index in await self._collection().list_search_indexes(INDEX_NAME):
+            for index in await self._search_indexes():
                 if index.get("queryable"):
                     return
             await asyncio.sleep(1)
@@ -423,14 +438,54 @@ class MongoDBBackend(BaseVectorStoreBackend):
 
     async def _queryable_vector_field(self) -> dict[str, Any] | None:
         """The index's vector field once Atlas can search it. None when there's no index yet."""
-        async for index in await self._collection().list_search_indexes(INDEX_NAME):
+        for index in await self._search_indexes():
             if not index.get("queryable"):
                 # Atlas builds indexes in the background: say so instead of returning a silent empty result.
                 msg = "MongoDB Atlas is still indexing this knowledge base. Try the search again in a minute."
                 raise RuntimeError(msg)
             fields = (index.get("latestDefinition") or {}).get("fields", [])
             return next((f for f in fields if f.get("type") == "vector"), None)
+        if await self._collection().find_one({}, {"_id": 1}) is not None:
+            # Chunks but no index: someone deleted it in the Atlas UI. The next upload rebuilds it.
+            logger.error("MongoDB Atlas vector index is missing for KB %s", self.kb_name)
+            msg = "This knowledge base's vector index is missing in MongoDB Atlas. Upload a file to rebuild it."
+            raise BackendConfigurationError(msg)
         return None
+
+    async def delete_by(self, where: dict[str, Any]) -> None:
+        """Delete the chunks matching a flat filter: one ingestion job, one session, one end user."""
+        if not where:
+            return  # an empty filter would delete everything; that's delete_collection's job
+        await self.ensure_ready()
+        indexed, other = _translate_where(where)
+        await self._collection().delete_many({**indexed, **other})
+
+    async def count(self) -> int:
+        """Number of chunks. A KB nothing was uploaded to has no collection and counts 0."""
+        await self.ensure_ready()
+        return await self._collection().count_documents({})
+
+    async def read_only_count(self) -> int | None:
+        """Like ``count`` but None when the collection doesn't exist. Never creates anything."""
+        await self.ensure_ready()
+        names = await self._get_client()[self._db_name].list_collection_names(filter={"name": self.collection_name})
+        return await self.count() if names else None
+
+    async def storage_size_bytes(self) -> int:
+        """Disk used by the chunks plus their regular indexes, as Atlas reports it. 0 if unknown."""
+        await self.ensure_ready()
+        try:
+            stats = await self._get_client()[self._db_name].command("collStats", self.collection_name)
+        except Exception as exc:  # noqa: BLE001 — a size is informational; never fail a page over it
+            logger.debug("MongoDB Atlas collStats failed for KB %s: %s", self.kb_name, exc)
+            return 0
+        return int(stats.get("storageSize", 0)) + int(stats.get("totalIndexSize", 0))
+
+    async def delete_collection(self) -> None:
+        """Drop this KB's collection. Atlas drops its vector index with it, leaving nothing behind."""
+        await self.ensure_ready()
+        await self._collection().drop()
+        self._index_dimension = None  # a later upload must build a fresh index
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored."""
