@@ -1,6 +1,6 @@
 [project]
 name = "lfx-bundles"
-version = "1.4.7"
+version = "1.4.8"
 description = "Langflow's long-tail provider bundles as a single manifest-less metapackage (the langchain-community model)."
 readme = "README.md"
 requires-python = ">=3.10,<3.16"
@@ -32,6 +32,7 @@ dependencies = [
 agentql = []
 aiml = ["langchain-openai>=1.1.6", "openai>=1.68.2,<3.0.0"]
 altk = []  # Retired in 1.13.0. Saved nodes retain migration guidance.
+anysearch = []
 apify = ["apify-client>=1.8.1"]
 assemblyai = ["assemblyai>=0.33.0,<1.0.0"]
 atomicmail = []
@@ -118,6 +119,7 @@ all = [
     "lfx-bundles[agentql]",
     "lfx-bundles[aiml]",
     "lfx-bundles[altk]",
+    "lfx-bundles[anysearch]",
     "lfx-bundles[apify]",
     "lfx-bundles[assemblyai]",
     "lfx-bundles[atomicmail]",
@@ -196,6 +198,7 @@ all-no-torch = [
     "lfx-bundles[agentql]",
     "lfx-bundles[aiml]",
     "lfx-bundles[altk]",
+    "lfx-bundles[anysearch]",
     "lfx-bundles[apify]",
     "lfx-bundles[assemblyai]",
     "lfx-bundles[atomicmail]",
