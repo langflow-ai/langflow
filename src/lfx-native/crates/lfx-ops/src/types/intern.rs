@@ -1,4 +1,4 @@
-use super::flow_str::{FlowString, INLINE};
+use super::flow_string::{FlowString, INLINE};
 use ahash::RandomState as State;
 use hashbrown::HashSet;
 /// re-use string allocations
