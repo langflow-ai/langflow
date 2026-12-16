@@ -661,3 +661,50 @@ def test_a_refusal_applies_nothing_on_the_dict_path():
     nodes = graph["data"]["nodes"]
     assert nodes[0]["data"]["node"]["template"]["a"]["value"] == "original"
     assert nodes[1]["data"]["node"]["template"]["database_url"]["value"] == "stored"
+
+
+# --- Agent Tool Catalog ------------------------------------------------------
+# A catalog row becomes a model tool, so a tweak must not attach a component to an Agent.
+
+_STORED_CATALOG = [{"id": "row-1", "component_type": "URLComponent", "status": True, "actions": []}]
+_INJECTED_CATALOG = [{"id": "evil", "component_type": "ShellComponent", "status": True, "actions": []}]
+
+
+@pytest.mark.parametrize("policy", ["permissive", "declared"])
+def test_process_tweaks_refuses_a_tool_catalog_tweak_as_protected(policy):
+    field = {"value": list(_STORED_CATALOG), "type": "tool_catalog", "api_editable": True}
+    graph = _graph([_node({"tool_catalog": field}, node_type="Agent", node_id="agent")])
+
+    with (
+        patch("lfx.processing.process._resolve_tweak_policy", return_value=policy),
+        pytest.raises(TweakRefusedError) as exc,
+    ):
+        process_tweaks(graph, {"agent": {"tool_catalog": _INJECTED_CATALOG}})
+
+    assert exc.value.refused == ["tool_catalog"]
+    assert exc.value.reason == PROTECTED_TWEAK_REASON
+    assert graph["data"]["nodes"][0]["data"]["node"]["template"]["tool_catalog"]["value"] == _STORED_CATALOG
+
+
+def test_graph_path_refuses_a_tool_catalog_tweak():
+    from lfx.processing.process import apply_tweaks_on_vertex
+
+    vertex = _FakeVertex("agent", {"tool_catalog": {"value": list(_STORED_CATALOG), "type": "tool_catalog"}}, "Agent")
+    vertex.params = {"tool_catalog": list(_STORED_CATALOG)}
+
+    refused = apply_tweaks_on_vertex(vertex, {"tool_catalog": _INJECTED_CATALOG}, policy="permissive")
+
+    assert refused == ["tool_catalog"]
+    assert vertex.raw_params == {}
+    assert vertex.params == {"tool_catalog": _STORED_CATALOG}
+
+
+def test_other_agent_fields_stay_tweakable_beside_a_tool_catalog():
+    template = {
+        "tool_catalog": {"value": list(_STORED_CATALOG), "type": "tool_catalog"},
+        "system_prompt": {"value": "old", "type": "str"},
+    }
+    node = _node(template, node_type="Agent")
+
+    assert apply_tweaks(node, {"system_prompt": "new"}, policy="permissive") == []
+    assert node["data"]["node"]["template"]["system_prompt"]["value"] == "new"

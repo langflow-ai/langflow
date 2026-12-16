@@ -30,6 +30,7 @@ from lfx.inputs import (
     StrInput,
     TabInput,
     TableInput,
+    ToolCatalogInput,
     ToolsInput,
 )
 from lfx.template import Output
@@ -69,5 +70,6 @@ __all__ = [
     "StrInput",
     "TabInput",
     "TableInput",
+    "ToolCatalogInput",
     "ToolsInput",
 ]

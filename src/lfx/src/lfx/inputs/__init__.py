@@ -34,6 +34,7 @@ from .inputs import (
     StrInput,
     TabInput,
     TableInput,
+    ToolCatalogInput,
     ToolsInput,
 )
 
@@ -74,5 +75,6 @@ __all__ = [
     "StrInput",
     "TabInput",
     "TableInput",
+    "ToolCatalogInput",
     "ToolsInput",
 ]

@@ -17,6 +17,7 @@ from lfx.utils.flow_validation import (
     CODE_EXECUTION_COMPONENT_TYPES,
     CODE_EXECUTION_FIELD_NAMES,
     FLOW_REFERENCE_COMPONENT_TYPES,
+    PROTECTED_TWEAK_FIELD_TYPES,
     PROTECTED_TWEAK_FIELDS_BY_COMPONENT,
     CatalogPolicyIdentityUnavailableError,
     CatalogPolicyValidationError,
@@ -2419,6 +2420,20 @@ def _parse_ts_protected_fields(source: str) -> dict[str, set[str]]:
     }
 
 
+def _parse_ts_refused_field_types(source: str) -> set[str]:
+    """Extract the field types `isBackendRefusedField` refuses.
+
+    Reads both forms the function can use: `fieldType === "x"` comparisons and a
+    `<EXPORTED_SET>.has(fieldType)` lookup.
+    """
+    start = source.index("export const isBackendRefusedField")
+    body = source[start : source.index("\n};", start)]
+    refused = set(re.findall(r'fieldType\s*===\s*"([^"]+)"', body))
+    for set_name in re.findall(r"(\w+)\.has\(\s*fieldType", body):
+        refused |= _parse_ts_string_set(source, set_name)
+    return refused
+
+
 @pytest.mark.skipif(not _FRONTEND_MIRROR.exists(), reason="frontend package not present (standalone lfx checkout)")
 def test_frontend_mirrors_tweak_refusal_rules():
     """The frontend mirror of the tweak-refusal rules must match this module exactly.
@@ -2435,6 +2450,7 @@ def test_frontend_mirrors_tweak_refusal_rules():
     assert _parse_ts_protected_fields(source) == {
         component: set(fields) for component, fields in PROTECTED_TWEAK_FIELDS_BY_COMPONENT.items()
     }
+    assert _parse_ts_refused_field_types(source) == set(PROTECTED_TWEAK_FIELD_TYPES)
 
 
 def test_collect_catalog_component_keys_includes_nested_flows():

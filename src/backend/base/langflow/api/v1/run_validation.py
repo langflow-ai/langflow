@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, status
+from lfx.run.hitl import template_requests_approval
 
 _HUMAN_INPUT_TYPE = "HumanInput"
 
@@ -17,8 +18,8 @@ def flow_requires_hitl(graph_data: dict) -> bool:
     """True if the flow pauses for a human decision.
 
     Two HITL shapes: a Human Input node wired to a downstream consumer (an isolated node is
-    skipped at runtime, so it is not blocking), or an approval-gated agent tool (a
-    ``tools_metadata`` row carrying a non-empty ``approval_actions``).
+    skipped at runtime, so it is not blocking), or an approval-gated agent tool (a wired
+    ``tools_metadata`` row or an Agent ``tool_catalog`` action with a non-empty ``approval_actions``).
     """
     if any(_group_flow(node) is not None for node in graph_data.get("nodes") or []):
         # The graph flattens group nodes before it runs, so check the flattened copy.
@@ -37,9 +38,7 @@ def flow_requires_hitl(graph_data: dict) -> bool:
         node_id = node_data.get("id") or node.get("id")
         if node_data.get("type") == _HUMAN_INPUT_TYPE and node_id in edge_sources:
             return True
-        template = (node_data.get("node") or {}).get("template") or {}
-        rows = (template.get("tools_metadata") or {}).get("value")
-        if isinstance(rows, list) and any(isinstance(row, dict) and row.get("approval_actions") for row in rows):
+        if template_requests_approval((node_data.get("node") or {}).get("template")):
             return True
     return False
 
@@ -59,8 +58,7 @@ def _pauses_anywhere(node: object) -> bool:
     node_data = node.get("data") or {}
     if node_data.get("type") == _HUMAN_INPUT_TYPE:
         return True
-    rows = (((node_data.get("node") or {}).get("template") or {}).get("tools_metadata") or {}).get("value")
-    if isinstance(rows, list) and any(isinstance(row, dict) and row.get("approval_actions") for row in rows):
+    if template_requests_approval((node_data.get("node") or {}).get("template")):
         return True
     nested = _group_flow(node)
     return bool(nested) and any(_pauses_anywhere(child) for child in nested.get("nodes") or [])

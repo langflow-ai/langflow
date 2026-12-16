@@ -47,6 +47,7 @@ class BaseAuthService(Service, abc.ABC):
         tool_name: str,
         approval_actions: tuple[str, ...],
         metadata_configured: bool,
+        catalog_row_id: str | None = None,
     ) -> None:
         """Recheck current tool settings when the host maintains saved flows."""
 

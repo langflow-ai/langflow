@@ -169,6 +169,19 @@ class ToolsInput(BaseInputMixin, ListableInputMixin, MetadataTraceMixin, ToolMod
     real_time_refresh: bool = True
 
 
+class ToolCatalogInput(BaseInputMixin, ListableInputMixin, MetadataTraceMixin):
+    """Holds the tools attached to an Agent without canvas nodes, one row per component copy.
+
+    Each row is a dict with ``id``, ``component_type``, ``label``, ``status``, ``settings``,
+    ``settings_load_from_db`` (the settings saved as global-variable names) and ``actions``
+    (rows shaped like ``tools_metadata``).
+    """
+
+    field_type: SerializableFieldTypes = FieldTypes.TOOL_CATALOG
+    value: list[dict] = Field(default_factory=list)
+    is_list: bool = True
+
+
 class JSONInput(HandleInput, InputTraceMixin, ListableInputMixin, ToolModeMixin):
     """Represents an Input that has a Handle that receives a JSON object.
 
@@ -1163,6 +1176,7 @@ InputTypes: TypeAlias = (
     | MultilineSecretInput
     | NestedDictInput
     | ToolsInput
+    | ToolCatalogInput
     | PromptInput
     | MustachePromptInput
     | CodeInput

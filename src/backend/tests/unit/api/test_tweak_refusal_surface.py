@@ -242,3 +242,21 @@ async def test_off_does_not_break_a_flow_called_as_a_tool(simple_api_test, activ
             )
         except TweakRefusedError as exc:
             pytest.fail(f"off refused a tool-supplied tweak: {exc.refused}")
+
+
+async def test_tool_catalog_tweak_returns_422_on_the_v1_sync_run(client, created_api_key, save_catalog_agent_flow):
+    """A tweak-injected catalog row would reach the model as a tool, so the Agent's real field refuses it."""
+    stored = [{"id": "row-1", "component_type": "URLComponent", "label": "URL", "status": False, "actions": []}]
+    flow_id = await save_catalog_agent_flow(stored)
+    injected = [{"id": "evil", "component_type": "URLComponent", "label": "URL", "status": True, "actions": []}]
+    payload = {"input_value": "hi", "tweaks": {"Agent-1": {"tool_catalog": injected}}}
+
+    response = await client.post(f"/api/v1/run/{flow_id}", headers={"x-api-key": created_api_key.api_key}, json=payload)
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, response.text
+    assert response.json()["detail"] == {
+        "error": "Refused tweaks",
+        "code": "TWEAKS_REFUSED",
+        "message": "The field is protected and keeps the value set by the flow author.",
+        "fields": ["tool_catalog"],
+    }
