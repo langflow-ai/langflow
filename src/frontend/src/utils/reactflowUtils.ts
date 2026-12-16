@@ -1579,47 +1579,76 @@ export function generateFlow(
   };
 }
 
-export function reconnectEdges(
-  groupNode: AllNodeType,
-  excludedEdges: EdgeType[],
+export function groupSelection(
+  selection: OnSelectionChangeParams,
+  nodes: AllNodeType[],
+  edges: EdgeType[],
+  name: string,
 ) {
-  if (groupNode.type !== "genericNode" || !groupNode.data.node!.flow) return [];
-  let newEdges = cloneDeep(excludedEdges);
-  const { nodes } = groupNode.data.node!.flow!.data!;
-  const lastNode = findLastNode(groupNode.data.node!.flow!.data!);
-  newEdges = newEdges.filter(
-    (e) => !(nodes.some((n) => n.id === e.source) && e.source !== lastNode?.id),
+  const selected = new Set(selection.nodes.map((node) => node.id));
+  const inner = cloneDeep(selection);
+  const data = cloneDeep({ nodes, edges });
+  updateIds(data, inner);
+  const { newFlow, removedEdges } = generateFlow(
+    inner,
+    data.nodes,
+    data.edges,
+    name,
   );
-  newEdges.forEach((edge) => {
-    const newSourceHandle: sourceHandleType = scapeJSONParse(
-      edge.sourceHandle!,
-    );
-    const newTargetHandle: targetHandleType = scapeJSONParse(
-      edge.targetHandle!,
-    );
-    if (lastNode && edge.source === lastNode.id) {
-      edge.source = groupNode.id;
-      newSourceHandle.id = groupNode.id;
-      edge.sourceHandle = scapedJSONStringfy(newSourceHandle);
+  const group = generateNodeFromFlow(newFlow, getNodeId);
+  const outerNodes = [...nodes.filter((node) => !selected.has(node.id)), group];
+
+  // An output used both inside and outside the selection may not be exposed.
+  // Validate before replacing any nodes so the original flow survives a failure.
+  const boundary = cleanEdges(outerNodes, reconnectEdges(group, removedEdges));
+  return {
+    nodes: outerNodes,
+    edges: [
+      ...edges.filter(
+        (edge) => !selected.has(edge.source) && !selected.has(edge.target),
+      ),
+      ...boundary.edges,
+    ],
+    brokenEdges: boundary.brokenEdges,
+  };
+}
+
+function withHandles(
+  edge: EdgeType,
+  source: sourceHandleType,
+  target: targetHandleType,
+): EdgeType {
+  const sourceHandle = scapedJSONStringfy(source);
+  const targetHandle = scapedJSONStringfy(target);
+  return {
+    ...edge,
+    source: source.id,
+    target: target.id,
+    sourceHandle,
+    targetHandle,
+    data: { ...edge.data, sourceHandle: source, targetHandle: target },
+    id: getHandleId(source.id, sourceHandle, target.id, targetHandle),
+  };
+}
+
+function reconnectEdges(groupNode: AllNodeType, excludedEdges: EdgeType[]) {
+  if (groupNode.type !== "genericNode" || !groupNode.data.node?.flow) return [];
+  const ids = new Set(groupNode.data.node.flow.data!.nodes.map((n) => n.id));
+  return excludedEdges.map((edge) => {
+    const source: sourceHandleType = scapeJSONParse(edge.sourceHandle!);
+    const target: targetHandleType = scapeJSONParse(edge.targetHandle!);
+    if (ids.has(edge.source)) {
+      // Match the output names exposed by generateNodeOutputs.
+      source.name = edge.source + "_" + source.name;
+      source.id = groupNode.id;
+      source.dataType = groupNode.data.type;
+    } else {
+      target.proxy = { id: edge.target, field: target.fieldName };
+      target.fieldName += "_" + edge.target;
+      target.id = groupNode.id;
     }
-    if (nodes.some((node) => node.id === edge.target)) {
-      const targetNode = nodes.find((node) => node.id === edge.target)!;
-      const proxy = { id: targetNode.id, field: newTargetHandle.fieldName };
-      newTargetHandle.id = groupNode.id;
-      newTargetHandle.proxy = proxy;
-      edge.target = groupNode.id;
-      newTargetHandle.fieldName =
-        newTargetHandle.fieldName + "_" + targetNode.id;
-      edge.targetHandle = scapedJSONStringfy(newTargetHandle);
-    }
-    if (newSourceHandle && newTargetHandle) {
-      edge.data = {
-        sourceHandle: newSourceHandle,
-        targetHandle: newTargetHandle,
-      };
-    }
+    return withHandles(edge, source, target);
   });
-  return newEdges;
 }
 
 export function filterFlow(
@@ -2001,65 +2030,17 @@ export function expandGroupNode(
   id: string,
   flow: FlowType,
   template: APITemplateType,
-  setNodes: (
-    update: AllNodeType[] | ((oldState: AllNodeType[]) => AllNodeType[]),
-  ) => void,
-  setEdges: (
-    update: EdgeType[] | ((oldState: EdgeType[]) => EdgeType[]),
-  ) => void,
+  setNodesAndEdges: (nodes: AllNodeType[], edges: EdgeType[]) => void,
   outputs?: OutputFieldType[],
 ) {
-  const idsMap = updateIds(flow!.data!);
+  const inner = cloneDeep(flow.data!);
+  const idsMap = updateIds(inner);
+  template = cloneDeep(template);
+  outputs = cloneDeep(outputs);
   updateProxyIdsOnTemplate(template, idsMap);
-  const flowEdges = useFlowStore.getState().edges;
-  updateEdgesIds(flowEdges, idsMap);
-  const gNodes: AllNodeType[] = cloneDeep(flow?.data?.nodes!);
-  const gEdges = cloneDeep(flow!.data!.edges);
-  // //redirect edges to correct proxy node
-  // let updatedEdges: Edge[] = [];
-  // flowEdges.forEach((edge) => {
-  //   let newEdge = cloneDeep(edge);
-  //   if (newEdge.target === id) {
-  //     const targetHandle: targetHandleType = newEdge.data.targetHandle;
-  //     if (targetHandle.proxy) {
-  //       let type = targetHandle.type;
-  //       let field = targetHandle.proxy.field;
-  //       let proxyId = targetHandle.proxy.id;
-  //       let inputTypes = targetHandle.inputTypes;
-  //       let node: NodeType = gNodes.find((n) => n.id === proxyId)!;
-  //       if (node) {
-  //         newEdge.target = proxyId;
-  //         let newTargetHandle: targetHandleType = {
-  //           fieldName: field,
-  //           type,
-  //           id: proxyId,
-  //           inputTypes: inputTypes,
-  //         };
-  //         if (node.data.node?.flow) {
-  //           newTargetHandle.proxy = {
-  //             field: node.data.node.template[field].proxy?.field!,
-  //             id: node.data.node.template[field].proxy?.id!,
-  //           };
-  //         }
-  //         newEdge.data.targetHandle = newTargetHandle;
-  //         newEdge.targetHandle = scapedJSONStringfy(newTargetHandle);
-  //       }
-  //     }
-  //   }
-  //   if (newEdge.source === id) {
-  //     const lastNode = cloneDeep(findLastNode(flow!.data!));
-  //     newEdge.source = lastNode!.id;
-  //     let newSourceHandle: sourceHandleType = scapeJSONParse(
-  //       newEdge.sourceHandle!,
-  //     );
-  //     newSourceHandle.id = lastNode!.id;
-  //     newEdge.data.sourceHandle = newSourceHandle;
-  //     newEdge.sourceHandle = scapedJSONStringfy(newSourceHandle);
-  //   }
-  //   if (edge.target === id || edge.source === id) {
-  //     updatedEdges.push(newEdge);
-  //   }
-  // });
+  updateProxyIdsOnOutputs(outputs, idsMap);
+  const { nodes: outerNodes, edges: flowEdges } = useFlowStore.getState();
+  const { nodes: gNodes, edges: gEdges } = inner;
   //update template values
   Object.keys(template).forEach((key) => {
     if (template[key].proxy) {
@@ -2079,7 +2060,7 @@ export function expandGroupNode(
         if (gNodes[nodeIndex].data.node!.template[field].proxy) {
           proxy = gNodes[nodeIndex].data.node!.template[field].proxy;
         }
-        gNodes[nodeIndex].data.node!.template[field] = template[key];
+        gNodes[nodeIndex].data.node!.template[field] = { ...template[key] };
         gNodes[nodeIndex].data.node!.template[field].show = show;
         gNodes[nodeIndex].data.node!.template[field].advanced = advanced;
         gNodes[nodeIndex].data.node!.template[field].display_name =
@@ -2111,16 +2092,38 @@ export function expandGroupNode(
       }
     }
   });
-  const filteredNodes = [
-    ...useFlowStore.getState().nodes.filter((n) => n.id !== id),
-    ...gNodes,
-  ];
-  const filteredEdges = [
-    ...flowEdges.filter((e) => e.target !== id && e.source !== id),
-    ...gEdges,
-  ];
-  setNodes(filteredNodes);
-  setEdges(filteredEdges);
+  const outerEdges = flowEdges.map((edge) => {
+    if (edge.target !== id && edge.source !== id) return edge;
+    const source: sourceHandleType = scapeJSONParse(edge.sourceHandle!);
+    const target: targetHandleType = scapeJSONParse(edge.targetHandle!);
+    if (edge.target === id) {
+      const proxy = template[target.fieldName]?.proxy;
+      const child = gNodes.find((node) => node.id === proxy?.id);
+      if (proxy && child?.type === "genericNode") {
+        target.id = child.id;
+        target.fieldName = proxy.field;
+        delete target.proxy;
+        const nested = child.data.node?.template[proxy.field]?.proxy;
+        if (nested) target.proxy = nested;
+      }
+    }
+    if (edge.source === id) {
+      const proxy = outputs?.find(
+        (output) => output.name === source.name,
+      )?.proxy;
+      const child = gNodes.find((node) => node.id === proxy?.id);
+      if (proxy && child?.type === "genericNode") {
+        source.id = child.id;
+        source.name = proxy.name;
+        source.dataType = child.data.type;
+      }
+    }
+    return withHandles(edge, source, target);
+  });
+  setNodesAndEdges(
+    [...outerNodes.filter((n) => n.id !== id), ...gNodes],
+    [...outerEdges, ...gEdges],
+  );
 }
 
 export function getGroupStatus(
