@@ -10,8 +10,11 @@ chooses triggers, and each one contributes only its remaining headroom.
 
 from __future__ import annotations
 
+from uuid import UUID, uuid4
+
 import pytest
-from langflow.services.database.models.trigger.model import TriggerEvent
+from langflow.services.database.models.jobs.model import Job, JobStatus, JobType
+from langflow.services.database.models.trigger.model import Trigger, TriggerEvent
 from langflow.services.database.models.trigger.schemas import TriggerEventState
 from langflow.services.deps import session_scope
 from langflow.services.triggers import dispatcher, ledger
@@ -70,3 +73,47 @@ async def test_one_pass_never_claims_more_than_a_triggers_headroom(make_trigger,
     assert len(fake_background_service.submits) == 3
     # Still at the cap, so a second pass adds nothing.
     assert await dispatcher.run_once(owner="solo") == 0
+
+
+async def _trigger_with_run(make_trigger, status: JobStatus) -> UUID:
+    """A trigger at its cap of one, holding one dispatched run in ``status``; returns its next due tick."""
+    trigger_id = await make_trigger(concurrency_limit=1)
+    async with session_scope() as session:
+        trigger = await session.get(Trigger, trigger_id)
+        assert trigger is not None
+        job = Job(
+            job_id=uuid4(),
+            flow_id=trigger.flow_id,
+            user_id=trigger.user_id,
+            type=JobType.WORKFLOW,
+            status=status,
+            asset_id=None,
+            asset_type=None,
+            dedupe_key=None,
+        )
+        session.add(job)
+        session.add(
+            TriggerEvent(
+                trigger_id=trigger_id, dedupe_key="earlier-tick", state="dispatched", attempt=0, job_id=job.job_id
+            )
+        )
+        waiting, _ = await ledger.append_event(session, trigger_id=trigger_id, dedupe_key="next-tick")
+        return waiting.id
+
+
+async def test_should_claim_the_next_tick_when_the_triggers_run_awaits_human_input(make_trigger) -> None:
+    waiting_id = await _trigger_with_run(make_trigger, JobStatus.SUSPENDED)
+
+    async with session_scope() as session:
+        claimed = await dispatcher.claim_batch(session, owner="solo", limit=25, lease_ttl_s=60)
+
+    assert [event.id for event in claimed] == [waiting_id]
+
+
+async def test_should_hold_the_next_tick_when_the_triggers_run_is_still_executing(make_trigger) -> None:
+    await _trigger_with_run(make_trigger, JobStatus.IN_PROGRESS)
+
+    async with session_scope() as session:
+        claimed = await dispatcher.claim_batch(session, owner="solo", limit=25, lease_ttl_s=60)
+
+    assert claimed == []
