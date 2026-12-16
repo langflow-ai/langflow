@@ -262,10 +262,10 @@ describe("ChatMessage Component", () => {
     expect(screen.queryByTestId("div-chat-message")).not.toBeInTheDocument();
   });
 
-  it("shows an empty partial message that holds a fold event", () => {
+  it("shows an empty partial message that holds a fold event while it builds", () => {
     const placeholderProps = {
       ...defaultProps,
-      lastMessage: false,
+      lastMessage: true,
       chat: {
         ...mockChat,
         isSend: false,
@@ -284,6 +284,31 @@ describe("ChatMessage Component", () => {
 
     render(<ChatMessage {...placeholderProps} />);
     expect(screen.getByTestId("div-chat-message")).toBeInTheDocument();
+  });
+
+  it("hides an empty partial message whose fold still says running after its turn", () => {
+    // LE-3489-26/27: a paused, stopped or failed turn never sends the fold's final state.
+    const staleProps = {
+      ...defaultProps,
+      lastMessage: false,
+      chat: {
+        ...mockChat,
+        isSend: false,
+        message: "",
+        files: [],
+        content_blocks: [],
+        properties: {
+          ...mockChat.properties,
+          state: "partial",
+          context_events: [
+            { id: "fold-1", kind: "fold", state: "running", messages: 7 },
+          ],
+        },
+      },
+    };
+
+    render(<ChatMessage {...staleProps} />);
+    expect(screen.queryByTestId("div-chat-message")).not.toBeInTheDocument();
   });
 });
 

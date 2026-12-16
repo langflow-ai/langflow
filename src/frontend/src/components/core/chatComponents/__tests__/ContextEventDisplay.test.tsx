@@ -1,6 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import type { ContextEvent } from "@/types/chat";
-import { ContextEventDisplay } from "../ContextEventDisplay";
+import {
+  ContextEventDisplay,
+  visibleContextEvents,
+} from "../ContextEventDisplay";
 
 jest.mock("@/components/common/genericIconComponent", () => ({
   __esModule: true,
@@ -47,5 +50,23 @@ describe("ContextEventDisplay", () => {
     ).toHaveTextContent(
       "Compacted the context of this run from 104,000 to 33,500 tokens",
     );
+  });
+});
+
+describe("visibleContextEvents", () => {
+  const running: ContextEvent = { id: "f1", kind: "fold", state: "running" };
+  const done: ContextEvent = { id: "f2", kind: "fold", state: "done" };
+
+  it("keeps a running event while its message is in progress", () => {
+    expect(visibleContextEvents([running, done], true)).toEqual([
+      running,
+      done,
+    ]);
+  });
+
+  it("drops a running event once its message stopped or failed", () => {
+    // LE-3489-27: a stopped turn never sends the final state, so "Summarizing..." stayed forever.
+    expect(visibleContextEvents([running, done], false)).toEqual([done]);
+    expect(visibleContextEvents(null, false)).toEqual([]);
   });
 });

@@ -4,6 +4,20 @@ import type { ContextEvent } from "@/types/chat";
 import ForwardedIconComponent from "../../common/genericIconComponent";
 
 /**
+ * The events to show for a message. A run that is paused, stopped or fails never
+ * sends the final state of its running events, so those show only while the
+ * message is in progress.
+ */
+export function visibleContextEvents(
+  events: ContextEvent[] | null | undefined,
+  inProgress: boolean,
+): ContextEvent[] {
+  return (events ?? []).filter(
+    (event) => event.state !== "running" || inProgress,
+  );
+}
+
+/**
  * One muted line that says the Agent summarized older messages (a fold) or
  * compacted the context of the run. The backend updates the same event from
  * "running" to "done" or "failed" while the message streams.
