@@ -145,8 +145,9 @@ mod tests {
         let value: FlowValue = serde_json::from_str(
             r#"[{"repeated key, longer than inline text":"shared text, longer than inline"},{"repeated key, longer than inline text":"sh\u0061red text, longer than inline"}]"#,
         ).unwrap();
-        let a = value[0].as_object().unwrap();
-        let b = value[1].as_object().unwrap();
+        let items = value.as_array().unwrap();
+        let a = items[0].as_object().unwrap();
+        let b = items[1].as_object().unwrap();
         let (ka, va) = a.iter().next().unwrap();
         let (kb, vb) = b.iter().next().unwrap();
         let key = ka.as_str();
@@ -154,8 +155,15 @@ mod tests {
         assert!(std::ptr::eq(key, kb.as_str()));
         assert!(std::ptr::eq(original, vb.as_str().unwrap()));
         let mut copied = value.clone();
-        copied[0][key] = FlowValue::from("changed");
-        assert_eq!(value[0][key].as_str(), Some(original));
-        assert!(std::ptr::eq(original, copied[1][key].as_str().unwrap()));
+        let copied = copied.as_array_mut().unwrap();
+        copied[0]
+            .as_object_mut()
+            .unwrap()
+            .insert(key.to_owned(), FlowValue::from("changed"));
+        assert_eq!(a[key].as_str(), Some(original));
+        assert!(std::ptr::eq(
+            original,
+            copied[1].as_object().unwrap()[key].as_str().unwrap()
+        ));
     }
 }

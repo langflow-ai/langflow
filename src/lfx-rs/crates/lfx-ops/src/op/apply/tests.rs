@@ -3,7 +3,7 @@ use crate::json::FlowValue;
 
 use super::*;
 use crate::flow::edge_handle::escape_handle;
-use crate::flow::model::OUTPUTS_PATH;
+use crate::flow::model::{EntryExt, OUTPUTS_PATH};
 use crate::op::ReplayOptions;
 
 fn target_handle(field: &str) -> FlowValue {
@@ -49,8 +49,10 @@ fn deletion_options_preserve_cascade_order_duplicates_and_rollback() {
                     options,
                 )
                 .unwrap();
-            assert_eq!(state.to_value()["nodes"], flow_value!([]));
-            assert_eq!(state.to_value()["edges"], flow_value!([]));
+            let result = state.to_value();
+            let result = result.as_object().unwrap();
+            assert_eq!(result["nodes"], flow_value!([]));
+            assert_eq!(result["edges"], flow_value!([]));
             if forward {
                 assert_eq!(
                     applied.forward,
@@ -168,22 +170,15 @@ fn a_refused_batch_keeps_the_indexes_earlier_batches_built() {
 }
 
 fn set(id: &str, path: FlowValue, value: FlowValue) -> FlowValue {
-    let mut update = flow_value!({"id": id, "op": "set_field"});
-    update["path"] = path;
-    update["value"] = value;
-    update
+    flow_value!({"id": id, "op": "set_field", "path": path, "value": value})
 }
 
 fn delete(id: &str, path: FlowValue) -> FlowValue {
-    let mut update = flow_value!({"id": id, "op": "delete_field"});
-    update["path"] = path;
-    update
+    flow_value!({"id": id, "op": "delete_field", "path": path})
 }
 
 fn updates(updates: Vec<FlowValue>) -> Vec<Operation> {
-    let mut operation = flow_value!({"type": "update_nodes"});
-    operation["updates"] = FlowValue::Array(updates);
-    operations(FlowValue::Array(vec![operation]))
+    operations(flow_value!([{"type": "update_nodes", "updates": updates}]))
 }
 
 fn table_node() -> FlowValue {
@@ -262,12 +257,15 @@ fn a_kept_table_keeps_its_index_through_writes_and_refused_batches() {
         updates(vec![set("t", cell_path("r5"), flow_value!("again"))]),
     )
     .unwrap();
-    let rows = &state.to_value()["nodes"][0]["data"]["node"]["template"]["rows"]["value"];
+    let graph = state.to_value();
+    let node = &graph.as_object().unwrap()["nodes"].as_array().unwrap()[0];
+    let rows = node.field_value("rows").unwrap();
     let mut cells: Vec<(String, String)> = rows
         .as_array()
         .unwrap()
         .iter()
         .map(|row| {
+            let row = row.as_object().unwrap();
             (
                 row["__id__"].as_str().unwrap().into(),
                 row["v"].as_str().unwrap().into(),
@@ -305,7 +303,9 @@ fn a_field_type_written_in_the_batch_decides_whether_its_value_is_a_table() {
     ]);
     let (graph, _) = apply_flow_operations(graph, typed, ApplyOptions::default()).unwrap();
     assert_eq!(
-        graph["nodes"][0]["data"]["node"]["template"]["rows"]["value"]
+        graph.as_object().unwrap()["nodes"].as_array().unwrap()[0]
+            .field_value("rows")
+            .unwrap()
             .as_array()
             .unwrap()
             .len(),
@@ -349,6 +349,7 @@ fn an_output_deleted_and_added_again_in_one_batch_takes_its_new_position() {
         .unwrap()
         .iter()
         .map(|output| {
+            let output = output.as_object().unwrap();
             (
                 output["__pos__"].as_u64().unwrap(),
                 output["name"].as_str().unwrap(),
@@ -376,8 +377,8 @@ fn a_node_deleted_and_added_again_takes_the_writes_after_it() {
     )
     .unwrap();
     assert_eq!(
-        graph["nodes"][0]["data"]["node"]["template"],
-        flow_value!({"g": {"value": 3i64}})
+        graph.as_object().unwrap()["nodes"].as_array().unwrap()[0].template(),
+        flow_value!({"g": {"value": 3i64}}).as_object()
     );
 }
 

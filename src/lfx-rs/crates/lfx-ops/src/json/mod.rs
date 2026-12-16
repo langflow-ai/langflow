@@ -4,6 +4,6 @@ pub(crate) mod deserialize;
 pub(crate) mod pointer;
 pub(crate) mod serialize;
 
-pub use crate::types::{FlowNumber, FlowObject, FlowString, FlowValue, FlowValueIndex, Interner};
+pub use crate::types::{FlowNumber, FlowObject, FlowString, FlowValue, Interner};
 #[cfg(feature = "bindings")]
 pub(crate) use deserialize::{Builder, FlowValueVisitor};

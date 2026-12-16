@@ -144,6 +144,7 @@ mod tests {
     use crate::flow_value;
 
     use super::*;
+    use crate::json::pointer::{PathPart, resolve, resolve_mut};
     use crate::op::diff::derive_flow_operations;
     use crate::op::repair::repair_flow_data;
 
@@ -193,12 +194,41 @@ mod tests {
         }}}}}],"edges":[]})
     }
 
+    fn table_field_path() -> [PathPart; 6] {
+        [
+            "nodes".into(),
+            0.into(),
+            "data".into(),
+            "node".into(),
+            "template".into(),
+            "t".into(),
+        ]
+    }
+
+    fn first_row_path() -> Vec<PathPart> {
+        let mut path = table_field_path().to_vec();
+        path.extend(["value".into(), 0.into()]);
+        path
+    }
+
+    fn nodes(plain: &GraphPlain) -> &FlowValue {
+        &plain.as_value().as_object().unwrap()["nodes"]
+    }
+
     fn reserved_columns() -> FlowValue {
         let mut value = legacy_table();
-        value["nodes"][0]["data"]["node"]["template"]["t"]["value"] =
-            flow_value!([{"__id__":"row", "__pos__":1i64, "v":1i64}]);
-        value["nodes"][0]["data"]["node"]["template"]["t"]["table_schema"] =
-            flow_value!([{"name":"__pos__"}, {"name":"__id__"}]);
+        let field = resolve_mut(&mut value, &table_field_path())
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        field.insert(
+            "value".into(),
+            flow_value!([{"__id__":"row", "__pos__":1i64, "v":1i64}]),
+        );
+        field.insert(
+            "table_schema".into(),
+            flow_value!([{"name":"__pos__"}, {"name":"__id__"}]),
+        );
         value
     }
 
@@ -210,10 +240,7 @@ mod tests {
         assert!(target.passed_against(Some(&base)));
         let (repaired, fixes) = target.repair(Some(&base)).unwrap();
         assert_eq!(fixes, []);
-        assert!(std::ptr::eq(
-            target.as_value().get("nodes").unwrap(),
-            repaired.as_value().get("nodes").unwrap(),
-        ));
+        assert!(std::ptr::eq(nodes(&target), nodes(&repaired),));
         assert_eq!(target.violations(Some(&base)).unwrap(), []);
     }
 
@@ -228,16 +255,15 @@ mod tests {
         assert!(!target.passed_against(Some(&added)));
         let (repaired, fixes) = target.repair(Some(&added)).unwrap();
         assert_eq!(fixes.len(), 2);
+        let mut row_id = first_row_path();
+        row_id.push("__id__".into());
         assert!(
-            repaired.as_value()["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["__id__"]
-                .as_str()
+            resolve(repaired.as_value(), &row_id)
+                .and_then(FlowValue::as_str)
                 .is_some()
         );
         // Repair neither changes the original nor invalidates its proof for the other base.
-        assert!(
-            target.as_value()["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["__id__"]
-                .is_null()
-        );
+        assert!(resolve(target.as_value(), &row_id).is_none());
         assert!(target.passed_against(Some(&unchanged)));
     }
 
@@ -300,7 +326,10 @@ mod tests {
         let target = GraphPlain::new(reserved_columns());
         let a = GraphPlain::new(reserved_columns());
         let mut changed_view = reserved_columns();
-        changed_view["zoom"] = flow_value!(2i64);
+        changed_view
+            .as_object_mut()
+            .unwrap()
+            .insert("zoom".into(), flow_value!(2i64));
         let c = GraphPlain::new(changed_view);
         let invalid = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
         let barrier = std::sync::Barrier::new(3);
@@ -342,10 +371,7 @@ mod tests {
         assert_eq!(repaired.violations(Some(&base)).unwrap(), []);
         let (again, fixes) = repaired.repair(Some(&base)).unwrap();
         assert_eq!(fixes, []);
-        assert!(std::ptr::eq(
-            repaired.as_value().get("nodes").unwrap(),
-            again.as_value().get("nodes").unwrap()
-        ));
+        assert!(std::ptr::eq(nodes(&repaired), nodes(&again)));
         let other = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
         assert!(!repaired.passed_against(Some(&other)));
         assert_eq!(
@@ -369,10 +395,7 @@ mod tests {
         assert_eq!(repaired.violations(Some(&base)).unwrap(), []);
         let (again, fixes) = repaired.repair(Some(&base)).unwrap();
         assert_eq!(fixes, []);
-        assert!(std::ptr::eq(
-            repaired.as_value().get("nodes").unwrap(),
-            again.as_value().get("nodes").unwrap()
-        ));
+        assert!(std::ptr::eq(nodes(&repaired), nodes(&again)));
         let other = GraphPlain::new(flow_value!({"nodes":[], "edges":[]}));
         assert!(!repaired.passed_against(Some(&other)));
     }
@@ -412,12 +435,11 @@ mod tests {
         assert_eq!(target.violations(Some(&base)).unwrap(), []);
         let (alias, _) = base.repair(None).unwrap();
         let mut value = alias.into_value();
-        value["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"] = flow_value!(2i64);
+        let mut cell = first_row_path();
+        cell.push("v".into());
+        *resolve_mut(&mut value, &cell).unwrap() = flow_value!(2i64);
         // A live original is protected by copy-on-write.
-        assert_eq!(
-            base.as_value()["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"],
-            flow_value!(1i64)
-        );
+        assert_eq!(resolve(base.as_value(), &cell), Some(&flow_value!(1i64)));
         let changed = GraphPlain::new(value);
         assert!(!Arc::ptr_eq(&base.identity, &changed.identity));
         assert!(!target.passed_against(Some(&changed)));
@@ -427,7 +449,7 @@ mod tests {
         assert!(weak_graph.upgrade().is_none());
         // A changed value gets a new identity, even from the last owner.
         let mut value = last_alias.into_value();
-        value["nodes"][0]["data"]["node"]["template"]["t"]["value"][0]["v"] = flow_value!(3i64);
+        *resolve_mut(&mut value, &cell).unwrap() = flow_value!(3i64);
         let replacement = GraphPlain::new(value);
         assert!(!target.passed_against(Some(&replacement)));
         assert_eq!(target.repair(Some(&replacement)).unwrap().1.len(), 2);

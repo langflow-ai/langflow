@@ -21,8 +21,10 @@ pub fn trials() -> Vec<Trial> {
                     }),
                     Err(error) => {
                         let mut recorded = error_json(&error);
-                        recorded["violations"] =
-                            error.violations.iter().map(Violation::to_value).collect();
+                        recorded.as_object_mut().unwrap().insert(
+                            "violations".into(),
+                            error.violations.iter().map(Violation::to_value).collect(),
+                        );
                         flow_value!({"error": recorded})
                     }
                 };

@@ -331,9 +331,7 @@ pub fn fill_missing_positions(
 ) -> Vec<usize> {
     let key = keyed.position.as_str();
     let position_at = |items: &[FlowValue], index: usize| {
-        items[index]
-            .get(key)
-            .and_then(|value| Position::try_from(value).ok())
+        Position::try_from(items[index].as_object()?.get(key)?).ok()
     };
     let mut filled = Vec::new();
     let mut no_room = false;

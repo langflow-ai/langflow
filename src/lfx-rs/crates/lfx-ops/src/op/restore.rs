@@ -67,7 +67,8 @@ impl<'r> AllowedFixes<'r> {
     /// The fixes allowed for the violations of `revision` against `stored`.
     fn find(revision: &'r FlowValue, stored: &FlowValue) -> Result<Self> {
         let edges: Vec<&FlowObject> = revision
-            .get("edges")
+            .as_object()
+            .and_then(|graph| graph.get("edges"))
             .and_then(FlowValue::as_array)
             .into_iter()
             .flatten()

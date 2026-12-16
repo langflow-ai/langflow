@@ -42,16 +42,19 @@ pub(crate) fn changed_keyed_lists<'a>(
 ) -> Vec<ChangedList<'a>> {
     let stored: HashMap<&str, &FlowValue> = list(base, "nodes")
         .iter()
-        .filter_map(|node| Some((node.get("id")?.as_str()?, node)))
+        .filter_map(|node| Some((node.as_object()?.get("id")?.as_str()?, node)))
         .collect();
     let mut lists = Vec::new();
     for (index, node) in list(target, "nodes").iter().enumerate() {
         let stored_node = node
-            .get("id")
-            .and_then(FlowValue::as_str)
+            .as_object()
+            .and_then(|node| node.get("id")?.as_str())
             .and_then(|id| stored.get(id));
         for (list_path, keyed) in FLOW_MODEL.named_lists() {
-            let Some(value) = list_path.iter().try_fold(node, |value, key| value.get(key)) else {
+            let Some(value) = list_path
+                .iter()
+                .try_fold(node, |value, key| value.as_object()?.get(key))
+            else {
                 continue;
             };
             let FlowValue::Array(items) = value else {
@@ -60,7 +63,7 @@ pub(crate) fn changed_keyed_lists<'a>(
             let stored_list = stored_node.and_then(|stored| {
                 list_path
                     .iter()
-                    .try_fold(*stored, |value, key| value.get(key))
+                    .try_fold(*stored, |value, key| value.as_object()?.get(key))
             });
             if let Some(stored_list) = stored_list
                 && values_equal(stored_list, value)
@@ -87,7 +90,7 @@ pub(crate) fn find_list_position_violations(
     let mut violations = Vec::new();
     for changed in changed_keyed_lists(base, target) {
         for (index, item) in changed.items.iter().enumerate() {
-            if !item.get(position_key).is_some_and(is_row_position) {
+            if !FLOW_MODEL.table_input.has_position(item) {
                 let mut item_path = changed.path.clone();
                 item_path.extend([index.into(), position_key.as_str().into()]);
                 violations.push(Violation::new(
@@ -105,9 +108,10 @@ pub(crate) fn find_list_position_violations(
 pub(crate) fn changed_tables<'a>(base: &FlowValue, target: &'a FlowValue) -> Vec<ChangedTable<'a>> {
     let mut stored: HashMap<&str, &FlowObject> = HashMap::default();
     for node in list(base, "nodes") {
-        if let (Some(template), Some(id)) =
-            (node.template(), node.get("id").and_then(FlowValue::as_str))
-        {
+        if let (Some(template), Some(id)) = (
+            node.template(),
+            node.as_object().and_then(|node| node.get("id")?.as_str()),
+        ) {
             stored.entry(id).or_insert(template);
         }
     }
@@ -116,12 +120,13 @@ pub(crate) fn changed_tables<'a>(base: &FlowValue, target: &'a FlowValue) -> Vec
         let Some(fields) = node.template() else {
             continue;
         };
-        let node_id = node.get("id").and_then(FlowValue::as_str);
+        let node_id = node.as_object().and_then(|node| node.get("id")?.as_str());
         let stored_fields = node_id.and_then(|id| stored.get(id));
         for (name, field) in fields {
-            let Some(FlowValue::Array(rows)) =
-                field.as_object().and_then(|field| field.get("value"))
-            else {
+            let Some(field) = field.as_object() else {
+                continue;
+            };
+            let Some(value @ FlowValue::Array(rows)) = field.get("value") else {
                 continue;
             };
             // Tool actions are not a table, even under a table-typed field.
@@ -133,7 +138,7 @@ pub(crate) fn changed_tables<'a>(base: &FlowValue, target: &'a FlowValue) -> Vec
                 .and_then(FlowValue::as_object)
                 .and_then(|field| field.get("value"));
             if let Some(stored_value) = stored_value
-                && stored_value == &field["value"]
+                && stored_value == value
             {
                 continue;
             }
@@ -184,7 +189,10 @@ fn table_column_violations(table_schema: &FlowValue, path: &[PathPart]) -> Vec<V
     };
     let mut violations = Vec::new();
     for (index, column) in columns.iter().enumerate() {
-        let Some(name) = column.get("name").and_then(FlowValue::as_str) else {
+        let Some(name) = column
+            .as_object()
+            .and_then(|column| column.get("name")?.as_str())
+        else {
             continue;
         };
         if is_row_key(name) {

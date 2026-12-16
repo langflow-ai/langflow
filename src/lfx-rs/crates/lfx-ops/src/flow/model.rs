@@ -68,7 +68,9 @@ impl KeyedList {
     /// Whether an item carries a finite number as its position.
     #[must_use]
     pub fn has_position(&self, item: &FlowValue) -> bool {
-        item.get(&self.position).is_some_and(is_row_position)
+        item.as_object()
+            .and_then(|item| item.get(&self.position))
+            .is_some_and(is_row_position)
     }
 }
 
@@ -300,13 +302,16 @@ impl FlowModel {
 
 /// The value at `parent.name` of `model.json`.
 fn key<'v>(value: &'v FlowValue, parent: &str, name: &str) -> Result<&'v FlowValue, String> {
-    value.get(name).ok_or_else(|| {
-        if parent.is_empty() {
-            format!("{name} is missing")
-        } else {
-            format!("{parent}.{name} is missing")
-        }
-    })
+    value
+        .as_object()
+        .and_then(|value| value.get(name))
+        .ok_or_else(|| {
+            if parent.is_empty() {
+                format!("{name} is missing")
+            } else {
+                format!("{parent}.{name} is missing")
+            }
+        })
 }
 
 /// Read `parent.name` with `read`, which names that path in its error.
@@ -359,10 +364,7 @@ fn named_list(entry: &FlowValue, path: &str) -> Result<(Vec<String>, KeyedList),
                 .iter()
                 .map(|part| match part {
                     FlowValue::String(key) => Some(PathPart::Key(key.to_string())),
-                    FlowValue::Number(index) => index
-                        .as_i64()
-                        .and_then(|index| usize::try_from(index).ok())
-                        .map(PathPart::Index),
+                    FlowValue::Number(index) => index.as_usize().map(PathPart::Index),
                     _ => None,
                 })
                 .collect()
@@ -395,7 +397,7 @@ pub(crate) trait EntryExt {
 
     /// The value of a node's template field: `data.node.template.<field>.value`.
     fn field_value(&self, field: &str) -> Option<&FlowValue> {
-        self.template()?.get(field)?.get("value")
+        self.template()?.get(field)?.as_object()?.get("value")
     }
 }
 
@@ -412,7 +414,9 @@ impl EntryExt for FlowObject {
     }
 
     fn template(&self) -> Option<&FlowObject> {
-        self.get("data")?.get("node")?.get("template")?.as_object()
+        let data = self.get("data")?.as_object()?;
+        let node = data.get("node")?.as_object()?;
+        node.get("template")?.as_object()
     }
 }
 
@@ -439,12 +443,20 @@ mod tests {
     #[test]
     fn a_broken_schema_names_the_bad_key() {
         let mut raw: FlowValue = serde_json::from_str(FLOW_MODEL_JSON).unwrap();
-        raw["view_state"].as_object_mut().unwrap().remove("flow");
+        fn view_state(raw: &mut FlowValue) -> &mut FlowObject {
+            raw.as_object_mut()
+                .unwrap()
+                .get_mut("view_state")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+        }
+        view_state(&mut raw).remove("flow");
         assert_eq!(
             FlowModel::parse(&raw).unwrap_err(),
             "view_state.flow is missing"
         );
-        raw["view_state"]["flow"] = flow_value!({"except": [1i64]});
+        view_state(&mut raw).insert("flow".into(), flow_value!({"except": [1i64]}));
         assert_eq!(
             FlowModel::parse(&raw).unwrap_err(),
             "view_state.flow.except must be a list of strings"

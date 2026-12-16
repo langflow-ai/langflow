@@ -86,10 +86,10 @@ pub fn derive_missing_handle_forms(edge: &mut FlowObject) {
         edge.insert("data".into(), FlowValue::Object(FlowObject::new()));
     }
     for key in HANDLE_KEYS {
-        let object = edge["data"].get(key).cloned();
+        let object = edge["data"].as_object().and_then(|data| data.get(key));
         match object {
             Some(object) if !edge.contains_key(key) => {
-                edge.insert(key.into(), FlowValue::from(escape_handle(&object)));
+                edge.insert(key.into(), FlowValue::from(escape_handle(object)));
             }
             None => {
                 if let Some(parsed) = edge.get(key).and_then(parse_handle)
