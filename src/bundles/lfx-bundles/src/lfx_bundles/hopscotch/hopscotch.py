@@ -68,14 +68,22 @@ class HopscotchComponent(LCModelComponent):
                 timeout=10.0,
             )
             response.raise_for_status()
-            models = response.json().get("data", [])
-            return sorted(
-                [{"id": m["id"]} for m in models if m.get("id") and _serves_chat(m)],
-                key=lambda x: x["id"],
-            )
-        except (httpx.RequestError, httpx.HTTPStatusError) as e:
+            payload = response.json()
+        except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as e:
             self.log(f"Error fetching models: {e}")
             return []
+        models = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(models, list):
+            self.log("Error fetching models: unexpected response shape")
+            return []
+        return sorted(
+            [
+                {"id": m["id"]}
+                for m in models
+                if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"] and _serves_chat(m)
+            ],
+            key=lambda x: x["id"],
+        )
 
     def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None) -> dict:  # noqa: ARG002
         """Update model options."""

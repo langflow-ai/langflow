@@ -75,12 +75,18 @@ def test_missing_key_skips_discovery(component, build_config, monkeypatch):
     assert component.update_build_config(build_config, "", "model_name") == original
 
 
-@pytest.mark.parametrize("failure", [401, 500, "timeout", "empty"])
+@pytest.mark.parametrize("failure", [401, 500, "timeout", "empty", "not-json", "list-root", "null-entry"])
 def test_failed_refresh_preserves_selection(component, build_config, monkeypatch, failure):
     def respond(request):
         if failure == "timeout":
             message = "Timed out"
             raise httpx.ReadTimeout(message, request=request)
+        if failure == "not-json":
+            return httpx.Response(200, text="<html>gateway error</html>")
+        if failure == "list-root":
+            return httpx.Response(200, json=[{"id": "z-ai/glm-5.3"}])
+        if failure == "null-entry":
+            return httpx.Response(200, json={"data": [None]})
         return httpx.Response(200 if failure == "empty" else failure, json={"data": []})
 
     original = deepcopy(build_config["model_name"])
