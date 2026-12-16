@@ -9,6 +9,8 @@ import { Badge } from "../../../../ui/badge";
 import { Button } from "../../../../ui/button";
 import { Skeleton } from "../../../../ui/skeleton";
 import type { InputProps, ToolsComponentType } from "../../types";
+import { ActionCopyNotes } from "../toolCatalogComponent/components/action-copy-notes";
+import { useWiredCopyNotes } from "../toolCatalogComponent/hooks/use-wired-copy-notes";
 
 export default function ToolsComponent({
   description,
@@ -27,12 +29,15 @@ export default function ToolsComponent({
   open,
   setOpen,
   ariaLabelledBy,
+  nodeId,
   // biome-ignore lint/suspicious/noExplicitAny: legacy
 }: InputProps<any[] | undefined, ToolsComponentType>): JSX.Element | null {
   const { t } = useTranslation();
   const [internalOpen, setInternalOpen] = useState(false);
   const isModalOpen = open ?? internalOpen;
   const setIsModalOpen = setOpen ?? setInternalOpen;
+  // LE-3684: MCP server actions are flows, not component copies on an Agent.
+  const copyNotes = useWiredCopyNotes(isAction ? undefined : nodeId);
   const actions = value
     ?.filter((action) => action.status === true)
     .map((action) => {
@@ -57,7 +62,7 @@ export default function ToolsComponent({
   return (
     <div
       className={cn(
-        "flex w-full items-center",
+        "flex w-full flex-col items-center",
         disabled && "cursor-not-allowed",
       )}
     >
@@ -68,7 +73,10 @@ export default function ToolsComponent({
         isAction={isAction}
         description={description}
         rows={value || []}
-        handleOnNewValue={handleOnNewValue}
+        handleOnNewValue={(changes, options) => {
+          copyNotes.recordUntick(value, changes.value);
+          handleOnNewValue(changes, options);
+        }}
         title={title}
         icon={icon}
       />
@@ -176,6 +184,13 @@ export default function ToolsComponent({
             </span>
           </Button>
         )}
+      </div>
+      <div className="w-full">
+        <ActionCopyNotes
+          notes={copyNotes.notes}
+          onTurnOff={copyNotes.turnOffInCopy}
+          onDismiss={copyNotes.dismissNote}
+        />
       </div>
     </div>
   );

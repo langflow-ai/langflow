@@ -28,6 +28,11 @@ from lfx.components.models_and_agents.agent_helpers.single_tool_call_middleware 
 )
 from lfx.components.models_and_agents.agent_helpers.tool_approval import ToolApprovalMixin
 from lfx.components.models_and_agents.agent_helpers.tool_call_id_middleware import ToolCallIDMiddleware
+from lfx.components.models_and_agents.agent_helpers.tool_catalog import CATALOG_ROW_ID_KEY, build_catalog_tools
+from lfx.components.models_and_agents.agent_helpers.tool_search_middleware import (
+    add_always_loaded_tool,
+    build_tool_search_middleware,
+)
 from lfx.components.models_and_agents.memory import MemoryComponent, _safe_graph_user_id, aget_agent_chat_history
 
 if TYPE_CHECKING:
@@ -50,13 +55,14 @@ from lfx.base.models.unified_models import (
     handle_model_input_update,
 )
 from lfx.base.models.watsonx_constants import IBM_WATSONX_URLS
+from lfx.base.tools.component_tool import disambiguate_tool_names
 from lfx.components.agentics.helpers.model_config import validate_model_selection
 from lfx.components.helpers import CalculatorComponent, CurrentDateComponent
 from lfx.components.langchain_utilities.ibm_granite_handler import is_watsonx_model
 from lfx.components.langchain_utilities.tool_calling import ToolCallingAgentComponent
 from lfx.custom.custom_component.component import get_component_toolkit
 from lfx.field_typing.range_spec import RangeSpec
-from lfx.inputs.inputs import BoolInput, DropdownInput, ModelInput, StrInput
+from lfx.inputs.inputs import BoolInput, DropdownInput, ModelInput, StrInput, ToolCatalogInput
 from lfx.io import IntInput, MessageTextInput, MultilineInput, Output, SecretStrInput, TableInput
 from lfx.log.logger import logger
 from lfx.memory import delete_message
@@ -318,6 +324,23 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             ),
             value=True,
         ),
+        ToolCatalogInput(
+            name="tool_catalog",
+            display_name="Tool Catalog",
+            info="Tools attached to this Agent without canvas nodes.",
+            # Hidden fields are skipped at build time; the catalog must still reach the run.
+            override_skip=True,
+        ),
+        IntInput(
+            name="tool_search_threshold",
+            display_name="Tool Search Threshold",
+            info=(
+                "When the Agent has more tools than this, the model gets a search tool and loads other tools' "
+                "details only when it needs them. 0 turns tool search off."
+            ),
+            value=30,
+            advanced=True,
+        ),
     ]
     outputs = [
         Output(name="response", display_name="Response", method="message_response"),
@@ -465,6 +488,19 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         if isinstance(self.chat_history, Message):
             self.chat_history = [self.chat_history]
 
+        # A retried attempt gets back the list this method returned, whose wired tools carry the previous
+        # attempt's renames; rename again from the tools as wired so every attempt names them alike.
+        if "_agent_tools" not in self.__dict__ or self.tools is not self._agent_tools:  # type: ignore[has-type]
+            self._wired_tools = [
+                tool
+                for tool in (self.tools if isinstance(self.tools, list) else [])  # type: ignore[has-type]
+                if not (
+                    isinstance(metadata := getattr(tool, "metadata", None), dict) and CATALOG_ROW_ID_KEY in metadata
+                )
+            ]
+        catalog_tools = await build_catalog_tools(self, getattr(self, "tool_catalog", None))
+        self.tools = self._agent_tools = disambiguate_tool_names([*self._wired_tools, *catalog_tools])
+
         # Add current date tool if enabled
         if self.add_current_date_tool:
             if not isinstance(self.tools, list):  # type: ignore[has-type]
@@ -474,10 +510,9 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             if not isinstance(current_date_tool, StructuredTool):
                 msg = "CurrentDateComponent must be converted to a StructuredTool"
                 raise TypeError(msg)
-            # Skip if an externally-connected tool already provides the same name.
-            # Duplicate tool names are rejected by Anthropic/Gemini with HTTP 400.
-            if not any(getattr(t, "name", None) == current_date_tool.name for t in self.tools):
-                self.tools.append(current_date_tool)
+            # Skip if a connected tool already provides the same name (Anthropic/Gemini reject duplicates);
+            # either way the tool with that name stays loaded under tool search.
+            add_always_loaded_tool(self.tools, current_date_tool)
 
         # Add calculator tool if enabled (zero-config arithmetic)
         if getattr(self, "add_calculator_tool", False):
@@ -488,10 +523,9 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             if not isinstance(calculator_tool, StructuredTool):
                 msg = "CalculatorComponent must be converted to a StructuredTool"
                 raise TypeError(msg)
-            # Skip if an externally-connected tool already provides the same name.
-            # Duplicate tool names are rejected by Anthropic/Gemini with HTTP 400.
-            if not any(getattr(t, "name", None) == calculator_tool.name for t in self.tools):
-                self.tools.append(calculator_tool)
+            # Skip if a connected tool already provides the same name (Anthropic/Gemini reject duplicates);
+            # either way the tool with that name stays loaded under tool search.
+            add_always_loaded_tool(self.tools, calculator_tool)
 
         # Set shared callbacks for tracing the tools used by the agent
         self.set_tools_callbacks(self.tools, self._get_shared_callbacks())
@@ -665,6 +699,10 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         if is_watsonx_model(llm):
             middleware.append(SingleToolCallMiddleware())
             middleware.append(WatsonXPlaceholderMiddleware())
+        # Above the threshold, send only always-loaded schemas plus search_tools; at or below, add nothing.
+        tool_search = build_tool_search_middleware(self.tools or [], getattr(self, "tool_search_threshold", 0))
+        if tool_search:
+            middleware.append(tool_search)
         # Human-in-the-loop: attach only when a tool is gated AND interrupts are allowed
         # (the structured-output path disables them), keeping ungated flows unchanged.
         interrupt_on = self._gated_interrupt_on() if allow_interrupts else {}

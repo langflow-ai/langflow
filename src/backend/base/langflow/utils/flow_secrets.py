@@ -291,6 +291,9 @@ def restore_request_variable_references(
             if isinstance(field_name, str) and isinstance(variable_name, str) and variable_name in request_variables:
                 sanitized[field_name] = variable_name
 
+        if source.get("_input_type") == "ToolCatalogInput":
+            _restore_catalog_request_references(source.get("value"), sanitized.get("value"), request_variables)
+
         for key, source_child in source.items():
             if key in sanitized:
                 restore_request_variable_references(source_child, sanitized[key], request_variables)
@@ -328,6 +331,10 @@ def _restore_redacted_value(incoming: object, stored: object, redacted: object) 
                 if stored[key] != redacted[key]:
                     raise HiddenFieldMetadataError
         before_restore = deepcopy(incoming)
+        for key in (incoming.keys() & redacted.keys()) - stored.keys():
+            # The scrubber added this null (a tool-catalog setting left at its secret default); drop it unchanged.
+            if incoming[key] is None and redacted[key] is None:
+                del incoming[key]
         for key in incoming.keys() & stored.keys() & redacted.keys():
             incoming[key] = _restore_redacted_value(incoming[key], stored[key], redacted[key])
         if stored != redacted and incoming != before_restore:
@@ -945,6 +952,7 @@ def _strip_template_field_value(
             if variable_references is not None and _is_dict_field(field)
             else []
         )
+        kept += _strip_catalog_settings_in_place(field, variable_references, known_variable_names, required_field)
         pointers = _set_aside_model_key_pointers(field)
         field["value"] = _strip_structured_secret_values_in_place(field.get("value"))
         for container, slot, name in kept:
@@ -975,6 +983,114 @@ def _set_aside_bound_dict_entries(
             variable_references.add(cell)
             kept.append((container, slot, cell))
     return kept
+
+
+def _registry_templates() -> dict[str, dict]:
+    """Map each registry component type (and alias) to its template, as the catalog runtime resolves rows."""
+    from lfx.interface.components import component_cache
+    from lfx.utils.component_aliases import get_component_type_aliases
+
+    with component_cache.state_lock:
+        all_types = component_cache.all_types_dict if component_cache.all_types_ready else None
+    templates: dict[str, dict] = {}
+    for components in (all_types or {}).values():
+        for name, data in components.items() if isinstance(components, dict) else ():
+            template = data.get("template") if isinstance(data, dict) else None
+            if isinstance(template, dict):
+                for alias in get_component_type_aliases(name, data):
+                    templates.setdefault(alias, template)
+    return templates
+
+
+def _strip_catalog_settings_in_place(
+    field: dict,
+    variable_references: set[str] | None,
+    known_variable_names: Collection[str] | None,
+    required_field: str | None,
+) -> list[tuple[dict, str, str]]:
+    """Null Agent tool-catalog settings by their component's field metadata, as for node fields.
+
+    Returns the ``settings_load_from_db`` references kept, for restoring after the name-based scrub.
+    A setting the server has no template field for (unknown type, registry not loaded) is nulled
+    when it is a string: the runtime ignores it, and it may be a secret.
+    """
+    rows = field.get("value")
+    if field.get("_input_type") != "ToolCatalogInput" or not isinstance(rows, list):
+        return []
+    templates = _registry_templates()
+    kept: list[tuple[dict, str, str]] = []
+    for row in rows:
+        settings = row.get("settings") if isinstance(row, dict) else None
+        if not isinstance(settings, dict):
+            continue
+        template = templates.get(str(row.get("component_type")))
+        listed = row.get("settings_load_from_db")
+        for name, value in settings.items():
+            if value in (None, ""):
+                continue
+            if variable_references is not None and isinstance(listed, list) and name in listed:
+                location = f"{required_field}, tool '{row.get('id')}', setting '{name}'" if required_field else None
+                if not isinstance(value, (dict, list)) and _check_variable_reference(
+                    value, known_variable_names, location
+                ):
+                    variable_references.add(value)
+                    kept.append((settings, name, value))
+                else:
+                    settings[name] = None
+                continue
+            template_field = template.get(name) if isinstance(template, dict) else None
+            if (isinstance(template_field, dict) and template_field.get("password")) or (
+                not isinstance(template_field, dict) and isinstance(value, str)
+            ):
+                settings[name] = None
+        if variable_references is None and isinstance(template, dict):
+            # An absent setting runs its template default, which a node shows (and a scrub nulls) as its value.
+            for name, template_field in template.items():
+                if (
+                    name not in settings
+                    and isinstance(template_field, dict)
+                    and not template_field.get("tool_mode")
+                    and template_field.get("value") not in (None, "")
+                    and (template_field.get("password") or is_secret_name(template_field.get("name") or name))
+                ):
+                    settings[name] = None
+    return kept
+
+
+def _restore_catalog_request_references(
+    source_rows: object, sanitized_rows: object, request_variables: Mapping[str, object]
+) -> None:
+    """Restore tool-catalog variable names the request supplies, as for a node's ``load_from_db`` field.
+
+    Names come only from the stored row (listed in its ``settings_load_from_db``) or, for a setting
+    left at its default, from the server's template; a reference in the request is never taken.
+    """
+    if not isinstance(source_rows, list) or not isinstance(sanitized_rows, list):
+        return
+    templates: dict[str, dict] | None = None
+    sanitized_by_id = {
+        row["id"]: row for row in sanitized_rows if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    for row in source_rows:
+        target = (
+            sanitized_by_id.get(row.get("id")) if isinstance(row, dict) and isinstance(row.get("id"), str) else None
+        )
+        settings = row.get("settings") if target is not None else None
+        target_settings = target.get("settings") if target is not None else None
+        if not isinstance(settings, dict) or not isinstance(target_settings, dict):
+            continue
+        listed = row.get("settings_load_from_db")
+        for name in listed if isinstance(listed, list) else ():
+            value = settings.get(name) if isinstance(name, str) else None
+            if isinstance(value, str) and value in request_variables:
+                target_settings[name] = value
+        for name in [name for name in target_settings if name not in settings and target_settings[name] is None]:
+            templates = _registry_templates() if templates is None else templates
+            field = (templates.get(str(row.get("component_type"))) or {}).get(name)
+            default = field.get("value") if isinstance(field, dict) and field.get("load_from_db") else None
+            if isinstance(default, str) and default in request_variables:
+                # Unset again, so the row runs its default reference and resolves the request's value.
+                del target_settings[name]
 
 
 def _emptied_a_value(before: object, after: object) -> bool:

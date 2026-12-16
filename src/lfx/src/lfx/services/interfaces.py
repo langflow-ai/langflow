@@ -77,6 +77,7 @@ class AuthServiceProtocol(Protocol):
         tool_name: str,
         approval_actions: tuple[str, ...],
         metadata_configured: bool,
+        catalog_row_id: str | None = None,
     ) -> None:
         """Recheck current host tool settings before execution."""
         ...

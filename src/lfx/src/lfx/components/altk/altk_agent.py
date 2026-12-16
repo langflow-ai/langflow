@@ -15,7 +15,7 @@ def set_advanced_true(component_input):
 
 
 MODEL_PROVIDERS_LIST = ["Anthropic", "OpenAI"]
-INPUT_NAMES_TO_BE_OVERRIDDEN = ["agent_llm"]
+INPUT_NAMES_TO_BE_OVERRIDDEN = ["agent_llm", "tool_catalog", "tool_search_threshold"]
 VERBOSE_INPUT_INFO = (
     "Legacy toggle. The '> Entering new ... chain' / '> Finished chain.' "
     "markers it used to print to stdout are now gated on the "

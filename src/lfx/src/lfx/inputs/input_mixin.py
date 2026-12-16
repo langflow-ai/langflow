@@ -43,6 +43,7 @@ class FieldTypes(str, Enum):
     TAB = "tab"
     QUERY = "query"
     TOOLS = "tools"
+    TOOL_CATALOG = "tool_catalog"
     MCP = "mcp"
     MODEL = "model"
     DATA_DISPLAY = "data_display"

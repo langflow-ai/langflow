@@ -300,7 +300,7 @@ def schema_to_langflow_inputs(schema: type[BaseModel]) -> list[InputTypes]:
     for field_name, model_field in schema.model_fields.items():
         required = model_field.is_required()
         lf_cls, is_list, options = _resolve_input_type(model_field.annotation, required=required)
-        input_kwargs = {
+        input_kwargs: dict[str, Any] = {
             "display_name": model_field.title or field_name.replace("_", " ").title(),
             "name": field_name,
             "info": model_field.description or "",

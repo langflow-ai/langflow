@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { handleBlockedSave } from "@/hooks/flows/handle-blocked-save";
 import useSaveFlow from "@/hooks/flows/use-save-flow";
+import { useTypesStore } from "@/stores/typesStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import IconComponent from "../../components/common/genericIconComponent";
 import { TagsSelector } from "../../components/common/tagsSelectorComponent";
@@ -47,6 +48,7 @@ export default function ShareModal({
   const version = useDarkStore((state) => state.version);
   const hasStore = useStoreStore((state) => state.hasStore);
   const hasApiKey = useStoreStore((state) => state.hasApiKey);
+  const templates = useTypesStore((state) => state.templates);
 
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -97,14 +99,17 @@ export default function ShareModal({
   const handleShareComponent = async (update = false) => {
     //remove file names from flows before sharing
     removeFileNameFromComponents(component);
-    const flow: FlowType = removeApiKeys({
-      id: component!.id,
-      data: component!.data,
-      description,
-      name,
-      last_tested_version: version,
-      is_component: is_component,
-    });
+    const flow: FlowType = removeApiKeys(
+      {
+        id: component!.id,
+        data: component!.data,
+        description,
+        name,
+        last_tested_version: version,
+        is_component: is_component,
+      },
+      templates,
+    );
 
     function successShare() {
       if (!is_component) {
@@ -154,7 +159,7 @@ export default function ShareModal({
   };
 
   const handleExportComponent = () => {
-    component = removeApiKeys(component);
+    component = removeApiKeys(component, templates);
     downloadNode(component);
   };
 

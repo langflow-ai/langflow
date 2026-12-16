@@ -85,6 +85,7 @@ DIRECT_TYPES = [
     "connection_ref",
     "query",
     "tools",
+    "tool_catalog",
     "mcp",
     "model",
     "data_display",
