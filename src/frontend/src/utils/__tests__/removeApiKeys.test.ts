@@ -232,6 +232,161 @@ describe("removeApiKeys", () => {
       ).toBe("literal");
     });
 
+    describe("an unknown component type (LE-3734 case C)", () => {
+      it("should empty object and array settings", () => {
+        const flow = catalogFlow([
+          astraRow(
+            {
+              headers: { Authorization: "Bearer literal" },
+              keys: ["sk-literal"],
+              nothing: null,
+              count: 3,
+            },
+            [],
+            "NoSuchComponent",
+          ),
+        ]);
+
+        const [row] = exportedRows(flow);
+
+        expect(row.settings).toEqual({
+          headers: {},
+          keys: [],
+          nothing: null,
+          count: 3,
+        });
+        expect(JSON.stringify(row)).not.toContain("literal");
+      });
+
+      it("should keep an api_key that names a global variable", () => {
+        const flow = catalogFlow([
+          astraRow(
+            { api_key: "OPENAI_API_KEY", headers: { a: "b" } },
+            ["api_key"],
+            "NoSuchComponent",
+          ),
+        ]);
+
+        const [row] = exportedRows(flow);
+
+        expect(row.settings).toEqual({
+          api_key: "OPENAI_API_KEY",
+          headers: {},
+        });
+        expect(row.settings_load_from_db).toEqual(["api_key"]);
+      });
+
+      it("should keep a non-password object setting of a known type", () => {
+        const known = {
+          AstraDB: { template: { token: { password: true }, filters: {} } },
+        } as unknown as Record<string, APIClassType>;
+        const flow = catalogFlow([astraRow({ filters: { k: "v" } })]);
+
+        const [row] = exportedRows(flow, known);
+
+        expect(row.settings.filters).toEqual({ k: "v" });
+      });
+    });
+
+    describe("a nested Agent row (LE-3734 case B)", () => {
+      const withAgent = {
+        ...templates,
+        Agent: { template: { tool_catalog: { password: false } } },
+      } as unknown as Record<string, APIClassType>;
+
+      const agentRow = (innerRows: unknown, id = "agent-row") => ({
+        ...astraRow({ tool_catalog: innerRows }, [], "Agent"),
+        id,
+      });
+
+      it("should clear a literal secret in the inner Agent's catalog", () => {
+        const flow = catalogFlow([
+          agentRow([
+            astraRow({ token: "AstraCS:inner", collection_name: "docs" }),
+          ]),
+        ]);
+
+        const [row] = exportedRows(flow, withAgent);
+
+        expect(row.settings.tool_catalog[0].settings).toEqual({
+          token: "",
+          collection_name: "docs",
+        });
+        expect(JSON.stringify(row)).not.toContain("AstraCS:inner");
+      });
+
+      it("should clear a secret three Agents deep", () => {
+        const flow = catalogFlow([
+          agentRow([
+            agentRow(
+              [agentRow([astraRow({ token: "deep-literal" })], "a3")],
+              "a2",
+            ),
+          ]),
+        ]);
+
+        const [row] = exportedRows(flow, withAgent);
+
+        const deepest =
+          row.settings.tool_catalog[0].settings.tool_catalog[0].settings
+            .tool_catalog[0];
+        expect(deepest.settings.token).toBe("");
+        expect(JSON.stringify(row)).not.toContain("deep-literal");
+      });
+
+      it("should keep a nested api_key that names a global variable", () => {
+        const flow = catalogFlow([
+          agentRow([astraRow({ api_key: "OPENAI_API_KEY" }, ["api_key"])]),
+        ]);
+
+        const [row] = exportedRows(flow, withAgent);
+
+        const [inner] = row.settings.tool_catalog;
+        expect(inner.settings.api_key).toBe("OPENAI_API_KEY");
+        expect(inner.settings_load_from_db).toEqual(["api_key"]);
+      });
+
+      it("should clean a nested catalog when the Agent type is not installed", () => {
+        const flow = catalogFlow([agentRow([astraRow({ token: "literal" })])]);
+
+        const [row] = exportedRows(flow);
+
+        expect(row.settings.tool_catalog[0].settings.token).toBe("");
+      });
+
+      it.each([
+        ["a string", "sk-literal", ""],
+        ["an object", { token: "sk-literal" }, {}],
+      ])(
+        "should clear a malformed tool_catalog that is %s",
+        (_case, value, expected) => {
+          const flow = catalogFlow([agentRow(value)]);
+
+          const [row] = exportedRows(flow, withAgent);
+
+          expect(row.settings.tool_catalog).toEqual(expected);
+        },
+      );
+
+      it("should leave malformed nested rows as they are", () => {
+        const flow = catalogFlow([agentRow([null, "row", { id: "x" }])]);
+
+        const [row] = exportedRows(flow, withAgent);
+
+        expect(row.settings.tool_catalog).toEqual([null, "row", { id: "x" }]);
+      });
+
+      it("should not loop on a catalog that contains itself", () => {
+        const rows: unknown[] = [];
+        rows.push(agentRow(rows));
+        const flow = catalogFlow(rows);
+
+        const [row] = exportedRows(flow, withAgent);
+
+        expect(row.settings.tool_catalog).toEqual([]);
+      });
+    });
+
     it("should leave a flow without tool_catalog unchanged", () => {
       const flow = makeFlow({
         input_value: { name: "input_value", value: "hello", password: false },
