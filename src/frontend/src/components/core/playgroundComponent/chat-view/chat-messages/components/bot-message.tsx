@@ -6,6 +6,10 @@ import IconComponent, {
 } from "@/components/common/genericIconComponent";
 import MessageMetadata from "@/components/common/messageMetadataComponent";
 import { ContentBlockDisplay } from "@/components/core/chatComponents/ContentBlockDisplay";
+import {
+  ContextEventDisplay,
+  visibleContextEvents,
+} from "@/components/core/chatComponents/ContextEventDisplay";
 import HumanInputCard from "@/components/core/chatComponents/HumanInputCard";
 import { findHumanInputContent } from "@/controllers/API/agui/human-input-card";
 import { useUpdateMessage } from "@/controllers/API/queries/messages";
@@ -60,13 +64,19 @@ export const BotMessage = memo(
       ),
     );
     // A paused agent leaves a "partial" bubble with empty/"[]" text and no tool_use content yet;
-    // hide it unless it has tool content, the HITL card, files/audio, or is the building message.
+    // hide it unless it has tool content, a context event, the HITL card, files/audio, or is the
+    // building message.
+    const contextEvents = visibleContextEvents(
+      chat.properties?.context_events,
+      isStreaming || (isBuilding && lastMessage),
+    );
     const isContentlessText =
       chatMessage.trim() === "" || chatMessage.trim() === "[]";
     const isBlankPlaceholder =
       chat.properties?.state === "partial" &&
       isContentlessText &&
       !hasRenderableContent &&
+      contextEvents.length === 0 &&
       !humanInputContent &&
       !isAudioMessage &&
       (chat.files?.length ?? 0) === 0 &&
@@ -249,6 +259,14 @@ export const BotMessage = memo(
                     ) : null}
                   </span>
                 </div>
+
+                {contextEvents.length > 0 && (
+                  <div className="mt-2 flex flex-col gap-1">
+                    {contextEvents.map((event) => (
+                      <ContextEventDisplay key={event.id} event={event} />
+                    ))}
+                  </div>
+                )}
 
                 {humanInputContent && (
                   <div className="mt-2">
