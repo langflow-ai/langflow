@@ -1130,10 +1130,12 @@ jobs:
             done
             if [ "$failed_any" = "true" ]; then
               printf 'failure'
-            elif [ "$found_any" = "false" ]; then
-              printf '%s' "$fallback"
             elif [ "$missing_any" = "true" ]; then
-              printf 'incomplete'
+              if [ "$found_any" = "false" ] && [ "$fallback" != "success" ]; then
+                printf '%s' "$fallback"
+              else
+                printf 'incomplete'
+              fi
             else
               printf 'success'
             fi
