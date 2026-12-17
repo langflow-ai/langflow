@@ -1,22 +1,34 @@
 import asyncio
 import json
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from uuid import uuid4
 
 import pytest
 from langchain_core.messages import AIMessageChunk
 from langflow.memory import aget_messages
 from langflow.services.database.models.message.model import MessageTable
-from langflow.services.deps import session_scope
+from langflow.services.deps import get_settings_service, session_scope
+from lfx.components.files_and_knowledge.save_file import SaveToFileComponent
 from lfx.components.input_output import ChatOutput
 from lfx.custom import Component
 from lfx.events.event_manager import create_default_event_manager
 from lfx.exceptions.component import ComponentBuildError
 from lfx.graph import Graph
+from lfx.graph.graph.constants import Finish
 from lfx.io import HandleInput, IntInput, Output
-from lfx.memory.flow_context import reset_messages_persist, set_messages_persist, should_persist_messages
+from lfx.memory.flow_context import (
+    get_current_flow_id,
+    get_current_message_execution_principal,
+    get_current_message_executor_id,
+    get_current_message_owner_id,
+    reset_messages_persist,
+    set_messages_persist,
+    should_persist_messages,
+)
 from lfx.schema.message import Message
 from lfx.schema.properties import Properties, Usage
+from lfx.services.authorization.base import ExecutionPrincipal
+from lfx.utils.file_path_security import StorageNamespaceError, enforce_current_storage_key_scope
 from sqlmodel import select
 
 from tests.integration.utils import run_single_component
@@ -29,6 +41,19 @@ class UsageSource(Component):
     def respond(self) -> Message:
         self._token_usage = Usage(input_tokens=self.input_tokens, output_tokens=2, total_tokens=self.input_tokens + 2)
         return self.message
+
+
+class LocalStreamSave(SaveToFileComponent):
+    async def _upload_file(self, file_path, *, appended=False):  # noqa: ARG002
+        return None
+
+
+class StreamAfterConsumer(Component):
+    inputs = [HandleInput(name=name, input_types=["Message"]) for name in ("stream", "consumed")]
+    outputs = [Output(name="message", method="forward")]
+
+    def forward(self) -> Message:
+        return self.stream
 
 
 async def test_string(active_user):
@@ -179,6 +204,163 @@ async def test_chat_output_emits_accumulated_stream_usage(active_user, store_mes
     else:
         assert rows == []
         assert result.get_id() is None
+
+
+@pytest.mark.parametrize("order", ["chat-first", "save-first", "siblings"])
+@pytest.mark.parametrize("stream_kind", ["sync", "async"])
+async def test_shared_stream_reaches_chat_and_save(active_user, tmp_path, monkeypatch, order, stream_kind):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(get_settings_service().settings, "config_dir", tmp_path)
+    chunks = [
+        AIMessageChunk(content="hello"),
+        AIMessageChunk(content=" world", usage_metadata={"input_tokens": 7, "output_tokens": 2, "total_tokens": 9}),
+    ]
+    source_reads = []
+    source_closed = []
+
+    def sync_chunks():
+        try:
+            assert str(get_current_flow_id()) == str(graph.flow_id)
+            assert str(get_current_message_owner_id()) == user_id
+            assert str(get_current_message_executor_id()) == user_id
+            assert get_current_message_execution_principal() is graph.execution_principal
+            assert not should_persist_messages()
+            enforce_current_storage_key_scope(f"user-{user_id}/owned-canary.txt")
+            with pytest.raises(StorageNamespaceError):
+                enforce_current_storage_key_scope(f"user-{uuid4()}/foreign-canary.txt")
+            reused = chunks[0].model_copy()
+            for chunk in chunks:
+                reused.content = chunk.content
+                reused.usage_metadata = chunk.usage_metadata
+                source_reads.append(reused.content)
+                yield reused
+        finally:
+            source_closed.append(True)
+
+    async def async_chunks():
+        yield_from = sync_chunks()
+        with closing(yield_from):
+            for chunk in yield_from:
+                await asyncio.sleep(0)
+                yield chunk
+
+    stream = async_chunks() if stream_kind == "async" else sync_chunks()
+    first = UsageSource(message=Message(text=stream), input_tokens=3)
+    source = UsageSource(input_tokens=7).set(message=first.respond)
+    chat = ChatOutput(should_store_message=False).set(input_value=source.respond)
+    save = LocalStreamSave(file_name="reply", local_format="txt", storage_location=[{"name": "Local"}]).set(
+        input=source.respond
+    )
+    if order == "chat-first":
+        gate = StreamAfterConsumer().set(stream=source.respond, consumed=chat.message_response)
+        save.set(input=gate.forward)
+    elif order == "save-first":
+        gate = StreamAfterConsumer().set(stream=source.respond, consumed=save.save_to_file)
+        chat.set(input_value=gate.forward)
+
+    user_id = str(active_user.id)
+    graph = Graph(first, chat, flow_id=str(uuid4()), user_id=user_id)
+    graph.add_component(save)
+    graph.session_id = str(uuid4())
+    graph.execution_principal = ExecutionPrincipal(kind="actor", user_id=user_id)
+    graph.persist_messages = False
+    queue = asyncio.Queue()
+    event_manager = create_default_event_manager(queue)
+    if order == "siblings":
+        graph.prepare(start_component_id=first.get_id())
+        await graph.process(fallback_to_env_vars=False, start_component_id=first.get_id(), event_manager=event_manager)
+    else:
+        async for _ in graph.async_start(user_id=user_id, event_manager=event_manager):
+            pass
+
+    assert source_reads == [chunk.content for chunk in chunks]
+    assert source_closed == [True]
+    [saved_file] = list(tmp_path.rglob("reply*.txt"))
+    assert saved_file.read_bytes() == " ".join(str(chunk) for chunk in chunks).encode()
+    events = [json.loads(queue.get_nowait()[1]) for _ in range(queue.qsize())]
+    replies = [event["data"] for event in events if event["event"] == "add_message"]
+    assert replies[-1]["text"] == "hello world"
+    assert replies[-1]["properties"]["usage"] == {"input_tokens": 10, "output_tokens": 4, "total_tokens": 14}
+    reply_id = replies[-1]["id"]
+    assert reply_id
+    assert all(reply["id"] == reply_id for reply in replies)
+    assert [event["data"] for event in events if event["event"] == "token"] == [
+        {"chunk": chunk.content, "id": reply_id} for chunk in chunks
+    ]
+    assert graph.get_vertex(chat.get_id()).built_object["message"].get_id() is None
+    async with session_scope() as session:
+        assert (await session.exec(select(MessageTable).where(MessageTable.session_id == graph.session_id))).all() == []
+
+
+@pytest.mark.parametrize("scope", ["single", "play-chat", "play-source", "excluded"])
+async def test_single_stream_delivers_tokens_before_source_finishes(active_user, scope):
+    source_started = asyncio.Event()
+    first_token = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def token_callback(*, manager, event_type, data):  # noqa: ARG001
+        loop.call_soon_threadsafe(first_token.set)
+
+    async def chunks():
+        source_started.set()
+        yield AIMessageChunk(content="hello")
+        await asyncio.wait_for(first_token.wait(), timeout=5)
+        yield AIMessageChunk(content=" world")
+
+    source = UsageSource(message=Message(text=chunks()), input_tokens=7)
+    chat = ChatOutput(should_store_message=False).set(input_value=source.respond)
+    user_id = str(active_user.id)
+    graph = Graph(source, chat, flow_id=str(uuid4()), user_id=user_id)
+    if scope != "single":
+        save = LocalStreamSave().set(input=source.respond)
+        graph.add_component(save)
+    graph.session_id = str(uuid4())
+    event_manager = create_default_event_manager()
+    event_manager.register_event("on_token", "token", token_callback)
+    stop_id = {"play-chat": chat.get_id(), "play-source": source.get_id()}.get(scope)
+    graph.prepare(stop_component_id=stop_id)
+    await graph.initialize_run()
+    if scope == "excluded":
+        graph.conditionally_excluded_vertices.add(save.get_id())
+    while not isinstance(await graph.astep(user_id=user_id, event_manager=event_manager), Finish):
+        pass
+    if scope == "play-source":
+        assert not source_started.is_set()
+    else:
+        assert graph.get_vertex(chat.get_id()).built_object["message"].text == "hello world"
+
+
+async def test_shared_stream_source_failure_prevents_delivery(active_user, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(get_settings_service().settings, "config_dir", tmp_path)
+    source_closed = []
+
+    async def chunks():
+        try:
+            yield AIMessageChunk(content="hello")
+            msg = "synthetic source failure"
+            raise RuntimeError(msg)
+        finally:
+            source_closed.append(True)
+
+    source = UsageSource(message=Message(text=chunks()), input_tokens=7)
+    chat = ChatOutput(should_store_message=False).set(input_value=source.respond)
+    save = LocalStreamSave(file_name="reply", local_format="txt", storage_location=[{"name": "Local"}]).set(
+        input=source.respond
+    )
+    user_id = str(active_user.id)
+    graph = Graph(source, chat, flow_id=str(uuid4()), user_id=user_id)
+    graph.add_component(save)
+    graph.session_id = str(uuid4())
+    queue = asyncio.Queue()
+    with pytest.raises(ComponentBuildError, match="synthetic source failure"):
+        async for _ in graph.async_start(user_id=user_id, event_manager=create_default_event_manager(queue)):
+            pass
+    assert source_closed == [True]
+    assert not list(tmp_path.rglob("reply*.txt"))
+    events = [json.loads(queue.get_nowait()[1])["event"] for _ in range(queue.qsize())]
+    assert "add_message" not in events
+    assert "token" not in events
 
 
 async def test_stored_chat_output_accepts_an_ephemeral_chat_output_result(active_user):
