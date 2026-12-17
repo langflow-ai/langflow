@@ -11,6 +11,10 @@ from lfx.utils.async_helpers import run_until_complete
 from lfx.utils.file_path_security import component_file_access_scopes, enforce_local_file_access
 
 
+def _to_data(value: object) -> Data:
+    return Data(data=value) if isinstance(value, dict) else Data(text=str(value))
+
+
 class JSONToDataComponent(Component):
     display_name = "Load JSON"
     description = (
@@ -97,11 +101,10 @@ class JSONToDataComponent(Component):
                     repaired_json_string = repair_json(json_data)
                     parsed_data = json.loads(repaired_json_string)
 
-                # Check if the parsed data is a list
                 if isinstance(parsed_data, list):
-                    result = [Data(data=item) for item in parsed_data]
+                    result = [_to_data(item) for item in parsed_data]
                 else:
-                    result = Data(data=parsed_data)
+                    result = _to_data(parsed_data)
                 self.status = result
                 return result
 
