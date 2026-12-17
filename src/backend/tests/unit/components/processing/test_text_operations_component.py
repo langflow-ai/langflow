@@ -528,6 +528,15 @@ class TestTextOperationsToDataFrame:
 
         assert result.to_numpy().tolist() == [["Paris", "big, old"]]
 
+    def test_dataframe_reads_escaped_multi_character_separator_as_cell_text(self):
+        component = TextOperations(table_separator="::", has_header=True)
+        component.log = lambda _: None
+
+        result = component._text_to_dataframe(":Plan::Label:\n:Plus::One\\::Two:")
+
+        assert list(result.columns) == ["Plan", "Label"]
+        assert result.to_numpy().tolist() == [["Plus", "One::Two"]]
+
     def test_dataframe_preserves_headerless_delimiter_like_rows(self):
         component = TextOperations(
             table_separator="|",

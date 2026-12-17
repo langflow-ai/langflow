@@ -120,25 +120,12 @@ def split_table_row(line: str, separator: str) -> list[str]:
     Separators at either end of the row are dropped, the same as ``line.strip(separator)``.
     """
     escaped = "\\" + separator
-    if not separator or escaped not in line:
+    # Hide escaped separators behind a character the row doesn't use, then split as before.
+    placeholder = next((char for char in "\x00\ue000\ue001" if char not in line and char not in separator), None)
+    if not separator or escaped not in line or placeholder is None:
         return line.strip(separator).split(separator)
-    cells = [""]
-    index = 0
-    while index < len(line):
-        if line.startswith(escaped, index):
-            cells[-1] += separator
-            index += len(escaped)
-        elif line.startswith(separator, index):
-            cells.append("")
-            index += len(separator)
-        else:
-            cells[-1] += line[index]
-            index += 1
-    while len(cells) > 1 and not cells[0]:
-        cells.pop(0)
-    while len(cells) > 1 and not cells[-1]:
-        cells.pop()
-    return cells
+    cells = line.replace(escaped, placeholder).strip(separator).split(separator)
+    return [cell.replace(placeholder, separator) for cell in cells]
 
 
 class OperationsComponent(Component):
