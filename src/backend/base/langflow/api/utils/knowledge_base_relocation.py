@@ -48,6 +48,8 @@ _METRIC_BATCH_SIZE = 100
 _UNIT_NORM_TOLERANCE = 1e-3
 _UNIT_EQUIVALENT_METRICS = {"cosine", "l2", "inner_product"}
 _OPENSEARCH_SPACE_TYPES = {"cosine": "cosinesimil", "l2": "l2", "inner_product": "innerproduct"}
+# The same three metrics as MongoDB Atlas names them, for its ``similarity`` config.
+_MONGODB_SIMILARITIES = {"cosine": "cosine", "l2": "euclidean", "inner_product": "dotProduct"}
 
 # What a write or a count raises when the target cannot be reached, by the type
 # each driver has for it.
@@ -56,6 +58,11 @@ with suppress(ImportError):
     from opensearchpy.exceptions import ConnectionError as OpenSearchConnectionError
 
     _UNREACHABLE = (*_UNREACHABLE, OpenSearchConnectionError)
+with suppress(ImportError):
+    # Covers a server selection timeout and a connection dropped mid-write.
+    from pymongo.errors import ConnectionFailure as MongoConnectionFailure
+
+    _UNREACHABLE = (*_UNREACHABLE, MongoConnectionFailure)
 
 # Some stores (OpenSearch) count newly written chunks only after a refresh, so
 # the post-copy count is polled briefly before a shortfall is treated as real.
@@ -89,7 +96,7 @@ def validate_relocation_target_config(target_backend_type: str, target_backend_c
     if target_backend_type == "sqlite":
         msg = (
             "--to sqlite is not a relocation target: knowledge bases are already stored in local SQLite, "
-            "and relocate-kb moves them to a shared store such as postgres or opensearch"
+            "and relocate-kb moves them to a shared store such as postgres, opensearch or mongodb"
         )
         raise ValueError(msg)
     if target_backend_type == "chroma":
@@ -97,6 +104,9 @@ def validate_relocation_target_config(target_backend_type: str, target_backend_c
         raise ValueError(msg)
     if target_backend_type == "opensearch" and target_backend_config.get("index_name"):
         msg = "--target-config cannot set index_name: relocation needs a separate OpenSearch index for each KB"
+        raise ValueError(msg)
+    if target_backend_type == "mongodb" and target_backend_config.get("collection_name"):
+        msg = "--target-config cannot set collection_name: relocation needs a separate MongoDB collection for each KB"
         raise ValueError(msg)
 
 
@@ -501,6 +511,16 @@ async def _metric_change(
         result.target_config = {"space_type": space_type}
         how = (
             f'For a new target index, set the source\'s metric (--target-config \'{{"space_type": "{space_type}"}}\'). '
+            "An existing index's metric cannot be changed by configuration; re-run with --allow-metric-change "
+            "to accept the change"
+        )
+    elif target.backend_type == BackendType.MONGODB and before in _MONGODB_SIMILARITIES:
+        # Like OpenSearch, a new Atlas collection's index takes its metric from the config.
+        similarity = _MONGODB_SIMILARITIES[before]
+        result.target_config = {"similarity": similarity}
+        how = (
+            "For a new target collection, set the source's metric "
+            f'(--target-config \'{{"similarity": "{similarity}"}}\'). '
             "An existing index's metric cannot be changed by configuration; re-run with --allow-metric-change "
             "to accept the change"
         )
