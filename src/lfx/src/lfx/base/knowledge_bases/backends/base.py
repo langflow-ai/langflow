@@ -152,6 +152,10 @@ class BaseVectorStoreBackend(ABC):
     #: Whether ``staging`` gives a store of its own. Only a backend that resolves its storage
     #: name from ``staging_token`` may say so; any other would write staged chunks into live.
     supports_staging: bool = False
+    #: How many chunks Langflow's own record says this KB holds, set by the storage runtime.
+    #: A remote backend can compare it with what the store actually has: chunks on record but
+    #: none in the store usually means the connection now points at another cluster or database.
+    recorded_chunks: int | None = None
 
     @property
     def distance_metric(self) -> str | None:

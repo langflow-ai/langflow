@@ -253,6 +253,7 @@ class MongoDBBackend(BaseVectorStoreBackend):
         await self.ensure_ready()
         vector = await self._index_vector_field()
         if vector is None:
+            await self._ensure_data_is_here()  # else this upload would start a second copy elsewhere
             fields = [
                 {"type": "vector", "path": EMBEDDING_FIELD, "numDimensions": dimension, "similarity": self._similarity},
                 *({"type": "filter", "path": f"metadata.{key}"} for key in FILTER_FIELDS),
@@ -461,7 +462,26 @@ class MongoDBBackend(BaseVectorStoreBackend):
             logger.error("MongoDB Atlas vector index is missing for KB %s", self.kb_name)
             msg = "This knowledge base's vector index is missing in MongoDB Atlas. Upload a file to rebuild it."
             raise BackendConfigurationError(msg)
+        await self._ensure_data_is_here()
         return None
+
+    async def _ensure_data_is_here(self) -> None:
+        """Fail when Langflow recorded chunks for this KB but the connected database has none.
+
+        That happens when MONGODB_ATLAS_URI or MONGODB_ATLAS_DB_NAME changed after the KB was
+        created: without this check the KB would just look empty. A cluster that was moved with
+        its data still passes, because the chunks are there.
+        """
+        if self.recorded_chunks and await self._collection().find_one({}, {"_id": 1}) is None:
+            logger.error(
+                "KB %s records %s chunks but its MongoDB collection is empty", self.kb_name, self.recorded_chunks
+            )
+            msg = (
+                "Langflow has chunks on record for this knowledge base, but the connected MongoDB Atlas database "
+                "has none of them. Check that MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME still point to the "
+                "cluster and database where it was created."
+            )
+            raise BackendConfigurationError(msg)
 
     async def delete_by(self, where: dict[str, Any]) -> None:
         """Delete the chunks matching a flat filter: one ingestion job, one session, one end user."""
@@ -536,6 +556,8 @@ class MongoDBBackend(BaseVectorStoreBackend):
     ) -> AsyncGenerator[list[IngestedDocument], None]:
         """Read ``query``'s chunks in ``_id`` order, ``batch_size`` at a time, through one server cursor."""
         await self.ensure_ready()
+        if not self.staging_token:
+            await self._ensure_data_is_here()
         projection = None if include_embeddings else {EMBEDDING_FIELD: 0}
         cursor = self._collection().find(query, projection, batch_size=batch_size).sort("_id", 1)
         try:
