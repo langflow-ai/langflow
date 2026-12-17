@@ -69,6 +69,7 @@ OPENAI_SPEECH_TIMEOUT_SECONDS = 120
 # Limit each reply to three minutes of mono PCM16 before encoding it for the browser.
 OPENAI_SPEECH_MAX_BYTES = 180 * SAMPLE_RATE_24K * BYTES_PER_SAMPLE
 VOICE_IO_TIMEOUT_SECONDS = 30
+VOICE_PROGRESS_QUEUE_SIZE = 16
 OPENAI_PCM_FORMAT = {"type": "audio/pcm", "rate": SAMPLE_RATE_24K}
 _FULLWIDTH_PUNCTUATION = str.maketrans("．，！？：；＂＇", ".,!?:;\"'")  # noqa: RUF001
 SESSION_INSTRUCTIONS = """
@@ -268,12 +269,17 @@ def get_tts_config(session_id: str, *, user_id: UUID) -> TTSConfig:
 
 
 def _speech_tokens(text: str) -> list[str]:
-    """Ignore case, spacing and sentence punctuation but keep signs and decimal separators."""
+    """Ignore presentation differences but retain numbers, operators and internal punctuation."""
+    # Strip paired Markdown emphasis at word boundaries, not operators such as 2*3*4.
+    text = re.sub(r"(?<![\w*_\\`])(\*{1,2}|_{1,2})(?=\S)([^*_`\n]+)(?<!\s)\1(?![\w*_`])", r"\2", text)
     # NFKC would silently change numbers such as 10² to 102.
     normalized = unicodedata.normalize("NFC", text).casefold().translate(_FULLWIDTH_PUNCTUATION)
     # Split at quotation marks so removing them never joins adjacent words.
     unquoted = "".join(" " if unicodedata.category(c) in {"Pi", "Pf"} else c for c in normalized)
-    return re.findall(r"""\w+|[.,:](?=\d)|[^\w\s.,!?:;'"…。、「」『』؟،؛।]""", unquoted)
+    tokens = re.findall(r"""\w+|[^\s'"「」『』]""", unquoted)
+    while tokens and tokens[-1] in {".", "!", "?", "…", "。", "؟", "।"}:
+        tokens.pop()
+    return tokens
 
 
 async def _openai_speech_event(*, text: str, voice: str, headers: dict[str, str]) -> dict:
@@ -320,8 +326,8 @@ async def _openai_speech_event(*, text: str, voice: str, headers: dict[str, str]
                         and audio
                         and len(audio) % BYTES_PER_SAMPLE == 0
                         and isinstance(transcript, str)
-                        and transcript.strip()
-                        and _speech_tokens(transcript) == _speech_tokens(text)
+                        and (spoken := _speech_tokens(transcript))
+                        and spoken == _speech_tokens(text)
                     ):
                         return {"type": "response.audio.delta", "delta": base64.b64encode(audio).decode("ascii")}
                     break
@@ -1378,14 +1384,31 @@ async def flow_tts_websocket(
                     await logger.aerror(f"Error in WebSocket communication: {e}")
 
             async def consume_build(response) -> str:
+                # Keep reading results while a progress write is pending, even for flows
+                # that do not save messages. Backpressure applies only when the buffer fills.
+                progress: asyncio.Queue[dict | None] = asyncio.Queue(maxsize=VOICE_PROGRESS_QUEUE_SIZE)
                 result = ""
+                completed = False
+
+                async def send_progress() -> None:
+                    missed_update = False
+                    while (update := await progress.get()) is not None:
+                        try:
+                            await client_send({"type": "flow.build.progress", "data": update})
+                        except TimeoutError:
+                            # Allow one stalled update to give way to newer events and speech.
+                            # Never retry a possibly delivered write or wait forever for a dead peer.
+                            if missed_update or progress.empty():
+                                raise
+                            missed_update = True
+
                 try:
-                    async with aclosing(response.body_iterator) as events:
+                    async with asyncio.TaskGroup() as group, aclosing(response.body_iterator) as events:
+                        group.create_task(send_progress())
                         async for line in events:
                             if not line:
                                 continue
                             event_data = json.loads(line)
-                            await client_send({"type": "flow.build.progress", "data": event_data})
                             if event_data.get("event") == "end_vertex":
                                 text = (
                                     event_data.get("data", {})
@@ -1397,9 +1420,13 @@ async def flow_tts_websocket(
                                 )
                                 if text:
                                     result = text
+                            await progress.put(event_data)
+                        completed = True
+                        await progress.put(None)
                 except (Exception, asyncio.CancelledError):
                     # Iterating the response directly bypasses its HTTP disconnect listener.
-                    await response.on_disconnect()
+                    if not completed:
+                        await response.on_disconnect()
                     raise
                 return result
 
