@@ -110,6 +110,17 @@ class ChatOutput(ChatComponent):
                 source_dict["source"] = str(source)
         return Source(**source_dict)
 
+    async def build_results(self):
+        if self.should_store_message or getattr(self, "_event_manager", None) is None:
+            return await super().build_results()
+
+        # Keep chat history disabled while the base build reports delivery failures.
+        token = set_messages_persist(persist=False)
+        try:
+            return await super().build_results()
+        finally:
+            reset_messages_persist(token)
+
     async def message_response(self) -> Message:
         # First convert the input to string if needed
         text = self.convert_to_string()
@@ -117,24 +128,33 @@ class ChatOutput(ChatComponent):
         # Get source properties
         source, _, display_name, source_id = self.get_properties_from_source_component()
 
-        # Create or use existing Message object
-        if isinstance(self.input_value, Message) and not self.is_connected_to_chat_input():
-            message = self.input_value
-            # Update message properties
-            message.text = text
-            # Preserve existing session_id from the incoming message if it exists
-            existing_session_id = message.session_id
-        else:
+        input_message = (
+            self.input_value
+            if isinstance(self.input_value, Message) and not self.is_connected_to_chat_input()
+            else None
+        )
+        session_id = (
+            self.session_id
+            or (input_message.session_id if input_message is not None else None)
+            or (self.graph.session_id if hasattr(self, "graph") else None)
+            or ""
+        )
+        emit_ephemeral = (
+            bool(session_id) and not self.should_store_message and getattr(self, "_event_manager", None) is not None
+        )
+        if input_message is None:
             message = Message(text=text)
-            existing_session_id = None
+        else:
+            message = input_message
+            if emit_ephemeral:
+                message = input_message.model_copy(
+                    update={"data": input_message.data.copy(), "properties": input_message.properties.model_copy()}
+                )
+            message.text = text
 
-        # Set message properties
         message.sender = self.sender
         message.sender_name = self.sender_name
-        # Preserve session_id from incoming message, or use component/graph session_id
-        message.session_id = (
-            self.session_id or existing_session_id or (self.graph.session_id if hasattr(self, "graph") else None) or ""
-        )
+        message.session_id = session_id
         message.context_id = self.context_id
         message.flow_id = self.graph.flow_id if hasattr(self, "graph") else None
         message.properties.source = self._build_source(source_id, display_name, source)
@@ -143,13 +163,16 @@ class ChatOutput(ChatComponent):
             stored_message = await self.send_message(message)
             self.message.value = stored_message
             message = stored_message
-        elif message.session_id and getattr(self, "_event_manager", None) is not None:
-            # Dispatch the message without writing it to chat history or assigning an ID to the input.
+        elif emit_ephemeral:
+            had_id = message.has_id()
             token = set_messages_persist(persist=False)
             try:
-                message = await self.send_message(message.model_copy(update={"data": message.data.copy()}))
+                message = await self.send_message(message)
             finally:
                 reset_messages_persist(token)
+            # A newly assigned ID is only needed to correlate the emitted events.
+            if not had_id:
+                message.data.pop("id", None)
 
         # Set accumulated token usage from all upstream LLM vertices.
         # This must happen AFTER send_message() because streaming captures

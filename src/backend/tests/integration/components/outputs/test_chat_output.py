@@ -10,6 +10,7 @@ from langflow.services.database.models.message.model import MessageTable
 from langflow.services.deps import session_scope
 from lfx.components.input_output import ChatOutput
 from lfx.events.event_manager import create_default_event_manager
+from lfx.exceptions.component import ComponentBuildError
 from lfx.graph import Graph
 from lfx.memory.flow_context import reset_messages_persist, set_messages_persist, should_persist_messages
 from lfx.schema.message import Message
@@ -108,6 +109,12 @@ async def test_chat_output_emits_playground_messages(active_user, store_messages
     assert reply["text"] == text
     assert reply["session_id"] == session_id
     assert reply["id"]
+    output = graph.get_vertex(chat_output.get_id()).built_object["message"]
+    assert output.text == text
+    if store_messages:
+        assert str(output.get_id()) == reply["id"]
+    else:
+        assert output.get_id() is None
     if stream:
         assert messages[0]["id"] == reply["id"]
         assert reply["properties"]["state"] == "complete"
@@ -115,9 +122,74 @@ async def test_chat_output_emits_playground_messages(active_user, store_messages
         assert tokens == [{"chunk": chunk, "id": reply["id"]} for chunk in chunks]
 
 
+async def test_stored_chat_output_accepts_an_ephemeral_chat_output_result(active_user):
+    session_id = f"chained-chat-output-{uuid4()}"
+    user_id = str(active_user.id)
+    upstream = ChatOutput(input_value="hello", should_store_message=False)
+    downstream = ChatOutput().set(input_value=upstream.message_response)
+    graph = Graph(upstream, downstream, flow_id=str(uuid4()), user_id=user_id)
+    graph.session_id = session_id
+    queue = asyncio.Queue()
+    event_manager = create_default_event_manager(queue)
+
+    async for _ in graph.async_start(user_id=user_id, event_manager=event_manager):
+        pass
+
+    first_result = graph.get_vertex(upstream.get_id()).built_object["message"]
+    second_result = graph.get_vertex(downstream.get_id()).built_object["message"]
+    assert first_result.text == second_result.text == "hello"
+    assert first_result.get_id() is None
+    async with session_scope() as session:
+        rows = (await session.exec(select(MessageTable).where(MessageTable.session_id == session_id))).all()
+    assert len(rows) == 1
+    events = [json.loads(queue.get_nowait()[1]) for _ in range(queue.qsize())]
+    messages = [event["data"] for event in events if event["event"] == "add_message"]
+    assert len(messages) == 2
+    assert messages[0]["id"]
+    assert messages[0]["id"] != messages[1]["id"]
+    assert str(rows[0].id) == str(second_result.get_id()) == messages[1]["id"]
+
+
+@pytest.mark.parametrize(
+    ("store_messages", "stream"),
+    [(False, False), (False, True), (True, False)],
+    ids=["ephemeral", "ephemeral-stream", "stored"],
+)
+async def test_chat_output_delivery_failure_respects_store_messages(active_user, store_messages, stream):
+    def fail_to_deliver(*, manager, event_type, data):  # noqa: ARG001
+        msg = "test delivery failure"
+        raise RuntimeError(msg)
+
+    session_id = f"chat-output-error-{uuid4()}"
+    user_id = str(active_user.id)
+    input_value = (AIMessageChunk(content=part) for part in ("hello", " world")) if stream else "hello"
+    chat_output = ChatOutput(input_value=input_value, should_store_message=store_messages)
+    graph = Graph(chat_output, chat_output, flow_id=str(uuid4()), user_id=user_id)
+    graph.session_id = session_id
+    queue = asyncio.Queue()
+    event_manager = create_default_event_manager(queue)
+    event_manager.register_event("on_message", "add_message", fail_to_deliver)
+
+    with pytest.raises(ComponentBuildError, match="test delivery failure"):
+        async for _ in graph.async_start(user_id=user_id, event_manager=event_manager):
+            pass
+
+    events = [json.loads(queue.get_nowait()[1]) for _ in range(queue.qsize())]
+    errors = [event["data"] for event in events if event["event"] == "error"]
+    assert len(errors) == 1
+    assert errors[0]["session_id"] == session_id
+    assert errors[0]["id"]
+    async with session_scope() as session:
+        rows = (await session.exec(select(MessageTable).where(MessageTable.session_id == session_id))).all()
+    assert [row.category for row in rows] == (["error"] if store_messages else [])
+
+
+@pytest.mark.parametrize("incoming_id", [None, "upstream-id"])
 @pytest.mark.parametrize("outer_persistence", [True, False])
 @pytest.mark.parametrize("delivery_fails", [False, True])
-async def test_ephemeral_chat_output_restores_persistence_scope(outer_persistence, delivery_fails, monkeypatch):
+async def test_ephemeral_chat_output_restores_persistence_scope(
+    outer_persistence, delivery_fails, incoming_id, monkeypatch
+):
     def deliver(*, manager, event_type, data):  # noqa: ARG001
         assert not should_persist_messages()
         delivered.append(data)
@@ -126,7 +198,8 @@ async def test_ephemeral_chat_output_restores_persistence_scope(outer_persistenc
             raise RuntimeError(msg)
 
     delivered = []
-    input_value = Message(text="hello")
+    input_value = Message(text="hello", id=incoming_id)
+    original_input = input_value.model_dump()
 
     output = ChatOutput(input_value=input_value, session_id="test-session", should_store_message=False)
     monkeypatch.setattr(output, "is_connected_to_chat_input", lambda: False)
@@ -137,14 +210,17 @@ async def test_ephemeral_chat_output_restores_persistence_scope(outer_persistenc
     token = set_messages_persist(outer_persistence)
     try:
         with pytest.raises(RuntimeError, match="test delivery failure") if delivery_fails else nullcontext():
-            await output.message_response()
+            result = await output.message_response()
+            assert result.get_id() == incoming_id
         assert should_persist_messages() is outer_persistence
     finally:
         reset_messages_persist(token)
 
     assert len(delivered) == 1
     assert delivered[0]["id"]
-    assert input_value.get_id() is None
+    if incoming_id:
+        assert delivered[0]["id"] == incoming_id
+    assert input_value.model_dump() == original_input
 
 
 async def test_chat_output_without_session_does_not_dispatch():
