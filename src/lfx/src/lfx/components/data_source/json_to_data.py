@@ -12,7 +12,7 @@ from lfx.utils.file_path_security import component_file_access_scopes, enforce_l
 
 
 def _to_data(value: object) -> Data:
-    return Data(data=value) if isinstance(value, dict) else Data(text=str(value))
+    return Data(data=value if isinstance(value, dict) else {"text": str(value)})
 
 
 class JSONToDataComponent(Component):
