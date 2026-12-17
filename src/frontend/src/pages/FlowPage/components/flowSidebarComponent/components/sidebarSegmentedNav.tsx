@@ -23,6 +23,7 @@ export { NAV_ITEMS };
 const FEATURE_SECTION_IDS = new Set<SidebarSection>([
   "agent",
   "memories",
+  "events",
   "traces",
 ]);
 
