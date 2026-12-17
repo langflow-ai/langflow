@@ -1,0 +1,96 @@
+---
+title: AnySearch
+slug: /bundles-anysearch
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **AnySearch** bundle.
+
+[AnySearch](https://anysearch.com) provides a web search, live domain directory, batch search, and page extraction API.
+
+All components work without an API key.
+Without a key, requests use anonymous access with lower rate limits.
+To use an API key, enter it in the **AnySearch API Key** field, or set the `ANYSEARCH_API_KEY` environment variable.
+When a key is set, it is sent as `Authorization: Bearer <key>`.
+
+## AnySearch Search
+
+This component searches the web or an AnySearch vertical directory.
+
+It returns the results as a [`Table`](/data-types#table), with one row per result.
+Each row has `title`, `url`, `snippet`, and `content`.
+
+Leave **Domain** and **Sub-domain** empty for general web search.
+The domain and sub-domain options are loaded from the live AnySearch directory.
+When a sub-domain is selected, its parameter schema is fetched from the live directory: required parameters are kept with an empty string when not applicable, and optional empty parameters are omitted.
+
+### AnySearch Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| AnySearch API Key (`api_key`) | SecretString | Input parameter. Optional. Leave empty for anonymous access. |
+| Query (`query`) | String | Input parameter. The query to search for. |
+| Domain (`domain`) | String | Input parameter. Optional vertical domain from the live directory. |
+| Sub-domain (`sub_domain`) | String | Input parameter. Optional vertical sub-domain (tag) from the live directory. |
+| Sub-domain Parameters (`params`) | Dictionary | Input parameter. Parameters for the selected sub-domain. |
+| Zone (`zone`) | String | Input parameter. Optional search zone (`intl` or `cn`). |
+| Language (`language`) | String | Input parameter. Optional language code. |
+| Max Results (`max_results`) | Integer | Input parameter. The number of results to return, from 1 to 10. Default: `10`. |
+| Timeout (seconds) (`timeout`) | Integer | Input parameter. How long to wait for AnySearch to answer. Default: `15`. |
+
+## AnySearch Directory
+
+This component reads the live AnySearch directory.
+
+In **Domains** mode it returns the available domains and their descriptions.
+In **Sub-domains** mode it returns the sub-domains and parameter schemas for the given comma-separated domains.
+
+### AnySearch Directory parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| AnySearch API Key (`api_key`) | SecretString | Input parameter. Optional. |
+| Directory Mode (`mode`) | String | Input parameter. `Domains` or `Sub-domains`. Default: `Domains`. |
+| Domain(s) (`domain`) | String | Input parameter. Comma-separated domain codes for `Sub-domains` mode. |
+| Timeout (seconds) (`timeout`) | Integer | Input parameter. Default: `15`. |
+
+## AnySearch Batch Search
+
+This component runs 1 to 5 search queries in parallel on the client and combines the results into one [`Table`](/data-types#table).
+A failed query produces an error row with its server `request_id` and does not discard the results of the other queries.
+
+### AnySearch Batch Search parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| AnySearch API Key (`api_key`) | SecretString | Input parameter. Optional. |
+| Queries (`queries`) | String | Input parameter. One query per line, or a JSON array, up to 5 queries. |
+| Max Results per Query (`max_results`) | Integer | Input parameter. From 1 to 10. Default: `10`. |
+| Timeout (seconds) (`timeout`) | Integer | Input parameter. Per-request timeout. Default: `15`. |
+
+## AnySearch Extract
+
+This component extracts the main content of a web page and returns a [`Data`](/data-types#json) object with `title`, `url`, and `content`.
+It supports HTML/XHTML, plain text, JSON, and Markdown pages.
+
+### AnySearch Extract parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| AnySearch API Key (`api_key`) | SecretString | Input parameter. Optional. |
+| URL (`url`) | String | Input parameter. The page URL to extract. |
+| Timeout (seconds) (`timeout`) | Integer | Input parameter. Default: `15`. |
+
+## See also
+
+* [**Web Search** component](/web-search)
+* [**DuckDuckGo** bundle](/bundles-duckduckgo)
