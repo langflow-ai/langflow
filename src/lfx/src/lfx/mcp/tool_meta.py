@@ -75,6 +75,7 @@ TOOL_META: dict[str, ToolMeta] = {
     "get_flow_trace": _read_only_tool("Get flow run trace", "core"),
     "list_models": _read_only_tool("List models", "core"),
     "list_variable_names": _read_only_tool("List global variable names", "core"),
+    "scan_flow_security": _read_only_tool("Scan flow for security risks", "core"),
     "upload_file": ToolMeta("Upload file", "data"),
     "list_files": _read_only_tool("List files", "data"),
     "read_file": _read_only_tool("Read file", "data"),

@@ -10,7 +10,7 @@
 
 Coding agents (Claude Code, Codex, Gemini CLI, Bob) and the Langflow Assistant can now work on what surrounds a flow, not only on the canvas: organize projects, save and restore versions, read run traces, pick models, bind secrets by name, upload and read files, build knowledge bases, schedule flows, run evaluations, and create API keys.
 
-The design is a **minimum set of workflow tools**, not one tool per REST route: 20 new MCP tools cover goals people ask for, grouped into toolsets so an agent loads only what it needs. The Assistant gets five read tools plus four actions (new flow, version restore, API key, schedule) that the person approves in a card.
+The design is a **minimum set of workflow tools**, not one tool per REST route: 21 new MCP tools cover goals people ask for, grouped into toolsets so an agent loads only what it needs. The Assistant gets five read tools plus four actions (new flow, version restore, API key, schedule) that the person approves in a card.
 
 - **Bounded context:** Agent access (MCP toolkit and Assistant toolkit).
 - **Related contexts:** Flows, Flow versions, Tracing, Files, Knowledge bases, Triggers, Evals, API keys. Relationship: Customer-Supplier. Every tool consumes the existing REST API and its route guards; no tool touches the database directly.
@@ -113,9 +113,9 @@ Feature: Workspace access for agents
 
   Scenario: Toolsets keep the default load small
     Given LANGFLOW_MCP_TOOLSETS is unset
-    Then the local server lists 43 tools
+    Then the local server lists 44 tools
     Given LANGFLOW_MCP_TOOLSETS=all
-    Then the local server lists 55 tools
+    Then the local server lists 56 tools
     Given LANGFLOW_MCP_TOOLSETS=evalz
     Then the local server stops with the valid toolset names
 
@@ -147,7 +147,7 @@ Context: these domains expose more than 150 REST routes; published guidance (Ant
 Context: `lfx` must not import `langflow`, and authorization must stay in one place. Decision: tools call the REST API with the caller's own credentials (env key on stdio; request credentials on the HTTP mount and in the Assistant). Consequences: existing route guards apply unchanged; no schema change.
 
 **ADR-003: Toolsets fixed at startup** — Accepted.
-Context: hiding a tool from `tools/list` does not stop a call in SDK 1.30, and the spec forbids a list that changes as a side effect of other calls; GitHub removed its dynamic toolsets. Decision: `LANGFLOW_MCP_TOOLSETS` (`default`, `all`, or names) removes tools before the stdio server starts; an unknown name stops startup; the HTTP mount filters per request and falls back to the default groups on a bad value. Default: `builder` and `core`. Consequences: 43 tools by default, 55 with everything on.
+Context: hiding a tool from `tools/list` does not stop a call in SDK 1.30, and the spec forbids a list that changes as a side effect of other calls; GitHub removed its dynamic toolsets. Decision: `LANGFLOW_MCP_TOOLSETS` (`default`, `all`, or names) removes tools before the stdio server starts; an unknown name stops startup; the HTTP mount filters per request and falls back to the default groups on a bad value. Default: `builder` and `core`. Consequences: 44 tools by default, 56 with everything on.
 
 **ADR-004: No confirmation-token parameter** — Accepted.
 Context: a confirmation parameter does not protect, because the model sets it. Decision: honest behavior hints on every tool, `If-Match` on restore, and no delete tool. Consequences: clients that honor `destructiveHint` ask the person; Claude Code retries read-only and idempotent tools after a dropped connection, so creation tools are never marked idempotent.
@@ -184,6 +184,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 | `get_flow_trace` | core | `GET /api/v1/monitor/traces`, `GET .../{trace_id}`; `GET /flows/{id}` when the flow has no traces or a run carries an Assistant run name | read-only |
 | `list_models` | core | `GET /api/v1/models`, `GET /api/v1/models/enabled_models` (drops language models the user turned off) | read-only |
 | `list_variable_names` | core | `GET /api/v1/variables/` (values dropped) | read-only |
+| `scan_flow_security` | core | `GET /api/v1/flows/{id}`; `GET /api/v1/version` and `GET /api/v1/config` when readable | read-only |
 | `upload_file` | data | `GET /api/v1/config`, `POST /api/v2/files`; attach: `GET`/`PATCH /flows/{id}` with `If-Match`; a save made in between is kept and the attach is applied once more over it, then fails with 409 | write |
 | `list_files` | data | `GET /api/v2/files` | read-only |
 | `read_file` | data | `GET /api/v2/files/{id}` (streamed, capped) | read-only |
@@ -196,6 +197,8 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 | `run_evaluation` | evals | `POST /api/v1/evaluations?run=true` | write, open world |
 | `get_evaluation_results` | evals | `GET /api/v1/evaluation-runs/{id}`, `.../results` | read-only |
 | `create_api_key` | access | `POST /api/v1/api_key/` | write, asks every time |
+
+`scan_flow_security` comes with the `security_review` prompt and the `langflow://security/checklist` resource on the local server; see `flow-security-scan.md`.
 
 `configure_component` gains an optional `use_variable` (`{field: variable_name}`) and accepts `params` or `use_variable`.
 
@@ -245,7 +248,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 - **Migrations:** none.
 - **Rollback:** revert the feature commits; no data migration to undo. API keys created through the feature stay until they expire or are deleted in Settings > API Keys.
 - **Smoke tests:**
-  - [ ] `lfx-mcp` lists 43 tools by default and 54 with `LANGFLOW_MCP_TOOLSETS=all`
+  - [ ] `lfx-mcp` lists 44 tools by default and 56 with `LANGFLOW_MCP_TOOLSETS=all`
   - [ ] Save, edit, restore a flow version; a UI save in between returns a conflict
   - [ ] Upload a file with `attach_to_*` and build the flow
   - [ ] `schedule_flow` with an interval runs the flow; `pause_trigger` stops it

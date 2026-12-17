@@ -178,7 +178,7 @@ The tools come in groups, and only `builder` and `core` load by default, so the 
 | Group | Tools | Loaded by default |
 |---|---|---|
 | `builder` | The flow-building tools described above | Yes |
-| `core` | `create_project`, `save_flow_version`, `list_flow_versions`, `restore_flow_version`, `get_flow_trace`, `list_models`, `list_variable_names` | Yes |
+| `core` | `create_project`, `save_flow_version`, `list_flow_versions`, `restore_flow_version`, `get_flow_trace`, `list_models`, `list_variable_names`, `scan_flow_security` | Yes |
 | `data` | `upload_file`, `list_files`, `read_file`, `create_knowledge_base`, `get_knowledge_base` | No |
 | `automation` | `schedule_flow`, `list_triggers`, `pause_trigger` | No |
 | `evals` | `create_dataset`, `run_evaluation`, `get_evaluation_results` | No |
@@ -208,6 +208,29 @@ A few rules apply to these tools:
 * **API keys:** `create_api_key` creates a key that always expires, from 1 to 365 days, and returns it once. Claude Code asks you before every call. The tool is available only on the local `lfx-mcp` server, not over the HTTP endpoint.
 
 The HTTP endpoint at `/api/v1/agentic/mcp` serves the same groups. There, the Langflow server's own `LANGFLOW_MCP_TOOLSETS` value decides which groups it serves, and an unknown group name logs a warning and serves the default groups.
+
+## Check a flow for security risks
+
+Ask the connected agent to check a flow for security and privacy risks, for example "Scan my flow for vulnerabilities and personal data".
+The agent calls `scan_flow_security`, which reads the flow and changes nothing.
+It reports each finding with its severity, the components involved, the risk, and the fix.
+
+The scan checks the following:
+
+* Prompt injection paths: a model that reads content an attacker can write, sees private data, and can send data out.
+* Agent tools that send, change, or delete without **Requires approval**.
+* Model output or outside text used as code, a SQL query, a URL, or the recipient of a message, and components that run Python code.
+* Keys typed into fields instead of global variables, and secrets or personal data in prompts and settings. The report masks what it finds.
+* Public links, webhooks, triggers, and MCP or A2A access without a key, chat memory that callers share, and the Langflow version that the server runs.
+
+The report also lists the flow's prompts, with secrets and personal data masked, and the checks the agent applies to them.
+The agent asks before it changes anything, and saves a flow version first so that you can undo the fixes.
+
+The local `lfx-mcp` server also serves the `security_review` prompt, which runs the full review, and the `langflow://security/checklist` resource, which lists the checks and the fix for each risk.
+The HTTP endpoint serves the tool only.
+
+The scan reads only the saved flow, the server's version and public settings, the authentication of the flow's project, the flow's public shares, the saved settings of the MCP servers it uses (with credentials masked), and the flows it runs through **Run Flow**.
+A clean result lowers the risk, but it doesn't prove that a flow is safe.
 
 ## See also
 

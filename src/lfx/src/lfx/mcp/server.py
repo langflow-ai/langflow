@@ -138,7 +138,8 @@ mcp = FastMCP(
         "so a group below may be absent):\n"
         "- core: create_project; save_flow_version before a risky edit, then list_flow_versions and\n"
         "  restore_flow_version to undo; get_flow_trace to debug what a run did; list_models for model\n"
-        "  fields; list_variable_names, then configure_component use_variable to bind a secret by name\n"
+        "  fields; list_variable_names, then configure_component use_variable to bind a secret by name;\n"
+        "  scan_flow_security to find security and privacy risks in a flow (prompt: security_review)\n"
         "- data: upload_file (can attach to a File component), list_files, read_file;\n"
         "  create_knowledge_base and get_knowledge_base for RAG with a Knowledge component\n"
         "- automation: schedule_flow (cron or interval schedule trigger), list_triggers, pause_trigger\n"
@@ -1922,6 +1923,7 @@ from lfx.mcp.tools import automation as _automation_tools  # noqa: E402, F401
 from lfx.mcp.tools import catalog as _catalog_tools  # noqa: E402, F401
 from lfx.mcp.tools import evals as _eval_tools  # noqa: E402, F401
 from lfx.mcp.tools import files as _file_tools  # noqa: E402, F401
+from lfx.mcp.tools import flow_security as _flow_security_tools  # noqa: E402, F401
 from lfx.mcp.tools import knowledge as _knowledge_tools  # noqa: E402, F401
 from lfx.mcp.tools import open_flows as _open_flow_tools  # noqa: E402, F401
 from lfx.mcp.tools import projects as _project_tools  # noqa: E402, F401
