@@ -4,7 +4,7 @@
  * such as an agent's run_flow.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BuildStatus } from "@/constants/enums";
 import { BASE_URL_API } from "@/customization/config-constants";
 import useAuthStore from "@/stores/authStore";
@@ -13,6 +13,13 @@ import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { VertexBuildTypeAPI } from "@/types/api";
 import type { VertexLayerElementType } from "@/types/zustand/flow";
 import { WEBHOOK_COMPONENT } from "@/utils/componentConstraints";
+
+// The server sends a heartbeat every 30 s while idle. A proxy can keep a dead
+// stream looking open after the server restarts, so a longer silence means the
+// page reconnects; a stream the server closed is retried shortly.
+const STALE_STREAM_MS = 45_000;
+const RETRY_CLOSED_STREAM_MS = 5_000;
+const EVENT_SOURCE_CLOSED = 2;
 
 const SSE_EVENTS = {
   CONNECTED: "connected",
@@ -143,6 +150,8 @@ export function useWebhookEvents() {
   // A webhook can fire at any time; an API run only matters to a canvas in
   // view, and each open stream holds one of the browser's few connections.
   const listening = flowHasWebhook || tabVisible;
+  const [connection, setConnection] = useState(0);
+  const reconnect = useCallback(() => setConnection((n) => n + 1), []);
 
   useEffect(() => {
     if (!currentFlow?.id || !listening) {
@@ -159,9 +168,30 @@ export function useWebhookEvents() {
     const eventSource = new EventSource(sseUrl, { withCredentials: true });
     eventSourceRef.current = eventSource;
 
-    eventSource.onerror = () => {
-      // SSE connection error - handled silently
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const heard = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(reconnect, STALE_STREAM_MS);
     };
+    heard();
+
+    eventSource.onerror = () => {
+      if (eventSource.readyState === EVENT_SOURCE_CLOSED) {
+        clearTimeout(watchdog);
+        retry = setTimeout(reconnect, RETRY_CLOSED_STREAM_MS);
+      }
+    };
+    for (const type of [
+      SSE_EVENTS.CONNECTED,
+      SSE_EVENTS.HEARTBEAT,
+      SSE_EVENTS.VERTICES_SORTED,
+      SSE_EVENTS.BUILD_START,
+      SSE_EVENTS.END_VERTEX,
+      SSE_EVENTS.END,
+    ]) {
+      eventSource.addEventListener(type, heard);
+    }
 
     eventSource.addEventListener(
       SSE_EVENTS.VERTICES_SORTED,
@@ -173,12 +203,21 @@ export function useWebhookEvents() {
     eventSource.addEventListener(SSE_EVENTS.ERROR, handleError);
 
     return () => {
+      clearTimeout(watchdog);
+      clearTimeout(retry);
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
         eventSourceRef.current = null;
       }
     };
-  }, [currentFlow?.id, currentFlow?.endpoint_name, apiKey, listening]);
+  }, [
+    currentFlow?.id,
+    currentFlow?.endpoint_name,
+    apiKey,
+    listening,
+    connection,
+    reconnect,
+  ]);
 }
 
 function useTabVisible(): boolean {

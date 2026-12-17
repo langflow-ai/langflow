@@ -24,11 +24,24 @@ jest.mock("@/stores/authStore", () => ({
 
 jest.mock("@/stores/flowStore", () => ({ __esModule: true, default: {} }));
 
-const eventSource = {
+const eventSource: {
+  addEventListener: jest.Mock;
+  close: jest.Mock;
+  onerror: (() => void) | null;
+  readyState: number;
+} = {
   addEventListener: jest.fn(),
   close: jest.fn(),
   onerror: null,
+  readyState: 1,
 };
+
+function listenerFor(type: string): () => void {
+  const call = [...eventSource.addEventListener.mock.calls]
+    .reverse()
+    .find(([name]) => name === type);
+  return call[1];
+}
 const createEventSource = jest.fn(() => eventSource);
 const originalEventSource = Object.getOwnPropertyDescriptor(
   globalThis,
@@ -37,6 +50,7 @@ const originalEventSource = Object.getOwnPropertyDescriptor(
 
 beforeEach(() => {
   jest.clearAllMocks();
+  eventSource.readyState = 1;
   currentFlow = undefined;
   Object.defineProperty(globalThis, "EventSource", {
     configurable: true,
@@ -80,6 +94,51 @@ describe("while the tab is in view", () => {
     renderHook(() => useWebhookEvents());
 
     expect(createEventSource).not.toHaveBeenCalled();
+  });
+
+  // A proxy can keep a dead stream looking open after the server restarts;
+  // the server's heartbeat is how the page tells.
+  describe("when the stream goes quiet or closes", () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it("reconnects after a long silence", () => {
+      currentFlow = { id: "flow", data: { nodes: [] } };
+      renderHook(() => useWebhookEvents());
+
+      act(() => {
+        jest.advanceTimersByTime(45_000);
+      });
+
+      expect(eventSource.close).toHaveBeenCalledTimes(1);
+      expect(createEventSource).toHaveBeenCalledTimes(2);
+    });
+
+    it("stays on the same stream while heartbeats arrive", () => {
+      currentFlow = { id: "flow", data: { nodes: [] } };
+      renderHook(() => useWebhookEvents());
+
+      act(() => {
+        jest.advanceTimersByTime(30_000);
+        listenerFor("heartbeat")();
+        jest.advanceTimersByTime(30_000);
+      });
+
+      expect(createEventSource).toHaveBeenCalledTimes(1);
+    });
+
+    it("tries again shortly after the server closes the stream", () => {
+      currentFlow = { id: "flow", data: { nodes: [] } };
+      renderHook(() => useWebhookEvents());
+
+      act(() => {
+        eventSource.readyState = 2;
+        eventSource.onerror?.();
+        jest.advanceTimersByTime(5_000);
+      });
+
+      expect(createEventSource).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("lets go when the tab goes out of view and subscribes again on return", () => {

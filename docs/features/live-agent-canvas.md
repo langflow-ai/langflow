@@ -42,6 +42,7 @@ When the flow's owner runs it through `POST /api/v1/run/{flow}`, as an agent's `
 - The flow page's `useWebhookEvents` subscribes to `GET /api/v1/webhook-events/{flow}` (SSE) while its tab is in view, and also while hidden when the flow has a Webhook component, as before. Each open stream holds one of the browser's connections, so a hidden tab without a Webhook lets go.
 - `/run` mirrors the run only when the caller owns the flow and the flow has a subscriber (`_shows_on_open_canvas`), so another caller's inputs and outputs never reach the owner's screen.
 - With `stream=true`, a `CanvasMirrorQueue` puts every event on the caller's stream unchanged and copies `build_start`, `end_vertex` and `build_end` to the SSE. The stream's `end` and `error` become the canvas verdict `{"run_id", "success"}`; the stream's own `end` carries the result, which the UI would read as a failure. Without streaming, the run gets a mirror-only event manager, and the route reports the verdict when the run returns or fails.
+- The server sends a heartbeat every 30 seconds while idle. A proxy (the Vite dev proxy, for one) can keep a dead stream looking open after the server restarts, so the page reconnects after 45 seconds without any event, and retries 5 seconds after the server closes the stream.
 - The SSE subscribers live in each worker's memory, as for webhooks. With several workers or replicas, a run that lands on another worker than the canvas's stream does not show.
 
 ## Open flows
