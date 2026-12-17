@@ -409,7 +409,7 @@ The report adds `active_key_id`, `by_key`, which maps each key ID to the number 
 The audit only reads, so you can run it while Langflow serves.
 
 With `--require-active`, the audit is the check to run before you remove a fallback key.
-It exits with `1` while any value is still under a fallback key, and with `0` otherwise, even if some values are unreadable.
+It exits with `1` if any stored secret is unreadable or still needs a fallback key.
 It requires `--expect-active-key-id` and `--expect-fallback-key-id`, and it refuses to run when no fallback key is set.
 If either option is missing, the command exits with a usage error, code `2`.
 For the full procedure, see [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
@@ -418,8 +418,7 @@ With `--require-format`, the audit also exits with `1` while any value is in the
 SSO client secrets never count against it.
 `langflow secrets audit --require-format aes-256-gcm` is the check that no stored credential remains in the legacy Fernet format.
 You can combine `--require-format` with `--require-active`, and then both rules must pass.
-With both options, the format rule counts readable values only, so an unreadable value in the other format doesn't fail it.
-To prove the format of every value, run the audit with `--require-format` and without `--require-active`, which also exits with `1` on any unreadable value.
+An unreadable value fails the audit with either or both options.
 For the procedure, see [Upgrade to AES-256 encryption](../Deployment/rotate-keys.mdx#upgrade-to-aes-256-encryption).
 
 #### Options
@@ -429,7 +428,7 @@ For the procedure, see [Upgrade to AES-256 encryption](../Deployment/rotate-keys
 | `--key-env` | `LANGFLOW_SECRET_KEY` | String | Name of the environment variable that contains the current root key. |
 | `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
 | `--fallback-keys-env` | `LANGFLOW_SECRET_KEY_FALLBACKS` | String | Name of the environment variable that contains comma-separated fallback keys. |
-| `--require-active` | `--no-require-active` (false) | Boolean | Exit with `1` while any value is still under a fallback key. Unreadable values are listed but don't change the exit code. |
+| `--require-active` | `--no-require-active` (false) | Boolean | Exit with `1` if any stored secret is unreadable or still needs a fallback key. |
 | `--expect-active-key-id` | Not set | String | Refuse to run unless the key in `--key-env` has this ID. Required with `--require-active`. |
 | `--expect-fallback-key-id` | Not set | String | Refuse to run unless the keys in `--fallback-keys-env` have exactly these IDs, in any order. Repeat the option once for each fallback key. Required with `--require-active`. |
 | `--require-format` | Not set | String | `aes-256-gcm` or `fernet`. Also exit with `1` while any value is in the other format. SSO client secrets never count. With `--require-active`, both rules must pass. |
@@ -531,9 +530,9 @@ Running it again is safe.
 
 The command prints a JSON report under a `reencrypt` key.
 The report gives the number of `passes`, the number of values it rewrote as `reencrypted`, the number of rows that Langflow changed during the run as `misses`, the target `encryption_format`, and an `audit` of the result.
-The command exits with `0` when no value is still under a fallback key and none is in the other format, and with `1` otherwise.
-Unreadable values are listed in the report but don't change the exit code.
-Before you discard an old key, check that the `missing_key_ids` field of the report is empty.
+The command exits with `1` if any value is unreadable, still needs a fallback key, or uses the wrong format. Otherwise it exits with `0`.
+`--allow-missing-key-ids` lets a partial recovery proceed. Check `audit.failures` before retrying.
+Keep the old key until the audit passes and any backups that need the key have expired.
 
 #### Options
 

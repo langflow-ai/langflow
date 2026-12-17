@@ -176,6 +176,12 @@ class TestMCPEncryption:
 
         assert is_encrypted(formats.encrypt_v2(b"sk-123", active_key))
         assert is_encrypted(formats.encrypt_v2(b"sk-123", Fernet.generate_key().decode()))
+        mock_get_auth.assert_not_called()
+
+    @patch("langflow.services.auth.utils.get_auth_service")
+    def test_is_encrypted_preserves_plugin_ciphertext(self, mock_get_auth):
+        mock_get_auth.return_value.decrypt_api_key.return_value = "original"
+        assert is_encrypted("custom:wrapped")
 
     @patch("langflow.services.auth.utils.get_auth_service")
     def test_decrypt_auth_settings_opens_v2_fields(self, mock_get_auth, mock_auth_service, sample_auth_settings):

@@ -190,7 +190,7 @@ Also: `test_encryptor_uses_active_key_only` (the fallback's own Fernet raises `I
 - [ ] **Step 1: Write the failing tests.**
   - In `test_rotation.py`: `test_audit_counts_values_by_key`. Seed under old, then re-encrypt one variable under new. `audit(conn, new, fallbacks=(old,))` gives `active_key_id == secret_key_id(new)`, `by_key[secret_key_id(new)] == 1`, `by_key[secret_key_id(old)] == report.encrypted - 1`, and `under_fallback == report.encrypted - 1`.
   - Also in `test_rotation.py`: `test_audit_without_fallbacks_keeps_previous_counts`. The existing rotate tests must pass unmodified.
-  - In `test_secrets_cli.py` (Typer `CliRunner`, SQLite file database): `test_require_active_exits_1_while_values_under_fallback`, `test_require_active_exits_0_with_only_unreadable_values`, `test_require_active_refuses_mismatched_key_id`, `test_require_active_requires_expected_key_id`, `test_plain_audit_still_exits_1_on_unreadable`, `test_key_id_prints_keyring_id`.
+  - In `test_secrets_cli.py` (Typer `CliRunner`, SQLite file database): `test_require_active_exits_1_while_values_under_fallback`, `test_require_active_exits_1_with_only_unreadable_values`, `test_require_active_refuses_mismatched_key_id`, `test_require_active_requires_expected_key_id`, `test_plain_audit_still_exits_1_on_unreadable`, `test_key_id_prints_keyring_id`.
 
 - [ ] **Step 2: Run them and see them fail.**
 
@@ -217,7 +217,7 @@ Also: `test_encryptor_uses_active_key_only` (the fallback's own Fernet raises `I
   - `@dataclass ReencryptReport: passes: int; reencrypted: int; misses: int; audit: AuditReport`
   - `reencrypt(*, engine: Engine, active_key: str, fallback_keys: Sequence[str], participants: Iterable[RotationParticipant] = (), batch_size: int = 200, max_passes: int = 3) -> ReencryptReport`, raising `RotationError` when a participant lacks `supports_online_reencrypt` or on a sanitized failure.
   - `_run_pass(...)`: one full pass over all locations. A private seam that tests may wrap.
-  - CLI: `langflow secrets reencrypt --expect-active-key-id ID [--key-env] [--fallback-keys-env] [--database-url-env] [--batch-size]`. It prints `{"reencrypt": asdict(report)}` and exits 0 only when `report.audit.under_fallback == 0`.
+  - CLI: `langflow secrets reencrypt --expect-active-key-id ID [--key-env] [--fallback-keys-env] [--database-url-env] [--batch-size]`. It prints `{"reencrypt": asdict(report)}` and exits 0 only when every value opens with the active key and the format check passes.
 
 Algorithm per location: page by primary key (`WHERE pk > :last ORDER BY pk LIMIT :batch_size`, plus the `Credential` filter for `variable`), reading `pk` and `CAST(column AS TEXT)` outside any write transaction. Decide each row's replacement in Python. Then write the batch in one short transaction, each row as `UPDATE ... WHERE pk = :id AND CAST(column AS TEXT) = :as_read`; zero rows matched counts as a miss. Bind the parsed value for columns whose reflected type is `sqlalchemy.types.JSON`, and `json.dumps(value)` for text columns. Skip tables absent from the database.
 

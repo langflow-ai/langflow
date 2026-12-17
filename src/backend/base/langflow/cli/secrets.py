@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import asdict
 from enum import Enum
@@ -45,9 +46,19 @@ def _env(name: str) -> str:
     return value
 
 
+def _validate_key_id(value: str) -> None:
+    # An operator may have pasted the key itself. Never echo an unrecognized argument.
+    if not re.fullmatch(r"[0-9a-f]{16}", value):
+        msg = "Expected a 16-character lowercase hexadecimal key ID from the startup log."
+        raise RotationError(msg)
+
+
 def _check_expected_key_id(key: str, expected: str | None) -> None:
     """Refuse to touch the database unless the active key has the ID the operator expects."""
-    if expected is not None and secret_key_id(key) != expected:
+    if expected is None:
+        return
+    _validate_key_id(expected)
+    if secret_key_id(key) != expected:
         msg = f"The key in the --key-env variable has ID {secret_key_id(key)}, not the expected {expected}."
         raise RotationError(msg)
 
@@ -59,6 +70,8 @@ def _check_expected_fallback_key_ids(fallbacks: Sequence[str], expected: Sequenc
     """
     if not expected:
         return
+    for key_id in expected:
+        _validate_key_id(key_id)
     actual = {secret_key_id(key) for key in fallbacks}
     if actual != set(expected):
         msg = (
@@ -73,8 +86,7 @@ def _fallback_keys(
 ) -> tuple[str, ...]:
     """Read the fallback list and refuse an unusable entry, named by position only.
 
-    Gate commands pass ``required``: with no fallback key, every value under the old key would
-    look unreadable rather than under a fallback, and the gate would pass when it should not.
+    Retirement checks require the fallback keys to identify values that still depend on them.
     ``reencrypt --no-fallback-keys`` passes ``forbidden``: the operator expects no rotation in
     progress, so any listed key means the command runs with another configuration than theirs.
     """
@@ -140,7 +152,7 @@ def audit_command(
     require_active: Annotated[
         bool,
         typer.Option(
-            help="Exit 1 while any value is still opened by a fallback key; unreadable values do not fail it. "
+            help="Exit 1 if any stored secret is unreadable or still needs a fallback key. "
             "With --require-format, both rules must pass."
         ),
     ] = False,
@@ -180,7 +192,7 @@ def audit_command(
         with engine.connect() as conn:
             report = audit(conn, key, fallbacks=fallbacks, participants=participants)
         typer.echo(json.dumps(_report_payload(report, key_report=bool(fallbacks) or require_active)))
-        failed = (report.under_fallback > 0) if require_active else bool(report.failures)
+        failed = bool(report.failures) or (require_active and report.under_fallback > 0)
         if failed or (require_format is not None and off_format(report, require_format.value) > 0):
             raise typer.Exit(1)
     except RotationError as exc:
@@ -262,10 +274,8 @@ def reencrypt_command(
             allow_missing_key_ids=allow_missing_key_ids,
         )
         typer.echo(json.dumps({"reencrypt": asdict(report)}))
-        # Every value is checked on its own, so a value under a fallback key or in the other format counts even
-        # beside an unreadable one. Unreadable values are listed but do not fail the run: removing a fallback
-        # cannot make them less readable.
-        if report.audit.under_fallback > 0 or off_format(report.audit, target) > 0:
+        # A partial recovery may still move readable values, but it cannot certify retirement.
+        if report.audit.failures or report.audit.under_fallback > 0 or off_format(report.audit, target) > 0:
             raise typer.Exit(1)
     except RotationError as exc:
         _failure(exc)

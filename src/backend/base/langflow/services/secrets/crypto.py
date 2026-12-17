@@ -1,7 +1,7 @@
 """Explicit-key cryptography extracted from the offline key migration script.
 
-These helpers raise on failed decryption; they never call the runtime auth
-service, whose empty-string fallback cannot verify a rotation.
+These helpers use only the keys supplied by the caller. The runtime auth
+service may have different keys from the operator running the audit.
 """
 
 import base64

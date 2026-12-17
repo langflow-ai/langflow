@@ -20,7 +20,7 @@ The listener uses the Langflow API's database and credentials. It does not creat
 * Langflow has already been started or upgraded against the database named by `LANGFLOW_DATABASE_URL`. Startup applies the migration that creates the trigger tables. For more information, see [Database migrations](./database-migrations).
 * The listener's `LANGFLOW_DATABASE_URL` must match the API database URL.
 * PostgreSQL is required when more than one Langflow or listener process will run. A single container can use SQLite.
-* The listener's `LANGFLOW_SECRET_KEY` and, during a [key rotation](./rotate-keys.mdx), `LANGFLOW_SECRET_KEY_FALLBACKS` must match the API. A different key cannot read connection credentials.
+* Use the same `LANGFLOW_SECRET_KEY` and `LANGFLOW_SECRET_KEY_MODE` as the API. During a [key rotation](./rotate-keys.mdx), also match the API's `LANGFLOW_SECRET_KEY_FALLBACKS`. While older processes still use the database, set the mode to `legacy` so they can read credentials the listener refreshes.
 * When a connection is signed in with OAuth, `LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS` must match the API. The listener refreshes tokens itself. Without the registrations, every refresh fails. For the JSON value, see [Configure connection OAuth](./connection-oauth).
 * To run the listener in the Langflow process, `LANGFLOW_LISTENERS_MODE` must be `subprocess`.
 
@@ -64,6 +64,7 @@ services:
     environment:
       - LANGFLOW_DATABASE_URL=${LANGFLOW_DATABASE_URL:?set LANGFLOW_DATABASE_URL to the API's database}
       - LANGFLOW_SECRET_KEY=${LANGFLOW_SECRET_KEY:?set LANGFLOW_SECRET_KEY to the API process's LANGFLOW_SECRET_KEY}
+      - LANGFLOW_SECRET_KEY_MODE=${LANGFLOW_SECRET_KEY_MODE:-derived}
       - LANGFLOW_SECRET_KEY_FALLBACKS=${LANGFLOW_SECRET_KEY_FALLBACKS:-}
       - LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS=${LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS:-}
       - LANGFLOW_LISTENERS_HEALTH_HOST=0.0.0.0
@@ -81,7 +82,7 @@ Apply the same Langflow image _after_ the API is running. For the API Deployment
 
 The Deployment reads `database-url` and `secret-key` from a Secret named `langflow-secrets`. Those values are the API's `LANGFLOW_DATABASE_URL` and `LANGFLOW_SECRET_KEY`.
 
-During key rotation, add `secret-key-fallbacks` to `langflow-secrets`. When a connection is signed in with OAuth, add `connection-oauth-registrations` to `langflow-secrets`. If your Secret or keys use different names, change `secretKeyRef` to match. Leave `LANGFLOW_LISTENERS_MODE` unset on the API Deployment. This Deployment runs `langflow listeners`.
+During a rolling upgrade, add `secret-key-mode` to `langflow-secrets` and set it to `legacy` until every process has upgraded. During key rotation, add `secret-key-fallbacks` to `langflow-secrets`. When a connection is signed in with OAuth, add `connection-oauth-registrations` to `langflow-secrets`. If your Secret or keys use different names, change `secretKeyRef` to match. Leave `LANGFLOW_LISTENERS_MODE` unset on the API Deployment. This Deployment runs `langflow listeners`.
 
 ```yaml
 apiVersion: apps/v1
@@ -106,6 +107,9 @@ spec:
             - name: LANGFLOW_SECRET_KEY
               valueFrom:
                 secretKeyRef: {name: langflow-secrets, key: secret-key}
+            - name: LANGFLOW_SECRET_KEY_MODE
+              valueFrom:
+                secretKeyRef: {name: langflow-secrets, key: secret-key-mode, optional: true}
             - name: LANGFLOW_SECRET_KEY_FALLBACKS
               valueFrom:
                 secretKeyRef: {name: langflow-secrets, key: secret-key-fallbacks, optional: true}

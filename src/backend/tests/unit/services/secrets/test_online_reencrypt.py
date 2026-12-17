@@ -399,6 +399,23 @@ def test_compare_and_swap_miss_during_a_format_conversion(active_engine, keys, m
     assert scalar(active_engine, "SELECT value FROM variable WHERE id = '0'") == concurrent
 
 
+def test_reencrypt_skips_a_variable_that_changed_type(active_engine, keys, monkeypatch):
+    _, new, _ = keys
+    stored = encrypt_with_key("private-0", new, FERNET)
+    write(active_engine, "UPDATE variable SET value = :value WHERE id = '0'", value=stored)
+    original = rotation.encrypt_with_key
+
+    def change_type_before_update(*args):
+        write(active_engine, "UPDATE variable SET type = 'Generic' WHERE id = '0'")
+        return original(*args)
+
+    monkeypatch.setattr(rotation, "encrypt_with_key", change_type_before_update)
+    report = reencrypt(engine=active_engine, active_key=new, fallback_keys=(), encryption_format=AES_256_GCM)
+
+    assert (report.reencrypted, report.misses) == (0, 1)
+    assert scalar(active_engine, "SELECT value FROM variable WHERE id = '0'") == stored
+
+
 def test_reencrypt_twice_changes_nothing(engine, keys):
     old, new, _ = keys
     reencrypt(engine=engine, active_key=new, fallback_keys=(old,), encryption_format=AES_256_GCM)

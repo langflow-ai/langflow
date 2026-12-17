@@ -246,6 +246,7 @@ def test_init(opentelemetry_instance):
     expected_metrics = {
         "file_uploads",
         "num_files_uploaded",
+        "langflow_secret_decryption_failures_total",
         "langflow_job_queue_cancel_events_total",
         "langflow_job_queue_active_jobs",
         *expected_bg_metrics,
@@ -255,6 +256,9 @@ def test_init(opentelemetry_instance):
     assert isinstance(opentelemetry_instance, OpenTelemetry)
     assert set(opentelemetry_instance._metrics) == expected_metrics
     assert set(opentelemetry_instance._metrics_registry) == expected_metrics
+    failures = opentelemetry_instance._metrics_registry["langflow_secret_decryption_failures_total"]
+    assert failures.type is MetricType.COUNTER
+    assert failures.labels == {"reason": True}
     cancel_events = opentelemetry_instance._metrics_registry["langflow_job_queue_cancel_events_total"]
     assert cancel_events.type is MetricType.COUNTER
     assert cancel_events.labels == {"event_type": True}
@@ -280,6 +284,7 @@ from prometheus_client import generate_latest
 from prometheus_client.parser import text_string_to_metric_families
 
 otel = OpenTelemetry(prometheus_enabled=True)
+otel.increment_counter("langflow_secret_decryption_failures_total", {"reason": "missing_key"})
 otel.increment_counter("langflow_job_queue_cancel_events_total", {"event_type": "published"})
 otel.up_down_counter("langflow_job_queue_active_jobs", 1, {"backend": "redis"})
 gauges = {
@@ -311,6 +316,8 @@ for name, (labels, value) in gauges.items():
 for name, (labels, value) in counters.items():
     otel.set_observable_counter(name, value, labels)
 metrics = generate_latest().decode()
+assert "langflow_secret_decryption_failures_total" in metrics
+assert 'reason="missing_key"' in metrics
 assert "langflow_job_queue_cancel_events_total" in metrics
 assert 'event_type="published"' in metrics
 assert "langflow_job_queue_active_jobs" in metrics

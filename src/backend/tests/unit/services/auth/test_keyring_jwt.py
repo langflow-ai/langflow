@@ -264,7 +264,7 @@ def test_validate_rejects_non_rsa_public_key_fallback(tmp_path):
 def test_hs256_ignores_public_key_fallbacks_with_warning(tmp_path, monkeypatch):
     capture = _capture_logs(monkeypatch)
     public = _rsa_service(tmp_path, "rsa").auth_settings.PUBLIC_KEY
-    service = _hs_service(tmp_path, public_fallbacks=public)
+    service = _hs_service(tmp_path, active="a" * 43, public_fallbacks=public)
     check_and_log(service)
     warnings = [entry for entry in capture.entries if entry["log_level"] == "warning"]
     assert len(warnings) == 1

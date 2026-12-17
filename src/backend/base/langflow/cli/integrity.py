@@ -192,9 +192,7 @@ def _result(name: str, problems: list[str], ok_summary: str, fail_summary: str) 
 async def check_credentials(session: AsyncSession, settings_service: SettingsService | None = None) -> CheckResult:
     """Can the configured secret key, or one of its fallbacks, open every encrypted value?
 
-    The app's own decryption returns an empty string on failure and logs below the
-    default level, so a wrong key looks like a blank credential. This decrypts each
-    value itself and counts the ones that do not open. Pass ``settings_service`` to
+    Count unreadable values without exposing their contents. Pass ``settings_service`` to
     ask the same question of another key, such as the one a migration target holds.
     A value that only a fallback key opens is readable, and the summary says how many.
     """
@@ -250,12 +248,14 @@ async def count_values_under_fallback(session: AsyncSession, settings_service: S
     from langflow.services.secrets.rotation import audit, load_participants
 
     keys = secret_keys(settings_service or get_settings_service())
-    if len(keys) == 1:
-        return 0
-    active, fallbacks = keys[0], keys[1:]
 
     def scan(connection: sa.Connection) -> int:
-        return audit(connection, active, fallbacks=fallbacks, participants=load_participants()).under_fallback
+        # A fallback may already have been removed. A zero count alone cannot prove the copy is readable.
+        report = audit(connection, keys[0], fallbacks=keys[1:], participants=load_participants())
+        if report.failures:
+            msg = "Some stored secrets could not be read with the configured keys."
+            raise ValueError(msg)
+        return report.under_fallback
 
     return await (await session.connection()).run_sync(scan)
 

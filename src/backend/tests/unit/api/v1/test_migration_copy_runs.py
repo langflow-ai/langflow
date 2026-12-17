@@ -420,6 +420,23 @@ async def test_copy_database_refused_while_values_under_fallback(
     assert "copy_database" not in (await _migration(client, headers))["record"]["steps"]
 
 
+async def test_copy_database_refused_after_fallback_removed_too_soon(
+    client, logged_in_headers_super_user, active_super_user, config_dir, monkeypatch
+):
+    from langflow.services.deps import get_settings_service
+    from pydantic import SecretStr
+
+    _ready_to_copy(config_dir)
+    await _store_under_fallback_key(active_super_user, monkeypatch)
+    monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(""))
+
+    refused = await client.post(RUNS.format("copy_database"), json={}, headers=logged_in_headers_super_user)
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == {"code": "fallback_check_failed"}
+    assert "copy_database" not in (await _migration(client, logged_in_headers_super_user))["record"]["steps"]
+
+
 async def test_copy_database_allowed_with_fallbacks_configured_but_unused(
     client, logged_in_headers_super_user, config_dir, monkeypatch
 ):

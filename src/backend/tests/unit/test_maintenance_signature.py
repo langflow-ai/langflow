@@ -134,3 +134,10 @@ def test_token_signing_key_never_verifies_a_task(monkeypatch):
             }
         }
         assert maintenance.verified_task_caller(headers, _TASK_ID, _TASK_NAME) is None
+
+
+def test_non_ascii_signature_is_rejected(monkeypatch):
+    monkeypatch.setattr(maintenance, "get_settings_service", lambda: _settings("k" * 40))
+    headers = _envelope(str(uuid4()), "k" * 40)
+    headers[maintenance.MAINTENANCE_HEADER]["signature"] = "é" * 64
+    assert maintenance.verified_task_caller(headers, _TASK_ID, _TASK_NAME) is None

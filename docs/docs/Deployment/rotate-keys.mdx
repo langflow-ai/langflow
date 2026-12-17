@@ -3,6 +3,11 @@ title: Rotate keys without downtime
 slug: /rotate-keys
 ---
 
+:::warning[Before a rolling upgrade]
+If an older version still shares the database, start every upgraded process with `LANGFLOW_SECRET_KEY_MODE=legacy`.
+Older processes can't read the new format. Follow the [upgrade procedure](#upgrade-to-aes-256-encryption) before switching writes to AES-256.
+:::
+
 Langflow encrypts stored secrets, such as credential global variables, Langflow API keys, and SSO client secrets, with [`LANGFLOW_SECRET_KEY`](../Develop/api-keys-and-authentication.mdx#langflow-secret-key).
 The default `aes-256-gcm` format and SSO client secrets use keys derived from it, and the legacy `fernet` format, which `legacy` mode writes, uses the key as earlier versions do, as described in [Encryption formats and the key mode](#encryption-formats-and-the-key-mode).
 It signs session tokens with a key derived from the same key, or from [`LANGFLOW_TOKEN_SIGNING_KEY`](../Develop/api-keys-and-authentication.mdx#langflow-token-signing-key) when you set one.
@@ -16,7 +21,6 @@ Use this procedure for a scheduled rotation or when a key might have leaked.
 To replace the secret key with every process stopped instead, use [`langflow secrets rotate`](../Develop/configuration-cli.mdx#langflow-secrets-rotate).
 
 This page also describes how to [upgrade to AES-256 encryption](#upgrade-to-aes-256-encryption), [give token signing its own key](#give-token-signing-its-own-key), and [prepare a downgrade](#prepare-a-downgrade-to-an-earlier-version).
-If more than one Langflow process shares your database and you're upgrading from a version without AES-256 encryption, read [Upgrade to AES-256 encryption](#upgrade-to-aes-256-encryption) before you upgrade.
 
 ## How rotation works
 
@@ -183,10 +187,9 @@ Read both IDs from the processes' startup lines, not from your shell, as describ
    If the keys in your shell don't have the IDs that the processes show, the command refuses to run.
 
    Langflow keeps serving while the command runs.
-   The command exits with `0` when no value that it can read is still encrypted with the old key and none is in the other format.
-   If it exits with `1` and the output has a `reencrypt` field, run it again.
-   If the output has an `error` field instead, the command refused to run and changed nothing, so see [Troubleshoot a rotation](#troubleshoot-a-rotation) before you run it again.
-   Values that no key in your shell can read don't change the exit code, so before you discard the old key, check that the `missing_key_ids` field of the report is empty.
+   The command exits with `0` when all stored secrets are readable, use the active key, and match the target format where applicable.
+   If it exits with `1`, check `reencrypt.audit.failures` before retrying. Restore any missing keys first.
+   If a run stops partway through, committed rows stay converted. Fix the cause and rerun the command.
 
 4. **Retire the old key.**
    After the last process switches, wait for the longer of the two token lifetimes to pass.
@@ -201,7 +204,7 @@ Read both IDs from the processes' startup lines, not from your shell, as describ
    ```
 
    If the command exits with `0`, remove `LANGFLOW_SECRET_KEY_FALLBACKS` and roll this out to every process.
-   If it exits with `1`, run the `reencrypt` command from step 3 again first.
+   If it exits with `1`, keep the fallback key. [Resolve any unreadable values](#the-audit-lists-unreadable-values) and repeat step 3.
 
    After the rollout, run `langflow secrets audit` without options once more.
    This catches a value that a process wrote back with the old key during the rollout.
@@ -227,6 +230,7 @@ The task then runs only after maintenance mode ends.
 
 ### Rotate weekly
 
+Langflow provides the commands for a scheduled rotation. Your deployment must schedule them and confirm that every replica has loaded the staged key before switching writes.
 With `HS256` and no token-signing key, the wait in step 4 is 7 days by default, so a weekly rotation would start before the previous one retires its key.
 To rotate the secret key weekly, first [give token signing its own key](#give-token-signing-its-own-key), or use `RS256` or `RS512`.
 The token-signing key then rotates on its own schedule, and its retire step still waits for the token lifetimes.
@@ -378,8 +382,8 @@ To upgrade with a rolling restart, do the following:
    Langflow keeps serving while the command runs.
    With `--no-fallback-keys`, the command refuses to run if `LANGFLOW_SECRET_KEY_FALLBACKS` lists a key in your shell.
    If a key rotation is in progress, give `--expect-fallback-key-id` once for each fallback key instead of `--no-fallback-keys`.
-   If the command exits with `1` and the output has a `reencrypt` field, run it again.
-   If the output has an `error` field instead, the command refused to run and changed nothing, so see [Troubleshoot a rotation](#troubleshoot-a-rotation).
+   If the command exits with `1`, check the report for unreadable values and restore any missing keys before retrying.
+   A failed run can leave some rows converted. See [Troubleshoot a rotation](#troubleshoot-a-rotation).
 
 5. **Prove.**
    Run the following command:
@@ -485,7 +489,7 @@ Take it from those lines, not from your shell, so that the commands refuse to ru
    ```
 
    If the key in your shell doesn't have the ID `KEY_ID`, the command refuses to run.
-   Values that no key in your shell can read don't change its exit code, so with `--allow-missing-key-ids`, a run from a shell with a different key string can convert nothing and still exit with `0`: don't skip the audit in step 4.
+   Even with `--allow-missing-key-ids`, unreadable values cause a nonzero exit. Resolve them before downgrading.
 
 4. **Prove.**
    Run the following command:
@@ -545,7 +549,7 @@ The commands refuse to read the database when the keys in your shell don't match
 * The fallback key IDs don't match the `--expect-fallback-key-id` values exactly.
   The error lists the expected and the actual IDs.
 * No fallback key is set.
-  Without one, every value under the old key would look unreadable and the check would pass.
+  A retirement check needs the old keys to identify every value that still depends on them.
   For a `reencrypt` run with no rotation in progress, pass `--no-fallback-keys` instead of `--expect-fallback-key-id`.
 * `--no-fallback-keys` is given, but `LANGFLOW_SECRET_KEY_FALLBACKS` lists a key.
   Your shell has a different configuration from the one you expect.
@@ -569,14 +573,15 @@ Common causes:
 An unreadable value is one that no configured key can decrypt.
 The report lists its table, column, and row ID, never the value.
 For a value in the `aes-256-gcm` format, the `missing_key_ids` field names the key ID that the value needs when that key isn't configured.
-Unreadable values don't change the exit code of `langflow secrets reencrypt` or `langflow secrets audit --require-active`, because removing a fallback key can't make them less readable.
-`langflow secrets reencrypt` refuses to run, though, while an `aes-256-gcm` value names a key ID that no key in your shell has, unless you pass `--allow-missing-key-ids`.
-A value that no key could decrypt before the rotation stays unreadable after it.
-The plain `langflow secrets audit` reports unreadable values with a nonzero exit code.
+`langflow secrets audit` and `langflow secrets reencrypt` exit with `1` if any value is unreadable, including when you use `--require-active` or `--allow-missing-key-ids`.
+The recovery option `--allow-missing-key-ids` lets you convert the readable values. It doesn't certify that you can remove the old key.
+Keep the fallback keys and restore any missing keys before retrying. If a value is damaged, recover it from a verified backup.
+
+When the application can't decrypt a stored credential, it raises an error. With metrics enabled, monitor `langflow_secret_decryption_failures_total` for increases. The `reason` label is `missing_key` or `invalid_ciphertext`.
 
 ### Instance migration doesn't start the copy
 
-[Instance migration](./instance-migration.mdx) refuses to copy the database while any stored value is still encrypted with a fallback key.
+[Instance migration](./instance-migration.mdx) refuses to copy the database if a stored secret is unreadable or still needs a fallback key. Run `langflow secrets audit` and resolve any failures first.
 Run the `langflow secrets reencrypt` command from the [scheduled rotation](#rotate-the-secret-key-on-a-schedule), with the key IDs that the processes' startup lines show, until it exits with `0`, and then copy again.
 
 ## See also

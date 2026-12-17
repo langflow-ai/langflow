@@ -7,12 +7,13 @@ import time
 import warnings
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, NoReturn
 from uuid import UUID
 
 import jwt
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Request, WebSocketException, status
 from jwt import InvalidTokenError
 from lfx.log.logger import logger
@@ -1843,64 +1844,40 @@ class AuthService(BaseAuthService):
         return encrypted_key.decode()
 
     def decrypt_api_key(self, encrypted_api_key: str) -> str:
-        """Decrypt an encrypted API key.
+        """Read a stored credential, preserving legacy plaintext and absent values.
 
-        Args:
-            encrypted_api_key: The encrypted API key string
-
-        Returns:
-            Decrypted API key string, or empty string if decryption fails
-
-        Note:
-            - Returns empty string for invalid input (None, empty string)
-            - Returns plaintext keys as-is (starting with neither "lf:v2:" nor "gAAAAA")
-            - Logs errors on decryption failures so they are visible at the default log level
+        Raises:
+            InvalidToken: The ciphertext cannot be opened or decoded. Returning a blank
+                credential here could cause a caller to save it over the original.
         """
         if not isinstance(encrypted_api_key, str) or not encrypted_api_key:
-            logger.debug("decrypt_api_key called with invalid input (empty or non-string)")
             return ""
-
-        # Stored values start with "lf:v2:" or, as Fernet tokens, "gAAAAA". Anything else is plain text.
         if formats.ciphertext_prefix(encrypted_api_key) is None:
             return encrypted_api_key
 
-        fernet = self._get_decryption_fernet()
         try:
-            return fernet.decrypt(encrypted_api_key.encode()).decode()
-        except formats.UnknownKeyIdError as missing_key:
-            # Only the key the value names can open it, so retrying with the raw string cannot succeed.
-            # A key ID is not secret. Naming it tells the operator which retired key to configure again.
+            return self._get_decryption_fernet().decrypt(encrypted_api_key).decode()
+        except (InvalidToken, ValueError) as exc:
+            # A decoding exception can contain the decrypted bytes. Report only key IDs.
+            missing_id = exc.key_id if isinstance(exc, formats.UnknownKeyIdError) else None
             tried_ids = self._configured_key_ids()
             logger.error(
-                "API key decryption failed: no configured key opened the value "
-                "(tried %d key(s) with IDs %s; the value names key ID %s, which is not among them). "
-                "Configure the key with that ID as a fallback to open the value.",
+                "API key decryption failed. No configured key could read the credential "
+                "(tried %d key(s) with IDs %s%s).",
                 len(tried_ids),
                 ", ".join(tried_ids),
-                missing_key.key_id,
+                f", the value names key ID {missing_id}" if missing_id else "",
             )
-            return ""
-        except Exception as primary_exception:  # noqa: BLE001
-            logger.debug(
-                "Decryption using UTF-8 encoded API key failed. Error: %r. "
-                "Retrying decryption using the raw string input.",
-                primary_exception,
-            )
-            try:
-                return fernet.decrypt(encrypted_api_key).decode()
-            except Exception as secondary_exception:  # noqa: BLE001
-                # Decryption failed completely - log at the default ERROR level and return empty string
-                tried_ids = self._configured_key_ids()
-                logger.error(
-                    "API key decryption failed after retry: no configured key opened the value "
-                    "(tried %d key(s) with IDs %s). This may indicate a corrupted value or a missing "
-                    "fallback key. Primary error: %r, Secondary error: %r",
-                    len(tried_ids),
-                    ", ".join(tried_ids),
-                    primary_exception,
-                    secondary_exception,
+            # A missing exporter must never replace the decryption error.
+            with suppress(Exception):
+                from langflow.services.deps import get_telemetry_service
+
+                get_telemetry_service().ot.increment_counter(
+                    "langflow_secret_decryption_failures_total",
+                    {"reason": "missing_key" if missing_id else "invalid_ciphertext"},
                 )
-                return ""
+            msg = "Unable to decrypt the stored credential. Check the configured keys."
+            raise InvalidToken(msg) from None
 
     def _configured_key_ids(self) -> list[str]:
         """Return the IDs of the active secret key and its fallbacks, in keyring order."""

@@ -701,11 +701,11 @@ def test_short_key_decrypts_legacy_ciphertext_without_using_legacy_key_for_new_w
         Fernet(legacy_key).decrypt(current_ciphertext.encode())
 
 
-def test_decrypt_api_key_returns_empty_on_undecryptable_token(auth_service: AuthService):
-    """Decryption of an invalid Fernet token must return empty string, not raise."""
+def test_decrypt_api_key_rejects_undecryptable_token(auth_service: AuthService):
+    """An unreadable credential must not become a blank value."""
     bad_token = "gAAAAABinvalidtokendata"  # noqa: S105  # pragma: allowlist secret
-    result = auth_service.decrypt_api_key(bad_token)
-    assert result == ""
+    with pytest.raises(InvalidToken):
+        auth_service.decrypt_api_key(bad_token)
 
 
 def test_decrypt_api_key_returns_plaintext_as_is(auth_service: AuthService):

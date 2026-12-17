@@ -376,7 +376,13 @@ def check_secret_fallbacks(active: str, fallbacks: Sequence[str]) -> None:
 def validate(settings_service: SettingsService) -> None:
     """Raise KeyringError when a fallback is unusable or equals its active key, or the mode refuses a setting."""
     _validate_public_key_fallbacks(settings_service)
-    check_secret_fallbacks(settings_service.auth_settings.SECRET_KEY.get_secret_value(), _fallbacks(settings_service))
+    active = settings_service.auth_settings.SECRET_KEY.get_secret_value()
+    try:
+        Fernet(ensure_fernet_key(active))
+    except ValueError:
+        msg = "LANGFLOW_SECRET_KEY is unusable. Supply a URL-safe base64-encoded 32-byte key."
+        raise KeyringError(msg, setting="LANGFLOW_SECRET_KEY") from None
+    check_secret_fallbacks(active, _fallbacks(settings_service))
     _validate_token_signing_keys(settings_service)
 
 

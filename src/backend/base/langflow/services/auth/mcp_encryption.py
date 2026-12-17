@@ -229,26 +229,13 @@ def restore_mcp_config_secrets(config: dict[str, Any], existing: dict[str, Any] 
 
 
 def is_encrypted(value: str) -> bool:  # pragma: allowlist secret
-    """Check if a value appears to be encrypted.
-
-    Args:
-        value: String value to check
-
-    Returns:
-        True if the value appears to be encrypted (base64 Fernet token)
-    """
+    """Recognize native formats without decrypting. Plugins can use their own formats."""
     if not value:
         return False
-
-    try:
-        # Try to decrypt - if it succeeds and returns a different value, it's encrypted
-        decrypted = auth_utils.decrypt_api_key(value)
-        # If decryption returns empty string, it's encrypted with wrong key
-        if not decrypted:
-            return True
-        # If it returns a different value, it's successfully decrypted (was encrypted)
-        # If it returns the same value, something unexpected happened
-        return decrypted != value  # noqa: TRY300
-    except (ValueError, TypeError, KeyError, InvalidToken):
-        # If decryption fails with exception, assume it's encrypted but can't be decrypted
+    if formats.ciphertext_prefix(value) is not None:
         return True
+    try:
+        decrypted = auth_utils.decrypt_api_key(value)
+    except (ValueError, TypeError, KeyError, InvalidToken):
+        return True
+    return not decrypted or decrypted != value

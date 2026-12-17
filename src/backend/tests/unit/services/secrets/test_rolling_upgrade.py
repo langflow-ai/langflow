@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import jwt
 import pytest
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from langflow.cli.secrets import secrets_app
 from langflow.services.auth.keyring import secret_key_id, sign_jwt, validate, verify_jwt
 from langflow.services.auth.service import AuthService
@@ -522,7 +522,8 @@ def test_rotation_in_derived_mode(tmp_path, seeded_engine, monkeypatch):
     assert after.exit_code == 0, after.output
 
     # C3 rejects a value, a token, and a task only the retired key made.
-    assert c3.decrypt_api_key(c0.encrypt("private-retired")) == ""
+    with pytest.raises(InvalidToken):
+        c3.decrypt_api_key(c0.encrypt("private-retired"))
     with pytest.raises(jwt.InvalidSignatureError):
         c3.verify(c0.sign(_claims()))
     headers = c0.task_headers(uuid4(), _TASK_ID, _TASK_NAME)

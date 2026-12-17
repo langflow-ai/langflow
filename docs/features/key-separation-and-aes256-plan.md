@@ -37,9 +37,9 @@
 
 1. **A root key with a trailing newline or surrounding whitespace** (common when a Kubernetes secret is made from a file): the same string gives the same derived keys and the same key ID in a stored value whether it is active or a fallback. Test in Task 2.
 2. **A root key shorter than 32 characters:** it writes and reads `lf:v2:` values, it still reads its Fernet values including pre-1.10.1 ones, and an `lf:v2:` value under a short fallback opens. Test in Task 3.
-3. **A value passed to the decryptor as `str`, as `bytes`, or as bytes that are not UTF-8:** each opens or raises `InvalidToken`, never `UnicodeDecodeError` or `binascii.Error`. `decrypt_api_key` retries with a `str`. Test in Task 3.
+3. **A value passed to the decryptor as `str`, as `bytes`, or as bytes that are not UTF-8:** each opens or raises `InvalidToken`, never `UnicodeDecodeError` or `binascii.Error`. Test in Task 3.
 4. **An empty plaintext:** it encrypts to a value whose payload is exactly 28 bytes, and every recognizer accepts that value as ciphertext. Test in Task 2.
-5. **A stored value that starts with `lf:v2:` but is not a well-formed value** (cut off, wrong-length or uppercase key ID, bad base64): `decrypt_api_key` returns `""` as it does for a damaged Fernet token, the offline scan reports the row as unreadable and never as plaintext, and `reencrypt` leaves it untouched. Tests in Tasks 3 and 7.
+5. **A stored value that starts with `lf:v2:` but is not a well-formed value** (cut off, wrong-length or uppercase key ID, bad base64): `decrypt_api_key` raises `InvalidToken` as it does for a damaged Fernet token, the offline scan reports the row as unreadable and never as plaintext, and `reencrypt` leaves it untouched. Tests in Tasks 3 and 7.
 
 ---
 
@@ -174,7 +174,7 @@ def decryptor(settings_service: SettingsService) -> Decryptor
 - `decryptor` still builds the `MultiFernet` when called, so an unusable key raises `ValueError` there as today. `cli/integrity.py:216` relies on that.
 - `Decryptor.decrypt`: a token that starts with `lf:v2:` goes to `decrypt_v2` with `secret_keys(settings_service)`; any other token goes to the `MultiFernet`. On `UnknownKeyIdError` it logs at warning level `"Stored value names key ID %s, which is not in the keyring"` and re-raises.
 - Every literal `gAAAAA` and `gAAAAAB` check listed under Files becomes a `formats.ciphertext_prefix(...)` call. The three Generic-variable errors name the prefix that matched in place of the literal `'gAAAAA'`.
-- `decrypt_api_key` keeps returning `""` when nothing opens a value. Its error log adds the missing key ID when the cause is `UnknownKeyIdError`.
+- `decrypt_api_key` raises `InvalidToken` when nothing opens a value. Its error log adds the missing key ID when the cause is `UnknownKeyIdError`.
 
 - [ ] **Step 1: Write the failing tests.** `V2 = formats.encrypt_v2(b"sk-123", <active key>)`:
 
@@ -190,8 +190,8 @@ def test_short_root_reads_v2_and_pre_1_10_1_fernet(...): # root "short"; legacy 
 def test_decryptor_raises_value_error_for_an_unusable_key(...): # unchanged behavior
 # test_decrypt_api_key.py
 def test_decrypt_api_key_opens_v2(...): assert service.decrypt_api_key(V2) == "sk-123"
-def test_decrypt_api_key_returns_empty_for_damaged_v2(...): assert service.decrypt_api_key(V2[:-4]) == ""
-def test_decrypt_api_key_returns_empty_and_logs_missing_id(caplog, ...)
+def test_decrypt_api_key_raises_for_damaged_v2(...)
+def test_decrypt_api_key_raises_and_logs_missing_id(caplog, ...)
 def test_decrypt_api_key_still_returns_plaintext_as_is(...): assert service.decrypt_api_key("sk-plain") == "sk-plain"
 # test_mcp_encryption.py
 def test_is_encrypted_true_for_v2(...); def test_decrypt_auth_settings_opens_v2_fields(...)
@@ -402,7 +402,7 @@ class EncryptionFormat(str, Enum): AES_256_GCM = "aes-256-gcm"; FERNET = "fernet
 
 - `_replacement` rewrites a value when a fallback opens it, or when its location's codec is `fernet` and its format is not the target. It writes with the active key in the target format. `reencrypted` counts every value rewritten.
 - `reencrypt` accepts an empty `fallback_keys`.
-- `reencrypt` command: `--encryption-format` is required and has no default and no environment variable. New flag `--no-fallback-keys`. Exactly one of `--no-fallback-keys` and `--expect-fallback-key-id` must be given, else `typer.BadParameter`. With `--no-fallback-keys`, a non-empty fallback list in the variable `--fallback-keys-env` names is a `RotationError` whose message names the variable and no key. Exit 1 when `audit.under_fallback > 0` or `off_format(audit, target) > 0`.
+- `reencrypt` command: `--encryption-format` is required and has no default and no environment variable. New flag `--no-fallback-keys`. Exactly one of `--no-fallback-keys` and `--expect-fallback-key-id` must be given, else `typer.BadParameter`. With `--no-fallback-keys`, a non-empty fallback list in the variable `--fallback-keys-env` names is a `RotationError` whose message names the variable and no key. Exit 1 when `audit.failures` is nonempty, `audit.under_fallback > 0` or `off_format(audit, target) > 0`.
 - `audit` command: new option `--require-format`. Exit 1 when its existing rule says so, or when `off_format(report, format) > 0`. `by_format` and `missing_key_ids` are always in the output, including when no fallback is configured.
 - `rotate` command: new optional `--encryption-format`, passed to `rotate()`.
 

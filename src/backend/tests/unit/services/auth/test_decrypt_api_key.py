@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from langflow.services.auth.mcp_encryption import is_encrypted
 from langflow.services.auth.service import AuthService
 from langflow.services.auth.utils import decrypt_api_key, encrypt_api_key
@@ -62,7 +62,7 @@ class TestDecryptApiKey:
         assert result == plain_text_value
 
     @pytest.mark.parametrize("failure_kind", ["wrong-key", "malformed-token"])
-    def test_decrypt_failure_returns_empty_and_logs_error(self, langflow_auth_service, monkeypatch, failure_kind):
+    def test_decrypt_failure_raises_and_logs_error(self, langflow_auth_service, monkeypatch, failure_kind):
         """Decryption failures remain visible at ERROR without exposing credentials."""
         original_value = "my-secret-api-key-12345"
         encryption_key = Fernet.generate_key().decode()
@@ -80,15 +80,45 @@ class TestDecryptApiKey:
         )
         monkeypatch.setattr("langflow.services.auth.service.logger", error_logger)
 
-        assert decrypt_api_key(token) == ""
+        with pytest.raises(InvalidToken):
+            decrypt_api_key(token)
         assert len(captured_logs.entries) == 1
         entry = captured_logs.entries[0]
         assert entry["log_level"] == "error"
         assert "API key decryption failed" in entry["event"]
-        assert "no configured key" in entry["event"]
+        assert "No configured key" in entry["event"]
         log_output = repr(captured_logs.entries)
         for secret in (original_value, encrypted_value, token, encryption_key, decryption_key):
             assert secret not in log_output
+
+    @pytest.mark.parametrize("reason", ["invalid_ciphertext", "missing_key"])
+    def test_failure_metric_has_only_a_fixed_reason(self, monkeypatch, reason):
+        from unittest.mock import Mock
+
+        counter = Mock()
+        telemetry = SimpleNamespace(ot=SimpleNamespace(increment_counter=counter))
+        monkeypatch.setattr("langflow.services.deps.get_telemetry_service", lambda: telemetry)
+        if reason == "invalid_ciphertext":
+            # Truncating a random payload can leave a valid encoding with an unknown key ID.
+            token = f"{formats.V2_PREFIX}invalid"
+        else:
+            token = formats.encrypt_v2(b"private", Fernet.generate_key().decode())
+
+        with pytest.raises(InvalidToken):
+            decrypt_api_key(token)
+
+        counter.assert_called_once_with("langflow_secret_decryption_failures_total", {"reason": reason})
+
+    def test_invalid_utf8_is_not_logged(self, langflow_auth_service, monkeypatch):
+        key = langflow_auth_service.settings.auth_settings.SECRET_KEY.get_secret_value()
+        token = formats.encrypt_v2(b"never-log-this\xff", key)
+        logs = LogCapture()
+        error_logger = wrap_logger(logging.getLogger(__name__), processors=[logs])
+        monkeypatch.setattr("langflow.services.auth.service.logger", error_logger)
+        with pytest.raises(InvalidToken) as exc:
+            decrypt_api_key(token)
+        assert "never-log-this" not in repr(logs.entries)
+        assert "never-log-this" not in str(exc.value)
 
     def test_wrong_key_log_names_tried_key_ids(self, langflow_auth_service, monkeypatch):
         """The failure log names every tried key by ID and never prints a key."""
@@ -111,7 +141,8 @@ class TestDecryptApiKey:
         )
         monkeypatch.setattr("langflow.services.auth.service.logger", error_logger)
 
-        assert decrypt_api_key(token) == ""
+        with pytest.raises(InvalidToken):
+            decrypt_api_key(token)
         log_output = repr(captured_logs.entries)
         assert secret_key_id(active_key) in log_output
         assert secret_key_id(fallback_key) in log_output
@@ -136,7 +167,8 @@ class TestDecryptApiKey:
 
         assert service("rotated", new_key, old_key).decrypt_api_key(token) == "my-secret-api-key-12345"
         # Control: without the fallback, the new key alone cannot open it.
-        assert service("retired", new_key).decrypt_api_key(token) == ""
+        with pytest.raises(InvalidToken):
+            service("retired", new_key).decrypt_api_key(token)
 
     def test_decrypt_api_key_opens_v2(self, langflow_auth_service):
         """An lf:v2: value under the active key opens."""
@@ -147,8 +179,8 @@ class TestDecryptApiKey:
         "damage",
         ["cut-off", "prefix-only", "uppercase-key-id", "short-key-id", "bad-base64", "bad-characters"],
     )
-    def test_decrypt_api_key_returns_empty_for_damaged_v2(self, langflow_auth_service, damage):
-        """A value with the lf:v2: prefix that is not well formed returns "", as a damaged Fernet token does."""
+    def test_decrypt_api_key_raises_for_damaged_v2(self, langflow_auth_service, damage):
+        """A value with the lf:v2: prefix that is not well formed raises, as a damaged Fernet token does."""
         active_key = langflow_auth_service.settings.auth_settings.SECRET_KEY.get_secret_value()
         value = formats.encrypt_v2(b"sk-123", active_key)
         header, payload = value.rsplit(":", 1)
@@ -162,10 +194,11 @@ class TestDecryptApiKey:
             "bad-base64": f"{header}:{'A' * 45}",
             "bad-characters": f"{header}:{payload[:-2]}!!",
         }[damage]
-        assert decrypt_api_key(damaged) == ""
+        with pytest.raises(InvalidToken):
+            decrypt_api_key(damaged)
 
-    def test_decrypt_api_key_returns_empty_and_logs_missing_id(self, langflow_auth_service, monkeypatch):
-        """A value under a key the keyring lacks returns "", and the log names that key's ID and no key."""
+    def test_decrypt_api_key_raises_and_logs_missing_id(self, langflow_auth_service, monkeypatch):
+        """A value under a key the keyring lacks raises, and the log names that key's ID and no key."""
         from langflow.services.auth.keyring import secret_key_id
 
         active_key = langflow_auth_service.settings.auth_settings.SECRET_KEY.get_secret_value()
@@ -180,7 +213,8 @@ class TestDecryptApiKey:
         )
         monkeypatch.setattr("langflow.services.auth.service.logger", error_logger)
 
-        assert decrypt_api_key(value) == ""
+        with pytest.raises(InvalidToken):
+            decrypt_api_key(value)
         assert len(captured_logs.entries) == 1
         entry = captured_logs.entries[0]
         assert entry["log_level"] == "error"
@@ -205,7 +239,8 @@ class TestDecryptApiKey:
         )
         monkeypatch.setattr("langflow.services.auth.keyring.logger", keyring_logger)
 
-        assert decrypt_api_key(value) == ""
+        with pytest.raises(InvalidToken):
+            decrypt_api_key(value)
         warnings = [entry for entry in captured_logs.entries if entry["log_level"] == "warning"]
         assert [entry["event"] for entry in warnings] == [
             f"Stored value names key ID {secret_key_id(retired_key)}, which is not in the keyring"

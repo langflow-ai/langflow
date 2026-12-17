@@ -132,12 +132,12 @@ def _reencrypt_location(
             )
             if not moved:
                 continue
+            change = update(table).where(primary_key == row_id, cast(column, Text) == as_text)
+            if location.selector == "credential":
+                # A concurrent edit can change the selector without changing the value.
+                change = change.where(table.c.type == "Credential")
             with engine.begin() as conn:
-                result = conn.execute(
-                    update(table)
-                    .where(primary_key == row_id, cast(column, Text) == as_text)
-                    .values({location.column: replacement})
-                )
+                result = conn.execute(change.values({location.column: replacement}))
             if result.rowcount:
                 reencrypted += moved
             else:

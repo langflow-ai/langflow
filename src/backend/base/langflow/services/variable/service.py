@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from cryptography.fernet import InvalidToken
 from lfx.log.logger import logger
 from lfx.services.authorization.base import ExecutionPrincipal, ResourceVisibilityScope
 from lfx.services.settings.constants import AGENTIC_VARIABLES
@@ -426,13 +427,12 @@ class DatabaseVariableService(VariableService, Service):
         if variable.type == CREDENTIAL_TYPE:
             from pydantic import SecretStr
 
-            decrypted = auth_utils.decrypt_api_key(variable.value)
+            msg = f"Could not decrypt credential variable '{name}'. Check LANGFLOW_SECRET_KEY and its fallbacks."
+            try:
+                decrypted = auth_utils.decrypt_api_key(variable.value)
+            except InvalidToken:
+                raise ValueError(msg) from None
             if not decrypted:
-                msg = (
-                    f"Could not decrypt credential variable '{name}'. The stored value cannot be "
-                    "decrypted with the current LANGFLOW_SECRET_KEY — it may have been encrypted "
-                    "with a different key."
-                )
                 raise ValueError(msg)
             return SecretStr(decrypted)
         # GENERIC type - return as-is

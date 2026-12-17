@@ -100,7 +100,7 @@ def test_require_active_exits_1_while_values_under_fallback(database, keys, monk
     assert new not in result.output
 
 
-def test_require_active_exits_0_with_only_unreadable_values(database, keys, monkeypatch):
+def test_require_active_exits_1_with_only_unreadable_values(database, keys, monkeypatch):
     old, new, stranger = keys
     database(new, stranger)
     result = run(
@@ -114,10 +114,19 @@ def test_require_active_exits_0_with_only_unreadable_values(database, keys, monk
         active=1,
         fallbacks=(0,),
     )
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output
     report = json.loads(result.output)
     assert report["under_fallback"] == 0
     assert [(item["table"], item["row_id"]) for item in report["failures"]] == [("variable", "1")]
+
+
+@pytest.mark.parametrize("option", ["--expect-active-key-id", "--expect-fallback-key-id"])
+def test_key_material_instead_of_an_id_is_never_echoed(database, keys, monkeypatch, option):
+    database(keys[0])
+    result = run(monkeypatch, keys, option, keys[1], active=1, fallbacks=(0,))
+    assert result.exit_code == 1
+    assert "hexadecimal key ID" in json.loads(result.output)["error"]
+    assert keys[1] not in result.output
 
 
 def test_require_active_refuses_mismatched_key_id(tmp_path, keys, monkeypatch):
@@ -284,7 +293,7 @@ def test_reencrypt_refuses_mismatched_key_id(database, keys, monkeypatch):
     [
         ((0, 0, 1), False, (), 0, 0, []),
         # Key 2 is in neither keyring, so its lf:v2: value names a missing key ID and needs the flag.
-        ((0, 2), False, ("--allow-missing-key-ids",), 0, 0, ["1"]),
+        ((0, 2), False, ("--allow-missing-key-ids",), 1, 0, ["1"]),
         ((0, 1), True, (), 1, 1, []),
     ],
     ids=["all-moved", "only-unreadable-left", "fallback-value-left"],
@@ -356,7 +365,7 @@ def test_reencrypt_with_allow_missing_key_ids_goes_on_and_reports_them(database,
         monkeypatch, keys, "--expect-active-key-id", secret_key_id(new), "--allow-missing-key-ids", active=1
     )
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output
     report = json.loads(result.output)["reencrypt"]
     assert report["reencrypted"] == 1
     assert report["audit"]["missing_key_ids"] == {secret_key_id(stranger): 1}
@@ -469,7 +478,7 @@ def engine_calls(monkeypatch):
 def test_gate_commands_refuse_without_fallback_keys(
     database, keys, monkeypatch, engine_calls, command, fallbacks_value
 ):
-    """Without fallback keys every old-key value looks unreadable, so the gate would pass falsely."""
+    """A rotation needs the old keys to identify values still encrypted with them."""
     old, new, _ = keys
     database(old)
     monkeypatch.setenv("TEST_AUDIT_KEY", new)
@@ -814,12 +823,12 @@ def test_audit_require_format_ignores_sso_values(database, keys, monkeypatch, fm
         (((1, AES_256_GCM),), 0),
         (((1, AES_256_GCM), (0, AES_256_GCM)), 1),
         (((1, AES_256_GCM), (1, FERNET)), 1),
-        (((1, AES_256_GCM), (2, AES_256_GCM)), 0),
+        (((1, AES_256_GCM), (2, AES_256_GCM)), 1),
     ],
     ids=["both-pass", "under-fallback", "other-format", "only-unreadable"],
 )
 def test_audit_require_format_with_require_active_needs_both(database, keys, monkeypatch, stored, exit_code):
-    """Each rule can fail the gate alone; an unreadable value fails neither."""
+    """An unreadable value fails the audit even when both options are set."""
     for index, encryption_format in stored:
         database(keys[index], encryption_format=encryption_format)
 

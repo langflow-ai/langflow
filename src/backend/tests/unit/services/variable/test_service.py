@@ -816,12 +816,9 @@ async def test_get_variable__credential_decrypt_failure(service, session: AsyncS
     ):
         await service.create_variable(user_id, name, "secret123", type_=CREDENTIAL_TYPE, session=session)
 
-    # Phase 2: resolve with SECRET_KEY = secret_key_b (mismatched) — Fernet raises InvalidToken → "".
+    # The reader raises InvalidToken when the old key is missing.
     def decrypt_with_wrong_key(ciphertext: str) -> str:
-        try:
-            return fernet_b.decrypt(ciphertext.encode()).decode()
-        except Exception:
-            return ""
+        return fernet_b.decrypt(ciphertext.encode()).decode()
 
     with (
         patch("langflow.services.variable.service.auth_utils.decrypt_api_key", side_effect=decrypt_with_wrong_key),

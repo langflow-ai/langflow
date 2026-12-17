@@ -220,3 +220,10 @@ def test_empty_signing_key_does_not_warn(tmp_path, monkeypatch):
     capture = _capture_logs(monkeypatch)
     keyring.check_and_log(_service(tmp_path, _new_key(), signing_key=""))
     assert not [entry for entry in capture.entries if entry["log_level"] == "warning"]
+
+
+def test_startup_refuses_an_unusable_active_key(tmp_path):
+    bad_key = "x" * 40
+    with pytest.raises(KeyringError, match="LANGFLOW_SECRET_KEY is unusable") as error:
+        keyring.check_and_log(_service(tmp_path, bad_key))
+    assert bad_key not in str(error.value)

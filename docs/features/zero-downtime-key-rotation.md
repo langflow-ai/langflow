@@ -1,7 +1,7 @@
 # Zero-downtime key rotation
 
 Design for rotating Langflow's encryption key and token-signing key while Langflow keeps serving.
-Status: both parts are implemented in `feat/zero-downtime-key-rotation`. Key rotation came first. The AES-256 encryption format and key separation were added to this design on 2026-12-14.
+The keyring supports rolling restarts and operator-run re-encryption. The deployment controls the schedule, confirms that every reader has loaded the next key, and retains the audit output. This version derives keys directly from configured roots. It has no database of wrapped data keys or automatic promotion across replicas.
 
 ## Intent
 
@@ -43,7 +43,6 @@ Meeting them takes a second stored format and a key for each operation. The keyr
 - A separately configured key for every operation. Each operation's key is derived from `LANGFLOW_SECRET_KEY`, so one secret is enough to set and to rotate. The one exception is the optional token-signing key.
 - Publishing public keys for outside services (a JWKS endpoint). The runbook covers outside verifiers by hand. Key IDs for RSA keys use the standard thumbprint, so an endpoint can come later without changing tokens.
 - Revoking and reissuing Langflow-issued secrets in bulk after a leak. The runbook tells operators what to revoke with existing tools.
-- Changing `decrypt_api_key`'s habit of returning an empty string when no key opens a value. That behavior has many callers; this design only improves what gets logged.
 - Rotating provider credentials stored in Langflow. Langflow can't do that for the operator.
 - `CACHE_SIGNING_KEY` and the filesystem namespace pepper. Both are separate from the secret key. A new cache key turns old cache entries into misses, which is already safe.
 - Changing the token algorithms. HS256, RS256, and RS512 sign tokens; they don't encrypt them, so the 256-bit requirement doesn't reach them. HS256 gets its own derived key, and RS256 and RS512 already have one.
@@ -204,7 +203,7 @@ Existing functions keep their signatures and delegate:
 - `get_jwt_signing_key` and `get_jwt_verification_key` keep returning the active key's material only. Langflow calls them only through the keyring (`sign_jwt` and `verify_jwt`) and for the check that the active key is configured before a token is verified. Add a docstring note that code verifying through them accepts only the active key, and should call `verify_jwt` instead.
 - `sso_secret.encrypt_sso_client_secret` encrypts with the active derived key. `decrypt_sso_client_secret` tries each derived key in order and raises `SSOSecretError` only if none opens the envelope.
 - `maintenance_task_headers` signs with the active secret key's derived maintenance key in `derived` mode, and with the secret key itself in `legacy` mode. `verified_task_caller` accepts a signature made with either of those, for the active secret key or any fallback, compared in constant time.
-- `decrypt_api_key`, when no key opens a value, logs how many keys were tried and their key IDs instead of the current "SECRET_KEY mismatch" wording. It still returns an empty string.
+- `decrypt_api_key` raises `InvalidToken` when encrypted data cannot be read. It logs key IDs and increments `langflow_secret_decryption_failures_total` with a fixed reason. Plaintext and absent values keep their previous behavior.
 
 ### Key separation
 
@@ -363,7 +362,7 @@ It does two jobs in one run: it moves values off fallback keys, and it converts 
 
 - `--expect-active-key-id` is required. The command refuses to run unless the key in `--key-env` has that ID. This guards against running it from an environment still on the stage configuration, which would move every value back under the old key.
 - `--expect-fallback-key-id` is required, once for each fallback key. The command refuses to run unless the IDs of the keys in `--fallback-keys-env` are exactly the IDs given, in any order. This guards against running it with a fallback list that differs from the one the processes run with, such as one missing the old key. The refusal names the expected and the actual IDs. IDs are not secret.
-- The command refuses to run when the variable that `--fallback-keys-env` names is unset or lists no key, because every value under the old key would then look unreadable, and the run would exit 0 with those values still under the old key.
+- A rotation needs at least one fallback key to identify values still encrypted with it.
 - `--no-fallback-keys` lifts that refusal, for a run that only converts the format when no rotation is in progress. It can't be combined with `--expect-fallback-key-id`. With it, the command refuses to run if the variable that `--fallback-keys-env` names lists any key.
 - `--encryption-format` is required and is the target format. It has no default and never follows the environment, for the reason the key-ID options exist: a run from the wrong shell must not convert the database. The report names the target format.
 - These checks run in this order, before the command reads or writes the database: the active key ID, then the presence and validity of the fallback keys, then the fallback key IDs, then the participants.
@@ -384,7 +383,7 @@ What it does:
    - A fallback, or the active key in the other format: encrypt it with the active key in the target format, then write it with `UPDATE ... WHERE pk = :id AND CAST(column AS TEXT) = :as_read`. If no row matches, an app process changed it in the meantime. Count a miss and move on.
    - No key: leave it, and record a finding with the table, column, and row ID only, as the audit does today.
 4. Repeat whole passes until a pass changes nothing and misses nothing, up to three passes. Another pass is also needed when an app process reads a JSON value, changes one field, and writes the whole value back with another field still under the old key.
-5. Run the audit described below and print its report. Exit 0 when no value remains under a fallback key and none remains in the other format, and 1 otherwise. Unreadable values are listed in the report but don't change the exit code: removing a fallback can't make them less readable.
+5. Run the audit and print its report. Exit 1 if any value cannot be read, needs a fallback key, or uses the wrong format. Otherwise exit 0.
 
 No locks are held across rows, and an app write is never overwritten. Running two copies at once is safe: one copy's update simply misses where the other already wrote. A run that fails partway keeps every row it already wrote, and running it again is safe; its error message says so.
 
@@ -396,7 +395,7 @@ Extend `langflow secrets audit`:
 
 - New option `--fallback-keys-env`, default `LANGFLOW_SECRET_KEY_FALLBACKS`. Without `--require-active`, when the variable is unset or empty, the audit keeps today's exit codes and output fields. With `--require-active`, it refuses to run, as described below.
 - The report adds `active_key_id`; `by_key`, a map from key ID to the number of values that key opens; and `under_fallback`, the total opened by fallback keys.
-- New flag `--require-active` changes the exit rule: exit 1 when `under_fallback` is greater than zero, and 0 otherwise, whether or not some values are unreadable. Unreadable values are still listed. This is the gate before a fallback key is removed. It refuses to run when the variable that `--fallback-keys-env` names is unset or lists no key, because values under the old key would then count as unreadable and the gate would pass.
+- `--require-active` also fails the audit if any value requires a fallback key. It requires at least one configured fallback key.
 - `--require-active` requires `--expect-active-key-id` and `--expect-fallback-key-id`, with the same refusals as `reencrypt`. Without either option, the command exits with a usage error (exit code 2).
 - Without `--require-active`, both options are optional. When given, they are still checked, with the same refusals.
 - Without `--require-active`, any unreadable value still makes it exit 1, as today.
@@ -411,7 +410,7 @@ Extend `langflow secrets audit`:
 - `langflow secrets rotate`, the offline command: reads both formats. It takes an optional `--encryption-format`. Without it, each value keeps the format it had, so an existing script neither converts a database by accident nor hands a participant a format it can't read. Nothing else about it changes.
 - `cli/integrity.py` (credentials check): count values a fallback opens as readable, and report how many there are.
 - `cli/migration_preflight.py`: `_settings_with_key` builds the target's settings with no fallback keys, so the target-key check tries only the key the target will receive.
-- Instance migration (`api/v1/migration.py`): refuse to start while any stored value is under a fallback key, reusing the audit scan. Configured fallbacks alone don't block it, so a migration can run during the waiting period of a scheduled rotation.
+- Instance migration checks every secret location before copying the database. Unreadable values and values under fallback keys both stop the copy. Configured but unused fallback keys are allowed.
 - Instance migration, the new instance's settings (`start_settings` in `api/utils/migration_target.py`): when this instance has a token-signing key, list `LANGFLOW_TOKEN_SIGNING_KEY` as a value the admin fills in, as `LANGFLOW_SECRET_KEY` is. Without it, every session ends at cutover. When this instance runs in `legacy` mode, list `LANGFLOW_SECRET_KEY_MODE=legacy`. Token-signing fallbacks are not carried, so a session still under one signs in again.
 - Instance migration, the scrubbed environments (`migration_target.py` and `migration_copies.py`): keep `LANGFLOW_SECRET_KEY_MODE` beside `LANGFLOW_SECRET_KEY`, so a command that writes a value writes the format this instance writes. Those commands verify no token, so they get no token-signing key.
 

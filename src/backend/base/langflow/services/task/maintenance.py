@@ -43,7 +43,7 @@ def verified_task_caller(headers: object, task_id: str, task_name: str) -> UUID 
     if not isinstance(headers, dict) or not isinstance(envelope := headers.get(MAINTENANCE_HEADER), dict):
         return None
     caller, signature = envelope.get("caller"), envelope.get("signature")
-    if not isinstance(caller, str) or not isinstance(signature, str):
+    if not isinstance(caller, str) or not isinstance(signature, str) or not signature.isascii():
         return None
     # Either signature is accepted for every key, so each mode verifies the other and a process on the
     # previous release still interoperates. Every candidate is compared; a match does not short-circuit.
