@@ -48,6 +48,7 @@ dependencies = [
     "loguru>=0.8.0,<1.0.0; python_version >= '3.14'",
     "structlog>=25.4.0,<26.0.0",
     "rich>=13.7.0,<14.0.0",
+    "markdown-it-py>=4.0.0,<5.0.0",
     "langchain-experimental~=0.4.1",
     "sqlmodel~=0.0.46",
     # CVE-2026-133276 family is fixed from pydantic 2.14.2 onward.

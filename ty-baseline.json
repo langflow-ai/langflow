@@ -5071,18 +5071,6 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-argument-type",
-        "startColumn": 37,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 37,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
         "rule": "invalid-assignment",
         "startColumn": 29,
         "endColumn": 92,
