@@ -23,6 +23,9 @@ on:
       publish-coverage:
         type: boolean
         default: true
+      run-stable:
+        type: boolean
+        default: true
       run-experimental:
         type: boolean
         default: true
@@ -65,6 +68,7 @@ jobs:
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   baseline:
     needs: plan
+    if: inputs.run-stable
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -95,6 +99,7 @@ jobs:
   test:
     name: Unit Tests - Python ${{ matrix.python-version }} - Group ${{ matrix.group }}
     needs: [plan, baseline]
+    if: inputs.run-stable
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
     timeout-minutes: 60
     strategy:
@@ -180,7 +185,7 @@ jobs:
   report:
     name: Backend performance - Python ${{ matrix.python-version }}
     needs: [plan, test]
-    if: always() && needs.plan.result == 'success'
+    if: always() && inputs.run-stable && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -227,9 +232,9 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: ci-durations/durations.json
-          key: backend-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: backend-preview-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            backend-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-
+            backend-preview-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-
       - name: Fall back to checked-in durations on a cold cache
         run: |
           mkdir -p ci-durations
@@ -238,7 +243,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v7
         with:
-          name: backend-baseline-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
+          name: backend-preview-baseline-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
           path: ci-durations/durations.json
           retention-days: 7
   test-experimental:
@@ -279,7 +284,7 @@ jobs:
         run: uv sync --frozen
       - uses: actions/download-artifact@v8
         with:
-          name: backend-baseline-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
+          name: backend-preview-baseline-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
           path: ci-durations
       - name: Run unit tests
         timeout-minutes: 50
@@ -311,7 +316,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: backend-results-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g${{ matrix.group }}
+          name: backend-preview-results-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g${{ matrix.group }}
           path: test-results/
           retention-days: 14
           if-no-files-found: warn
@@ -328,7 +333,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          pattern: backend-results-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g*
+          pattern: backend-preview-results-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g*
           path: results
       - uses: astral-sh/setup-uv@v10.0.0
         with:
@@ -342,9 +347,9 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ci-durations/durations.json
-          key: backend-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: backend-preview-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v7
         with:
-          name: backend-timings-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
+          name: backend-preview-timings-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
           path: ci-durations/durations.json
           retention-days: 30

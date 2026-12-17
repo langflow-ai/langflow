@@ -34,6 +34,8 @@ def _normalize_explicit_columns(kwargs: dict) -> None:
         explicit_cols = list(kwargs["columns"])
         if any(col is None for col in explicit_cols):
             kwargs["columns"] = pd.Index(explicit_cols, dtype=object)
+        else:
+            kwargs["columns"] = explicit_cols
 
 
 class Table(pandas_DataFrame):
@@ -103,7 +105,7 @@ class Table(pandas_DataFrame):
         preserve_none_cols: pd.Index | None = None
         if "columns" in kwargs and kwargs["columns"] is not None:
             _normalize_explicit_columns(kwargs)
-        elif "columns" not in kwargs:
+        elif kwargs.get("columns") is None:
             if isinstance(data, dict):
                 raw_cols = list(data.keys())
                 if any(col is None for col in raw_cols):

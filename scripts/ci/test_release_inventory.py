@@ -196,6 +196,8 @@ def test_release_gate_covers_supported_python_and_image_architectures() -> None:
     assert "--profile python-base" in base_job
     assert "if: ${{ inputs.base-artifact-name != '' }}" in base_preview_job
     assert "continue-on-error: true" in base_preview_job
+    assert 'python-version: "3.15"' in base_preview_job
+    assert "--python 3.15" in base_preview_job
     assert "--profile python-base" in base_preview_job
     assert "python-base-py3.15-experimental" in base_preview_job
     for job in (base_job, base_preview_job):
@@ -208,6 +210,8 @@ def test_release_gate_covers_supported_python_and_image_architectures() -> None:
     assert "continue-on-error" not in python_job
     assert "if: ${{ inputs.main-artifact-name != '' }}" in python_preview_job
     assert "continue-on-error: true" in python_preview_job
+    assert 'python-version: "3.15"' in python_preview_job
+    assert "--python 3.15" in python_preview_job
     assert "profile: [python-default, python-full]" in python_preview_job
     assert "py3.15-experimental" in python_preview_job
     assert "continue-on-error" not in image_job

@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ""
+      run-experimental:
+        description: "Run non-blocking experimental Python 3.15 preview matrix"
+        required: false
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       base-artifact-name:
@@ -35,6 +40,16 @@ on:
         required: false
         type: boolean
         default: false
+      run-stable:
+        description: "Run required stable Python 3.11-3.14 installation jobs"
+        required: false
+        type: boolean
+        default: true
+      run-experimental:
+        description: "Run non-blocking experimental Python 3.15 preview jobs"
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   build-if-needed:
@@ -147,6 +162,7 @@ jobs:
     needs: [build-if-needed]
     if: |
       always() &&
+      inputs.run-stable != false &&
       (needs.build-if-needed.result == 'success' || needs.build-if-needed.result == 'skipped') &&
       (inputs.langflow-version != '' || inputs.main-artifact-name != '' || needs.build-if-needed.outputs.main-artifact-name != '')
     runs-on: ${{ matrix.runner }}
@@ -354,11 +370,15 @@ jobs:
           BASE_WHEELS=(./base-dist/*.whl)
           if [ ${#BASE_WHEELS[@]} -gt 0 ]; then
             install_wheels "base" "${BASE_WHEELS[@]}"
+          else
+            echo "No candidate base wheel artifact provided; main wheel dependency resolution will verify langflow-base."
           fi
 
           if [ -d ./bundles-dist ]; then
             BUNDLE_WHEELS=(./bundles-dist/*.whl)
-            install_wheels "bundle" "${BUNDLE_WHEELS[@]}"
+            if [ ${#BUNDLE_WHEELS[@]} -gt 0 ]; then
+              install_wheels "bundle" "${BUNDLE_WHEELS[@]}"
+            fi
           fi
 
           MAIN_WHEELS=()
@@ -469,6 +489,7 @@ jobs:
     needs: [build-if-needed]
     if: |
       always() &&
+      inputs.run-stable != false &&
       inputs.langflow-version == '' &&
       (needs.build-if-needed.result == 'success' || needs.build-if-needed.result == 'skipped') &&
       (inputs.base-artifact-name != '' || needs.build-if-needed.outputs.base-artifact-name != '')
@@ -591,11 +612,13 @@ jobs:
   test-installation-experimental:
     name: Experimental / Install & Run - ${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.python-version }}
     continue-on-error: true
+    timeout-minutes: 30
     env:
       LANGFLOW_SUPERUSER_PASSWORD: ci-startup-only-password  # pragma: allowlist secret
     needs: [build-if-needed]
     if: |
       always() &&
+      inputs.run-experimental != false &&
       (needs.build-if-needed.result == 'success' || needs.build-if-needed.result == 'skipped') &&
       (inputs.langflow-version != '' || inputs.main-artifact-name != '' || needs.build-if-needed.outputs.main-artifact-name != '')
     runs-on: ${{ matrix.runner }}
@@ -743,11 +766,15 @@ jobs:
           BASE_WHEELS=(./base-dist/*.whl)
           if [ ${#BASE_WHEELS[@]} -gt 0 ]; then
             install_wheels "base" "${BASE_WHEELS[@]}"
+          else
+            echo "No candidate base wheel artifact provided; main wheel dependency resolution will verify langflow-base."
           fi
 
           if [ -d ./bundles-dist ]; then
             BUNDLE_WHEELS=(./bundles-dist/*.whl)
-            install_wheels "bundle" "${BUNDLE_WHEELS[@]}"
+            if [ ${#BUNDLE_WHEELS[@]} -gt 0 ]; then
+              install_wheels "bundle" "${BUNDLE_WHEELS[@]}"
+            fi
           fi
 
           MAIN_WHEELS=()
@@ -826,15 +853,7 @@ jobs:
 
       - name: Test import in Python (Windows)
         if: matrix.os == 'windows'
-        run: |
-          test-env\Scripts\python.exe -c "
-          try:
-              import langflow
-              print('✅ langflow import successful on ${{ matrix.os }}-${{ matrix.arch }}')
-          except Exception as e:
-              print(f'❌ langflow import failed on ${{ matrix.os }}-${{ matrix.arch }}: {e}')
-              exit(1)
-          "
+        run: test-env\Scripts\python.exe -c "import langflow; print('langflow import successful on ${{ matrix.os }}-${{ matrix.arch }}')"
         shell: cmd
 
       - name: Test import in Python (Unix)
@@ -870,9 +889,11 @@ jobs:
   test-base-runtime-experimental:
     name: Experimental / Base Distribution Wheel - ${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.python-version }}
     continue-on-error: true
+    timeout-minutes: 25
     needs: [build-if-needed]
     if: |
       always() &&
+      inputs.run-experimental != false &&
       inputs.langflow-version == '' &&
       (needs.build-if-needed.result == 'success' || needs.build-if-needed.result == 'skipped') &&
       (inputs.base-artifact-name != '' || needs.build-if-needed.outputs.base-artifact-name != '')
@@ -1078,6 +1099,7 @@ jobs:
         env:
           LANGFLOW_VERSION: ${{ inputs.langflow-version }}
           EXPECT_BASE_RUNTIME: ${{ inputs.base-artifact-name != '' || needs.build-if-needed.outputs.base-artifact-name != '' }}
+          RUN_STABLE: ${{ inputs.run-stable != false }}
         run: |
           stable_result="${{ needs.test-installation-stable.result }}"
           base_result="${{ needs.test-base-runtime.result }}"
@@ -1085,23 +1107,40 @@ jobs:
           experimental_base_result="${{ needs.test-base-runtime-experimental.result }}"
 
           summarize_experimental_legs() {
-            pattern="$1"
+            prefix="$1"
             fallback="$2"
-            if ! compgen -G "$pattern" > /dev/null; then
-              printf '%s' "$fallback"
+            if [ "$fallback" = "skipped" ]; then
+              printf 'skipped'
               return
             fi
-            leg_status="success"
-            for status_file in $pattern; do
-              if ! grep -Eq ': success$' "$status_file"; then
-                leg_status="failure"
+            expected_legs=("linux-amd64-3.15" "windows-amd64-3.15" "macos-arm64-3.15")
+            found_any=false
+            missing_any=false
+            failed_any=false
+            for leg in "${expected_legs[@]}"; do
+              status_file="experimental-status/${prefix}-${leg}.txt"
+              if [ ! -f "$status_file" ]; then
+                missing_any=true
+              else
+                found_any=true
+                if ! grep -Eq ': success$' "$status_file"; then
+                  failed_any=true
+                fi
               fi
             done
-            printf '%s' "$leg_status"
+            if [ "$failed_any" = "true" ]; then
+              printf 'failure'
+            elif [ "$found_any" = "false" ]; then
+              printf '%s' "$fallback"
+            elif [ "$missing_any" = "true" ]; then
+              printf 'incomplete'
+            else
+              printf 'success'
+            fi
           }
 
-          experimental_install_summary=$(summarize_experimental_legs "experimental-status/install-*.txt" "$experimental_install_result")
-          experimental_base_summary=$(summarize_experimental_legs "experimental-status/base-*.txt" "$experimental_base_result")
+          experimental_install_summary=$(summarize_experimental_legs "install" "$experimental_install_result")
+          experimental_base_summary=$(summarize_experimental_legs "base" "$experimental_base_result")
 
           echo "Stable platforms result: $stable_result"
           echo "Base runtime result: $base_result"
@@ -1126,6 +1165,11 @@ jobs:
               echo "- No experimental Python 3.15 status artifacts recorded (install: \`$experimental_install_result\`, base: \`$experimental_base_result\`)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$RUN_STABLE" != "true" ]; then
+            echo "✅ Experimental Python 3.15 preview summary recorded (non-blocking)"
+            exit 0
+          fi
 
           if [ "$stable_result" = "skipped" ] && [ "$base_result" = "skipped" ]; then
             echo "✅ No Langflow application distribution was selected; package build tests passed"

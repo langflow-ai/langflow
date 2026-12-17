@@ -29,6 +29,11 @@ on:
         required: false
         type: string
         default: "ubuntu-latest"
+      run-stable:
+        description: "Run required stable Python jobs (3.11-3.14)"
+        required: false
+        type: boolean
+        default: true
       run-experimental:
         description: "Run non-blocking experimental Python 3.15 preview jobs"
         required: false
@@ -50,6 +55,11 @@ on:
           - self-hosted
           - '["self-hosted", "linux", "ARM64", "langflow-ai-arm64-40gb-ephemeral"]'
         default: ubuntu-latest
+      run-stable:
+        description: "Run required stable Python jobs (3.11-3.14)"
+        required: false
+        type: boolean
+        default: true
       run-experimental:
         description: "Run non-blocking experimental Python 3.15 preview jobs"
         required: false
@@ -71,6 +81,7 @@ jobs:
       python-versions: ${{ inputs.python-versions || '["3.11", "3.14"]' }}
       ref: ${{ inputs.ref || github.ref }}
       runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
+      run-stable: ${{ inputs.run-stable != false }}
       run-experimental: ${{ inputs.run-experimental != false }}
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -78,6 +89,7 @@ jobs:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   bundle-guarded-tests:
+    if: inputs.run-stable != false
     permissions:
       contents: read
     # The backend unit suite installs with a plain `uv sync`, which since #13869 no longer
@@ -172,6 +184,7 @@ jobs:
           uv run --no-sync pytest "${guarded[@]}" -v -m "not api_key_required"
 
   integration-tests:
+    if: inputs.run-stable != false
     name: Integration Tests - Python ${{ matrix.python-version }}
     runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
     strategy:
@@ -199,6 +212,7 @@ jobs:
           DO_NOT_TRACK: true # disable telemetry reporting
 
   lfx-tests:
+    if: inputs.run-stable != false
     name: LFX Tests - Python ${{ matrix.python-version }}
     runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
     strategy:
@@ -262,6 +276,7 @@ jobs:
           retention-days: 30
 
   test-cli:
+    if: inputs.run-stable != false
     name: Test CLI - Python ${{ matrix.python-version }}
     runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
     strategy:
@@ -294,17 +309,18 @@ jobs:
           url="https://pypi.org/pypi/langflow-base/json"
 
           status=$(curl -sS -o "$RUNNER_TEMP/langflow-base-pypi.json" -w "%{http_code}" "$url")
+          version_released=false
           if [ "$status" = "404" ]; then
-            last_released_version=""
+            version_released=false
           elif [ "$status" != "200" ]; then
             echo "Failed to fetch langflow-base releases: HTTP $status"
             cat "$RUNNER_TEMP/langflow-base-pypi.json"
             exit 1
-          else
-            last_released_version=$(jq -r '.releases | keys[]' "$RUNNER_TEMP/langflow-base-pypi.json" | sort -V | tail -n 1)
+          elif jq -e --arg v "$version" '.releases | has($v) and (.[$v] | length > 0)' "$RUNNER_TEMP/langflow-base-pypi.json" >/dev/null; then
+            version_released=true
           fi
 
-          if [ "$version" != "$last_released_version" ]; then
+          if [ "$version_released" != "true" ]; then
             echo "Version $version has not been released yet. Skipping the rest of the job."
             echo skipped=true >> "$GITHUB_OUTPUT"
             exit 0
@@ -336,9 +352,11 @@ jobs:
           kill $SERVER_PID || (echo "Failed to terminate the server" && exit 1)
           sleep 20 # give the server some time to terminate
           # Check if the server is still running
-          if kill -0 $SERVER_PID 2>/dev/null; then
+          if kill -0 "$SERVER_PID" 2>/dev/null; then
             echo "Failed to terminate the server"
-            exit 0
+            kill -9 "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+            exit 1
           else
             echo "Server terminated successfully"
           fi
@@ -470,7 +488,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: lfx-historical-pins-py3.15
+          name: lfx-preview-historical-pins-py3.15
           path: src/lfx/historical-pins.json
           if-no-files-found: warn
           retention-days: 30
@@ -507,17 +525,18 @@ jobs:
           url="https://pypi.org/pypi/langflow-base/json"
 
           status=$(curl -sS -o "$RUNNER_TEMP/langflow-base-pypi.json" -w "%{http_code}" "$url")
+          version_released=false
           if [ "$status" = "404" ]; then
-            last_released_version=""
+            version_released=false
           elif [ "$status" != "200" ]; then
             echo "Failed to fetch langflow-base releases: HTTP $status"
             cat "$RUNNER_TEMP/langflow-base-pypi.json"
             exit 1
-          else
-            last_released_version=$(jq -r '.releases | keys[]' "$RUNNER_TEMP/langflow-base-pypi.json" | sort -V | tail -n 1)
+          elif jq -e --arg v "$version" '.releases | has($v) and (.[$v] | length > 0)' "$RUNNER_TEMP/langflow-base-pypi.json" >/dev/null; then
+            version_released=true
           fi
 
-          if [ "$version" != "$last_released_version" ]; then
+          if [ "$version_released" != "true" ]; then
             echo "Version $version has not been released yet. Skipping the rest of the job."
             echo skipped=true >> "$GITHUB_OUTPUT"
             exit 0
@@ -546,9 +565,11 @@ jobs:
           timeout 120 bash -c 'until curl -f http://localhost:7860/health_check; do sleep 5; done' || (echo "Server did not start in time" && kill $SERVER_PID && exit 1)
           kill $SERVER_PID || (echo "Failed to terminate the server" && exit 1)
           sleep 20
-          if kill -0 $SERVER_PID 2>/dev/null; then
+          if kill -0 "$SERVER_PID" 2>/dev/null; then
             echo "Failed to terminate the server"
-            exit 0
+            kill -9 "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+            exit 1
           else
             echo "Server terminated successfully"
           fi

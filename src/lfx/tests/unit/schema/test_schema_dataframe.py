@@ -193,6 +193,14 @@ class TestDataFrameSchema:
         empty = DataFrame(columns=[None, "text"])
         assert list(empty.columns) == [None, "text"]
 
+    def test_explicit_columns_iterator_and_explicit_columns_none_preserve_columns(self):
+        from_iter = DataFrame([{"a": 1, "b": 2}], columns=iter(["b", "a"]))
+        assert list(from_iter.columns) == ["b", "a"]
+        assert from_iter.to_dict(orient="records") == [{"b": 2, "a": 1}]
+
+        explicit_none = DataFrame({"text": ["alpha"], None: ["beta"]}, columns=None)
+        assert list(explicit_none.columns) == ["text", None]
+
     def test_table_input_and_artifact_post_process_preserve_none_for_missing_string_cells(self):
         from lfx.inputs.inputs import TableInput
         from lfx.schema.artifact import ArtifactType, post_process_raw
