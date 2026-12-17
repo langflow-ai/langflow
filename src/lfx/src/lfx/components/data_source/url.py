@@ -6,7 +6,7 @@ import zlib
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, FeatureNotFound
 
 from lfx.custom.custom_component.component import Component
 from lfx.field_typing.range_spec import RangeSpec
@@ -55,6 +55,15 @@ URL_REGEX = re.compile(
     r"^(https?:\/\/)?" r"(www\.)?" r"([a-zA-Z0-9.-]+)" r"(\.[a-zA-Z]{2,})?" r"(:\d+)?" r"(\/[^\s]*)?$",
     re.IGNORECASE,
 )
+
+
+def _parse_html(markup: str) -> BeautifulSoup:
+    """Parse HTML with lxml when installed, falling back to stdlib html.parser in bare lfx envs."""
+    try:
+        return BeautifulSoup(markup, "lxml")
+    except FeatureNotFound:
+        return BeautifulSoup(markup, "html.parser")
+
 
 USER_AGENT = None
 # Check if langflow is installed using importlib.util.find_spec(name))
@@ -268,7 +277,7 @@ class URLComponent(Component):
     @staticmethod
     def _text_extractor(x: str) -> str:
         """Extract clean text from HTML."""
-        return BeautifulSoup(x, "lxml").get_text()
+        return _parse_html(x).get_text()
 
     @staticmethod
     def _markdown_extractor(x: str) -> str:
@@ -563,7 +572,7 @@ class URLComponent(Component):
 
         # Try to extract title and description from HTML
         try:
-            soup = BeautifulSoup(html_content, "lxml")
+            soup = _parse_html(html_content)
         except Exception:  # noqa: BLE001
             # Broad exception is acceptable here - metadata extraction is optional
             # and we don't want to fail the entire request if it fails
@@ -743,7 +752,7 @@ class URLComponent(Component):
         # If we haven't reached max depth, extract and follow links
         if depth < self.max_depth - 1:
             try:
-                soup = BeautifulSoup(html_content, "lxml")
+                soup = _parse_html(html_content)
                 links = soup.find_all("a", href=True)
 
                 for link in links:

@@ -224,6 +224,15 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **pandas 3 `StringDtype` and `UNDEFINED` output guards (2026-12-17).**
+  `TableInput.validate_value()` now normalizes missing pandas 3 `StringDtype`
+  cells to `None` when serializing table rows to lists of dictionaries, matching
+  pandas 2 behavior. `Component` output caching and `Output` model serialization
+  now check `UNDEFINED` by identity (`is` / `is not`) and guard string sentinel
+  comparisons so cached `Table` / `DataFrame` outputs do not trigger elementwise
+  comparisons on pandas 3 Arrow-backed string columns. No public symbol or
+  signature changes; `BUNDLE_API_VERSION` remains `1`.
+
 - **Rejected token on a credential lease (2026-12-07).**
   `CredentialLease.get_token_after_auth_error()` now reports the token named in
   `rejected_token` to the resolver. It reported the lease's cached token before,
