@@ -30,6 +30,7 @@ from langflow.api.v1.flow_validation import flow_validation_error
 from langflow.api.v1.flows import create_flows
 from langflow.api.v1.flows_helpers import _export_variable_names, _sanitize_flow_filename
 from langflow.api.v1.schemas import FlowListCreate
+from langflow.helpers.created_tools import embed_created_tools, import_created_tools, not_created_tool_clause
 from langflow.helpers.flow import generate_unique_flow_name
 from langflow.helpers.folders import generate_unique_folder_name
 from langflow.services.audit import vocabulary as audit_vocab
@@ -68,7 +69,10 @@ async def download_project_flows(
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
 
-        flows_query = select(Flow).where(Flow.folder_id == project_id, Flow.user_id == owner_id)
+        # Created tools ride inside the flows that use them (``created_tools``), not as files of their own.
+        flows_query = select(Flow).where(
+            Flow.folder_id == project_id, Flow.user_id == owner_id, not_created_tool_clause()
+        )
         flows_result = await session.exec(flows_query)
         visible_flows = await filter_visible_resources(
             current_user,
@@ -91,6 +95,8 @@ async def download_project_flows(
             normalize_flow_for_export(strip_flow_secrets(flow.model_dump(), known_variable_names=known_variable_names))
             for flow in flows
         ]
+        for flow, flow_dict in zip(flows, normalised_flows, strict=True):
+            await embed_created_tools(session, flow, flow_dict, known_variable_names=known_variable_names)
         zip_stream = io.BytesIO()
 
         with zipfile.ZipFile(zip_stream, "w") as zip_file:
@@ -245,6 +251,8 @@ async def upload_project_flows(
         flow.user_id = current_user.id
         flow.folder_id = new_project.id
         flow.workspace_id = new_project.workspace_id
+    for raw_flow, flow in zip(data["flows"], flow_list.flows, strict=True):
+        await import_created_tools(session, raw_flow=raw_flow, flow=flow, user_id=current_user.id)
 
     created = await create_flows(session=session, flow_list=flow_list, current_user=current_user)
     await stage_project_succeeded(

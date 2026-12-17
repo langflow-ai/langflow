@@ -159,10 +159,15 @@ PROTECTED_TWEAK_FIELDS_BY_COMPONENT: Mapping[str, frozenset[str]] = {
 }
 
 
+# Template field types no tweak may change, whatever their name or component.
+# A tool_catalog row becomes a model tool, so a tweak could attach any registry component to an Agent.
+PROTECTED_TWEAK_FIELD_TYPES: frozenset[str] = frozenset({"code", "tool_catalog"})
+
+
 def is_protected_tweak_field(component_type: str | None, field_name: str, field_type: str = "") -> bool:
     """Return whether a runtime tweak must preserve the flow author's value."""
     return (
-        field_type == "code"
+        field_type in PROTECTED_TWEAK_FIELD_TYPES
         or field_name == "code"
         or (component_type in CODE_EXECUTION_COMPONENT_TYPES and field_name in CODE_EXECUTION_FIELD_NAMES)
         or field_name in PROTECTED_TWEAK_FIELDS_BY_COMPONENT.get(component_type or "", ())
@@ -737,8 +742,10 @@ def check_code_execution_components_and_raise(
 
     if type_to_current_hash is None:
         type_to_current_hash = get_component_hash_lookups_for_validation()
+    # Unknown catalog types are left to the Agent build, which names the unavailable tool.
+    catalog_nodes, _ = _tool_catalog_node_views(nodes, get_component_code_lookups_for_validation() or {})
     found = _find_code_execution_components(
-        nodes,
+        [*nodes, *catalog_nodes],
         _blocked_code_hashes(CODE_EXECUTION_COMPONENT_TYPES, type_to_current_hash=type_to_current_hash or {}),
     )
     if found:
@@ -2080,6 +2087,69 @@ def _collect_mcp_stdio_components(nodes: list[dict]) -> list[str]:
     return found
 
 
+def _tool_catalog_node_views(nodes: list, type_to_code: Mapping[str, str]) -> tuple[list[dict], list[str]]:
+    """Return each Agent Tool Catalog row as the node it builds, and labels of rows naming no server component.
+
+    A row runs the server's code for its ``component_type`` in tool mode, with its settings as field
+    values, so every node check applies to the view unchanged: aliases resolve through the same
+    type→code lookup the catalog build uses, and the hash checks see the code that will run.
+    Recurses into inlined nested flows, as the node checks do.
+    """
+    import copy
+
+    views: list[dict] = []
+    unresolved: list[str] = []
+    for node in nodes:
+        node_data = node.get("data") if isinstance(node, dict) else None
+        if not isinstance(node_data, dict) or not isinstance(node_info := node_data.get("node"), dict):
+            continue
+        node_id = node_data.get("id") or node.get("id", "unknown")
+        template = node_info.get("template")
+        for field_name, field in template.items() if isinstance(template, dict) else ():
+            # Match the name too: the Agent reads ``tool_catalog`` whatever type the stored field claims.
+            if not isinstance(field, dict) or "tool_catalog" not in (field_name, field.get("type")):
+                continue
+            rows = field.get("value")
+            for row in rows if isinstance(rows, list) else [None] if rows else []:
+                # A project's created tool has no registry type; the Agent build checks its stored code itself,
+                # and public runs never get one.
+                if isinstance(row, dict) and row.get("kind") == "created":
+                    continue
+                component_type = row.get("component_type") if isinstance(row, dict) else None
+                if (
+                    not isinstance(row, dict)
+                    or not isinstance(component_type, str)
+                    or component_type not in type_to_code
+                ):
+                    name = component_type if isinstance(component_type, str) and component_type else "malformed tool"
+                    unresolved.append(f"{name} ({node_id})")
+                    continue
+                code = type_to_code[component_type]
+                entry = _registry_entry_for_component_type(component_type) or {}
+                view_template = copy.deepcopy(dict(entry.get("template") or {}))
+                settings = row.get("settings")
+                for key, value in settings.items() if isinstance(settings, dict) else ():
+                    current = view_template.get(key)
+                    view_template[key] = {**(current if isinstance(current, dict) else {}), "value": value}
+                view_template["code"] = {"value": code}
+                view_id = f"{node_id}:{row.get('id')}"
+                label = row.get("label") or row.get("display_name") or component_type
+                view_info = {"display_name": label, "tool_mode": True, "template": view_template}
+                view = {"id": view_id, "data": {"id": view_id, "type": component_type, "node": view_info}}
+                # A row's settings can hold another Agent's catalog, which that Agent builds too.
+                nested_views, nested_unresolved = _tool_catalog_node_views([view], type_to_code)
+                views.extend([view, *nested_views])
+                unresolved.extend(nested_unresolved)
+        nested_flow = node_info.get("flow")
+        nested_data = nested_flow.get("data") if isinstance(nested_flow, dict) else None
+        nested_nodes = nested_data.get("nodes") if isinstance(nested_data, dict) else None
+        if isinstance(nested_nodes, list):
+            nested_views, nested_unresolved = _tool_catalog_node_views(nested_nodes, type_to_code)
+            views.extend(nested_views)
+            unresolved.extend(nested_unresolved)
+    return views, unresolved
+
+
 def _collect_dynamic_api_request_destinations(flow_data: dict, *, request_hashes: frozenset[str]) -> list[str]:
     """Find API Request destinations supplied by another node or a tool call."""
     from lfx.base.tools.constants import TOOL_OUTPUT_NAME
@@ -2189,6 +2259,23 @@ def validate_public_flow_no_code_execution(
     nodes = normalized_flow_data.get("nodes", [])
     if not isinstance(nodes, list) or not nodes:
         return
+
+    # Agent Tool Catalog rows build components without nodes; check each as the node it builds.
+    type_to_code = get_component_code_lookups_for_validation()
+    catalog_nodes, unresolved = _tool_catalog_node_views(nodes, type_to_code or {})
+    if unresolved and type_to_code is None:
+        raise CustomComponentValidationError(INITIALIZING_COMPONENT_TEMPLATES_MESSAGE)
+    if unresolved:
+        blocked_names = ", ".join(unresolved)
+        logger.warning(f"Public flow build blocked: unknown Agent tool components: {blocked_names}")
+        message = (
+            "Public flows cannot be built without authentication when an Agent's tools name a "
+            f"component this server doesn't have: {blocked_names}"
+        )
+        raise PublicFlowValidationError(message)
+    if catalog_nodes:
+        nodes = [*nodes, *catalog_nodes]
+        normalized_flow_data = {**normalized_flow_data, "nodes": nodes}
 
     code_execution = _collect_blocked_components(
         nodes,

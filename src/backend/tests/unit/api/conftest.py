@@ -1,9 +1,12 @@
-"""Storage fixtures shared by the v1 and v2 file upload tests."""
+"""Fixtures shared by the api tests: file upload storage spies and saved Agent flows."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from uuid import uuid4
 
 import pytest
+from langflow.services.database.models.flow.model import Flow
 from langflow.services.deps import get_storage_service
+from lfx.services.deps import session_scope
 
 
 @pytest.fixture(name="save_file_spy")
@@ -35,3 +38,31 @@ def save_file_spy_fixture(monkeypatch, files_client):  # noqa: ARG001
 
     monkeypatch.setattr(storage_service, "save_upload_stream", recording_save_upload_stream)
     return saved_file_names
+
+
+@pytest.fixture
+async def save_catalog_agent_flow(
+    client, created_api_key, logged_in_headers
+) -> AsyncIterator[Callable[[list[dict]], Awaitable[str]]]:
+    """Save a flow holding one real Agent node (``Agent-1``) with the given Tool Catalog rows; return its id."""
+    response = await client.get("api/v1/all", headers=logged_in_headers)
+    assert response.status_code == 200, response.text
+    agent = next(category["Agent"] for category in response.json().values() if "Agent" in category)
+    flow_ids = []
+
+    async def save(rows: list[dict]) -> str:
+        template = {**agent["template"], "tool_catalog": {**agent["template"]["tool_catalog"], "value": rows}}
+        node = {"id": "Agent-1", "type": "genericNode", "position": {"x": 0, "y": 0}}
+        node["data"] = {"id": "Agent-1", "type": "Agent", "node": {**agent, "template": template}}
+        flow_id = uuid4()
+        async with session_scope() as session:
+            data = {"nodes": [node], "edges": []}
+            session.add(Flow(id=flow_id, name=f"catalog-agent-{flow_id}", data=data, user_id=created_api_key.user_id))
+        flow_ids.append(flow_id)
+        return str(flow_id)
+
+    yield save
+    async with session_scope() as session:
+        for flow_id in flow_ids:
+            if flow := await session.get(Flow, flow_id):
+                await session.delete(flow)

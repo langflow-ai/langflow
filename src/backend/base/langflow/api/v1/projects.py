@@ -63,6 +63,12 @@ from langflow.api.v1.schemas.replacement_operations import (
     ProjectReplacementResult,
 )
 from langflow.api.v2.mcp import mcp_stdio_restricted_for_user
+from langflow.helpers.created_tools import (
+    deploy_created_tools,
+    is_created_tool,
+    not_created_tool_clause,
+    refuse_generic_write,
+)
 from langflow.initial_setup.constants import ASSISTANT_FOLDER_NAME, STARTER_FOLDER_NAME
 from langflow.services.audit import vocabulary as audit_vocab
 from langflow.services.audit.operations import (
@@ -130,6 +136,8 @@ from langflow.services.database.models.user.model import User
 from langflow.services.deletion_hooks import DeletionContext, run_post_deletion_after_commit, run_pre_deletion_hooks
 from langflow.services.deployment_artifacts import (
     EmptyProjectArtifactError,
+    ProjectArtifactCreatedToolError,
+    ProjectArtifactCreatedToolSecretError,
     ProjectArtifactError,
     ProjectArtifactLimitError,
     ProjectArtifactNotFoundError,
@@ -271,6 +279,13 @@ async def _new_project(
             requested_name=project.name,
         )
     )
+    # A created tool moves only with its project; refuse before anything is written.
+    listed_ids = [*(project.flows_list or []), *(project.components_list or [])]
+    if listed_ids:
+        # Scoped like the move below: another user's id is skipped there, so it must look unknown here too.
+        stmt = select(Flow).where(col(Flow.id).in_(listed_ids), Flow.user_id == current_user.id)
+        for listed in (await session.exec(stmt)).all():
+            refuse_generic_write(listed)
 
     new_project = Folder.model_validate(project, from_attributes=True)
     new_project.user_id = current_user.id
@@ -612,6 +627,18 @@ async def read_project_deployment_snapshot(
             detail=str(exc),
             headers={ERROR_CODE_HEADER: "snapshot_empty"},
         ) from exc
+    except ProjectArtifactCreatedToolSecretError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+            headers={ERROR_CODE_HEADER: "snapshot_created_tool_unsafe"},
+        ) from exc
+    except ProjectArtifactCreatedToolError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+            headers={ERROR_CODE_HEADER: "snapshot_created_tool_missing"},
+        ) from exc
     except ProjectArtifactError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -761,7 +788,8 @@ async def read_project(
 
         # Check if pagination is explicitly requested by the user (both page and size provided)
         if is_paginated:
-            stmt = select(Flow).where(Flow.folder_id == project_id)
+            # The project's created tools are listed by its tools API, not as flows.
+            stmt = select(Flow).where(Flow.folder_id == project_id, not_created_tool_clause())
             if not treat_as_shared:
                 stmt = stmt.where(Flow.user_id == current_user.id)
             elif visibility_scope is not None:
@@ -857,7 +885,9 @@ async def read_project(
         # in this GET handler would delete every hidden flow when the request
         # session commits.
         project_read = FolderReadWithFlows.model_validate(project, from_attributes=True)
-        project_read.flows = [_flow_read_for_caller(flow, current_user.id) for flow in visible_flows]
+        project_read.flows = [
+            _flow_read_for_caller(flow, current_user.id) for flow in visible_flows if not is_created_tool(flow)
+        ]
         return project_read  # noqa: TRY300 - conversion must happen while the ORM session is active
 
     except Exception as e:
@@ -1443,7 +1473,8 @@ async def _replace_project_operation_once(
             flow.folder_id = project_id
             flow.workspace_id = project.workspace_id
 
-        existing_flows_query = select(Flow).where(Flow.folder_id == project_id)
+        # The project's created tools aren't flows of the replacement set; leave them in place.
+        existing_flows_query = select(Flow).where(Flow.folder_id == project_id, not_created_tool_clause())
         if dialect == "postgresql":
             # Lock the project's current flow rows too, ordered by id for a
             # deterministic lock order. A concurrent insert or move into this
@@ -1480,6 +1511,8 @@ async def _replace_project_operation_once(
 
         if requested_ids:
             other_flows = list((await session.exec(select(Flow).where(Flow.id.in_(requested_ids)))).all())
+            for other in other_flows:
+                refuse_generic_write(other)
             if any(flow.id not in existing_by_id for flow in other_flows):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -1621,6 +1654,9 @@ async def _replace_project_operation_once(
             session.add(existing_flow)
         if updated_flows:
             await session.flush()
+
+        # Deployed flows carry their created tools; they become this project's tools before the flows that use them.
+        await deploy_created_tools(session, request_body.flows, user_id=project.user_id)
 
         result_flows: list[FlowRead] = []
         for flow in request_body.flows:

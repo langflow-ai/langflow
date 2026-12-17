@@ -75,6 +75,7 @@ from langflow.api.v1.flows_helpers import (
 from langflow.api.v1.mappers.deployments.sync import retry_flow_operation_on_deployment_guard
 from langflow.api.v1.schemas import FlowListCreate
 from langflow.api.v1.schemas.public_flows import PublicFlowRead
+from langflow.helpers.created_tools import import_created_tools, not_created_tool_clause, refuse_generic_write
 from langflow.initial_setup.constants import STARTER_FOLDER_NAME
 from langflow.services.audit import vocabulary as audit_vocab
 from langflow.services.audit.operations import (
@@ -522,6 +523,8 @@ async def read_flows(
         if remove_example_flows:
             stmt = stmt.where(Flow.folder_id != starter_folder_id)
 
+        # Created tools are Flow rows, but they belong to their project's tool list.
+        stmt = stmt.where(not_created_tool_clause())
         if components_only:
             stmt = stmt.where(Flow.is_component == True)  # noqa: E712
 
@@ -1222,6 +1225,7 @@ async def create_flows(
     # Validate the complete request before adding or flushing any rows. This
     # keeps a denial in a later item from partially applying an earlier item.
     for flow in flow_list.flows:
+        refuse_generic_write(tags=flow.tags, project_id=flow.folder_id)
         await _validate_new_flow_id(session, flow.id)
         _validate_catalog_policy_for_write(flow.data, snapshot=catalog_policy_snapshot)
         await persist_and_strip_mcp_secrets(flow.data, current_user.id, session, flow_id=flow.id)
@@ -1434,6 +1438,11 @@ async def upload_file(
             session,
             flow_id=None if flow.id in foreign_existing_ids else flow.id,
         )
+
+    # Exported flows carry the project tools their Agents use; add them to each destination project.
+    raw_flows = data.get("flows", [data])
+    for raw_flow, flow in zip(raw_flows, flow_list.flows, strict=True):
+        await import_created_tools(session, raw_flow=raw_flow, flow=flow, user_id=current_user.id)
 
     try:
         flow_reads: list[FlowRead] = []

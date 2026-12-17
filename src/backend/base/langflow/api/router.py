@@ -19,6 +19,7 @@ from langflow.api.v1 import (
     catalog_policy_router,
     chat_router,
     connections_router,
+    created_tools_router,
     endpoints_router,
     extensions_router,
     files_public_router,
@@ -109,6 +110,7 @@ def include_evals_routers(target_router: APIRouter) -> None:
 router_v1.include_router(flow_conflict_router)
 router_v1.include_router(chat_router)
 router_v1.include_router(connections_router)
+router_v1.include_router(created_tools_router)
 router_v1.include_router(integrations_router)
 router_v1.include_router(endpoints_router)
 router_v1.include_router(validate_router)

@@ -47,8 +47,23 @@ class BaseAuthService(Service, abc.ABC):
         tool_name: str,
         approval_actions: tuple[str, ...],
         metadata_configured: bool,
+        catalog_row_id: str | None = None,
+        created_tool_digest: str | None = None,
     ) -> None:
         """Recheck current tool settings when the host maintains saved flows."""
+
+    async def get_created_tool(
+        self,
+        *,
+        flow_id: str,
+        tool_id: str,
+        user_id: str | UUID | None,
+        principal: ExecutionPrincipal | None = None,
+    ) -> dict[str, Any] | None:
+        """Return the stored definition of a project's created tool for this run, or None when unavailable.
+
+        Standalone LFX stores no created tools, so its Agent reports every created row as unavailable.
+        """
 
     async def validate_execution_user(
         self,

@@ -180,18 +180,37 @@ def flow_has_blocking_pausing_node(graph: Graph) -> bool:
     """True when a non-pausable run of this graph would need to pause.
 
     Mirrors the v1 API guard's two HITL shapes: a Human Input wired to a downstream consumer
-    (an isolated one skips at runtime, so it is not blocking), or an agent tool carrying a
-    non-empty ``approval_actions``.
+    (an isolated one skips at runtime, so it is not blocking), or an approval-gated agent tool.
     """
     for vertex in graph.vertices:
         data = getattr(vertex, "data", None) or {}
         if data.get("type") == "HumanInput" and graph.successor_map.get(vertex.id):
             return True
-        template = ((data.get("node") or {}).get("template")) or {}
-        rows = (template.get("tools_metadata") or {}).get("value")
-        if isinstance(rows, list) and any(isinstance(row, dict) and row.get("approval_actions") for row in rows):
+        if template_requests_approval((data.get("node") or {}).get("template")):
             return True
     return False
+
+
+def template_requests_approval(template: object) -> bool:
+    """True if a node gates any tool action on approval: a wired Tool Mode row or an Agent Tool Catalog action.
+
+    Row and action status are ignored, so a switched-off tool still counts (fail closed).
+    """
+    if not isinstance(template, dict):
+        return False
+    actions = _field_rows(template, "tools_metadata")
+    for row in _field_rows(template, "tool_catalog"):
+        actions.extend(_dict_rows(row.get("actions")))
+    return any(action.get("approval_actions") for action in actions)
+
+
+def _field_rows(template: dict, field_name: str) -> list[dict]:
+    field = template.get(field_name)
+    return _dict_rows(field.get("value") if isinstance(field, dict) else None)
+
+
+def _dict_rows(rows: object) -> list[dict]:
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
 def raise_if_nested_hitl_unsupported(graph: Graph) -> None:

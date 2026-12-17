@@ -1387,10 +1387,18 @@ class AuthService(BaseAuthService):
         tool_name: str,
         approval_actions: tuple[str, ...],
         metadata_configured: bool,
+        catalog_row_id: str | None = None,
+        created_tool_digest: str | None = None,
     ) -> None:
-        """Refuse stale tool permissions before the captured callable executes."""
+        """Refuse stale tool permissions before the captured callable executes.
+
+        With ``catalog_row_id``, ``component_id`` is the Agent node and the tool's settings live in
+        that row of its ``tool_catalog`` field instead of a tool-mode node's ``tools_metadata``.
+        ``created_tool_digest`` is the run's snapshot of a created tool, compared with the one saved now.
+        """
         from lfx.graph.graph.utils import process_flow
 
+        from langflow.helpers.created_tools import current_created_tool_digest
         from langflow.services.database.models.flow.model import Flow
 
         def deny() -> NoReturn:
@@ -1407,13 +1415,31 @@ class AuthService(BaseAuthService):
                 deny()
             node = matches[0]
             node_info = (node.get("data") or {}).get("node") or {}
-            if node_info.get("tool_mode") is not True:
-                deny()
             template = node_info.get("template") or {}
-            field = template.get("tools_metadata")
-            if field is None and not metadata_configured:
-                return
-            rows = field.get("value") if isinstance(field, dict) else None
+            if catalog_row_id is not None:
+                catalog = (template.get("tool_catalog") or {}).get("value")
+                entries = [
+                    entry
+                    for entry in (catalog if isinstance(catalog, list) else [])
+                    if isinstance(entry, dict) and entry.get("id") == catalog_row_id
+                ]
+                if len(entries) != 1 or entries[0].get("status") is not True:
+                    deny()
+                created = entries[0].get("kind") == "created"
+                if created != (created_tool_digest is not None):
+                    deny()
+                if created and created_tool_digest != await current_created_tool_digest(
+                    session, flow=flow, tool_id=entries[0].get("tool_id")
+                ):
+                    deny()
+                rows = entries[0].get("actions")
+            else:
+                if node_info.get("tool_mode") is not True:
+                    deny()
+                field = template.get("tools_metadata")
+                if field is None and not metadata_configured:
+                    return
+                rows = field.get("value") if isinstance(field, dict) else None
             if not isinstance(rows, list):
                 deny()
             matches = [
@@ -1427,13 +1453,31 @@ class AuthService(BaseAuthService):
             if len(matches) != 1:
                 deny()
             row = matches[0]
-            if row.get("status", True) is not True:
+            # Wired rows saved before the status key count as ON; catalog actions without one are OFF.
+            if row.get("status", catalog_row_id is None) is not True:
                 deny()
-            if row.get("name") and row["name"] != tool_name:
+            # A created tool's name comes from its definition, which the digest already covers.
+            if created_tool_digest is None and row.get("name") and row["name"] != tool_name:
                 deny()
             actions = row.get("approval_actions") or []
             if actions and set(actions) != set(approval_actions):
                 deny()
+
+    async def get_created_tool(
+        self,
+        *,
+        flow_id: str,
+        tool_id: str,
+        user_id: str | UUID | None,
+        principal: ExecutionPrincipal | None = None,
+    ) -> dict | None:
+        """Fill in a ``kind: "created"`` Agent row from the definition saved in the running flow's project."""
+        from langflow.helpers.created_tools import load_created_tool_for_run
+
+        async with _runtime_validation_scope() as session:
+            return await load_created_tool_for_run(
+                session, flow_id=flow_id, tool_id=tool_id, user_id=user_id, principal=principal
+            )
 
     async def validate_execution_user(
         self,
