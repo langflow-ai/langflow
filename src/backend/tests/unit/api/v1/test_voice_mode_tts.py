@@ -93,6 +93,12 @@ def voice_turn(monkeypatch):
     ("flow_result", "transcript"),
     [
         (FLOW_RESULT, "should we meet at 3?  Read this question, too."),
+        (FLOW_RESULT, "Should we meet at 3? Read this question too."),
+        ("Great! Let's go.", "Great. Let's go."),
+        ("No more treatment.", "No, more treatment."),
+        ("No, more treatment.", "No more treatment."),
+        ("Ready? Yes... Go!", "Ready. Yes, go."),
+        ("**Result:** 3.5, as expected.", "Result 3.5 as expected."),
         ("The answer is “yes”…", "The answer is yes."),
         ("**Approved**", "Approved."),
         ("**Answer:** 2*3 is 6.", "Answer: 2*3 is 6."),
@@ -197,11 +203,14 @@ async def test_flow_tts_discards_audio_from_failed_or_changed_replies(voice_turn
         ("Measure 3' above ground", "Measure 3 above ground"),
         ("...", "?"),
         ("2 ** 3", "2 3"),
-        ("No more treatment.", "No, more treatment."),
-        ("No, more treatment.", "No more treatment."),
+        ("The value is 3.5.", "The value is 3,5."),
+        ("The value is 1,000.", "The value is 1 000."),
+        ("Meet at 9:30.", "Meet at 9 30."),
+        ("x != y", "x = y"),
+        ("Thanks, everyone!", "Thanks!"),
     ],
 )
-async def test_flow_tts_preserves_numbers_and_internal_punctuation(voice_turn, flow_result, transcript):
+async def test_flow_tts_rejects_changes_to_spoken_content(voice_turn, flow_result, transcript):
     voice_turn.flow_result.text = flow_result
     voice_turn.speech.recv.side_effect = [
         json.dumps({"type": "response.output_audio.delta", "delta": "AQA="}),
