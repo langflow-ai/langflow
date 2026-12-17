@@ -95,6 +95,28 @@ production retry mechanism for side effects.
 
 ## Qualification
 
+### Langflow 1.15.0 candidate
+
+Requalification on December 17, 2026 used the locked Langflow/LFX 1.15.0
+candidate at `4f92844fa344e02b46d95b1d6f3f9212826ea994`, with Runkite source
+`7ab44f24f24e64f15c13a3de45f246a03d314547`. The MCP Tools and Parser snapshots
+were refreshed from that candidate; all four component sources match its
+built-in code.
+
+Native cookie-session authentication, JSON import, saved-flow reload,
+Credential-global resolution and remote execution passed. The two intentional
+operations produced two managed runs and two worker assignments. Retained
+replay, conflicting input, terminal errors and credential replacement preserved
+the boundaries described below. The local fixture used the documented
+`127.0.0.1` host allowlist; SSRF protection remained enabled.
+
+The focused backend and starter checks passed: 60 tests, with four schema
+checks skipped for other starters without input components. The applicable
+pre-commit checks passed. This candidate qualification used backend APIs;
+the browser captures below remain from the original 1.14.0 qualification.
+
+### Langflow 1.14.0 original qualification
+
 Local qualification on December 3, 2026 used the locked Langflow/LFX 1.14.0
 candidate at `ea1180086118ebfc11c5ce26b1cfaeda7ee2f8da`, with the refresh fix
 above and a production frontend build. The test uploaded the actual template
@@ -125,10 +147,10 @@ probe remains supporting protocol evidence only.
 
 ## Local qualification screenshots
 
-Configured starter on the tested release candidate:
+Configured starter during the original Langflow 1.14.0 qualification:
 
 ![Runkite Specialist flow in the native Langflow editor](../static/img/runkite-specialist-template.jpg)
 
-Provider-free fixture reply in Playground:
+Provider-free fixture reply during the original Langflow 1.14.0 Playground qualification:
 
 ![Native Playground displaying the real specialist reply](../static/img/runkite-specialist-playground.jpg)
