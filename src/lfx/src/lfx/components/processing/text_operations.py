@@ -23,6 +23,33 @@ from lfx.schema.message import Message
 MARKDOWN_DELIMITER_CELL = re.compile(r":?-+:?")
 
 
+def split_table_row(line: str, separator: str) -> list[str]:
+    r"""Split one table row into cells, reading an escaped separator (``\|``) as cell text.
+
+    Separators at either end of the row are dropped, the same as ``line.strip(separator)``.
+    """
+    escaped = "\\" + separator
+    if not separator or escaped not in line:
+        return line.strip(separator).split(separator)
+    cells = [""]
+    index = 0
+    while index < len(line):
+        if line.startswith(escaped, index):
+            cells[-1] += separator
+            index += len(escaped)
+        elif line.startswith(separator, index):
+            cells.append("")
+            index += len(separator)
+        else:
+            cells[-1] += line[index]
+            index += 1
+    while len(cells) > 1 and not cells[0]:
+        cells.pop(0)
+    while len(cells) > 1 and not cells[-1]:
+        cells.pop()
+    return cells
+
+
 class TextOperations(Component):
     display_name = "Text Operations"
     description = "Perform various text processing operations including text-to-DataFrame conversion."
@@ -363,8 +390,7 @@ class TextOperations(Component):
         """Parse table lines into rows of cells."""
         rows = []
         for index, line in enumerate(lines):
-            cleaned_line = line.strip(separator)
-            cells = [cell.strip() for cell in cleaned_line.split(separator)]
+            cells = [cell.strip() for cell in split_table_row(line, separator)]
             # Skip the markdown delimiter row under the header instead of reading it as data.
             if has_header and index == 1 and all(MARKDOWN_DELIMITER_CELL.fullmatch(cell) for cell in cells):
                 continue
