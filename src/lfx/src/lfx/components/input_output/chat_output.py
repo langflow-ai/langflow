@@ -159,7 +159,8 @@ class ChatOutput(ChatComponent):
         message.flow_id = self.graph.flow_id if hasattr(self, "graph") else None
         message.properties.source = self._build_source(source_id, display_name, source)
 
-        had_id = message.has_id()
+        # Give the Playground a fresh delivery ID so it cannot replace an upstream history entry.
+        original_id = message.data.pop("id", None) if emit_ephemeral else None
         token = set_messages_persist(persist=False) if emit_ephemeral else None
         try:
             if message.session_id and (self.should_store_message or emit_ephemeral):
@@ -181,9 +182,12 @@ class ChatOutput(ChatComponent):
             if token is not None:
                 reset_messages_persist(token)
 
-        # A newly assigned ID is only needed to correlate the emitted events.
-        if emit_ephemeral and not had_id:
-            message.data.pop("id", None)
+        # Only the events use the delivery ID. Preserve the graph result's original identity.
+        if emit_ephemeral:
+            if original_id is None:
+                message.data.pop("id", None)
+            else:
+                message.data["id"] = original_id
 
         self.status = message
         return message

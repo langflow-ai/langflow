@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Generator, Iterator
 from typing import TYPE_CHECKING, Any, cast
 
 import yaml
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 
 from lfx.graph.schema import CHAT_COMPONENTS, RECORDS_COMPONENTS, InterfaceComponentTypes, ResultData
 from lfx.graph.utils import UnbuiltObject, log_vertex_build, rewrite_file_path
@@ -76,7 +76,7 @@ class ComponentVertex(Vertex):
 
     @staticmethod
     def _copy_stream_chunk(chunk: Any) -> Any:
-        return chunk.model_copy(deep=True) if isinstance(chunk, BaseMessageChunk) else chunk
+        return chunk.model_copy(deep=True) if isinstance(chunk, BaseMessage) else chunk
 
     async def _capture_shared_message_stream(self, stream: AsyncIterator | Iterator) -> tuple:
         if isinstance(stream, AsyncIterator):

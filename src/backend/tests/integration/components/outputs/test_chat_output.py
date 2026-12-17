@@ -4,7 +4,7 @@ from contextlib import closing, nullcontext
 from uuid import uuid4
 
 import pytest
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk
 from langflow.memory import aget_messages
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.deps import get_settings_service, session_scope
@@ -208,12 +208,13 @@ async def test_chat_output_emits_accumulated_stream_usage(active_user, store_mes
 
 @pytest.mark.parametrize("order", ["chat-first", "save-first", "siblings"])
 @pytest.mark.parametrize("stream_kind", ["sync", "async"])
-async def test_shared_stream_reaches_chat_and_save(active_user, tmp_path, monkeypatch, order, stream_kind):
+@pytest.mark.parametrize("chunk_type", [AIMessageChunk, AIMessage])
+async def test_shared_stream_reaches_chat_and_save(active_user, tmp_path, monkeypatch, order, stream_kind, chunk_type):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(get_settings_service().settings, "config_dir", tmp_path)
     chunks = [
-        AIMessageChunk(content="hello"),
-        AIMessageChunk(content=" world", usage_metadata={"input_tokens": 7, "output_tokens": 2, "total_tokens": 9}),
+        chunk_type(content="hello"),
+        chunk_type(content=" world", usage_metadata={"input_tokens": 7, "output_tokens": 2, "total_tokens": 9}),
     ]
     source_reads = []
     source_closed = []
@@ -363,11 +364,14 @@ async def test_shared_stream_source_failure_prevents_delivery(active_user, tmp_p
     assert "token" not in events
 
 
-async def test_stored_chat_output_accepts_an_ephemeral_chat_output_result(active_user):
+@pytest.mark.parametrize("store_first", [False, True])
+async def test_chained_chat_outputs_keep_ephemeral_events_separate_from_history(active_user, store_first):
     session_id = f"chained-chat-output-{uuid4()}"
     user_id = str(active_user.id)
-    upstream = ChatOutput(input_value="hello", should_store_message=False)
-    downstream = ChatOutput().set(input_value=upstream.message_response)
+    upstream = ChatOutput(input_value="hello", sender_name="First", should_store_message=store_first)
+    downstream = ChatOutput(sender_name="Second", should_store_message=not store_first).set(
+        input_value=upstream.message_response
+    )
     graph = Graph(upstream, downstream, flow_id=str(uuid4()), user_id=user_id)
     graph.session_id = session_id
     queue = asyncio.Queue()
@@ -379,16 +383,22 @@ async def test_stored_chat_output_accepts_an_ephemeral_chat_output_result(active
     first_result = graph.get_vertex(upstream.get_id()).built_object["message"]
     second_result = graph.get_vertex(downstream.get_id()).built_object["message"]
     assert first_result.text == second_result.text == "hello"
-    assert first_result.get_id() is None
     async with session_scope() as session:
         rows = (await session.exec(select(MessageTable).where(MessageTable.session_id == session_id))).all()
     assert len(rows) == 1
     events = [json.loads(queue.get_nowait()[1]) for _ in range(queue.qsize())]
     messages = [event["data"] for event in events if event["event"] == "add_message"]
     assert len(messages) == 2
-    assert messages[0]["id"]
+    assert [message["sender_name"] for message in messages] == ["First", "Second"]
+    assert all(message["id"] for message in messages)
     assert messages[0]["id"] != messages[1]["id"]
-    assert str(rows[0].id) == str(second_result.get_id()) == messages[1]["id"]
+    stored = messages[0] if store_first else messages[1]
+    assert rows[0].sender_name == stored["sender_name"]
+    assert str(rows[0].id) == str(second_result.get_id()) == stored["id"]
+    if store_first:
+        assert first_result.get_id() == second_result.get_id()
+    else:
+        assert first_result.get_id() is None
 
 
 @pytest.mark.parametrize(
@@ -459,8 +469,7 @@ async def test_ephemeral_chat_output_restores_persistence_scope(
 
     assert len(delivered) == 1
     assert delivered[0]["id"]
-    if incoming_id:
-        assert delivered[0]["id"] == incoming_id
+    assert delivered[0]["id"] != incoming_id
     assert input_value.model_dump() == original_input
 
 
