@@ -1,4 +1,4 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { BASE_URL_API } from "@/customization/config-constants";
 import { useWebhookEvents } from "../use-webhook-events";
 
@@ -46,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  jest.restoreAllMocks();
   if (originalEventSource) {
     Object.defineProperty(globalThis, "EventSource", originalEventSource);
   } else {
@@ -53,67 +54,122 @@ afterEach(() => {
   }
 });
 
-it.each<TestFlow | undefined>([
-  undefined,
-  { id: "flow" },
-  { id: "flow", data: null },
-  { id: "flow", data: {} },
-  { id: "flow", data: { nodes: [] } },
-])("does not subscribe before webhook nodes are available: %j", (flow) => {
-  currentFlow = flow;
+function setTabVisibility(state: DocumentVisibilityState) {
+  jest.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
 
-  renderHook(() => useWebhookEvents());
+describe("while the tab is in view", () => {
+  beforeEach(() => setTabVisibility("visible"));
 
-  expect(createEventSource).not.toHaveBeenCalled();
+  // An agent's API run of the flow shows on the canvas the person is looking at.
+  it("subscribes to any open flow, with or without a Webhook", () => {
+    currentFlow = { id: "flow", data: { nodes: [] } };
+
+    renderHook(() => useWebhookEvents());
+
+    expect(createEventSource).toHaveBeenCalledWith(
+      `${BASE_URL_API}webhook-events/flow`,
+      { withCredentials: true },
+    );
+  });
+
+  it("does not subscribe before a flow is open", () => {
+    renderHook(() => useWebhookEvents());
+
+    expect(createEventSource).not.toHaveBeenCalled();
+  });
+
+  it("lets go when the tab goes out of view and subscribes again on return", () => {
+    currentFlow = { id: "flow", data: { nodes: [] } };
+    renderHook(() => useWebhookEvents());
+
+    setTabVisibility("hidden");
+    expect(eventSource.close).toHaveBeenCalledTimes(1);
+
+    setTabVisibility("visible");
+    expect(createEventSource).toHaveBeenCalledTimes(2);
+  });
 });
 
-it.each<TestNode>([
-  { id: "InboundWebhookTrigger-1", data: { type: "InboundWebhookTrigger" } },
-  { id: "NotWebhook-1", data: { type: "ChatInput" } },
-  { id: "Webhook-1" },
-  { id: "Webhook-1", data: null },
-])("ignores a webhook-like node ID without a Webhook type: %j", (node) => {
-  currentFlow = { id: "flow", data: { nodes: [node] } };
+describe("while the tab is out of view", () => {
+  beforeEach(() => setTabVisibility("hidden"));
 
-  renderHook(() => useWebhookEvents());
+  it("keeps a Webhook flow subscribed", () => {
+    currentFlow = {
+      id: "flow",
+      data: { nodes: [{ id: "Webhook-1", data: { type: "Webhook" } }] },
+    };
 
-  expect(createEventSource).not.toHaveBeenCalled();
-});
+    renderHook(() => useWebhookEvents());
 
-it("subscribes to a Webhook component regardless of its node ID", () => {
-  currentFlow = {
-    id: "flow",
-    data: { nodes: [{ id: "custom-id", data: { type: "Webhook" } }] },
-  };
+    expect(createEventSource).toHaveBeenCalledTimes(1);
+  });
 
-  const { unmount } = renderHook(() => useWebhookEvents());
+  it.each<TestFlow | undefined>([
+    undefined,
+    { id: "flow" },
+    { id: "flow", data: null },
+    { id: "flow", data: {} },
+    { id: "flow", data: { nodes: [] } },
+  ])("does not subscribe before webhook nodes are available: %j", (flow) => {
+    currentFlow = flow;
 
-  expect(createEventSource).toHaveBeenCalledTimes(1);
-  expect(createEventSource).toHaveBeenCalledWith(
-    `${BASE_URL_API}webhook-events/flow`,
-    { withCredentials: true },
-  );
-  unmount();
-  expect(eventSource.close).toHaveBeenCalledTimes(1);
-});
+    renderHook(() => useWebhookEvents());
 
-it("closes the subscription when the last Webhook component is removed", () => {
-  const trigger = {
-    id: "InboundWebhookTrigger-1",
-    data: { type: "InboundWebhookTrigger" },
-  };
-  currentFlow = {
-    id: "flow",
-    data: {
-      nodes: [trigger, { id: "Webhook-1", data: { type: "Webhook" } }],
-    },
-  };
-  const { rerender } = renderHook(() => useWebhookEvents());
-  expect(createEventSource).toHaveBeenCalledTimes(1);
+    expect(createEventSource).not.toHaveBeenCalled();
+  });
 
-  currentFlow = { id: "flow", data: { nodes: [trigger] } };
-  rerender();
+  it.each<TestNode>([
+    { id: "InboundWebhookTrigger-1", data: { type: "InboundWebhookTrigger" } },
+    { id: "NotWebhook-1", data: { type: "ChatInput" } },
+    { id: "Webhook-1" },
+    { id: "Webhook-1", data: null },
+  ])("ignores a webhook-like node ID without a Webhook type: %j", (node) => {
+    currentFlow = { id: "flow", data: { nodes: [node] } };
 
-  expect(eventSource.close).toHaveBeenCalledTimes(1);
-  expect(createEventSource).toHaveBeenCalledTimes(1);
+    renderHook(() => useWebhookEvents());
+
+    expect(createEventSource).not.toHaveBeenCalled();
+  });
+
+  it("subscribes to a Webhook component regardless of its node ID", () => {
+    currentFlow = {
+      id: "flow",
+      data: { nodes: [{ id: "custom-id", data: { type: "Webhook" } }] },
+    };
+
+    const { unmount } = renderHook(() => useWebhookEvents());
+
+    expect(createEventSource).toHaveBeenCalledTimes(1);
+    expect(createEventSource).toHaveBeenCalledWith(
+      `${BASE_URL_API}webhook-events/flow`,
+      { withCredentials: true },
+    );
+    unmount();
+    expect(eventSource.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the subscription when the last Webhook component is removed", () => {
+    const trigger = {
+      id: "InboundWebhookTrigger-1",
+      data: { type: "InboundWebhookTrigger" },
+    };
+    currentFlow = {
+      id: "flow",
+      data: {
+        nodes: [trigger, { id: "Webhook-1", data: { type: "Webhook" } }],
+      },
+    };
+    const { rerender } = renderHook(() => useWebhookEvents());
+    expect(createEventSource).toHaveBeenCalledTimes(1);
+
+    currentFlow = { id: "flow", data: { nodes: [trigger] } };
+    rerender();
+
+    expect(eventSource.close).toHaveBeenCalledTimes(1);
+    expect(createEventSource).toHaveBeenCalledTimes(1);
+  });
 });

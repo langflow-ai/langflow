@@ -35,6 +35,15 @@ On any signed-in page, Langflow tells the person when an outside agent finished 
 
 Measured with `lfx-mcp`: with the flow list open, `create_flow_from_spec` showed the notice and the new flow in the list about 5 seconds later. An edit with no `notify_done` is announced 30 to 35 seconds later: 30 seconds of quiet plus the next poll.
 
+## Runs on the canvas
+
+When the flow's owner runs it through `POST /api/v1/run/{flow}`, as an agent's `run_flow` does, and the flow is open in a tab in view, the canvas shows the run as it shows a run started in the UI: each component turns to running, then to its duration or its error, and the build toast reports the result.
+
+- The flow page's `useWebhookEvents` subscribes to `GET /api/v1/webhook-events/{flow}` (SSE) while its tab is in view, and also while hidden when the flow has a Webhook component, as before. Each open stream holds one of the browser's connections, so a hidden tab without a Webhook lets go.
+- `/run` mirrors the run only when the caller owns the flow and the flow has a subscriber (`_shows_on_open_canvas`), so another caller's inputs and outputs never reach the owner's screen.
+- With `stream=true`, a `CanvasMirrorQueue` puts every event on the caller's stream unchanged and copies `build_start`, `end_vertex` and `build_end` to the SSE. The stream's `end` and `error` become the canvas verdict `{"run_id", "success"}`; the stream's own `end` carries the result, which the UI would read as a failure. Without streaming, the run gets a mirror-only event manager, and the route reports the verdict when the run returns or fails.
+- The SSE subscribers live in each worker's memory, as for webhooks. With several workers or replicas, a run that lands on another worker than the canvas's stream does not show.
+
 ## Open flows
 
 An agent can ask which flows the person has open in the UI, so "this flow" or "the flow on my screen" needs no guessing.

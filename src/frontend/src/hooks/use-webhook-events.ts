@@ -1,9 +1,10 @@
 /**
- * Hook for real-time webhook build events via Server-Sent Events (SSE).
- * Provides live build feedback when webhooks are triggered externally.
+ * Hook for real-time build events of runs started outside the canvas, via
+ * Server-Sent Events (SSE): webhook calls, and API runs by the flow's owner,
+ * such as an agent's run_flow.
  */
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BuildStatus } from "@/constants/enums";
 import { BASE_URL_API } from "@/customization/config-constants";
 import useAuthStore from "@/stores/authStore";
@@ -138,10 +139,13 @@ export function useWebhookEvents() {
     () => hasWebhookComponent(currentFlow),
     [currentFlow?.data?.nodes],
   );
+  const tabVisible = useTabVisible();
+  // A webhook can fire at any time; an API run only matters to a canvas in
+  // view, and each open stream holds one of the browser's few connections.
+  const listening = flowHasWebhook || tabVisible;
 
   useEffect(() => {
-    // Only connect if flow has a webhook component
-    if (!currentFlow?.id || !flowHasWebhook) {
+    if (!currentFlow?.id || !listening) {
       return;
     }
 
@@ -174,5 +178,17 @@ export function useWebhookEvents() {
         eventSourceRef.current = null;
       }
     };
-  }, [currentFlow?.id, currentFlow?.endpoint_name, apiKey, flowHasWebhook]);
+  }, [currentFlow?.id, currentFlow?.endpoint_name, apiKey, listening]);
+}
+
+function useTabVisible(): boolean {
+  const [visible, setVisible] = useState(
+    () => document.visibilityState === "visible",
+  );
+  useEffect(() => {
+    const onChange = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
 }

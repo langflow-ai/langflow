@@ -162,6 +162,7 @@ To connect an agent and create a flow on your Langflow server, follow these step
 
     If the flow is open in the Langflow UI, each edit appears on the canvas within a few seconds while the agent works, and the component the agent changed is outlined and labeled **Agent** for a moment.
     The canvas stays locked until the agent finishes.
+    When the agent runs the flow with `run_flow` while you have it open, the canvas shows each component running and its result, as for a run you start yourself.
     On any other page, Langflow shows a notice when the agent finishes its work on a flow, and the flow list shows a flow the agent created.
 
 The connected agent can also send the flow building task to Langflow Assistant by calling the `run_assistant` tool.

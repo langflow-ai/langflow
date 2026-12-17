@@ -251,6 +251,135 @@ test.describe("Flow Agent Events", () => {
         .toEqual([flowId, true]);
     },
   );
+  test(
+    "should show the owner's API run of the open flow on the canvas",
+    { tag: ["@release", "@api"] },
+    async ({ page }) => {
+      // Record when the canvas's run-event stream is live, so the run cannot
+      // start before the server knows the canvas is listening.
+      await page.addInitScript(() => {
+        const Native = window.EventSource;
+        window.EventSource = class extends Native {
+          constructor(url: string | URL, init?: EventSourceInit) {
+            super(url, init);
+            this.addEventListener("connected", () => {
+              (
+                window as unknown as { canvasListening: boolean }
+              ).canvasListening = true;
+            });
+          }
+        };
+      });
+      await awaitBootstrapTest(page, { skipModal: true });
+
+      // Chat Input to Chat Output from today's catalog, so the run never
+      // depends on component code frozen in an old flow file.
+      const created = await page.evaluate(async () => {
+        const catalog = await (
+          await fetch("/api/v1/all", { headers: {} })
+        ).json();
+        type CatalogEntry = {
+          outputs: { name: string; types: string[] }[];
+          template: { input_value: { input_types: string[]; type: string } };
+        };
+        const find = (type: string) =>
+          Object.values(catalog as Record<string, Record<string, CatalogEntry>>)
+            .map((category) => category[type])
+            .find(Boolean) as CatalogEntry;
+        const chatInput = find("ChatInput");
+        const chatOutput = find("ChatOutput");
+        const source = {
+          dataType: "ChatInput",
+          id: "ChatInput-agentrun",
+          name: chatInput.outputs[0].name,
+          output_types: chatInput.outputs[0].types,
+        };
+        const target = {
+          fieldName: "input_value",
+          id: "ChatOutput-agentrun",
+          inputTypes: chatOutput.template.input_value.input_types,
+          type: chatOutput.template.input_value.type,
+        };
+        const handle = (value: object) =>
+          JSON.stringify(value).replace(/"/g, "œ");
+        const data = {
+          nodes: [
+            {
+              id: source.id,
+              type: "genericNode",
+              position: { x: 0, y: 0 },
+              data: { id: source.id, type: "ChatInput", node: chatInput },
+            },
+            {
+              id: target.id,
+              type: "genericNode",
+              position: { x: 500, y: 0 },
+              data: { id: target.id, type: "ChatOutput", node: chatOutput },
+            },
+          ],
+          edges: [
+            {
+              id: `reactflow__edge-${source.id}${handle(source)}-${target.id}${handle(target)}`,
+              source: source.id,
+              target: target.id,
+              sourceHandle: handle(source),
+              targetHandle: handle(target),
+              data: { sourceHandle: source, targetHandle: target },
+            },
+          ],
+        };
+        const response = await fetch("/api/v1/flows/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: `Agent Run ${Date.now()}`, data }),
+        });
+        const key = await fetch("/api/v1/api_key/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "agent-run-e2e" }),
+        });
+        return {
+          id: (await response.json()).id as string,
+          apiKey: (await key.json()).api_key as string,
+        };
+      });
+
+      await page.goto(`/flow/${created.id}`);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                (window as unknown as { canvasListening?: boolean })
+                  .canvasListening === true,
+            ),
+          { timeout: 15000 },
+        )
+        .toBe(true);
+
+      // The run goes through the API with the owner's key, as an agent's run_flow does.
+      const status = await page.evaluate(
+        async ({ id, apiKey }: { id: string; apiKey: string }) =>
+          (
+            await fetch(`/api/v1/run/${id}?stream=true`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-api-key": apiKey,
+              },
+              body: JSON.stringify({ input_value: "hi from an agent" }),
+            })
+          ).status,
+        created,
+      );
+      expect(status).toBe(200);
+
+      await expect(page.getByTestId("node_duration_chat output")).toBeVisible({
+        timeout: 15000,
+      });
+    },
+  );
+
   test.describe("in the dark theme", () => {
     test.use({ colorScheme: "dark" });
 
