@@ -32,6 +32,8 @@ export type ConflictDraft = {
   baseData?: FlowType["data"];
   /** True when the scrubber cleared secret fields, so the restore can say so. */
   secretsCleared: boolean;
+  /** Paths of literal secrets that were present before the graph was scrubbed. */
+  redactedSecretFields?: { data: string[]; baseData: string[] };
 };
 
 // Comfortably above the largest flow measured (342 KB) and well under the point
@@ -40,16 +42,27 @@ const MAX_DRAFT_BYTES = 2_000_000;
 
 const key = (userId: string, flowId: string) => `lf_draft_${userId}_${flowId}`;
 
+const fieldPath = (path: string[], name: string): string =>
+  JSON.stringify([...path, name]);
+
 /** Scrub a draft-owned graph in place and report whether a secret was removed. */
-const scrubDraftData = (data: FlowType["data"] | undefined): boolean => {
+const scrubDraftData = (
+  data: FlowType["data"] | undefined,
+  redactedFields: string[],
+  parentPath: string[] = [],
+): boolean => {
   let secretsCleared = false;
   for (const node of data?.nodes ?? []) {
     if (node?.type !== "genericNode" || !node.data?.node) continue;
     const component = node.data.node;
+    const nodePath = [...parentPath, node.id];
     for (const [name, field] of Object.entries(component.template ?? {})) {
       // The variable picker sets this flag. A literal credential can also look like a variable name.
       if (isSecretEntry(field) && field.load_from_db !== true) {
-        if (field.value != null && field.value !== "") secretsCleared = true;
+        if (field.value != null && field.value !== "") {
+          redactedFields.push(fieldPath(nodePath, name));
+          secretsCleared = true;
+        }
         field.value = "";
         field.load_from_db = false;
       }
@@ -68,7 +81,9 @@ const scrubDraftData = (data: FlowType["data"] | undefined): boolean => {
         }
       }
     }
-    if (scrubDraftData(component.flow?.data)) secretsCleared = true;
+    if (scrubDraftData(component.flow?.data, redactedFields, nodePath)) {
+      secretsCleared = true;
+    }
   }
   return secretsCleared;
 };
@@ -86,10 +101,16 @@ export const saveConflictDraft = (
   if (!userId || !flow?.id || !Array.isArray(flow.data?.nodes)) return false;
   try {
     const data = cloneDeep(flow.data);
-    const secretsCleared = scrubDraftData(data);
+    const redactedSecretFields: NonNullable<
+      ConflictDraft["redactedSecretFields"]
+    > = {
+      data: [],
+      baseData: [],
+    };
+    const secretsCleared = scrubDraftData(data, redactedSecretFields.data);
     // Scrub both graphs so redaction does not appear as a change to the draft.
     const scrubbedBase = cloneDeep(baseData);
-    scrubDraftData(scrubbedBase);
+    scrubDraftData(scrubbedBase, redactedSecretFields.baseData);
     const draft: ConflictDraft = {
       flowId: flow.id,
       userId,
@@ -98,6 +119,7 @@ export const saveConflictDraft = (
       data,
       ...(scrubbedBase && { baseData: scrubbedBase }),
       secretsCleared,
+      redactedSecretFields,
     };
     const payload = JSON.stringify(draft);
     if (payload.length > MAX_DRAFT_BYTES) return false;
@@ -122,10 +144,21 @@ export const readConflictDraft = (
     if (draft.userId !== userId || draft.flowId !== flowId) return null;
     if (!Array.isArray(draft.data?.nodes)) return null;
     // Repair drafts stored before literal credentials were always cleared.
-    const secretsCleared = scrubDraftData(draft.data);
-    const baselineScrubbed = scrubDraftData(draft.baseData);
+    const redactedSecretFields = {
+      data: draft.redactedSecretFields?.data ?? [],
+      baseData: draft.redactedSecretFields?.baseData ?? [],
+    };
+    const secretsCleared = scrubDraftData(
+      draft.data,
+      redactedSecretFields.data,
+    );
+    const baselineScrubbed = scrubDraftData(
+      draft.baseData,
+      redactedSecretFields.baseData,
+    );
     if (secretsCleared || baselineScrubbed) {
       if (secretsCleared) draft.secretsCleared = true;
+      draft.redactedSecretFields = redactedSecretFields;
       try {
         localStorage.setItem(storageKey, JSON.stringify(draft));
       } catch {
@@ -136,6 +169,68 @@ export const readConflictDraft = (
   } catch {
     return null;
   }
+};
+
+const restoreSecretFields = (
+  data: FlowType["data"] | undefined,
+  savedData: FlowType["data"] | undefined,
+  redactedFields: Set<string>,
+  parentPath: string[] = [],
+): void => {
+  if (!Array.isArray(data?.nodes) || !Array.isArray(savedData?.nodes)) return;
+
+  const savedNodes = new Map(savedData.nodes.map((node) => [node.id, node]));
+  for (const node of data.nodes) {
+    if (node?.type !== "genericNode") continue;
+    const savedNode = savedNodes.get(node.id);
+    if (
+      savedNode?.type !== "genericNode" ||
+      node.data.type !== savedNode.data.type
+    ) {
+      continue;
+    }
+    const component = node.data.node;
+    const savedComponent = savedNode.data.node;
+    const nodePath = [...parentPath, node.id];
+    for (const [name, field] of Object.entries(component?.template ?? {})) {
+      const savedField = savedComponent?.template?.[name];
+      if (
+        isSecretEntry(field) &&
+        field.value === "" &&
+        field.load_from_db !== true &&
+        redactedFields.has(fieldPath(nodePath, name)) &&
+        savedField &&
+        isSecretEntry(savedField) &&
+        savedField.value != null &&
+        savedField.value !== ""
+      ) {
+        field.value = cloneDeep(savedField.value);
+        field.load_from_db = savedField.load_from_db;
+      }
+    }
+    restoreSecretFields(
+      component?.flow?.data,
+      savedComponent?.flow?.data,
+      redactedFields,
+      nodePath,
+    );
+  }
+};
+
+/** Recover saved credentials in memory for the canvas and its comparison base. */
+export const restoreDraftSecrets = (
+  draft: ConflictDraft,
+  savedFlow: FlowType | undefined,
+): Pick<ConflictDraft, "data" | "baseData"> => {
+  const data = cloneDeep(draft.data);
+  const baseData = cloneDeep(draft.baseData);
+  const redacted = draft.redactedSecretFields;
+  // A legacy blank may be an intentional clear. Restore only fields known to be scrubbed.
+  if (redacted && savedFlow?.id === draft.flowId) {
+    restoreSecretFields(data, savedFlow.data, new Set(redacted.data));
+    restoreSecretFields(baseData, savedFlow.data, new Set(redacted.baseData));
+  }
+  return { data, baseData };
 };
 
 export const clearConflictDraft = (

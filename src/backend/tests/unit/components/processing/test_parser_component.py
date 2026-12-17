@@ -335,6 +335,21 @@ class TestParserComponent(ComponentTestBaseWithoutClient):
         with pytest.raises(ValueError, match=r"Parser templates only support top-level field names\."):
             component.parse_combined_text()
 
+    @pytest.mark.parametrize(
+        ("pattern", "rejected"),
+        [("{customer[name]}", "{customer[name]}"), ("{text.upper}", "{text.upper}"), ("{id:{size[0]}}", "{size[0]}")],
+    )
+    def test_nested_field_error_names_the_field_and_how_to_fix_it(self, component_class, pattern, rejected):
+        data = Data(data={"customer": {"name": "Ana"}, "text": "hi", "id": 1, "size": [4]})
+        component = component_class(input_data=data, pattern=pattern)
+
+        with pytest.raises(ValueError, match="top-level field names") as raised:
+            component.parse_combined_text()
+
+        message = str(raised.value)
+        assert rejected in message
+        assert "Data Operations" in message
+
     def test_template_supports_conversions_and_nested_format_specs(self, component_class, template_input):
         component = component_class(
             input_data=template_input,

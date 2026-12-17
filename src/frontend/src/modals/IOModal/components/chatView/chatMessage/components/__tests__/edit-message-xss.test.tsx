@@ -29,7 +29,6 @@ jest.mock("react-markdown", () => {
 // for these tests). `rehype-sanitize` is deliberately NOT mocked: mocking it
 // makes `defaultSchema` undefined, which silently degrades
 // `markdownSanitizeSchema` for any test that reads it.
-jest.mock("rehype-mathjax/browser", () => ({}));
 jest.mock("rehype-raw", () => ({}));
 jest.mock("remark-gfm", () => ({}));
 

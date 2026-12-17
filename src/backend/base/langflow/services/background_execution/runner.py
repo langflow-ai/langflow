@@ -22,6 +22,7 @@ from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+from lfx.events.event_manager import is_non_fatal_error
 from lfx.log.logger import logger
 from lfx.workflow.adapters.langflow import WORKFLOW_OUTPUT_CAPTURE_EVENT, WORKFLOW_STOP_CHECKPOINT_EVENT
 
@@ -363,7 +364,7 @@ class JobRunner:
                     output_data = payload.get("data")
                     if isinstance(output_data, dict):
                         output_events.append(output_data)
-                if event_type == self._adapter.terminal_error_type:
+                if event_type == self._adapter.terminal_error_type and not is_non_fatal_error(payload.get("data")):
                     errored_payload = payload
             else:
                 await self._bus.publish(

@@ -206,9 +206,9 @@ async def _ensure_flow_action_or_404(
     flow = await authorized_or_owner_scoped(
         session,
         Flow,
-        id_column=Flow.id,
+        id_column=col(Flow.id),
         resource_id=flow_id,
-        owner_column=Flow.user_id,
+        owner_column=col(Flow.user_id),
         owner_id=user.id,
     )
     if flow is None:

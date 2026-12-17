@@ -8,7 +8,7 @@ Langflow is a visual workflow builder for AI-powered agents. It has a Python/Fas
 
 ## Prerequisites
 
-- **Python:** 3.11-3.14 (3.15 in preview)
+- **Python:** 3.11-3.14
 - **uv:** >=0.4 (Python package manager)
 - **Node.js:** >=20.19.0 (v22.12 LTS recommended)
 - **npm:** v10.9+
@@ -40,7 +40,10 @@ LFX_DEV=mistral,openai make backend       # Load only specific modules
 make format_backend    # Format Python (ruff)
 make format_frontend   # Format TypeScript (biome)
 make format            # Both
+make lint              # Type check Python (ty)
 ```
+
+CI runs `make lint`, which fails on any ty diagnostic not recorded in `ty-baseline.json`. Fix new diagnostics instead of recording them. When ty flags a SQLModel comparison inside `delete()`, `update()`, or `join()`, wrap the column in `col()`. After fixing recorded diagnostics, run `make lint_baseline` once `make lint` passes, so the file only shrinks.
 
 ### Testing
 ```bash
@@ -251,6 +254,6 @@ A pull request that touches any file under `docs/` flags the docs team. That not
 To preview the published site:
 ```bash
 cd docs
-yarn install
-yarn start        # Dev server on port 3000 (prompts for 3001 if 3000 is in use)
+npm install
+npm run start     # Dev server on port 3000 (prompts for 3001 if 3000 is in use)
 ```

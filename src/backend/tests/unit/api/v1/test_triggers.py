@@ -228,6 +228,28 @@ async def test_test_and_replay_write_linked_ledger_rows(
     assert len(events.json()) == 3
 
 
+@pytest.mark.parametrize(
+    ("request_body", "delivery"),
+    [
+        ({}, {"order": 42}),
+        ({"payload": {"provider": "webhook", "delivery": {"order": 17}, "test": False}}, {"order": 17}),
+    ],
+)
+async def test_inbound_webhook_test_event_has_the_delivery_envelope(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    flow,
+    request_body: dict,
+    delivery: dict,
+) -> None:
+    created = await _create(client, logged_in_headers, flow.id, kind="inbound_webhook", config={})
+
+    fired = await client.post(f"api/v1/triggers/{created['id']}/test", json=request_body, headers=logged_in_headers)
+
+    assert fired.status_code == 202, fired.text
+    assert fired.json()["payload"] == {"provider": "webhook", "delivery": delivery, "test": True}
+
+
 async def test_replaying_an_event_from_another_trigger_is_404(
     client: AsyncClient,
     logged_in_headers: dict[str, str],

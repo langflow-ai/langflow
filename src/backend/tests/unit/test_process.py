@@ -727,6 +727,7 @@ def test_apply_tweaks_smart_transform_blocks_instruction_allows_data():
 def test_apply_tweaks_mcp_field_type():
     """Test that MCP field types are handled correctly with dict values."""
     from langflow.processing.process import apply_tweaks
+    from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
 
     # Create a node with an MCP field type
     node = {
@@ -752,10 +753,11 @@ def test_apply_tweaks_mcp_field_type():
 
     apply_tweaks(node, node_tweaks)
 
-    # Verify MCP field was set directly (not merged)
+    # Verify MCP field was set directly (not merged), and marked as coming from a tweak
     assert node["data"]["node"]["template"]["mcp_server"]["value"] == {
         "name": "new_server",
         "config": {"url": "http://example.com"},
+        MCP_SERVER_SET_BY_TWEAK: True,
     }
 
     # Verify other parameter was also modified

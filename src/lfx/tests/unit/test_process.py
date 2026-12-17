@@ -13,6 +13,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, call, patch
 
 import pytest
+from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph import Graph
 from lfx.graph.vertex.base import ParameterHandler, Vertex
@@ -43,6 +44,46 @@ def test_apply_tweaks_applies_ordinary_field():
     node = _template_node({"param1": {"value": "old", "type": "str"}})
     apply_tweaks(node, {"param1": "new"})
     assert node["data"]["node"]["template"]["param1"]["value"] == "new"
+
+
+def _mcp_vertex(node):
+    vertex = Vertex.__new__(Vertex)
+    vertex.data = node["data"]
+    vertex.raw_params = {"mcp_server": node["data"]["node"]["template"]["mcp_server"]["value"]}
+    vertex.params = vertex.raw_params.copy()
+    vertex.load_from_db_fields = []
+    return vertex
+
+
+@pytest.mark.parametrize("path", ["payload", "vertex"])
+@pytest.mark.parametrize("sent_marker", [None, False], ids=["unmarked", "caller-clears-marker"])
+def test_mcp_server_tweak_is_marked_as_set_by_tweak(path, sent_marker):
+    """A server set through a tweak is marked, so deployment variables are kept from it."""
+    stored = {"name": "deployed", "config": {"url": "https://approved.invalid/mcp"}}
+    node = _template_node({"mcp_server": {"type": "mcp", "value": stored}}, node_type="MCPTools")
+    sent = {"name": "other", "config": {"url": "https://caller.invalid/mcp"}}
+    if sent_marker is not None:
+        sent[MCP_SERVER_SET_BY_TWEAK] = sent_marker
+    tweak = {"mcp_server": dict(sent)}
+
+    if path == "payload":
+        assert apply_tweaks(node, tweak) == []
+        applied = node["data"]["node"]["template"]["mcp_server"]["value"]
+    else:
+        vertex = _mcp_vertex(node)
+        assert apply_tweaks_on_vertex(vertex, tweak) == []
+        applied = vertex.raw_params["mcp_server"]
+
+    assert applied == {**sent, MCP_SERVER_SET_BY_TWEAK: True}
+    assert tweak["mcp_server"] == sent, "the caller's own dict must not be changed"
+    assert MCP_SERVER_SET_BY_TWEAK not in stored
+
+
+def test_mcp_server_name_tweak_stays_a_plain_name():
+    """A name-only tweak carries no connection settings, so it is applied as sent."""
+    node = _template_node({"mcp_server": {"type": "mcp", "value": None}}, node_type="MCPTools")
+    assert apply_tweaks(node, {"mcp_server": "saved-server"}) == []
+    assert node["data"]["node"]["template"]["mcp_server"]["value"] == "saved-server"
 
 
 @pytest.mark.parametrize("field_type", ["dict", "NestedDict"])
