@@ -16,7 +16,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from lfx.base.agents.events import process_agent_events
 from lfx.components.models_and_agents.agent_helpers.graph_event_adapter import adapt_graph_events_to_executor_shape
-from lfx.components.models_and_agents.agent_helpers.in_run_compaction_middleware import InRunCompactionMiddleware
+from lfx.components.models_and_agents.agent_helpers.in_run_compaction_middleware import (
+    COMPACTION_PROMPT,
+    InRunCompactionMiddleware,
+)
 from lfx.schema.message import Message
 
 WINDOW = 2_000  # compact at 1,600 tokens, keep 500
@@ -313,7 +316,7 @@ class CodeKeepingChat(FakeMessagesListChatModel):
     """A summary model that keeps every page code it reads, as a real summary keeps key values."""
 
     async def _agenerate(self, messages, *_args, **_kwargs):
-        codes = dict.fromkeys(re.findall(r"CODE-\d+", str(messages)))
+        codes = dict.fromkeys(re.findall(r"CODE-\d+|LEDGER-\d+-[A-Z]+", str(messages)))
         facts = "\n".join(f"- {code}" for code in codes)
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=f"Known facts:\n{facts}"))])
 
@@ -342,6 +345,115 @@ async def test_should_keep_every_page_read_in_the_run_when_it_compacts_more_than
     assert len({m.content for call in main.calls for m in call if _compacted([m])}) >= 2  # compacted twice or more
     sent = str(main.calls[-1])
     assert [code for code in (f"CODE-{i:02d}" for i in range(1, 13)) if code not in sent] == []
+
+
+async def test_should_summarize_all_of_a_message_larger_than_a_summary_part():
+    # A message larger than the room of a part is split over two parts, not cut, so its middle is summarized too.
+    summarizer = RecordingChat(responses=[AIMessage(content=SUMMARY)], prompts=[])
+    agent = create_agent(
+        model=_main_model([AIMessage(content="done")]),
+        tools=[read_page],
+        middleware=[InRunCompactionMiddleware(summarizer, WINDOW)],
+    )
+    upload = "UPLOAD-HEAD " + "h" * 2_200 + " UPLOAD-MIDDLE " + "h" * 2_200 + " UPLOAD-TAIL"
+
+    await agent.ainvoke({"messages": [("user", upload), ("ai", "noted"), ("user", "read the pages " + "r" * 1_600)]})
+
+    sent = " ".join(str(p) for p in summarizer.prompts)
+    assert all(marker in sent for marker in ("UPLOAD-HEAD", "UPLOAD-MIDDLE", "UPLOAD-TAIL"))
+
+
+@tool
+def read_ledger(page: int) -> str:
+    """Return one page of a ledger: digits and commas, with a marker in the middle."""
+    rows = "1234,5678,9012,3456\n" * 48
+    return f"LEDGER-{page}-HEAD\n{rows}LEDGER-{page}-MIDDLE\n{rows}LEDGER-{page}-TAIL"
+
+
+async def test_should_summarize_all_of_a_tool_result_larger_than_a_summary_part():
+    pages = [_call("read_ledger", {"page": i}, f"call_{i}") for i in range(3)]
+    summarizer = RecordingChat(responses=[AIMessage(content=SUMMARY)], prompts=[])
+    agent = create_agent(
+        model=ToolCapableFakeChat(responses=[*pages, AIMessage(content="done")]),
+        tools=[read_ledger],
+        middleware=[InRunCompactionMiddleware(summarizer, WINDOW)],
+    )
+
+    await agent.ainvoke({"messages": [("user", "sum the ledger " + "r" * 1_600)]})
+
+    sent = " ".join(str(p) for p in summarizer.prompts)
+    assert all(f"LEDGER-0-{part}" in sent for part in ("HEAD", "MIDDLE", "TAIL"))
+
+
+async def test_should_summarize_an_earlier_user_turn_whole_when_the_current_request_stays():
+    # The current request fits the kept share, so only the earlier turn is summarized. That turn leaves the run,
+    # so it is not cut like the request, which the run keeps word for word.
+    summarizer = RecordingChat(responses=[AIMessage(content=SUMMARY)], prompts=[])
+    agent = create_agent(
+        model=ToolCapableFakeChat(responses=[AIMessage(content="done")]),
+        tools=[read_page],
+        middleware=[InRunCompactionMiddleware(summarizer, WINDOW)],
+    )
+    earlier = "EARLIER-HEAD " + "h" * 2_300 + " EARLIER-MIDDLE " + "h" * 2_300 + " EARLIER-TAIL"
+    request = "list the codes " + "r" * 1_800
+
+    state = await agent.ainvoke({"messages": [("user", earlier), ("ai", "noted"), ("user", request)]})
+
+    assert summarizer.prompts
+    assert "EARLIER-MIDDLE" in " ".join(str(p) for p in summarizer.prompts)
+    assert request in [m.content for m in state["messages"]]
+
+
+class FailingSecondCallChat(CodeKeepingChat):
+    """A summary model whose second call fails, as a provider error or a timeout would."""
+
+    calls: int = 0
+
+    async def _agenerate(self, messages, *args, **kwargs):
+        self.calls += 1
+        if self.calls == 2:
+            msg = "provider down"
+            raise RuntimeError(msg)
+        return await super()._agenerate(messages, *args, **kwargs)
+
+
+async def test_should_keep_the_summarized_parts_when_a_later_part_fails():
+    # The first part is summarized, then the second summary call fails. The run keeps that summary and the
+    # messages of the failed part as they are, so it shrinks and loses nothing.
+    pages = [_call("read_ledger", {"page": i}, f"call_{i}") for i in range(4)]
+    main = RecordingToolChat(responses=[*pages, AIMessage(content="done")], calls=[])
+    agent = create_agent(
+        model=main,
+        tools=[read_ledger],
+        middleware=[InRunCompactionMiddleware(FailingSecondCallChat(responses=[]), WINDOW)],
+    )
+
+    state = await agent.ainvoke({"messages": [("user", "sum the ledger")]})
+
+    assert state["messages"][-1].content == "done"
+    assert _compacted(state["messages"])
+    sent = str(main.calls[-1])
+    assert all(f"LEDGER-{i}-HEAD" in sent for i in range(4))
+    assert len(str(main.calls[-1])) < len(str(max(main.calls, key=lambda c: len(str(c)))))
+
+
+@pytest.mark.parametrize("share", [0.5, 0.7])
+async def test_should_keep_the_summary_input_under_its_limit_when_the_request_is_large(share):
+    summarizer = RecordingChat(responses=[AIMessage(content=SUMMARY)], prompts=[])
+    agent = create_agent(
+        model=_main_model([AIMessage(content="done")]),
+        tools=[read_page],
+        middleware=[InRunCompactionMiddleware(summarizer, WINDOW)],
+    )
+    request = "find the error in this log: " + "z" * int(WINDOW * share * 4) + " LOG-END"
+
+    state = await agent.ainvoke({"messages": [("user", request)]})
+
+    assert state["messages"][-1].content == "done"
+    assert state["messages"][0].content == request  # the run keeps the request word for word
+    template = len(COMPACTION_PROMPT.format(messages="")) // 4
+    assert all(len(str(p)) // 4 - template <= WINDOW * 0.6 * 1.1 for p in summarizer.prompts)
+    assert all("LOG-END" in str(p) for p in summarizer.prompts)  # the request is cut in the middle
 
 
 async def test_should_count_the_compaction_call_in_the_run_token_usage():
