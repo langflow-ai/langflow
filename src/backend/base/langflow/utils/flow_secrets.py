@@ -881,6 +881,9 @@ def _strip_template_field_value(
         # deployment target can re-resolve the credential it provisions under
         # that name. The owner lookup keeps an unverified name out of the package.
         value = field.get("value")
+        if value in (None, ""):
+            # Nothing bound and nothing to hide; leave the shape alone, as the password branch below does.
+            return
         if not isinstance(value, (dict, list)):
             if _check_variable_reference(value, known_variable_names, required_field):
                 variable_references.add(value)
@@ -1027,6 +1030,9 @@ def _strip_catalog_settings_in_place(
         listed = row.get("settings_load_from_db")
         for name, value in settings.items():
             if value in (None, ""):
+                if value == "":
+                    # Nothing to hide; restored after the name-based scrub so a strict capture sees no change.
+                    kept.append((settings, name, value))
                 continue
             if variable_references is not None and isinstance(listed, list) and name in listed:
                 location = f"{required_field}, tool '{row.get('id')}', setting '{name}'" if required_field else None

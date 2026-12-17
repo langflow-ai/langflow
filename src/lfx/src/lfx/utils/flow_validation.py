@@ -2111,6 +2111,10 @@ def _tool_catalog_node_views(nodes: list, type_to_code: Mapping[str, str]) -> tu
                 continue
             rows = field.get("value")
             for row in rows if isinstance(rows, list) else [None] if rows else []:
+                # A project's created tool has no registry type; the Agent build checks its stored code itself,
+                # and public runs never get one.
+                if isinstance(row, dict) and row.get("kind") == "created":
+                    continue
                 component_type = row.get("component_type") if isinstance(row, dict) else None
                 if (
                     not isinstance(row, dict)

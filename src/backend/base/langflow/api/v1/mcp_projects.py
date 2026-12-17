@@ -82,6 +82,7 @@ from langflow.api.v1.schemas import (
     MCPProjectUpdateRequest,
     MCPSettings,
 )
+from langflow.helpers.created_tools import not_created_tool_clause
 from langflow.schema.project_auth import stored_project_auth_type
 from langflow.services.audit import vocabulary as audit_vocab
 from langflow.services.audit.operations import (
@@ -755,7 +756,9 @@ async def update_project_mcp_settings(
                 auth_settings_updated = True
 
             # Query flows in the project
-            flows = (await session.exec(select(Flow).where(Flow.folder_id == project_id))).all()
+            # Created tools are renamed only through the project's tools API, which checks the name.
+            flows_query = select(Flow).where(Flow.folder_id == project_id, not_created_tool_clause())
+            flows = (await session.exec(flows_query)).all()
             flows_to_update = {x.id: x for x in request.settings}
 
             updated_flows = []

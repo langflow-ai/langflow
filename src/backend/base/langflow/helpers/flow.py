@@ -89,6 +89,8 @@ async def _list_flows_in_flow_folder(
     if not flow_id:
         msg = "Flow ID is required"
         raise ValueError(msg)
+    from langflow.helpers.created_tools import not_created_tool_clause
+
     try:
         async with session_scope() as session:
             uuid_user_id = UUID(user_id) if isinstance(user_id, str) else user_id
@@ -103,6 +105,7 @@ async def _list_flows_in_flow_folder(
                 .where(flow_.user_id == uuid_user_id)
                 .where(Flow.user_id == uuid_user_id)
                 .where(Flow.id != uuid_flow_id)
+                .where(not_created_tool_clause())
             )
             if a2a_only:
                 stmt = stmt.where(Flow.a2a_enabled == True)  # noqa: E712

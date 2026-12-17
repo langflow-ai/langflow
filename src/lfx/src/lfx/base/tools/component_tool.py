@@ -87,7 +87,9 @@ class ComponentStructuredTool(StructuredTool):
         if not graph.flow_id or not graph.runs_stored_flow:
             return
         # Only catalog calls pass the row id, so auth services without the parameter keep serving wired tools.
-        catalog_kwargs = {"catalog_row_id": catalog_row_id} if catalog_row_id else {}
+        catalog_kwargs: dict[str, str] = {"catalog_row_id": catalog_row_id} if catalog_row_id else {}
+        if digest := getattr(component, "_created_tool_digest", None):
+            catalog_kwargs["created_tool_digest"] = digest
         try:
             await auth.validate_tool_call(
                 flow_id=str(graph.source_flow_id or graph.flow_id),
@@ -101,6 +103,15 @@ class ComponentStructuredTool(StructuredTool):
         except Exception as exc:
             msg = "Tool settings changed or are unavailable. Start a new run before calling this tool."
             raise ToolException(msg) from exc
+
+    @override
+    def _to_args_and_kwargs(self, tool_input: str | dict, tool_call_id: str | None) -> tuple[tuple, dict]:
+        # The schema hides a created tool's fixed fields, and pydantic would silently drop one the model sends anyway.
+        fixed = getattr(self._component, "_created_tool_fixed_fields", ())
+        if isinstance(tool_input, dict) and (sent := sorted(set(fixed) & tool_input.keys())):
+            msg = f"{sent[0]} is fixed for this tool and can't be set."
+            raise ToolException(msg)
+        return super()._to_args_and_kwargs(tool_input, tool_call_id)
 
     @staticmethod
     def _content_and_artifact(content: Any) -> tuple[Any, Any | None]:

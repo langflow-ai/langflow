@@ -23,6 +23,7 @@ from lfx.integrations.models import ConnectionRef
 from pydantic import ValidationError
 from sqlmodel import col, select
 
+from langflow.helpers.created_tools import CREATED_TOOL_TAG, created_rows, tool_copy
 from langflow.services.auth.mcp_encryption import decrypt_mcp_config
 from langflow.services.authorization import (
     FlowAction,
@@ -110,6 +111,14 @@ class ProjectArtifactVariableBindingError(ProjectArtifactError):
 
 class ProjectArtifactNotFoundError(ProjectArtifactError):
     """Raised when the requested project is not visible to the caller."""
+
+
+class ProjectArtifactCreatedToolError(ProjectArtifactError):
+    """A flow uses a created tool the project no longer has; the message names both."""
+
+
+class ProjectArtifactCreatedToolSecretError(ProjectArtifactCreatedToolError):
+    """A created tool a flow uses holds a value a deploy can't carry; the message names both."""
 
 
 class ProjectArtifactLimitError(ProjectArtifactError):
@@ -2315,6 +2324,65 @@ async def build_project_artifact(
     return artifact
 
 
+_NormalizedFlow = tuple[
+    dict[str, Any],
+    tuple[str, ...],
+    tuple[ProjectArtifactRequiredConnection, ...],
+    _ModelRequirements,
+    _McpRequirements,
+]
+
+
+def _with_created_tools(
+    snapshot: _FlowSnapshot,
+    flow: _NormalizedFlow,
+    created_tools: Mapping[str, _FlowSnapshot],
+    normalize: Callable[[_FlowSnapshot], _NormalizedFlow],
+    scrubbed_tools: dict[str, _NormalizedFlow],
+) -> _NormalizedFlow:
+    """Embed a scrubbed copy of every switched-on created tool the flow uses, and add the tool's requirements.
+
+    The serving side saves the copies as the deployed project's tools, so the deployment keeps the tool as it
+    was at deploy time. Only a used tool is scrubbed (once, into ``scrubbed_tools``), so an unused one with a
+    literal secret doesn't block the deploy.
+    """
+    scrubbed, variables, connections, models, mcp = flow
+    data = scrubbed.get("data")
+    copies: dict[str, dict[str, Any]] = {}
+    for row in created_rows(data if isinstance(data, dict) else None):
+        tool_id = str(row.get("tool_id"))
+        if not row.get("status") or tool_id in copies:
+            continue
+        label = row.get("label") or tool_id
+        if tool_id not in created_tools:
+            msg = (
+                f'Flow "{snapshot.name}" uses the tool "{label}", which no longer exists in this project. '
+                "Remove it from the Agent or recreate it, then deploy again."
+            )
+            raise ProjectArtifactCreatedToolError(msg)
+        if tool_id not in scrubbed_tools:
+            try:
+                scrubbed_tools[tool_id] = normalize(created_tools[tool_id])
+            except ProjectArtifactError as exc:
+                msg = (
+                    f'Flow "{snapshot.name}" uses the tool "{label}", which holds a value a deploy can\'t carry. '
+                    "Bind its secret fields to a global variable, save the tool, then deploy again."
+                )
+                raise ProjectArtifactCreatedToolSecretError(msg) from exc
+        tool = scrubbed_tools[tool_id]
+        tool_payload = tool[0]
+        copies[tool_id] = tool_copy(
+            tool_id, tool_payload.get("action_name"), tool_payload.get("action_description"), tool_payload["data"]
+        )
+        variables = tuple(sorted({*variables, *tool[1]}))
+        connections = (*connections, *(c for c in tool[2] if c not in connections))
+        models = _ModelRequirements.merged([models, tool[3]])
+        mcp = _McpRequirements.merged([mcp, tool[4]])
+    if copies and isinstance(data, dict):
+        data["created_tools"] = list(copies.values())
+    return scrubbed, variables, connections, models, mcp
+
+
 def _build_deployment_snapshot_flows(
     snapshots: tuple[_FlowSnapshot, ...],
     *,
@@ -2355,7 +2423,19 @@ def _build_deployment_snapshot_flows(
         _literal_mcp_variable_names(snapshots, registered_mcp_servers) if variable_kinds is not None else frozenset()
     )
     expanded_size = initial_expanded_bytes
+    normalize = partial(
+        _normalized_flow_data,
+        strict_secret_safety=True,
+        keep_mcp_config=True,
+        known_variable_names=known_variable_names,
+        registered_mcp_servers=registered_mcp_servers,
+    )
+    # A created tool ships inside each flow that uses it, not as a flow of its own.
+    created_tools = {str(s.flow_id): s for s in snapshots if CREATED_TOOL_TAG in (s.payload.get("tags") or [])}
+    scrubbed_tools: dict[str, _NormalizedFlow] = {}
     for snapshot in snapshots:
+        if str(snapshot.flow_id) in created_tools:
+            continue
         _json_string_size(snapshot.name)
         (
             scrubbed,
@@ -2363,13 +2443,7 @@ def _build_deployment_snapshot_flows(
             required_connections,
             flow_model_requirements,
             flow_mcp_requirements,
-        ) = _normalized_flow_data(
-            snapshot,
-            strict_secret_safety=True,
-            keep_mcp_config=True,
-            known_variable_names=known_variable_names,
-            registered_mcp_servers=registered_mcp_servers,
-        )
+        ) = _with_created_tools(snapshot, normalize(snapshot), created_tools, normalize, scrubbed_tools)
         content_size = len(canonical_json_bytes(scrubbed))
         if content_size > limits.max_flow_bytes:
             msg = (
@@ -2502,6 +2576,10 @@ async def build_project_deployment_snapshot(
         project_description=prepared.project_description,
     )
 
+    if not flows:
+        # The project's created tools only ship inside flows, so a project of tools alone has nothing to deploy.
+        msg = "project has no flows to package"
+        raise EmptyProjectArtifactError(msg)
     variable_declarations = _merge_variable_declarations(flow.required_variable_declarations for flow in flows)
     return ProjectDeploymentSnapshot(
         project_id=prepared.project_id,

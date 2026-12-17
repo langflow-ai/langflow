@@ -400,10 +400,22 @@ def test_preserving_scrub_keeps_and_collects_variable_references() -> None:
     assert variable_references == {"OPENAI_API_KEY", "MY_INTERNAL_API_URL"}
 
 
+@pytest.mark.parametrize("value", ["", None])
+def test_preserving_scrub_leaves_an_empty_bound_value_unchanged(value) -> None:
+    """A bound field with no variable chosen holds nothing; a strict deploy capture must see no change."""
+    flow_data = _flow_data({"api_key": {"name": "api_key", "password": True, "load_from_db": True, "value": value}})
+    variable_references: set[str] = set()
+
+    strip_secret_field_values_in_place(flow_data, variable_references=variable_references, known_variable_names=set())
+
+    assert _template(flow_data)["api_key"]["value"] == value
+    assert variable_references == set()
+
+
 def test_preserving_scrub_nulls_values_that_do_not_look_like_references() -> None:
     """A mislabelled load_from_db field must not smuggle a raw secret through."""
+    # An empty value is left as it is (nothing to hide); see the test below.
     invalid_values = [
-        "",
         "   ",
         "a" * 257,
         "line\nbreak",

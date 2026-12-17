@@ -29,6 +29,7 @@ from langflow.api.utils import (
     strip_flow_secrets,
 )
 from langflow.api.v1.flow_conflict import claim_version_token
+from langflow.helpers.created_tools import embed_created_tools, refuse_generic_write
 from langflow.services.audit import vocabulary as audit_vocab
 from langflow.services.audit.operations import stage_flow_succeeded
 from langflow.services.authorization.fetch import authorized_or_owner_scoped
@@ -522,6 +523,7 @@ async def _new_flow(
         reconcile_triggers: Reconcile trigger rows after saving the flow.
         update_webhook: Recompute the webhook flag from the saved flow data.
     """
+    refuse_generic_write(tags=flow.tags, project_id=flow.folder_id)
     try:
         effective_id = flow_id if flow_id is not None else flow.id
         await _validate_new_flow_id(session, effective_id)
@@ -694,6 +696,7 @@ async def _update_existing_flow(
     without the override a locked flow's own (unchanged) name would look
     changed against that interim value.
     """
+    refuse_generic_write(existing_flow, flow.tags)
     await lock_flow_for_update(session, existing_flow)
 
     settings_service = get_settings_service()
@@ -885,6 +888,7 @@ async def _patch_flow(
     silently move the flow into the actor's folder or write into the actor's
     fs namespace; the actor cannot change ownership-bound state at all.
     """
+    refuse_generic_write(db_flow)
     await lock_flow_for_update(session, db_flow)
 
     settings_service = get_settings_service()
@@ -1066,6 +1070,9 @@ async def _build_flows_download_response(
         )
         for flow in flows
     ]
+    for flow, flow_dict in zip(flows, normalised_flows, strict=True):
+        names = owner_variable_names if flow.user_id == caller_id else frozenset()
+        await embed_created_tools(session, flow, flow_dict, known_variable_names=names)
 
     if len(normalised_flows) > 1:
         zip_stream = io.BytesIO()

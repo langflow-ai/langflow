@@ -78,8 +78,15 @@ class AuthServiceProtocol(Protocol):
         approval_actions: tuple[str, ...],
         metadata_configured: bool,
         catalog_row_id: str | None = None,
+        created_tool_digest: str | None = None,
     ) -> None:
         """Recheck current host tool settings before execution."""
+        ...
+
+    async def get_created_tool(
+        self, *, flow_id: str, tool_id: str, user_id: str | UUID | None, principal: Any = None
+    ) -> dict[str, Any] | None:
+        """Return a project's created tool definition for this run, or None when unavailable."""
         ...
 
     async def validate_execution_user(
