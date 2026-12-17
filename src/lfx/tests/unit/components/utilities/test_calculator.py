@@ -38,6 +38,24 @@ def test_familiar_results_stay_readable(expression, expected):
     assert _evaluate(expression) == {"result": expected}
 
 
+@pytest.mark.parametrize(
+    "expression",
+    ["2 ** 10000", "9 ** 9 ** 9", "10 ** 5000"],
+)
+def test_integer_results_beyond_the_budget_are_rejected(expression):
+    """Exponentiation is bounded before an oversized integer result is allocated."""
+    assert _evaluate(expression) == {
+        "error": "Invalid expression: Result exceeds the 10000-bit limit",
+        "input": expression,
+    }
+
+
+def test_integer_results_within_the_budget_stay_exact():
+    """Exact arithmetic still works for every result that fits the budget."""
+    assert _evaluate("2 ** 1000")["result"] == str(2**1000)
+    assert _evaluate("10 ** 100")["result"] == "1" + "0" * 100
+
+
 def test_format_number_keeps_float_and_integer_results_apart():
     """The formatter is the single place that decides how a number is printed."""
     assert format_number(123456789000000000000) == "123456789000000000000"

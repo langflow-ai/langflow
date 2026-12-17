@@ -7,6 +7,26 @@ from lfx.inputs.inputs import MessageTextInput
 from lfx.io import Output
 from lfx.schema.data import Data
 
+MAX_INT_BITS = 10_000
+
+
+def ensure_result_within_budget(value):
+    """Reject integer results that would allocate an excessive number of bits."""
+    if isinstance(value, int) and value.bit_length() > MAX_INT_BITS:
+        msg = f"Result exceeds the {MAX_INT_BITS}-bit limit"
+        raise OverflowError(msg)
+    return value
+
+
+def pow_within_budget(base, exponent):
+    """Guard integer exponentiation before allocating the result."""
+    if isinstance(base, int) and isinstance(exponent, int) and exponent > 0 and abs(base) > 1:
+        lower_bound_bits = (abs(base).bit_length() - 1) * exponent + 1
+        if lower_bound_bits > MAX_INT_BITS:
+            msg = f"Result exceeds the {MAX_INT_BITS}-bit limit"
+            raise OverflowError(msg)
+    return ensure_result_within_budget(base**exponent)
+
 
 def format_number(value: float) -> str:
     """Render an arithmetic result without dropping its significant digits.
@@ -72,7 +92,9 @@ class CalculatorComponent(Component):
 
             left = self._eval_expr(node.left)
             right = self._eval_expr(node.right)
-            return self.OPERATORS[op_type](left, right)
+            if op_type is ast.Pow:
+                return pow_within_budget(left, right)
+            return ensure_result_within_budget(self.OPERATORS[op_type](left, right))
 
         error_msg = f"Unsupported operation or expression type: {type(node).__name__}"
         raise TypeError(error_msg)

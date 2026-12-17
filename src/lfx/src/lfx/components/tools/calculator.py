@@ -5,7 +5,11 @@ from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field
 
 from lfx.base.langchain_utilities.model import LCToolComponent
-from lfx.components.utilities.calculator_core import format_number
+from lfx.components.utilities.calculator_core import (
+    ensure_result_within_budget,
+    format_number,
+    pow_within_budget,
+)
 from lfx.field_typing import Tool
 from lfx.inputs.inputs import MessageTextInput
 from lfx.log.logger import logger
@@ -51,7 +55,9 @@ class CalculatorToolComponent(LCToolComponent):
         if isinstance(node, ast.BinOp):
             left_val = self._eval_expr(node.left)
             right_val = self._eval_expr(node.right)
-            return self.operators[type(node.op)](left_val, right_val)
+            if isinstance(node.op, ast.Pow):
+                return pow_within_budget(left_val, right_val)
+            return ensure_result_within_budget(self.operators[type(node.op)](left_val, right_val))
         if isinstance(node, ast.UnaryOp):
             operand_val = self._eval_expr(node.operand)
             return self.operators[type(node.op)](operand_val)
