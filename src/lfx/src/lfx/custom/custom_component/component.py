@@ -2549,8 +2549,8 @@ class Component(CustomComponent):
 
     async def _send_message_event(self, message: Message, id_: str | None = None, category: str | None = None) -> None:
         if hasattr(self, "_event_manager") and self._event_manager:
-            # Use full model_dump() to include all Message fields (content_blocks, properties, etc.)
-            data_dict = message.model_dump()
+            # Serializing the private stream in data would consume it during the first partial event.
+            data_dict = message.model_dump(exclude={"data": {"_text_stream"}})
 
             # The message ID is stored in message.data["id"], which ends up in data_dict["data"]["id"]
             # But the frontend expects it at data_dict["id"], so we need to copy it to the top level

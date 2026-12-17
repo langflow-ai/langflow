@@ -7,6 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from lfx.base.io.chat import ChatComponent
 from lfx.helpers.data import safe_convert
 from lfx.inputs.inputs import BoolInput, DropdownInput, HandleInput, MessageTextInput
+from lfx.memory.flow_context import reset_messages_persist, set_messages_persist
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
@@ -138,11 +139,17 @@ class ChatOutput(ChatComponent):
         message.flow_id = self.graph.flow_id if hasattr(self, "graph") else None
         message.properties.source = self._build_source(source_id, display_name, source)
 
-        # Store message if needed
         if message.session_id and self.should_store_message:
             stored_message = await self.send_message(message)
             self.message.value = stored_message
             message = stored_message
+        elif message.session_id and getattr(self, "_event_manager", None) is not None:
+            # Dispatch the message without writing it to chat history or assigning an ID to the input.
+            token = set_messages_persist(persist=False)
+            try:
+                message = await self.send_message(message.model_copy(update={"data": message.data.copy()}))
+            finally:
+                reset_messages_persist(token)
 
         # Set accumulated token usage from all upstream LLM vertices.
         # This must happen AFTER send_message() because streaming captures
