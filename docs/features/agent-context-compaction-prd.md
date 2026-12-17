@@ -178,6 +178,11 @@ newest step alone pass the kept 25%, for example a step that reads 12 large page
 each result is cut to its share of that 25%, head and tail kept, so every result still
 reaches the model (LE-3489-13).
 
+Summary input over its 60% limit is summarized in parts, oldest first. Each part holds the
+current request and starts with the summary of the parts before it. No message is dropped
+from the summary input, including the summary of an earlier compaction, so a run that reads
+many pages one at a time keeps the facts of its first pages (LE-3489).
+
 The in-run summary is not stored. It covers tool calls and tool results, which the
 message table does not hold as history. When the model window is unknown, in-run
 compaction is off and the tool result cap still applies.

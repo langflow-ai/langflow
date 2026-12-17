@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from unittest.mock import patch
 
+import pytest
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -136,7 +139,7 @@ async def test_should_keep_the_current_request_when_the_run_has_earlier_turns():
     assert _compacted(messages)
     assert messages[0].content == "read the pages"  # the request of this turn, not the oldest turn
     assert messages[1].additional_kwargs.get("lc_source") == "summarization"
-    # The summary input is trimmed to fit, and it still holds the request.
+    # The summary input is split into parts to fit, and each part holds the request.
     assert all("read the pages" in str(prompt) for prompt in summarizer.prompts)
 
 
@@ -306,6 +309,41 @@ async def test_should_compact_dense_tool_output_before_it_passes_the_window():
     assert state["messages"][-1].content == "done"
 
 
+class CodeKeepingChat(FakeMessagesListChatModel):
+    """A summary model that keeps every page code it reads, as a real summary keeps key values."""
+
+    async def _agenerate(self, messages, *_args, **_kwargs):
+        codes = dict.fromkeys(re.findall(r"CODE-\d+", str(messages)))
+        facts = "\n".join(f"- {code}" for code in codes)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=f"Known facts:\n{facts}"))])
+
+
+NUMBER_LINE = "4821 9930 1177 6402 5513\n"
+PROSE_LINE = "The annual report shows that sales grew in every region of the country this year.\n"
+
+
+@pytest.mark.parametrize(("line", "chars"), [(NUMBER_LINE, 600), (PROSE_LINE, 1_100)], ids=["numbers", "prose"])
+async def test_should_keep_every_page_read_in_the_run_when_it_compacts_more_than_once(line, chars):
+    # LE-3489: a run reads 12 pages one at a time and compacts twice. The summary input must hold every page
+    # and the earlier summary, or the model answers about the first pages from nothing.
+    @tool
+    def read_report(page: int) -> str:
+        """Return one page of a long report."""
+        return f"CODE-{page:02d}\n" + line * (chars // len(line) + 1)
+
+    pages = [_call("read_report", {"page": i}, f"call_{i}") for i in range(1, 13)]
+    main = RecordingToolChat(responses=[*pages, AIMessage(content="done")], calls=[])
+    summarizer = CodeKeepingChat(responses=[])
+    agent = create_agent(model=main, tools=[read_report], middleware=[InRunCompactionMiddleware(summarizer, WINDOW)])
+
+    state = await agent.ainvoke({"messages": [("user", "read pages 1 to 12, then list every code")]})
+
+    assert state["messages"][-1].content == "done"
+    assert len({m.content for call in main.calls for m in call if _compacted([m])}) >= 2  # compacted twice or more
+    sent = str(main.calls[-1])
+    assert [code for code in (f"CODE-{i:02d}" for i in range(1, 13)) if code not in sent] == []
+
+
 async def test_should_count_the_compaction_call_in_the_run_token_usage():
     from lfx.base.agents.token_callback import TokenUsageCallbackHandler
 
@@ -324,5 +362,6 @@ async def test_should_count_the_compaction_call_in_the_run_token_usage():
     usage = TokenUsageCallbackHandler()
     await agent.ainvoke({"messages": [("user", "read the pages")]}, config={"callbacks": [usage]})
 
-    # Five answer calls of 10 input tokens, plus the 1,000 of the summary call.
-    assert usage.get_usage().input_tokens == 5 * 10 + 1_000
+    # Five answer calls of 10 input tokens, plus 1,000 for each summary call. The summary input passes its limit,
+    # so it is summarized in two parts.
+    assert usage.get_usage().input_tokens == 5 * 10 + 2 * 1_000

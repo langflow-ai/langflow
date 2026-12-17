@@ -7,8 +7,10 @@ LangChain's `SummarizationMiddleware` with six changes:
   60% to the summary call.
 - A failed summary call leaves the messages as they are. The parent class replaces them with an error
   text, which loses the run's context.
-- The summary input keeps the current request and the newest messages that fit. The parent trims to
-  start on a human message, and a tool loop has only one, so its trim can come back empty.
+- The summary input keeps the current request. Input past 60% of the window is summarized in parts, oldest
+  first, and each part starts with the summary of the parts before it, so no message and no earlier summary is
+  dropped. The parent trims to start on a human message, and a tool loop has only one, so its trim can come back
+  empty.
 - The current request stays word for word before the summary, so the run keeps the exact request,
   such as the reply format. It is the newest user message: in Auto mode, the notes and the chat
   history come before it.
@@ -144,11 +146,7 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         total = self.token_counter(results)
         if not results or total <= self._keep_tokens:
             return None
-        cut = [
-            ToolResultCapMiddleware(max(1, estimate_tokens(_text(m.content)) * self._keep_tokens // total))._cap(m)  # noqa: SLF001
-            for m in results
-        ]
-        return [*messages[: len(messages) - len(results)], *cut]
+        return [*messages[: len(messages) - len(results)], *(_cut(m, self._keep_tokens, total) for m in results)]
 
     async def _fit_only(self, fitted: list[Any], start: float) -> dict[str, Any]:
         """Replace the newest tool results with their cut copies, by id, when no summary was needed after the cut."""
@@ -187,15 +185,48 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         return [m for m in messages if id(m) in selected]
 
     async def _acreate_summary(self, messages_to_summarize: list[Any]) -> str:
-        """Like the parent, but raise on failure instead of returning an error text as the summary."""
+        """Like the parent, but raise on failure instead of returning an error text as the summary.
+
+        Input past the summary limit is summarized in parts, oldest first. Each part holds the current request in
+        its place and starts with the summary of the parts before it, so every message reaches the summary.
+        """
         await self._emit("running")
-        trimmed = self._trim_messages_for_summary(messages_to_summarize)
-        if not trimmed:
-            msg = "nothing to summarize after trimming"
+        if not messages_to_summarize:
+            msg = "nothing to summarize"
             raise ValueError(msg)
+        request = _current_request(messages_to_summarize)
+        head = [] if request is None else [request]
+        before = next((i for i, m in enumerate(messages_to_summarize) if m is request), 0)
+        pending = [m for m in messages_to_summarize if m is not request]
+        carried: list[Any] = []
+        while True:
+            taken, pending = self._take_part(pending, self.token_counter([*carried, *head]))
+            summary = await self._summarize([*carried, *taken[:before], *head, *taken[before:]])
+            if not pending:
+                return summary
+            carried, before = self._build_new_messages(summary), 0
+
+    def _take_part(self, pending: list[Any], used: int) -> tuple[list[Any], list[Any]]:
+        """The oldest `pending` messages that fit the summary input after `used` tokens, and the messages left.
+
+        A part takes at least one message, a tool result cut to the room, so the parts always move on. The room is
+        at least half the limit, so a large request cannot turn one summary into a call for each message.
+        """
+        limit = self.trim_tokens_to_summarize
+        if limit is None:
+            return pending, []
+        room = max(limit - used, limit // 2)
+        size = 0
+        for index, message in enumerate(pending):
+            size += self.token_counter([message])
+            if size > room:
+                return ([_cut(message, room, size)], pending[1:]) if index == 0 else (pending[:index], pending[index:])
+        return pending, []
+
+    async def _summarize(self, messages: list[Any]) -> str:
         response = await asyncio.wait_for(
             self.model.ainvoke(
-                self.summary_prompt.format(messages=get_buffer_string(trimmed, format="xml")).rstrip(),
+                self.summary_prompt.format(messages=get_buffer_string(messages, format="xml")).rstrip(),
                 config={"metadata": {"lc_source": "summarization"}},
             ),
             FOLD_TIMEOUT_SECONDS,
@@ -218,6 +249,11 @@ def _text(content: Any) -> str:
             if isinstance(b, str) or (isinstance(b, dict) and isinstance(b.get("text"), str))
         )
     return ""
+
+
+def _cut(message: Any, tokens: int, total: int) -> Any:
+    """A tool result cut to its share of `tokens`, by its size in `total`. Other messages pass as they are."""
+    return ToolResultCapMiddleware(max(1, estimate_tokens(_text(message.content)) * tokens // total))._cap(message)  # noqa: SLF001
 
 
 def _dense_extra(messages: list[Any]) -> int:
