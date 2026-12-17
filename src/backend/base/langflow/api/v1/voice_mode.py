@@ -2,11 +2,11 @@ import asyncio
 import base64
 import json
 import os
+import re
 import time
 import traceback
 import uuid
 from collections import defaultdict
-from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from functools import lru_cache, partial
@@ -49,7 +49,13 @@ from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_variable_service
 from langflow.services.model_provider_policy_scope import scoped_model_provider_policy_for_flow
-from langflow.utils.voice_utils import BYTES_PER_24K_FRAME, SAMPLE_RATE_24K, VAD_SAMPLE_RATE_16K, resample_24k_to_16k
+from langflow.utils.voice_utils import (
+    BYTES_PER_24K_FRAME,
+    BYTES_PER_SAMPLE,
+    SAMPLE_RATE_24K,
+    VAD_SAMPLE_RATE_16K,
+    resample_24k_to_16k,
+)
 
 router = APIRouter(prefix="/voice", tags=["Voice"], include_in_schema=False)
 
@@ -58,7 +64,10 @@ SILENCE_THRESHOLD = 0.1
 PREFIX_PADDING_MS = 100
 SILENCE_DURATION_MS = 300
 AUDIO_SAMPLE_THRESHOLD = 100
-OPENAI_SPEECH_TIMEOUT_SECONDS = 30
+OPENAI_SPEECH_TIMEOUT_SECONDS = 120
+# Limit each reply to three minutes of mono PCM16 before encoding it for the browser.
+OPENAI_SPEECH_MAX_BYTES = 180 * SAMPLE_RATE_24K * BYTES_PER_SAMPLE
+VOICE_IO_TIMEOUT_SECONDS = 30
 OPENAI_PCM_FORMAT = {"type": "audio/pcm", "rate": SAMPLE_RATE_24K}
 SESSION_INSTRUCTIONS = """
 Your instructions will be divided into three mutually exclusive sections: "Permanent", "Default", and "Additional".
@@ -256,10 +265,13 @@ def get_tts_config(session_id: str, *, user_id: UUID) -> TTSConfig:
     return tts_config_cache[cache_key]
 
 
-async def _stream_openai_speech(
-    *, text: str, voice: str, headers: dict[str, str], client_send: Callable[[dict], None]
-) -> None:
-    """Read one flow result aloud without adding it to the microphone session."""
+def _speech_tokens(text: str) -> list[str]:
+    """Ignore case, spacing and sentence punctuation but keep signs and decimal separators."""
+    return re.findall(r"\w+|[.,:](?=\d)|[^\w\s.,!?:;]", text.casefold())
+
+
+async def _openai_speech_event(*, text: str, voice: str, headers: dict[str, str]) -> dict:
+    """Release audio only after the full reply succeeds and its transcript matches the flow."""
     # Realtime locks the voice after the first audio output. A fresh connection
     # lets the user change voices between turns and keeps prior turns out of the prompt.
     url = "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini"
@@ -276,26 +288,43 @@ async def _stream_openai_speech(
             "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}],
         },
     }
+    audio = bytearray()
+    transcript = None
     try:
-        async with websockets.connect(url, additional_headers=headers) as speech_ws:
+        async with (
+            asyncio.timeout(OPENAI_SPEECH_TIMEOUT_SECONDS),
+            websockets.connect(url, additional_headers=headers) as speech_ws,
+        ):
             await speech_ws.send(json.dumps(request))
-            sent_audio = False
             while True:
-                async with asyncio.timeout(OPENAI_SPEECH_TIMEOUT_SECONDS):
+                async with asyncio.timeout(VOICE_IO_TIMEOUT_SECONDS):
                     event = json.loads(await speech_ws.recv())
-                if event["type"] == "response.output_audio.delta" and event.get("delta"):
-                    client_send({"type": "response.audio.delta", "delta": event["delta"]})
-                    sent_audio = True
+                if event["type"] == "response.output_audio.delta":
+                    chunk = base64.b64decode(event["delta"], validate=True)
+                    if len(audio) + len(chunk) > OPENAI_SPEECH_MAX_BYTES:
+                        break
+                    audio.extend(chunk)
+                elif event["type"] == "response.output_audio_transcript.done":
+                    if transcript is not None:
+                        break
+                    transcript = event["transcript"]
                 elif event["type"] == "response.done":
-                    if sent_audio and event["response"]["status"] == "completed":
-                        return
+                    if (
+                        event["response"]["status"] == "completed"
+                        and audio
+                        and len(audio) % BYTES_PER_SAMPLE == 0
+                        and isinstance(transcript, str)
+                        and transcript.strip()
+                        and _speech_tokens(transcript) == _speech_tokens(text)
+                    ):
+                        return {"type": "response.audio.delta", "delta": base64.b64encode(audio).decode("ascii")}
                     break
                 elif event["type"] == "error":
                     break
     except (OSError, WebSocketException, ValueError, KeyError, TypeError) as exc:
         await logger.awarning(f"OpenAI speech stream failed ({type(exc).__name__})")
 
-    client_send({"type": "error", "error": {"message": "OpenAI speech generation failed."}})
+    return {"type": "error", "error": {"message": "OpenAI speech generation failed."}}
 
 
 async def add_message_to_db(message, session, flow_id, session_id, sender, sender_name):
@@ -1269,40 +1298,18 @@ async def flow_tts_websocket(
     try:
         await client_websocket.accept()
 
-        openai_send_q: asyncio.Queue[dict] = asyncio.Queue()
-        client_send_q: asyncio.Queue[dict] = asyncio.Queue()
-
         log_event = create_event_logger()
 
-        async def openai_writer():
-            while True:
-                msg = await openai_send_q.get()
-                if msg is None:
-                    break
-                await openai_ws.send(json.dumps(msg))
-                log_event(msg, LF_TO_OPENAI)
+        # Each direction has one writer. Await delivery so a slow peer cannot build up a queue of audio.
+        async def openai_send(payload):
+            async with asyncio.timeout(VOICE_IO_TIMEOUT_SECONDS):
+                await openai_ws.send(json.dumps(payload))
+            log_event(payload, LF_TO_OPENAI)
 
-        async def client_writer():
-            while True:
-                msg = await client_send_q.get()
-                if msg is None:
-                    break
-                await client_websocket.send_text(json.dumps(msg))
-                log_event(msg, LF_TO_CLIENT)
-
-        def openai_send(payload):
-            openai_send_q.put_nowait(payload)
-
-        def client_send(payload):
-            client_send_q.put_nowait(payload)
-
-        async def close():
-            openai_send_q.put_nowait(None)
-            client_send_q.put_nowait(None)
-            await openai_writer_task
-            await client_writer_task
-            await client_websocket.close()
-            await openai_ws.close()
+        async def client_send(payload):
+            async with asyncio.timeout(VOICE_IO_TIMEOUT_SECONDS):
+                await client_websocket.send_text(json.dumps(payload))
+            log_event(payload, LF_TO_CLIENT)
 
         current_user: User = await get_current_user_for_websocket(client_websocket, session)
         try:
@@ -1331,12 +1338,7 @@ async def flow_tts_websocket(
 
         tts_config = get_tts_config(session_id, user_id=current_user.id)
         async with websockets.connect(url, additional_headers=headers) as openai_ws:
-            openai_writer_task = asyncio.create_task(openai_writer())
-            client_writer_task = asyncio.create_task(client_writer())
-
-            tts_realtime_session = tts_config.get_session_dict()
-
-            openai_send(tts_realtime_session)
+            await openai_send(tts_config.get_session_dict())
 
             async def forward_to_openai() -> None:
                 try:
@@ -1348,9 +1350,9 @@ async def flow_tts_websocket(
                             if not base64_data:
                                 continue
                             out_event = {"type": "input_audio_buffer.append", "audio": base64_data}
-                            openai_send(out_event)
+                            await openai_send(out_event)
                         elif event.get("type") == "input_audio_buffer.commit":
-                            openai_send(event)
+                            await openai_send(event)
                         elif event.get("type") == "langflow.elevenlabs.config":
                             await logger.ainfo(f"langflow.elevenlabs.config {event}")
                             tts_config.use_elevenlabs = event["enabled"]
@@ -1370,7 +1372,7 @@ async def flow_tts_websocket(
                     while True:
                         data = await openai_ws.recv()
                         event = json.loads(data)
-                        client_send(event)
+                        await client_send(event)
                         if event.get("type") == "conversation.item.input_audio_transcription.completed":
                             transcript = event.get("transcript")
                             if transcript is not None and transcript != "":
@@ -1389,7 +1391,7 @@ async def flow_tts_websocket(
                                     if not line:
                                         continue
                                     event_data = json.loads(line)
-                                    client_send({"type": "flow.build.progress", "data": event_data})
+                                    await client_send({"type": "flow.build.progress", "data": event_data})
                                     if event_data.get("event") == "end_vertex":
                                         text = (
                                             event_data.get("data", {})
@@ -1417,14 +1419,12 @@ async def flow_tts_websocket(
                                         for chunk in audio_stream:
                                             base64_audio = base64.b64encode(chunk).decode("utf-8")
                                             audio_event = {"type": "response.audio.delta", "delta": base64_audio}
-                                            client_send(audio_event)
+                                            await client_send(audio_event)
                                     else:
-                                        await _stream_openai_speech(
-                                            text=result,
-                                            voice=tts_config.openai_voice,
-                                            headers=headers,
-                                            client_send=client_send,
+                                        audio_event = await _openai_speech_event(
+                                            text=result, voice=tts_config.openai_voice, headers=headers
                                         )
+                                        await client_send(audio_event)
                 except Exception as e:  # noqa: BLE001
                     await logger.aerror(f"Error in WebSocket communication: {e}")
 
@@ -1436,7 +1436,7 @@ async def flow_tts_websocket(
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-                await close()
+                await client_websocket.close()
     except Exception as e:  # noqa: BLE001
         await logger.aerror(f"Unexpected error: {e}")
         await logger.aerror(traceback.format_exc())

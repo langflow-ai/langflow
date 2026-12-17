@@ -53,14 +53,11 @@ def voice_turn(monkeypatch):
     speech_socket = AsyncMock()
     speech.__aenter__.return_value = speech_socket
 
-    async def run(settings, *, audio_chunks=1):
+    async def run(settings, *, send_to_browser=None):
         async def send_text(payload):
-            nonlocal audio_chunks
             event = json.loads(payload)
             received.append(event)
-            if event["type"] == "response.audio.delta":
-                audio_chunks -= 1
-            if event["type"] == "error" or audio_chunks == 0:
+            if event["type"] in {"response.audio.delta", "error"}:
                 finished.set()
 
         messages = iter([settings, {"type": "input_audio_buffer.append", "audio": "AAA="}])
@@ -71,25 +68,38 @@ def voice_turn(monkeypatch):
             await finished.wait()
             raise WebSocketDisconnect
 
-        client = AsyncMock(receive_text=receive_text, send_text=send_text)
+        client = AsyncMock(receive_text=receive_text, send_text=send_to_browser or send_text)
         async with asyncio.timeout(5):
             await voice_mode.flow_tts_websocket(client, str(flow.id), BackgroundTasks(), AsyncMock(), "session")
 
     return SimpleNamespace(
-        run=run, connect=connect, sent=sent, received=received, build=build, speech=speech_socket, user=user
+        run=run,
+        connect=connect,
+        sent=sent,
+        received=received,
+        build=build,
+        speech=speech_socket,
+        user=user,
+        disconnect=finished.set,
     )
 
 
-async def test_flow_tts_streams_only_the_final_flow_result(voice_turn):
+async def test_flow_tts_plays_only_the_completed_flow_result(voice_turn):
     events = [
         json.dumps({"type": "session.created"}),
         json.dumps({"type": "response.output_audio.delta", "delta": "AQA="}),
         json.dumps({"type": "response.output_audio_transcript.delta", "delta": "unused"}),
         json.dumps({"type": "response.output_audio.delta", "delta": "AgA="}),
+        json.dumps(
+            {
+                "type": "response.output_audio_transcript.done",
+                "transcript": "should we meet at 3?  Read this question too.",
+            }
+        ),
         json.dumps({"type": "response.done", "response": {"status": "completed"}}),
     ]
     voice_turn.speech.recv.side_effect = events
-    await voice_turn.run({"type": "voice.settings", "voice": "sage"}, audio_chunks=2)
+    await voice_turn.run({"type": "voice.settings", "voice": "sage"})
 
     transcription, speech = voice_turn.connect.call_args_list
     assert transcription.args == ("wss://api.openai.com/v1/realtime?intent=transcription",)
@@ -121,10 +131,65 @@ async def test_flow_tts_streams_only_the_final_flow_result(voice_turn):
     assert response["audio"]["output"] == {"voice": "sage", "format": mic["format"]}
     assert [event["type"] for event in voice_turn.received[1:3]] == ["flow.build.progress"] * 2
     assert voice_turn.speech.recv.await_count == len(events)
-    assert voice_turn.received[3:] == [
-        {"type": "response.audio.delta", "delta": "AQA="},
-        {"type": "response.audio.delta", "delta": "AgA="},
+    assert voice_turn.received[3:] == [{"type": "response.audio.delta", "delta": "AQACAA=="}]
+
+
+@pytest.mark.parametrize(
+    ("transcript", "status"),
+    [
+        (FLOW_RESULT, "failed"),
+        (FLOW_RESULT, "incomplete"),
+        (FLOW_RESULT, "cancelled"),
+        (None, "completed"),
+        (FLOW_RESULT + " An extra sentence.", "completed"),
+        (FLOW_RESULT.replace("3", "4"), "completed"),
+        ("Yes, let's meet.", "completed"),
+    ],
+)
+async def test_flow_tts_discards_audio_from_failed_or_changed_replies(voice_turn, transcript, status):
+    events = [{"type": "response.output_audio.delta", "delta": "AQA="}]
+    if transcript is not None:
+        events.append({"type": "response.output_audio_transcript.done", "transcript": transcript})
+    events.append({"type": "response.done", "response": {"status": status}})
+    voice_turn.speech.recv.side_effect = [json.dumps(event) for event in events]
+    await voice_turn.run({"type": "voice.settings"})
+    assert [event["type"] for event in voice_turn.received[3:]] == ["error"]
+
+
+async def test_flow_tts_stops_on_a_stalled_browser_write(voice_turn, monkeypatch):
+    monkeypatch.setattr(voice_mode, "VOICE_IO_TIMEOUT_SECONDS", 0.02)
+    blocked = asyncio.Event()
+
+    async def stalled_write(_payload):
+        blocked.set()
+        await asyncio.Event().wait()
+
+    await voice_turn.run({"type": "voice.settings"}, send_to_browser=stalled_write)
+    assert blocked.is_set()
+    voice_turn.build.assert_not_awaited()
+    voice_turn.connect.assert_called_once()
+
+
+async def test_flow_tts_limits_buffered_audio(voice_turn, monkeypatch):
+    monkeypatch.setattr(voice_mode, "OPENAI_SPEECH_MAX_BYTES", 2)
+    voice_turn.speech.recv.side_effect = [
+        json.dumps({"type": "response.output_audio.delta", "delta": "AQA="}),
+        json.dumps({"type": "response.output_audio.delta", "delta": "AgA="}),
     ]
+    await voice_turn.run({"type": "voice.settings"})
+    assert [event["type"] for event in voice_turn.received[3:]] == ["error"]
+
+
+async def test_flow_tts_events_do_not_reset_the_deadline(voice_turn, monkeypatch):
+    monkeypatch.setattr(voice_mode, "OPENAI_SPEECH_TIMEOUT_SECONDS", 0.02)
+
+    async def recv():
+        await asyncio.sleep(0)
+        return json.dumps({"type": "response.output_audio_transcript.delta", "delta": "still going"})
+
+    voice_turn.speech.recv.side_effect = recv
+    await voice_turn.run({"type": "voice.settings"})
+    assert [event["type"] for event in voice_turn.received[3:]] == ["error"]
 
 
 @pytest.mark.parametrize(
@@ -133,6 +198,7 @@ async def test_flow_tts_streams_only_the_final_flow_result(voice_turn):
         {"type": "error", "error": {"message": "private provider details"}},
         {"type": "response.done", "response": {"status": "failed"}},
         {"type": "response.done", "response": {"status": "completed"}},
+        {"type": "response.output_audio.delta", "delta": "!!!!"},
         TimeoutError(),
     ],
 )
@@ -149,6 +215,7 @@ async def test_flow_tts_disconnect_cancels_pending_speech(voice_turn):
     async def recv():
         if voice_turn.speech.recv.await_count == 1:
             return json.dumps({"type": "response.output_audio.delta", "delta": "AgA="})
+        voice_turn.disconnect()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
@@ -158,6 +225,7 @@ async def test_flow_tts_disconnect_cancels_pending_speech(voice_turn):
     voice_turn.speech.recv.side_effect = recv
     await voice_turn.run({"type": "voice.settings"})
     assert canceled.is_set()
+    assert not any(event["type"] == "response.audio.delta" for event in voice_turn.received)
 
 
 async def test_flow_tts_elevenlabs_only_uses_openai_for_transcription(voice_turn, monkeypatch):
