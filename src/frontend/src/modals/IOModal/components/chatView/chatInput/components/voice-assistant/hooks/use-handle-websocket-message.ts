@@ -21,7 +21,7 @@ export const useHandleWebsocketMessage = (
   addDataToFlowPool: (data: VertexBuildTypeAPI, nodeId: string) => void,
   updateEdgesRunningByNodes: (nodeIds: string[], isRunning: boolean) => void,
   updateBuildStatus: (nodeIds: string[], status: BuildStatus) => void,
-  hasOpenAIAPIKey: boolean,
+  showPlaybackError: (message: string) => void,
   showErrorAlert: (title: string, list: string[]) => void,
 ) => {
   const data = JSON.parse(event.data);
@@ -121,24 +121,30 @@ export const useHandleWebsocketMessage = (
       break;
     }
 
-    case "error":
-      if (data.code === "api_key_missing") {
-        setStatus("Error: " + "API key is missing");
+    case "error": {
+      const detail =
+        typeof data.error === "string" ? data.error : data.error?.message;
+      const message =
+        typeof detail === "string" && detail
+          ? detail
+          : i18n.t("voiceAssistant.connectionError");
+
+      if (data.code === "speech_generation_failed") {
+        showPlaybackError(message);
+      } else if (
+        data.code === "api_key_missing" ||
+        message.toLowerCase().includes("api key")
+      ) {
+        setStatus("Error: API key is missing");
         showErrorAlert("API key not valid", [
           i18n.t("voiceAssistant.apiKeyError"),
         ]);
-        return;
+      } else if (message === "Cancellation failed: no active response found") {
+        interruptPlayback();
+      } else {
+        setStatus("Error: " + message);
       }
-      if (data.error.message.toLowerCase().includes("api key")) {
-        setStatus("Error: " + "API key is missing");
-        showErrorAlert("API key not valid", [
-          i18n.t("voiceAssistant.apiKeyError"),
-        ]);
-        return;
-      }
-      data.error.message === "Cancellation failed: no active response found"
-        ? interruptPlayback()
-        : setStatus("Error: " + data.error);
       break;
+    }
   }
 };

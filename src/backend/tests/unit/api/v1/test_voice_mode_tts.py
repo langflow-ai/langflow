@@ -173,6 +173,17 @@ async def test_flow_tts_discards_audio_from_failed_or_changed_replies(voice_turn
     assert [event["type"] for event in voice_turn.received[3:]] == ["error"]
 
 
+async def test_flow_tts_preserves_superscript_numbers(voice_turn):
+    voice_turn.flow_result.text = "The value is 10²."
+    voice_turn.speech.recv.side_effect = [
+        json.dumps({"type": "response.output_audio.delta", "delta": "AQA="}),
+        json.dumps({"type": "response.output_audio_transcript.done", "transcript": "The value is 102."}),
+        json.dumps({"type": "response.done", "response": {"status": "completed"}}),
+    ]
+    await voice_turn.run({"type": "voice.settings"})
+    assert [event["type"] for event in voice_turn.received[3:]] == ["error"]
+
+
 async def test_flow_tts_stops_on_a_stalled_browser_write(voice_turn, monkeypatch):
     monkeypatch.setattr(voice_mode, "VOICE_IO_TIMEOUT_SECONDS", 0.02)
     blocked = asyncio.Event()
@@ -248,6 +259,7 @@ async def test_flow_tts_reports_speech_errors(voice_turn, failure):
     voice_turn.speech.recv.side_effect = [json.dumps(failure) if isinstance(failure, dict) else failure]
     await voice_turn.run({"type": "voice.settings"})
     assert voice_turn.received[-1]["type"] == "error"
+    assert voice_turn.received[-1]["code"] == "speech_generation_failed"
     assert voice_turn.received[-1]["error"]["message"] == "OpenAI speech generation failed."
 
 

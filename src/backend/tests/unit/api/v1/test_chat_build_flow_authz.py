@@ -11,6 +11,7 @@ plugin would have allowed it. These tests pin the new behavior:
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from types import SimpleNamespace
@@ -116,6 +117,23 @@ def _make_queue_service():
         return None
 
     return SimpleNamespace(register_job_owner=register)
+
+
+@pytest.mark.parametrize("interrupted_step", ["register_job_owner", "touch_activity"])
+async def test_voice_disconnect_cancels_job_before_stream_handoff(patch_build_flow, monkeypatch, interrupted_step):
+    from langflow.api.v1 import chat
+
+    user = _make_user()
+    flow = _make_flow(owner_id=user.id)
+    patch_build_flow["read_flow"] = flow
+    queue = MagicMock(register_job_owner=AsyncMock(), touch_activity=AsyncMock(), cancel_job=AsyncMock())
+    queue.get_queue_data.return_value = (asyncio.Queue(), MagicMock(), None, None)
+    getattr(queue, interrupted_step).side_effect = asyncio.CancelledError
+    monkeypatch.setattr(chat, "get_queue_service", lambda: queue)
+
+    with pytest.raises(asyncio.CancelledError):
+        await chat.build_flow_and_stream(flow.id, None, None, user)
+    queue.cancel_job.assert_awaited_once_with("fake-job-id")
 
 
 @pytest.mark.parametrize(("enabled", "cross_user"), [(False, False), (True, False), (False, True)])

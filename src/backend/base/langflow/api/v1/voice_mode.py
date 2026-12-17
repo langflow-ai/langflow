@@ -70,6 +70,7 @@ OPENAI_SPEECH_TIMEOUT_SECONDS = 120
 OPENAI_SPEECH_MAX_BYTES = 180 * SAMPLE_RATE_24K * BYTES_PER_SAMPLE
 VOICE_IO_TIMEOUT_SECONDS = 30
 OPENAI_PCM_FORMAT = {"type": "audio/pcm", "rate": SAMPLE_RATE_24K}
+_FULLWIDTH_PUNCTUATION = str.maketrans("．，！？：；＂＇", ".,!?:;\"'")  # noqa: RUF001
 SESSION_INSTRUCTIONS = """
 Your instructions will be divided into three mutually exclusive sections: "Permanent", "Default", and "Additional".
 "Permanent" instructions are to never be overrided, superceded or otherwise ignored.
@@ -268,10 +269,11 @@ def get_tts_config(session_id: str, *, user_id: UUID) -> TTSConfig:
 
 def _speech_tokens(text: str) -> list[str]:
     """Ignore case, spacing and sentence punctuation but keep signs and decimal separators."""
-    normalized = unicodedata.normalize("NFKC", text).casefold()
+    # NFKC would silently change numbers such as 10² to 102.
+    normalized = unicodedata.normalize("NFC", text).casefold().translate(_FULLWIDTH_PUNCTUATION)
     # Split at quotation marks so removing them never joins adjacent words.
     unquoted = "".join(" " if unicodedata.category(c) in {"Pi", "Pf"} else c for c in normalized)
-    return re.findall(r"""\w+|[.,:](?=\d)|[^\w\s.,!?:;'"。、「」『』؟،؛।]""", unquoted)
+    return re.findall(r"""\w+|[.,:](?=\d)|[^\w\s.,!?:;'"…。、「」『』؟،؛।]""", unquoted)
 
 
 async def _openai_speech_event(*, text: str, voice: str, headers: dict[str, str]) -> dict:
@@ -328,7 +330,11 @@ async def _openai_speech_event(*, text: str, voice: str, headers: dict[str, str]
     except (OSError, WebSocketException, ValueError, KeyError, TypeError) as exc:
         await logger.awarning(f"OpenAI speech stream failed ({type(exc).__name__})")
 
-    return {"type": "error", "error": {"message": "OpenAI speech generation failed."}}
+    return {
+        "type": "error",
+        "code": "speech_generation_failed",
+        "error": {"message": "OpenAI speech generation failed."},
+    }
 
 
 async def add_message_to_db(message, session, flow_id, session_id, sender, sender_name):

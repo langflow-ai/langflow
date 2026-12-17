@@ -200,7 +200,7 @@ export function VoiceAssistant({
       addDataToFlowPool,
       updateEdgesRunningByNodes,
       updateBuildStatus,
-      hasOpenAIAPIKey,
+      (title) => setErrorData({ title }),
       showErrorAlert,
     );
   };
