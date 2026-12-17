@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 # after reviewing that the file keeps no state on the class or at module level.
 REVIEWED_COMPONENTS = (
     ("input_output/chat.py", "ChatInput", "45974e6b1909ddbbfec5381cf528523131c7579f3724a1a6cc05ab62cfc63827"),
-    ("input_output/chat_output.py", "ChatOutput", "e85071bef7a4c108112ae7a22f59a953b05c01dcf2ecf27025147e57b37baf2d"),
+    ("input_output/chat_output.py", "ChatOutput", "3c588360844c4b3f5d80cb87396363a7eca43daf89f8458ff824a83a4749e3d6"),
     ("input_output/text.py", "TextInputComponent", "2811c0e0496fb2b0fc9eb115823699e04b1629846395340cc50dd37feb5d2f89"),
     (
         "input_output/text_output.py",

@@ -9,14 +9,26 @@ from langflow.memory import aget_messages
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.deps import session_scope
 from lfx.components.input_output import ChatOutput
+from lfx.custom import Component
 from lfx.events.event_manager import create_default_event_manager
 from lfx.exceptions.component import ComponentBuildError
 from lfx.graph import Graph
+from lfx.io import HandleInput, IntInput, Output
 from lfx.memory.flow_context import reset_messages_persist, set_messages_persist, should_persist_messages
 from lfx.schema.message import Message
+from lfx.schema.properties import Properties, Usage
 from sqlmodel import select
 
 from tests.integration.utils import run_single_component
+
+
+class UsageSource(Component):
+    inputs = [HandleInput(name="message", input_types=["Message"]), IntInput(name="input_tokens")]
+    outputs = [Output(name="response", method="respond")]
+
+    def respond(self) -> Message:
+        self._token_usage = Usage(input_tokens=self.input_tokens, output_tokens=2, total_tokens=self.input_tokens + 2)
+        return self.message
 
 
 async def test_string(active_user):
@@ -120,6 +132,53 @@ async def test_chat_output_emits_playground_messages(active_user, store_messages
         assert reply["properties"]["state"] == "complete"
         tokens = [event["data"] for event in events if event["event"] == "token"]
         assert tokens == [{"chunk": chunk, "id": reply["id"]} for chunk in chunks]
+
+
+@pytest.mark.parametrize("store_messages", [False, True], ids=["ephemeral", "stored"])
+async def test_chat_output_emits_accumulated_stream_usage(active_user, store_messages):
+    session_id = f"chat-output-usage-{uuid4()}"
+    user_id = str(active_user.id)
+    chunks = ("hello", " world")
+
+    async def stream_chunks():
+        yield AIMessageChunk(content=chunks[0])
+        yield AIMessageChunk(
+            content=chunks[1], usage_metadata={"input_tokens": 7, "output_tokens": 2, "total_tokens": 9}
+        )
+
+    first = UsageSource(message=Message(text=stream_chunks()), input_tokens=3)
+    second = UsageSource(input_tokens=7).set(message=first.respond)
+    output = ChatOutput(session_id=session_id, should_store_message=store_messages).set(input_value=second.respond)
+    graph = Graph(first, output, flow_id=str(uuid4()), user_id=user_id)
+    queue = asyncio.Queue()
+
+    async for _ in graph.async_start(user_id=user_id, event_manager=create_default_event_manager(queue)):
+        pass
+
+    events = [json.loads(queue.get_nowait()[1]) for _ in range(queue.qsize())]
+    messages = [event["data"] for event in events if event["event"] == "add_message"]
+    reply = messages[-1]
+    reply_id = reply["id"]
+    assert reply_id
+    assert all(message["id"] == reply_id for message in messages)
+    assert [event["data"] for event in events if event["event"] == "token"] == [
+        {"chunk": chunk, "id": reply_id} for chunk in chunks
+    ]
+    assert reply["text"] == "hello world"
+    assert reply["properties"]["state"] == "complete"
+    aggregate = Usage(input_tokens=10, output_tokens=4, total_tokens=14)
+    assert Usage.model_validate(reply["properties"]["usage"]) == aggregate
+    result = graph.get_vertex(output.get_id()).built_object["message"]
+    assert result.properties.usage == aggregate
+    async with session_scope() as session:
+        rows = (await session.exec(select(MessageTable).where(MessageTable.session_id == session_id))).all()
+    if store_messages:
+        assert [str(row.id) for row in rows] == [reply_id]
+        assert Properties.model_validate(rows[0].properties).usage == aggregate
+        assert str(result.get_id()) == reply_id
+    else:
+        assert rows == []
+        assert result.get_id() is None
 
 
 async def test_stored_chat_output_accepts_an_ephemeral_chat_output_result(active_user):
