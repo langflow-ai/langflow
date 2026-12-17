@@ -272,7 +272,7 @@ def get_tts_config(session_id: str, *, user_id: UUID) -> TTSConfig:
 
 
 def _speech_tokens(text: str) -> list[str]:
-    """Ignore sentence punctuation while preserving words, numbers and operators."""
+    """Ignore formatting and sentence punctuation while preserving words, numbers and operators."""
     # Separate infix operators before parsing so 2*3*4 is not Markdown emphasis.
     if any(mark in text for mark in ("*", "_", "`", "\\")):
         text = re.sub(r"(?<=\w)(\*+)(?=\w)", r" \1 ", text)
@@ -285,6 +285,12 @@ def _speech_tokens(text: str) -> list[str]:
     for opening, closing in _QUOTE_PAIRS.items():
         if opening in normalized:
             normalized = re.sub(rf"(?<!\w){opening}([^{opening}{closing}\n]+){closing}(?!\w)", r" \1 ", normalized)
+    # Strip heading and bullet markers at line starts. Treat an operator as a bullet
+    # only before a word so we keep signs in values like "- 3" and "- $5".
+    normalized = re.sub(r"(?m)^[ \t]*(?:#{1,6}|•)[ \t]+", "", normalized)
+    normalized = re.sub(r"(?m)^[ \t]*[-+*][ \t]+(?=[^\W\d_])", "", normalized)
+    # An em dash separates words, but between digits it can mark a range.
+    normalized = re.sub(r"(?<!\d)\u2014|\u2014(?!\d)", " ", normalized)
     # A pause or sentence break can change anywhere in the transcript. Keep punctuation
     # attached to the next word or digit (e.g. .5, 1,000 and 9:30) and the != operator.
     normalized = re.sub(r"[.,!?;:…。؟।](?![\w=])", " ", normalized)
