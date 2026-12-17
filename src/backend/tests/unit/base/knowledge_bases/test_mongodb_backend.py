@@ -154,8 +154,10 @@ class TestSecretLookup:
         monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
         backend = self._backend(db_name_variable="ACME_API_KEY")
         await backend.ensure_ready()
-        assert backend._db_name == "langflow"
-        assert await self._backend(uri_variable="ACME_API_KEY")._lookup("uri_variable", "X") == (None, "missing")
+        assert backend._settings.db_name == "langflow"
+        assert await mongodb.MongoSettingsReader(self._backend(uri_variable="ACME_API_KEY")).lookup(
+            "uri_variable", "X"
+        ) == (None, "missing")
 
     async def test_default_uri_is_read_from_env_even_though_reserved(self, monkeypatch: pytest.MonkeyPatch):
         from lfx.utils.env_var_security import is_protected_env_var, safe_getenv
@@ -171,7 +173,7 @@ class TestSecretLookup:
             return None, "missing"
 
         backend.resolve_secret_with_source = nothing  # type: ignore[method-assign]
-        assert await backend._lookup("uri_variable", mongodb.DEFAULT_URI_VARIABLE) == (
+        assert await mongodb.MongoSettingsReader(backend).lookup("uri_variable", mongodb.DEFAULT_URI_VARIABLE) == (
             "mongodb://db.example.com",
             "environment",
         )
