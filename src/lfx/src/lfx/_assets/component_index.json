@@ -34083,7 +34083,7 @@
           "icon": "calculator",
           "legacy": false,
           "metadata": {
-            "code_hash": "5a5287215e0f",
+            "code_hash": "de5e3de1d568",
             "component_class_name": "CalculatorComponent",
             "dependencies": {
               "dependencies": [
@@ -34508,6 +34508,6 @@
     "num_components": 132,
     "num_modules": 17
   },
-  "sha256": "96c52ee576fee0cedee9c3e73ae5a1f47a397044de1e5ef647f12e6216204282",
+  "sha256": "79bfe7f58735788afcb09d6b77390fb3986ce0fabae5839c4841e95db58ef0a2",
   "version": "1.15.0"
 }
