@@ -17,6 +17,17 @@ from .provider_queries import _get_all_provider_specific_field_names
 # Short enough to pick up global-variable changes quickly.
 _MODEL_OPTIONS_CACHE_TTL_SECONDS = 30
 
+# The request template already holds the new model selection, so the one the
+# user switched away from only arrives in this request-only entry.
+_PREVIOUS_MODEL_HINT = "_frontend_node_previous_model"
+
+
+def _selection_provider(selection: Any) -> str | None:
+    if isinstance(selection, list) and selection and isinstance(selection[0], dict):
+        provider = selection[0].get("provider")
+        return provider if isinstance(provider, str) and provider else None
+    return None
+
 
 def _filters_from_component_inputs(
     component: Any,
@@ -487,11 +498,14 @@ def handle_model_input_update(
     from lfx.base.models import unified_models as unified_models_module
 
     def _selected_provider() -> str | None:
-        selection = build_config.get(model_field_name, {}).get("value")
-        if isinstance(selection, list) and selection and isinstance(selection[0], dict):
-            provider = selection[0].get("provider")
-            return provider if isinstance(provider, str) and provider else None
-        return None
+        return _selection_provider(build_config.get(model_field_name, {}).get("value"))
+
+    previous_model_hint = build_config.pop(_PREVIOUS_MODEL_HINT, None)
+    previous_provider = (
+        _selection_provider(previous_model_hint.get("value"))
+        if field_name == model_field_name and isinstance(previous_model_hint, dict)
+        else None
+    )
 
     model_config = build_config.get(model_field_name, {})
     declared_input = next(
@@ -620,12 +634,14 @@ def handle_model_input_update(
     # Step 2: Reset provider-specific visibility without changing values.
     # Step 3 shows and configures the fields for the selected provider while
     # preserving every explicit raw value or global-variable assignment.
+    # LE-3740: a credential set for the previous provider must not reach the new one.
+    user_switched_provider = previous_provider is not None and previous_provider != _selected_provider()
     for field in provider_mapped_fields:
         if field in build_config:
             field_config = build_config[field]
             field_config["show"] = False
             field_config["required"] = False
-            if provider_changed_during_refresh:
+            if provider_changed_during_refresh or user_switched_provider:
                 field_config["value"] = ""
                 field_config["load_from_db"] = False
 

@@ -58,6 +58,24 @@ const withPreviousMcpServer = (
   } as APIClassType;
 };
 
+// Same reason as the MCP server: the backend clears the credential of the
+// provider the user switched away from (LE-3740). Request-only.
+const withPreviousModel = (
+  requestNode: APIClassType,
+  previousNode: APIClassType,
+  name: string,
+): APIClassType => {
+  const previousField = previousNode.template?.[name];
+  if (previousField?.type !== "model") return requestNode;
+  return {
+    ...requestNode,
+    template: {
+      ...requestNode.template,
+      _frontend_node_previous_model: { value: previousField.value ?? null },
+    },
+  } as unknown as APIClassType;
+};
+
 const useHandleOnNewValue = ({
   node,
   nodeId,
@@ -200,7 +218,11 @@ const useHandleOnNewValue = ({
         }
         debouncedMutateRef.current(
           changes.value,
-          withPreviousMcpServer(newNode, node, name),
+          withPreviousModel(
+            withPreviousMcpServer(newNode, node, name),
+            node,
+            name,
+          ),
           setNodeClass,
           postTemplateValue,
           setErrorData,

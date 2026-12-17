@@ -130,6 +130,42 @@ describe("usePostTemplateValue scope continuity", () => {
     );
   });
 
+  it("drops the echoed previous model from the response (LE-3740)", async () => {
+    const previousModel = { value: [{ name: "gpt-4o", provider: "OpenAI" }] };
+    mockApiPost.mockResolvedValueOnce({
+      data: {
+        ...node,
+        template: {
+          ...node.template,
+          _frontend_node_previous_model: previousModel,
+        },
+      },
+    });
+    const mutation = usePostTemplateValue({
+      parameterId: "model",
+      nodeId: "shared-node",
+      node,
+    });
+
+    const response = await mutation.mutateAsync({
+      value: "model-b",
+      template: {
+        ...node.template,
+        _frontend_node_previous_model: previousModel,
+      } as unknown as APIClassType["template"],
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        template: expect.objectContaining({
+          _frontend_node_previous_model: previousModel,
+        }),
+      }),
+    );
+    expect(response?.template._frontend_node_previous_model).toBeUndefined();
+  });
+
   it("does not start a request after the captured flow scope becomes stale", async () => {
     const mutation = usePostTemplateValue({
       parameterId: "model",

@@ -90,27 +90,20 @@ export function validateModelValue(
     : currentValue;
   const currentModelName = currentModel?.name;
   const currentProvider = currentModel?.provider;
-  const currentProviderConfiguration = currentProvider
-    ? providerConfiguration?.get(currentProvider)
-    : undefined;
 
-  // Sticky defaults can be disconnected providers or configured providers
-  // whose valid model is not locally enabled. Reject only an explicitly
-  // disconnected provider, and only when another selectable model exists.
-  const selectableOptions = availableOptions.filter(
-    (opt: ModelOptionType) =>
-      opt?.metadata?.not_enabled_locally !== true &&
-      (!opt.provider || providerConfiguration?.get(opt.provider) !== false),
-  );
-  const optionsForValidation =
-    currentProviderConfiguration === false && selectableOptions.length > 0
-      ? selectableOptions
-      : availableOptions;
+  // LE-3741: a disconnected provider keeps its model, so the run asks for that
+  // key instead of sending the conversation to a provider the user never chose.
+  if (
+    currentProvider &&
+    providerConfiguration?.get(currentProvider) === false
+  ) {
+    return template;
+  }
 
   // Check if current model is still available
   const isCurrentModelValid =
     currentModelName &&
-    optionsForValidation.some(
+    availableOptions.some(
       (opt: ModelOptionType) =>
         opt.name === currentModelName &&
         (!currentProvider || opt.provider === currentProvider),
@@ -122,9 +115,9 @@ export function validateModelValue(
   }
 
   // Current value is invalid - need to update it
-  if (optionsForValidation.length > 0) {
+  if (availableOptions.length > 0) {
     // Select the first available model
-    const firstOption = optionsForValidation[0];
+    const firstOption = availableOptions[0];
     const newValue = [
       {
         ...(firstOption.id && { id: firstOption.id }),

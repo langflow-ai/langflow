@@ -164,6 +164,19 @@ describe("useAutoSelectModel", () => {
     );
   });
 
+  it("keeps a saved model whose provider has no key instead of switching provider (LE-3741)", () => {
+    const handleOnNewValue = renderAutoSelect({
+      flatOptions: [OPENAI],
+      value: [ANTHROPIC],
+      providers: [
+        { provider: "Anthropic", is_configured: false, is_enabled: false },
+        { provider: "OpenAI", is_configured: true, is_enabled: true },
+      ] as never,
+    });
+
+    expect(handleOnNewValue).not.toHaveBeenCalled();
+  });
+
   it("should_not_act_while_provider_status_is_still_loading", () => {
     const handleOnNewValue = renderAutoSelect({
       value: [{ ...ANTHROPIC, name: "claude-retired" }],
