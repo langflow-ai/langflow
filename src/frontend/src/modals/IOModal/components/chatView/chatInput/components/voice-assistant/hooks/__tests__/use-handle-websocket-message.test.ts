@@ -1,4 +1,50 @@
-import { useHandleWebsocketMessage } from "../use-handle-websocket-message";
+import { act, renderHook } from "@testing-library/react";
+import {
+  useHandleWebsocketMessage,
+  useVoiceBuildStatus,
+} from "../use-handle-websocket-message";
+
+const mockFlowState = {
+  currentFlow: { id: "voice" },
+  buildingFlowId: null as string | null,
+  setIsBuilding: jest.fn(),
+  revertBuiltStatusFromBuilding: jest.fn(),
+  clearEdgesRunningByNodes: jest.fn(),
+};
+
+jest.mock("@/stores/flowStore", () => ({ getState: () => mockFlowState }));
+
+describe("voice build status", () => {
+  const state = mockFlowState;
+  beforeEach(() => {
+    jest.clearAllMocks();
+    state.currentFlow.id = "voice";
+    state.buildingFlowId = null;
+  });
+
+  it("clears a voice build once whether the end event or socket cleanup runs first", () => {
+    const { result } = renderHook(() => useVoiceBuildStatus("voice"));
+    act(() => result.current(true));
+    act(() => result.current(false));
+    act(() => result.current(false));
+    expect(state.setIsBuilding.mock.calls).toEqual([[true], [false]]);
+    expect(state.revertBuiltStatusFromBuilding).toHaveBeenCalledTimes(1);
+    expect(state.clearEdgesRunningByNodes).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["another flow", "a canvas build"])(
+    "leaves %s alone on disconnect",
+    (replacement) => {
+      const { result } = renderHook(() => useVoiceBuildStatus("voice"));
+      act(() => result.current(true));
+      if (replacement === "another flow") state.currentFlow.id = "other";
+      else state.buildingFlowId = "voice";
+      act(() => result.current(false));
+      expect(state.setIsBuilding.mock.calls).toEqual([[true]]);
+      expect(state.clearEdgesRunningByNodes).not.toHaveBeenCalled();
+    },
+  );
+});
 
 function receiveError(payload: object) {
   const setStatus = jest.fn();
@@ -17,8 +63,6 @@ function receiveError(payload: object) {
     { current: false },
     jest.fn(),
     setIsBuilding,
-    jest.fn(),
-    jest.fn(),
     jest.fn(),
     [],
     setStatus,

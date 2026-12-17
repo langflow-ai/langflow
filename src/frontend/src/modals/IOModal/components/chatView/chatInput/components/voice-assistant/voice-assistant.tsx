@@ -24,7 +24,10 @@ import { checkProvider } from "./helpers/check-provider";
 import { formatTime } from "./helpers/format-time";
 import { workletUrl } from "./helpers/streamProcessor";
 import { useBarControls } from "./hooks/use-bar-controls";
-import { useHandleWebsocketMessage } from "./hooks/use-handle-websocket-message";
+import {
+  useHandleWebsocketMessage,
+  useVoiceBuildStatus,
+} from "./hooks/use-handle-websocket-message";
 import { useInitializeAudio } from "./hooks/use-initialize-audio";
 import { useInterruptPlayback } from "./hooks/use-interrupt-playback";
 import { usePlayNextAudioChunk } from "./hooks/use-play-next-audio-chunk";
@@ -69,19 +72,13 @@ export function VoiceAssistant({
   );
   const setSoundDetected = useVoiceStore((state) => state.setSoundDetected);
   const messagesStore = useMessagesStore();
-  const setIsBuilding = useFlowStore((state) => state.setIsBuilding);
+  const setVoiceBuilding = useVoiceBuildStatus(flowId);
   const edges = useFlowStore((state) => state.edges);
   const setEdges = useFlowStore((state) => state.setEdges);
   const updateBuildStatus = useFlowStore((state) => state.updateBuildStatus);
   const addDataToFlowPool = useFlowStore((state) => state.addDataToFlowPool);
   const updateEdgesRunningByNodes = useFlowStore(
     (state) => state.updateEdgesRunningByNodes,
-  );
-  const revertBuiltStatusFromBuilding = useFlowStore(
-    (state) => state.revertBuiltStatusFromBuilding,
-  );
-  const clearEdgesRunningByNodes = useFlowStore(
-    (state) => state.clearEdgesRunningByNodes,
   );
   const createVariable = usePostGlobalVariables();
   const updateVariable = usePatchGlobalVariables();
@@ -156,6 +153,7 @@ export function VoiceAssistant({
   };
 
   const stopRecording = () => {
+    setVoiceBuilding(false);
     useStopRecording(
       microphoneRef,
       processorRef,
@@ -189,9 +187,7 @@ export function VoiceAssistant({
       audioQueueRef,
       isPlayingRef,
       playNextAudioChunk,
-      setIsBuilding,
-      revertBuiltStatusFromBuilding,
-      clearEdgesRunningByNodes,
+      setVoiceBuilding,
       setMessage,
       edges,
       setStatus,

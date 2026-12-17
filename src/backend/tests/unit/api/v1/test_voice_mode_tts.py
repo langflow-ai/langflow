@@ -95,6 +95,7 @@ def voice_turn(monkeypatch):
         (FLOW_RESULT, "should we meet at 3?  Read this question, too."),
         ("The answer is “yes”…", "The answer is yes."),
         ("**Approved**", "Approved."),
+        ("***Approved***", "Approved."),
         ("A _short_ **answer**.", "A short answer."),
         ("«Café»\uff1f", "Cafe\u0301!"),
     ],
@@ -179,6 +180,7 @@ async def test_flow_tts_discards_audio_from_failed_or_changed_replies(voice_turn
     ("flow_result", "transcript"),
     [
         ("The value is 10².", "The value is 102."),
+        ("Prüfen Sie die Maße", "Prüfen Sie die Masse"),
         ("2*3*4", "234"),
         ("...", "?"),
         ("2 ** 3", "2 3"),
@@ -197,7 +199,7 @@ async def test_flow_tts_preserves_numbers_and_internal_punctuation(voice_turn, f
     assert [event["type"] for event in voice_turn.received[3:]] == ["error"]
 
 
-async def test_flow_tts_stops_on_a_stalled_browser_write(voice_turn, monkeypatch):
+async def test_flow_tts_starts_build_while_transcript_notification_is_blocked(voice_turn, monkeypatch):
     monkeypatch.setattr(voice_mode, "VOICE_IO_TIMEOUT_SECONDS", 0.02)
     blocked = asyncio.Event()
 
@@ -207,7 +209,7 @@ async def test_flow_tts_stops_on_a_stalled_browser_write(voice_turn, monkeypatch
 
     await voice_turn.run({"type": "voice.settings"}, send_to_browser=stalled_write)
     assert blocked.is_set()
-    voice_turn.build.assert_not_awaited()
+    voice_turn.build.assert_awaited_once()
     voice_turn.connect.assert_called_once()
 
 
@@ -236,15 +238,14 @@ async def test_flow_tts_cancels_unfinished_build(voice_turn, monkeypatch, discon
         await asyncio.gather(producer, return_exceptions=True)
 
 
-async def test_flow_tts_delivers_unsaved_result_after_a_stalled_progress_update(voice_turn, monkeypatch):
+@pytest.mark.parametrize("blocked_event", ["start", "end_vertex", "end"])
+async def test_flow_tts_delivers_unsaved_result_after_a_stalled_progress_update(voice_turn, monkeypatch, blocked_event):
     monkeypatch.setattr(voice_mode, "VOICE_IO_TIMEOUT_SECONDS", 0.05)
-    writing = asyncio.Event()
     completed = asyncio.Event()
     delivered = []
 
     async def build_events():
         yield json.dumps({"event": "start"})
-        await writing.wait()
         data = {"build_data": {"data": {"results": {"message": {"text": FLOW_RESULT}}}}}
         yield json.dumps({"event": "end_vertex", "data": data})
         yield json.dumps({"event": "end"})
@@ -252,9 +253,10 @@ async def test_flow_tts_delivers_unsaved_result_after_a_stalled_progress_update(
 
     async def slow_browser(payload):
         event = json.loads(payload)
-        if event["type"] == "flow.build.progress" and event["data"]["event"] == "start":
-            writing.set()
-            await asyncio.Event().wait()
+        if event["type"] == "flow.build.progress" and event["data"]["event"] == blocked_event:
+            await completed.wait()
+            # Longer than the provider I/O deadline but within the browser's write budget.
+            await asyncio.sleep(0.06)
         delivered.append(event)
         if event["type"] in {"response.audio.delta", "error"}:
             voice_turn.disconnect()
@@ -268,11 +270,39 @@ async def test_flow_tts_delivers_unsaved_result_after_a_stalled_progress_update(
     await voice_turn.run({"type": "voice.settings"}, send_to_browser=slow_browser)
     assert completed.is_set()
     assert [event["data"]["event"] for event in delivered if event["type"] == "flow.build.progress"] == [
+        "start",
         "end_vertex",
         "end",
     ]
     assert delivered[-1] == {"type": "response.audio.delta", "delta": "AQA="}
     voice_turn.build.return_value.on_disconnect.assert_not_awaited()
+
+
+@pytest.mark.parametrize("blocked_event", ["end_vertex", "end"])
+async def test_flow_tts_never_plays_speech_after_losing_build_state(voice_turn, monkeypatch, blocked_event):
+    monkeypatch.setattr(voice_mode, "VOICE_IO_TIMEOUT_SECONDS", 0.02)
+    delivered = []
+
+    async def events():
+        yield json.dumps({"event": "start"})
+        data = {"build_data": {"data": {"results": {"message": {"text": FLOW_RESULT}}}}}
+        yield json.dumps({"event": "end_vertex", "data": data})
+        yield json.dumps({"event": "end"})
+
+    async def blocked_browser(payload):
+        event = json.loads(payload)
+        if event["type"] == "flow.build.progress" and event["data"]["event"] == blocked_event:
+            await asyncio.Event().wait()
+        delivered.append(event)
+        if event["type"] in {"response.audio.delta", "error"}:
+            voice_turn.disconnect()
+
+    voice_turn.build.return_value.body_iterator = events()
+    voice_turn.speech.recv.return_value = json.dumps({"type": "error"})
+    await voice_turn.run({"type": "voice.settings"}, send_to_browser=blocked_browser)
+    assert delivered[-1]["type"] == "flow.build.progress"
+    assert delivered[-1]["data"]["event"] == ("start" if blocked_event == "end_vertex" else "end_vertex")
+    voice_turn.connect.assert_called_once()
 
 
 async def test_flow_tts_bounds_progress_when_the_browser_stays_blocked(voice_turn, monkeypatch):
@@ -294,9 +324,9 @@ async def test_flow_tts_bounds_progress_when_the_browser_stays_blocked(voice_tur
 
     voice_turn.build.return_value.body_iterator = build_events()
     await voice_turn.run({"type": "voice.settings"}, send_to_browser=blocked_browser)
-    assert writes == [0, 1]
-    # Besides the two attempted writes, only one queued and one pending put are possible.
-    assert len(produced) <= 4
+    assert writes == [0]
+    # Besides the in-flight write, only one queued and one pending put are possible.
+    assert len(produced) <= 3
     voice_turn.build.return_value.on_disconnect.assert_awaited_once()
     voice_turn.connect.assert_called_once()
 

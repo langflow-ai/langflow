@@ -1,7 +1,36 @@
+import { useRef } from "react";
 import { BuildStatus } from "@/constants/enums";
 import i18n from "@/i18n";
+import useFlowStore from "@/stores/flowStore";
 import type { VertexBuildTypeAPI } from "@/types/api";
 import { base64ToFloat32Array } from "../helpers/utils";
+
+// A socket can close before the final build event arrives. Only reset a build this
+// voice session started, never a new canvas build or a different flow.
+export function useVoiceBuildStatus(flowId: string) {
+  const activeFlow = useRef<string | null>(null);
+
+  return (building: boolean) => {
+    const state = useFlowStore.getState();
+    if (building) {
+      if (state.currentFlow?.id !== flowId || state.buildingFlowId) return;
+      activeFlow.current = flowId;
+      state.setIsBuilding(true);
+      return;
+    }
+    const startedFor = activeFlow.current;
+    activeFlow.current = null;
+    if (
+      !startedFor ||
+      state.currentFlow?.id !== startedFor ||
+      state.buildingFlowId
+    )
+      return;
+    state.setIsBuilding(false);
+    state.revertBuiltStatusFromBuilding();
+    state.clearEdgesRunningByNodes();
+  };
+}
 
 export const useHandleWebsocketMessage = (
   event: MessageEvent,
@@ -11,8 +40,6 @@ export const useHandleWebsocketMessage = (
   isPlayingRef: React.MutableRefObject<boolean>,
   playNextAudioChunk: () => void,
   setIsBuilding: (isBuilding: boolean) => void,
-  revertBuiltStatusFromBuilding: () => void,
-  clearEdgesRunningByNodes: () => void,
   setMessage: React.Dispatch<React.SetStateAction<string>>,
   edges,
   setStatus: React.Dispatch<React.SetStateAction<string>>,
@@ -110,8 +137,6 @@ export const useHandleWebsocketMessage = (
 
         case "end":
           setIsBuilding(false);
-          revertBuiltStatusFromBuilding();
-          clearEdgesRunningByNodes();
           break;
 
         case "add_message":

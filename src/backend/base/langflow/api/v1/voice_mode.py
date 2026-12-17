@@ -271,9 +271,10 @@ def get_tts_config(session_id: str, *, user_id: UUID) -> TTSConfig:
 def _speech_tokens(text: str) -> list[str]:
     """Ignore presentation differences but retain numbers, operators and internal punctuation."""
     # Strip paired Markdown emphasis at word boundaries, not operators such as 2*3*4.
-    text = re.sub(r"(?<![\w*_\\`])(\*{1,2}|_{1,2})(?=\S)([^*_`\n]+)(?<!\s)\1(?![\w*_`])", r"\2", text)
+    text = re.sub(r"(?<![\w*_\\`])(\*{1,3}|_{1,3})(?=\S)([^*_`\n]+)(?<!\s)\1(?![\w*_`])", r"\2", text)
     # NFKC would silently change numbers such as 10² to 102.
-    normalized = unicodedata.normalize("NFC", text).casefold().translate(_FULLWIDTH_PUNCTUATION)
+    # Lowercase without folding distinct words such as German Maße and Masse.
+    normalized = unicodedata.normalize("NFC", text).lower().translate(_FULLWIDTH_PUNCTUATION)
     # Split at quotation marks so removing them never joins adjacent words.
     unquoted = "".join(" " if unicodedata.category(c) in {"Pi", "Pf"} else c for c in normalized)
     tokens = re.findall(r"""\w+|[^\s'"「」『』]""", unquoted)
@@ -1323,7 +1324,8 @@ async def flow_tts_websocket(
             log_event(payload, LF_TO_OPENAI)
 
         async def client_send(payload):
-            async with asyncio.timeout(VOICE_IO_TIMEOUT_SECONDS):
+            # Give a slow browser two I/O intervals on the same write. Never retry or skip a state change.
+            async with asyncio.timeout(2 * VOICE_IO_TIMEOUT_SECONDS):
                 await client_websocket.send_text(json.dumps(payload))
             log_event(payload, LF_TO_CLIENT)
 
@@ -1383,51 +1385,49 @@ async def flow_tts_websocket(
                 except Exception as e:  # noqa: BLE001
                     await logger.aerror(f"Error in WebSocket communication: {e}")
 
-            async def consume_build(response) -> str:
-                # Keep reading results while a progress write is pending, even for flows
-                # that do not save messages. Backpressure applies only when the buffer fills.
+            async def run_voice_build(event: dict, transcript: str) -> str:
+                # One writer preserves order without blocking the build on the transcript notification.
                 progress: asyncio.Queue[dict | None] = asyncio.Queue(maxsize=VOICE_PROGRESS_QUEUE_SIZE)
                 result = ""
-                completed = False
 
                 async def send_progress() -> None:
-                    missed_update = False
+                    await client_send(event)
                     while (update := await progress.get()) is not None:
-                        try:
-                            await client_send({"type": "flow.build.progress", "data": update})
-                        except TimeoutError:
-                            # Allow one stalled update to give way to newer events and speech.
-                            # Never retry a possibly delivered write or wait forever for a dead peer.
-                            if missed_update or progress.empty():
-                                raise
-                            missed_update = True
+                        await client_send({"type": "flow.build.progress", "data": update})
 
-                try:
-                    async with asyncio.TaskGroup() as group, aclosing(response.body_iterator) as events:
-                        group.create_task(send_progress())
-                        async for line in events:
-                            if not line:
-                                continue
-                            event_data = json.loads(line)
-                            if event_data.get("event") == "end_vertex":
-                                text = (
-                                    event_data.get("data", {})
-                                    .get("build_data", {})
-                                    .get("data", {})
-                                    .get("results", {})
-                                    .get("message", {})
-                                    .get("text", "")
-                                )
-                                if text:
-                                    result = text
-                            await progress.put(event_data)
-                        completed = True
-                        await progress.put(None)
-                except (Exception, asyncio.CancelledError):
-                    # Iterating the response directly bypasses its HTTP disconnect listener.
-                    if not completed:
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(send_progress())
+                    inputs = InputValueRequest(input_value=transcript, components=[], type="chat", session=session_id)
+                    with execution_protocol("voice"):
+                        response = await build_flow_and_stream(
+                            flow_id=UUID(flow_id),
+                            inputs=inputs,
+                            background_tasks=background_tasks,
+                            current_user=current_user,
+                        )
+                    try:
+                        async with aclosing(response.body_iterator) as events:
+                            async for line in events:
+                                if not line:
+                                    continue
+                                event_data = json.loads(line)
+                                if event_data.get("event") == "end_vertex":
+                                    text = (
+                                        event_data.get("data", {})
+                                        .get("build_data", {})
+                                        .get("data", {})
+                                        .get("results", {})
+                                        .get("message", {})
+                                        .get("text", "")
+                                    )
+                                    if text:
+                                        result = text
+                                await progress.put(event_data)
+                    except (Exception, asyncio.CancelledError):
+                        # Iterating the response directly bypasses its HTTP disconnect listener.
                         await response.on_disconnect()
-                    raise
+                        raise
+                    await progress.put(None)
                 return result
 
             async def forward_to_client() -> None:
@@ -1435,43 +1435,37 @@ async def flow_tts_websocket(
                     while True:
                         data = await openai_ws.recv()
                         event = json.loads(data)
-                        await client_send(event)
-                        if event.get("type") == "conversation.item.input_audio_transcription.completed":
-                            transcript = event.get("transcript")
-                            if transcript is not None and transcript != "":
-                                input_request = InputValueRequest(
-                                    input_value=transcript, components=[], type="chat", session=session_id
-                                )
-                                with execution_protocol("voice"):
-                                    response = await build_flow_and_stream(
-                                        flow_id=UUID(flow_id),
-                                        inputs=input_request,
-                                        background_tasks=background_tasks,
-                                        current_user=current_user,
-                                    )
-                                result = await consume_build(response)
-                                if result != "":
-                                    if tts_config.use_elevenlabs:
-                                        elevenlabs_client = await get_or_create_elevenlabs_client(current_user.id)
-                                        if elevenlabs_client is None:
-                                            return
-                                        audio_stream = elevenlabs_client.generate(
-                                            voice=tts_config.elevenlabs_voice,
-                                            output_format="pcm_24000",
-                                            text=result,
-                                            model=tts_config.elevenlabs_model,
-                                            voice_settings=None,
-                                            stream=True,
-                                        )
-                                        for chunk in audio_stream:
-                                            base64_audio = base64.b64encode(chunk).decode("utf-8")
-                                            audio_event = {"type": "response.audio.delta", "delta": base64_audio}
-                                            await client_send(audio_event)
-                                    else:
-                                        audio_event = await _openai_speech_event(
-                                            text=result, voice=tts_config.openai_voice, headers=headers
-                                        )
-                                        await client_send(audio_event)
+                        if event.get("type") != "conversation.item.input_audio_transcription.completed":
+                            await client_send(event)
+                            continue
+                        transcript = event.get("transcript")
+                        if not transcript:
+                            await client_send(event)
+                            continue
+                        result = await run_voice_build(event, transcript)
+                        if not result:
+                            continue
+                        if tts_config.use_elevenlabs:
+                            elevenlabs_client = await get_or_create_elevenlabs_client(current_user.id)
+                            if elevenlabs_client is None:
+                                return
+                            audio_stream = elevenlabs_client.generate(
+                                voice=tts_config.elevenlabs_voice,
+                                output_format="pcm_24000",
+                                text=result,
+                                model=tts_config.elevenlabs_model,
+                                voice_settings=None,
+                                stream=True,
+                            )
+                            for chunk in audio_stream:
+                                base64_audio = base64.b64encode(chunk).decode("utf-8")
+                                audio_event = {"type": "response.audio.delta", "delta": base64_audio}
+                                await client_send(audio_event)
+                        else:
+                            audio_event = await _openai_speech_event(
+                                text=result, voice=tts_config.openai_voice, headers=headers
+                            )
+                            await client_send(audio_event)
                 except Exception as e:  # noqa: BLE001
                     await logger.aerror(f"Error in WebSocket communication: {e}")
 
