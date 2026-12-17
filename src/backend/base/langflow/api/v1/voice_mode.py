@@ -5,9 +5,10 @@ import os
 import re
 import time
 import traceback
+import unicodedata
 import uuid
 from collections import defaultdict
-from contextlib import ExitStack
+from contextlib import ExitStack, aclosing
 from datetime import datetime, timezone
 from functools import lru_cache, partial
 from typing import Any
@@ -267,7 +268,10 @@ def get_tts_config(session_id: str, *, user_id: UUID) -> TTSConfig:
 
 def _speech_tokens(text: str) -> list[str]:
     """Ignore case, spacing and sentence punctuation but keep signs and decimal separators."""
-    return re.findall(r"\w+|[.,:](?=\d)|[^\w\s.,!?:;]", text.casefold())
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    # Split at quotation marks so removing them never joins adjacent words.
+    unquoted = "".join(" " if unicodedata.category(c) in {"Pi", "Pf"} else c for c in normalized)
+    return re.findall(r"""\w+|[.,:](?=\d)|[^\w\s.,!?:;'"。、「」『』؟،؛।]""", unquoted)
 
 
 async def _openai_speech_event(*, text: str, voice: str, headers: dict[str, str]) -> dict:
@@ -1367,6 +1371,32 @@ async def flow_tts_websocket(
                 except Exception as e:  # noqa: BLE001
                     await logger.aerror(f"Error in WebSocket communication: {e}")
 
+            async def consume_build(response) -> str:
+                result = ""
+                try:
+                    async with aclosing(response.body_iterator) as events:
+                        async for line in events:
+                            if not line:
+                                continue
+                            event_data = json.loads(line)
+                            await client_send({"type": "flow.build.progress", "data": event_data})
+                            if event_data.get("event") == "end_vertex":
+                                text = (
+                                    event_data.get("data", {})
+                                    .get("build_data", {})
+                                    .get("data", {})
+                                    .get("results", {})
+                                    .get("message", {})
+                                    .get("text", "")
+                                )
+                                if text:
+                                    result = text
+                except (Exception, asyncio.CancelledError):
+                    # Iterating the response directly bypasses its HTTP disconnect listener.
+                    await response.on_disconnect()
+                    raise
+                return result
+
             async def forward_to_client() -> None:
                 try:
                     while True:
@@ -1386,23 +1416,7 @@ async def flow_tts_websocket(
                                         background_tasks=background_tasks,
                                         current_user=current_user,
                                     )
-                                result = ""
-                                async for line in response.body_iterator:
-                                    if not line:
-                                        continue
-                                    event_data = json.loads(line)
-                                    await client_send({"type": "flow.build.progress", "data": event_data})
-                                    if event_data.get("event") == "end_vertex":
-                                        text = (
-                                            event_data.get("data", {})
-                                            .get("build_data", "")
-                                            .get("data", {})
-                                            .get("results", {})
-                                            .get("message", {})
-                                            .get("text", "")
-                                        )
-                                        if text:
-                                            result = text
+                                result = await consume_build(response)
                                 if result != "":
                                     if tts_config.use_elevenlabs:
                                         elevenlabs_client = await get_or_create_elevenlabs_client(current_user.id)

@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
 from fastapi import BackgroundTasks, WebSocketDisconnect
+from langflow.api.build import create_flow_response
 from langflow.api.v1 import voice_mode
 
 FLOW_RESULT = "Should we meet at 3? Read this question, too."
@@ -22,12 +24,14 @@ def voice_turn(monkeypatch):
     monkeypatch.setattr(voice_mode, "authenticate_and_get_openai_key", AsyncMock(return_value=(user, "test-key")))
     monkeypatch.setattr(voice_mode, "tts_config_cache", {})
 
+    flow_result = SimpleNamespace(text=FLOW_RESULT)
+
     async def flow_events():
-        for text in ("Intermediate result", FLOW_RESULT):
+        for text in ("Intermediate result", flow_result.text):
             data = {"build_data": {"data": {"results": {"message": {"text": text}}}}}
             yield json.dumps({"event": "end_vertex", "data": data})
 
-    build = AsyncMock(return_value=SimpleNamespace(body_iterator=flow_events()))
+    build = AsyncMock(return_value=SimpleNamespace(body_iterator=flow_events(), on_disconnect=AsyncMock()))
     monkeypatch.setattr(voice_mode, "build_flow_and_stream", build)
 
     transcription = MagicMock()
@@ -78,13 +82,23 @@ def voice_turn(monkeypatch):
         sent=sent,
         received=received,
         build=build,
+        flow_result=flow_result,
         speech=speech_socket,
         user=user,
         disconnect=finished.set,
     )
 
 
-async def test_flow_tts_plays_only_the_completed_flow_result(voice_turn):
+@pytest.mark.parametrize(
+    ("flow_result", "transcript"),
+    [
+        (FLOW_RESULT, "should we meet at 3?  Read this question too."),
+        ("The answer is “yes”…", "The answer is yes."),
+        ("«Café»\uff1f", "Cafe\u0301!"),
+    ],
+)
+async def test_flow_tts_plays_only_the_completed_flow_result(voice_turn, flow_result, transcript):
+    voice_turn.flow_result.text = flow_result
     events = [
         json.dumps({"type": "session.created"}),
         json.dumps({"type": "response.output_audio.delta", "delta": "AQA="}),
@@ -93,7 +107,7 @@ async def test_flow_tts_plays_only_the_completed_flow_result(voice_turn):
         json.dumps(
             {
                 "type": "response.output_audio_transcript.done",
-                "transcript": "should we meet at 3?  Read this question too.",
+                "transcript": transcript,
             }
         ),
         json.dumps({"type": "response.done", "response": {"status": "completed"}}),
@@ -118,15 +132,16 @@ async def test_flow_tts_plays_only_the_completed_flow_result(voice_turn):
     assert audio == {"type": "input_audio_buffer.append", "audio": "AAA="}
     assert voice_turn.build.await_args.kwargs["inputs"].input_value == "Hello"
 
+    voice_turn.build.return_value.on_disconnect.assert_not_awaited()
     voice_turn.speech.send.assert_awaited_once()
     request = json.loads(voice_turn.speech.send.await_args.args[0])
     assert request["type"] == "response.create"
     response = request["response"]
     assert response["conversation"] == "none"
     assert response["input"] == [
-        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": FLOW_RESULT}]}
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": flow_result}]}
     ]
-    assert FLOW_RESULT not in response["instructions"]
+    assert flow_result not in response["instructions"]
     assert response["output_modalities"] == ["audio"]
     assert response["audio"]["output"] == {"voice": "sage", "format": mic["format"]}
     assert [event["type"] for event in voice_turn.received[1:3]] == ["flow.build.progress"] * 2
@@ -143,6 +158,8 @@ async def test_flow_tts_plays_only_the_completed_flow_result(voice_turn):
         (None, "completed"),
         (FLOW_RESULT + " An extra sentence.", "completed"),
         (FLOW_RESULT.replace("3", "4"), "completed"),
+        (FLOW_RESULT.replace("3", "-3"), "completed"),
+        (FLOW_RESULT.replace("3", ".3"), "completed"),
         ("Yes, let's meet.", "completed"),
     ],
 )
@@ -168,6 +185,31 @@ async def test_flow_tts_stops_on_a_stalled_browser_write(voice_turn, monkeypatch
     assert blocked.is_set()
     voice_turn.build.assert_not_awaited()
     voice_turn.connect.assert_called_once()
+
+
+@pytest.mark.parametrize("disconnect", [True, False], ids=["browser_disconnect", "progress_timeout"])
+async def test_flow_tts_cancels_unfinished_build(voice_turn, monkeypatch, disconnect):
+    monkeypatch.setattr(voice_mode, "VOICE_IO_TIMEOUT_SECONDS", 0.05)
+    queue = asyncio.Queue()
+    queue.put_nowait(("start", b'{"event":"start"}', time.time()))
+    producer = asyncio.create_task(asyncio.Event().wait())
+    manager = Mock()
+    voice_turn.build.return_value = await create_flow_response(queue, manager, producer)
+
+    async def stall_progress(payload):
+        if json.loads(payload)["type"] == "flow.build.progress":
+            if disconnect:
+                voice_turn.disconnect()
+            await asyncio.Event().wait()
+
+    try:
+        await voice_turn.run({"type": "voice.settings"}, send_to_browser=stall_progress)
+        assert producer.cancelled()
+        manager.on_end.assert_called_once_with(data={})
+        voice_turn.connect.assert_called_once()
+    finally:
+        producer.cancel()
+        await asyncio.gather(producer, return_exceptions=True)
 
 
 async def test_flow_tts_limits_buffered_audio(voice_turn, monkeypatch):
