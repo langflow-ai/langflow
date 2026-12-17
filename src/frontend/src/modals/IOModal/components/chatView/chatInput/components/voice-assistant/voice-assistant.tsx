@@ -72,14 +72,7 @@ export function VoiceAssistant({
   );
   const setSoundDetected = useVoiceStore((state) => state.setSoundDetected);
   const messagesStore = useMessagesStore();
-  const setVoiceBuilding = useVoiceBuildStatus(flowId);
-  const edges = useFlowStore((state) => state.edges);
-  const setEdges = useFlowStore((state) => state.setEdges);
-  const updateBuildStatus = useFlowStore((state) => state.updateBuildStatus);
-  const addDataToFlowPool = useFlowStore((state) => state.addDataToFlowPool);
-  const updateEdgesRunningByNodes = useFlowStore(
-    (state) => state.updateEdgesRunningByNodes,
-  );
+  const { onBuildEvent, finishBuild } = useVoiceBuildStatus(flowId);
   const createVariable = usePostGlobalVariables();
   const updateVariable = usePatchGlobalVariables();
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
@@ -153,7 +146,7 @@ export function VoiceAssistant({
   };
 
   const stopRecording = () => {
-    setVoiceBuilding(false);
+    finishBuild();
     useStopRecording(
       microphoneRef,
       processorRef,
@@ -187,15 +180,10 @@ export function VoiceAssistant({
       audioQueueRef,
       isPlayingRef,
       playNextAudioChunk,
-      setVoiceBuilding,
+      onBuildEvent,
       setMessage,
-      edges,
       setStatus,
       messagesStore,
-      setEdges,
-      addDataToFlowPool,
-      updateEdgesRunningByNodes,
-      updateBuildStatus,
       (title) => setErrorData({ title }),
       showErrorAlert,
     );

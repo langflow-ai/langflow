@@ -32,6 +32,7 @@ from lfx.services.model_provider_policy import (
 )
 from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.secrets import secret_value_to_str
+from markdown_it import MarkdownIt
 from sqlmodel import select
 from starlette.websockets import WebSocket, WebSocketDisconnect
 from websockets.asyncio.client import ClientConnection
@@ -71,6 +72,7 @@ OPENAI_SPEECH_MAX_BYTES = 180 * SAMPLE_RATE_24K * BYTES_PER_SAMPLE
 VOICE_IO_TIMEOUT_SECONDS = 30
 VOICE_PROGRESS_QUEUE_SIZE = 16
 OPENAI_PCM_FORMAT = {"type": "audio/pcm", "rate": SAMPLE_RATE_24K}
+_SPEECH_MARKDOWN = MarkdownIt("zero").enable("emphasis")
 _FULLWIDTH_PUNCTUATION = str.maketrans("．，！？：；＂＇", ".,!?:;\"'")  # noqa: RUF001
 SESSION_INSTRUCTIONS = """
 Your instructions will be divided into three mutually exclusive sections: "Permanent", "Default", and "Additional".
@@ -270,14 +272,20 @@ def get_tts_config(session_id: str, *, user_id: UUID) -> TTSConfig:
 
 def _speech_tokens(text: str) -> list[str]:
     """Ignore presentation differences but retain numbers, operators and internal punctuation."""
-    # Strip paired Markdown emphasis at word boundaries, not operators such as 2*3*4.
-    text = re.sub(r"(?<![\w*_\\`])(\*{1,3}|_{1,3})(?=\S)([^*_`\n]+)(?<!\s)\1(?![\w*_`])", r"\2", text)
-    # NFKC would silently change numbers such as 10² to 102.
-    # Lowercase without folding distinct words such as German Maße and Masse.
+    # Parse nested emphasis only. Keep arithmetic, escaped markers and code literal.
+    if ("*" in text or "_" in text) and not re.search(r"\w\*+\w|[\\`]", text):
+        inline = _SPEECH_MARKDOWN.parseInline(text)[0]
+        text = "".join(token.content for token in inline.children or [])
+    # NFKC would change 10² to 102, and casefold would conflate Maße and Masse.
     normalized = unicodedata.normalize("NFC", text).lower().translate(_FULLWIDTH_PUNCTUATION)
-    # Split at quotation marks so removing them never joins adjacent words.
-    unquoted = "".join(" " if unicodedata.category(c) in {"Pi", "Pf"} else c for c in normalized)
-    tokens = re.findall(r"""\w+|[^\s'"「」『』]""", unquoted)
+    # Quotes immediately after a number can denote feet or inches.
+    unquoted = "".join(
+        " "
+        if (c in "'\"「」『』" or unicodedata.category(c) in {"Pi", "Pf"}) and not (i and normalized[i - 1].isnumeric())
+        else c
+        for i, c in enumerate(normalized)
+    )
+    tokens = re.findall(r"\w+|[^\w\s]", unquoted)
     while tokens and tokens[-1] in {".", "!", "?", "…", "。", "؟", "।"}:
         tokens.pop()
     return tokens
