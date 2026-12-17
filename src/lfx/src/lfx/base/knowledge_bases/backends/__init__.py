@@ -23,7 +23,7 @@ from lfx.base.knowledge_bases.backends.registry import (
 )
 
 # Register the supported built-in backends on import. AstraBackend /
-# MongoDBBackend are intentionally NOT registered while they're stubbed out —
+# MongoAtlasBackend are intentionally NOT registered while they're stubbed out —
 # see each module's docstring.
 #
 # PostgresBackend is environment-driven: it snap-configures from
@@ -37,6 +37,7 @@ _LAZY_EXPORTS = {
     "ChromaBackend": "chroma",
     "ChromaCloudBackend": "chroma",
     "ChromaLocalBackend": "chroma",
+    "MongoAtlasBackend": "mongodb",
     "MongoDBBackend": "mongodb",
     "OpenSearchBackend": "opensearch",
     "PostgresBackend": "postgres",
@@ -63,6 +64,7 @@ __all__ = [
     "ChromaCloudBackend",
     "ChromaLocalBackend",
     "IngestedDocument",
+    "MongoAtlasBackend",
     "MongoDBBackend",
     "OpenSearchBackend",
     "PostgresBackend",

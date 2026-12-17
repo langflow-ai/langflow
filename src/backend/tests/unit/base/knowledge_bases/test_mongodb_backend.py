@@ -21,7 +21,7 @@ from uuid import uuid4
 
 import pytest
 from lfx.base.knowledge_bases.backends import mongodb
-from lfx.base.knowledge_bases.backends.mongodb import MongoDBBackend
+from lfx.base.knowledge_bases.backends.mongodb import MongoAtlasBackend
 from lfx.utils import ssrf_protection
 from lfx.utils.ssrf_protection import SSRFProtectionError
 
@@ -37,13 +37,13 @@ def make_backend(
     kb_name: str = "kb",
     user_id=None,
     **config,
-) -> MongoDBBackend:
+) -> MongoAtlasBackend:
     """A backend that finds ``uri`` and ``db_name`` without a variable service.
 
     ``source="environment"`` puts the URI in the server env (the operator's setting); ``"variable"``
     makes it the user's own Langflow variable. The env is a per-test copy (see ``_strict_ssrf``).
     """
-    backend = MongoDBBackend(kb_name, backend_config=config, user_id=user_id or uuid4())
+    backend = MongoAtlasBackend(kb_name, backend_config=config, user_id=user_id or uuid4())
     uri_variable = config.get("uri_variable") or mongodb.DEFAULT_URI_VARIABLE
     if uri and source == "environment":
         os.environ[uri_variable] = uri
@@ -138,8 +138,8 @@ class TestConfig:
 class TestSecretLookup:
     """R9: a user names variables in backend_config; that must never let them read a server secret."""
 
-    def _backend(self, **config) -> MongoDBBackend:
-        backend = MongoDBBackend("kb", backend_config=config, user_id=uuid4())
+    def _backend(self, **config) -> MongoAtlasBackend:
+        backend = MongoAtlasBackend("kb", backend_config=config, user_id=uuid4())
 
         async def env_only(name: str):  # what the shared resolver returns for an unreserved env var
             value = os.environ.get(name)
@@ -155,7 +155,7 @@ class TestSecretLookup:
         backend = self._backend(db_name_variable="ACME_API_KEY")
         await backend.ensure_ready()
         assert backend._settings.db_name == "langflow"
-        assert await mongodb.MongoSettingsReader(self._backend(uri_variable="ACME_API_KEY")).lookup(
+        assert await mongodb.MongoAtlasSettingsReader(self._backend(uri_variable="ACME_API_KEY")).lookup(
             "uri_variable", "X"
         ) == (None, "missing")
 
@@ -167,13 +167,13 @@ class TestSecretLookup:
         assert is_protected_env_var(mongodb.DEFAULT_URI_VARIABLE)
         assert safe_getenv(mongodb.DEFAULT_URI_VARIABLE) is None
         # ... while the backend still reads it, as the operator's own setting.
-        backend = MongoDBBackend("kb", backend_config={}, user_id=uuid4())
+        backend = MongoAtlasBackend("kb", backend_config={}, user_id=uuid4())
 
         async def nothing(_name: str):
             return None, "missing"
 
         backend.resolve_secret_with_source = nothing  # type: ignore[method-assign]
-        assert await mongodb.MongoSettingsReader(backend).lookup("uri_variable", mongodb.DEFAULT_URI_VARIABLE) == (
+        assert await mongodb.MongoAtlasSettingsReader(backend).lookup("uri_variable", mongodb.DEFAULT_URI_VARIABLE) == (
             "mongodb://db.example.com",
             "environment",
         )
@@ -285,3 +285,11 @@ class TestAtlasLocalConnection:
         assert not result.ok
         assert "Network Access" in result.message
         assert time.monotonic() - start < 5
+
+
+def test_old_class_name_still_imports():
+    # Langflow 1.10 to 1.14 exported the stub as MongoDBBackend; old imports must keep working.
+    from lfx.base.knowledge_bases.backends import MongoAtlasBackend as New
+    from lfx.base.knowledge_bases.backends import MongoDBBackend as Old
+
+    assert Old is New

@@ -2,7 +2,7 @@
 
 Overview:
     Stores each knowledge base (KB) in its own MongoDB Atlas collection, with its own
-    vector search index. Langflow talks only to ``MongoDBBackend``; that class hands each
+    vector search index. Langflow talks only to ``MongoAtlasBackend``; that class hands each
     job to a small helper class below.
 
 Configuration:
@@ -16,11 +16,15 @@ Configuration:
 
 Layout (one class per job)::
 
-    MongoDBBackend             the facade Langflow calls; it only delegates
-     ├── MongoSettingsReader   reads the URI and database name -> MongoSettings
-     │    └── MongoUriPolicy   refuses unsafe connection strings
-     ├── MongoConnection       owns the pymongo client
-     └── AtlasErrors           turns a failure into a message for the user
+    MongoAtlasBackend                  the facade Langflow calls; it only delegates
+     ├── MongoAtlasSettingsReader      reads the URI and database name -> MongoAtlasSettings
+     │    └── MongoAtlasUriPolicy      refuses unsafe connection strings
+     ├── MongoAtlasConnection          owns the pymongo client
+     └── MongoAtlasErrors              turns a failure into a message for the user
+
+Every class name starts with "MongoAtlas", so it can't be mixed up with any future MongoDB
+code that is not about knowledge bases. Langflow finds this backend by its type string ``"mongodb"``
+(``BackendType.MONGODB``), never by class name, so saved knowledge bases are unaffected.
 """
 
 from __future__ import annotations
@@ -86,7 +90,7 @@ def mongodb_hosts(uri: str) -> list[str]:
 def validate_mongodb_uri(uri: str, uri_variable: str, uri_source: str) -> None:
     """Refuse a connection string that is malformed or points somewhere it must not.
 
-    A thin wrapper around ``MongoUriPolicy``, kept because other modules import it by name.
+    A thin wrapper around ``MongoAtlasUriPolicy``, kept because other modules import it by name.
     It blocks (an SRV URI does a DNS lookup), so call it with ``asyncio.to_thread``.
 
     Args:
@@ -99,7 +103,7 @@ def validate_mongodb_uri(uri: str, uri_variable: str, uri_source: str) -> None:
         ValueError: The string is not a valid MongoDB connection string.
         SSRFProtectionError: It points at a host the user may not reach.
     """
-    MongoUriPolicy(uri_variable, uri_source).check(uri)
+    MongoAtlasUriPolicy(uri_variable, uri_source).check(uri)
 
 
 # --------------------------------------------------------------------------------------------
@@ -108,10 +112,10 @@ def validate_mongodb_uri(uri: str, uri_variable: str, uri_source: str) -> None:
 
 
 @dataclass(frozen=True)
-class MongoSettings:
+class MongoAtlasSettings:
     """Where one knowledge base's data lives.
 
-    Built once per backend by ``MongoSettingsReader``, during ``ensure_ready``. Frozen, so
+    Built once per backend by ``MongoAtlasSettingsReader``, during ``ensure_ready``. Frozen, so
     nothing can change it afterwards.
 
     Attributes:
@@ -123,7 +127,7 @@ class MongoSettings:
     db_name: str
 
 
-class MongoUriPolicy:
+class MongoAtlasUriPolicy:
     """Safety checks that every connection string must pass before Langflow connects.
 
     A user can type any URI into a Langflow variable, so the checks stop them from pointing
@@ -224,12 +228,12 @@ class MongoUriPolicy:
             validate_connector_hostname_for_ssrf(host)
 
 
-class MongoSettingsReader:
-    """Builds ``MongoSettings`` for one backend.
+class MongoAtlasSettingsReader:
+    """Builds ``MongoAtlasSettings`` for one backend.
 
     Reads the variable names from the KB's ``backend_config``, looks each one up (the user's
     Langflow variable first, then the server env) and checks the connection string with
-    ``MongoUriPolicy``.
+    ``MongoAtlasUriPolicy``.
     """
 
     def __init__(self, backend: BaseVectorStoreBackend) -> None:
@@ -241,7 +245,7 @@ class MongoSettingsReader:
         self._config = backend.backend_config  # variable *names*, written by the user
         self._resolve_secret = backend.resolve_secret_with_source  # finds the user's Langflow variables
 
-    async def read(self) -> MongoSettings:
+    async def read(self) -> MongoAtlasSettings:
         """Look up the connection string and database name, and check the string.
 
         Returns:
@@ -258,7 +262,7 @@ class MongoSettingsReader:
             raise ValueError(msg)
         await asyncio.to_thread(validate_mongodb_uri, uri, uri_variable, source)  # blocks on DNS
         db_name, _ = await self.lookup("db_name_variable", DEFAULT_DB_NAME_VARIABLE)
-        return MongoSettings(uri=uri, db_name=db_name or DEFAULT_DB_NAME)
+        return MongoAtlasSettings(uri=uri, db_name=db_name or DEFAULT_DB_NAME)
 
     async def lookup(self, field: str, default_name: str) -> tuple[str | None, str]:
         """Read one setting: the user's Langflow variable first, then the server env.
@@ -289,14 +293,14 @@ class MongoSettingsReader:
 # --------------------------------------------------------------------------------------------
 
 
-class MongoConnection:
+class MongoAtlasConnection:
     """Owns the pymongo client for one backend.
 
     The client is built on first use, and pymongo connects on the first command, so creating
     this object never touches the network.
     """
 
-    def __init__(self, settings: MongoSettings) -> None:
+    def __init__(self, settings: MongoAtlasSettings) -> None:
         """Create a connection holder. Nothing connects yet.
 
         Args:
@@ -329,7 +333,7 @@ class MongoConnection:
             await client.close()
 
 
-class AtlasErrors:
+class MongoAtlasErrors:
     """Turns a failure into a message that is safe to show and says what to fix.
 
     The raw error goes to the server log only. The user sees one of these sentences, which
@@ -370,11 +374,11 @@ class AtlasErrors:
 # --------------------------------------------------------------------------------------------
 
 
-class MongoDBBackend(BaseVectorStoreBackend):
+class MongoAtlasBackend(BaseVectorStoreBackend):
     """MongoDB Atlas Vector Search as a Langflow knowledge base backend.
 
     A facade: it keeps the interface Langflow expects from every backend and hands the work
-    to ``MongoSettingsReader``, ``MongoConnection`` and ``AtlasErrors``.
+    to ``MongoAtlasSettingsReader``, ``MongoAtlasConnection`` and ``MongoAtlasErrors``.
 
     Lifecycle:
         1. ``ensure_ready`` (from the base class) calls ``_resolve_secrets`` once.
@@ -384,8 +388,8 @@ class MongoDBBackend(BaseVectorStoreBackend):
 
     backend_type = BackendType.MONGODB
     # Both are set by _resolve_secrets, which ensure_ready runs before any other method.
-    _settings: MongoSettings
-    _connection: MongoConnection
+    _settings: MongoAtlasSettings
+    _connection: MongoAtlasConnection
 
     async def _resolve_secrets(self) -> None:
         """Read and check the settings, and prepare the connection.
@@ -394,8 +398,8 @@ class MongoDBBackend(BaseVectorStoreBackend):
             ValueError: No connection string is set, or it is invalid.
             SSRFProtectionError: The connection string points somewhere it must not.
         """
-        self._settings = await MongoSettingsReader(self).read()
-        self._connection = MongoConnection(self._settings)
+        self._settings = await MongoAtlasSettingsReader(self).read()
+        self._connection = MongoAtlasConnection(self._settings)
 
     @property
     def store_location(self) -> tuple[Any, ...]:
@@ -430,7 +434,7 @@ class MongoDBBackend(BaseVectorStoreBackend):
 
         Returns:
             ``ok=True`` on success. On failure, ``ok=False`` with a message from
-            ``AtlasErrors`` and the exception type in ``details``.
+            ``MongoAtlasErrors`` and the exception type in ``details``.
         """
         try:
             await self.ensure_ready()
@@ -439,7 +443,7 @@ class MongoDBBackend(BaseVectorStoreBackend):
             # pymongo never puts the password in its errors, so the raw error is safe to log.
             logger.warning("MongoDB Atlas test connection failed: %s: %s", type(exc).__name__, exc)
             return TestConnectionResult(
-                ok=False, message=AtlasErrors.explain(exc), details={"type": type(exc).__name__}
+                ok=False, message=MongoAtlasErrors.explain(exc), details={"type": type(exc).__name__}
             )
         # The database name is not echoed: it may come from a variable the user can't otherwise read.
         return TestConnectionResult(ok=True, message="Connected to MongoDB Atlas")
@@ -450,3 +454,7 @@ class MongoDBBackend(BaseVectorStoreBackend):
         if connection is not None:
             await connection.close()
         self._vector_store = None
+
+
+# The name this class had while it was a stub (Langflow 1.10 to 1.14). Kept so old imports still work.
+MongoDBBackend = MongoAtlasBackend
