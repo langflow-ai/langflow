@@ -588,12 +588,492 @@ jobs:
           LANGFLOW_SUPERUSER_PASSWORD: ci-startup-only-password  # pragma: allowlist secret
         run: base-test-env/bin/python auth-smoke/scripts/ci/check_authentication.py --start-server
 
+  test-installation-experimental:
+    name: Experimental / Install & Run - ${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.python-version }}
+    continue-on-error: true
+    env:
+      LANGFLOW_SUPERUSER_PASSWORD: ci-startup-only-password  # pragma: allowlist secret
+    needs: [build-if-needed]
+    if: |
+      always() &&
+      (needs.build-if-needed.result == 'success' || needs.build-if-needed.result == 'skipped') &&
+      (inputs.langflow-version != '' || inputs.main-artifact-name != '' || needs.build-if-needed.outputs.main-artifact-name != '')
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            runner: ubuntu-latest
+            python-version: "3.15"
+          - os: windows
+            arch: amd64
+            runner: windows-latest
+            python-version: "3.15"
+          - os: macos
+            arch: arm64
+            runner: macos-latest
+            python-version: "3.15"
+
+    steps:
+      - name: Checkout authentication smoke check and preview setup
+        uses: actions/checkout@v7
+        with:
+          path: auth-smoke
+          sparse-checkout: |
+            scripts/ci/check_authentication.py
+            .github/actions/setup-python-preview
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Determine install method
+        id: install-method
+        env:
+          LANGFLOW_VERSION: ${{ inputs.langflow-version }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ -n "$LANGFLOW_VERSION" ]; then
+              echo "method=pypi" >> $GITHUB_OUTPUT
+            else
+              echo "method=wheel" >> $GITHUB_OUTPUT
+            fi
+          else
+            echo "method=wheel" >> $GITHUB_OUTPUT
+          fi
+        shell: bash
+
+      - name: Setup UV and Python 3.15
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: false
+          ignore-empty-workdir: true
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Python preview builds
+        uses: ./auth-smoke/.github/actions/setup-python-preview
+
+      - name: Download langflow-sdk package artifact
+        if: steps.install-method.outputs.method == 'wheel' && (inputs.sdk-artifact-name != '' || needs.build-if-needed.outputs.sdk-artifact-name != '')
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.sdk-artifact-name || needs.build-if-needed.outputs.sdk-artifact-name || 'adhoc-dist-sdk' }}
+          path: ./sdk-dist
+
+      - name: Download LFX package artifact
+        if: steps.install-method.outputs.method == 'wheel' && (inputs.lfx-artifact-name != '' || needs.build-if-needed.outputs.lfx-artifact-name != '')
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.lfx-artifact-name || needs.build-if-needed.outputs.lfx-artifact-name || 'adhoc-dist-lfx' }}
+          path: ./lfx-dist
+
+      - name: Download base package artifact
+        if: steps.install-method.outputs.method == 'wheel' && (inputs.base-artifact-name != '' || needs.build-if-needed.outputs.base-artifact-name != '')
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.base-artifact-name || needs.build-if-needed.outputs.base-artifact-name || 'adhoc-dist-base' }}
+          path: ./base-dist
+
+      - name: Download main package artifact
+        if: steps.install-method.outputs.method == 'wheel' && (inputs.main-artifact-name != '' || needs.build-if-needed.outputs.main-artifact-name != '')
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.main-artifact-name || needs.build-if-needed.outputs.main-artifact-name || 'adhoc-dist-main' }}
+          path: ./main-dist
+
+      - name: Download bundles package artifact
+        if: steps.install-method.outputs.method == 'wheel' && (inputs.bundles-artifact-name != '' || needs.build-if-needed.outputs.bundles-artifact-name != '')
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.bundles-artifact-name || needs.build-if-needed.outputs.bundles-artifact-name }}
+          path: ./bundles-dist
+
+      - name: Create fresh virtual environment and verify final CPython 3.15
+        run: |
+          uv venv test-env --seed --python 3.15
+          if [ "${{ matrix.os }}" = "windows" ]; then
+            PYTHON=./test-env/Scripts/python.exe
+          else
+            PYTHON=./test-env/bin/python
+          fi
+          "$PYTHON" -c "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+        shell: bash
+
+      - name: Install packages from wheel
+        if: steps.install-method.outputs.method == 'wheel'
+        run: |
+          set -eo pipefail
+          shopt -s nullglob
+
+          if [ "${{ matrix.os }}" = "windows" ]; then
+            PYTHON=./test-env/Scripts/python.exe
+          else
+            PYTHON=./test-env/bin/python
+          fi
+
+          refresh_find_links() {
+            FIND_LINKS=()
+            for wheel_dir in ./sdk-dist ./lfx-dist ./base-dist ./bundles-dist; do
+              if [ -d "$wheel_dir" ]; then
+                FIND_LINKS+=(--find-links "$wheel_dir")
+              fi
+            done
+          }
+
+          install_wheels() {
+            label="$1"
+            shift
+            if [ "$#" -eq 0 ]; then
+              echo "No $label wheel found"
+              exit 1
+            fi
+            printf 'Installing %s wheel(s):\n' "$label"
+            printf '%s\n' "$@"
+            refresh_find_links
+            uv pip install --prerelease=if-necessary-or-explicit --python "$PYTHON" "${FIND_LINKS[@]}" "$@"
+          }
+
+          SDK_WHEELS=(./sdk-dist/*.whl)
+          LFX_WHEELS=(./lfx-dist/*.whl)
+          if [ ${#SDK_WHEELS[@]} -gt 0 ] || [ ${#LFX_WHEELS[@]} -gt 0 ]; then
+            install_wheels "SDK/LFX" "${SDK_WHEELS[@]}" "${LFX_WHEELS[@]}"
+          fi
+
+          BASE_WHEELS=(./base-dist/*.whl)
+          if [ ${#BASE_WHEELS[@]} -gt 0 ]; then
+            install_wheels "base" "${BASE_WHEELS[@]}"
+          fi
+
+          if [ -d ./bundles-dist ]; then
+            BUNDLE_WHEELS=(./bundles-dist/*.whl)
+            install_wheels "bundle" "${BUNDLE_WHEELS[@]}"
+          fi
+
+          MAIN_WHEELS=()
+          while IFS= read -r wheel; do
+            MAIN_WHEELS+=("$wheel")
+          done < <(find ./main-dist -name "langflow*.whl" ! -name "langflow_base*.whl" -type f | sort)
+          if [ ${#MAIN_WHEELS[@]} -ne 1 ]; then
+            echo "Expected exactly one langflow wheel in ./main-dist, found ${#MAIN_WHEELS[@]}"
+            find ./main-dist -name "*.whl" -type f | sort
+            exit 1
+          fi
+          install_wheels "main" "${MAIN_WHEELS[@]}"
+        shell: bash
+
+      - name: Install langflow from PyPI (Windows)
+        if: steps.install-method.outputs.method == 'pypi' && matrix.os == 'windows'
+        env:
+          LANGFLOW_VERSION: ${{ inputs.langflow-version }}
+        run: |
+          if [ -n "$LANGFLOW_VERSION" ]; then
+            uv pip install --python ./test-env/Scripts/python.exe "langflow==$LANGFLOW_VERSION"
+          else
+            uv pip install --python ./test-env/Scripts/python.exe langflow
+          fi
+        shell: bash
+
+      - name: Install langflow from PyPI (Unix)
+        if: steps.install-method.outputs.method == 'pypi' && matrix.os != 'windows'
+        env:
+          LANGFLOW_VERSION: ${{ inputs.langflow-version }}
+        run: |
+          if [ -n "$LANGFLOW_VERSION" ]; then
+            uv pip install --python ./test-env/bin/python "langflow==$LANGFLOW_VERSION"
+          else
+            uv pip install --python ./test-env/bin/python langflow
+          fi
+        shell: bash
+
+      - name: Install additional dependencies (Windows)
+        if: matrix.os == 'windows'
+        run: |
+          uv pip install --python ./test-env/Scripts/python.exe openai
+        shell: bash
+
+      - name: Install additional dependencies (Unix)
+        if: matrix.os != 'windows'
+        run: |
+          uv pip install --python ./test-env/bin/python openai
+        shell: bash
+
+      - name: Test CLI help command
+        if: matrix.os == 'windows'
+        run: |
+          uv run --python ./test-env/Scripts/python.exe python -m langflow --help
+        shell: cmd
+
+      - name: Test CLI help command (Unix)
+        if: matrix.os != 'windows'
+        run: |
+          uv run --python ./test-env/bin/python python -m langflow --help
+        shell: bash
+
+      - name: Test installed release authentication (Windows)
+        if: matrix.os == 'windows'
+        timeout-minutes: 5
+        run: .\test-env\Scripts\python.exe auth-smoke/scripts/ci/check_authentication.py --start-server
+        shell: powershell
+
+      - name: Test installed release authentication (Unix)
+        if: matrix.os != 'windows'
+        timeout-minutes: 5
+        env:
+          OBJC_DISABLE_INITIALIZE_FORK_SAFETY: YES
+        run: ./test-env/bin/python auth-smoke/scripts/ci/check_authentication.py --start-server
+        shell: bash
+
+      - name: Test import in Python (Windows)
+        if: matrix.os == 'windows'
+        run: |
+          test-env\Scripts\python.exe -c "
+          try:
+              import langflow
+              print('✅ langflow import successful on ${{ matrix.os }}-${{ matrix.arch }}')
+          except Exception as e:
+              print(f'❌ langflow import failed on ${{ matrix.os }}-${{ matrix.arch }}: {e}')
+              exit(1)
+          "
+        shell: cmd
+
+      - name: Test import in Python (Unix)
+        if: matrix.os != 'windows'
+        run: |
+          ./test-env/bin/python -c "
+          try:
+              import langflow
+              print('✅ langflow import successful on ${{ matrix.os }}-${{ matrix.arch }}')
+          except Exception as e:
+              print(f'❌ langflow import failed on ${{ matrix.os }}-${{ matrix.arch }}: {e}')
+              exit(1)
+          "
+        shell: bash
+
+      - name: Record experimental install outcome
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p experimental-status
+          printf 'install (%s-%s py%s): %s\n' "${{ matrix.os }}" "${{ matrix.arch }}" "${{ matrix.python-version }}" "${{ job.status }}" \
+            > "experimental-status/install-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.python-version }}.txt"
+          echo "### Experimental / Install & Run (${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.python-version }}): ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload experimental install status
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: experimental-install-status-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.python-version }}
+          path: experimental-status/*.txt
+          if-no-files-found: warn
+
+  test-base-runtime-experimental:
+    name: Experimental / Base Distribution Wheel - ${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.python-version }}
+    continue-on-error: true
+    needs: [build-if-needed]
+    if: |
+      always() &&
+      inputs.langflow-version == '' &&
+      (needs.build-if-needed.result == 'success' || needs.build-if-needed.result == 'skipped') &&
+      (inputs.base-artifact-name != '' || needs.build-if-needed.outputs.base-artifact-name != '')
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            runner: ubuntu-latest
+            python-version: "3.15"
+          - os: windows
+            arch: amd64
+            runner: windows-latest
+            python-version: "3.15"
+          - os: macos
+            arch: arm64
+            runner: macos-latest
+            python-version: "3.15"
+    steps:
+      - name: Checkout authentication smoke check and preview setup
+        uses: actions/checkout@v7
+        with:
+          path: auth-smoke
+          sparse-checkout: |
+            scripts/ci/check_authentication.py
+            .github/actions/setup-python-preview
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Setup UV and Python 3.15
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: false
+          ignore-empty-workdir: true
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Python preview builds
+        uses: ./auth-smoke/.github/actions/setup-python-preview
+
+      - name: Download langflow-sdk package artifact
+        if: inputs.sdk-artifact-name != '' || needs.build-if-needed.outputs.sdk-artifact-name != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.sdk-artifact-name || needs.build-if-needed.outputs.sdk-artifact-name || 'adhoc-dist-sdk' }}
+          path: ./sdk-dist
+
+      - name: Download LFX package artifact
+        if: inputs.lfx-artifact-name != '' || needs.build-if-needed.outputs.lfx-artifact-name != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.lfx-artifact-name || needs.build-if-needed.outputs.lfx-artifact-name || 'adhoc-dist-lfx' }}
+          path: ./lfx-dist
+
+      - name: Download base package artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.base-artifact-name || needs.build-if-needed.outputs.base-artifact-name || 'adhoc-dist-base' }}
+          path: ./base-dist
+
+      - name: Install only the base dependency chain
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          SDK_WHEELS=(./sdk-dist/*.whl)
+          LFX_WHEELS=(./lfx-dist/*.whl)
+          BASE_WHEELS=(./base-dist/*.whl)
+          [ ${#SDK_WHEELS[@]} -le 1 ] || { echo "Expected at most one SDK wheel"; exit 1; }
+          [ ${#LFX_WHEELS[@]} -le 1 ] || { echo "Expected at most one LFX wheel"; exit 1; }
+          [ ${#BASE_WHEELS[@]} -eq 1 ] || { echo "Expected one base wheel"; exit 1; }
+
+          FIND_LINKS=()
+          for directory in sdk-dist lfx-dist base-dist; do
+            if [ -d "$directory" ]; then
+              FIND_LINKS+=(--find-links "./$directory")
+            fi
+          done
+          uv venv base-test-env --seed --python 3.15
+          if [ "${{ matrix.os }}" = "windows" ]; then
+            PYTHON=./base-test-env/Scripts/python.exe
+          else
+            PYTHON=./base-test-env/bin/python
+          fi
+          "$PYTHON" -c "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+          uv pip install --python "$PYTHON" \
+            --prerelease=if-necessary-or-explicit \
+            "${FIND_LINKS[@]}" "${SDK_WHEELS[@]}" "${LFX_WHEELS[@]}" "${BASE_WHEELS[0]}"
+          uv pip check --python "$PYTHON"
+
+      - name: Verify base boundary and indexed imports
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = "windows" ]; then
+            PYTHON=./base-test-env/Scripts/python.exe
+          else
+            PYTHON=./base-test-env/bin/python
+          fi
+          "$PYTHON" - <<'PY'
+          import importlib
+          import re
+          import sys
+          from importlib.metadata import distributions, entry_points, metadata, requires
+          from pathlib import Path
+
+          from lfx.interface.components import _read_component_index
+
+          normalize = lambda value: re.sub(r"[-_.]+", "-", value).lower()
+          installed = {normalize(dist.metadata["Name"]) for dist in distributions() if dist.metadata["Name"]}
+          assert {"langflow-base", "langflow-sdk", "lfx"} <= installed, installed
+          forbidden = installed & {"langflow", "langflow-core", "torch", "torchvision"}
+          forbidden |= {name for name in installed if name.startswith("lfx-")}
+          assert not forbidden, f"Forbidden base distributions: {sorted(forbidden)}"
+          for group in ("lfx.bundles", "langflow.extensions", "langflow.plugins"):
+              assert not entry_points(group=group), f"Extension entry points registered in {group}"
+
+          scripts = Path(sys.executable).parent
+          assert (scripts / "langflow").is_file() or (scripts / "langflow.exe").is_file(), (
+              f"langflow console script missing from {scripts}"
+          )
+          assert not (scripts / "langflow-base").exists() and not (scripts / "langflow-base.exe").exists(), (
+              "langflow-base console script is not part of the base distribution"
+          )
+          provided_extras = set(metadata("langflow-base").get_all("Provides-Extra", []))
+          assert {"complete", "all"} <= provided_extras
+          compatibility_requirements = [
+              requirement for requirement in (requires("langflow-base") or [])
+              if 'extra == "complete"' in requirement or 'extra == "all"' in requirement
+          ]
+          assert not compatibility_requirements, compatibility_requirements
+
+          index = _read_component_index()
+          assert index is not None, "Installed LFX rejected its bundled component index"
+          for category, components in index["entries"]:
+              for component_name, component in components.items():
+                  module_path = component.get("metadata", {}).get("module")
+                  assert module_path, f"{category}.{component_name} has no module"
+                  module_name, class_name = module_path.rsplit(".", 1)
+                  getattr(importlib.import_module(module_name), class_name)
+          PY
+
+      - name: Test installed base authentication (Windows)
+        if: matrix.os == 'windows'
+        shell: powershell
+        timeout-minutes: 5
+        env:
+          LANGFLOW_SUPERUSER_PASSWORD: ci-startup-only-password  # pragma: allowlist secret
+        run: .\base-test-env\Scripts\python.exe auth-smoke/scripts/ci/check_authentication.py --start-server
+
+      - name: Test installed base authentication (Unix)
+        if: matrix.os != 'windows'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          LANGFLOW_SUPERUSER_PASSWORD: ci-startup-only-password  # pragma: allowlist secret
+          OBJC_DISABLE_INITIALIZE_FORK_SAFETY: YES
+        run: ./base-test-env/bin/python auth-smoke/scripts/ci/check_authentication.py --start-server
+
+      - name: Record experimental base runtime outcome
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p experimental-status
+          printf 'base (%s-%s py%s): %s\n' "${{ matrix.os }}" "${{ matrix.arch }}" "${{ matrix.python-version }}" "${{ job.status }}" \
+            > "experimental-status/base-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.python-version }}.txt"
+          echo "### Experimental / Base Distribution Wheel (${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.python-version }}): ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload experimental base runtime status
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: experimental-base-status-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.python-version }}
+          path: experimental-status/*.txt
+          if-no-files-found: warn
+
   test-summary:
     name: Cross-Platform Test Summary
-    needs: [build-if-needed, test-installation-stable, test-base-runtime]
+    needs:
+      [
+        build-if-needed,
+        test-installation-stable,
+        test-base-runtime,
+        test-installation-experimental,
+        test-base-runtime-experimental,
+      ]
     runs-on: ubuntu-latest
     if: always()
     steps:
+      - name: Download experimental Python 3.15 status reports
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: experimental-*-status-*
+          path: experimental-status
+          merge-multiple: true
+
       - name: Check test results
         env:
           LANGFLOW_VERSION: ${{ inputs.langflow-version }}
@@ -601,9 +1081,51 @@ jobs:
         run: |
           stable_result="${{ needs.test-installation-stable.result }}"
           base_result="${{ needs.test-base-runtime.result }}"
+          experimental_install_result="${{ needs.test-installation-experimental.result }}"
+          experimental_base_result="${{ needs.test-base-runtime-experimental.result }}"
+
+          summarize_experimental_legs() {
+            pattern="$1"
+            fallback="$2"
+            if ! compgen -G "$pattern" > /dev/null; then
+              printf '%s' "$fallback"
+              return
+            fi
+            leg_status="success"
+            for status_file in $pattern; do
+              if ! grep -Eq ': success$' "$status_file"; then
+                leg_status="failure"
+              fi
+            done
+            printf '%s' "$leg_status"
+          }
+
+          experimental_install_summary=$(summarize_experimental_legs "experimental-status/install-*.txt" "$experimental_install_result")
+          experimental_base_summary=$(summarize_experimental_legs "experimental-status/base-*.txt" "$experimental_base_result")
 
           echo "Stable platforms result: $stable_result"
           echo "Base runtime result: $base_result"
+          echo "Experimental Python 3.15 install status: $experimental_install_summary (non-blocking)"
+          echo "Experimental Python 3.15 base runtime status: $experimental_base_summary (non-blocking)"
+
+          {
+            echo "### Cross-Platform Installation Summary"
+            echo "- **Required stable platforms (Python 3.11-3.14):** \`$stable_result\`"
+            echo "- **Required base runtime (Python 3.14):** \`$base_result\`"
+            echo ""
+            echo "### Experimental Python 3.15 Preview (Non-Blocking)"
+            echo "- **Experimental install summary:** \`$experimental_install_summary\`"
+            echo "- **Experimental base runtime summary:** \`$experimental_base_summary\`"
+            if compgen -G "experimental-status/*.txt" > /dev/null; then
+              for status_file in experimental-status/*.txt; do
+                line=$(cat "$status_file")
+                echo "- $line"
+                echo "  $line" >&2
+              done
+            else
+              echo "- No experimental Python 3.15 status artifacts recorded (install: \`$experimental_install_result\`, base: \`$experimental_base_result\`)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$stable_result" = "skipped" ] && [ "$base_result" = "skipped" ]; then
             echo "✅ No Langflow application distribution was selected; package build tests passed"

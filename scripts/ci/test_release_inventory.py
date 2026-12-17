@@ -183,7 +183,9 @@ def test_validation_reports_missing_forbidden_and_component_drift() -> None:
 def test_release_gate_covers_supported_python_and_image_architectures() -> None:
     profile_job = workflow_job_block(GATE_WORKFLOW_PATH, "downstream-bundle-profiles")
     base_job = workflow_job_block(GATE_WORKFLOW_PATH, "python-base-inventory")
+    base_preview_job = workflow_job_block(GATE_WORKFLOW_PATH, "python-base-inventory-experimental")
     python_job = workflow_job_block(GATE_WORKFLOW_PATH, "python-inventory")
+    python_preview_job = workflow_job_block(GATE_WORKFLOW_PATH, "python-inventory-experimental")
     image_job = workflow_job_block(GATE_WORKFLOW_PATH, "image-inventory")
 
     assert "manage_bundle_profiles.py check" in profile_job
@@ -192,15 +194,24 @@ def test_release_gate_covers_supported_python_and_image_architectures() -> None:
     assert 'python-version: ["3.11", "3.12", "3.13", "3.14"]' in base_job
     assert "continue-on-error" not in base_job
     assert "--profile python-base" in base_job
-    for wheel_dir in ("sdk-dist", "lfx-dist", "base-dist"):
-        assert wheel_dir in base_job
-    assert "main-dist" not in base_job
-    assert "bundles-dist" not in base_job
+    assert "if: ${{ inputs.base-artifact-name != '' }}" in base_preview_job
+    assert "continue-on-error: true" in base_preview_job
+    assert "--profile python-base" in base_preview_job
+    assert "python-base-py3.15-experimental" in base_preview_job
+    for job in (base_job, base_preview_job):
+        for wheel_dir in ("sdk-dist", "lfx-dist", "base-dist"):
+            assert wheel_dir in job
+        assert "main-dist" not in job
+        assert "bundles-dist" not in job
     assert "profile: [python-default, python-full]" in python_job
     assert 'python-version: ["3.11", "3.12", "3.13", "3.14"]' in python_job
     assert "continue-on-error" not in python_job
+    assert "if: ${{ inputs.main-artifact-name != '' }}" in python_preview_job
+    assert "continue-on-error: true" in python_preview_job
+    assert "profile: [python-default, python-full]" in python_preview_job
+    assert "py3.15-experimental" in python_preview_job
     assert "continue-on-error" not in image_job
-    for job in (base_job, python_job):
+    for job in (base_job, base_preview_job, python_job, python_preview_job):
         assert "uv pip check" in job
         assert "startup and health" in job
         assert "check_release_inventory.py" in job
