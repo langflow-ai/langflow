@@ -586,18 +586,12 @@ class MongoDBBackend(BaseVectorStoreBackend):
         await self.ensure_ready()
         staged = self.staging(token)
         source = self._get_client()[self._db_name][staged.collection_name]
-        first = await source.find_one({}, {EMBEDDING_FIELD: 1}, sort=[("_id", 1)])
-        if first is None:
-            await source.drop()  # nothing staged, or an earlier run already merged it all
-            return 0
-        # Builds the live index on a first deploy, and refuses a dimension the live index doesn't have.
-        await self.ensure_index(len(first[EMBEDDING_FIELD]))
-        pipeline: list[dict[str, Any]] = []
+        ids: list[Any] = []
         if limit is not None:
             ids = [d["_id"] async for d in source.find({}, {"_id": 1}, sort=[("_id", 1)], limit=limit)]
-            pipeline.append({"$match": {"_id": {"$in": ids}}})
-        merge = {"into": self.collection_name, "on": "_id", "whenMatched": "replace", "whenNotMatched": "insert"}
-        await self._run_merge(source, [*pipeline, {"$merge": merge}])
+        if not await self._merge_into_live(source, {"_id": {"$in": ids}} if limit is not None else None):
+            await source.drop()  # nothing staged, or an earlier run already merged it all
+            return 0
         if limit is None:
             moved = await source.count_documents({})
             await source.drop()
@@ -607,6 +601,55 @@ class MongoDBBackend(BaseVectorStoreBackend):
         if await source.find_one({}, {"_id": 1}) is None:
             await source.drop()
         return len(ids)
+
+    async def _merge_into_live(self, source: Any, match: dict[str, Any] | None) -> bool:
+        """Upsert ``source``'s chunks (all, or those ``match`` picks) into this collection, inside Atlas.
+
+        ``source`` is any collection on this KB's cluster, in any database. Returns False,
+        writing nothing, when ``source`` is empty.
+        """
+        first = await source.find_one({}, {EMBEDDING_FIELD: 1}, sort=[("_id", 1)])
+        if first is None:
+            return False
+        # Builds the live index on a first deploy, and refuses a dimension the live index doesn't have.
+        await self.ensure_index(len(first[EMBEDDING_FIELD]))
+        into = {"db": self._db_name, "coll": self.collection_name}
+        merge = {"into": into, "on": "_id", "whenMatched": "replace", "whenNotMatched": "insert"}
+        pipeline = [{"$match": match}] if match is not None else []
+        await self._run_merge(source, [*pipeline, {"$merge": merge}])
+        return True
+
+    async def copy_from(self, source: BaseVectorStoreBackend, *, batch_size: int = WRITE_BATCH_SIZE) -> int:
+        """Copy every chunk of ``source``, with its vector, into this KB. Returns how many were copied.
+
+        Two paths, chosen here:
+
+        * Same Atlas cluster and same connection string: one ``$merge`` inside Atlas, so no
+          chunk passes through Langflow. The target's user runs it, so it must be able to
+          read the source database; an identical connection string guarantees that.
+        * Anything else (another cluster, other credentials, another backend type): stream
+          ``source.iter_documents`` in ``batch_size`` batches and upsert each one. Memory
+          holds one batch at a time.
+
+        Both upsert by chunk id, so rerunning a copy that stopped halfway never duplicates.
+        """
+        await self.ensure_ready()
+        await source.ensure_ready()
+        if isinstance(source, MongoDBBackend) and source._uri == self._uri:  # noqa: SLF001 - same class
+            if source.store_location == self.store_location:
+                return await self.count()  # copying a KB onto itself changes nothing
+            coll = self._get_client()[source._db_name][source.collection_name]  # noqa: SLF001 - same class
+            await self._merge_into_live(coll, None)
+            return await coll.count_documents({})
+        copied = 0
+        # Every backend's iter_documents is an async generator; aclosing ends its read cursor on failure.
+        reader = source.iter_documents(batch_size=batch_size, include_embeddings=True)
+        batches = cast("AsyncGenerator[list[IngestedDocument], None]", reader)
+        async with contextlib.aclosing(batches):
+            async for batch in batches:
+                await self.add_embedded_documents(batch)
+                copied += len(batch)
+        return copied
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored."""

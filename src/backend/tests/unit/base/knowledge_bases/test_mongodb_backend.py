@@ -38,24 +38,22 @@ def make_backend(
     user_id=None,
     **config,
 ) -> MongoDBBackend:
-    """A backend that finds ``uri`` and ``db_name`` without a variable service.
+    """A backend that finds ``uri`` and ``db_name`` without a variable service or the env.
 
-    ``source="environment"`` puts the URI in the server env (the operator's setting); ``"variable"``
-    makes it the user's own Langflow variable. The env is a per-test copy (see ``_strict_ssrf``).
+    ``source`` says who set the URI: ``"environment"`` is the operator, ``"variable"`` the user.
+    Each backend gets its own answers, so two backends in one test can sit on two clusters.
+    ``_lookup`` itself is tested in ``TestSecretLookup``.
     """
     backend = MongoDBBackend(kb_name, backend_config=config, user_id=user_id or uuid4())
-    uri_variable = config.get("uri_variable") or mongodb.DEFAULT_URI_VARIABLE
-    if uri and source == "environment":
-        os.environ[uri_variable] = uri
-    if db_name:
-        os.environ[mongodb.DEFAULT_DB_NAME_VARIABLE] = db_name
 
-    async def fake_lookup(name: str):
-        if name == uri_variable and uri and source == "variable":
-            return uri, "variable"
+    async def fake_lookup(field: str, _default: str):
+        if field == "uri_variable" and uri:
+            return uri, source
+        if field == "db_name_variable" and db_name:
+            return db_name, "environment"
         return None, "missing"
 
-    backend.resolve_secret_with_source = fake_lookup  # type: ignore[method-assign]
+    backend._lookup = fake_lookup  # type: ignore[method-assign]
     return backend
 
 
@@ -1217,7 +1215,7 @@ def staged_pair(atlas_backend):
         live = atlas_backend()
         staged = live.staging(token)
         # The staging copy is a fresh instance; give it the same test-only variable lookup.
-        staged.resolve_secret_with_source = live.resolve_secret_with_source  # type: ignore[method-assign]
+        staged._lookup = live._lookup  # type: ignore[method-assign]
         return live, staged
 
     return _make
@@ -1355,3 +1353,168 @@ async def test_merge_gets_its_own_longer_time_limit():
     await make_backend("mongodb://h")._run_merge(Source(), [{"$merge": {}}])
     assert seen == [mongodb.MERGE_TIMEOUT_S]
     assert mongodb.MERGE_TIMEOUT_S * 1000 > mongodb.SOCKET_TIMEOUT_MS
+
+
+# ---- PR 10: copy between KBs, on the same or another cluster ----------------
+
+# A second Atlas Local container stands in for "another cluster":
+#   docker run -d -p 27018:27017 -e MONGODB_INITDB_ROOT_USERNAME=lf \
+#     -e MONGODB_INITDB_ROOT_PASSWORD=<pick one> mongodb/mongodb-atlas-local
+#   export LANGFLOW_TEST_MONGODB_ATLAS_URI_2='mongodb://lf:<pass>@localhost:27018/?directConnection=true'
+ATLAS_URI_2 = os.getenv("LANGFLOW_TEST_MONGODB_ATLAS_URI_2", "")
+
+
+@pytest.fixture
+async def other_cluster():
+    """Build backends on the second Atlas Local container, in a database dropped afterwards."""
+    if not (ATLAS_URI and ATLAS_URI_2):
+        pytest.skip("set LANGFLOW_TEST_MONGODB_ATLAS_URI and LANGFLOW_TEST_MONGODB_ATLAS_URI_2")
+    db_name = f"lf_test_{uuid4().hex[:12]}"
+    made: list[MongoDBBackend] = []
+
+    def _make(**kwargs) -> MongoDBBackend:
+        backend = make_backend(ATLAS_URI_2, db_name=db_name, **kwargs)
+        made.append(backend)
+        return backend
+
+    yield _make
+    cleanup = make_backend(ATLAS_URI_2, db_name=db_name)
+    await cleanup.ensure_ready()
+    await cleanup._get_client().drop_database(db_name)
+    for backend in [*made, cleanup]:
+        await backend.teardown()
+
+
+async def _seed(backend: MongoDBBackend, n: int, *, width: int = 4, text: str = "chunk") -> None:
+    """Put ``n`` chunks straight into a KB's collection, with no embedding model."""
+    await backend.ensure_ready()
+    rows = [
+        {
+            "_id": f"c{i:05d}",
+            "text": f"{text} {i}",
+            "embedding": [0.1, 0.2, 0.3, float(i)][:width] + [0.0] * (width - 4),
+            "metadata": {"job_id": f"j{i % 3}"},
+        }
+        for i in range(n)
+    ]
+    for start in range(0, n, 5000):
+        await backend._collection().insert_many(rows[start : start + 5000])
+
+
+def _spy_writes(monkeypatch, backend: MongoDBBackend, *, fail_on: int | None = None) -> list[int]:
+    """Record the size of every batch ``copy_from`` writes; optionally fail the ``fail_on``-th one."""
+    sizes: list[int] = []
+    real = backend.add_embedded_documents
+
+    async def spy(docs):
+        if fail_on is not None and len(sizes) + 1 == fail_on:
+            msg = "network dropped mid-copy"
+            raise ConnectionError(msg)
+        sizes.append(len(docs))
+        await real(docs)
+
+    monkeypatch.setattr(backend, "add_embedded_documents", spy)
+    return sizes
+
+
+class TestCopy:
+    async def test_copy_between_two_clusters_matches_counts_and_streams(
+        self, atlas_backend, other_cluster, monkeypatch
+    ):
+        import tracemalloc
+
+        source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(source, 10_000)
+        sizes = _spy_writes(monkeypatch, target)
+
+        tracemalloc.start()
+        try:
+            copied = await target.copy_from(source, batch_size=1000)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert copied == await target.count() == await source.count() == 10_000
+        assert sizes == [1000] * 10  # the app path: one batch in memory at a time
+        # Measured on Atlas Local: about 11 MB when all 10,000 chunks sit in one batch, about 2 MB at 1,000.
+        assert peak < 5 * 1024 * 1024, f"peak {peak / 1e6:.1f} MB"
+        assert [i["name"] for i in await _search_indexes(target)] == [mongodb.INDEX_NAME]  # searchable target
+
+    async def test_a_copy_that_fails_halfway_reruns_without_duplicates(self, atlas_backend, other_cluster, monkeypatch):
+        source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(source, 2500)
+        _spy_writes(monkeypatch, target, fail_on=3)
+        with pytest.raises(ConnectionError):
+            await target.copy_from(source, batch_size=500)
+        assert await target.count() == 1000  # two batches landed before the cut
+        monkeypatch.undo()
+
+        assert await target.copy_from(source, batch_size=500) == 2500
+        assert await target.count() == 2500  # keyed by chunk id: the rerun overwrote, never doubled
+
+    async def test_a_failed_copy_closes_the_source_cursor(
+        self, atlas_backend, other_cluster, monkeypatch, closed_cursors
+    ):
+        source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(source, 300)
+        _spy_writes(monkeypatch, target, fail_on=1)
+        with pytest.raises(ConnectionError):
+            await target.copy_from(source, batch_size=100)
+        assert closed_cursors, "the source's read cursor was left open on the server"
+        assert not closed_cursors[-1].alive
+
+    async def test_same_cluster_uses_merge_inside_atlas(self, atlas_backend, monkeypatch):
+        source, target = atlas_backend(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(source, 1200)
+        sizes = _spy_writes(monkeypatch, target)
+
+        assert await target.copy_from(source) == 1200
+        assert sizes == []  # nothing went through Langflow
+        assert await target.count() == 1200
+        assert [i["name"] for i in await _search_indexes(target)] == [mongodb.INDEX_NAME]
+
+    async def test_same_cluster_other_database_uses_merge(self, atlas_backend, monkeypatch):
+        source = atlas_backend(kb_name="kb")
+        target = make_backend(ATLAS_URI, db_name=f"lf_test_{uuid4().hex[:12]}", kb_name="kb", user_id=source.user_id)
+        try:
+            await _seed(source, 50)
+            sizes = _spy_writes(monkeypatch, target)
+            assert await target.copy_from(source) == 50
+            assert sizes == []
+            assert await target.count() == 50
+        finally:
+            await target._get_client().drop_database(target._db_name)
+            await target.teardown()
+
+    async def test_same_host_but_another_connection_string_takes_the_app_path(self, atlas_backend, monkeypatch):
+        # Other credentials may not read the source database, so only an identical URI may $merge.
+        source = atlas_backend(kb_name="src")
+        target = atlas_backend(ATLAS_URI + "&appName=other", kb_name="dst")
+        await _seed(source, 30)
+        sizes = _spy_writes(monkeypatch, target)
+        assert await target.copy_from(source, batch_size=10) == 30
+        assert sizes == [10, 10, 10]
+
+    async def test_copy_onto_itself_changes_nothing(self, atlas_backend):
+        backend = atlas_backend()
+        await _seed(backend, 20)
+        twin = atlas_backend(user_id=backend.user_id)  # another object naming the same collection
+        assert await twin.copy_from(backend) == 20
+        assert await backend.count() == 20
+
+    async def test_merge_with_another_vector_width_leaves_target_unchanged(self, atlas_backend):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        source, target = atlas_backend(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(target, 5, width=8)
+        await target.ensure_index(8)
+        await _seed(source, 5, width=4, text="other")
+        with pytest.raises(BackendConfigurationError):
+            await target.copy_from(source)
+        assert await target.count() == 5
+        assert {d.content async for b in target.iter_documents() for d in b} == {f"chunk {i}" for i in range(5)}
+
+    async def test_copy_from_an_empty_kb_copies_nothing(self, atlas_backend, other_cluster):
+        source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
+        assert await target.copy_from(source) == 0
+        assert await target.read_only_count() is None  # no empty collection created on the target
