@@ -8,6 +8,22 @@ from lfx.io import Output
 from lfx.schema.data import Data
 
 
+def format_number(value: float) -> str:
+    """Render an arithmetic result without dropping its significant digits.
+
+    Args:
+        value: The number the expression evaluated to. Integers stay integers, so an exact integer result is
+            printed with all of its digits.
+
+    Returns:
+        The shortest text that still identifies the value: `15` significant digits for a float, which hides the
+        binary rounding noise of expressions such as `0.1 + 0.2` while keeping small results like `5e-09`.
+    """
+    if isinstance(value, int):
+        return str(value)
+    return f"{value:.15g}"
+
+
 class CalculatorComponent(Component):
     display_name = "Calculator"
     description = "Perform basic arithmetic operations on a given expression."
@@ -37,10 +53,14 @@ class CalculatorComponent(Component):
     ]
 
     def _eval_expr(self, node: ast.AST) -> float:
-        """Evaluate an AST node recursively."""
+        """Evaluate an AST node recursively.
+
+        Integer literals and integer arithmetic stay exact: converting them to `float` first would round results
+        beyond 2**53, so `123456789 * 1000000000000` would come back with wrong digits.
+        """
         if isinstance(node, ast.Constant):
             if isinstance(node.value, int | float):
-                return float(node.value)
+                return node.value
             error_msg = f"Unsupported constant type: {type(node.value).__name__}"
             raise TypeError(error_msg)
 
@@ -63,7 +83,7 @@ class CalculatorComponent(Component):
             tree = ast.parse(self.expression, mode="eval")
             result = self._eval_expr(tree.body)
 
-            formatted_result = f"{float(result):.6f}".rstrip("0").rstrip(".")
+            formatted_result = format_number(result)
             self.log(f"Calculation result: {formatted_result}")
 
             self.status = formatted_result

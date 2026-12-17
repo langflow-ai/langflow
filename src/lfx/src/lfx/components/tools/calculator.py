@@ -5,6 +5,7 @@ from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field
 
 from lfx.base.langchain_utilities.model import LCToolComponent
+from lfx.components.utilities.calculator_core import format_number
 from lfx.field_typing import Tool
 from lfx.inputs.inputs import MessageTextInput
 from lfx.log.logger import logger
@@ -75,8 +76,8 @@ class CalculatorToolComponent(LCToolComponent):
             tree = ast.parse(expression, mode="eval")
             result = self._eval_expr(tree.body)
 
-            # Format the result to a reasonable number of decimal places
-            formatted_result = f"{result:.6f}".rstrip("0").rstrip(".")
+            # Format the result without dropping significant digits
+            formatted_result = format_number(result)
 
             self.status = formatted_result
             return [Data(data={"result": formatted_result})]
