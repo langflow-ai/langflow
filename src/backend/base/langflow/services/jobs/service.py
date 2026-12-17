@@ -1934,9 +1934,22 @@ class JobService(Service):
             await self._terminalize_or_log(job_id, JobStatus.FAILED, owner=owner)
             raise
         else:
-            # Update to COMPLETED
+            if keep_alive_started:
+                # The graph has returned. A disconnect must not cancel its status write or
+                # stop the heartbeat before the transaction finishes.
+                completion = asyncio.create_task(self.complete_live_job(job_id, owner=owner))
+                try:
+                    completed = await asyncio.shield(completion)
+                except asyncio.CancelledError:
+                    while not completion.done():
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await asyncio.shield(completion)
+                    completion.result()
+                    raise
+            else:
+                completed = await self.complete_live_job(job_id, owner=owner)
             await logger.ainfo(f"Job {job_id} completed successfully")
-            if not await self.complete_live_job(job_id, owner=owner):
+            if not completed:
                 # Something terminal landed under us, almost always a watchdog
                 # reconciling this run as worker_lost after its heartbeat stalled.
                 # The run really did finish, so this is worth seeing rather than

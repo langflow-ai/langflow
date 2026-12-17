@@ -105,6 +105,36 @@ async def test_kept_alive_run_outlives_the_lease(inserted_as):
 
 
 @pytest.mark.usefixtures("client")
+async def test_disconnect_during_completion_finishes_status_before_stopping_heartbeat(monkeypatch):
+    job_service = get_job_service()
+    job_id = uuid.uuid4()
+    await job_service.create_job(job_id=job_id, flow_id=job_id, status=JobStatus.QUEUED, heartbeat=True)
+    gate = _Gate()
+    complete = job_service.complete_live_job
+
+    async def blocked_write(*args, **kwargs):
+        await gate.hold()
+        return await complete(*args, **kwargs)
+
+    monkeypatch.setattr(job_service, "complete_live_job", blocked_write)
+    execution = asyncio.create_task(
+        job_service.execute_with_status(job_id, AsyncMock(return_value="done"), keep_alive=True)
+    )
+    try:
+        await asyncio.wait_for(gate.entered.wait(), timeout=10)
+        execution.cancel()
+        await asyncio.sleep(0)
+        execution.cancel()
+    finally:
+        gate.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(execution, timeout=10)
+
+    await _assert_completed_cleanly(job_service, job_id)
+    assert job_id not in job_service._keep_alives
+
+
+@pytest.mark.usefixtures("client")
 async def test_short_kept_alive_run_writes_no_heartbeat():
     """The insert-time heartbeat covers a run shorter than one interval, so it costs no write."""
     job_service = get_job_service()

@@ -53,6 +53,16 @@ export function useVoiceBuildStatus(flowId: string) {
         }
         break;
       }
+      case "build_end": {
+        // Tool calls have no end_vertex. Their finally block emits build_end even after an error.
+        const id = data?.id;
+        if (!id || !active.current?.pending.delete(id)) break;
+        if (state.flowBuildStatus[id]?.status !== BuildStatus.ERROR) {
+          state.updateBuildStatus([id], BuildStatus.BUILT);
+        }
+        state.updateEdgesRunningByNodes([id], false);
+        break;
+      }
       case "end_vertex": {
         const result = data?.build_data;
         const id = result?.id ?? vertex_id;

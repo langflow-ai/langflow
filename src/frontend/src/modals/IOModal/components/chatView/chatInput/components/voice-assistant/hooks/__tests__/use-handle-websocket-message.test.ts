@@ -9,6 +9,7 @@ const mockFlowState = {
   currentFlow: { id: "voice" },
   buildingFlowId: null as string | null,
   setIsBuilding: jest.fn(),
+  flowBuildStatus: {} as Record<string, { status: BuildStatus }>,
   updateBuildStatus: jest.fn(),
   updateEdgesRunningByNodes: jest.fn(),
   addDataToFlowPool: jest.fn(),
@@ -23,6 +24,7 @@ describe("voice build status", () => {
     jest.clearAllMocks();
     state.currentFlow.id = "voice";
     state.buildingFlowId = null;
+    state.flowBuildStatus = {};
   });
 
   function openTurn() {
@@ -66,6 +68,33 @@ describe("voice build status", () => {
     ]);
     expect(state.addDataToFlowPool).not.toHaveBeenCalled();
     expect(state.clearEdgesRunningByNodes).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishes a tool on build_end without waiting for the next node", () => {
+    const { send } = openTurn();
+    send("build_end", { id: "node" });
+    expect(state.updateBuildStatus).toHaveBeenLastCalledWith(
+      ["node"],
+      BuildStatus.BUILT,
+    );
+    expect(state.updateEdgesRunningByNodes).toHaveBeenLastCalledWith(
+      ["node"],
+      false,
+    );
+    send("end");
+    expect(state.updateBuildStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not overwrite a tool error with build_end", () => {
+    const { send } = openTurn();
+    state.flowBuildStatus.node = { status: BuildStatus.ERROR };
+    send("build_end", { id: "node" });
+    send("end");
+    expect(state.updateBuildStatus).toHaveBeenCalledTimes(1);
+    expect(state.updateEdgesRunningByNodes).toHaveBeenLastCalledWith(
+      ["node"],
+      false,
+    );
   });
 
   it("preserves completed nodes when a parallel node is interrupted", () => {

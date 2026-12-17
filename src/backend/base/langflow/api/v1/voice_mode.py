@@ -72,7 +72,8 @@ OPENAI_SPEECH_MAX_BYTES = 180 * SAMPLE_RATE_24K * BYTES_PER_SAMPLE
 VOICE_IO_TIMEOUT_SECONDS = 30
 VOICE_PROGRESS_QUEUE_SIZE = 16
 OPENAI_PCM_FORMAT = {"type": "audio/pcm", "rate": SAMPLE_RATE_24K}
-_SPEECH_MARKDOWN = MarkdownIt("zero").enable("emphasis")
+_SPEECH_MARKDOWN = MarkdownIt("zero").enable(["emphasis", "backticks", "escape"])
+_QUOTE_PAIRS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}  # noqa: RUF001
 _FULLWIDTH_PUNCTUATION = str.maketrans("．，！？：；＂＇", ".,!?:;\"'")  # noqa: RUF001
 SESSION_INSTRUCTIONS = """
 Your instructions will be divided into three mutually exclusive sections: "Permanent", "Default", and "Additional".
@@ -272,20 +273,19 @@ def get_tts_config(session_id: str, *, user_id: UUID) -> TTSConfig:
 
 def _speech_tokens(text: str) -> list[str]:
     """Ignore presentation differences but retain numbers, operators and internal punctuation."""
-    # Parse nested emphasis only. Keep arithmetic, escaped markers and code literal.
-    if ("*" in text or "_" in text) and not re.search(r"\w\*+\w|[\\`]", text):
+    # Separate infix operators before parsing so 2*3*4 is not Markdown emphasis.
+    if any(mark in text for mark in ("*", "_", "`", "\\")):
+        text = re.sub(r"(?<=\w)(\*+)(?=\w)", r" \1 ", text)
         inline = _SPEECH_MARKDOWN.parseInline(text)[0]
         text = "".join(token.content for token in inline.children or [])
     # NFKC would change 10² to 102, and casefold would conflate Maße and Masse.
     normalized = unicodedata.normalize("NFC", text).lower().translate(_FULLWIDTH_PUNCTUATION)
-    # Quotes immediately after a number can denote feet or inches.
-    unquoted = "".join(
-        " "
-        if (c in "'\"「」『』" or unicodedata.category(c) in {"Pi", "Pf"}) and not (i and normalized[i - 1].isnumeric())
-        else c
-        for i, c in enumerate(normalized)
-    )
-    tokens = re.findall(r"\w+|[^\w\s]", unquoted)
+    # Remove paired quotes only. Preserve apostrophes in names and unpaired unit marks.
+    normalized = re.sub(r"(?<=\w)\u2019(?=\w)", "'", normalized)
+    for opening, closing in _QUOTE_PAIRS.items():
+        if opening in normalized:
+            normalized = re.sub(rf"(?<!\w){opening}([^{opening}{closing}\n]+){closing}(?!\w)", r" \1 ", normalized)
+    tokens = re.findall(r"\w+|[^\w\s]", normalized)
     while tokens and tokens[-1] in {".", "!", "?", "…", "。", "؟", "।"}:
         tokens.pop()
     return tokens
