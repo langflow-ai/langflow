@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Generator, Iterator
 from typing import TYPE_CHECKING, Any, cast
 
 import yaml
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 
 from lfx.graph.schema import CHAT_COMPONENTS, RECORDS_COMPONENTS, InterfaceComponentTypes, ResultData
 from lfx.graph.utils import UnbuiltObject, log_vertex_build, rewrite_file_path
@@ -23,6 +23,7 @@ from lfx.utils.schemas import ChatOutputResponse, DataOutputResponse
 from lfx.utils.util import unescape_string
 
 if TYPE_CHECKING:
+    from lfx.custom.custom_component.component import Component
     from lfx.graph.edge.base import CycleEdge
     from lfx.graph.vertex.schema import NodeData
     from lfx.inputs.inputs import InputTypes
@@ -41,6 +42,58 @@ class CustomComponentVertex(Vertex):
 class ComponentVertex(Vertex):
     def __init__(self, data: NodeData, graph):
         super().__init__(data, graph=graph, base_type="component")
+
+    def __getstate__(self):
+        state = super().__getstate__()
+        state.pop("_shared_message_streams", None)
+        return state
+
+    async def capture_shared_message_streams(self, component: Component, results: dict[str, Any]) -> None:
+        """Capture shared output streams while the producer's execution scopes are active."""
+        self._shared_message_streams: dict[str, tuple[AsyncIterator | Iterator, tuple]] = {}
+
+        # Count uses across handles as well as across edges on the same handle.
+        stream_edges: dict[int, tuple[AsyncIterator | Iterator, list[str]]] = {}
+        run_scope = self.graph.vertices_to_run
+        for edge in self.outgoing_edges:
+            if run_scope and edge.target_id not in run_scope:
+                continue
+            if edge.target_id in self.graph.conditionally_excluded_vertices:
+                continue
+            name = edge.source_handle.name
+            if name is None or name not in results:
+                continue
+            value = component.get_output(name).value
+            if isinstance(value, Message) and (stream := value.text_stream) is not None:
+                stream_edges.setdefault(id(stream), (stream, []))[1].append(name)
+
+        # Finish consuming a shared source in its producer task before downstream
+        # vertices can begin. Single-use streams stay lazy on the normal edge path.
+        for stream, handles in stream_edges.values():
+            if len(handles) > 1:
+                chunks = await self._capture_shared_message_stream(stream)
+                self._shared_message_streams.update(dict.fromkeys(handles, (stream, chunks)))
+
+    @staticmethod
+    def _copy_stream_chunk(chunk: Any) -> Any:
+        return chunk.model_copy(deep=True) if isinstance(chunk, BaseMessage) else chunk
+
+    async def _capture_shared_message_stream(self, stream: AsyncIterator | Iterator) -> tuple:
+        if isinstance(stream, AsyncIterator):
+            try:
+                return tuple([self._copy_stream_chunk(chunk) async for chunk in stream])
+            finally:
+                if (aclose := getattr(stream, "aclose", None)) is not None:
+                    await aclose()
+        try:
+            return tuple(self._copy_stream_chunk(chunk) for chunk in stream)
+        finally:
+            if (close := getattr(stream, "close", None)) is not None:
+                close()
+
+    async def _replay_async_chunks(self, chunks: tuple) -> AsyncIterator:
+        for chunk in chunks:
+            yield self._copy_stream_chunk(chunk)
 
     def get_input(self, name: str) -> InputTypes:
         if self.custom_component is None:
@@ -161,6 +214,19 @@ class ComponentVertex(Vertex):
                 raise ValueError(msg)
             msg = f"Result not found for {edge.source_handle.name} in {edge}"
             raise ValueError(msg)
+
+        shared_streams = getattr(self, "_shared_message_streams", {})
+        if isinstance(result, Message) and (replay := shared_streams.get(edge.source_handle.name)) is not None:
+            source_stream, chunks = replay
+            if result.text_stream is source_stream:
+                result = result.model_copy(
+                    update={"data": result.data.copy(), "properties": result.properties.model_copy(deep=True)}
+                )
+                result.text = (
+                    self._replay_async_chunks(chunks)
+                    if isinstance(source_stream, AsyncIterator)
+                    else (self._copy_stream_chunk(chunk) for chunk in chunks)
+                )
         return result
 
     def extract_messages_from_artifacts(self, artifacts: dict[str, Any]) -> list[dict]:

@@ -224,6 +224,11 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Playground replies with message storage off (2026-12-17).** Chat Output
+  delivers replies and reports delivery errors without creating Chat Output
+  history rows. `Component` omits the private text iterator from message
+  events so synchronous and asynchronous streams can deliver every chunk.
+
 - **Rejected token on a credential lease (2026-12-07).**
   `CredentialLease.get_token_after_auth_error()` now reports the token named in
   `rejected_token` to the resolver. It reported the lease's cached token before,
