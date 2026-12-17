@@ -1232,7 +1232,7 @@
             "legacy": false,
             "lf_version": "1.10.0",
             "metadata": {
-              "code_hash": "de5e3de1d568",
+              "code_hash": "5a5287215e0f",
               "component_class_name": "CalculatorComponent",
               "dependencies": {
                 "dependencies": [
