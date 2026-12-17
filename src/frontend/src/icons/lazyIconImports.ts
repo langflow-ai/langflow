@@ -524,6 +524,8 @@ export const lazyIconsMapping = {
     import("@/icons/Timelinesai").then((mod) => ({
       default: mod.TimelinesaiIcon,
     })),
+  TinyFish: () =>
+    import("@/icons/TinyFish").then((mod) => ({ default: mod.TinyFishIcon })),
   TwelveLabs: () =>
     import("@/icons/TwelveLabs").then((mod) => ({
       default: mod.TwelveLabsIcon,

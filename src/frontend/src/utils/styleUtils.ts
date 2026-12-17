@@ -541,6 +541,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Supabase", name: "supabase", icon: "Supabase" },
   { display_name: "Tavily", name: "tavily", icon: "TavilyIcon" },
   { display_name: "Telegram", name: "telegram", icon: "Telegram" },
+  { display_name: "TinyFish", name: "tinyfish", icon: "TinyFish" },
   { display_name: "ToolGuard", name: "toolguard", icon: "ShieldCheck" },
   { display_name: "TwelveLabs", name: "twelvelabs", icon: "TwelveLabs" },
   { display_name: "Unstructured", name: "unstructured", icon: "Unstructured" },

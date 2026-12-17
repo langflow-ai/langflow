@@ -5325,6 +5325,16 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "TinyFishFetchComponent",
+      "target": "ext:tinyfish:TinyFishFetchComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "TinyFishSearchComponent",
+      "target": "ext:tinyfish:TinyFishSearchComponent@official",
+      "added_in": "1.15.0"
     }
   ],
   "ambiguous_bare_names": [
