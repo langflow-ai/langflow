@@ -7,6 +7,70 @@ from lfx.inputs.inputs import MessageTextInput
 from lfx.io import Output
 from lfx.schema.data import Data
 
+# Keeping integer results exact removed the float overflow that used to stop an
+# oversized computation, so integer results are bounded here instead.
+#
+# The budget protects two invariants:
+#   1. Computing a result cannot monopolise the process. Every guarded operation on
+#      numbers of at most this many bits finishes in microseconds, and an integer
+#      power is rejected before it is taken, not after it is allocated.
+#   2. Every result stays printable. format_number renders an int with str(), and
+#      CPython refuses an int-to-str conversion above sys.get_int_max_str_digits()
+#      (4_300 digits by default). Staying below that keeps the failure the readable
+#      message below instead of an opaque ValueError raised after the computation.
+MAX_INT_BITS = 10_000
+# floor(MAX_INT_BITS * log10(2)); only used to spell the limit in decimal digits.
+MAX_INT_DIGITS = 3_010
+
+
+def _budget_error() -> OverflowError:
+    """Build the readable error raised for a result that would not fit the budget."""
+    msg = f"Result would exceed the {MAX_INT_BITS:,}-bit limit (about {MAX_INT_DIGITS:,} digits)"
+    return OverflowError(msg)
+
+
+def ensure_result_within_budget(value: float) -> int | float:
+    """Reject an integer result that would allocate an excessive number of bits.
+
+    Raises:
+        OverflowError: The integer result is larger than MAX_INT_BITS bits. It is raised as
+            OverflowError so evaluate_expression reports it like any other unusable result.
+    """
+    if isinstance(value, int) and value.bit_length() > MAX_INT_BITS:
+        raise _budget_error()
+    return value
+
+
+def pow_within_budget(base: float, exponent: float) -> int | float:
+    """Take an integer power only when its result is known to fit the budget.
+
+    The result size is bounded before the power is taken: for an integer base above one,
+    base ** exponent has at least (base.bit_length() - 1) * exponent + 1 bits, so an
+    oversized result is rejected instead of being allocated. Float operands and the bases
+    0, 1 and -1 keep their previous behaviour, because their results are cheap.
+    """
+    if isinstance(base, int) and isinstance(exponent, int) and exponent > 0 and abs(base) > 1:
+        lower_bound_bits = (abs(base).bit_length() - 1) * exponent + 1
+        if lower_bound_bits > MAX_INT_BITS:
+            raise _budget_error()
+    return ensure_result_within_budget(base**exponent)
+
+
+def format_number(value: float) -> str:
+    """Render an arithmetic result without dropping its significant digits.
+
+    Args:
+        value: The number the expression evaluated to. Integers stay integers, so an exact integer result is
+            printed with all of its digits.
+
+    Returns:
+        The shortest text that still identifies the value: `15` significant digits for a float, which hides the
+        binary rounding noise of expressions such as `0.1 + 0.2` while keeping small results like `5e-09`.
+    """
+    if isinstance(value, int):
+        return str(value)
+    return f"{value:.15g}"
+
 
 class CalculatorComponent(Component):
     display_name = "Calculator"
@@ -36,11 +100,15 @@ class CalculatorComponent(Component):
         Output(display_name="JSON", name="result", type_=Data, method="evaluate_expression"),
     ]
 
-    def _eval_expr(self, node: ast.AST) -> float:
-        """Evaluate an AST node recursively."""
+    def _eval_expr(self, node: ast.AST) -> int | float:
+        """Evaluate an AST node recursively.
+
+        Integer literals and integer arithmetic stay exact: converting them to `float` first would round results
+        beyond 2**53, so `123456789 * 1000000000000` would come back with wrong digits.
+        """
         if isinstance(node, ast.Constant):
             if isinstance(node.value, int | float):
-                return float(node.value)
+                return node.value
             error_msg = f"Unsupported constant type: {type(node.value).__name__}"
             raise TypeError(error_msg)
 
@@ -52,7 +120,9 @@ class CalculatorComponent(Component):
 
             left = self._eval_expr(node.left)
             right = self._eval_expr(node.right)
-            return self.OPERATORS[op_type](left, right)
+            if op_type is ast.Pow:
+                return pow_within_budget(left, right)
+            return ensure_result_within_budget(self.OPERATORS[op_type](left, right))
 
         error_msg = f"Unsupported operation or expression type: {type(node).__name__}"
         raise TypeError(error_msg)
@@ -63,7 +133,7 @@ class CalculatorComponent(Component):
             tree = ast.parse(self.expression, mode="eval")
             result = self._eval_expr(tree.body)
 
-            formatted_result = f"{float(result):.6f}".rstrip("0").rstrip(".")
+            formatted_result = format_number(result)
             self.log(f"Calculation result: {formatted_result}")
 
             self.status = formatted_result
