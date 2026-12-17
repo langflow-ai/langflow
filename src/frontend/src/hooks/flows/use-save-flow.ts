@@ -27,19 +27,22 @@ import { buildFlowUpdatePayload, type FlowUpdatePayload } from "./save-payload";
  * response carries their graph and their token. Taking those as the baseline
  * would let the next autosave send this canvas under their token, and the
  * server would accept it as current: their work overwritten, nobody told. The
- * graph and the token stay the ones this client built on, so that next save is
- * refused and the change is surfaced as the conflict it is.
+ * graph and the token stay the client's baseline as it stands when the response
+ * lands, so that next save is refused and the change is surfaced as the
+ * conflict it is. Read then, not when the save started: one of this client's
+ * own graph saves may have landed in between, and putting its old token back
+ * would make that save look like somebody else's.
  */
 const keepBuiltOnGraph = (
   response: FlowType,
   payload: FlowUpdatePayload,
-  builtOn: FlowType | undefined,
+  baseline: FlowType | undefined,
 ): FlowType => {
-  if ("data" in payload || builtOn?.id !== response.id) return response;
+  if ("data" in payload || baseline?.id !== response.id) return response;
   return {
     ...response,
-    data: builtOn.data,
-    version_token: builtOn.version_token,
+    data: baseline.data,
+    version_token: baseline.version_token,
   };
 };
 
@@ -244,7 +247,7 @@ const useSaveFlow = () => {
               const updatedFlow = keepBuiltOnGraph(
                 response,
                 updatePayload,
-                currentSavedFlow,
+                useFlowsManagerStore.getState().currentFlow,
               );
               const flows = useFlowsManagerStore.getState().flows;
               setSaveLoading(false);

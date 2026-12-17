@@ -56,15 +56,14 @@ function pluginSegment(context, options = {}) {
                   }
                 },
                 "commonProperties": {
-                  "productTitle": "IBM Elite Support for Langflow",
-                  "productCode": "5900BUB",
+                  "productTitle": "Langflow",
+                  "productCode": "WW3151",
                   "productCodeType": "WWPC",
                   "UT30": "30AS5",
                   "instanceId": "docs-site",
                   "subscriptionId": "public-access",
                   "productPlanName": "Public",
-                  "productPlanType": "freemium",
-                  "userId": "IBMid-ANONYMOUS"
+                  "productPlanType": "freemium"
                 }
               };
             `,
