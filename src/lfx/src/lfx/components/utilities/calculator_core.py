@@ -7,24 +7,52 @@ from lfx.inputs.inputs import MessageTextInput
 from lfx.io import Output
 from lfx.schema.data import Data
 
+# Keeping integer results exact removed the float overflow that used to stop an
+# oversized computation, so integer results are bounded here instead.
+#
+# The budget protects two invariants:
+#   1. Computing a result cannot monopolise the process. Every guarded operation on
+#      numbers of at most this many bits finishes in microseconds, and an integer
+#      power is rejected before it is taken, not after it is allocated.
+#   2. Every result stays printable. format_number renders an int with str(), and
+#      CPython refuses an int-to-str conversion above sys.get_int_max_str_digits()
+#      (4_300 digits by default). Staying below that keeps the failure the readable
+#      message below instead of an opaque ValueError raised after the computation.
 MAX_INT_BITS = 10_000
+# floor(MAX_INT_BITS * log10(2)); only used to spell the limit in decimal digits.
+MAX_INT_DIGITS = 3_010
 
 
-def ensure_result_within_budget(value):
-    """Reject integer results that would allocate an excessive number of bits."""
+def _budget_error() -> OverflowError:
+    """Build the readable error raised for a result that would not fit the budget."""
+    msg = f"Result would exceed the {MAX_INT_BITS:,}-bit limit (about {MAX_INT_DIGITS:,} digits)"
+    return OverflowError(msg)
+
+
+def ensure_result_within_budget(value: float) -> int | float:
+    """Reject an integer result that would allocate an excessive number of bits.
+
+    Raises:
+        OverflowError: The integer result is larger than MAX_INT_BITS bits. It is raised as
+            OverflowError so evaluate_expression reports it like any other unusable result.
+    """
     if isinstance(value, int) and value.bit_length() > MAX_INT_BITS:
-        msg = f"Result exceeds the {MAX_INT_BITS}-bit limit"
-        raise OverflowError(msg)
+        raise _budget_error()
     return value
 
 
-def pow_within_budget(base, exponent):
-    """Guard integer exponentiation before allocating the result."""
+def pow_within_budget(base: float, exponent: float) -> int | float:
+    """Take an integer power only when its result is known to fit the budget.
+
+    The result size is bounded before the power is taken: for an integer base above one,
+    base ** exponent has at least (base.bit_length() - 1) * exponent + 1 bits, so an
+    oversized result is rejected instead of being allocated. Float operands and the bases
+    0, 1 and -1 keep their previous behaviour, because their results are cheap.
+    """
     if isinstance(base, int) and isinstance(exponent, int) and exponent > 0 and abs(base) > 1:
         lower_bound_bits = (abs(base).bit_length() - 1) * exponent + 1
         if lower_bound_bits > MAX_INT_BITS:
-            msg = f"Result exceeds the {MAX_INT_BITS}-bit limit"
-            raise OverflowError(msg)
+            raise _budget_error()
     return ensure_result_within_budget(base**exponent)
 
 
@@ -72,7 +100,7 @@ class CalculatorComponent(Component):
         Output(display_name="JSON", name="result", type_=Data, method="evaluate_expression"),
     ]
 
-    def _eval_expr(self, node: ast.AST) -> float:
+    def _eval_expr(self, node: ast.AST) -> int | float:
         """Evaluate an AST node recursively.
 
         Integer literals and integer arithmetic stay exact: converting them to `float` first would round results
