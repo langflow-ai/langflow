@@ -175,7 +175,8 @@ class ChatOutput(ChatComponent):
                     if (self.should_store_message or emit_ephemeral) and message.get_id():
                         if self.should_store_message:
                             message = await self._update_stored_message(message)
-                        await self._send_message_event(message, id_=message.get_id())
+                        message_id = message.get_id()
+                        await self._send_message_event(message, id_=str(message_id) if message_id is not None else None)
         finally:
             if token is not None:
                 reset_messages_persist(token)
