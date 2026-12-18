@@ -191,6 +191,10 @@ class _PluginAppWrapper:
         self._check_and_reserve(path, set(methods))
         return self._app.add_api_route(path, endpoint, **kwargs)
 
+    def add_middleware(self, middleware_class, **kwargs):
+        """Allow plugins to register ASGI middleware on the host app."""
+        self._app.add_middleware(middleware_class, **kwargs)
+
 
 async def run_plugin_startup_hooks(hooks: Iterable[PluginLifespanHook]) -> None:
     """Run plugin startup handlers in order; the first one that raises stops Langflow from starting.
