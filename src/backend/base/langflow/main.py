@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import platform
 import re
 import sys
 import tempfile
@@ -139,6 +140,10 @@ async def _run_enterprise_lifespan_hooks(phase: str, app_hooks: Iterable[PluginL
             await logger.awarning(f"Enterprise lifespan {phase} hook {hook_name} failed: {e}")
     if phase == "startup":
         await run_plugin_startup_hooks(app_hooks)
+
+# Set Windows-specific event loop policy when running the app directly
+if platform.system() == "Windows":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # type: ignore[attr-defined]
 
 
 async def log_exception_to_telemetry(exc: Exception, context: str) -> None:
