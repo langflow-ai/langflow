@@ -103,6 +103,18 @@ describe("SIDEBAR_BUNDLES", () => {
     );
   });
 
+  it("classifies Importly as a sidebar bundle", () => {
+    expect(SIDEBAR_BUNDLES).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          display_name: "Importly",
+          icon: "Clapperboard",
+          name: "importly",
+        }),
+      ]),
+    );
+  });
+
   it("classifies Keenable as a sidebar bundle", () => {
     expect(SIDEBAR_BUNDLES).toEqual(
       expect.arrayContaining([
