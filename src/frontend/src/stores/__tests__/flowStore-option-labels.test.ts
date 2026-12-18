@@ -100,3 +100,137 @@ describe("syncNodeTranslations option labels", () => {
     expect(labelsOnCanvas()).toBeUndefined();
   });
 });
+
+describe("syncNodeTranslations output labels", () => {
+  it("matches saved outputs by name rather than positional index", () => {
+    const savedData = {
+      name: "data_output",
+      display_name: "JSON Output",
+      info: "Saved JSON info",
+      types: ["JSON"],
+    };
+    const savedUnknown = {
+      name: "custom_output",
+      display_name: "Custom Output",
+      info: "Custom info",
+    };
+    const savedUnnamed = {
+      name: "",
+      display_name: "Unnamed Output",
+      info: "Unnamed info",
+    };
+    const node = savedNode();
+    node.data.node!.outputs = [
+      savedData,
+      savedUnknown,
+      savedUnnamed,
+    ] as unknown as NonNullable<typeof node.data.node>["outputs"];
+    useFlowStore.setState({ nodes: [node] });
+    useTypesStore.setState({
+      data: {
+        triggers: {
+          ScheduleTrigger: {
+            display_name: "Schedule",
+            description: "",
+            template: { schedule_type: scheduleField() },
+            outputs: [
+              {
+                name: "message_output",
+                display_name: "Message Output",
+                info: "Translated message info",
+              },
+              {
+                name: "data_output",
+                display_name: "Translated JSON Output",
+                info: "Translated JSON info",
+              },
+              {
+                name: "dataframe_output",
+                display_name: "Translated Table Output",
+                info: "Translated table info",
+              },
+            ],
+          },
+        },
+      },
+      types: { ScheduleTrigger: "triggers" },
+      templates: {},
+      componentDisplayNames: {},
+    } as never);
+
+    syncNodeTranslations();
+
+    expect(useFlowStore.getState().nodes[0].data.node?.outputs).toEqual([
+      {
+        ...savedData,
+        display_name: "Translated JSON Output",
+        info: "Translated JSON info",
+      },
+      savedUnknown,
+      savedUnnamed,
+    ]);
+  });
+
+  it("matches reordered saved outputs by name", () => {
+    const node = savedNode();
+    node.data.node!.outputs = [
+      {
+        name: "dataframe_output",
+        display_name: "Old Table",
+        info: "Old table info",
+      },
+      {
+        name: "data_output",
+        display_name: "Old JSON",
+        info: "Old json info",
+      },
+    ] as unknown as NonNullable<typeof node.data.node>["outputs"];
+    useFlowStore.setState({ nodes: [node] });
+    useTypesStore.setState({
+      data: {
+        triggers: {
+          ScheduleTrigger: {
+            display_name: "Schedule",
+            description: "",
+            template: { schedule_type: scheduleField() },
+            outputs: [
+              {
+                name: "message_output",
+                display_name: "Message Output",
+                info: "Translated message info",
+              },
+              {
+                name: "data_output",
+                display_name: "JSON Output",
+                info: "Translated JSON info",
+              },
+              {
+                name: "dataframe_output",
+                display_name: "Table Output",
+                info: "Translated table info",
+              },
+            ],
+          },
+        },
+      },
+      types: { ScheduleTrigger: "triggers" },
+      templates: {},
+      componentDisplayNames: {},
+    } as never);
+
+    syncNodeTranslations();
+
+    expect(useFlowStore.getState().nodes[0].data.node?.outputs).toEqual([
+      {
+        name: "dataframe_output",
+        display_name: "Table Output",
+        info: "Translated table info",
+      },
+      {
+        name: "data_output",
+        display_name: "JSON Output",
+        info: "Translated JSON info",
+      },
+    ]);
+  });
+});
