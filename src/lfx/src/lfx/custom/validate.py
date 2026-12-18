@@ -274,7 +274,9 @@ def _rebuild_source_defined_models(exec_globals: dict) -> None:
     annotations (create_class enables PEP 563) here instead of in ``exec_globals`` and the
     models stay "not fully defined". This covers module-level models and models nested in classes.
     """
-    module_name = exec_globals["__name__"]
+    module_name = exec_globals.get("__name__")
+    if module_name is None:
+        return
     pending = list(exec_globals.values())
     seen: set[int] = set()
     while pending:

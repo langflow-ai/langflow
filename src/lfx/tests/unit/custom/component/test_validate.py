@@ -5,6 +5,7 @@ import pytest
 from lfx.custom.eval import eval_custom_component_code
 from lfx.custom.validate import (
     _get_module_fallbacks,
+    _rebuild_source_defined_models,
     _resolve_attribute,
     create_class,
     create_function,
@@ -12,7 +13,7 @@ from lfx.custom.validate import (
     extract_class_name,
     prepare_global_scope,
 )
-from pydantic import PydanticUserError, ValidationError
+from pydantic import BaseModel, PydanticUserError, ValidationError
 
 
 @pytest.mark.asyncio
@@ -656,3 +657,11 @@ class SchemaComponent(Component):
         assert component_class.NestedSchema.__pydantic_complete__ is False
         with pytest.raises(PydanticUserError, match="MissingName"):
             component_class.NestedSchema.model_validate({"params": {}})
+
+    def test_should_skip_rebuild_when_namespace_has_no_module_name(self):
+        class Incomplete(BaseModel):
+            value: "NotYetDefined"  # noqa: F821
+
+        _rebuild_source_defined_models({"Incomplete": Incomplete})
+
+        assert Incomplete.__pydantic_complete__ is False
