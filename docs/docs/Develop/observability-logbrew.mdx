@@ -1,0 +1,130 @@
+---
+title: LogBrew
+slug: /observability-logbrew
+---
+
+[LogBrew](https://logbrew.co) is an observability platform for errors, logs, traces, and metrics. It accepts OpenTelemetry data over OTLP/HTTP, so Langflow exports to it with configuration only and no vendor code.
+
+This page covers the LogBrew specifics. For what Langflow exports, what it withholds, and how to control span volume, see [OpenTelemetry](./observability-opentelemetry.mdx) first.
+
+## Prerequisites
+
+- A LogBrew account and a project for Langflow. The free tier is sufficient and needs no card.
+- A LogBrew **server** ingest key for that project.
+
+  An ingest key writes data in and cannot read anything back. To run the verification steps at the end of this page, you also need access to the same project in the LogBrew dashboard or the `logbrew` CLI.
+
+## Configure environment variables
+
+Add the following to your Langflow environment. Replace the placeholder with your ingest key:
+
+```text
+OTEL_EXPORTER_OTLP_ENDPOINT=https://api.logbrew.co
+OTEL_EXPORTER_OTLP_HEADERS=x-logbrew-key=YOUR_INGEST_KEY
+OTEL_SERVICE_NAME=langflow
+OTEL_EXPORTER_OTLP_COMPRESSION=gzip
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
+```
+
+Set the base endpoint only. The exporter adds `/v1/traces`, `/v1/metrics`, and `/v1/logs`.
+
+Keep these in mind:
+
+- **Keep the default `http/protobuf` protocol.** LogBrew accepts OTLP over HTTP, with protobuf or JSON bodies. It does not accept gRPC, so do not set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`.
+- **Keep the default metric temporality.** LogBrew reads cumulative and delta counters, so you do not need `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE`.
+- **Name the environment.** LogBrew reads `service.name` as the service, `deployment.environment.name` as the environment, and `service.version` as the release. Without an environment attribute, LogBrew files the data under `production`. Set a different value for each Langflow deployment, such as `staging`, so you can filter by it.
+
+`OTEL_EXPORTER_OTLP_COMPRESSION=gzip` is optional. It reduces the bytes that each export sends.
+
+Restart Langflow and run a Flow to generate traffic.
+
+## Verify the data landed
+
+Run the doctor:
+
+```bash
+lfx observability doctor
+```
+
+With the configuration above, the doctor reports one line for each signal:
+
+```text
+OK traces: Accepted by https://api.logbrew.co/v1/traces over http/protobuf.
+OK metrics: Accepted by https://api.logbrew.co/v1/metrics over http/protobuf.
+OK logs: Accepted by https://api.logbrew.co/v1/logs over http/protobuf.
+```
+
+An accepted export is not proof that LogBrew stored every record. When LogBrew rejects records, for example at a plan limit, it still answers `200` and gives the count and reason in a `partialSuccess` message. Confirm in LogBrew.
+
+In the LogBrew dashboard, filter by the `langflow` service, or run these `logbrew` CLI commands:
+
+1. Confirm that spans arrive. The doctor sends a span named `lfx.observability.doctor`, and each Flow run sends a `flow.execute` span:
+
+   ```bash
+   logbrew traces --service langflow --since 1h
+   ```
+
+2. Find failed Flow runs. A failed run's `flow.execute` span arrives with an error status:
+
+   ```bash
+   logbrew traces --service langflow --status error --since 24h
+   ```
+
+3. Confirm that logs arrive. The doctor sends a log line with the message `lfx observability doctor probe`:
+
+   ```bash
+   logbrew read logs --search "lfx observability doctor probe" --since 1h
+   ```
+
+4. Confirm that metrics arrive. The doctor sends a counter named `lfx.observability.doctor`:
+
+   ```bash
+   logbrew read metrics --name lfx.observability.doctor --since 1h
+   ```
+
+To read one run, open its trace by the trace ID from step 1 or 2:
+
+```bash
+logbrew read trace YOUR_TRACE_ID
+```
+
+The `flow.execute` span shows the run's `run_id`, its `protocol`, and, for a failed run, `error.type` set to the exception class. The exception message is not exported, so LogBrew shows a failed run as an error span, not as a grouped issue. For the full list of what Langflow withholds, see [OpenTelemetry](./observability-opentelemetry.mdx).
+
+LogBrew also serves an MCP server at `https://logbrew.co/mcp`. An AI agent that connects to it can list the failed `flow.execute` spans and open their traces.
+
+## Troubleshooting
+
+### No data at all
+
+Run `lfx observability doctor` to confirm the endpoint accepts data with your configuration. A `401` means the ingest key is missing or not valid.
+
+### The exporter reports UNAVAILABLE or a connection error
+
+Run `lfx observability doctor`. Each line names the endpoint and protocol for its signal.
+
+If a signal uses `grpc`, LogBrew cannot accept its data. A signal-specific variable, such as `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, takes precedence over `OTEL_EXPORTER_OTLP_PROTOCOL`. Remove each of these variables that is set to `grpc`, or set it to `http/protobuf`:
+
+- `OTEL_EXPORTER_OTLP_PROTOCOL`
+- `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`
+- `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL`
+- `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`
+
+If every signal uses `http/protobuf`, check that each endpoint starts with `https://api.logbrew.co` and that the Langflow host can reach it.
+
+### Spans appear a few seconds late
+
+The OpenTelemetry SDK holds spans in a batch for up to 5 seconds before it sends them. To send them sooner, set `OTEL_BSP_SCHEDULE_DELAY=1000`. A shorter delay sends more requests.
+
+### Latency histograms show as two metrics
+
+LogBrew stores each histogram data point as 2 counters, `<name>.count` and `<name>.sum`. For example, `http.server.request.duration` arrives as `http.server.request.duration.count` and `http.server.request.duration.sum`. Divide the sum by the count to get the mean duration in seconds.
+
+### You reach your plan limit sooner than expected
+
+Database spans are roughly 80% of Langflow's exported spans. Set `LANGFLOW_OTEL_DB_SPANS=false` to drop them, after reading the trade-off in [Control span volume](./observability-opentelemetry.mdx#control-span-volume).
+
+## See also
+
+- [OpenTelemetry](./observability-opentelemetry.mdx)
+- [Logs](/logging)
+- [Traces](/traces)
