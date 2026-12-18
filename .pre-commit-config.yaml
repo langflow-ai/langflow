@@ -1,4 +1,11 @@
 repos:
+  # Offline only. Run pre-commit run --hook-stage manual throng-review after a rebase.
+  - repo: https://github.com/Mattbusel/throng
+    rev: dead1c25e5884f758af84c31f941bd5605cc987b  # review-hook-v1.0.0
+    hooks:
+      - id: throng-review
+        stages: [manual]
+        args: [--base, upstream/release-1.15.0]
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
