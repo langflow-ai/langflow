@@ -18,6 +18,8 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       # This variable defines where the logs, file storage, monitor data and secret keys are stored.
       - LANGFLOW_CONFIG_DIR=app/langflow
+      # Keep local knowledge bases and memory bases on the mounted volume across container recreations.
+      - LANGFLOW_KNOWLEDGE_BASES_DIR=/app/langflow/knowledge_bases
     volumes:
       - langflow-data:/app/langflow
 
