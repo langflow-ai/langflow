@@ -213,12 +213,6 @@ class TestSecretLookup:
         assert result.ok
         assert "secret-looking-name" not in result.message
 
-    async def test_not_registered_yet(self):
-        from lfx.base.knowledge_bases.backends.registry import create_backend
-
-        with pytest.raises(ValueError, match="not registered"):
-            create_backend("mongodb", "kb")
-
 
 class TestDestinationPolicy:
     async def test_tenant_host_needs_allow_list(self):
@@ -309,9 +303,130 @@ class TestAtlasLocalConnection:
         assert time.monotonic() - start < 5
 
 
+# ---- PR 2: registry and preflight probe -----------------------------------
+
+
+class TestRegistry:
+    def test_create_backend_returns_mongodb(self):
+        from lfx.base.knowledge_bases.backends import BackendType, create_backend, registered_backends
+
+        backend = create_backend("mongodb", "kb", user_id=uuid4())
+        assert isinstance(backend, MongoAtlasBackend)
+        assert BackendType.MONGODB in registered_backends()
+
+    def test_users_still_cannot_create_one(self):
+        # Registering is not the on switch: the API's allow list still rejects it (PR 8 flips it).
+        from langflow.schema.knowledge_base import CreateKnowledgeBaseRequest
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError, match="opensearch"):
+            CreateKnowledgeBaseRequest(name="kb", embedding_provider="p", embedding_model="m", backend_type="mongodb")
+
+
+class TestPreflightProbe:
+    async def test_no_row_when_uri_unset(self, monkeypatch: pytest.MonkeyPatch):
+        from langflow.cli import preflight
+
+        monkeypatch.delenv("MONGODB_ATLAS_URI", raising=False)
+        assert await preflight.probe_mongodb() is None
+
+    async def test_missing_pymongo_has_install_hint(self, monkeypatch: pytest.MonkeyPatch):  # 1.1
+        import builtins
+
+        from langflow.cli import preflight
+
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://127.0.0.1:1/?directConnection=true")
+        real_import = builtins.__import__
+
+        def no_pymongo(name, *args, **kwargs):
+            if name == "pymongo":
+                raise ImportError(name)
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", no_pymongo)
+        result = await preflight.probe_mongodb()
+        assert result.status == "fail"
+        assert "'mongodb' extra" in result.remediation
+
+    async def test_unreachable_cluster_explains_network_access(self, monkeypatch: pytest.MonkeyPatch):  # 1.5
+        from langflow.cli import preflight
+
+        monkeypatch.setattr(preflight, "_PROBE_CONNECT_TIMEOUT", 0.5)
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://127.0.0.1:1/?directConnection=true")
+        result = await preflight.probe_mongodb()
+        assert result.status == "fail"
+        assert "Network Access" in result.remediation
+
+    async def test_private_host_is_blocked(self, monkeypatch: pytest.MonkeyPatch):
+        from langflow.cli import preflight
+
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://10.1.2.3:27017")
+        connected: list[str] = []
+        monkeypatch.setattr("pymongo.AsyncMongoClient", lambda uri, **_: connected.append(uri))
+        result = await preflight.probe_mongodb()
+        assert result.status == "fail"
+        assert connected == []  # refused by the destination gate, before any connection
+
+    async def test_failure_is_logged_without_the_password(self, monkeypatch: pytest.MonkeyPatch):
+        # The check's message says "see the server log", so the log must hold the reason.
+        from langflow.cli import preflight
+
+        logged: list[str] = []
+
+        async def capture(fmt, *args):
+            logged.append(fmt % args)
+
+        monkeypatch.setattr(preflight.logger, "awarning", capture)
+        monkeypatch.setattr(preflight, "_PROBE_CONNECT_TIMEOUT", 0.5)
+        uri = "mongodb://lf:pw-sentinel-99@127.0.0.1:1/?directConnection=true"  # pragma: allowlist secret
+        monkeypatch.setenv("MONGODB_ATLAS_URI", uri)
+        await preflight.probe_mongodb()
+        assert logged
+        assert "ServerSelectionTimeoutError" in logged[0]
+        assert "pw-sentinel-99" not in logged[0]
+
+    async def test_mongodb_alone_does_not_satisfy_the_gate(self, monkeypatch: pytest.MonkeyPatch):
+        # MongoDB is never the default for new KBs, so a prod boot still needs pgVector or OpenSearch.
+        from langflow.cli import preflight
+
+        monkeypatch.delenv("PGVECTOR_CONNECTION_STRING", raising=False)
+        monkeypatch.delenv("OPENSEARCH_URL", raising=False)
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+        result = await preflight.probe_vector_backend(None)
+        assert result.status == "fail"
+        assert "no vector backend configured" in result.detail
+
+    async def test_broken_mongodb_beside_healthy_default_warns(self, monkeypatch: pytest.MonkeyPatch):
+        from langflow.cli import preflight
+        from langflow.cli.preflight import CheckResult
+
+        monkeypatch.delenv("PGVECTOR_CONNECTION_STRING", raising=False)
+        monkeypatch.setenv("OPENSEARCH_URL", "https://opensearch.internal:9200")
+
+        async def healthy():
+            return CheckResult("ok", "OpenSearch reachable")
+
+        async def broken():
+            return CheckResult("fail", "could not reach MongoDB Atlas", "Check Network Access.")
+
+        monkeypatch.setattr(preflight, "probe_opensearch", healthy)
+        monkeypatch.setattr(preflight, "probe_mongodb", broken)
+        result = await preflight.probe_vector_backend(None)
+        assert result.status == "warn"
+        assert "MongoDB Atlas unhealthy" in result.detail
+
+    @needs_atlas
+    async def test_reachable_cluster_is_ok(self, monkeypatch: pytest.MonkeyPatch):
+        from langflow.cli import preflight
+
+        monkeypatch.setenv("MONGODB_ATLAS_URI", ATLAS_URI)
+        result = await preflight.probe_mongodb()
+        assert result.status == "ok", result.remediation
+
+
 def test_old_class_name_still_imports():
-    # Langflow 1.10 to 1.14 exported the stub as MongoDBBackend; old imports must keep working.
+    # Langflow 1.10 to 1.14 exported the stub as MongoAtlasBackend; old imports must keep working.
     from lfx.base.knowledge_bases.backends import MongoAtlasBackend as New
-    from lfx.base.knowledge_bases.backends import MongoDBBackend as Old
+    from lfx.base.knowledge_bases.backends import MongoAtlasBackend as Old
 
     assert Old is New
