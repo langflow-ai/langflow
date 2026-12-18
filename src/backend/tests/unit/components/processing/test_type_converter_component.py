@@ -201,6 +201,29 @@ class TestTypeConverterComponent(ComponentTestBaseWithoutClient):
         assert isinstance(result, Data)
         assert result.data == expected_data
 
+    def test_message_with_csv_keeps_leading_zeros(self, component_class):
+        """Test that auto parse keeps zero-padded CSV values as text."""
+        csv_text = "order_id,zip,qty\n00123,02134,2\n00456,10001,1\n"
+        component = component_class(input_data=Message(text=csv_text), output_type="Data", auto_parse=True)
+        result = component.convert_to_data()
+
+        assert result.data == {
+            "records": [
+                {"order_id": "00123", "zip": "02134", "qty": 2},
+                {"order_id": "00456", "zip": "10001", "qty": 1},
+            ]
+        }
+
+        component = component_class(input_data=Message(text=csv_text), output_type="DataFrame", auto_parse=True)
+        result = component.convert_to_dataframe()
+
+        assert result["order_id"].tolist() == ["00123", "00456"]
+        assert result["zip"].tolist() == ["02134", "10001"]
+        assert result["qty"].tolist() == [2, 1]
+
+        component = component_class(input_data=Message(text="id, zip\n1, 02134\n"), output_type="Data", auto_parse=True)
+        assert component.convert_to_data().data == {"records": [{"id": 1, " zip": " 02134"}]}
+
     def test_message_with_valid_csv_to_dataframe(self, component_class):
         """Test converting Message to DataFrame."""
         valid_csv_text = (
