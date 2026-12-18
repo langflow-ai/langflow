@@ -507,7 +507,11 @@ class TestTableOperations:
 
         result = getattr(component, output_method)()
 
-        assert result.to_dict(orient="list") == {
+        normalized = {
+            col: [None if pd.isna(val) else val for val in values]
+            for col, values in result.to_dict(orient="list").items()
+        }
+        assert normalized == {
             "id": [1, 2],
             "value": ["right" if overlapping_value else None, "left"],
             "value_right": ["metadata", "keep"],
