@@ -1,5 +1,7 @@
 """Local structural screening for one piece of incoming text."""
 
+from importlib import import_module
+
 from lfx.custom.custom_component.component import Component
 from lfx.io import MessageTextInput, Output
 from lfx.schema.data import Data
@@ -26,7 +28,7 @@ class LittleCanaryScreenComponent(Component):
     def screen(self) -> Data:
         """Return a routing signal without forwarding the submitted text."""
         try:
-            from little_canary import StructuralFilter
+            little_canary = import_module("little_canary")
         except ModuleNotFoundError as exc:
             if exc.name != "little_canary":
                 raise
@@ -38,7 +40,7 @@ class LittleCanaryScreenComponent(Component):
             msg = "Enter a non-empty message to screen."
             raise ValueError(msg)
 
-        structural_filter = StructuralFilter()
+        structural_filter = little_canary.StructuralFilter()
         if len(text) > structural_filter.max_input_length:
             msg = f"Screen at most {structural_filter.max_input_length} characters per message."
             raise ValueError(msg)
