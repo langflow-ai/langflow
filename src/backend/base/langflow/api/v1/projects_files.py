@@ -208,7 +208,6 @@ async def upload_project_flows(
     )
 
     new_project = Folder.model_validate(project, from_attributes=True)
-    new_project.id = None
     new_project.user_id = current_user.id
 
     settings_service = get_settings_service()

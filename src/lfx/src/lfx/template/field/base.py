@@ -242,13 +242,13 @@ class Output(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         result = handler(self)
-        if self.value == UNDEFINED:
+        if self.value is UNDEFINED:
             result["value"] = UNDEFINED.value
         return result
 
     @model_validator(mode="after")
     def validate_model(self):
-        if self.value == UNDEFINED.value:
+        if isinstance(self.value, str) and self.value == UNDEFINED.value:
             self.value = UNDEFINED
         if self.name is None:
             msg = "name must be set"

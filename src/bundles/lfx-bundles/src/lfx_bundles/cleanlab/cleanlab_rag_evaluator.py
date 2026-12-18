@@ -1,4 +1,3 @@
-from cleanlab_tlm import TrustworthyRAG, get_default_evals
 from lfx.custom import Component
 from lfx.io import (
     BoolInput,
@@ -8,6 +7,23 @@ from lfx.io import (
     SecretStrInput,
 )
 from lfx.schema.message import Message
+
+
+def _load_rag_sdk():
+    try:
+        from cleanlab_tlm import TrustworthyRAG, get_default_evals  # ty: ignore[import-not-found]
+    except ModuleNotFoundError as exc:
+        if exc.name == "cleanlab_tlm":
+            msg = (
+                "Cleanlab RAG Evaluator requires 'cleanlab-tlm', which is not installed. "
+                "cleanlab-tlm does not support Python 3.15 yet because it requires pandas 2.x; "
+                "use Python 3.11-3.14 and install the Cleanlab extra "
+                "(for example, `uv pip install 'lfx-bundles[cleanlab]'` or "
+                "`uv pip install 'langflow-base[cleanlab]'`)."
+            )
+            raise ModuleNotFoundError(msg, name="cleanlab_tlm") from exc
+        raise
+    return TrustworthyRAG, get_default_evals
 
 
 class CleanlabRAGEvaluator(Component):
@@ -150,6 +166,7 @@ class CleanlabRAGEvaluator(Component):
 
     def _evaluate_once(self):
         if not hasattr(self, "_cached_result"):
+            trustworthy_rag_cls, get_default_evals = _load_rag_sdk()
             try:
                 self.status = "Configuring selected evals..."
                 default_evals = get_default_evals()
@@ -165,7 +182,7 @@ class CleanlabRAGEvaluator(Component):
 
                 selected_evals = [e for e in default_evals if e.name in enabled_names]
 
-                validator = TrustworthyRAG(
+                validator = trustworthy_rag_cls(
                     api_key=self.api_key,
                     quality_preset=self.quality_preset,
                     options={"log": ["explanation"], "model": self.model},
