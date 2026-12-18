@@ -101,6 +101,16 @@ class TestRestorePointSkips:
         assert "restore_version_id" not in completes[0]["data"]
 
     @pytest.mark.asyncio
+    async def test_should_not_create_restore_point_for_workspace_intent(self):
+        """Workspace turns cannot edit the canvas: a snapshot would only become a no-op restore target."""
+        restore_mock = AsyncMock(return_value="never-used")
+        events = await _run_stream(intent="workspace", restore_mock=restore_mock, input_value="why did my run fail?")
+
+        restore_mock.assert_not_awaited()
+        completes = [p for p in _parse_events(events) if p.get("event") == "complete"]
+        assert "restore_version_id" not in completes[0]["data"]
+
+    @pytest.mark.asyncio
     async def test_should_not_create_restore_point_for_run_flow_intent(self):
         restore_mock = AsyncMock(return_value="never-used")
         await _run_stream(intent="run_flow", restore_mock=restore_mock, input_value="run the flow")

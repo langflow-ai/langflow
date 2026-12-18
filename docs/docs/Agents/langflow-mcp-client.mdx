@@ -19,9 +19,9 @@ To connect Langflow to a coding agent, do the following:
 1. Click your profile icon, select **Settings**, and then click <Icon name="Terminal" aria-hidden="true"/> **Langflow MCP Client**.
 2. Select the coding agent you want to connect to Langflow, and follow the steps shown in the UI.
 
-    All client configurations run `lfx-mcp` with `uvx`, and set `LANGFLOW_SERVER_URL` to your Langflow server URL and `LANGFLOW_API_KEY` to a Langflow API key of your choice.
+    All client configurations run `lfx-mcp` with `uvx`, and set `LANGFLOW_SERVER_URL` to your Langflow server URL, `LANGFLOW_API_KEY` to a Langflow API key of your choice, and `LANGFLOW_MCP_TOOLSETS` to `all` so the agent can use every tool group.
 
-    * To connect to **Bob (IBM)**, paste the configuration JSON into `~/.bob/settings/mcp_settings.json`, or use **Edit Project MCP** for a project-only setup.
+    * To connect to **Bob (IBM)**, paste the configuration JSON into `~/.bob/settings/mcp.json`, or use **Edit Project MCP** for a project-only setup.
     * To connect to **Claude Code**, run the `claude mcp add` command shown on the page, or manually add the JSON configuration to `~/.claude.json`.
 
     If you do not set `LANGFLOW_API_KEY`, the coding agent can log in with the Langflow username and password you use to sign in to the Langflow web UI for that server.

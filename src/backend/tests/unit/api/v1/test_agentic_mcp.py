@@ -303,3 +303,107 @@ class TestAgenticMcpToolDelegation:
         assert client.server_url == "http://localhost:7860"
         assert client._headers()["Authorization"] == "Bearer tok-123"
         assert client.api_key is None
+
+
+@pytest.fixture
+def evals_disabled(monkeypatch):
+    from lfx.services.settings.feature_flags import FEATURE_FLAGS
+
+    monkeypatch.setattr(FEATURE_FLAGS, "evals", False)
+
+
+class TestEvalToolsFollowTheEvalsFlag:
+    @pytest.fixture(autouse=True)
+    def _serve_every_toolset(self, monkeypatch):
+        monkeypatch.setenv("LANGFLOW_MCP_TOOLSETS", "all")
+
+    async def test_should_list_eval_tools_while_evals_are_on(self):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert {"create_dataset", "run_evaluation", "get_evaluation_results"} <= tool_names
+
+    @pytest.mark.usefixtures("evals_disabled")
+    async def test_should_hide_eval_tools_while_evals_are_off(self):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert not {"create_dataset", "run_evaluation", "get_evaluation_results"} & tool_names
+        assert {"create_project", "upload_file"} <= tool_names
+
+    @pytest.mark.usefixtures("evals_disabled")
+    async def test_should_refuse_an_eval_tool_call_while_evals_are_off(self):
+        from langflow.api.v1 import agentic_mcp
+
+        with pytest.raises(ValueError, match="LANGFLOW_FEATURE_EVALS"):
+            await agentic_mcp.handle_call_tool("run_evaluation", {})
+
+
+class TestCreateApiKeyStaysStdioOnly:
+    async def test_should_not_list_create_api_key_over_http(self):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert "create_api_key" not in tool_names
+
+    async def test_should_refuse_a_create_api_key_call_over_http(self):
+        from langflow.api.v1 import agentic_mcp
+
+        with pytest.raises(ValueError, match="not available over HTTP"):
+            await agentic_mcp.handle_call_tool("create_api_key", {})
+
+    async def test_should_tell_http_clients_which_tools_they_cannot_use(self):
+        from langflow.api.v1.agentic_mcp import server
+
+        assert "login and create_api_key are not available" in (server.instructions or "")
+
+
+class TestToolsetsOnTheHttpMount:
+    async def test_should_serve_only_the_default_toolsets_when_unset(self, monkeypatch):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        monkeypatch.delenv("LANGFLOW_MCP_TOOLSETS", raising=False)
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert {"create_project", "restore_flow_version", "create_flow"} <= tool_names
+        assert not {"upload_file", "schedule_flow", "run_evaluation"} & tool_names
+
+    async def test_should_serve_the_selected_toolsets(self, monkeypatch):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        monkeypatch.setenv("LANGFLOW_MCP_TOOLSETS", "default,data")
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert {"upload_file", "create_knowledge_base"} <= tool_names
+        assert "schedule_flow" not in tool_names
+
+    async def test_should_serve_only_tools_that_change_nothing_with_read(self, monkeypatch):
+        from langflow.api.v1 import agentic_mcp
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        monkeypatch.setenv("LANGFLOW_MCP_TOOLSETS", "read")
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert {"scan_flow_security", "list_flows", "get_flow_trace", "read_file"} <= tool_names
+        assert not {"create_flow", "run_flow", "save_flow_version", "upload_file"} & tool_names
+        with pytest.raises(ValueError, match="LANGFLOW_MCP_TOOLSETS"):
+            await agentic_mcp.handle_call_tool("delete_flow", {})
+
+    async def test_should_fall_back_to_the_default_toolsets_on_a_bad_value(self, monkeypatch):
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        monkeypatch.setenv("LANGFLOW_MCP_TOOLSETS", "everything")
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert "create_project" in tool_names
+        assert "upload_file" not in tool_names
+
+    async def test_should_refuse_a_tool_outside_the_served_toolsets(self, monkeypatch):
+        from langflow.api.v1 import agentic_mcp
+
+        monkeypatch.delenv("LANGFLOW_MCP_TOOLSETS", raising=False)
+        with pytest.raises(ValueError, match="LANGFLOW_MCP_TOOLSETS"):
+            await agentic_mcp.handle_call_tool("schedule_flow", {})

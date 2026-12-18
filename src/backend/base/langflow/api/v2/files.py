@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import io
 import re
+import sys
 import unicodedata
 import uuid
 import zipfile
@@ -42,6 +43,7 @@ from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deletion_hooks import DeletionContext, run_post_deletion_after_commit, run_pre_deletion_hooks
 from langflow.services.deps import get_settings_service, get_storage_service
 from langflow.services.settings.service import SettingsService
+from langflow.services.storage.local import LocalStorageService
 from langflow.services.storage.s3 import S3StorageService
 from langflow.services.storage.service import StorageService
 
@@ -58,6 +60,9 @@ _WINDOWS_DEVICE_NAME = re.compile(
     re.IGNORECASE,
 )
 _UNSAFE_UNICODE_CATEGORIES = frozenset({"Cf", "Zl", "Zp"})
+# Windows refuses these in a file name and drops a trailing space or period; a colon writes into another file.
+_WINDOWS_UNSTORABLE_NAME = re.compile(r'[<>:"|?*\x00-\x1f]|[ .]$')
+_WINDOWS_LOCAL_DISK = sys.platform == "win32"
 
 
 def _truncate_utf8(value: str, max_bytes: int) -> str:
@@ -106,6 +111,20 @@ def _validate_file_name(name: str | None) -> str:
     if _WINDOWS_DEVICE_NAME.match(basename):
         raise HTTPException(status_code=400, detail=f"Invalid file name. '{basename}' is a reserved system name.")
     return basename
+
+
+def _require_storable_name(name: str, storage_service: StorageService) -> None:
+    """Refuse a name a Windows server's own disk cannot hold as given, before anything is written."""
+    if (
+        _WINDOWS_LOCAL_DISK
+        and isinstance(storage_service, LocalStorageService)
+        and _WINDOWS_UNSTORABLE_NAME.search(name)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail='Invalid file name: on this Windows server a name cannot contain < > : " | ? *, '
+            "a control character such as a tab, or end with a space or a period.",
+        )
 
 
 def is_permanent_storage_failure(error: Exception) -> bool:
@@ -427,6 +446,7 @@ async def upload_user_file(
         # The duplicate suffix can push an otherwise valid upload past the
         # filesystem's single-segment byte limit.
         _validate_file_name(unique_filename)
+        _require_storable_name(unique_filename, storage_service)
 
         storage_namespace = (
             _user_file_namespace(existing_file.path, current_user.id)

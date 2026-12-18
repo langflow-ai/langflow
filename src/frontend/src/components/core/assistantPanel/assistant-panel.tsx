@@ -162,6 +162,7 @@ export function AssistantPanel({ isOpen, onClose }: AssistantPanelProps) {
     skipAll,
     handleRetry,
     handleMarkReverted,
+    handleResolveAction,
     handleStopGeneration,
     handleClearHistory,
     loadSession,
@@ -460,6 +461,7 @@ export function AssistantPanel({ isOpen, onClose }: AssistantPanelProps) {
                   onAcknowledgeValidation={handleAcknowledgeValidation}
                   isLatestRestorePoint={msg.id === latestRestorePointId}
                   onReverted={handleMarkReverted}
+                  onResolveAction={handleResolveAction}
                 />
               ))}
             </StickToBottom.Content>

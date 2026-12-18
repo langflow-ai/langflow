@@ -1,4 +1,5 @@
 import type {
+  AgenticActionKind,
   AgenticErrorDetail,
   AgenticFlowUpdateEvent,
   AgenticProgressState,
@@ -48,6 +49,8 @@ export interface AssistantMessage {
   pendingPlanProposal?: PendingPlanProposal;
   planProposalStatus?: PlanProposalStatus;
   writtenFiles?: WrittenFile[];
+  /** Actions outside the canvas the person approves in a card (new flow, restore, API key). */
+  actionProposals?: AssistantActionProposal[];
   /**
    * Live checklist of incremental canvas mutations the agent performed
    * (add/remove/connect/configure). Populated as the SSE stream lands;
@@ -232,4 +235,13 @@ export interface SessionHistoryEntry {
   messageCount: number;
   lastActiveAt: string;
   messages: SerializedAssistantMessage[];
+}
+
+export type AssistantActionStatus = "pending" | "done" | "dismissed";
+
+export interface AssistantActionProposal {
+  id: string;
+  kind: AgenticActionKind;
+  payload: Record<string, unknown>;
+  status: AssistantActionStatus;
 }

@@ -672,9 +672,41 @@ async def test_edit_file(files_client, files_created_api_key):
     assert file["name"] == "potato.txt"
 
 
+async def test_windows_local_storage_refuses_names_windows_cannot_store(
+    files_client, files_created_api_key, monkeypatch
+):
+    monkeypatch.setattr("langflow.api.v2.files._WINDOWS_LOCAL_DISK", True)
+    headers = {"x-api-key": files_created_api_key.api_key}
+
+    for name in ("note:hidden.txt", "a<b>.txt", "a|b.txt", "a*b?.txt", "draft .txt "):
+        response = await files_client.post("api/v2/files", files={"file": (name, b"content")}, headers=headers)
+        assert response.status_code == 400, name
+        assert "Windows" in response.json()["detail"], name
+
+    listing = await files_client.get("api/v2/files", headers=headers)
+    assert listing.json() == []
+
+
+def test_windows_local_storage_refuses_control_characters(monkeypatch):
+    """The httpx client percent-encodes a tab in a multipart name, so the upload test cannot send one; curl can."""
+    from fastapi import HTTPException
+    from langflow.api.v2.files import _require_storable_name
+    from langflow.services.storage.local import LocalStorageService
+
+    monkeypatch.setattr("langflow.api.v2.files._WINDOWS_LOCAL_DISK", True)
+    storage = LocalStorageService.__new__(LocalStorageService)
+
+    for name in ("a\tb.txt", "a\x01b.txt", "line\nbreak.txt"):
+        with pytest.raises(HTTPException) as refused:
+            _require_storable_name(name, storage)
+        assert refused.value.status_code == 400, repr(name)
+    _require_storable_name("Meeting notes.txt", storage)
+
+
 async def test_edit_file_uses_upload_name_rules(files_client, files_created_api_key):
     headers = {"x-api-key": files_created_api_key.api_key}
-    upload = await files_client.post("api/v2/files", files={"file": ("Meeting 10:30.txt", b"content")}, headers=headers)
+    # The upload name is plain so the test runs on a Windows server too; the renames below are what it checks.
+    upload = await files_client.post("api/v2/files", files={"file": ("Meeting.txt", b"content")}, headers=headers)
     assert upload.status_code == 201, upload.text
     file_id = upload.json()["id"]
 

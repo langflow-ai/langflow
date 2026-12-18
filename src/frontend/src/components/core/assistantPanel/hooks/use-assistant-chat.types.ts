@@ -1,5 +1,6 @@
 import type { AgenticStepType } from "@/controllers/API/queries/agentic";
 import type {
+  AssistantActionStatus,
   AssistantMessage,
   AssistantModel,
 } from "../assistant-panel.types";
@@ -55,6 +56,12 @@ export interface UseAssistantChatReturn {
   ) => void;
   /** Persist the reverted state on a message after a successful revert. */
   handleMarkReverted: (messageId: string) => void;
+  /** Record that the person ran or dismissed an action proposal on a message. */
+  handleResolveAction: (
+    messageId: string,
+    proposalId: string,
+    status: AssistantActionStatus,
+  ) => void;
   handleStopGeneration: () => void;
   handleClearHistory: () => void;
   loadSession: (id: string, msgs: AssistantMessage[]) => void;

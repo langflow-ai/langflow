@@ -11,6 +11,9 @@ export function normalizeTimeString(input) {
     milliseconds: /^(\d+)ms$/,
     // 1minute, 1.21 seconds or similar variations
     minuteSeconds: /^(\d+)minutes?,(\d*\.?\d+)seconds?$/,
+    // Runs started outside the canvas (webhooks, API runs): 2.5 s, 1m 30.5s
+    shortSeconds: /^(\d*\.?\d+)s$/,
+    shortMinuteSeconds: /^(\d+)m(\d*\.?\d+)s$/,
   };
 
   // Check for seconds
@@ -28,6 +31,16 @@ export function normalizeTimeString(input) {
   // Check for minute and seconds combination
   if (patterns.minuteSeconds.test(cleanInput)) {
     const [, minutes, seconds] = cleanInput.match(patterns.minuteSeconds);
+    return `${parseFloat(minutes)}.${Math.round((parseFloat(seconds) * 100) / 60)}m`;
+  }
+
+  if (patterns.shortSeconds.test(cleanInput)) {
+    const [, seconds] = cleanInput.match(patterns.shortSeconds);
+    return `${parseFloat(seconds)}s`;
+  }
+
+  if (patterns.shortMinuteSeconds.test(cleanInput)) {
+    const [, minutes, seconds] = cleanInput.match(patterns.shortMinuteSeconds);
     return `${parseFloat(minutes)}.${Math.round((parseFloat(seconds) * 100) / 60)}m`;
   }
 

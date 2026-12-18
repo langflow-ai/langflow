@@ -21,7 +21,6 @@ import {
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import {
   FIT_VIEW_OPTIONS,
   MAX_ZOOM,
@@ -45,6 +44,7 @@ import { getURL } from "@/controllers/API/helpers/constants";
 import { useGetBuildsQuery } from "@/controllers/API/queries/_builds";
 import CustomLoader from "@/customization/components/custom-loader";
 import { track } from "@/customization/utils/analytics";
+import { useAgentLiveRefresh } from "@/hooks/flows/use-agent-live-refresh";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useAutoSaveFlow from "@/hooks/flows/use-autosave-flow";
 import { useFlowEvents } from "@/hooks/flows/use-flow-events";
@@ -83,7 +83,6 @@ import ConnectionLineComponent from "../ConnectionLineComponent";
 import FlowBuildingComponent from "../flowBuildingComponent";
 import SelectionMenu from "../SelectionMenuComponent";
 import UpdateAllComponents from "../UpdateAllComponents";
-import { CanvasBadge } from "./components/CanvasBanner";
 import HelperLines from "./components/helper-lines";
 import VersionPreviewOverlay from "./components/VersionPreviewOverlay";
 import {
@@ -237,47 +236,18 @@ export default function Page({
   const { isAgentWorking, events, lastSettledAt, clearEvents } = useFlowEvents(
     currentFlowId || undefined,
   );
+  useAgentLiveRefresh(currentFlowId || undefined, isAgentWorking, events);
   const isAssistantProcessing = useAssistantManagerStore(
     (state) => state.isAssistantProcessing,
   );
   const effectiveLocked =
     isLocked || isPermissionReadOnly || isAgentWorking || isAssistantProcessing;
 
-  // Keep banner mounted during exit animation, preserve last text
-  const [bannerVisible, setBannerVisible] = useState(false);
-  const bannerVisibleRef = useRef(false);
-  const [bannerExiting, setBannerExiting] = useState(false);
-  const [bannerText, setBannerText] = useState(
-    "Agent is working on this flow...",
-  );
-
-  // Update banner text while active (not during exit)
-  useEffect(() => {
-    if (isAgentWorking && events.length > 0) {
-      const last = events[events.length - 1];
-      if (last.summary) {
-        setBannerText(`Agent: ${last.summary}`);
-      }
-    }
-  }, [isAgentWorking, events]);
-
-  useEffect(() => {
-    if (isAgentWorking) {
-      setBannerExiting(false);
-      setBannerVisible(true);
-      bannerVisibleRef.current = true;
-    } else if (bannerVisibleRef.current) {
-      // bannerText is already frozen - don't update it during exit
-      setBannerExiting(true);
-      const timer = setTimeout(() => {
-        setBannerVisible(false);
-        bannerVisibleRef.current = false;
-        setBannerExiting(false);
-        setBannerText("Agent is working on this flow...");
-      }, 350);
-      return () => clearTimeout(timer);
-    }
-  }, [isAgentWorking]);
+  // The canvas marks each component the agent changes; screen readers hear it.
+  const lastAgentEvent = isAgentWorking ? events[events.length - 1] : undefined;
+  const agentStatus = lastAgentEvent?.summary
+    ? `Agent: ${lastAgentEvent.summary}`
+    : "";
   const applyFlowToCanvas = useApplyFlowToCanvas();
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const prevSettledRef = useRef<number | null>(null);
@@ -310,13 +280,16 @@ export default function Page({
             return;
           }
 
-          // A settle refresh is a background sync of a canvas the user is
-          // already working in, so it reloads the graph without re-framing it.
-          applyFlowToCanvas(response.data, { fitView: false });
-
           const nonSettleEvents = settleEvents.filter(
             (e) => e.type !== "flow_settled",
           );
+          // A settle refresh reloads the graph without re-framing it, unless
+          // the agent's last change added a component the live view has not
+          // framed yet.
+          const lastChange = nonSettleEvents[nonSettleEvents.length - 1];
+          applyFlowToCanvas(response.data, {
+            fitView: lastChange?.type === "component_added",
+          });
           if (nonSettleEvents.length > 0) {
             const counts: Record<string, number> = {};
             for (const e of nonSettleEvents) {
@@ -1133,26 +1106,9 @@ export default function Page({
               {helperLineEnabled && <HelperLines helperLines={helperLines} />}
             </ReactFlow>
             <FlowBuildingComponent />
-            {bannerVisible && (
-              <div
-                className={`pointer-events-none absolute inset-0 z-50 ${bannerExiting ? "agent-badge-exit" : "agent-badge-enter"}`}
-              >
-                <CanvasBadge>
-                  <ForwardedIconComponent
-                    name="Loader2"
-                    className="h-4 w-4 animate-spin"
-                  />
-                  <span
-                    key={bannerExiting ? "exit" : bannerText}
-                    className={
-                      bannerExiting ? "text-sm" : "agent-text-enter text-sm"
-                    }
-                  >
-                    {bannerText}
-                  </span>
-                </CanvasBadge>
-              </div>
-            )}
+            <div className="sr-only" role="status">
+              {agentStatus}
+            </div>
             {isPreviewActive && <VersionPreviewOverlay />}
             {/* Welcome overlay surfaces on freshly-created empty flows —
                 its visibility is driven entirely by the

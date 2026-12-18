@@ -257,6 +257,12 @@ class TestTranslationPrompt:
         assert "generate_component" in TRANSLATION_PROMPT
         assert "question" in TRANSLATION_PROMPT
 
+    def test_should_route_scheduling_the_flow_to_workspace(self):
+        """Scheduling the open flow is a workspace action the Assistant proposes in a card, never a question."""
+        workspace = TRANSLATION_PROMPT.split('- "workspace":')[1].split('- "question":')[0].lower()
+        assert "schedule" in workspace
+        assert '"schedule this flow to run every hour" = workspace' in TRANSLATION_PROMPT
+
     def test_should_distinguish_how_to_from_create(self):
         """Should explain difference between 'how to create' and 'create'."""
         prompt_lower = TRANSLATION_PROMPT.lower()
