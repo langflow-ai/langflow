@@ -1,0 +1,9 @@
+# After fetching the base and saving a Throng report, run:
+# pre-commit run --config .pre-commit-throng.yaml --hook-stage manual throng-review
+repos:
+  - repo: https://github.com/Mattbusel/throng
+    rev: dead1c25e5884f758af84c31f941bd5605cc987b  # review-hook-v1.0.0
+    hooks:
+      - id: throng-review
+        stages: [manual]
+        args: [--base, upstream/release-1.15.0]
