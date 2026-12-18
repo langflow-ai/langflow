@@ -500,7 +500,14 @@ To keep this data, copy it to a volume before you remove the container:
     /app/.venv/lib/python3.14/site-packages/langflow/langflow.db
     ```
 
-    If the output is empty, the container already stores its data on a volume or in an external database.
+    Check the effective local store path separately. A custom path might not match the `find` command, and empty output does not prove that your data is on a volume.
+
+    ```bash
+    docker exec OLD_CONTAINER sh -c 'printf "%s\n" "${LANGFLOW_KNOWLEDGE_BASES_DIR:-$HOME/.langflow/knowledge_bases}"'
+    docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' OLD_CONTAINER
+    ```
+
+    Confirm that the reported directory is the one the old instance uses and check whether it is under a mount destination. If you configured a different path through an environment file loaded by Langflow, check that file too. Use the confirmed path in the backup command below. If the old path is mounted but differs from the new path, you still need to migrate the data to the new path.
 
 2. Stop the container, so SQLite writes all pending changes to the database file:
 
@@ -516,11 +523,11 @@ Use the paths from step 1:
     ```bash
     mkdir langflow-backup
     docker cp OLD_CONTAINER:/app/data/.cache/langflow/. langflow-backup/
-    docker cp OLD_CONTAINER:/app/data/.langflow/knowledge_bases langflow-backup/knowledge_bases
+    docker cp OLD_CONTAINER:OLD_KNOWLEDGE_BASES_DIR langflow-backup/knowledge_bases
     docker cp OLD_CONTAINER:/app/.venv/lib/python3.14/site-packages/langflow/langflow.db langflow-backup/
     ```
 
-    Skip any `docker cp` line whose path wasn't listed in step 1 (for example, if only `knowledge_bases` is inside the container because `secret_key` and the database are already on a volume or external database, or if you have no local knowledge bases).
+    Replace `OLD_KNOWLEDGE_BASES_DIR` with the confirmed path from step 1. Skip a copy only after confirming the data does not exist or is already backed up and will be reused at the same location.
     The backup contains your secret key, so keep it private.
 
     Then copy the `langflow.db-wal` and `langflow.db-shm` files from the same directory as the database file.
@@ -533,7 +540,9 @@ Use the paths from step 1:
 
     If Docker reports `Could not find the file`, the database file already holds all changes.
 
-4. Copy the backup into the volume, and make the Langflow user (UID `1000`) the owner of the files:
+4. Before recreating the service, check that the backup contains the expected files and that you can read them. Retain the backup outside the container and preserve a backup of the matching database state, including PostgreSQL if used. Stopping the old container alone does not preserve it: `docker compose up` can replace it when the configuration changes.
+
+   Check the destination before copying. If it already contains store data, back it up and resolve any conflicts before proceeding. Copy the backup into the volume, and make the Langflow user (UID `1000`) the owner of the files:
 
     ```bash
     docker run --rm --user root \
@@ -551,7 +560,7 @@ Use the paths from step 1:
 With Docker Compose using an existing PostgreSQL database, keep `LANGFLOW_DATABASE_URL` and add `LANGFLOW_KNOWLEDGE_BASES_DIR=/app/langflow/knowledge_bases` (or add `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true` when keeping SQLite).
 Don't point `LANGFLOW_DATABASE_URL` at a new PostgreSQL database for this data. That database starts empty, because Langflow doesn't copy SQLite data into it.
 
-6. Sign in, and confirm that your flows, API keys, files, knowledge bases, and memory bases are present. Then remove the old container:
+6. Sign in and check your flows, API keys, and files. Retrieve a known item from a migrated local knowledge base and a known saved memory from a migrated memory base, if you use those stores. Seeing their names in the list does not verify their contents. Keep the backup until those checks pass. If the old container still exists, you can then remove it:
 
     ```bash
     docker rm OLD_CONTAINER

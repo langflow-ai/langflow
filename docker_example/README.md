@@ -35,6 +35,8 @@ This guide will help you get Langflow up and running using Docker and Docker Com
 
 4. Run the Docker Compose file:
 
+   **Upgrading an existing deployment?** Before running this command, follow [Move data from a container to a volume](https://docs.langflow.org/deployment-docker#move-data-to-a-volume). Confirm where the old container stores local knowledge bases and memory bases and verify a backup outside that container. Compose can replace the old container, and the new volume path does not move existing data automatically.
+
    ```sh
    docker compose up
    ```
