@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, ClassVar
+from typing import Any
 
 from lfx.custom.custom_component.component import Component
 from lfx.io import (
@@ -132,7 +132,7 @@ class AceGenerationComponent(Component):
     """Submit the documented action once, without automatic retries."""
 
     service_name: str = ""
-    outputs: ClassVar[list[Output]] = [Output(display_name="Result and task ID", name="result", method="run")]
+    outputs: list[Output] = [Output(display_name="Result and task ID", name="result", method="run")]
 
     async def run(self) -> Data:
         path, body, headers = _payload(SERVICES[self.service_name], self)
@@ -144,7 +144,7 @@ class AceTaskComponent(Component):
     """Read the original task without submitting another generation."""
 
     service_name: str = ""
-    outputs: ClassVar[list[Output]] = [Output(display_name="Task result", name="result", method="run")]
+    outputs: list[Output] = [Output(display_name="Task result", name="result", method="run")]
 
     async def run(self) -> Data:
         service = SERVICES[self.service_name]
