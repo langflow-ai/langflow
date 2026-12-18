@@ -19,6 +19,7 @@ from lfx_bundles.taplio.taplio_common import (
     taplio_request,
     text_value,
     timeout_input,
+    with_text,
 )
 
 
@@ -86,6 +87,6 @@ class TaplioSchedulePostComponent(Component):
         except TaplioAPIError as exc:
             return await error_data(self, exc)
 
-        result = Data(text=str(post.get("content") or ""), data=post)
+        result = Data(data=with_text(post, str(post.get("content") or "")))
         self.status = result
         return result

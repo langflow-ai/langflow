@@ -16,6 +16,7 @@ from lfx_bundles.taplio.taplio_common import (
     required_id,
     taplio_request,
     timeout_input,
+    with_text,
 )
 
 
@@ -60,6 +61,6 @@ class TaplioSendCommentDraftComponent(Component):
         except TaplioAPIError as exc:
             return await error_data(self, exc)
 
-        result = Data(text=str(draft.get("content") or ""), data=draft)
+        result = Data(data=with_text(draft, str(draft.get("content") or "")))
         self.status = result
         return result

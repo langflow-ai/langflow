@@ -14,6 +14,7 @@ from lfx_bundles.taplio.taplio_common import (
     required_id,
     taplio_request,
     timeout_input,
+    with_text,
 )
 
 
@@ -50,6 +51,6 @@ class TaplioDeleteDraftComponent(Component):
         except TaplioAPIError as exc:
             return await error_data(self, exc)
 
-        result = Data(text=f"Deleted the post draft {draft_id}.", data={"id": draft_id, "deleted": True})
+        result = Data(data=with_text({"id": draft_id, "deleted": True}, f"Deleted the post draft {draft_id}."))
         self.status = result
         return result

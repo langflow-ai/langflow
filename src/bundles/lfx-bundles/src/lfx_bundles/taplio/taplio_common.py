@@ -220,11 +220,22 @@ def envelope_list(body: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in data if isinstance(item, dict)]
 
 
+def with_text(data: dict[str, Any], text: str) -> dict[str, Any]:
+    """Return a copy of ``data`` with a ``text`` key for ``Data(data=...)``.
+
+    Same fields as ``Data(text=text, data=data)``: a ``text`` key already in
+    ``data`` wins.
+    """
+    payload = dict(data)
+    payload.setdefault("text", text)
+    return payload
+
+
 async def error_data(component: Any, exc: TaplioAPIError) -> Data:
     """Log the error, show it as the component status, and return it as a ``Data``."""
     await logger.aerror(str(exc))
     component.status = str(exc)
-    return Data(text=str(exc), data={"error": str(exc)})
+    return Data(data=with_text({"error": str(exc)}, str(exc)))
 
 
 async def error_frame(component: Any, exc: TaplioAPIError) -> DataFrame:
@@ -234,4 +245,4 @@ async def error_frame(component: Any, exc: TaplioAPIError) -> DataFrame:
 
 def item_data(item: dict[str, Any], text_field: str = "content") -> Data:
     """Wrap one API item as a ``Data`` whose ``text`` is its main text."""
-    return Data(text=str(item.get(text_field) or ""), data=item)
+    return Data(data=with_text(item, str(item.get(text_field) or "")))
