@@ -7,6 +7,7 @@ const mockFitView = jest.fn();
 let mockNodesInitialized = false;
 let mockCanvasSize = { width: 1000, height: 800 };
 let mockViewport = { x: 0, y: 0, zoom: 1 };
+let mockLookup = new Map<string, { measured: { width?: number } }>();
 
 /** Stands in for the viewport ReactFlow lands on after a fit. */
 function fitLandsOn(viewport: { x: number; y: number; zoom: number }) {
@@ -20,8 +21,10 @@ jest.mock("@xyflow/react", () => ({
   useReactFlow: () => ({
     fitView: mockFitView,
     getViewport: () => mockViewport,
+    getInternalNode: (id: string) => mockLookup.get(id),
   }),
-  useStore: (selector: (state: unknown) => unknown) => selector(mockCanvasSize),
+  useStore: (selector: (state: unknown) => unknown) =>
+    selector({ ...mockCanvasSize, nodeLookup: mockLookup }),
 }));
 
 const FIT_VIEW_OPTIONS = { minZoom: 0.25, maxZoom: 2 };
@@ -40,8 +43,34 @@ describe("useFitViewWhenMeasured", () => {
     setNodesInitialized(false);
     mockCanvasSize = { width: 1000, height: 800 };
     mockViewport = { x: 0, y: 0, zoom: 1 };
-    useFlowStore.setState({ fitViewRequest: { id: 0 } });
+    mockLookup = new Map();
+    useFlowStore.setState({ fitViewRequest: { id: 0 }, nodes: [] });
     useFlowsManagerStore.setState({ currentFlowId: "" });
+  });
+
+  // A flow applied over one already measured reaches ReactFlow a render
+  // later: "initialized" then still describes the old nodes, and a fit there
+  // frames only them and spends the request.
+  it("should hold a requested fit until the canvas has every node of the flow", () => {
+    openFlow("flow-1");
+    mockLookup.set("ChatInput-1", { measured: { width: 246 } });
+    setNodesInitialized(true);
+    const { rerender } = renderHook(() =>
+      useFitViewWhenMeasured(FIT_VIEW_OPTIONS),
+    );
+
+    act(() => {
+      useFlowStore.setState({
+        nodes: [{ id: "ChatInput-1" }, { id: "Agent-2" }] as never,
+      });
+      useFlowStore.getState().requestFitView();
+    });
+    rerender();
+    expect(mockFitView).not.toHaveBeenCalled();
+
+    mockLookup.set("Agent-2", { measured: { width: 246 } });
+    rerender();
+    expect(mockFitView).toHaveBeenCalledTimes(1);
   });
 
   it("should not fit while the canvas holds no flow", () => {

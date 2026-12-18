@@ -130,42 +130,42 @@ describe("useAgentLiveRefresh", () => {
     );
   });
 
-  it("zooms to fit when the agent adds a component, and only then", async () => {
-    mockCanvas = { nodes: [canvasNode("ChatInput-1")], edges: [] };
-    const withNodes = (...ids: string[]) => ({
-      data: {
-        id: "flow-1",
-        name: "v",
-        data: { nodes: ids.map(canvasNode), edges: [] },
-      },
-    });
-    apiGetMock.mockResolvedValueOnce(withNodes("ChatInput-1", "Agent-2"));
-    const first = [event("component_added", "Added Agent", 1)];
+  it("zooms to fit once the agent stops adding components", async () => {
+    const adds = [
+      event("component_added", "Added Chat Input", 1),
+      event("component_added", "Added Agent", 2),
+    ];
     const hook = mount({
       flowId: "flow-1",
       isAgentWorking: true,
-      events: first,
+      events: adds.slice(0, 1),
     });
     await act(async () => {});
-
-    mockCanvas = {
-      nodes: [canvasNode("ChatInput-1"), canvasNode("Agent-2")],
-      edges: [],
-    };
-    apiGetMock.mockResolvedValueOnce(withNodes("ChatInput-1", "Agent-2"));
+    hook.rerender({ flowId: "flow-1", isAgentWorking: true, events: adds });
+    await act(async () => {});
+    const connected = [
+      ...adds,
+      event("connection_added", "Connected Chat Input to Agent", 3),
+    ];
+    hook.rerender({
+      flowId: "flow-1",
+      isAgentWorking: true,
+      events: connected,
+    });
+    await act(async () => {});
     hook.rerender({
       flowId: "flow-1",
       isAgentWorking: true,
       events: [
-        ...first,
-        event("connection_added", "Connected Chat Input to Agent", 2),
+        ...connected,
+        event("component_configured", "Configured Agent", 4),
       ],
     });
     await act(async () => {});
 
     expect(
       applyFlowToCanvasMock.mock.calls.map(([, options]) => options.fitView),
-    ).toEqual([true, false]);
+    ).toEqual([false, false, true, false]);
   });
 
   it("applies the flow again for every later change", async () => {
@@ -186,9 +186,10 @@ describe("useAgentLiveRefresh", () => {
     await act(async () => {});
 
     expect(applyFlowToCanvasMock).toHaveBeenCalledTimes(2);
+    // The connection ends the adding, so this repaint also frames the canvas.
     expect(applyFlowToCanvasMock).toHaveBeenLastCalledWith(
       flowResponse("v2").data,
-      { fitView: false, refreshModels: false },
+      { fitView: true, refreshModels: false },
     );
   });
 

@@ -280,13 +280,16 @@ export default function Page({
             return;
           }
 
-          // A settle refresh is a background sync of a canvas the user is
-          // already working in, so it reloads the graph without re-framing it.
-          applyFlowToCanvas(response.data, { fitView: false });
-
           const nonSettleEvents = settleEvents.filter(
             (e) => e.type !== "flow_settled",
           );
+          // A settle refresh reloads the graph without re-framing it, unless
+          // the agent's last change added a component the live view has not
+          // framed yet.
+          const lastChange = nonSettleEvents[nonSettleEvents.length - 1];
+          applyFlowToCanvas(response.data, {
+            fitView: lastChange?.type === "component_added",
+          });
           if (nonSettleEvents.length > 0) {
             const counts: Record<string, number> = {};
             for (const e of nonSettleEvents) {

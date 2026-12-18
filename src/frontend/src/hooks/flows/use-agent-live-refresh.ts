@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { api } from "@/controllers/API/api";
 import { getURL } from "@/controllers/API/helpers/constants";
 import { agentTouchedNodeIds } from "@/hooks/flows/agent-touched-nodes";
@@ -21,10 +21,19 @@ export function useAgentLiveRefresh(
   events: FlowEvent[],
 ): void {
   const applyFlowToCanvas = useApplyFlowToCanvas();
-  const changeCount = events.filter((e) => e.type !== "flow_settled").length;
+  const changes = events.filter((e) => e.type !== "flow_settled");
+  const changeCount = changes.length;
+  const addCount = changes.filter((e) => e.type === "component_added").length;
+  const stillAdding = changes[changeCount - 1]?.type === "component_added";
+  // Additions already framed in this run; the settle reload frames the rest.
+  const framedAdds = useRef(0);
 
   useEffect(() => {
+    if (addCount < framedAdds.current) framedAdds.current = 0;
     if (!flowId || !isAgentWorking || changeCount === 0) return;
+    // Framed once the agent stops adding, so every component it placed is in
+    // view before it starts connecting them.
+    const frame = !stillAdding && addCount > framedAdds.current;
 
     // Aborted by the next change, so an older response never repaints over a
     // newer one, and by the end of the run, when the settle reload takes over.
@@ -37,16 +46,11 @@ export function useAgentLiveRefresh(
         if (controller.signal.aborted) return;
         if (useFlowsManagerStore.getState().currentFlowId !== flowId) return;
         const { nodes, edges } = useFlowStore.getState();
-        // A new component can land off screen, so its arrival frames the whole
-        // canvas; connections and edits keep the view where it is.
-        const known = new Set(nodes.map((node) => node.id));
-        const added = (response.data.data?.nodes ?? []).some(
-          (node) => !known.has(node.id),
-        );
         applyFlowToCanvas(response.data, {
-          fitView: added,
+          fitView: frame,
           refreshModels: false,
         });
+        if (frame) framedAdds.current = addCount;
         const painted = useFlowStore.getState();
         useAgentActivityStore
           .getState()
@@ -64,7 +68,14 @@ export function useAgentLiveRefresh(
       });
 
     return () => controller.abort();
-  }, [flowId, isAgentWorking, changeCount, applyFlowToCanvas]);
+  }, [
+    flowId,
+    isAgentWorking,
+    changeCount,
+    addCount,
+    stillAdding,
+    applyFlowToCanvas,
+  ]);
 
   useEffect(
     () => () => useAgentActivityStore.getState().clearTouched(),

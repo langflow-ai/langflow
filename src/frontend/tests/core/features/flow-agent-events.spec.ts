@@ -2,12 +2,10 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
 import { awaitBootstrapTest } from "../../utils/await-bootstrap-test";
 
-// Opens a new flow, waits until its page is idle, then saves a Chat Output into
-// it the way an outside agent does and posts the event the agent sends.
-async function addComponentAsAgent(
-  page: Page,
-  position = { x: 200, y: 200 },
-): Promise<void> {
+// Opens a new flow and waits until its page is idle: an edit saved while the
+// editor loads would arrive with the load itself, so after the idle poll only
+// an agent's event can bring one in.
+async function openBlankFlow(page: Page): Promise<string> {
   let eventPolls = 0;
   page.on("response", (response) => {
     if (
@@ -27,34 +25,39 @@ async function addComponentAsAgent(
 
   const flowIdMatch = page.url().match(/flow\/([a-f0-9-]+)/);
   expect(flowIdMatch).not.toBeNull();
-  const flowId = flowIdMatch![1];
 
-  // An edit saved while the editor loads would arrive with the load itself;
-  // after the idle poll, only the agent's event can bring it in.
   await expect
     .poll(() => eventPolls, { timeout: 15000 })
     .toBeGreaterThanOrEqual(2);
+  return flowIdMatch![1];
+}
 
-  // Save a component into the flow the way an outside agent does, then
-  // post the event it sends after each edit.
+// Saves a component into the flow the way an outside agent does, then posts
+// the event it sends after each edit.
+async function saveComponentAsAgent(
+  page: Page,
+  flowId: string,
+  type: string,
+  position = { x: 200, y: 200 },
+): Promise<void> {
   const saved = await page.evaluate(
-    async ({ fid, at }: { fid: string; at: { x: number; y: number } }) => {
+    async ({ fid, kind, at }) => {
       const catalog = await (
         await fetch("/api/v1/all", { headers: {} })
       ).json();
       const template = Object.values(
         catalog as Record<string, Record<string, unknown>>,
       )
-        .map((category) => category.ChatOutput)
+        .map((category) => category[kind])
         .find(Boolean);
       const flow = await (
         await fetch(`/api/v1/flows/${fid}`, { headers: {} })
       ).json();
       const node = {
-        id: "ChatOutput-agent1",
+        id: `${kind}-agent1`,
         type: "genericNode",
         position: at,
-        data: { id: "ChatOutput-agent1", type: "ChatOutput", node: template },
+        data: { id: `${kind}-agent1`, type: kind, node: template },
       };
       const patch = await fetch(`/api/v1/flows/${fid}`, {
         method: "PATCH",
@@ -71,14 +74,31 @@ async function addComponentAsAgent(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type: "component_added",
-          summary: "Added ChatOutput",
+          summary: `Added ${kind}`,
         }),
       });
       return [patch.status, event.status];
     },
-    { fid: flowId, at: position },
+    { fid: flowId, kind: type, at: position },
   );
   expect(saved).toEqual([200, 201]);
+}
+
+async function addComponentAsAgent(page: Page): Promise<void> {
+  const flowId = await openBlankFlow(page);
+  await saveComponentAsAgent(page, flowId, "ChatOutput");
+}
+
+// A component already measured on the canvas, then one the agent places far
+// away: the shape where a fit used to frame only the first one.
+async function addFarComponentAsAgent(page: Page): Promise<string> {
+  const flowId = await openBlankFlow(page);
+  await saveComponentAsAgent(page, flowId, "ChatOutput");
+  await expect(page.getByTestId("title-Chat Output")).toBeVisible({
+    timeout: 8000,
+  });
+  await saveComponentAsAgent(page, flowId, "ChatInput", { x: 2400, y: 1600 });
+  return flowId;
 }
 
 // axe skips contrast over a gradient, so read the badge's text color and each
@@ -169,14 +189,45 @@ test.describe("Flow Agent Events", () => {
   );
 
   test(
-    "should zoom to fit when the agent adds a component off screen",
+    "should zoom to fit once the agent stops adding components",
     { tag: ["@release", "@api"] },
     async ({ page }) => {
-      await addComponentAsAgent(page, { x: 6000, y: 4000 });
+      const flowId = await addFarComponentAsAgent(page);
 
-      await expect(page.getByTestId("title-Chat Output")).toBeInViewport({
+      // The next change after the additions, as when the agent starts
+      // connecting what it placed.
+      const status = await page.evaluate(async (fid: string) => {
+        const response = await fetch(`/api/v1/flows/${fid}/events`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "component_configured",
+            summary: "Configured ChatInput",
+          }),
+        });
+        return response.status;
+      }, flowId);
+      expect(status).toBe(201);
+
+      await expect(page.getByTestId("title-Chat Input")).toBeInViewport({
         timeout: 8000,
       });
+      await expect(page.getByTestId("title-Chat Output")).toBeInViewport();
+    },
+  );
+
+  test(
+    "should zoom to fit when the agent's work ends on an added component",
+    { tag: ["@release", "@api"] },
+    async ({ page }) => {
+      await addFarComponentAsAgent(page);
+
+      // Nothing follows the addition, so the reload when the work settles
+      // (10 s without events) frames it.
+      await expect(page.getByTestId("title-Chat Input")).toBeInViewport({
+        timeout: 25000,
+      });
+      await expect(page.getByTestId("title-Chat Output")).toBeInViewport();
     },
   );
 
