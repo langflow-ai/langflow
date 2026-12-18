@@ -15,6 +15,9 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     if: "! github.event.pull_request.head.repo.fork"
+    permissions:
+      contents: read
+      pull-requests: write
 
     steps:
       - name: Checkout Repository
