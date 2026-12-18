@@ -94,7 +94,7 @@ constraints = [
     { name = "joserfc", specifier = ">=1.7.6,<2.0.0" },
     { name = "jq", marker = "python_full_version >= '3.15'", specifier = ">=1.13.0" },
     { name = "langgraph", specifier = ">=1.2.15" },
-    { name = "langgraph-sdk", specifier = ">=0.4.6" },
+    { name = "langgraph-sdk", specifier = ">=0.4.16" },
     { name = "libcst", marker = "python_full_version >= '3.15'", specifier = ">=1.9.0" },
     { name = "line-profiler", marker = "python_full_version >= '3.15'", specifier = ">=5.1.0" },
     { name = "litellm", marker = "python_full_version < '3.15'", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
@@ -5366,10 +5366,10 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio", marker = "sys_platform != 'emscripten'" },
     { name = "httpcore2", marker = "sys_platform != 'emscripten'" },
-    { name = "httpx2-jsfetch", marker = "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'" },
+    { name = "httpx2-jsfetch", marker = "python_full_version >= '3.12' and sys_platform == 'emscripten'" },
     { name = "idna" },
     { name = "truststore", marker = "sys_platform != 'emscripten'" },
-    { name = "typing-extensions", marker = "python_full_version != '3.13.*'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/07/34/15ac43ec1628a2528169ae86189ebdfa59bf7987e75fe3060a858f3c0902/httpx2-2.18.1.tar.gz", hash = "sha256:f88c9d269efd0b6ee4a8e646a58d2729e91deca8573c99b735de5c9623cb58d6", size = 106142, upload-time = "2026-12-07T12:51:56.39Z" }
 wheels = [
@@ -7499,6 +7499,7 @@ cuga = [
     { name = "fastmcp", marker = "python_full_version < '3.14' and (platform_machine == 'arm64' or sys_platform != 'darwin')" },
     { name = "langchain-litellm" },
     { name = "litellm", marker = "python_full_version < '3.14' and (platform_machine == 'arm64' or sys_platform != 'darwin')" },
+    { name = "pymilvus", marker = "python_full_version < '3.14' and (platform_machine == 'arm64' or sys_platform != 'darwin')" },
 ]
 datasets = [
     { name = "datasets" },
@@ -7636,6 +7637,7 @@ metaphor = [
 ]
 milvus = [
     { name = "langchain-milvus" },
+    { name = "pymilvus" },
 ]
 mistral = [
     { name = "langchain-mistralai" },
@@ -7932,8 +7934,8 @@ requires-dist = [
     { name = "langfuse", specifier = ">=4.7,<5" },
     { name = "langfuse", marker = "extra == 'langfuse'", specifier = ">=4.7,<5" },
     { name = "langgraph-checkpoint", specifier = ">4.0.0,<5.0.0" },
-    { name = "langsmith", specifier = ">=0.3.42,<1.0.0" },
-    { name = "langsmith", marker = "extra == 'langsmith'", specifier = ">=0.3.42,<1.0.0" },
+    { name = "langsmith", specifier = ">=0.16.11,<1.0.0" },
+    { name = "langsmith", marker = "extra == 'langsmith'", specifier = ">=0.16.11,<1.0.0" },
     { name = "langwatch", marker = "python_full_version < '3.14'", specifier = "~=0.10.0" },
     { name = "langwatch", marker = "python_full_version < '3.14' and extra == 'langwatch'", specifier = "~=0.10.0" },
     { name = "lark", marker = "extra == 'lark'", specifier = "==1.2.2" },
@@ -8004,6 +8006,9 @@ requires-dist = [
     { name = "pydantic", marker = "extra == 'langfuse'", specifier = ">=2.13.0" },
     { name = "pydantic-settings", specifier = ">=2.2.0,<3.0.0" },
     { name = "pyjwt", specifier = ">=2.15.1,<3.0.0" },
+    { name = "pymilvus", marker = "python_full_version < '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'cuga'", specifier = ">=2.6.19,<3.0.0" },
+    { name = "pymilvus", marker = "python_full_version < '3.14' and sys_platform != 'darwin' and extra == 'cuga'", specifier = ">=2.6.19,<3.0.0" },
+    { name = "pymilvus", marker = "extra == 'milvus'", specifier = ">=2.6.19,<3.0.0" },
     { name = "pymongo", specifier = ">=4.20.2,<5.0.0" },
     { name = "pymongo", marker = "extra == 'mongodb'", specifier = ">=4.20.2,<5.0.0" },
     { name = "pypdf", specifier = ">=7.0.0,<8.0.0" },
@@ -8265,29 +8270,29 @@ wheels = [
 
 [[package]]
 name = "langgraph-sdk"
-version = "0.4.6"
+version = "0.4.16"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "langchain-core" },
     { name = "langchain-protocol" },
-    { name = "orjson" },
+    { name = "meteorjson" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/78/85/54edf4902c0378510f09a009f64e3d3f5644aeeb51d13cf67ec380a5245b/langgraph_sdk-0.4.6.tar.gz", hash = "sha256:ea5b1749d70987d741c9b9fe2b7e1c5f7da7e4d102f64e390333c1890c9bbd5b", size = 350632, upload-time = "2026-10-06T14:17:53.641Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/c5/e54e2b8690c8700f003314c7964e0751644125ee13bf7fe7c87d22554b74/langgraph_sdk-0.4.16.tar.gz", hash = "sha256:badefdd0c5751c35ff75404ba212f458605078ebfc2b645b8a31ec238c634217", size = 372946, upload-time = "2026-12-10T17:22:03.247Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6c/c7/69d13026db3577c157877dea47a9dc5fffd3dcde2d1ab8009fa8f7e5f6a6/langgraph_sdk-0.4.6-py3-none-any.whl", hash = "sha256:57122b02bda41d37a97a5e09eb018aa8c9b3dc85c433880073779bd9324b7eea", size = 162390, upload-time = "2026-10-06T14:17:52.134Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/1f/0234d96c84029320998279c06820960eef59f81491456fe76ecd58ba637f/langgraph_sdk-0.4.16-py3-none-any.whl", hash = "sha256:6b91b1b40d31391d1a2308e7654260f44debd8c749582c45498711f291f3e9a3", size = 172547, upload-time = "2026-12-10T17:22:02.033Z" },
 ]
 
 [[package]]
 name = "langsmith"
-version = "0.10.10"
+version = "0.16.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "distro" },
-    { name = "httpx" },
-    { name = "orjson" },
+    { name = "httpx2" },
+    { name = "meteorjson", marker = "platform_python_implementation != 'PyPy'" },
     { name = "packaging" },
     { name = "pydantic" },
     { name = "requests" },
@@ -8299,9 +8304,9 @@ dependencies = [
     { name = "xxhash" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/10/38/c709ff119172e490a8e8bccd10deeda8da239f15f11521009a58c7b904ac/langsmith-0.10.10.tar.gz", hash = "sha256:e0e175e9dd8de6d96dbb55244482e20590a2691ec7c5e087afc1f302e33d98fe", size = 4739726, upload-time = "2026-07-23T04:18:56.246Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/60/a7/f01f3c20957d3bf83e0eee6073e77f18d60e5a807b446974c58bd6ebc5d4/langsmith-0.16.11.tar.gz", hash = "sha256:49ad5cdb92d95b3252ffc11856a534a581c77d39298a38da519d3167b70f56b2", size = 5210543, upload-time = "2026-12-10T18:00:47.193Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3e/ec/0b2348bea502e07cb3c2a6e5109423debd82aef9fcef6f807c159ceb5297/langsmith-0.10.10-py3-none-any.whl", hash = "sha256:eb5e9da635f5853fc657cddd1c27f40a8e8b2f00c38051555d608c8e57eb605d", size = 675232, upload-time = "2026-07-23T04:18:54.399Z" },
+    { url = "https://files.pythonhosted.org/packages/68/54/c980d28e7a36ad4dda64d9f4098574a9c0f086afe1be231210efa17825a5/langsmith-0.16.11-py3-none-any.whl", hash = "sha256:5c9e54c838e13e3f4550db6bcdcf6255ede4a38153a09153093f73592ce01726", size = 1111935, upload-time = "2026-12-10T18:00:44.158Z" },
 ]
 
 [[package]]
@@ -8395,6 +8400,8 @@ dependencies = [
     { name = "langchain-classic" },
     { name = "langchain-core" },
     { name = "langflow-sdk" },
+    { name = "langgraph-sdk" },
+    { name = "langsmith" },
     { name = "loguru", version = "0.7.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
     { name = "loguru", version = "0.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
     { name = "markitdown" },
@@ -8512,6 +8519,8 @@ requires-dist = [
     { name = "langchain-classic", specifier = "~=1.0.7" },
     { name = "langchain-core", specifier = ">=1.2.28,<2.0.0" },
     { name = "langflow-sdk", editable = "src/sdk" },
+    { name = "langgraph-sdk", specifier = ">=0.4.16" },
+    { name = "langsmith", specifier = ">=0.16.11,<1.0.0" },
     { name = "lfx-bundles", extras = ["all"], marker = "extra == 'bundles'", editable = "src/bundles/lfx-bundles" },
     { name = "lfx-datastax", marker = "extra == 'cassandra'", editable = "src/bundles/datastax" },
     { name = "lfx-toolguard", marker = "extra == 'toolguard'", editable = "src/bundles/toolguard" },
@@ -8652,7 +8661,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-bundles"
-version = "1.3.21"
+version = "1.3.22"
 source = { editable = "src/bundles/lfx-bundles" }
 dependencies = [
     { name = "lfx" },
@@ -8711,6 +8720,7 @@ all = [
     { name = "openai" },
     { name = "opensearch-py" },
     { name = "pgvector" },
+    { name = "pymilvus" },
     { name = "pymongo" },
     { name = "pytube" },
     { name = "qdrant-client" },
@@ -8776,6 +8786,7 @@ all-no-torch = [
     { name = "openai" },
     { name = "opensearch-py" },
     { name = "pgvector" },
+    { name = "pymilvus" },
     { name = "pymongo" },
     { name = "pytube" },
     { name = "qdrant-client" },
@@ -8847,6 +8858,7 @@ cuga = [
     { name = "fastmcp", marker = "python_full_version < '3.14' and (platform_machine == 'arm64' or sys_platform != 'darwin')" },
     { name = "langchain-litellm" },
     { name = "litellm", marker = "python_full_version < '3.14' and (platform_machine == 'arm64' or sys_platform != 'darwin')" },
+    { name = "pymilvus", marker = "python_full_version < '3.14' and (platform_machine == 'arm64' or sys_platform != 'darwin')" },
 ]
 deepseek = [
     { name = "langchain-openai" },
@@ -8904,6 +8916,7 @@ mem0 = [
 ]
 milvus = [
     { name = "langchain-milvus" },
+    { name = "pymilvus" },
 ]
 mistral = [
     { name = "langchain-mistralai" },
@@ -9267,6 +9280,9 @@ requires-dist = [
     { name = "openai", marker = "extra == 'xai'", specifier = ">=1.68.2,<3.0.0" },
     { name = "opensearch-py", marker = "extra == 'elastic'", specifier = "==2.8.0" },
     { name = "pgvector", marker = "extra == 'pgvector'", specifier = ">=0.4.2" },
+    { name = "pymilvus", marker = "python_full_version < '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'cuga'", specifier = ">=2.6.19,<3.0.0" },
+    { name = "pymilvus", marker = "python_full_version < '3.14' and sys_platform != 'darwin' and extra == 'cuga'", specifier = ">=2.6.19,<3.0.0" },
+    { name = "pymilvus", marker = "extra == 'milvus'", specifier = ">=2.6.19,<3.0.0" },
     { name = "pymongo", marker = "python_full_version >= '3.11' and extra == 'mongodb'", specifier = ">=4.20.2,<5.0.0" },
     { name = "pymongo", marker = "python_full_version < '3.11' and extra == 'mongodb'", specifier = ">=4.18.3,<5.0.0" },
     { name = "pytube", marker = "extra == 'youtube'", specifier = "==15.0.0" },
@@ -14346,20 +14362,19 @@ wheels = [
 
 [[package]]
 name = "pymilvus"
-version = "2.6.17"
+version = "2.6.19"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
     { name = "grpcio" },
-    { name = "orjson" },
     { name = "pandas" },
     { name = "protobuf" },
     { name = "python-dotenv" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/61/22/7dad24082f7efa4bf5ff29f0d9241cec6a8c8ebeb08ad126ca7ca4793da7/pymilvus-2.6.17.tar.gz", hash = "sha256:d9f849ef177f242febc4c02ece88feea46a1a9a1d0c67688b600e7cce3b76f43", size = 306908, upload-time = "2026-07-17T06:23:32.592Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/48/5cf7a8dbb5d36a573958b0b644e624acc3aafbbd21e9a7d32321a9c99880/pymilvus-2.6.19.tar.gz", hash = "sha256:4634004007984a4f3a746888bfdc3d2da31bea0a4ae96fd98ea057e3ed0af066", size = 320847, upload-time = "2026-12-15T10:20:42.645Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/a6/9e2824138ffe1b2932c24f836638dabff5c6fbb5a9afcc1ba5ac5cdc39d8/pymilvus-2.6.17-py3-none-any.whl", hash = "sha256:583c680bea60b5944762ae81dd577169efe3b895b579d78e60bab05c087c4f89", size = 342148, upload-time = "2026-07-17T06:23:31.188Z" },
+    { url = "https://files.pythonhosted.org/packages/57/a6/11a1dd6c27a5c36b080005afe0def505949c7f122a81e5fac544598dcdfd/pymilvus-2.6.19-py3-none-any.whl", hash = "sha256:137819f2912716dea3afcfd84ad9dad54a11f4c6c2afb00d7eab7cf7548c6d11", size = 357133, upload-time = "2026-12-15T10:20:41.396Z" },
 ]
 
 [package.optional-dependencies]
