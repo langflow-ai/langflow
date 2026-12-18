@@ -175,7 +175,7 @@ class GenMagicVideoGenerationComponent(Component):
 
     def build_video_url(self) -> Message:
         """The hosted URL of the finished clip, to wire into another component."""
-        return Message(text=self.generate()["url"])
+        return Message(data={"text": self.generate()["url"]})
 
     def build_result(self) -> Data:
         """The URL, job ID, model, prompt, aspect ratio and what the video cost."""

@@ -157,11 +157,11 @@ class GenMagicImageGenerationComponent(Component):
         """The image as a Markdown picture, so Chat Output shows it inline."""
         result = self.generate()
         alt = re.sub(r"[\[\]\r\n]+", " ", result["prompt"]).strip()[:100]
-        return Message(text=f"![{alt}]({result['url']})")
+        return Message(data={"text": f"![{alt}]({result['url']})"})
 
     def build_image_url(self) -> Message:
         """The hosted URL of the image, to wire into another component."""
-        return Message(text=self.generate()["url"])
+        return Message(data={"text": self.generate()["url"]})
 
     def build_result(self) -> Data:
         """The URL, model, prompt, size and what the call cost."""

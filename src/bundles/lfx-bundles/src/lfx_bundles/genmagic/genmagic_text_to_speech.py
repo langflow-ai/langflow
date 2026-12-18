@@ -150,7 +150,7 @@ class GenMagicTextToSpeechComponent(Component):
 
     def build_audio_url(self) -> Message:
         """The hosted URL of the audio, to wire into another component."""
-        return Message(text=self.speak().get("audio_url", ""))
+        return Message(data={"text": self.speak().get("audio_url", "")})
 
     def build_result(self) -> Data:
         """The audio URL, model, voice, MIME type and what the call cost."""

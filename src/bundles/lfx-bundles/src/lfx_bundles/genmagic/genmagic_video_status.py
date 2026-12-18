@@ -115,7 +115,7 @@ class GenMagicVideoStatusComponent(Component):
 
     def build_video_url(self) -> Message:
         """The hosted URL of the clip, or empty text while the job has not completed."""
-        return Message(text=str(self.lookup().get("url", "")))
+        return Message(data={"text": str(self.lookup().get("url", ""))})
 
     def build_result(self) -> Data:
         """The job's ID, status, model and, when it has completed, the URL and cost; or the error if it failed."""
