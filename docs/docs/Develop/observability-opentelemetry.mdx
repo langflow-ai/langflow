@@ -48,10 +48,13 @@ The standard OpenTelemetry SDK variables also apply. The following are the ones 
 | Span | Emitted by | Carries |
 |------|-----------|---------|
 | `flow.execute` | Langflow | `flow_id`, `run_id`, `session_id`, `protocol`, `status`, and `error.type` when the run fails |
+| `component.execute` | Langflow | `component.type`, `component.id`, `status`, and `error.type` when the component fails |
 | HTTP server spans | FastAPI and ASGI instrumentation | Route, method, status code |
 | Database spans | SQLAlchemy instrumentation | `db.system`, `db.operation`, and `db.statement` with bound parameters left as `?` placeholders |
 
-The `flow.execute` span is the unit of work. There is no span per component, because component spans would carry component payloads.
+The `flow.execute` span is the unit of work. Each component that runs gets a `component.execute` span under it, so you can see which component a slow run spent its time in. Database queries, MCP tool calls, and nested flow runs started by a component appear under that component's span.
+
+Component spans carry identifiers only. They never carry the component's inputs, outputs, or display name. `component.type` is the component's class, such as `ChatInput` or `Agent`, and is bounded by your component catalog, so it is safe as a metric dimension. `component.id` is unique per flow, so use it to search traces rather than as a metric dimension. Components inside a **Loop** don't get their own spans, so a loop over many items stays one span: the **Loop** component's.
 
 The `protocol` attribute records which entry point drove the run: `v1`, `v1.build`, `v1.build.public`, `v1.advanced`, `v2`, `webhook`, `mcp`, `a2a`, `openai_responses`, `voice`, `agentic`, `lfx.run`, or `lfx.serve`. Use it to compare error rates across the API, the MCP server, and the UI's build endpoint.
 
@@ -92,7 +95,7 @@ Two settings widen this, and both warn when set:
 
 Database spans are the bulk of the export. Measured against a running instance under steady load, they were roughly 80% of exported spans, at about 50 spans per flow run against a single `flow.execute`. Backends that bill per span ingested will bill mostly for them.
 
-To send flow and request spans only:
+To leave database spans out of the export:
 
 ```text
 LANGFLOW_OTEL_DB_SPANS=false
@@ -101,6 +104,21 @@ LANGFLOW_OTEL_DB_SPANS=false
 Consider the trade before you set it. In that same measurement, 17% of database connection checkouts took longer than 50 ms and 4% took longer than 200 ms. Without database spans, a run that was slow waiting on the database looks simply slow, with no cause attached.
 
 When the setting is off, the instrumentation is never installed, so the spans are not created rather than created and discarded.
+
+Component spans add one span per component per run, which is a small share next to database spans. To send flow spans without them:
+
+```text
+LANGFLOW_OTEL_COMPONENT_SPANS=false
+```
+
+Without component spans, a slow run doesn't say which component it was slow in.
+
+To send flow and request spans only, turn off both:
+
+```text
+LANGFLOW_OTEL_DB_SPANS=false
+LANGFLOW_OTEL_COMPONENT_SPANS=false
+```
 
 ## Verify your configuration
 
