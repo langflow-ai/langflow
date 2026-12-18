@@ -30,6 +30,8 @@ Layout (one class per job)::
      ├── MongoAtlasIndexManager        creates and inspects the KB's vector search index
      ├── MongoAtlasChunkWriter         upserts embedded chunks in batches
      ├── MongoAtlasChunkReader         reads chunks back
+     ├── MongoAtlasVectorSearcher      runs $vectorSearch
+     │    └── MongoAtlasFilter         turns a metadata filter into safe MongoDB queries
      └── MongoAtlasErrors              turns a failure into a message for the user
 
 Every class name starts with "MongoAtlas", so it can't be mixed up with any future MongoDB
@@ -86,6 +88,10 @@ INDEX_READY_TIMEOUT_S = 60
 NAMESPACE_EXISTS_CODE = 48
 # Chunks per bulk write. Small enough that a retry after a dropped connection is cheap.
 WRITE_BATCH_SIZE = 500
+# $vectorSearch looks at this many candidates per result (Atlas recommends 10-20x),
+# capped at Atlas's maximum of 10,000.
+CANDIDATES_PER_RESULT = 20
+MAX_CANDIDATES = 10_000
 
 
 # --------------------------------------------------------------------------------------------
@@ -490,6 +496,28 @@ class MongoAtlasIndexManager:
             if exc.code != NAMESPACE_EXISTS_CODE:
                 raise
 
+    async def queryable_vector_field(self) -> dict[str, Any] | None:
+        """Read the vector field of the index, once Atlas can search it.
+
+        Returns:
+            The vector field's definition, or None when there is no index yet.
+
+        Raises:
+            RuntimeError: The index exists but Atlas is still building it, or failed to build
+                it. Saying so beats returning an empty result that looks like "nothing found".
+        """
+        for index in await self.search_indexes():
+            if index.get("status") == "FAILED":
+                logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
+                msg = "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log."
+                raise RuntimeError(msg)
+            if not index.get("queryable"):
+                msg = "MongoDB Atlas is still indexing this knowledge base. Try the search again in a minute."
+                raise RuntimeError(msg)
+            fields = (index.get("latestDefinition") or {}).get("fields", [])
+            return next((f for f in fields if f.get("type") == "vector"), None)
+        return None
+
     async def wait_until_queryable(self) -> None:
         """Wait until Atlas can search the new index, for at most ``INDEX_READY_TIMEOUT_S``.
 
@@ -637,6 +665,102 @@ class MongoAtlasChunkReader:
         ]
 
 
+class MongoAtlasFilter:
+    """Turns Langflow's flat metadata filter into MongoDB queries that can't be abused.
+
+    Langflow filters chunks by plain ``{key: value}`` pairs, such as ``{"session_id": "s1"}``.
+    Chunk metadata lives under ``metadata.<key>``. Keys the vector index declares
+    (``FILTER_FIELDS``) can run inside ``$vectorSearch``; any other key must run afterwards.
+    """
+
+    @staticmethod
+    def split(where: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Split a filter into the part ``$vectorSearch`` can run and the rest.
+
+        Every key must be a plain name and every value a plain scalar, so a caller can't
+        smuggle in an operator like ``{"$ne": None}`` or a dotted path.
+
+        Args:
+            where: A flat ``{key: value}`` filter. Empty means "no filter".
+
+        Returns:
+            ``(indexed, other)``: two queries on ``metadata.<key>`` with ``$eq``. ``indexed``
+            holds the keys in ``FILTER_FIELDS``; ``other`` holds the rest.
+
+        Raises:
+            ValueError: A key is empty, starts with ``$``, has a dot, or a value is not a scalar.
+        """
+        indexed: dict[str, Any] = {}
+        other: dict[str, Any] = {}
+        for key, value in where.items():
+            if not isinstance(key, str) or not key or key.startswith("$") or "." in key or "\0" in key:
+                msg = f"Invalid metadata filter key {key!r}."
+                raise ValueError(msg)
+            if value is not None and not isinstance(value, str | int | float | bool):
+                msg = f"Metadata filter {key!r} must be a plain value, not {type(value).__name__}."
+                raise ValueError(msg)
+            # $eq matches the value as a whole, even a string that starts with "$".
+            (indexed if key in FILTER_FIELDS else other)[f"metadata.{key}"] = {"$eq": value}
+        return indexed, other
+
+
+class MongoAtlasVectorSearcher:
+    """Runs one ``$vectorSearch`` query against a knowledge base's collection."""
+
+    def __init__(self, collection: Any) -> None:
+        """Create a searcher for one collection.
+
+        Args:
+            collection: The KB's ``pymongo`` async collection.
+        """
+        self._collection = collection
+
+    async def search(
+        self, query_vector: list[float], k: int, where: dict[str, Any], *, with_scores: bool
+    ) -> list[tuple[Document, float]]:
+        """Find the ``k`` chunks closest to ``query_vector``.
+
+        Filters on indexed keys run inside the search. Others run after it, so the search
+        fetches more candidates to still have ``k`` results once they drop some.
+
+        Args:
+            query_vector: The embedded query. Its length must match the index.
+            k: How many results to return, at most ``MAX_CANDIDATES``.
+            where: A flat metadata filter (see ``MongoAtlasFilter``).
+            with_scores: Return Atlas's score (higher is closer) instead of 0.0.
+
+        Returns:
+            ``(chunk, score)`` pairs, closest first, without vectors.
+        """
+        from langchain_core.documents import Document
+
+        indexed, other = MongoAtlasFilter.split(where)
+        limit = min(k * CANDIDATES_PER_RESULT, MAX_CANDIDATES) if other else k
+        search: dict[str, Any] = {
+            "index": INDEX_NAME,
+            "path": EMBEDDING_FIELD,
+            "queryVector": list(query_vector),
+            "numCandidates": min(max(limit, k * CANDIDATES_PER_RESULT), MAX_CANDIDATES),
+            "limit": limit,
+        }
+        if indexed:
+            search["filter"] = indexed
+        pipeline = [
+            {"$vectorSearch": search},
+            *([{"$match": other}] if other else []),
+            {"$limit": k},
+            {"$project": {EMBEDDING_FIELD: 0, "score": {"$meta": "vectorSearchScore"}}},
+        ]
+        rows = await (await self._collection.aggregate(pipeline)).to_list()
+        return [
+            (
+                Document(id=r["_id"], page_content=r.get("text", ""), metadata=r.get("metadata", {})),
+                r["score"] if with_scores else 0.0,
+            )
+            for r in rows
+        ]
+
+
 class MongoAtlasErrors:
     """Turns a failure into a message that is safe to show and says what to fix.
 
@@ -740,6 +864,22 @@ class MongoAtlasErrors:
         else:
             return None
         return BackendConfigurationError(msg)
+
+    @staticmethod
+    def query_dimension_mismatch(kb_name: str, stored: int, current: int) -> BackendConfigurationError:
+        """Build the error for a search query whose embedding size doesn't match the KB.
+
+        Args:
+            kb_name: The knowledge base's name.
+            stored: The dimension of the KB's embeddings.
+            current: The dimension the current embedding model makes.
+
+        Returns:
+            The error to raise.
+        """
+        return BackendConfigurationError(
+            f"Knowledge base {kb_name!r} holds {stored}-dimension embeddings, but the current model makes {current}."
+        )
 
     @staticmethod
     def dimension_mismatch(kb_name: str, stored: int, current: int) -> BackendConfigurationError:
@@ -961,6 +1101,59 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         MongoAtlasChunkWriter.check_vectors(docs)
         await self.ensure_index(len(docs[0].embedding or ()))
         self._last_upserted = await MongoAtlasChunkWriter(self._collection(), self.kb_name).write(ids, docs)
+
+    def normalize_score(self, score: float) -> float:
+        """Return Atlas's score unchanged: ``vectorSearchScore`` is already higher-is-better.
+
+        Args:
+            score: Atlas's ``vectorSearchScore`` (0 to 1 for cosine).
+
+        Returns:
+            The same score, as a float.
+        """
+        return float(score)
+
+    async def similarity_search(
+        self,
+        query: str,
+        k: int,
+        *,
+        filter: dict[str, Any] | None = None,  # noqa: A002 — matches the base class
+        with_scores: bool = False,
+    ) -> list[tuple[Document, float]]:
+        """Find the chunks closest to a text query.
+
+        Args:
+            query: The text to search for. It is embedded with the KB's embedding function.
+            k: How many results to return. Atlas returns at most 10,000.
+            filter: An optional flat metadata filter, such as ``{"session_id": "s1"}``.
+            with_scores: Return Atlas's score with each chunk instead of 0.0.
+
+        Returns:
+            ``(chunk, score)`` pairs, closest first. Empty when nothing was uploaded yet.
+
+        Raises:
+            ValueError: No embedding function, or an invalid filter.
+            RuntimeError: Atlas is still building the index.
+            BackendConfigurationError: The query's embedding size doesn't match the KB's.
+        """
+        await self.ensure_ready()
+        if self.embedding_function is None:
+            msg = "An embedding function is required to search MongoDB Atlas."
+            raise ValueError(msg)
+        MongoAtlasFilter.split(filter or {})  # reject a bad filter before the slower calls below
+        vector_field = await self._indexes().queryable_vector_field()
+        if vector_field is None or k < 1:
+            return []  # nothing uploaded yet, so there's no index and nothing to find
+        k = min(k, MAX_CANDIDATES)  # Atlas returns at most 10,000 results; a larger k would be refused
+        query_vector = await self.embedding_function.aembed_query(query)
+        if len(query_vector) != vector_field["numDimensions"]:
+            raise MongoAtlasErrors.query_dimension_mismatch(
+                self.kb_name, vector_field["numDimensions"], len(query_vector)
+            )
+        return await MongoAtlasVectorSearcher(self._collection()).search(
+            query_vector, k, filter or {}, with_scores=with_scores
+        )
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored.

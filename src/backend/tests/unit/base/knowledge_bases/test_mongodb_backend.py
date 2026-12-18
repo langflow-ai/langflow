@@ -814,9 +814,157 @@ class TestWriteErrors:
         assert await backend._collection().count_documents({}) == 4
 
 
+# ---- PR 5: search with $vectorSearch ---------------------------------------
+
+
+async def _wait_searchable(backend: MongoAtlasBackend, expected: int) -> None:
+    """Atlas syncs new chunks into the search index about a second after the write."""
+    import asyncio
+
+    for _ in range(60):
+        rows = await (
+            await backend._collection().aggregate(
+                [
+                    {
+                        "$vectorSearch": {
+                            "index": mongodb.INDEX_NAME,
+                            "path": "embedding",
+                            "queryVector": [0.1] * backend._index_dimension,
+                            "numCandidates": 1000,
+                            "limit": 1000,
+                        }
+                    }
+                ]
+            )
+        ).to_list()
+        if len(rows) >= expected:
+            return
+        await asyncio.sleep(0.5)
+    pytest.fail("Atlas never made the chunks searchable")
+
+
+@pytest.fixture
+async def searchable(atlas_backend, embeddings):
+    """A KB holding six chunks across two sessions, two end users and two files, ready to search."""
+    from langchain_core.documents import Document
+
+    backend = atlas_backend()
+    backend.embedding_function = embeddings
+    rows = [
+        ("apples are red", {"session_id": "s1", "end_user_id": "u1", "flow_id": "f1", "file_name": "fruit.txt"}),
+        ("bananas are yellow", {"session_id": "s1", "end_user_id": "u1", "flow_id": "f1", "file_name": "fruit.txt"}),
+        ("the sky is blue", {"session_id": "s2", "end_user_id": "u2", "flow_id": "f1", "file_name": "sky.txt"}),
+        ("grass is green", {"session_id": "s2", "end_user_id": "u2", "flow_id": "f2", "file_name": "nature.txt"}),
+        ("snow is white", {"session_id": "s2", "end_user_id": "u1", "flow_id": "f2", "file_name": "$weird.key"}),
+        ("coal is black", {"session_id": "s3", "end_user_id": "u3", "flow_id": "f2", "file_name": "nature.txt"}),
+    ]
+    await backend.add_documents([Document(id=f"c{i}", page_content=t, metadata=m) for i, (t, m) in enumerate(rows)])
+    await _wait_searchable(backend, len(rows))
+    return backend
+
+
+class TestSearch:
+    async def test_closest_chunk_comes_first_with_score(self, searchable):
+        results = await searchable.similarity_search("grass is green", k=3, with_scores=True)
+        assert len(results) == 3
+        doc, score = results[0]
+        assert doc.page_content == "grass is green"
+        assert doc.metadata["file_name"] == "nature.txt"
+        assert score == pytest.approx(1.0)
+        assert searchable.normalize_score(score) == pytest.approx(1.0)
+        assert all(0 <= s <= 1 for _, s in results)
+        assert "embedding" not in doc.metadata
+
+    async def test_without_scores_returns_zero(self, searchable):
+        results = await searchable.similarity_search("apples are red", k=1)
+        assert results[0][1] == 0.0
+
+    async def test_top_k_larger_than_kb_returns_everything(self, searchable):  # 4.6
+        assert len(await searchable.similarity_search("anything", k=50)) == 6
+
+    async def test_top_k_over_atlas_maximum_is_capped(self, searchable):
+        """Atlas refuses a $vectorSearch limit over 10,000; the backend caps k instead of failing."""
+        assert len(await searchable.similarity_search("anything", k=20_000)) == 6
+
+    @pytest.mark.parametrize(
+        ("where", "expected"),
+        [
+            ({"session_id": "s1"}, {"c0", "c1"}),
+            ({"end_user_id": "u1"}, {"c0", "c1", "c4"}),
+            ({"flow_id": "f2", "session_id": "s2"}, {"c3", "c4"}),
+            ({"file_name": "nature.txt"}, {"c3", "c5"}),  # not an index filter field: filtered after the search
+            ({"session_id": "s2", "file_name": "sky.txt"}, {"c2"}),  # both kinds at once
+            ({"file_name": "$weird.key"}, {"c4"}),  # "$" and "." in a value are matched literally
+            ({"session_id": "nobody"}, set()),
+        ],
+    )
+    async def test_filters_return_only_matching_chunks(self, searchable, where, expected):  # 8.2, 8.3
+        results = await searchable.similarity_search("colors", k=10, filter=where)
+        assert {doc.id for doc, _ in results} == expected
+
+    async def test_post_filter_still_fills_k(self, searchable):
+        results = await searchable.similarity_search("colors", k=2, filter={"file_name": "nature.txt"})
+        assert len(results) == 2
+
+    @pytest.mark.parametrize(
+        "where",
+        [
+            {"session_id": {"$ne": None}},  # operator smuggled in as a value
+            {"session_id": ["s1", "s2"]},
+            {"$where": "sleep(1000)"},
+            {"metadata.session_id": "s1"},  # dotted path
+            {"": "x"},
+        ],
+    )
+    def test_operator_injection_is_refused(self, where):  # 4.4
+        with pytest.raises(ValueError, match="filter"):
+            mongodb.MongoAtlasFilter.split(where)
+
+    async def test_empty_kb_returns_nothing(self, atlas_backend, embeddings):  # 4.3
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        assert await backend.similarity_search("anything", k=5) == []
+
+    @pytest.mark.parametrize(
+        ("status", "says"),
+        [("BUILDING", "still indexing"), ("FAILED", "could not build")],  # a failed build never turns queryable
+    )
+    async def test_index_not_ready_says_so(self, atlas_backend, embeddings, monkeypatch, status, says):  # 4.1, 8.5
+        from pymongo.asynchronous.collection import AsyncCollection
+
+        building_index = {"name": mongodb.INDEX_NAME, "queryable": False, "status": status}
+
+        class _Building:
+            def __aiter__(self):
+                async def gen():
+                    yield building_index
+
+                return gen()
+
+            async def to_list(self):
+                return [building_index]
+
+        async def building(_self, *_args, **_kwargs):
+            return _Building()
+
+        monkeypatch.setattr(AsyncCollection, "list_search_indexes", building)
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        with pytest.raises(RuntimeError, match=says):
+            await backend.similarity_search("anything", k=5)
+
+    async def test_query_with_other_dimension_is_blocked(self, searchable):  # 4.2
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        searchable.embedding_function = DeterministicFakeEmbedding(size=16)
+        with pytest.raises(BackendConfigurationError, match="8-dimension"):
+            await searchable.similarity_search("x", k=1)
+
+
 def test_old_class_name_still_imports():
-    # Langflow 1.10 to 1.14 exported the stub as MongoAtlasBackend; old imports must keep working.
+    # Langflow 1.10 to 1.14 exported the stub as MongoDBBackend; old imports must keep working.
     from lfx.base.knowledge_bases.backends import MongoAtlasBackend as New
-    from lfx.base.knowledge_bases.backends import MongoAtlasBackend as Old
+    from lfx.base.knowledge_bases.backends import MongoDBBackend as Old
 
     assert Old is New
