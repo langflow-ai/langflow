@@ -266,7 +266,6 @@ jobs:
     uses: ./.github/workflows/python_test.yml
     with:
       python-versions: '["3.11", "3.12", "3.13", "3.14"]'
-      run-experimental: false
       runs-on: ${{ inputs['runs_on'] || github.event.inputs['runs_on'] || 'ubuntu-latest' }}
       ref: ${{ needs.resolve-release-branch.outputs.branch }}
     secrets:
@@ -486,12 +485,10 @@ jobs:
 
   backend-unit-tests-experimental:
     if: github.repository == 'langflow-ai/langflow' && !inputs.skip_backend_tests
-    name: Run Experimental Python 3.15 Backend Unit Tests
+    name: Run Backend Unit Tests (Python 3.15)
     needs: [resolve-release-branch, create-nightly-tag]
-    uses: ./.github/workflows/python_test.yml
+    uses: ./.github/workflows/python_test_experimental.yml
     with:
-      run-stable: false
-      run-experimental: true
       runs-on: ${{ inputs['runs_on'] || github.event.inputs['runs_on'] || 'ubuntu-latest' }}
       ref: ${{ needs.resolve-release-branch.outputs.branch }}
     secrets:
