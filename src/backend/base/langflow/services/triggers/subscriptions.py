@@ -49,6 +49,7 @@ from langflow.services.triggers.constants import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -72,6 +73,9 @@ _FAILURE_KEYS = frozenset({_FAILURE_COUNT_KEY, _FAILURE_REASON_KEY, _FAILURE_AT_
 
 #: ``session.info`` key for renewal audits waiting on their transaction's commit.
 _DEFERRED_AUDITS_KEY = "trigger_subscription_deferred_audits"
+#: How many subscriptions this session has retired. A row-less leave reads the
+#: change across its ``release`` call to count what the provider retired there.
+_RETIRED_COUNT_KEY = "trigger_subscription_retired_count"
 
 _NEEDS_RECONNECT_REASON = "The provider subscription needs to be re-authorized. Reconnect the connection."
 
@@ -207,6 +211,73 @@ async def _revoke_remote(session: AsyncSession, row: TriggerSubscription) -> Non
         await logger.aexception("Subscription %s could not be deleted at provider %s", row.id, row.provider)
 
 
+def shares_receivers(provider: str | None) -> bool:
+    """Whether this provider's subscriptions can be shared by several triggers."""
+    from langflow.services.triggers.providers.registry import get_provider
+
+    extension = get_provider(provider or "")
+    return extension is not None and extension.release is not None
+
+
+def _sharing_providers() -> list[str]:
+    """Providers whose subscriptions can be shared by several triggers."""
+    from langflow.services.triggers.providers.registry import all_providers
+
+    return sorted(extension.provider_id for extension in all_providers() if extension.release is not None)
+
+
+async def release_subscription(session: AsyncSession, row: TriggerSubscription | None, *, trigger: Trigger) -> bool:
+    """Tell a sharing provider that ``trigger`` is leaving. True when ``row`` stays live.
+
+    A provider whose receiver serves several triggers keeps one subscription
+    row for all of them, held by one trigger at a time. Its ``release`` hook
+    decides what a leave means: hand the row to another member and keep it
+    live (``True``), or let the caller retire it as usual (``False``).
+
+    ``row`` is ``None`` when the leaving trigger holds no live row but may use
+    a receiver another trigger holds. The provider can then lock that receiver,
+    so concurrent leaves are serialized, and replace a holder that is no longer
+    live. Providers without the hook are unaffected: the answer is ``False``.
+
+    ``True`` promises that another member now holds ``row``, so the provider
+    must have moved ``row.trigger_id`` off the leaving trigger. A row still
+    held by it would be deleted with it, or left with a trigger that no longer
+    uses it, so that answer counts as ``False`` and the row is retired.
+    """
+    from langflow.services.triggers.providers.registry import get_provider
+
+    extension = get_provider((row.provider if row is not None else trigger.provider) or "")
+    if extension is None or extension.release is None:
+        return False
+    kept = await extension.release(session, row, trigger) is True
+    if kept and row is not None and row.trigger_id == trigger.id:
+        await logger.awarning(
+            "Provider %s kept subscription %s on leaving trigger %s; retiring it", row.provider, row.id, trigger.id
+        )
+        return False
+    return kept
+
+
+async def retire_subscription(session: AsyncSession, row: TriggerSubscription, *, trigger: Trigger | None) -> bool:
+    """Retire one live subscription unless its provider hands it on. True when retired.
+
+    Pause, node removal, reconnect, deletion, and lost connections retire
+    subscriptions through here, so a receiver shared by several triggers is not
+    retired while another member still uses it. ``trigger`` is the trigger that
+    is leaving. A provider that decides inside ``release`` to retire a receiver
+    itself passes ``None``, which skips the release step.
+    """
+    if trigger is not None and await release_subscription(session, row, trigger=trigger):
+        return False
+    await _revoke_remote(session, row)
+    row.state = TriggerSubscriptionState.EXPIRED.value
+    row.renew_after = None
+    row.updated_at = _now()
+    session.add(row)
+    session.info[_RETIRED_COUNT_KEY] = session.info.get(_RETIRED_COUNT_KEY, 0) + 1
+    return True
+
+
 def renew_after_for(*, created_at: datetime, expires_at: datetime) -> datetime:
     """When a subscription with this lifetime should be renewed.
 
@@ -325,23 +396,54 @@ async def apply_lifecycle(session: AsyncSession, *, trigger_id: UUID, subscripti
     return False
 
 
+async def _sharing_trigger(
+    session: AsyncSession, *, trigger_id: UUID, rows: Sequence[TriggerSubscription]
+) -> Trigger | None:
+    """The leaving trigger when its provider shares receivers, else None.
+
+    A provider without a ``release`` hook never needs it, so a trigger that
+    holds rows only from such providers is not read again.
+    """
+    if rows:
+        if not any(shares_receivers(row.provider) for row in rows):
+            return None
+        return await session.get(Trigger, trigger_id)
+    trigger = await session.get(Trigger, trigger_id)
+    return trigger if trigger is not None and shares_receivers(trigger.provider) else None
+
+
 async def revoke_for_trigger(session: AsyncSession, *, trigger_id: UUID) -> int:
-    """Retire every subscription behind one trigger. Returns how many."""
+    """Retire every subscription behind one trigger. Returns how many.
+
+    Pause, node removal, reconnect, and deletion all come through here. A
+    provider that shares one receiver among several triggers is asked first,
+    through ``release``, so the leaving trigger cannot take the receiver away
+    from the others. A subscription it hands to another member stays live and
+    is not counted. A receiver the provider retires inside a row-less
+    ``release``, because the leaving trigger was its last member, is counted
+    and audited like one this trigger held.
+    """
     statement = select(TriggerSubscription).where(
         TriggerSubscription.trigger_id == trigger_id,
         TriggerSubscription.state != TriggerSubscriptionState.EXPIRED.value,
     )
     rows = (await session.exec(statement)).all()
+    trigger = await _sharing_trigger(session, trigger_id=trigger_id, rows=rows)
+    retired = 0
     for row in rows:
-        await _revoke_remote(session, row)
-        row.state = TriggerSubscriptionState.EXPIRED.value
-        row.renew_after = None
-        row.updated_at = _now()
-        session.add(row)
+        retired += int(await retire_subscription(session, row, trigger=trigger))
+    if not rows and trigger is not None:
+        # The trigger holds no row of its own but may use a receiver another
+        # trigger holds. Its provider still hears about the leave, and may
+        # retire the receiver through retire_subscription when no member is left.
+        before = session.info.get(_RETIRED_COUNT_KEY, 0)
+        await release_subscription(session, None, trigger=trigger)
+        retired += session.info.get(_RETIRED_COUNT_KEY, 0) - before
     if rows:
         await session.flush()
-        await _audit_subscription(AUDIT_SUBSCRIPTION_REVOKE, trigger_id=trigger_id, count=len(rows), session=session)
-    return len(rows)
+    if retired:
+        await _audit_subscription(AUDIT_SUBSCRIPTION_REVOKE, trigger_id=trigger_id, count=retired, session=session)
+    return retired
 
 
 async def revoke_for_connection(session: AsyncSession, *, connection_id: UUID) -> int:
@@ -373,7 +475,20 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
     A revoked connection cannot be renewed and its deliveries can no longer be
     acted on, so the subscription is retired and the trigger says why - rather
     than the trigger sitting in ``active`` while nothing arrives.
+
+    A trigger that uses a receiver another trigger holds has no row of its own,
+    so the subscription join never reaches it. Those triggers are found by
+    their own connection instead, for providers that share receivers only.
+
+    Every trigger of a sharing provider that this sweep can make leave is
+    locked first, in trigger id order, before any ``release`` runs. A pause
+    locks its trigger and then the shared receiver, so a sweep that locked a
+    member after a ``release`` had locked the receiver could deadlock with it.
+    Each subscription is read again once the locks are held, so a pause that
+    committed while the sweep waited is not undone.
     """
+    from langflow.services.triggers.locking import lock_trigger
+
     statement = (
         select(TriggerSubscription, Connection)
         .join(Connection, Connection.id == TriggerSubscription.connection_id)
@@ -382,25 +497,109 @@ async def revoke_unusable_connections(session: AsyncSession) -> int:
             col(Connection.status).in_(sorted(_UNUSABLE_CONNECTION_STATUSES)),
         )
     )
+    rows = (await session.exec(statement)).all()
+    members = await _unusable_member_ids(session)
+    leaving = {subscription.trigger_id for subscription, _ in rows if shares_receivers(subscription.provider)}
+    for trigger_id in sorted(leaving | set(members)):
+        await lock_trigger(session, trigger_id)
     retired = 0
-    for subscription, _connection in (await session.exec(statement)).all():
+    for read, _connection in rows:
+        trigger_id = read.trigger_id
+        # The rows were read before the locks. A pause or a rebind that
+        # committed in between may already have handed the receiver on,
+        # retired it, or given it a usable connection, so decide again from
+        # what is stored now. A shared receiver is locked here, after every
+        # trigger lock, the order ``release`` takes it in anyway, so a member
+        # that leaves without a row cannot retire it under the sweep.
+        subscription = await session.get(
+            TriggerSubscription,
+            read.id,
+            populate_existing=True,
+            with_for_update=shares_receivers(read.provider),
+        )
+        if (
+            subscription is None
+            or subscription.state == TriggerSubscriptionState.EXPIRED.value
+            or subscription.trigger_id != trigger_id
+            or not await _connection_unusable(session, subscription.connection_id)
+        ):
+            continue
+        # Read before a sharing provider can hand the receiver to another
+        # member: the trigger that lost its connection is the current holder.
+        trigger = await session.get(Trigger, trigger_id) if shares_receivers(subscription.provider) else None
         # Best effort only: the credential this call would need is the one the
         # owner just revoked, so it will usually fail. The local row is retired
-        # regardless, which is what stops Langflow acting on it.
-        await _revoke_remote(session, subscription)
-        subscription.state = TriggerSubscriptionState.EXPIRED.value
-        subscription.renew_after = None
-        subscription.updated_at = _now()
-        session.add(subscription)
+        # regardless, which is what stops Langflow acting on it, unless another
+        # trigger sharing the receiver takes it over.
+        retired += int(await retire_subscription(session, subscription, trigger=trigger))
         await _set_trigger_state(
             session,
-            trigger_id=subscription.trigger_id,
+            trigger_id=trigger_id,
             state=TriggerState.NEEDS_RECONNECT.value,
             reason=_NEEDS_RECONNECT_REASON,
         )
-        retired += 1
-    if retired:
+    if rows:
         await session.flush()
+    retired += await _release_unusable_members(session, members)
+    return retired
+
+
+async def _connection_unusable(session: AsyncSession, connection_id: UUID | None) -> bool:
+    """Whether the stored connection is still revoked or expired, read past the session's cache."""
+    if connection_id is None:
+        return False
+    connection = await session.get(Connection, connection_id, populate_existing=True)
+    return connection is not None and connection.status in _UNUSABLE_CONNECTION_STATUSES
+
+
+async def _unusable_member_ids(session: AsyncSession) -> list[UUID]:
+    """Live triggers of sharing providers whose own connection is unusable, in id order."""
+    providers = _sharing_providers()
+    if not providers:
+        return []
+    return list(
+        (
+            await session.exec(
+                select(Trigger.id)
+                .join(Connection, col(Connection.id) == col(Trigger.connection_id))
+                .where(
+                    col(Trigger.provider).in_(providers),
+                    col(Trigger.state).in_([TriggerState.ACTIVE.value, TriggerState.PENDING.value]),
+                    col(Connection.status).in_(sorted(_UNUSABLE_CONNECTION_STATUSES)),
+                )
+                .order_by(col(Trigger.id))
+            )
+        ).all()
+    )
+
+
+async def _release_unusable_members(session: AsyncSession, identifiers: Sequence[UUID]) -> int:
+    """Release live triggers of sharing providers whose own connection is unusable.
+
+    Such a trigger fails the provider's membership checks, so it silently stops
+    receiving. It leaves the receiver the way a revoked connection makes it
+    leave in ``revoke_for_connection``, and says why. The caller has already
+    locked every one of ``identifiers``.
+    """
+    from langflow.services.triggers.locking import lock_trigger
+
+    live = [TriggerState.ACTIVE.value, TriggerState.PENDING.value]
+    retired = 0
+    for identifier in identifiers:
+        row = await lock_trigger(session, identifier)
+        if row is None or row.state not in live or row.connection_id is None:
+            continue
+        # Decide from the locked row: a rebind that committed after the read
+        # above may already have given it a usable connection.
+        if not await _connection_unusable(session, row.connection_id):
+            continue
+        retired += await revoke_for_trigger(session, trigger_id=identifier)
+        await _set_trigger_state(
+            session,
+            trigger_id=identifier,
+            state=TriggerState.NEEDS_RECONNECT.value,
+            reason=_NEEDS_RECONNECT_REASON,
+        )
     return retired
 
 
@@ -690,8 +889,15 @@ async def run_renewal_pass(*, owner: str) -> int:
 
 async def _renew_claimed(*, owner: str) -> int:
     settings = get_settings_service().settings
+    # The sweep has its own transaction. A sharing provider's release hook
+    # that fails rolls back only the sweep, so the members it reached stay
+    # eligible for the next pass, and unrelated subscriptions are still renewed.
+    try:
+        async with session_scope() as session:
+            await revoke_unusable_connections(session)
+    except Exception as exc:  # noqa: BLE001 - one failing sweep must not stop every renewal
+        await logger.awarning("Retiring subscriptions on unusable connections failed (%s)", type(exc).__name__)
     async with session_scope() as session:
-        await revoke_unusable_connections(session)
         claimed = await claim_due(
             session,
             owner=owner,
