@@ -1,4 +1,6 @@
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote
 
 import httpx
@@ -47,6 +49,24 @@ def _error_message(response: httpx.Response) -> str:
             detail = payload.get("message")
     reason = detail or response.reason_phrase or "request failed"
     return f"ImagineArt error {response.status_code}: {reason}"
+
+
+def _retry_after_seconds(response: httpx.Response) -> float | None:
+    """Read a ``Retry-After`` header, in seconds or as an HTTP date."""
+    value = response.headers.get("Retry-After")
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
 def _generation(payload: object) -> dict:
@@ -138,7 +158,7 @@ class ImagineArtImageGenerationComponent(Component):
             },
         }
         response = httpx.post(f"{API_BASE}/image/generate", json=body, headers=self._headers(), timeout=30)
-        if response.status_code >= 400:
+        if response.status_code >= httpx.codes.BAD_REQUEST:
             raise ValueError(_error_message(response))
         generation_id = _generation(response.json()).get("id")
         if not isinstance(generation_id, str) or not generation_id:
@@ -155,18 +175,32 @@ class ImagineArtImageGenerationComponent(Component):
         deadline = time.monotonic() + timeout
         failures = 0
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                msg = f"ImagineArt generation {generation_id} did not finish within {timeout} seconds."
+                raise ValueError(msg)
+            wait = float(POLL_INTERVAL_SECONDS)
             try:
-                response = httpx.get(url, headers=self._headers(), timeout=30)
+                response = httpx.get(url, headers=self._headers(), timeout=min(30, remaining))
             except httpx.HTTPError:
                 response = None
-            if response is None or response.status_code == 429 or response.status_code >= 500:
+            if response is not None and response.status_code == httpx.codes.TOO_MANY_REQUESTS:
+                # Rate limited: wait as long as the API asks. The deadline
+                # still bounds the total wait, so this is not a failure.
+                retry_after = _retry_after_seconds(response)
+                if retry_after is not None:
+                    if retry_after > deadline - time.monotonic():
+                        msg = f"ImagineArt generation {generation_id} did not finish within {timeout} seconds."
+                        raise ValueError(msg)
+                    wait = max(wait, retry_after)
+            elif response is None or response.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
                 # The generation keeps running whatever happens to one poll,
-                # so a network error or a 429/5xx is retried first.
+                # so a network error or a 5xx is retried first.
                 failures += 1
                 if failures > MAX_POLL_FAILURES:
                     msg = "Lost the connection to ImagineArt while waiting for the image."
                     raise ValueError(msg) from None
-            elif response.status_code >= 400:
+            elif response.status_code >= httpx.codes.BAD_REQUEST:
                 raise ValueError(_error_message(response))
             else:
                 failures = 0
@@ -178,10 +212,11 @@ class ImagineArtImageGenerationComponent(Component):
                     detail = generation.get("error") or generation.get("message")
                     msg = detail if isinstance(detail, str) and detail else "The ImagineArt generation failed."
                     raise ValueError(msg)
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 msg = f"ImagineArt generation {generation_id} did not finish within {timeout} seconds."
                 raise ValueError(msg)
-            time.sleep(POLL_INTERVAL_SECONDS)
+            time.sleep(min(wait, remaining))
 
     def imagineart_generate_image(self) -> Data:
         """Generate an image and return its URL."""
@@ -207,8 +242,8 @@ class ImagineArtImageGenerationComponent(Component):
 
         self.status = image_urls[0]
         return Data(
-            text=image_urls[0],
             data={
+                "text": image_urls[0],
                 "image_url": image_urls[0],
                 "image_urls": image_urls,
                 "generation_id": generation_id,

@@ -96,7 +96,7 @@ def test_submit_error_surfaces_api_message(component):
     payload = {"error": {"code": "invalid_api_key", "message": "The API key is wrong or revoked."}}
     mock_post = MagicMock(return_value=_response(401, json=payload))
     with patch(f"{MODULE}.httpx.post", mock_post), pytest.raises(
-        ValueError, match="ImagineArt error 401: The API key is wrong or revoked."
+        ValueError, match=r"ImagineArt error 401: The API key is wrong or revoked\."
     ):
         component.imagineart_generate_image()
 
@@ -112,7 +112,7 @@ def test_failed_generation_surfaces_api_error(component):
     failed = {"data": {"id": "gen-123", "status": "failed", "error": "Prompt was rejected."}}
     mock_get = MagicMock(return_value=_response(200, url=STATUS_URL, json=failed))
     with patch(f"{MODULE}.httpx.post", mock_post), patch(f"{MODULE}.httpx.get", mock_get), pytest.raises(
-        ValueError, match="Prompt was rejected."
+        ValueError, match=r"Prompt was rejected\."
     ):
         component.imagineart_generate_image()
 
@@ -153,7 +153,24 @@ def test_poll_gives_up_after_repeated_failures(component):
     assert mock_get.call_count == 6
 
 
-def test_tool_mode_exposes_an_imagineart_specific_tool():
+@pytest.mark.asyncio
+async def test_tool_mode_exposes_an_imagineart_specific_tool():
     component = ImagineArtImageGenerationComponent(imagineart_api_key="test-key")  # pragma: allowlist secret
-    tools = component.to_toolkit()
+    tools = await component.to_toolkit()
     assert [tool.name for tool in tools] == ["imagineart_generate_image"]
+
+
+def test_poll_honours_retry_after_on_rate_limit(component):
+    mock_post = MagicMock(return_value=_response(202, json=SUBMITTED))
+    mock_get = MagicMock(
+        side_effect=[
+            _response(429, url=STATUS_URL, headers={"Retry-After": "30"}, json={"error": "slow down"}),
+            _response(200, url=STATUS_URL, json=COMPLETED),
+        ]
+    )
+    with patch(f"{MODULE}.httpx.post", mock_post), patch(f"{MODULE}.httpx.get", mock_get), patch(
+        f"{MODULE}.time.sleep"
+    ) as mock_sleep:
+        result = component.imagineart_generate_image()
+    mock_sleep.assert_called_once_with(30.0)
+    assert result.data["image_url"] == "https://cdn.example.com/cat.png"
