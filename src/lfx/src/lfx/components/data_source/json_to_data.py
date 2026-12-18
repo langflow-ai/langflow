@@ -15,7 +15,7 @@ def _value_to_data(value: object) -> Data:
     """Wrap one parsed JSON value as Data: objects keep their keys, any other value becomes text."""
     if isinstance(value, dict):
         return Data(data=value)
-    return Data(text=str(value))
+    return Data(data={"text": str(value)})
 
 
 class JSONToDataComponent(Component):
