@@ -16,6 +16,8 @@ The async callbacks are small in-memory harnesses. The timing regression test
 advances a deterministic clock while each callback runs.
 """
 
+import asyncio
+import json
 from time import perf_counter
 
 import lfx.base.agents.events as agent_events
@@ -29,6 +31,7 @@ from lfx.base.agents.events import (
     handle_on_tool_start,
     process_agent_events,
 )
+from lfx.events.event_manager import create_default_event_manager, create_stream_tokens_event_manager
 from lfx.schema.content_types import TextContent, ToolContent
 from lfx.schema.message import Message
 
@@ -426,3 +429,24 @@ async def test_tool_error_survives_a_model_publication_while_another_call_runs()
 
     run_a, run_b = [block for block in result.content_blocks if isinstance(block, ToolContent)]
     assert (run_a.output, run_b.error) == ("result-a", "error-b")
+
+
+@pytest.mark.parametrize("create_manager", [create_default_event_manager, create_stream_tokens_event_manager])
+async def test_chain_stream_calls_the_token_callback_on_the_loop(monkeypatch, create_manager):
+    """Each streamed token reaches the queue before the handler returns."""
+
+    async def _no_thread_hop(*_args, **_kwargs):
+        msg = "Built-in token callbacks must not go through asyncio.to_thread"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(asyncio, "to_thread", _no_thread_hop)
+
+    queue: asyncio.Queue = asyncio.Queue()
+    manager = create_manager(queue)
+    msg = Message(text="", sender="Machine", sender_name="AI")
+    for chunk in ("Hel", "lo"):
+        event = {"data": {"chunk": AIMessageChunk(content=chunk)}}
+        await handle_on_chain_stream(event, msg, _passthrough, manager.on_token, perf_counter(), message_id="m-1")
+        assert json.loads(queue.get_nowait()[1]) == {"event": "token", "data": {"chunk": chunk, "id": "m-1"}}
+
+    assert queue.empty()

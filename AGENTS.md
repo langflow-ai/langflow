@@ -8,7 +8,7 @@ Langflow is a visual workflow builder for AI-powered agents. It has a Python/Fas
 
 ## Prerequisites
 
-- **Python:** 3.11-3.14 (3.15 in preview)
+- **Python:** 3.11-3.14
 - **uv:** >=0.4 (Python package manager)
 - **Node.js:** >=20.19.0 (v22.12 LTS recommended)
 - **npm:** v10.9+
@@ -261,6 +261,6 @@ A pull request that touches any file under `docs/` flags the docs team. That not
 To preview the published site:
 ```bash
 cd docs
-yarn install
-yarn start        # Dev server on port 3000 (prompts for 3001 if 3000 is in use)
+npm install
+npm run start     # Dev server on port 3000 (prompts for 3001 if 3000 is in use)
 ```

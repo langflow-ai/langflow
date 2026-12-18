@@ -22,9 +22,11 @@ from lfx.exceptions.component import ComponentBuildError
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
+from lfx.graph.graph.cycle_control import check_cycles_are_controlled
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
 from lfx.graph.graph.state_model import create_state_model_from_graph
+from lfx.graph.graph.unbuilt_terminals import never_built_message, never_built_terminal_ids
 from lfx.graph.graph.utils import (
     find_all_cycle_edges,
     find_cycle_vertices,
@@ -58,12 +60,26 @@ try:
     from opentelemetry import trace as otel_trace
     from opentelemetry.context import Context as OtelContext
 except ImportError:
-    # lfx does not depend on opentelemetry. Under langflow it is installed and the application
-    # span is emitted; under bare lfx this stays None and the span code path is a no-op.
+    # lfx does not depend on opentelemetry directly, though opentelemetry-api can still be
+    # installed without opentelemetry-sdk (e.g., via FastAPI >= 0.142). So otel_trace is not None
+    # does not imply tracing is configured; see _has_configured_tracer_provider().
     otel_trace = None
     OtelContext = None
 
 FLOW_EXECUTION_SPAN_NAME = "flow.execute"
+
+
+def _has_configured_tracer_provider() -> bool:
+    """Return True when a real OpenTelemetry TracerProvider has been installed.
+
+    ``opentelemetry-api`` may be installed without ``opentelemetry-sdk`` (FastAPI >= 0.142
+    pulls in the API package), leaving the default ``ProxyTracerProvider`` in place where
+    every span is non-recording even after the caller opens ``flow_execution_span()``.
+    """
+    if otel_trace is None:
+        return False
+    provider = otel_trace.get_tracer_provider()
+    return not isinstance(provider, (otel_trace.ProxyTracerProvider, otel_trace.NoOpTracerProvider))
 
 
 class FlowSpanScope:
@@ -209,6 +225,10 @@ class Graph:
         # anonymous serving-plane runs (ephemeral); bound per component execution
         # in get_instance_results so astore_message can skip the DB write.
         self.persist_messages: bool = True
+        # The caller's error policy, set by the API per run: True for the flow's owner,
+        # False for any other caller, who must not get raw component errors or server
+        # tracebacks. None when nothing sets it, as in lfx serve.
+        self.expose_error_details: bool | None = None
         self._start_time = datetime.now(timezone.utc)
         self.inactivated_vertices: set = set()
         # Branch stops are transient and must be released by the vertex that
@@ -244,6 +264,8 @@ class Graph:
         self._is_cyclic: bool | None = None
         self._cycles: list[tuple[str, str]] | None = None
         self._cycle_vertices: set[str] | None = None
+        # Every vertex a branch stop made inactive this run; a stop releases its hold on completion.
+        self.branch_skipped_vertices: set[str] = set()
         self._call_order: list[str] = []
         self._snapshots: list[dict[str, Any]] = []
         self._end_trace_tasks: set[asyncio.Task] = set()
@@ -524,7 +546,13 @@ class Graph:
             with self.flow_execution_span(make_current=False):
                 yield
             return
-        if otel_trace is not None and not otel_trace.get_current_span().is_recording():
+        if (
+            otel_trace is not None
+            and not self._is_subgraph
+            and _has_configured_tracer_provider()
+            # A sampled-out span still has a valid context.
+            and not otel_trace.get_current_span().get_span_context().is_valid
+        ):
             logger.warning(
                 "async_start was told the caller owns the flow span, but no span is current, "
                 "so this run will not be recorded. The caller should open "
@@ -1310,6 +1338,8 @@ class Graph:
                     ),
                 )
                 self.increment_run_count()
+                if never_built := never_built_terminal_ids(self):
+                    raise ValueError(never_built_message(self, never_built))
             except (GraphPausedException, asyncio.CancelledError):
                 # Why: a HITL pause/cancel must propagate UNWRAPPED so the job/runner layer suspends the
                 # run instead of finalizing it; wrapping it as ValueError terminalizes the job (LE-1440).
@@ -1612,6 +1642,7 @@ class Graph:
         """Record which source holds each stopped vertex so a completion releases only its own stops."""
         if state == VertexStates.INACTIVE:
             stopped = branch_vertices & self.inactivated_vertices
+            self.branch_skipped_vertices |= stopped
             if stopped:
                 held = self.branch_inactivation_sources.get(source_vertex_id, set())
                 self.branch_inactivation_sources[source_vertex_id] = held | stopped
@@ -1777,6 +1808,7 @@ class Graph:
             "has_session_id_vertices": self.has_session_id_vertices,
             "_sorted_vertices_layers": self._sorted_vertices_layers,
             "_instantiate_components_on_initialize": self._instantiate_components_on_initialize,
+            "branch_skipped_vertices": self.branch_skipped_vertices,
         }
 
     def _copy_graph(
@@ -1932,9 +1964,12 @@ class Graph:
         state.setdefault("execution_principal", ExecutionPrincipal.unknown())
         state.setdefault("_headless_filesystem_user_id", None)
         state.setdefault("branch_inactivation_sources", {})
+        state.setdefault("branch_skipped_vertices", set())
         # __getstate__ omits end_user_id, so graphs restored from cache/checkpoint
         # payloads need the default for _vertex_result_cache_key to read it safely.
         state.setdefault("end_user_id", None)
+        # The caller's error policy is per run, so __getstate__ omits it too.
+        state.setdefault("expose_error_details", None)
         run_manager = state["run_manager"]
         if isinstance(run_manager, RunnableVerticesManager):
             state["run_manager"] = run_manager
@@ -3301,6 +3336,10 @@ class Graph:
         start_component_id: str | None = None,
     ) -> list[str]:
         """Sorts the vertices in the graph."""
+        # Every run sorts before it builds; an uncontrolled cycle makes the whole flow invalid.
+        if self.is_cyclic:
+            check_cycles_are_controlled(self)
+        self.branch_skipped_vertices = set()
         self.mark_all_vertices("ACTIVE")
 
         first_layer, remaining_layers = get_sorted_vertices(
@@ -3523,6 +3562,9 @@ class Graph:
         # A subgraph extends the parent's run, so it inherits the ephemeral
         # (no-persist) decision too.
         subgraph.persist_messages = self.persist_messages
+        # A loop iteration streams its events to the parent's caller, so it follows the
+        # caller's error policy too.
+        subgraph.expose_error_details = self.expose_error_details
         # Sub-flows and loop iterations run under the same end user as the parent, so
         # the identity carrier propagates down (memory scopes to the same end user).
         subgraph.end_user_id = self.end_user_id

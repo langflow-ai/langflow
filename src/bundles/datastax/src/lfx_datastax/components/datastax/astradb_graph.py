@@ -16,7 +16,7 @@ from lfx.inputs.inputs import (
 )
 
 
-ASTRA_DB_GRAPH_RETIRED_IN = "1.14.0"
+ASTRA_DB_GRAPH_RETIRED_IN = "1.15.0"
 
 
 class AstraDBGraphRetiredError(RuntimeError):

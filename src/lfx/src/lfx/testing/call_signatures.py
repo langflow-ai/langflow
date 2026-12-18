@@ -58,7 +58,7 @@ def resolve_patched_original(owner: object, name: str, own_value: object) -> tup
     return raw, inspect.isfunction(raw)
 
 
-def _signature_of(target: object, *, drop_first: bool) -> inspect.Signature | None:
+def _signature_of(target: Callable[..., Any], *, drop_first: bool) -> inspect.Signature | None:
     try:
         signature = inspect.signature(target)
     except (TypeError, ValueError):
@@ -88,7 +88,7 @@ def _describe_bind_failure(
     return None
 
 
-def find_rejected_kwargs(target: object, names: Iterable[str]) -> list[str]:
+def find_rejected_kwargs(target: Callable[..., Any], names: Iterable[str]) -> list[str]:
     """Return the keyword names ``target`` would reject or silently drop."""
     names = list(names)
     if is_pydantic_model(target):
@@ -104,15 +104,16 @@ def find_rejected_kwargs(target: object, names: Iterable[str]) -> list[str]:
     return [n for n in names if n not in keywords]
 
 
-def build_call_checker(target: object, *, drop_first: bool) -> CallChecker | None:
+def build_call_checker(target: Callable[..., Any], *, drop_first: bool) -> CallChecker | None:
     """Return a function that explains why a call would fail on ``target``, or None if unknowable."""
     signature = _signature_of(target, drop_first=drop_first)
     if is_pydantic_model(target):
+        model = target  # a closure does not keep the narrowing of `target`
 
         def check_model_call(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
             # The class signature copies a forwarder's *args (langchain's Serializable); the first
             # real __init__ decides, and BaseModel.__init__ takes no positional data.
-            inits = find_custom_inits(target)
+            inits = find_custom_inits(model)
             if inits:
                 init_signature = _signature_of(inits[0], drop_first=True)
                 problem = (
@@ -121,12 +122,12 @@ def build_call_checker(target: object, *, drop_first: bool) -> CallChecker | Non
                 if problem:
                     return problem
             elif args:
-                return f"pydantic model {target.__qualname__} takes no positional arguments, got {len(args)}"
-            dropped = find_rejected_kwargs(target, kwargs)
+                return f"pydantic model {model.__qualname__} takes no positional arguments, got {len(args)}"
+            dropped = find_rejected_kwargs(model, kwargs)
             if dropped:
-                return _describe_dropped(target, dropped)
-            missing = find_missing_required_fields(target, kwargs)
-            return _describe_missing(target, missing) if missing else None
+                return _describe_dropped(model, dropped)
+            missing = find_missing_required_fields(model, kwargs)
+            return _describe_missing(model, missing) if missing else None
 
         return check_model_call
 

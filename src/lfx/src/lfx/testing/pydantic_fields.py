@@ -3,23 +3,23 @@
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from pydantic import AliasChoices, AliasPath, BaseModel
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from pydantic.fields import FieldInfo
 
 _EXTRA_KWARGS_VALIDATORS = frozenset({"build_extra", "build_model_kwargs"})
 
 
-def is_pydantic_model(obj: object) -> bool:
+def is_pydantic_model(obj: object) -> TypeGuard[type[BaseModel]]:
     return inspect.isclass(obj) and issubclass(obj, BaseModel)
 
 
-def _is_generic_forwarder(init: object) -> bool:
+def _is_generic_forwarder(init: Callable[..., Any]) -> bool:
     """True when ``__init__`` names no parameter after ``self`` (only ``*args``/``**kwargs``).
 
     Covers langchain's ``Serializable.__init__(self, *args, **kwargs)``, its deprecation wrapper

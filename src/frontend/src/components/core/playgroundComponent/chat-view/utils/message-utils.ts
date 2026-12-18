@@ -238,6 +238,15 @@ export const removeMessages = (
   if (removedMessages.length === 0) {
     return;
   }
+  if (!sessionId || !flowId) {
+    for (const messageId of removedMessages) {
+      const context = findMessageContext(messageId);
+      if (context?.flow_id && context.session_id) {
+        removeMessages([messageId], context.session_id, context.flow_id);
+      }
+    }
+    return;
+  }
   queryClient.setQueryData(
     [MESSAGES_QUERY_KEY, { id: flowId, session_id: sessionId }],
     (old: Message[] = []) => {

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Union, cast
 
 from langflow.services.schema import ServiceType
 
@@ -181,6 +181,16 @@ async def session_scope() -> AsyncGenerator[AsyncSession, None]:
 
     async with lfx_session_scope() as session:
         yield session
+
+
+@asynccontextmanager
+async def session_scope_readonly() -> AsyncGenerator[AsyncSession, None]:
+    """A read-only session scope, typed as the SQLModel session that the database service creates."""
+    from lfx.services.deps import session_scope_readonly as lfx_session_scope_readonly
+
+    async with lfx_session_scope_readonly() as session:
+        # lfx types the session as SQLAlchemy's, but the database service creates SQLModel sessions.
+        yield cast("AsyncSession", session)
 
 
 def get_cache_service() -> Union[CacheService, AsyncBaseCacheService]:  # noqa: UP007

@@ -615,6 +615,14 @@ describe("extractFileInfo names an uploaded attachment as the user did", () => {
     expect(extractFileInfo(stored).path).toBe(stored);
   });
 
+  it("drops the random key a visitor's upload carries", () => {
+    const stored =
+      "flow-1/2026-11-09_10-02-11_0f3c9a1b2d4e5f60718293a4b5c6d7e8_notes.txt";
+
+    expect(extractFileInfo(stored).name).toBe("notes.txt");
+    expect(extractFileInfo(stored).path).toBe(stored);
+  });
+
   it("keeps a date that is part of the uploaded name", () => {
     const stored =
       "flow-1/2026-11-09_10-02-10_2026-11-08_quarterly_report.json";
