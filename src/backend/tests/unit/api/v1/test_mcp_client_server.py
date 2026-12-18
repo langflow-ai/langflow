@@ -4,6 +4,8 @@ Uses the client_fixture (real Langflow app via ASGITransport) — no mocking.
 Tests the full roundtrip: MCP tool -> LangflowClient -> Langflow API -> DB.
 """
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 from lfx.mcp import server as mcp_server_module
@@ -561,6 +563,116 @@ class TestStarterProjects:
             await mcp_server_module.use_starter_project("NonexistentStarter")
 
 
+@pytest.mark.usefixtures("mcp_client")
+class TestFlowProjects:
+    @pytest.fixture
+    async def project_id(self, client: AsyncClient, logged_in_headers):
+        r = await client.post("api/v1/projects/", json={"name": "Mine", "description": "d"}, headers=logged_in_headers)
+        return r.json()["id"]
+
+    @pytest.fixture
+    async def foreign_project_id(self, client: AsyncClient, user_two_api_key):
+        async with AsyncClient(transport=client._transport, base_url=client.base_url) as other:
+            r = await other.post("api/v1/projects/", json={"name": "Foreign"}, headers={"x-api-key": user_two_api_key})
+        return r.json()["id"]
+
+    @staticmethod
+    async def _folder_of(client, headers, flow_id):
+        return (await client.get(f"api/v1/flows/{flow_id}", headers=headers)).json()["folder_id"]
+
+    async def test_list_projects(self, project_id):
+        projects = await mcp_server_module.list_projects()
+        assert project_id in {p["id"] for p in projects}
+        assert all({"id", "name", "description"} <= p.keys() for p in projects)
+
+    async def test_create_flow_in_project(self, client, logged_in_headers, project_id):
+        created = await mcp_server_module.create_flow("InProject", project_id=project_id)
+        assert created["project_id"] == project_id
+        assert await self._folder_of(client, logged_in_headers, created["id"]) == project_id
+
+    async def test_create_flow_from_spec_in_project(self, client, logged_in_headers, project_id):
+        result = await mcp_server_module.create_flow_from_spec("name: S\nnodes:\n  A: ChatInput", project_id=project_id)
+        assert result["project_id"] == project_id
+        info = await mcp_server_module.get_flow_info(result["id"])
+        assert info["project_id"] == project_id
+        assert await self._folder_of(client, logged_in_headers, result["id"]) == project_id
+
+    async def test_list_flows_filters_by_project_in_any_uuid_form(self, project_id):
+        inside = await mcp_server_module.create_flow("Inside", project_id=project_id)
+        await mcp_server_module.create_flow("Outside")
+        for form in (project_id, project_id.upper(), project_id.replace("-", "")):
+            rows = await mcp_server_module.list_flows(project_id=form)
+            assert [r["id"] for r in rows] == [inside["id"]]
+            assert rows[0]["project_id"] == project_id
+
+    async def test_move_flow(self, client, logged_in_headers, project_id):
+        created = await mcp_server_module.create_flow("Mover")
+        moved = await mcp_server_module.move_flow(created["id"], project_id)
+        assert moved["project_id"] == project_id
+        assert await self._folder_of(client, logged_in_headers, created["id"]) == project_id
+
+    async def test_duplicate_flow_defaults_to_source_project(self, client, logged_in_headers, project_id):
+        source = await mcp_server_module.create_flow("Source", project_id=project_id)
+        copy = await mcp_server_module.duplicate_flow(source["id"])
+        assert copy["project_id"] == project_id
+        assert await self._folder_of(client, logged_in_headers, copy["id"]) == project_id
+
+    async def test_duplicate_flow_explicit_project_overrides_source_project(
+        self, client, logged_in_headers, project_id
+    ):
+        source = await mcp_server_module.create_flow("SourceDefault")
+        copy = await mcp_server_module.duplicate_flow(source["id"], project_id=project_id)
+        assert copy["project_id"] == project_id
+        assert await self._folder_of(client, logged_in_headers, copy["id"]) == project_id
+
+    async def test_use_starter_project_in_project(self, client, logged_in_headers, project_id):
+        starter = (await mcp_server_module.list_starter_projects())[0]["name"]
+        result = await mcp_server_module.use_starter_project(starter, project_id=project_id)
+        assert result["project_id"] == project_id
+        assert await self._folder_of(client, logged_in_headers, result["id"]) == project_id
+
+    async def test_unknown_project_is_refused_on_every_create_tool(self):
+        bogus = str(uuid.uuid4())
+        source = await mcp_server_module.create_flow("Source")
+        starter = (await mcp_server_module.list_starter_projects())[0]["name"]
+        before = len(await mcp_server_module.list_flows())
+        for call in (
+            mcp_server_module.create_flow("X", project_id=bogus),
+            mcp_server_module.create_flow_from_spec("name: S\nnodes:\n  A: ChatInput", project_id=bogus),
+            mcp_server_module.duplicate_flow(source["id"], project_id=bogus),
+            mcp_server_module.use_starter_project(starter, project_id=bogus),
+        ):
+            with pytest.raises(ValueError, match="Unknown project_id"):
+                await call
+        assert len(await mcp_server_module.list_flows()) == before
+
+    async def test_other_users_project_is_refused(self, foreign_project_id):
+        with pytest.raises(ValueError, match="Unknown project_id"):
+            await mcp_server_module.create_flow("X", project_id=foreign_project_id)
+
+    async def test_move_to_unusable_project_leaves_the_flow_in_place(
+        self, client, logged_in_headers, project_id, foreign_project_id
+    ):
+        created = await mcp_server_module.create_flow("Stay", project_id=project_id)
+        for target in (str(uuid.uuid4()), foreign_project_id):
+            with pytest.raises(ValueError, match="Unknown project_id"):
+                await mcp_server_module.move_flow(created["id"], target)
+            assert await self._folder_of(client, logged_in_headers, created["id"]) == project_id
+
+    async def test_malformed_project_id_is_refused(self, client, logged_in_headers, project_id):
+        created = await mcp_server_module.create_flow("MalformedTarget", project_id=project_id)
+        for bad in ("not-a-uuid", ""):
+            with pytest.raises(ValueError, match="not a valid UUID"):
+                await mcp_server_module.create_flow("X", project_id=bad)
+            with pytest.raises(ValueError, match="not a valid UUID"):
+                await mcp_server_module.list_flows(project_id=bad)
+            with pytest.raises(ValueError, match="not a valid UUID"):
+                await mcp_server_module.duplicate_flow(created["id"], project_id=bad)
+            with pytest.raises(ValueError, match="not a valid UUID"):
+                await mcp_server_module.move_flow(created["id"], bad)
+            assert await self._folder_of(client, logged_in_headers, created["id"]) == project_id
+
+
 # ---------------------------------------------------------------------------
 # Graph repr
 # ---------------------------------------------------------------------------
@@ -674,6 +786,15 @@ class TestRunFlow:
         event_types = {e.get("event") for e in events}
         assert "end" in event_types
 
+    async def test_run_flow_raises_the_component_error(self, mcp_client, created_api_key):
+        """A component that fails during the run surfaces its reason, not the error flag."""
+        mcp_client.api_key = created_api_key.api_key
+        created = await mcp_server_module.create_flow("RunBroken")
+        await mcp_server_module.add_component(created["id"], "ChatOutput")
+
+        with pytest.raises(RuntimeError, match=r"^Input data cannot be None$"):
+            await mcp_server_module.run_flow(created["id"], input_value="hi")
+
 
 # ---------------------------------------------------------------------------
 # Build results / component outputs
@@ -736,6 +857,49 @@ class TestValidateFlow:
         assert result["valid"] is True
         assert result["component_count"] == 2
         assert result["errors"] == []
+
+    async def test_validate_flow_reports_why_the_build_failed(self, mcp_client, created_api_key):
+        """A flow that cannot be built returns the server's reason, not the error flag."""
+        mcp_client.api_key = created_api_key.api_key
+        created = await mcp_server_module.create_flow("ValidateBroken")
+        c1 = await mcp_server_module.add_component(created["id"], "ChatInput")
+        flow = await mcp_server_module._get_flow(created["id"])
+        flow["data"]["edges"].append(
+            {
+                "id": "edge-to-missing",
+                "source": c1["id"],
+                "target": "ChatOutput-missing",
+                "data": {
+                    "sourceHandle": {
+                        "dataType": "ChatInput",
+                        "id": c1["id"],
+                        "name": "message",
+                        "output_types": ["Message"],
+                    },
+                    "targetHandle": {
+                        "fieldName": "input_value",
+                        "id": "ChatOutput-missing",
+                        "inputTypes": ["Data"],
+                        "type": "str",
+                    },
+                },
+            }
+        )
+        await mcp_server_module._patch_flow(created["id"], flow)
+
+        result = await mcp_server_module.validate_flow(created["id"])
+        assert result["valid"] is False
+        assert result["errors"] == [{"component_id": "flow", "error": "Vertex ChatOutput-missing not found"}]
+
+    async def test_validate_flow_names_the_failing_component(self, mcp_client, created_api_key):
+        """A component that fails to build is reported under its own id."""
+        mcp_client.api_key = created_api_key.api_key
+        created = await mcp_server_module.create_flow("ValidateUnconnected")
+        output = await mcp_server_module.add_component(created["id"], "ChatOutput")
+
+        result = await mcp_server_module.validate_flow(created["id"])
+        assert result["valid"] is False
+        assert result["errors"] == [{"component_id": output["id"], "error": "Input data cannot be None"}]
 
     async def test_validate_empty_flow(self):
         """An empty flow should validate as valid (no components to fail)."""

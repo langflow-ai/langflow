@@ -1,3 +1,4 @@
+import functools
 import platform
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -5,7 +6,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from cryptography.hazmat.primitives.serialization import load_pem_private_key, load_pem_public_key
 
 from lfx.log.logger import logger
 
@@ -58,6 +59,13 @@ def derive_public_key_from_private(private_key_pem: str) -> str:
         msg = f"Failed to derive public key from private key: {e}"
         logger.error(msg)
         raise RSAKeyError(msg) from e
+
+
+def public_keys_match(public_key_pem: str, other_public_key_pem: str) -> bool:
+    try:
+        return load_pem_public_key(public_key_pem.encode()) == load_pem_public_key(other_public_key_pem.encode())
+    except ValueError:
+        return False
 
 
 def generate_rsa_key_pair() -> tuple[str, str]:
@@ -171,3 +179,54 @@ def write_public_key_to_file(path: Path, value: str) -> None:
             path.chmod(0o644)
     except Exception:  # noqa: BLE001
         logger.exception("Failed to set permissions on public key file")
+
+
+def write_rsa_key_files_if_changed(
+    private_key_path: Path, public_key_path: Path, private_key_pem: str, public_key_pem: str
+) -> None:
+    if not _keys_persisted.get():
+        # Nothing may be written, so there is nothing to compare. Reading the key
+        # files here would only fail a read-only tool on a file it does not need.
+        return
+    if not private_key_path.exists() or read_secret_from_file(private_key_path).split() != private_key_pem.split():
+        write_secret_to_file(private_key_path, private_key_pem)
+    else:
+        _restrict_kept_secret_file(private_key_path)
+    try:
+        if public_key_path.exists() and public_keys_match(public_key_path.read_text(encoding="utf-8"), public_key_pem):
+            return
+        write_public_key_to_file(public_key_path, public_key_pem)
+    except (OSError, ValueError) as e:
+        _warn_stale_public_key_file(public_key_path, private_key_path, str(e))
+
+
+@functools.cache
+def _warn_stale_public_key_file(public_key_path: Path, private_key_path: Path, error: str) -> None:
+    logger.warning(
+        f"Could not check or update {public_key_path} ({error}). "
+        f"Langflow verifies tokens with the public key derived from {private_key_path}, "
+        "so only outside verifiers that read this file are affected."
+    )
+
+
+def _restrict_kept_secret_file(path: Path) -> None:
+    """Remove group and other access from a secret file that is kept as is.
+
+    Writing a secret file sets its permissions. A file that already holds the key in
+    use is not written, so a copy placed with loose permissions would stay readable
+    by other users. A file that cannot be changed, such as one on a read-only mount,
+    logs one warning and does not stop startup.
+    """
+    if not _keys_persisted.get():
+        return
+    try:
+        if platform.system() != "Windows" and not path.stat().st_mode & 0o077:
+            return
+        set_secure_permissions(path)
+    except Exception as e:  # noqa: BLE001
+        _warn_loose_secret_file(path, str(e))
+
+
+@functools.cache
+def _warn_loose_secret_file(path: Path, error: str) -> None:
+    logger.warning(f"Could not restrict access to {path} ({error}). Other users on this host may be able to read it.")

@@ -34,6 +34,7 @@ from langflow.services.database.models.deployment.guards import check_flow_has_d
 from langflow.services.database.models.flow.model import Flow, is_virtual_flow_id
 from langflow.services.database.models.flow_version.model import FlowVersion
 from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.session_memory.model import SessionMemoryStateTable
 from langflow.services.database.models.traces.model import SpanTable, TraceTable
 from langflow.services.database.models.transactions.model import TransactionTable
 from langflow.services.database.models.trigger.model import Trigger
@@ -281,6 +282,7 @@ async def cascade_delete_flow(
         # it might cause unexpected behaviors because the session id could still be
         # used elsewhere to search for these messages.
         await session.exec(delete(MessageTable).where(MessageTable.flow_id == flow_id))
+        await session.exec(delete(SessionMemoryStateTable).where(col(SessionMemoryStateTable.flow_id) == flow_id))
         await session.exec(delete(TransactionTable).where(TransactionTable.flow_id == flow_id))
         await session.exec(delete(VertexBuildTable).where(VertexBuildTable.flow_id == flow_id))
         await detach_flow_from_evaluations(session, flow_id)
@@ -288,11 +290,12 @@ async def cascade_delete_flow(
         # by default (requires PRAGMA foreign_keys = ON), and this function follows
         # the existing pattern of explicitly deleting all child records.
         await session.exec(delete(FlowVersion).where(FlowVersion.flow_id == flow_id))
-        # span.trace_id lacks ON DELETE CASCADE, so remove spans first.
-        trace_ids = (await session.exec(select(TraceTable.id).where(TraceTable.flow_id == flow_id))).all()
-        if trace_ids:
-            await session.exec(delete(SpanTable).where(col(SpanTable.trace_id).in_(trace_ids)))
-            await session.exec(delete(TraceTable).where(col(TraceTable.id).in_(trace_ids)))
+        # SQLite does not enforce cascades without PRAGMA foreign_keys, so remove spans first.
+        trace_ids = select(TraceTable.id).where(TraceTable.flow_id == flow_id)
+        await session.exec(
+            delete(SpanTable).where(col(SpanTable.trace_id).in_(trace_ids)).execution_options(synchronize_session=False)
+        )
+        await session.exec(delete(TraceTable).where(TraceTable.flow_id == flow_id))
         # authz_share is polymorphic over resource_type/resource_id with no
         # FK, so DB cascades cannot remove stale share rows when the flow is
         # deleted. Clean them up here so a deleted flow's grants do not

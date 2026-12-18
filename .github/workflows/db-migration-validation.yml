@@ -112,8 +112,8 @@ jobs:
           # Wait for startup
           timeout 60 bash -c 'until curl -f http://127.0.0.1:7860/health_check 2>/dev/null; do sleep 2; done'
 
-          # Get auth token via auto_login (explicitly enabled for this test).
-          TOKEN=$(curl -fsS http://127.0.0.1:7860/api/v1/auto_login | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+          # Get auth token from the auto_login cookie (explicitly enabled for this test).
+          TOKEN=$(curl -fsS -o /dev/null -c - http://127.0.0.1:7860/api/v1/auto_login | awk '$6 == "access_token_lf" {print $7}')
           if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
             echo "❌ Failed to get authentication token"
             kill $LANGFLOW_PID
@@ -315,8 +315,8 @@ jobs:
 
           timeout 60 bash -c 'until curl -f http://127.0.0.1:7860/health_check 2>/dev/null; do sleep 2; done'
 
-          # Get auth token via auto_login (explicitly enabled for this test).
-          TOKEN=$(curl -fsS http://127.0.0.1:7860/api/v1/auto_login | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+          # Get auth token from the auto_login cookie (explicitly enabled for this test).
+          TOKEN=$(curl -fsS -o /dev/null -c - http://127.0.0.1:7860/api/v1/auto_login | awk '$6 == "access_token_lf" {print $7}')
           if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
             echo "❌ Failed to get authentication token"
             kill $LANGFLOW_PID
@@ -442,8 +442,8 @@ jobs:
       - name: Create witness flow via API
         working-directory: docker-migration-test
         run: |
-          # Get auth token via auto_login (explicitly enabled for this test).
-          TOKEN=$(curl -fsS http://localhost:7860/api/v1/auto_login | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+          # Get auth token from the auto_login cookie (explicitly enabled for this test).
+          TOKEN=$(curl -fsS -o /dev/null -c - http://localhost:7860/api/v1/auto_login | awk '$6 == "access_token_lf" {print $7}')
           if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
             echo "❌ Failed to get authentication token"
             exit 1
@@ -523,8 +523,8 @@ jobs:
       - name: Verify witness data persisted
         working-directory: docker-migration-test
         run: |
-          # Get auth token via auto_login (explicitly enabled for this test).
-          TOKEN=$(curl -fsS http://localhost:7860/api/v1/auto_login | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+          # Get auth token from the auto_login cookie (explicitly enabled for this test).
+          TOKEN=$(curl -fsS -o /dev/null -c - http://localhost:7860/api/v1/auto_login | awk '$6 == "access_token_lf" {print $7}')
           if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
             echo "❌ Failed to get authentication token"
             exit 1

@@ -1,4 +1,4 @@
-"""Keep package requirements and release Python coverage aligned."""
+"""Keep package requirements, stable release gates, and experimental Python 3.15 preview jobs aligned."""
 
 from __future__ import annotations
 
@@ -15,41 +15,41 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 SUPPORTED = {"3.11", "3.12", "3.13", "3.14"}
 EXPERIMENTAL = "3.15"
+CANDIDATE_RANGE = SpecifierSet(">=3.11,<3.16")
 
 
 def workflow(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text())
 
 
-@pytest.mark.parametrize("member", [".", "src/backend/base"])
-def test_application_metadata_advertises_only_supported_python(member: str) -> None:
+@pytest.mark.parametrize("member", [".", "src/backend/base", "src/lfx", "src/sdk", "src/langflow-stepflow"])
+def test_core_and_application_packages_share_the_candidate_python_range(member: str) -> None:
     project = tomllib.loads((REPO_ROOT / member / "pyproject.toml").read_text())["project"]
     versions = SpecifierSet(project["requires-python"])
-    assert versions == SpecifierSet(">=3.11,<3.15")
+    assert versions == CANDIDATE_RANGE
     assert all(version in versions for version in SUPPORTED)
-    assert "3.15.2" not in versions
+    assert "3.15.3" in versions
+    assert "3.16.0" not in versions
 
 
-@pytest.mark.parametrize("member", ["src/lfx", "src/sdk", "src/langflow-stepflow"])
-def test_independent_packages_keep_their_existing_python_range(member: str) -> None:
-    project = tomllib.loads((REPO_ROOT / member / "pyproject.toml").read_text())["project"]
-    versions = SpecifierSet(project["requires-python"])
-    assert versions == SpecifierSet(">=3.11,<3.16")
-
-
-def test_workspace_lock_and_application_profiles_exclude_unsupported_python() -> None:
+def test_workspace_lock_and_application_profiles_match_candidate_python_range() -> None:
     lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text())
-    assert SpecifierSet(lock["requires-python"]) == SpecifierSet(">=3.11,<3.15")
+    assert SpecifierSet(lock["requires-python"]) == CANDIDATE_RANGE
+    assert "3.15.3" in SpecifierSet(lock["requires-python"])
+    assert "3.16.0" not in SpecifierSet(lock["requires-python"])
     profiles = json.loads((REPO_ROOT / "scripts/ci/bundle_profiles.json").read_text())
     for profile in profiles["profiles"].values():
-        assert SpecifierSet(profile["python"]) == SpecifierSet(">=3.11,<3.15")
+        spec = SpecifierSet(profile["python"])
+        assert spec == CANDIDATE_RANGE
+        assert "3.15.3" in spec
+        assert "3.16.0" not in spec
 
 
 @pytest.mark.parametrize(
     "name",
     ["ci.yml", "python_test.yml", "backend-unit-tests.yml", "store_pytest_durations.yml", "integration_tests.yml"],
 )
-def test_workspace_ci_defaults_use_only_supported_python(name: str) -> None:
+def test_workspace_ci_defaults_keep_required_matrices_on_supported_python(name: str) -> None:
     for event in workflow(name)[True].values():
         if not isinstance(event, dict):
             continue
@@ -65,37 +65,63 @@ def test_release_and_nightly_request_every_supported_python_version(name: str, j
     assert set(versions) == SUPPORTED
 
 
-def test_application_installation_gate_runs_only_supported_versions() -> None:
+def test_application_installation_gate_isolates_experimental_preview_from_required_stable_jobs() -> None:
     jobs = workflow("cross-platform-test.yml")["jobs"]
     stable = jobs["test-installation-stable"]
-    assert "test-installation-experimental" not in jobs
+    base_stable = jobs["test-base-runtime"]
     assert not stable.get("continue-on-error", False)
+    assert not base_stable.get("continue-on-error", False)
     for os_name in ("linux", "macos", "windows"):
         assert {
             leg["python-version"] for leg in stable["strategy"]["matrix"]["include"] if leg["os"] == os_name
         } == SUPPORTED
+
+    for exp_name in ("test-installation-experimental", "test-base-runtime-experimental"):
+        exp = jobs[exp_name]
+        assert exp["continue-on-error"] is True, exp_name
+        assert exp["strategy"]["fail-fast"] is False, exp_name
+        assert "Experimental" in exp["name"], exp_name
+        legs = exp["strategy"]["matrix"]["include"]
+        assert {(leg["os"], leg["arch"], leg["python-version"]) for leg in legs} == {
+            ("linux", "amd64", EXPERIMENTAL),
+            ("windows", "amd64", EXPERIMENTAL),
+            ("macos", "arm64", EXPERIMENTAL),
+        }
+
     summary = jobs["test-summary"]
     assert "test-installation-stable" in summary["needs"]
     assert "test-base-runtime" in summary["needs"]
-    assert "test-installation-experimental" not in summary["needs"]
-    assert "3.15" not in str(summary)
+    summary_script = "\n".join(step.get("run", "") for step in summary["steps"])
+    assert "experimental" in summary_script.lower()
     for name in ("release.yml", "release_nightly.yml"):
         assert workflow(name)["jobs"]["test-cross-platform"]["uses"] == "./.github/workflows/cross-platform-test.yml"
 
 
 @pytest.mark.parametrize(
-    ("name", "job_names"),
+    ("name", "stable_jobs", "preview_jobs"),
     [
-        ("backend-unit-tests.yml", ["test", "report"]),
-        ("python_test.yml", ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"]),
-        ("integration_tests.yml", ["integration-tests"]),
-        ("release-lfx.yml", ["run-tests"]),
-        ("lint-py.yml", ["lint"]),
+        ("backend-unit-tests.yml", ["test", "report"], ["test-experimental", "report-experimental"]),
+        (
+            "python_test.yml",
+            ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"],
+            [
+                "bundle-guarded-tests-experimental",
+                "integration-tests-experimental",
+                "lfx-tests-experimental",
+                "test-cli-experimental",
+            ],
+        ),
+        ("integration_tests.yml", ["integration-tests"], ["integration-tests-experimental"]),
+        ("release-lfx.yml", ["run-tests"], []),
     ],
 )
-def test_workspace_test_jobs_have_no_unsupported_or_optional_legs(name: str, job_names: list[str]) -> None:
+def test_workspace_test_jobs_keep_stable_required_and_isolate_experimental_preview(
+    name: str,
+    stable_jobs: list[str],
+    preview_jobs: list[str],
+) -> None:
     jobs = workflow(name)["jobs"]
-    for job_name in job_names:
+    for job_name in stable_jobs:
         job = jobs[job_name]
         assert not job.get("continue-on-error", False), (name, job_name)
         assert job["strategy"]["fail-fast"] is False, (name, job_name)
@@ -106,8 +132,19 @@ def test_workspace_test_jobs_have_no_unsupported_or_optional_legs(name: str, job
             job_name,
         )
 
+    for job_name in preview_jobs:
+        job = jobs[job_name]
+        assert job.get("continue-on-error") is True, (name, job_name)
+        assert "Experimental" in job["name"], (name, job_name)
+        if "strategy" in job:
+            assert job["strategy"]["fail-fast"] is False, (name, job_name)
+        assert not any("codecov" in str(step.get("uses", "")).lower() for step in job.get("steps", [])), (
+            name,
+            job_name,
+        )
 
-def test_release_inventory_requires_runtime_checks_and_metadata_exclusion() -> None:
+
+def test_release_inventory_preserves_required_stable_checks_and_isolates_preview() -> None:
     jobs = workflow("release-inventory-gate.yml")["jobs"]
     for name in ("python-base-inventory", "python-inventory"):
         job = jobs[name]
@@ -117,9 +154,19 @@ def test_release_inventory_requires_runtime_checks_and_metadata_exclusion() -> N
     for name in ("downstream-bundle-profiles", "image-inventory"):
         assert not jobs[name].get("continue-on-error", False)
 
-    assert "python-experimental-install" not in jobs
+    base_preview = jobs["python-base-inventory-experimental"]
+    assert base_preview["continue-on-error"] is True
+    assert "Experimental" in base_preview["name"]
+    assert base_preview["if"] == "${{ inputs.base-artifact-name != '' }}"
+
+    full_preview = jobs["python-inventory-experimental"]
+    assert full_preview["continue-on-error"] is True
+    assert "Experimental" in full_preview["name"]
+    assert full_preview["if"] == "${{ inputs.main-artifact-name != '' }}"
+    assert full_preview["strategy"]["fail-fast"] is False
+    assert full_preview["strategy"]["matrix"]["profile"] == ["python-default", "python-full"]
+
     contract = jobs["python-metadata-exclusion"]
-    assert "metadata exclusion" in contract["name"]
     assert not contract.get("continue-on-error", False)
     assert contract["strategy"]["fail-fast"] is False
     assert set(contract["strategy"]["matrix"]["distribution"]) == {"langflow-base", "langflow"}

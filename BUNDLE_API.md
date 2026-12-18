@@ -224,6 +224,28 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **pandas 3 `StringDtype` and `UNDEFINED` output guards (2026-12-17).**
+  `TableInput.validate_value()` now normalizes missing pandas 3 `StringDtype`
+  cells to `None` when serializing table rows to lists of dictionaries, matching
+  pandas 2 behavior. `Component` output caching and `Output` model serialization
+  now check `UNDEFINED` by identity (`is` / `is not`) and guard string sentinel
+  comparisons so cached `Table` / `DataFrame` outputs do not trigger elementwise
+  comparisons on pandas 3 Arrow-backed string columns. No public symbol or
+  signature changes; `BUNDLE_API_VERSION` remains `1`.
+
+- **Rejected token on a credential lease (2026-12-07).**
+  `CredentialLease.get_token_after_auth_error()` now reports the token named in
+  `rejected_token` to the resolver. It reported the lease's cached token before,
+  which can be a newer token saved while the request was in flight. The lease
+  still reports its cached token when the caller names none. No signature
+  changes; `BUNDLE_API_VERSION` remains `1`.
+
+- **Saved component upgrades (2026-12-04).** Components can override
+  `Component.migrate_saved_node(saved_node)` to upgrade saved field values
+  before they are applied to a rebuilt node. Return the upgraded node without
+  mutating the input. Smart Router uses the hook to preserve connections from
+  Langflow 1.13 flows. `BUNDLE_API_VERSION` remains `1`.
+
 - **Delegated model policy errors (2026-11-30).** `Component.send_error()` now
   redacts a `ModelProviderPolicyError` for a caller who does not own the flow
   (graph `expose_error_details` false), as it already did for an

@@ -278,6 +278,7 @@ def test_filter_vocabularies_match_audit_writer_constants():
     assert set(get_args(AuditActorTypeFilter)) == {
         audit.AUDIT_ACTOR_USER,
         audit.AUDIT_ACTOR_API_KEY,
+        audit.AUDIT_ACTOR_SYSTEM,
         audit.AUDIT_ACTOR_UNKNOWN,
         AuthorizationPrincipal.public_anonymous().actor_type,
     }
@@ -308,7 +309,7 @@ def audit_client():
         ("result", "banana", "'allow', 'deny', 'owner_override' or 'skip'"),
         ("result", "denied", "'allow', 'deny', 'owner_override' or 'skip'"),
         ("result", "Deny", "'allow', 'deny', 'owner_override' or 'skip'"),
-        ("actor_type", "bogus", "'user', 'api_key', 'unknown' or 'anonymous_public'"),
+        ("actor_type", "bogus", "'user', 'api_key', 'unknown', 'anonymous_public' or 'system'"),
     ],
 )
 def test_invalid_filter_value_is_rejected_with_accepted_values(audit_client, param, value, accepted):
@@ -320,7 +321,7 @@ def test_invalid_filter_value_is_rejected_with_accepted_values(audit_client, par
     assert accepted in error["msg"]
 
 
-@pytest.mark.parametrize(("param", "value"), [("result", "deny"), ("actor_type", "api_key")])
+@pytest.mark.parametrize(("param", "value"), [("result", "deny"), ("actor_type", "api_key"), ("actor_type", "system")])
 def test_valid_filter_value_is_accepted(audit_client, param, value):
     response = audit_client.get("/api/v1/authz/audit", params={param: value, "size": 1})
 

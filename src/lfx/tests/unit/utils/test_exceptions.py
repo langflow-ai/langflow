@@ -85,6 +85,20 @@ class TestGetCausingException:
         wrapped = _wrap_like_create_class(curated)
         assert get_causing_exception(wrapped) is curated
 
+    def test_stops_at_self_referencing_cause(self):
+        cause = ValueError("SDK error")
+        cause.__cause__ = cause
+
+        assert get_causing_exception(_wrap_like_create_class(cause)) is cause
+
+    def test_stops_at_last_distinct_cause_in_a_cycle(self):
+        first = ValueError("first error")
+        second = ValueError("second error")
+        first.__cause__ = second
+        second.__cause__ = first
+
+        assert get_causing_exception(_wrap_like_create_class(first)) is second
+
     def test_unwraps_plain_module_not_found_to_root(self):
         # No curated message in the chain: still walk to the deepest cause.
         cause = ModuleNotFoundError("No module named 'langchain_chroma'", name="langchain_chroma")

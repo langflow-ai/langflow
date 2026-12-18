@@ -105,7 +105,7 @@ async def test_webhook_auth_sets_telemetry_identity(monkeypatch) -> None:
         lambda: SimpleNamespace(auth_settings=SimpleNamespace(WEBHOOK_AUTH_ENABLE=True)),
     )
     flow = SimpleNamespace(data={"nodes": [{"id": "Webhook-1", "data": {"type": "Webhook"}}]})
-    monkeypatch.setattr(endpoints, "get_flow_by_id_or_endpoint_name", AsyncMock(return_value=flow))
+    monkeypatch.setattr(endpoints, "resolve_webhook_flow", AsyncMock(return_value=flow))
 
     await endpoints.get_webhook_auth("flow-id", SimpleNamespace())
 

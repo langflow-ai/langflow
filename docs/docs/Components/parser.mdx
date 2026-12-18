@@ -37,6 +37,10 @@ Variables must match keys in the `Table` or `JSON` input, such as column names.
 For example, `{name}` extracts the value of a `name` key.
 For more information about the content and structure of `Table` and `JSON` objects, see [Langflow data types](/data-types).
 
+Variables can't read nested values or attributes, such as `{customer[name]}` or `{text.upper}`.
+To use a nested value from `JSON` input, add a [**Data Operations** component](./operations.mdx) before the **Parser** component, and then extract the value into its own field.
+For example, the **JQ Expression** operation with the query `. + {customer_name: .customer.name}` adds a field that you can reference as `{customer_name}`, and keeps the other fields.
+
 <PartialCurlyBraces />
 
 When the flow runs, the **Parser** component iterates over the input, producing a `Message` for each parsed item.

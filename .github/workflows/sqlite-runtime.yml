@@ -7,8 +7,10 @@ on:
       - .github/workflows/sqlite-runtime.yml
       - .github/workflows/release.yml
       - .github/workflows/release-inventory-gate.yml
+      - .github/workflows/cross-platform-test.yml
       - .github/workflows/backend-unit-tests.yml
       - .github/workflows/python_test.yml
+      - .github/workflows/integration_tests.yml
       - scripts/ci/check_python_exclusion.py
       - scripts/ci/test_python_exclusion.py
       - scripts/ci/test_python_support.py

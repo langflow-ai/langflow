@@ -33,6 +33,7 @@ from ag_ui.core import (
     ToolCallStartEvent,
 )
 
+from lfx.events.event_manager import is_non_fatal_error
 from lfx.utils.constants import MESSAGE_SENDER_USER
 
 # Langflow content-block types with no standard AG-UI primitive. They ride as
@@ -130,6 +131,12 @@ class AGUITranslator:
         # again (``build_start``/``end_vertex`` for it), so a re-activation in a
         # loop can re-emit ``inactive`` later.
         self._inactivated_nodes: set[str] = set()
+        # Node ids with an open STEP_STARTED awaiting its STEP_FINISHED. AG-UI's
+        # verifier rejects a STEP_FINISHED whose step was never started, so when a
+        # node reaches ``end_vertex`` without a preceding per-node ``build_start``
+        # (which does not always fire on the v2 workflow path) we synthesize the
+        # STEP_STARTED here to keep every STEP_FINISHED paired.
+        self._open_steps: set[str] = set()
         # RUN_ERROR is terminal in AG-UI: once emitted, later events (the build
         # loop's trailing ``end``, a cancel, a second error) are dropped. A pause
         # still passes, because the runners detect a suspend from that frame.
@@ -200,6 +207,9 @@ class AGUITranslator:
             events.append(RunFinishedEvent(run_id=self.run_id, thread_id=self.thread_id))
             return events
         if event_type == "error":
+            if is_non_fatal_error(data):
+                message = data.get("text") or "Workflow warning"
+                return [CustomEvent(name="langflow.warning", value={"message": str(message)})]
             events = self._drain_messages()
             # The ``error`` payload varies by emission path: a full ErrorMessage
             # dump carries the reason in ``text``; the minimal path sends
@@ -301,6 +311,7 @@ class AGUITranslator:
             return []
         # The node is running again, so a later exclusion may re-emit ``inactive``.
         self._inactivated_nodes.discard(node_id)
+        self._open_steps.add(node_id)
         return [
             StepStartedEvent(step_name=node_id),
             StateDeltaEvent(delta=[self._set_node(node_id, "running", None)]),
@@ -341,10 +352,18 @@ class AGUITranslator:
                 op["value"]["skipped_by"] = skip["skipped_by"]
                 op["value"]["taken_outputs"] = skip["taken_outputs"]
             delta.append(op)
-        return [
-            StepFinishedEvent(step_name=node_id),
-            StateDeltaEvent(delta=delta),
-        ]
+        # Pair every STEP_FINISHED with a STEP_STARTED. A per-node ``build_start``
+        # does not always precede ``end_vertex`` on the v2 workflow path, so without
+        # this the AG-UI verifier aborts on "STEP_FINISHED for a step that was not
+        # started". Synthesize the missing STEP_STARTED; otherwise consume the open one.
+        events: list[BaseEvent] = []
+        if node_id in self._open_steps:
+            self._open_steps.discard(node_id)
+        else:
+            events.append(StepStartedEvent(step_name=node_id))
+        events.append(StepFinishedEvent(step_name=node_id))
+        events.append(StateDeltaEvent(delta=delta))
+        return events
 
     def _translate_add_message(self, data: dict) -> list[BaseEvent]:
         """Map an ``add_message`` to text-message and tool-call events.
