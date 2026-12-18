@@ -185,6 +185,25 @@ class TestNormaliseCodeToLines:
         # Must not raise
         normalize_flow_for_export(flow)
 
+    @pytest.mark.parametrize(
+        "data",
+        [
+            None,
+            {"nodes": None},
+            {"nodes": [{"id": "n", "selected": True, "data": None}]},
+            {"nodes": [{"id": "n", "data": {"node": None}}]},
+        ],
+    )
+    def test_should_export_unchanged_graph_when_data_is_null(self, data):
+        flow = {"id": "x", "name": "Empty", "updated_at": "t", "data": data}
+
+        result = normalize_flow_for_export(flow)
+
+        assert "updated_at" not in result
+        assert result["name"] == "Empty"
+        if data and data["nodes"]:
+            assert "selected" not in result["data"]["nodes"][0]
+
 
 # ---------------------------------------------------------------------------
 # normalize_flow_for_export — does not mutate the original

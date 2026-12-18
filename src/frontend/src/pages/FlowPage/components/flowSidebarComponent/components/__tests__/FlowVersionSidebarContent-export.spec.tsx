@@ -1,5 +1,20 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps, ReactNode } from "react";
+import type { FlowType } from "@/types/flow";
+import {
+  expectSecretsScrubbed,
+  LITERAL_KEY,
+  makeSecretFlow,
+} from "@/utils/__tests__/fixtures/secret-flow";
+
+type MockProps = {
+  children?: ReactNode;
+  className?: string;
+  isActive?: boolean;
+  onClick?: () => void;
+};
+type Selector = (state: unknown) => unknown;
 
 // ---------------------------------------------------------------------------
 // Mocks — hoisted before imports
@@ -11,18 +26,20 @@ jest.mock("@tanstack/react-query", () => ({
 }));
 
 const downloadFlowMock = jest.fn();
-const removeApiKeysMock = jest.fn((flow: any) => flow);
+const removeApiKeysMock = jest.fn((flow: FlowType) =>
+  jest.requireActual("@/utils/reactflowUtils").removeApiKeys(flow),
+);
 
 jest.mock("@/utils/reactflowUtils", () => ({
-  downloadFlow: (...args: any[]) => downloadFlowMock(...args),
+  downloadFlow: (...args: unknown[]) => downloadFlowMock(...args),
   processFlows: jest.fn(),
-  removeApiKeys: (flow: any) => removeApiKeysMock(flow),
+  removeApiKeys: (flow: FlowType) => removeApiKeysMock(flow),
 }));
 
 // API mock — used by handleExportEntry to fetch the full version entry
 const apiGetMock = jest.fn();
 jest.mock("@/controllers/API/api", () => ({
-  api: { get: (...args: any[]) => apiGetMock(...args), post: jest.fn() },
+  api: { get: (...args: unknown[]) => apiGetMock(...args), post: jest.fn() },
 }));
 jest.mock("@/controllers/API/helpers/constants", () => ({
   getURL: () => "/api/v1/flows",
@@ -69,29 +86,33 @@ const mockCurrentFlow = {
 };
 
 jest.mock("@/stores/flowStore", () => {
-  const store: any = (selector: any) =>
-    selector({
-      currentFlow: mockCurrentFlow,
-      nodes: [],
-      edges: [],
-      autoSaveFlow: undefined,
-      inspectionPanelVisible: false,
-    });
-  store.getState = () => ({
-    nodes: [],
-    edges: [],
-    autoSaveFlow: undefined,
-    inspectionPanelVisible: false,
-  });
-  store.setState = jest.fn();
-  store.subscribe = jest.fn(() => jest.fn());
+  const store = Object.assign(
+    (selector: Selector) =>
+      selector({
+        currentFlow: mockCurrentFlow,
+        nodes: [],
+        edges: [],
+        autoSaveFlow: undefined,
+        inspectionPanelVisible: false,
+      }),
+    {
+      getState: () => ({
+        nodes: [],
+        edges: [],
+        autoSaveFlow: undefined,
+        inspectionPanelVisible: false,
+      }),
+      setState: jest.fn(),
+      subscribe: jest.fn(() => jest.fn()),
+    },
+  );
   return { __esModule: true, default: store };
 });
 
 const setErrorDataMock = jest.fn();
 jest.mock("@/stores/alertStore", () => ({
   __esModule: true,
-  default: (selector: any) =>
+  default: (selector: Selector) =>
     selector({
       setSuccessData: jest.fn(),
       setErrorData: setErrorDataMock,
@@ -99,16 +120,18 @@ jest.mock("@/stores/alertStore", () => ({
 }));
 
 jest.mock("@/utils/utils", () => ({
-  cn: (...args: any[]) => args.filter(Boolean).join(" "),
+  cn: (...args: unknown[]) => args.filter(Boolean).join(" "),
 }));
 
 jest.mock("@/components/common/genericIconComponent", () => ({
   __esModule: true,
-  default: ({ name }: any) => <span data-testid={`icon-${name}`} />,
+  default: ({ name }: { name: string }) => (
+    <span data-testid={`icon-${name}`} />
+  ),
 }));
 
 jest.mock("@/components/ui/button", () => ({
-  Button: ({ children, onClick, ...rest }: any) => (
+  Button: ({ children, onClick, ...rest }: ComponentProps<"button">) => (
     <button onClick={onClick} {...rest}>
       {children}
     </button>
@@ -116,15 +139,15 @@ jest.mock("@/components/ui/button", () => ({
 }));
 
 jest.mock("@/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: any) => <div>{children}</div>,
-  DropdownMenuContent: ({ children }: any) => <div>{children}</div>,
-  DropdownMenuItem: ({ children, onClick }: any) => (
+  DropdownMenu: ({ children }: MockProps) => <div>{children}</div>,
+  DropdownMenuContent: ({ children }: MockProps) => <div>{children}</div>,
+  DropdownMenuItem: ({ children, onClick }: MockProps) => (
     <div role="menuitem" onClick={onClick}>
       {children}
     </div>
   ),
   DropdownMenuSeparator: () => <hr />,
-  DropdownMenuTrigger: ({ children }: any) => <>{children}</>,
+  DropdownMenuTrigger: ({ children }: MockProps) => <>{children}</>,
 }));
 
 jest.mock("@/components/ui/checkbox", () => ({
@@ -133,13 +156,18 @@ jest.mock("@/components/ui/checkbox", () => ({
 
 jest.mock("@/components/ui/sidebar", () => ({
   useSidebar: () => ({ setActiveSection: jest.fn() }),
-  SidebarGroupLabel: ({ children, className }: any) => (
+  SidebarGroupLabel: ({ children, className }: MockProps) => (
     <div className={className}>{children}</div>
   ),
-  SidebarMenu: ({ children, className }: any) => (
+  SidebarMenu: ({ children, className }: MockProps) => (
     <div className={className}>{children}</div>
   ),
-  SidebarMenuButton: ({ children, onClick, isActive, className }: any) => (
+  SidebarMenuButton: ({
+    children,
+    onClick,
+    isActive,
+    className,
+  }: MockProps) => (
     <div
       role="button"
       onClick={onClick}
@@ -148,11 +176,11 @@ jest.mock("@/components/ui/sidebar", () => ({
       {children}
     </div>
   ),
-  SidebarMenuItem: ({ children }: any) => <div>{children}</div>,
+  SidebarMenuItem: ({ children }: MockProps) => <div>{children}</div>,
 }));
 
 jest.mock("lodash", () => ({
-  cloneDeep: jest.fn((obj: any) =>
+  cloneDeep: jest.fn((obj: unknown) =>
     obj === undefined ? undefined : JSON.parse(JSON.stringify(obj)),
   ),
 }));
@@ -169,9 +197,10 @@ jest.mock("@/stores/versionPreviewStore", () => {
     clearPreview: jest.fn(),
     setPreviewLoading: jest.fn(),
   };
-  const store: any = (selector: any) => selector(state);
-  store.getState = () => state;
-  store.setState = jest.fn();
+  const store = Object.assign((selector: Selector) => selector(state), {
+    getState: () => state,
+    setState: jest.fn(),
+  });
   return { __esModule: true, default: store };
 });
 
@@ -263,6 +292,25 @@ describe("FlowVersionSidebarContent export", () => {
         "A test flow",
       );
     });
+  });
+
+  it("should_clear_literal_keys_and_keep_global_variables_in_an_exported_version", async () => {
+    const user = userEvent.setup();
+    apiGetMock.mockResolvedValueOnce({
+      data: {
+        ...mockVersions[0],
+        data: makeSecretFlow().data,
+        version_tag: "v1",
+      },
+    });
+
+    render(<FlowVersionSidebarContent flowId="flow-1" />);
+    await user.click(screen.getAllByRole("menuitem", { name: /Export/i })[0]);
+
+    await waitFor(() => expect(downloadFlowMock).toHaveBeenCalled());
+    const exported = downloadFlowMock.mock.calls[0][0];
+    expect(JSON.stringify(exported)).not.toContain(LITERAL_KEY);
+    expectSecretsScrubbed(exported);
   });
 
   it("shows error when export fails", async () => {

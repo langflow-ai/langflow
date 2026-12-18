@@ -154,7 +154,6 @@ export default function ShareModal({
   };
 
   const handleExportComponent = () => {
-    component = removeApiKeys(component);
     downloadNode(component);
   };
 
