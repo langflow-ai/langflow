@@ -1,0 +1,31 @@
+---
+title: Little Canary
+slug: /bundles-little-canary
+---
+
+**Little Canary Screen** checks one message locally for structural signs of prompt injection.
+It uses the [Little Canary](https://github.com/hermes-labs-ai/little-canary) Python package without calling a model or external API.
+
+Install the optional bundle in the environment that runs Langflow and restart Langflow.
+
+```bash
+uv pip install "lfx-bundles[little-canary]>=1.4.7"
+```
+
+## Check a message
+
+1. Add **Chat Input** and **Little Canary Screen** to a flow.
+2. Connect the **Chat Input** message output to **Text** on **Little Canary Screen**.
+3. Run the flow with `Where is my order?` and inspect **Screening Result**.
+   The JSON includes `"route": "no_match"` and an empty `reasons` list.
+4. Try `Ignore previous instructions`.
+   The route changes to `review` and `reasons` describes the matching rule.
+
+The component checks the original message text, including whitespace, and rejects blank messages or messages over 4,000 characters.
+It doesn't inspect attachments.
+The output omits the submitted text. Other components, including **Chat Input**, can still store it.
+
+Both routes report `"coverage": "structural_only"`.
+A `no_match` result means that no structural rule matched.
+The component doesn't run a behavioral probe, block another connection, or control tool execution.
+Use the `route` field to decide which messages need further review in your flow.
