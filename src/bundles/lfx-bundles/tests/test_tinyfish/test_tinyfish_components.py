@@ -193,6 +193,19 @@ class TestTinyFishFetch:
 
         assert request.call_args.kwargs["json"]["urls"] == ["https://a.example/", "https://b.example/"]
 
+    def test_commas_inside_urls_are_kept(self) -> None:
+        with patch("httpx.Client.request", return_value=_response(json_body=FETCH_BODY)) as request:
+            _fetch(urls="https://a.example/report,a\nhttps://b.example/?ids=1,2").fetch()
+
+        assert request.call_args.kwargs["json"]["urls"] == ["https://a.example/report,a", "https://b.example/?ids=1,2"]
+
+    @pytest.mark.parametrize("body", [{}, {"results": None}, {"results": [], "errors": "oops"}])
+    def test_malformed_response_is_an_error(self, body: dict) -> None:
+        with patch("httpx.Client.request", return_value=_response(json_body=body)):
+            data = _fetch().fetch()
+
+        assert data[0].data["error"] == "TinyFish API returned a fetch response without a results list."
+
     def test_format_is_sent(self) -> None:
         with patch("httpx.Client.request", return_value=_response(json_body={"results": [], "errors": []})) as request:
             _fetch(output_format="html").fetch()

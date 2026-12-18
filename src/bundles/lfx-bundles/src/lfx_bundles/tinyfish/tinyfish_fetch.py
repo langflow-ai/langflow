@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 from lfx.custom.custom_component.component import Component
@@ -22,6 +23,7 @@ from lfx_bundles.tinyfish.tinyfish_common import (
 # The Fetch API accepts at most 10 URLs per request.
 MAX_URLS = 10
 FORMATS = ["markdown", "html", "json"]
+_URL_SEPARATOR = re.compile(r"\s*\n\s*|,\s*(?=https?://)", re.IGNORECASE)
 
 
 def _is_http_url(url: str) -> bool:
@@ -55,7 +57,7 @@ class TinyFishFetchComponent(Component):
         MessageTextInput(
             name="urls",
             display_name="URLs",
-            info=f"One to {MAX_URLS} http(s) URLs, separated by commas or new lines.",
+            info=f"One to {MAX_URLS} http(s) URLs, one per line (or separated by commas).",
             required=True,
             tool_mode=True,
         ),
@@ -81,8 +83,9 @@ class TinyFishFetchComponent(Component):
     ]
 
     def _urls(self) -> list[str]:
-        raw = str(self.urls or "").replace("\n", ",")
-        return list(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+        # Split on a comma only before a new scheme; URLs may contain commas.
+        parts = _URL_SEPARATOR.split(str(self.urls or ""))
+        return list(dict.fromkeys(part.strip() for part in parts if part.strip()))
 
     def fetch(self) -> list[Data]:
         """Return one ``Data`` per URL: the page text, or an ``error`` for a URL that could not be read."""
@@ -105,20 +108,21 @@ class TinyFishFetchComponent(Component):
                 timeout=float(self.timeout or DEFAULT_TIMEOUT_SECONDS),
                 json={"urls": urls, "format": self.output_format or "markdown"},
             )
+            results = body.get("results")
+            errors = body.get("errors") or []
+            if not isinstance(results, list) or not isinstance(errors, list):
+                msg = "TinyFish API returned a fetch response without a results list."
+                raise TinyFishAPIError(msg)
         except TinyFishAPIError as exc:
             logger.error(str(exc))
             self.status = str(exc)
             return [Data(text=str(exc), data={"error": str(exc)})]
 
-        pages = [
-            Data(text=str(item.get("text") or ""), data=item)
-            for item in body.get("results") or []
-            if isinstance(item, dict)
-        ]
+        pages = [Data(text=str(item.get("text") or ""), data=item) for item in results if isinstance(item, dict)]
         # A URL TinyFish could not read is listed in ``errors``; the request still succeeds.
         failed = [
             Data(text=str(item.get("error") or ""), data={"url": item.get("url"), "error": item.get("error")})
-            for item in body.get("errors") or []
+            for item in errors
             if isinstance(item, dict)
         ]
         data = pages + failed
