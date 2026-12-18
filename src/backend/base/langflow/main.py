@@ -363,6 +363,13 @@ def get_lifespan(*, fix_migration=False, version=None):
                 await audit_event_cleanup_worker.start()
             except Exception as exc:  # noqa: BLE001
                 await logger.awarning(f"Failed to start audit event cleanup worker: {exc}")
+            # Shareable-playground visitors can upload without signing in; this frees their expired files.
+            try:
+                from langflow.services.task.temp_flow_cleanup import visitor_upload_cleanup_worker
+
+                await visitor_upload_cleanup_worker.start()
+            except Exception as exc:  # noqa: BLE001
+                await logger.awarning(f"Failed to start visitor upload cleanup worker: {exc}")
             from langflow.services.audit.exclusions import warn_about_ignored_exclusions
 
             await warn_about_ignored_exclusions()
@@ -738,12 +745,17 @@ def get_lifespan(*, fix_migration=False, version=None):
             else:
                 await logger.adebug("models.dev refresh disabled via LANGFLOW_MODELS_DEV_REFRESH")
 
-            # v1 and project MCP server context managers
-            from langflow.api.v1.mcp import start_streamable_http_manager
-            from langflow.api.v1.mcp_projects import start_project_task_group
+            # v1 and project MCP server context managers. With the MCP server off the
+            # transports answer 404, so nothing would ever use them; the matching stop
+            # calls at shutdown are no-ops when these never started.
+            if get_settings_service().settings.mcp_server_enabled:
+                from langflow.api.v1.mcp import start_streamable_http_manager
+                from langflow.api.v1.mcp_projects import start_project_task_group
 
-            await start_streamable_http_manager()
-            await start_project_task_group()
+                await start_streamable_http_manager()
+                await start_project_task_group()
+            else:
+                await logger.adebug("MCP server disabled; skipping MCP session managers (mcp_server_enabled=False)")
 
             # Started in the lifespan rather than with the rest of the telemetry setup: it
             # needs the running loop, and under gunicorn the services are initialized in the
@@ -908,6 +920,12 @@ def get_lifespan(*, fix_migration=False, version=None):
                         await audit_event_cleanup_worker.stop()
                     except Exception as e:  # noqa: BLE001
                         await logger.aerror(f"Failed to stop audit event cleanup worker: {e}")
+                    try:
+                        from langflow.services.task.temp_flow_cleanup import visitor_upload_cleanup_worker
+
+                        await visitor_upload_cleanup_worker.stop()
+                    except Exception as e:  # noqa: BLE001
+                        await logger.aerror(f"Failed to stop visitor upload cleanup worker: {e}")
                     try:
                         from langflow.services.task.model_provider_policy_refresh import (
                             model_provider_policy_refresh_worker,

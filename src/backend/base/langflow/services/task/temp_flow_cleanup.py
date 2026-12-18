@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import TYPE_CHECKING
+import re
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, ClassVar
 
 from lfx.log.logger import logger
 from lfx.utils.file_path_security import flow_storage_scope
@@ -15,7 +17,14 @@ from langflow.services.database.models.vertex_builds.model import VertexBuildTab
 from langflow.services.deps import get_settings_service, get_storage_service, session_scope
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from langflow.services.storage.service import StorageService
+
+# The public upload route names a visitor's file "<UTC time>_<32 hex>_<name>" (_store_flow_upload in
+# api/v1/files.py). An owner's upload has no hex part, so the sweep never matches it.
+VISITOR_UPLOAD_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_[0-9a-f]{32}_.")
+UPLOAD_TIME_FORMAT = "%Y-%m-%d_%H-%M-%S"
 
 
 async def cleanup_orphaned_records() -> None:
@@ -75,7 +84,48 @@ async def cleanup_orphaned_records() -> None:
                 logger.error(f"Error cleaning up orphaned records in {table.__name__}: {exc!s}")
 
 
+def _visitor_upload_time(file_name: str) -> datetime | None:
+    match = VISITOR_UPLOAD_NAME.match(file_name)
+    if match is None:
+        return None
+    try:
+        return datetime.strptime(match.group(1), UPLOAD_TIME_FORMAT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+async def _remove_expired_visitor_uploads(storage_service: StorageService, flow_id: UUID, cutoff: datetime) -> None:
+    folder = flow_storage_scope(flow_id)
+    for file_name in await storage_service.list_files(folder):
+        uploaded_at = _visitor_upload_time(file_name)
+        if uploaded_at is not None and uploaded_at < cutoff:
+            await storage_service.delete_file(folder, file_name)
+
+
+async def cleanup_expired_visitor_uploads(*, now: datetime | None = None) -> None:
+    """Delete shareable-playground visitor uploads older than ``public_flow_expiration``.
+
+    Anyone with a public flow's link can upload, and nothing else frees that space while the flow
+    exists. Every flow is swept, not only the public ones, so a flow made private still loses its
+    visitors' files.
+    """
+    from langflow.services.database.models.flow.model import Flow
+
+    expiration = timedelta(seconds=get_settings_service().settings.public_flow_expiration)
+    cutoff = (now or datetime.now(timezone.utc)) - expiration
+    async with session_scope() as session:
+        flow_ids = (await session.exec(select(Flow.id))).all()
+    storage_service = get_storage_service()
+    for flow_id in flow_ids:
+        try:
+            await _remove_expired_visitor_uploads(storage_service, flow_id, cutoff)
+        except Exception as exc:  # noqa: BLE001
+            await logger.aerror(f"Failed to remove expired visitor uploads for flow {flow_id}: {exc!s}")
+
+
 class CleanupWorker:
+    label: ClassVar[str] = "database cleanup worker"
+
     def __init__(self) -> None:
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task | None = None
@@ -87,7 +137,7 @@ class CleanupWorker:
             return
 
         self._task = asyncio.create_task(self._run())
-        await logger.adebug("Started database cleanup worker")
+        await logger.adebug(f"Started {self.label}")
 
     async def stop(self):
         """Stop the cleanup worker gracefully."""
@@ -95,19 +145,18 @@ class CleanupWorker:
             await logger.awarning("Cleanup worker is not running")
             return
 
-        await logger.adebug("Stopping database cleanup worker...")
+        await logger.adebug(f"Stopping {self.label}...")
         self._stop_event.set()
         await self._task
         self._task = None
-        await logger.adebug("Database cleanup worker stopped")
+        await logger.adebug(f"{self.label.capitalize()} stopped")
 
     async def _run(self):
         """Run the cleanup worker until stopped."""
         settings = get_settings_service().settings
         while not self._stop_event.is_set():
             try:
-                # Clean up any orphaned records
-                await cleanup_orphaned_records()
+                await self._sweep()
             except Exception as exc:  # noqa: BLE001
                 await logger.aerror(f"Error in cleanup worker: {exc!s}")
 
@@ -135,6 +184,19 @@ class CleanupWorker:
                 # Sleep a minimum amount in case of errors
                 await asyncio.sleep(60)
 
+    async def _sweep(self) -> None:
+        await cleanup_orphaned_records()
+
+
+class VisitorUploadCleanupWorker(CleanupWorker):
+    """Sweeps expired shareable-playground visitor uploads on the public flow cleanup interval."""
+
+    label: ClassVar[str] = "visitor upload cleanup worker"
+
+    async def _sweep(self) -> None:
+        await cleanup_expired_visitor_uploads()
+
 
 # Create a global instance of the worker
 cleanup_worker = CleanupWorker()
+visitor_upload_cleanup_worker = VisitorUploadCleanupWorker()
