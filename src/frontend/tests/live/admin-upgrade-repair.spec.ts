@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import type { Page } from "@playwright/test";
 import type {
   RepairPreview,
   ReportDetail,
@@ -12,6 +13,16 @@ import { TIMEOUTS } from "../utils/constants/timeouts";
 
 // Run only against an isolated backend. This journey enables shared maintenance.
 const routePath = "/settings/upgrade-reports";
+
+// Auto-login returns its tokens only as cookies, which land on the page's context.
+async function autoLoginHeaders(page: Page) {
+  const login = await page.request.get("/api/v1/auto_login");
+  expect(login.ok()).toBeTruthy();
+  const cookies = await page.context().cookies();
+  const token = cookies.find(({ name }) => name === "access_token_lf")?.value;
+  expect(token).toBeTruthy();
+  return { Authorization: `Bearer ${token}` };
+}
 
 test(
   "distinguishes report imports and explains running-version history",
@@ -62,7 +73,12 @@ test(
     await awaitBootstrapTest(page, { skipModal: true, seedFlowIfEmpty: false });
     await page.goto(routePath);
     const history = page.getByLabel("Choose a report");
-    await expect(history.locator("option:not([disabled])")).toHaveCount(2);
+    // This is the suite's first test, so it pays for the cold dev server. The
+    // full reload re-runs auto-login before the history request goes out,
+    // which can outlast the 5s default on a slow runner.
+    await expect(history.locator("option:not([disabled])")).toHaveCount(2, {
+      timeout: TIMEOUTS.standard,
+    });
     const imports = await history
       .locator("option:not([disabled])")
       .allTextContents();
@@ -120,11 +136,7 @@ test(
   "restores a playground draft when maintenance refuses the send",
   { tag: ["@release", "@workspace", "@api"] },
   async ({ page }) => {
-    const login = await page.request.get("/api/v1/auto_login");
-    expect(login.ok()).toBeTruthy();
-    const headers = {
-      Authorization: `Bearer ${(await login.json()).access_token}`,
-    };
+    const headers = await autoLoginHeaders(page);
     const index: { entries: [string, Record<string, APIClassType>][] } =
       JSON.parse(
         await readFile(
@@ -225,11 +237,7 @@ test(
   "repairs a stored flow through the real report workflow",
   { tag: ["@release", "@database"] },
   async ({ page }) => {
-    const login = await page.request.get("/api/v1/auto_login");
-    expect(login.ok()).toBeTruthy();
-    const headers = {
-      Authorization: `Bearer ${(await login.json()).access_token}`,
-    };
+    const headers = await autoLoginHeaders(page);
     const index: { entries: [string, Record<string, APIClassType>][] } =
       JSON.parse(
         await readFile(
@@ -560,11 +568,7 @@ test(
   "shows retirement guidance on the canvas without the Chroma bundle",
   { tag: ["@release", "@database"] },
   async ({ page }) => {
-    const login = await page.request.get("/api/v1/auto_login");
-    expect(login.ok()).toBeTruthy();
-    const headers = {
-      Authorization: `Bearer ${(await login.json()).access_token}`,
-    };
+    const headers = await autoLoginHeaders(page);
     const historical = JSON.parse(
       await readFile(
         path.resolve(

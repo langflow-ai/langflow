@@ -15,6 +15,9 @@ import { usePostUploadFile } from "@/controllers/API/queries/files/use-post-uplo
 import { ENABLE_FILES_ON_PLAYGROUND } from "@/customization/feature-flags";
 import useFileSizeValidator from "@/shared/hooks/use-file-size-validator";
 import useAlertStore from "@/stores/alertStore";
+import useAuthStore from "@/stores/authStore";
+import useFlowStore from "@/stores/flowStore";
+import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { FilePreviewType } from "@/types/components";
 import { isAllowedChatAttachmentFile } from "@/utils/file-validation";
 
@@ -32,7 +35,14 @@ export const useChatFileUpload = ({
   const { t } = useTranslation();
   const { mutate } = usePostUploadFile();
   const setErrorData = useAlertStore((state) => state.setErrorData);
-  const { validateFileSize } = useFileSizeValidator();
+  const isSharedPlayground = useFlowStore((state) => state.playgroundPage);
+  const flowOwnerId = useFlowsManagerStore(
+    (state) => state.currentFlow?.user_id,
+  );
+  const userId = useAuthStore((state) => state.userData?.id);
+  // The owner route accepts only the flow's owner, so any other visitor of the shareable playground uses the public one.
+  const isPublic = isSharedPlayground && (!userId || userId !== flowOwnerId);
+  const { validateFileSize } = useFileSizeValidator(isPublic);
 
   const isUploadEnabled = !playgroundPage || ENABLE_FILES_ON_PLAYGROUND;
 
@@ -60,7 +70,7 @@ export const useChatFileUpload = ({
       ]);
 
       mutate(
-        { file, id: currentFlowId },
+        { file, id: currentFlowId, isPublic },
         {
           onSuccess: (data) => {
             setFiles((prev) => {
@@ -108,7 +118,7 @@ export const useChatFileUpload = ({
         },
       );
     },
-    [currentFlowId, isUploadEnabled, mutate, setErrorData, setFiles],
+    [currentFlowId, isPublic, isUploadEnabled, mutate, setErrorData, setFiles],
   );
 
   const handleFiles = useCallback(

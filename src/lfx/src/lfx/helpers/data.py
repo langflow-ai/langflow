@@ -10,6 +10,7 @@ from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
 from lfx.serialization.constants import NUMPY_ENCODERS
+from lfx.utils.format_security import format_template
 
 
 def docs_to_data(documents: list[Document]) -> list[Data]:
@@ -149,7 +150,7 @@ def data_to_text_list(template: str, data: Data | list[Data]) -> tuple[list[str]
         safe_dict = defaultdict(str, format_dict)
 
         try:
-            formatted_text.append(template.format_map(safe_dict))
+            formatted_text.append(format_template(template, safe_dict))
             processed_data.append(data_obj)
         except ValueError as e:
             msg = f"Error formatting template: {e!s}"

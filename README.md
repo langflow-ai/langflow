@@ -37,7 +37,9 @@ Available for Windows and macOS.
 
 ### Install locally (recommended)
 
-Requires Python 3.11–3.14 (3.15 support is experimental) and [uv](https://docs.astral.sh/uv/getting-started/installation/) (recommended package manager).
+Requires Python 3.11 through 3.14 for stable support and [uv](https://docs.astral.sh/uv/getting-started/installation/) (recommended package manager).
+
+> **Experimental Python 3.15 preview:** `langflow`, `langflow-base`, `lfx`, and provider bundles also install on Python 3.15 (`>=3.11,<3.16`) with preview CI coverage on Linux x64, macOS ARM64, and Windows x64. Official Docker images remain on stable Python, and some optional integrations are not yet available on Python 3.15 (`cleanlab-tlm` due to its pandas 2 pin, `URL` component `Markdown` output via `markitdown`, local Docling RapidOCR via `onnxruntime`, and Windows x64 `faiss-cpu` prebuilt wheels; Windows x64 Python 3.15 installs may also compile native extensions such as `lz4` or `cassandra-driver` from source).
 
 #### Install
 

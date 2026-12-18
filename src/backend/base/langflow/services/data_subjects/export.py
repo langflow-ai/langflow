@@ -155,10 +155,8 @@ async def export_end_user(
     session: AsyncSession, keys: EndUserKeys, scope: tuple[UUID, ...], actor_id: UUID | None
 ) -> tempfile.SpooledTemporaryFile:
     archive = _Archive()
-    message_stmt = select(MessageTable).where(
-        MessageTable.user_id == keys.message_owner_id,
-        col(MessageTable.session_id).like(keys.session_like_pattern, escape=LIKE_ESCAPE),
-    )
+    # Owner id only, as the erase step matches: a renamed session no longer carries the end user's prefix.
+    message_stmt = select(MessageTable).where(MessageTable.user_id == keys.message_owner_id)
     trace_stmt = select(TraceTable).where(
         col(TraceTable.session_id).like(keys.session_like_pattern, escape=LIKE_ESCAPE)
     )

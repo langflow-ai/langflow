@@ -12,7 +12,7 @@ import contextlib
 import inspect
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 from unittest import mock
 
 import pytest
@@ -20,7 +20,7 @@ import pytest
 from lfx.testing.call_signatures import build_call_checker, is_third_party, resolve_patched_original
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
 _SKIPPED_FRAME_FILES = frozenset({mock.__file__, __file__})
 
@@ -44,7 +44,7 @@ _original_monkeypatch_setattr = pytest.MonkeyPatch.setattr
 
 
 @contextlib.contextmanager
-def record_violations() -> Iterator[list[MockCallViolation]]:
+def record_violations() -> Generator[list[MockCallViolation]]:
     """Collect calls inside this block that the real callable rejects."""
     recorded: list[MockCallViolation] = []
     _recorders.append(recorded)
@@ -78,8 +78,8 @@ def _call_site() -> str:
     return "<unknown>" if frame is None else f"{frame.f_code.co_filename}:{frame.f_lineno}"
 
 
-def _is_unspecced_mock(value: object) -> bool:
-    return isinstance(value, mock.CallableMixin) and value._spec_class is None and value._spec_signature is None
+def _is_unspecced_mock(value: object) -> TypeGuard[mock.Mock]:
+    return isinstance(value, mock.Mock) and value._spec_class is None and value._spec_signature is None
 
 
 def _guard(owner: object, name: str, own_value: object) -> None:

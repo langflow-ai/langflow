@@ -42,7 +42,10 @@ class MaritalkModelComponent(LCModelComponent):
         temperature = self.temperature
         model_name = self.model_name
         if isinstance(model_name, list):  # flows saved before the scalar default hold a one-item list
-            model_name = model_name[0] if model_name else None
+            model_name = model_name[0] if model_name else ""
+        if not model_name:
+            msg = "Select a MariTalk model name."
+            raise ValueError(msg)
         max_tokens = self.max_tokens
 
         return ChatMaritalk(
