@@ -1,6 +1,6 @@
 {
   "name": "Customer Question Finder",
-  "description": "Group Hacker News questions by topic with Scrollhound and link each title to the original discussion. No model required.",
+  "description": "Group Hacker News questions from a Scrollhound export by topic and link each title to the discussion. No model required.",
   "id": "9710dcc7-7eec-47a5-99c3-d29d5ad06e9b",
   "last_tested_version": "1.14.1",
   "endpoint_name": null,
@@ -329,8 +329,8 @@
             "beta": false,
             "conditional_paths": [],
             "custom_fields": {},
-            "description": "Read the topic as plain text.",
-            "display_name": "Read Topic",
+            "description": "Keep the JSON export as plain text.",
+            "display_name": "Read Export",
             "documentation": "https://docs.langflow.org/type-convert",
             "edited": false,
             "field_order": [
@@ -478,851 +478,16 @@
           },
           "type": "TypeConverterComponent",
           "id": "TypeConverterComponent-ShQ00",
-          "display_name": "Read Topic",
-          "description": "Read the topic as plain text.",
+          "display_name": "Read Export",
+          "description": "Keep the JSON export as plain text.",
           "selected_output": "data_output"
-        }
-      },
-      {
-        "id": "DataOperations-ShQ02",
-        "type": "genericNode",
-        "position": {
-          "x": 780,
-          "y": 0
-        },
-        "selected": false,
-        "dragging": false,
-        "data": {
-          "node": {
-            "base_classes": [
-              "JSON"
-            ],
-            "beta": false,
-            "conditional_paths": [],
-            "custom_fields": {},
-            "description": "Send only the topic as a search parameter.",
-            "display_name": "Build Search Query",
-            "documentation": "",
-            "edited": false,
-            "field_order": [
-              "data",
-              "operations",
-              "select_keys_input",
-              "append_update_data",
-              "remove_keys_input",
-              "rename_keys_input",
-              "mapped_json_display",
-              "selected_key",
-              "query"
-            ],
-            "frozen": false,
-            "icon": "file-json",
-            "legacy": true,
-            "metadata": {
-              "code_hash": "795bbd8a06b5",
-              "component_class_name": "DataOperationsComponent",
-              "dependencies": {
-                "dependencies": [
-                  {
-                    "name": "json_repair",
-                    "version": "0.61.7"
-                  },
-                  {
-                    "name": "lfx",
-                    "version": null
-                  },
-                  {
-                    "name": "jq",
-                    "version": "1.12.0"
-                  }
-                ],
-                "total_dependencies": 3
-              },
-              "keywords": [
-                "data",
-                "json",
-                "operations",
-                "Append or Update",
-                "remove keys",
-                "rename keys",
-                "select keys",
-                "literal eval",
-                "combine",
-                "append",
-                "update",
-                "remove",
-                "rename",
-                "data operations",
-                "json operations",
-                "data manipulation",
-                "data transformation",
-                "data filtering",
-                "data selection",
-                "data combination",
-                "Parse JSON",
-                "JSON Query",
-                "JQ Query"
-              ],
-              "module": "lfx.components.processing.data_operations.DataOperationsComponent"
-            },
-            "minimized": false,
-            "output_types": [],
-            "outputs": [
-              {
-                "allows_loop": false,
-                "cache": true,
-                "display_name": "JSON",
-                "group_outputs": false,
-                "method": "as_data",
-                "name": "data_output",
-                "selected": "JSON",
-                "tool_mode": true,
-                "types": [
-                  "JSON"
-                ],
-                "value": "__UNDEFINED__"
-              }
-            ],
-            "pinned": false,
-            "replacement": [
-              "processing.Operations"
-            ],
-            "template": {
-              "_type": "Component",
-              "append_update_data": {
-                "_input_type": "DictInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "Append or Update",
-                "dynamic": false,
-                "info": "Data to append or update the existing data with. Only top-level keys are checked.",
-                "list": true,
-                "list_add_label": "Add More",
-                "name": "append_update_data",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": false,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_input": true,
-                "track_in_telemetry": false,
-                "type": "dict",
-                "value": {
-                  "key": "value"
-                }
-              },
-              "code": {
-                "advanced": true,
-                "api_editable": false,
-                "dynamic": true,
-                "fileTypes": [],
-                "file_path": "",
-                "info": "",
-                "list": false,
-                "load_from_db": false,
-                "multiline": true,
-                "name": "code",
-                "password": false,
-                "placeholder": "",
-                "required": true,
-                "show": true,
-                "title_case": false,
-                "type": "code",
-                "value": "import ast\nimport json\nfrom typing import TYPE_CHECKING, Any\n\nfrom json_repair import repair_json\n\nfrom lfx.custom import Component\nfrom lfx.inputs import DictInput, DropdownInput, MessageTextInput, SortableListInput\nfrom lfx.io import DataInput, MultilineInput, Output\nfrom lfx.log.logger import logger\nfrom lfx.schema import Data\nfrom lfx.schema.dotdict import dotdict\nfrom lfx.utils.component_utils import set_current_fields, set_field_display\nfrom lfx.utils.jq_security import validate_jq_program\n\nif TYPE_CHECKING:\n    from collections.abc import Callable\n\nACTION_CONFIG = {\n    \"Select Keys\": {\"is_list\": False, \"log_msg\": \"setting filter fields\"},\n    \"Literal Eval\": {\"is_list\": False, \"log_msg\": \"setting evaluate fields\"},\n    \"Combine\": {\"is_list\": True, \"log_msg\": \"setting combine fields\"},\n    \"Append or Update\": {\"is_list\": False, \"log_msg\": \"setting Append or Update fields\"},\n    \"Remove Keys\": {\"is_list\": False, \"log_msg\": \"setting remove keys fields\"},\n    \"Rename Keys\": {\"is_list\": False, \"log_msg\": \"setting rename keys fields\"},\n    \"Path Selection\": {\"is_list\": False, \"log_msg\": \"setting mapped key extractor fields\"},\n    \"JQ Expression\": {\"is_list\": False, \"log_msg\": \"setting parse json fields\"},\n}\n\n\nclass DataOperationsComponent(Component):\n    display_name = \"JSON Operations\"\n    description = \"Perform various operations on a JSON object.\"\n    icon = \"file-json\"\n    name = \"DataOperations\"\n    legacy = True\n    replacement = [\"processing.Operations\"]\n    default_keys = [\"operations\", \"data\"]\n    metadata = {\n        \"keywords\": [\n            \"data\",\n            \"json\",\n            \"operations\",\n            \"Append or Update\",\n            \"remove keys\",\n            \"rename keys\",\n            \"select keys\",\n            \"literal eval\",\n            \"combine\",\n            \"append\",\n            \"update\",\n            \"remove\",\n            \"rename\",\n            \"data operations\",\n            \"json operations\",\n            \"data manipulation\",\n            \"data transformation\",\n            \"data filtering\",\n            \"data selection\",\n            \"data combination\",\n            \"Parse JSON\",\n            \"JSON Query\",\n            \"JQ Query\",\n        ],\n    }\n    actions_data = {\n        \"Select Keys\": [\"select_keys_input\", \"operations\"],\n        \"Literal Eval\": [],\n        \"Combine\": [],\n        \"Append or Update\": [\"append_update_data\", \"operations\"],\n        \"Remove Keys\": [\"remove_keys_input\", \"operations\"],\n        \"Rename Keys\": [\"rename_keys_input\", \"operations\"],\n        \"Path Selection\": [\"mapped_json_display\", \"selected_key\", \"operations\"],\n        \"JQ Expression\": [\"query\", \"operations\"],\n    }\n\n    # All operation-specific input fields (used to hide and reset when no operation selected).\n    ALL_OPERATION_FIELDS = [\n        \"select_keys_input\",\n        \"append_update_data\",\n        \"remove_keys_input\",\n        \"rename_keys_input\",\n        \"mapped_json_display\",\n        \"selected_key\",\n        \"query\",\n    ]\n\n    @staticmethod\n    def _unquoted_paths(obj, path: str = \"\") -> list[str]:\n        \"\"\"Return the paths the picker offered before keys were quoted: every key written bare.\"\"\"\n        paths = []\n        if isinstance(obj, dict):\n            for k, v in obj.items():\n                paths.append(f\"{path}.{k}\")\n                paths.extend(DataOperationsComponent._unquoted_paths(v, f\"{path}.{k}\"))\n        elif isinstance(obj, list) and obj:\n            paths.append(f\"{path}[0]\")\n            paths.extend(DataOperationsComponent._unquoted_paths(obj[0], f\"{path}[0]\"))\n        return paths\n\n    @staticmethod\n    def _keep_saved_path(options: list[str], saved_path: object, mapped_json: object) -> list[str]:\n        \"\"\"Keep a saved path the old unquoted rule offered for this JSON; drop one an edit removed.\"\"\"\n        if (\n            isinstance(saved_path, str)\n            and saved_path not in options\n            and saved_path in DataOperationsComponent._unquoted_paths(mapped_json)\n        ):\n            return [*options, saved_path]\n        return options\n\n    @staticmethod\n    def extract_all_paths(obj, path=\"\"):\n        paths = []\n        if isinstance(obj, dict):\n            for k, v in obj.items():\n                # jq reads only ASCII identifiers bare; any other key must be a quoted string.\n                field = k if k.isascii() and k.isidentifier() else json.dumps(k, ensure_ascii=False)\n                new_path = f\"{path}.{field}\"\n                paths.append(new_path)\n                paths.extend(DataOperationsComponent.extract_all_paths(v, new_path))\n        elif isinstance(obj, list) and obj:\n            new_path = f\"{path}[0]\"\n            paths.append(new_path)\n            paths.extend(DataOperationsComponent.extract_all_paths(obj[0], new_path))\n        return paths\n\n    @staticmethod\n    def remove_keys_recursive(obj, keys_to_remove):\n        if isinstance(obj, dict):\n            return {\n                k: DataOperationsComponent.remove_keys_recursive(v, keys_to_remove)\n                for k, v in obj.items()\n                if k not in keys_to_remove\n            }\n        if isinstance(obj, list):\n            return [DataOperationsComponent.remove_keys_recursive(item, keys_to_remove) for item in obj]\n        return obj\n\n    @staticmethod\n    def rename_keys_recursive(obj, rename_map):\n        if isinstance(obj, dict):\n            return {\n                rename_map.get(k, k): DataOperationsComponent.rename_keys_recursive(v, rename_map)\n                for k, v in obj.items()\n            }\n        if isinstance(obj, list):\n            return [DataOperationsComponent.rename_keys_recursive(item, rename_map) for item in obj]\n        return obj\n\n    inputs = [\n        DataInput(name=\"data\", display_name=\"JSON\", info=\"Data object to filter.\", required=True, is_list=True),\n        SortableListInput(\n            name=\"operations\",\n            display_name=\"Operations\",\n            placeholder=\"Select Operation\",\n            info=\"List of operations to perform on the data.\",\n            options=[\n                {\"name\": \"Select Keys\", \"icon\": \"lasso-select\"},\n                {\"name\": \"Literal Eval\", \"icon\": \"braces\"},\n                {\"name\": \"Combine\", \"icon\": \"merge\"},\n                {\"name\": \"Append or Update\", \"icon\": \"circle-plus\"},\n                {\"name\": \"Remove Keys\", \"icon\": \"eraser\"},\n                {\"name\": \"Rename Keys\", \"icon\": \"pencil-line\"},\n                {\"name\": \"Path Selection\", \"icon\": \"mouse-pointer\"},\n                {\"name\": \"JQ Expression\", \"icon\": \"terminal\"},\n            ],\n            real_time_refresh=True,\n            limit=1,\n        ),\n        # select keys inputs\n        MessageTextInput(\n            name=\"select_keys_input\",\n            display_name=\"Select Keys\",\n            info=\"List of keys to select from the data. Only top-level keys can be selected.\",\n            show=False,\n            is_list=True,\n            value=[],\n        ),\n        # update/ Append data inputs\n        DictInput(\n            name=\"append_update_data\",\n            display_name=\"Append or Update\",\n            info=\"Data to append or update the existing data with. Only top-level keys are checked.\",\n            show=False,\n            value={\"key\": \"value\"},\n            is_list=True,\n        ),\n        # remove keys inputs\n        MessageTextInput(\n            name=\"remove_keys_input\",\n            display_name=\"Remove Keys\",\n            info=\"List of keys to remove from the data.\",\n            show=False,\n            is_list=True,\n            value=[],\n        ),\n        # rename keys inputs\n        DictInput(\n            name=\"rename_keys_input\",\n            display_name=\"Rename Keys\",\n            info=\"List of keys to rename in the data.\",\n            show=False,\n            is_list=True,\n            value={\"old_key\": \"new_key\"},\n        ),\n        MultilineInput(\n            name=\"mapped_json_display\",\n            display_name=\"JSON to Map\",\n            info=\"Paste or preview your JSON here to explore its structure and select a path for extraction.\",\n            required=False,\n            refresh_button=True,\n            real_time_refresh=True,\n            placeholder=\"Add a JSON example.\",\n            show=False,\n        ),\n        DropdownInput(\n            name=\"selected_key\",\n            display_name=\"Select Path\",\n            options=[],\n            required=False,\n            dynamic=True,\n            show=False,\n            value=None,\n        ),\n        MessageTextInput(\n            name=\"query\",\n            display_name=\"JQ Expression\",\n            info=\"JSON Query to filter the data. Used by Parse JSON operation.\",\n            placeholder=\"e.g., .properties.id\",\n            show=False,\n        ),\n    ]\n\n    # Default values for operation fields when clearing (match input definitions)\n    OPERATION_FIELD_DEFAULTS: dict[str, Any] = {\n        \"select_keys_input\": [],\n        \"append_update_data\": {\"key\": \"value\"},\n        \"remove_keys_input\": [],\n        \"rename_keys_input\": {\"old_key\": \"new_key\"},\n        \"mapped_json_display\": \"\",\n        \"selected_key\": None,\n        \"query\": \"\",\n    }\n\n    outputs = [\n        Output(display_name=\"JSON\", name=\"data_output\", method=\"as_data\"),\n    ]\n\n    # Helper methods for data operations\n    def get_data_dict(self) -> dict:\n        \"\"\"Extract data dictionary from Data object.\"\"\"\n        data = self.data[0] if isinstance(self.data, list) and len(self.data) == 1 else self.data\n        return data.model_dump()\n\n    def json_query(self) -> Data:\n        import json\n\n        try:\n            import jq\n        except ImportError:\n            msg = \"jq is required for JQ Expression. Install with: pip install jq\"\n            raise ImportError(msg) from None\n\n        if not self.query or not self.query.strip():\n            msg = \"JSON Query is required and cannot be blank.\"\n            raise ValueError(msg)\n        raw_data = self.get_data_dict()\n        try:\n            input_str = json.dumps(raw_data)\n            repaired = repair_json(input_str)\n            data_json = json.loads(repaired)\n            jq_input = data_json[\"data\"] if isinstance(data_json, dict) and \"data\" in data_json else data_json\n            validate_jq_program(self.query)\n            results = jq.compile(self.query).input(jq_input).all()\n            if not results:\n                msg = \"No result from JSON query.\"\n                raise ValueError(msg)\n            result = results[0] if len(results) == 1 else results\n            if result is None or result == \"None\":\n                msg = \"JSON query returned null/None. Check if the path exists in your data.\"\n                raise ValueError(msg)\n            if isinstance(result, dict):\n                return Data(data=result)\n            return Data(data={\"result\": result})\n        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as e:\n            logger.error(f\"JSON Query failed: {e}\")\n            msg = f\"JSON Query error: {e}\"\n            raise ValueError(msg) from e\n\n    def get_normalized_data(self) -> dict:\n        \"\"\"Get normalized data dictionary, handling the 'data' key if present.\"\"\"\n        data_dict = self.get_data_dict()\n        return data_dict.get(\"data\", data_dict)\n\n    def data_is_list(self) -> bool:\n        \"\"\"Check if data contains multiple items.\"\"\"\n        return isinstance(self.data, list) and len(self.data) > 1\n\n    def validate_single_data(self, operation: str) -> None:\n        \"\"\"Validate that the operation is being performed on a single data object.\"\"\"\n        if self.data_is_list():\n            msg = f\"{operation} operation is not supported for multiple data objects.\"\n            raise ValueError(msg)\n\n    def validate_data_edges(self, operation: str) -> None:\n        \"\"\"Fail when several JSON edges feed an operation that takes one input.\n\n        A node keeps its edges when its operation changes, and for every operation but Combine the\n        ``data`` field takes one edge, so the graph would pass only the last edge's data. Count the\n        edges instead of trusting the value.\n        \"\"\"\n        vertex = getattr(self, \"_vertex\", None)\n        if vertex is None:\n            return\n        if sum(1 for edge in vertex.incoming_edges if edge.target_param == \"data\") > 1:\n            msg = (\n                f\"{operation} operation is not supported for multiple data objects. \"\n                \"Connect one JSON input, or use Combine.\"\n            )\n            raise ValueError(msg)\n\n    def operation_exception(self, operations: list[str]) -> None:\n        \"\"\"Raise exception for incompatible operations.\"\"\"\n        msg = f\"{operations} operations are not supported in combination with each other.\"\n        raise ValueError(msg)\n\n    # Data transformation operations\n    def select_keys(self, *, evaluate: bool | None = None) -> Data:\n        \"\"\"Select specific keys from the data dictionary.\"\"\"\n        self.validate_single_data(\"Select Keys\")\n        data_dict = self.get_normalized_data()\n        filter_criteria: list[str] = self.select_keys_input\n\n        # Filter the data\n        # Only a dict can be unwrapped into Data; any other value keeps its key.\n        if filter_criteria == [\"data\"] and isinstance(data_dict.get(\"data\"), dict):\n            filtered = data_dict[\"data\"]\n        else:\n            if not all(key in data_dict for key in filter_criteria):\n                msg = f\"Select key not found in data. Available keys: {list(data_dict.keys())}\"\n                raise ValueError(msg)\n            filtered = {key: value for key, value in data_dict.items() if key in filter_criteria}\n\n        # Create a new Data object with the filtered data\n        if evaluate:\n            filtered = self.recursive_eval(filtered)\n\n        # Return a new Data object with the filtered data directly in the data attribute\n        return Data(data=filtered)\n\n    def remove_keys(self) -> Data:\n        \"\"\"Remove specified keys from the data dictionary, recursively.\"\"\"\n        self.validate_single_data(\"Remove Keys\")\n        data_dict = self.get_normalized_data()\n        remove_keys_input: list[str] = self.remove_keys_input\n\n        filtered = DataOperationsComponent.remove_keys_recursive(data_dict, set(remove_keys_input))\n        return Data(data=filtered)\n\n    def rename_keys(self) -> Data:\n        \"\"\"Rename keys in the data dictionary, recursively.\"\"\"\n        self.validate_single_data(\"Rename Keys\")\n        data_dict = self.get_normalized_data()\n        rename_keys_input: dict[str, str] = self.rename_keys_input\n\n        renamed = DataOperationsComponent.rename_keys_recursive(data_dict, rename_keys_input)\n        return Data(data=renamed)\n\n    def recursive_eval(self, data: Any) -> Any:\n        \"\"\"Recursively evaluate string values in a dictionary or list.\n\n        If the value is a string that can be evaluated, it will be evaluated.\n        Otherwise, the original value is returned.\n        \"\"\"\n        if isinstance(data, dict):\n            return {k: self.recursive_eval(v) for k, v in data.items()}\n        if isinstance(data, list):\n            return [self.recursive_eval(item) for item in data]\n        if isinstance(data, str):\n            try:\n                # Only attempt to evaluate strings that look like Python literals\n                if (\n                    data.strip().startswith((\"{\", \"[\", \"(\", \"'\", '\"'))\n                    or data.strip().lower() in (\"true\", \"false\", \"none\")\n                    or data.strip().replace(\".\", \"\").isdigit()\n                ):\n                    return ast.literal_eval(data)\n                # return data\n            except (ValueError, SyntaxError, TypeError, MemoryError):\n                # If evaluation fails for any reason, return the original string\n                return data\n            else:\n                return data\n        return data\n\n    def evaluate_data(self) -> Data:\n        \"\"\"Evaluate string values in the data dictionary.\"\"\"\n        self.validate_single_data(\"Literal Eval\")\n        logger.info(\"evaluating data\")\n        return Data(**self.recursive_eval(self.get_data_dict()))\n\n    def combine_data(self, *, evaluate: bool | None = None) -> Data:\n        \"\"\"Combine multiple data objects into one.\"\"\"\n        logger.info(\"combining data\")\n        if not self.data_is_list():\n            return self.data[0] if self.data else Data(data={})\n\n        if len(self.data) == 1:\n            msg = \"Combine operation requires multiple data inputs.\"\n            raise ValueError(msg)\n\n        data_dicts = [data.model_dump().get(\"data\", data.model_dump()) for data in self.data]\n        combined_data = {}\n\n        for data_dict in data_dicts:\n            for key, value in data_dict.items():\n                if key not in combined_data:\n                    combined_data[key] = value\n                elif isinstance(combined_data[key], list):\n                    if isinstance(value, list):\n                        combined_data[key].extend(value)\n                    else:\n                        combined_data[key].append(value)\n                else:\n                    # If current value is not a list, convert it to list and add new value\n                    combined_data[key] = (\n                        [combined_data[key], value] if not isinstance(value, list) else [combined_data[key], *value]\n                    )\n\n        if evaluate:\n            combined_data = self.recursive_eval(combined_data)\n\n        return Data(data=combined_data)\n\n    def append_update(self) -> Data:\n        \"\"\"Append or Update with new key-value pairs.\"\"\"\n        self.validate_single_data(\"Append or Update\")\n        data_filtered = self.get_normalized_data()\n\n        for key, value in self.append_update_data.items():\n            data_filtered[key] = value\n\n        return Data(data=data_filtered)\n\n    @staticmethod\n    def _set_data_list_flag(template: dict, action: str) -> None:\n        \"\"\"Let the JSON input take several edges only for operations that consume a list (Combine).\n\n        The serialized template stores ``Input.is_list`` under ``list``; the canvas and the graph read\n        that key to decide whether ``data`` takes many edges. Drop any ``is_list`` an earlier save left.\n        \"\"\"\n        template[\"data\"][\"list\"] = ACTION_CONFIG[action][\"is_list\"]\n        template[\"data\"].pop(\"is_list\", None)\n\n    # Configuration and execution methods\n    def update_build_config(self, build_config: dotdict, field_value: Any, field_name: str | None = None) -> dotdict:\n        if field_name == \"operations\":\n            build_config[\"operations\"][\"value\"] = field_value\n            # Mirror Text Operations: first hide all operation-specific fields and clear their values\n            for field in self.ALL_OPERATION_FIELDS:\n                if field in build_config:\n                    build_config[field][\"show\"] = False\n                    if field in self.OPERATION_FIELD_DEFAULTS:\n                        build_config[field][\"value\"] = self.OPERATION_FIELD_DEFAULTS[field]\n\n            selected_actions = [\n                action[\"name\"] for action in (field_value or []) if isinstance(action, dict) and \"name\" in action\n            ]\n            if len(selected_actions) == 1 and selected_actions[0] in ACTION_CONFIG:\n                action = selected_actions[0]\n                config = ACTION_CONFIG[action]\n                self._set_data_list_flag(build_config, action)\n                logger.info(config[\"log_msg\"])\n                return set_current_fields(\n                    build_config=build_config,\n                    action_fields=self.actions_data,\n                    selected_action=action,\n                    default_fields=[\"operations\", \"data\"],\n                    func=set_field_display,\n                )\n            return build_config\n\n        if field_name == \"mapped_json_display\":\n            try:\n                parsed_json = json.loads(field_value)\n                keys = DataOperationsComponent.extract_all_paths(parsed_json)\n                build_config[\"selected_key\"][\"options\"] = self._keep_saved_path(\n                    keys, build_config[\"selected_key\"].get(\"value\"), parsed_json\n                )\n                build_config[\"selected_key\"][\"show\"] = True\n            except (json.JSONDecodeError, TypeError, ValueError) as e:\n                logger.error(f\"Error parsing mapped JSON: {e}\")\n                build_config[\"selected_key\"][\"show\"] = False\n\n        return build_config\n\n    async def update_frontend_node(self, new_frontend_node: dict, current_frontend_node: dict) -> dict:\n        \"\"\"Keep the saved operation's fields visible when the node is updated.\n\n        The rebuilt template carries class-default ``show`` flags, which the generic merge does not\n        restore, so visibility is re-derived here from the saved operation without touching saved values.\n        \"\"\"\n        await super().update_frontend_node(new_frontend_node, current_frontend_node)\n\n        template = new_frontend_node.get(\"template\", {})\n        operations_value = template.get(\"operations\", {}).get(\"value\") or []\n        selected_actions = [\n            action[\"name\"]\n            for action in (operations_value if isinstance(operations_value, list) else [])\n            if isinstance(action, dict) and \"name\" in action\n        ]\n        action = selected_actions[0] if len(selected_actions) == 1 else None\n        if action not in ACTION_CONFIG:\n            action = None\n\n        # Re-apply visibility. Unlike update_build_config, keep saved values.\n        visible_fields = self.actions_data.get(action, []) if action else []\n        for field in self.ALL_OPERATION_FIELDS:\n            if field in template:\n                template[field][\"show\"] = field in visible_fields\n        if action and \"data\" in template:\n            self._set_data_list_flag(template, action)\n\n        # The merge restores only values, so rebuild Path Selection's dropdown from the saved JSON.\n        if action == \"Path Selection\" and \"selected_key\" in template:\n            mapped_json = template.get(\"mapped_json_display\", {}).get(\"value\")\n            if mapped_json:\n                try:\n                    parsed_json = json.loads(mapped_json)\n                    template[\"selected_key\"][\"options\"] = self._keep_saved_path(\n                        self.extract_all_paths(parsed_json), template[\"selected_key\"].get(\"value\"), parsed_json\n                    )\n                except (json.JSONDecodeError, TypeError, ValueError, RecursionError) as e:\n                    logger.warning(f\"Error parsing saved mapped JSON: {e}\")\n                    template[\"selected_key\"][\"show\"] = False\n\n        return new_frontend_node\n\n    def json_path(self) -> Data:\n        try:\n            import jq\n        except ImportError:\n            msg = \"jq is required for Path Selection. Install with: pip install jq\"\n            raise ImportError(msg) from None\n\n        try:\n            if not self.data or not self.selected_key:\n                msg = \"Missing input data or selected key.\"\n                raise ValueError(msg)\n            input_payload = self.data[0].data if isinstance(self.data, list) else self.data.data\n            validate_jq_program(self.selected_key)\n            compiled = jq.compile(self.selected_key)\n            result = compiled.input(input_payload).first()\n            if isinstance(result, dict):\n                return Data(data=result)\n            return Data(data={\"result\": result})\n        except (ValueError, TypeError, KeyError) as e:\n            self.status = f\"Error: {e!s}\"\n            self.log(self.status)\n            return Data(data={\"error\": str(e)})\n\n    def as_data(self) -> Data:\n        if not hasattr(self, \"operations\") or not self.operations:\n            return Data(data={})\n\n        selected_actions = [action[\"name\"] for action in self.operations]\n        logger.info(f\"selected_actions: {selected_actions}\")\n        if len(selected_actions) != 1:\n            return Data(data={})\n\n        action_map: dict[str, Callable[[], Data]] = {\n            \"Select Keys\": self.select_keys,\n            \"Literal Eval\": self.evaluate_data,\n            \"Combine\": self.combine_data,\n            \"Append or Update\": self.append_update,\n            \"Remove Keys\": self.remove_keys,\n            \"Rename Keys\": self.rename_keys,\n            \"Path Selection\": self.json_path,\n            \"JQ Expression\": self.json_query,\n        }\n        action_name = selected_actions[0]\n        handler: Callable[[], Data] | None = action_map.get(action_name)\n        if handler is None:\n            # Fail fast instead of silently returning empty data. Persisted flows\n            # may still reference a removed operation (e.g. \"Filter Values\").\n            msg = (\n                f\"The '{action_name}' operation is no longer supported by the JSON Operations component. \"\n                \"Update this flow to use the Operations component.\"\n            )\n            raise ValueError(msg)\n        if action_name != \"Combine\":\n            self.validate_data_edges(action_name)\n        try:\n            return handler()\n        except Exception as e:\n            logger.error(f\"Error executing {action_name}: {e!s}\")\n            raise\n"
-              },
-              "data": {
-                "_input_type": "JSONInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "JSON",
-                "dynamic": false,
-                "info": "Data object to filter.",
-                "input_types": [
-                  "Data",
-                  "JSON"
-                ],
-                "list": true,
-                "list_add_label": "Add More",
-                "name": "data",
-                "override_skip": false,
-                "placeholder": "",
-                "required": true,
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_input": true,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "other",
-                "value": ""
-              },
-              "mapped_json_display": {
-                "_input_type": "MultilineInput",
-                "advanced": false,
-                "ai_enabled": false,
-                "api_editable": false,
-                "copy_field": false,
-                "display_name": "JSON to Map",
-                "dynamic": false,
-                "info": "Paste or preview your JSON here to explore its structure and select a path for extraction.",
-                "input_types": [
-                  "Message"
-                ],
-                "list": false,
-                "list_add_label": "Add More",
-                "load_from_db": false,
-                "multiline": true,
-                "name": "mapped_json_display",
-                "override_skip": false,
-                "password": false,
-                "placeholder": "Add a JSON example.",
-                "real_time_refresh": true,
-                "refresh_button": true,
-                "required": false,
-                "show": false,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_input": true,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "str",
-                "value": ""
-              },
-              "operations": {
-                "_input_type": "SortableListInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "Operations",
-                "dynamic": false,
-                "info": "List of operations to perform on the data.",
-                "limit": 1,
-                "name": "operations",
-                "options": [
-                  {
-                    "icon": "lasso-select",
-                    "name": "Select Keys"
-                  },
-                  {
-                    "icon": "braces",
-                    "name": "Literal Eval"
-                  },
-                  {
-                    "icon": "merge",
-                    "name": "Combine"
-                  },
-                  {
-                    "icon": "circle-plus",
-                    "name": "Append or Update"
-                  },
-                  {
-                    "icon": "eraser",
-                    "name": "Remove Keys"
-                  },
-                  {
-                    "icon": "pencil-line",
-                    "name": "Rename Keys"
-                  },
-                  {
-                    "icon": "mouse-pointer",
-                    "name": "Path Selection"
-                  },
-                  {
-                    "icon": "terminal",
-                    "name": "JQ Expression"
-                  }
-                ],
-                "override_skip": false,
-                "placeholder": "Select Operation",
-                "real_time_refresh": true,
-                "required": false,
-                "search_category": [],
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "sortableList",
-                "value": [
-                  {
-                    "name": "JQ Expression",
-                    "icon": "terminal"
-                  }
-                ]
-              },
-              "query": {
-                "_input_type": "MessageTextInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "JQ Expression",
-                "dynamic": false,
-                "info": "JSON Query to filter the data. Used by Parse JSON operation.",
-                "input_types": [
-                  "Message"
-                ],
-                "list": false,
-                "list_add_label": "Add More",
-                "load_from_db": false,
-                "name": "query",
-                "override_skip": false,
-                "placeholder": "e.g., .properties.id",
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_input": true,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "str",
-                "value": "{q: (.text // \"\")}"
-              },
-              "remove_keys_input": {
-                "_input_type": "MessageTextInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "Remove Keys",
-                "dynamic": false,
-                "info": "List of keys to remove from the data.",
-                "input_types": [
-                  "Message"
-                ],
-                "list": true,
-                "list_add_label": "Add More",
-                "load_from_db": false,
-                "name": "remove_keys_input",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": false,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_input": true,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "str",
-                "value": []
-              },
-              "rename_keys_input": {
-                "_input_type": "DictInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "Rename Keys",
-                "dynamic": false,
-                "info": "List of keys to rename in the data.",
-                "list": true,
-                "list_add_label": "Add More",
-                "name": "rename_keys_input",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": false,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_input": true,
-                "track_in_telemetry": false,
-                "type": "dict",
-                "value": {
-                  "old_key": "new_key"
-                }
-              },
-              "select_keys_input": {
-                "_input_type": "MessageTextInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "Select Keys",
-                "dynamic": false,
-                "info": "List of keys to select from the data. Only top-level keys can be selected.",
-                "input_types": [
-                  "Message"
-                ],
-                "list": true,
-                "list_add_label": "Add More",
-                "load_from_db": false,
-                "name": "select_keys_input",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": false,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_input": true,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "str",
-                "value": []
-              },
-              "selected_key": {
-                "_input_type": "DropdownInput",
-                "advanced": false,
-                "api_editable": false,
-                "combobox": false,
-                "dialog_inputs": {},
-                "display_name": "Select Path",
-                "dynamic": true,
-                "external_options": {},
-                "info": "",
-                "name": "selected_key",
-                "options": [],
-                "options_metadata": [],
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": false,
-                "title_case": false,
-                "toggle": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": true,
-                "type": "str"
-              }
-            },
-            "tool_mode": false,
-            "lf_version": "1.14.1"
-          },
-          "type": "DataOperations",
-          "id": "DataOperations-ShQ02",
-          "display_name": "Build Search Query",
-          "description": "Send only the topic as a search parameter.",
-          "selected_output": "data_output"
-        }
-      },
-      {
-        "id": "APIRequest-ShQ03",
-        "type": "genericNode",
-        "position": {
-          "x": 1170,
-          "y": 0
-        },
-        "selected": false,
-        "dragging": false,
-        "data": {
-          "node": {
-            "base_classes": [
-              "JSON"
-            ],
-            "beta": false,
-            "conditional_paths": [],
-            "custom_fields": {},
-            "description": "Search public Hacker News stories from the last 30 days.",
-            "display_name": "Search Scrollhound",
-            "documentation": "https://docs.langflow.org/api-request",
-            "edited": false,
-            "field_order": [
-              "url_input",
-              "curl_input",
-              "method",
-              "mode",
-              "query_params",
-              "body",
-              "headers",
-              "timeout",
-              "follow_redirects",
-              "save_to_file",
-              "include_httpx_metadata"
-            ],
-            "frozen": false,
-            "icon": "Globe",
-            "legacy": false,
-            "metadata": {
-              "code_hash": "50cfd7db4de3",
-              "component_class_name": "APIRequestComponent",
-              "dependencies": {
-                "dependencies": [
-                  {
-                    "name": "aiofiles",
-                    "version": "24.1.0"
-                  },
-                  {
-                    "name": "httpx",
-                    "version": "0.28.1"
-                  },
-                  {
-                    "name": "validators",
-                    "version": "0.35.0"
-                  },
-                  {
-                    "name": "lfx",
-                    "version": null
-                  }
-                ],
-                "total_dependencies": 4
-              },
-              "module": "lfx.components.data_source.api_request.APIRequestComponent"
-            },
-            "minimized": false,
-            "output_types": [],
-            "outputs": [
-              {
-                "allows_loop": false,
-                "cache": true,
-                "display_name": "API Response",
-                "group_outputs": false,
-                "method": "make_api_request",
-                "name": "data",
-                "selected": "JSON",
-                "tool_mode": true,
-                "types": [
-                  "JSON"
-                ],
-                "value": "__UNDEFINED__"
-              }
-            ],
-            "pinned": false,
-            "template": {
-              "_type": "Component",
-              "body": {
-                "_input_type": "TableInput",
-                "advanced": true,
-                "api_editable": false,
-                "display_name": "Body",
-                "dynamic": false,
-                "info": "The body to send with the request as a dictionary (for POST, PATCH, PUT).",
-                "input_types": [
-                  "Data",
-                  "JSON"
-                ],
-                "is_list": true,
-                "list_add_label": "Add More",
-                "name": "body",
-                "override_skip": false,
-                "placeholder": "",
-                "real_time_refresh": true,
-                "required": false,
-                "show": true,
-                "table_icon": "Table",
-                "table_schema": [
-                  {
-                    "description": "Parameter name",
-                    "display_name": "Key",
-                    "name": "key",
-                    "type": "str"
-                  },
-                  {
-                    "description": "Parameter value",
-                    "display_name": "Value",
-                    "load_from_db": true,
-                    "name": "value"
-                  }
-                ],
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "trigger_icon": "Table",
-                "trigger_text": "Open table",
-                "type": "table",
-                "value": []
-              },
-              "code": {
-                "advanced": true,
-                "api_editable": false,
-                "dynamic": true,
-                "fileTypes": [],
-                "file_path": "",
-                "info": "",
-                "list": false,
-                "load_from_db": false,
-                "multiline": true,
-                "name": "code",
-                "password": false,
-                "placeholder": "",
-                "required": true,
-                "show": true,
-                "title_case": false,
-                "type": "code",
-                "value": "import json\nimport re\nimport tempfile\nfrom datetime import datetime, timezone\nfrom pathlib import Path\nfrom typing import Any\nfrom urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse\n\nimport aiofiles\nimport aiofiles.os as aiofiles_os\nimport httpx\nimport validators\n\nfrom lfx.base.curl.parse import parse_context\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.inputs.inputs import TabInput\nfrom lfx.io import (\n    BoolInput,\n    DataInput,\n    DropdownInput,\n    IntInput,\n    MessageTextInput,\n    MultilineInput,\n    Output,\n    TableInput,\n)\nfrom lfx.schema.data import Data\nfrom lfx.schema.dotdict import dotdict\nfrom lfx.utils.component_utils import set_current_fields, set_field_advanced, set_field_display\nfrom lfx.utils.secrets import is_credential_header_name, unwrap_secret_value\n\n# SSRF Protection imports - for preventing Server-Side Request Forgery attacks\nfrom lfx.utils.ssrf_protection import (\n    SSRFProtectionError,\n    is_ssrf_protection_enabled,\n    validate_and_resolve_url,\n)\nfrom lfx.utils.ssrf_transport import create_ssrf_protected_client, pin_host_for_url\n\n# Define fields for each mode\nMODE_FIELDS = {\n    \"URL\": [\n        \"url_input\",\n        \"method\",\n    ],\n    \"cURL\": [\"curl_input\"],\n}\n\n# Fields that should always be visible\nDEFAULT_FIELDS = [\"mode\"]\n\n# HTTP redirect status codes (RFC 9110).\nHTTP_MOVED_PERMANENTLY = 301\nHTTP_FOUND = 302\nHTTP_SEE_OTHER = 303\nHTTP_TEMPORARY_REDIRECT = 307\nHTTP_PERMANENT_REDIRECT = 308\n\n# Maximum number of redirects to follow when re-validating each hop (matches httpx's default).\nMAX_REDIRECTS = 20\n\n# HTTP status codes that represent a redirect carrying a Location header.\nREDIRECT_STATUS_CODES = frozenset(\n    {\n        HTTP_MOVED_PERMANENTLY,\n        HTTP_FOUND,\n        HTTP_SEE_OTHER,\n        HTTP_TEMPORARY_REDIRECT,\n        HTTP_PERMANENT_REDIRECT,\n    }\n)\n\n# Default ports per scheme, used to compare redirect origins.\nDEFAULT_SCHEME_PORTS = {\"http\": 80, \"https\": 443}\n\n\ndef _literal_row(key: str, value: object) -> dict:\n    \"\"\"A table row filled from a cURL command, marked literal like a value typed in the editor.\n\n    The value column can name a global variable; an unmarked row whose text matched one\n    would be swapped for that variable's value at run time.\n    \"\"\"\n    return {\"key\": key, \"value\": value, \"__load_from_db_fields\": {\"value\": False}}\n\n\nclass APIRequestComponent(Component):\n    display_name = \"API Request\"\n    description = \"Make HTTP requests using URL or cURL commands.\"\n    documentation: str = \"https://docs.langflow.org/api-request\"\n    icon = \"Globe\"\n    name = \"APIRequest\"\n\n    inputs = [\n        MessageTextInput(\n            name=\"url_input\",\n            display_name=\"URL\",\n            info=\"Enter the URL for the request.\",\n            advanced=False,\n            tool_mode=True,\n        ),\n        MultilineInput(\n            name=\"curl_input\",\n            display_name=\"cURL\",\n            info=(\n                \"Paste a curl command to populate the fields. \"\n                \"This will fill in the dictionary fields for headers and body.\"\n            ),\n            real_time_refresh=True,\n            tool_mode=True,\n            advanced=True,\n            show=False,\n        ),\n        DropdownInput(\n            name=\"method\",\n            display_name=\"Method\",\n            options=[\"GET\", \"POST\", \"PATCH\", \"PUT\", \"DELETE\"],\n            value=\"GET\",\n            info=\"The HTTP method to use.\",\n            real_time_refresh=True,\n        ),\n        TabInput(\n            name=\"mode\",\n            display_name=\"Mode\",\n            options=[\"URL\", \"cURL\"],\n            value=\"URL\",\n            info=\"Enable cURL mode to populate fields from a cURL command.\",\n            real_time_refresh=True,\n        ),\n        DataInput(\n            name=\"query_params\",\n            display_name=\"Query Parameters\",\n            info=\"The query parameters to append to the URL.\",\n            advanced=True,\n        ),\n        TableInput(\n            name=\"body\",\n            display_name=\"Body\",\n            info=\"The body to send with the request as a dictionary (for POST, PATCH, PUT).\",\n            table_schema=[\n                {\n                    \"name\": \"key\",\n                    \"display_name\": \"Key\",\n                    \"type\": \"str\",\n                    \"description\": \"Parameter name\",\n                },\n                {\n                    \"name\": \"value\",\n                    \"display_name\": \"Value\",\n                    \"description\": \"Parameter value\",\n                    # Lets a row bind this cell to a global variable instead of holding the\n                    # literal. Packaging then keeps the variable name and declares it, so a\n                    # deploy is refused until the target has it. Rows default to off.\n                    \"load_from_db\": True,\n                },\n            ],\n            value=[],\n            input_types=[\"Data\", \"JSON\"],\n            advanced=True,\n            real_time_refresh=True,\n        ),\n        TableInput(\n            name=\"headers\",\n            display_name=\"Headers\",\n            info=\"The headers to send with the request\",\n            table_schema=[\n                {\n                    \"name\": \"key\",\n                    \"display_name\": \"Header\",\n                    \"type\": \"str\",\n                    \"description\": \"Header name\",\n                },\n                {\n                    \"name\": \"value\",\n                    \"display_name\": \"Value\",\n                    \"type\": \"str\",\n                    \"description\": \"Header value\",\n                    # Lets a row bind this cell to a global variable instead of holding the\n                    # literal. Packaging then keeps the variable name and declares it, so a\n                    # deploy is refused until the target has it. Rows default to off.\n                    \"load_from_db\": True,\n                },\n            ],\n            # Marked literal: a plain value is name-shaped, and an unmarked row would be read as a\n            # variable reference wherever no owner manifest exists (serving re-deriving a deploy).\n            value=[{\"key\": \"User-Agent\", \"value\": \"Langflow/1.0\", \"__load_from_db_fields\": {\"value\": False}}],\n            advanced=True,\n            input_types=[\"Data\", \"JSON\"],\n            real_time_refresh=True,\n        ),\n        IntInput(\n            name=\"timeout\",\n            display_name=\"Timeout\",\n            value=30,\n            info=\"The timeout to use for the request.\",\n            advanced=True,\n        ),\n        BoolInput(\n            name=\"follow_redirects\",\n            display_name=\"Follow Redirects\",\n            value=False,\n            info=(\n                \"Whether to follow HTTP redirects. \"\n                \"WARNING: Enabling redirects may allow SSRF bypass attacks where a public URL \"\n                \"redirects to internal resources. Only enable if you trust the target server. \"\n                \"See OWASP SSRF Prevention Cheat Sheet for details.\"\n            ),\n            advanced=True,\n        ),\n        BoolInput(\n            name=\"save_to_file\",\n            display_name=\"Save to File\",\n            value=False,\n            info=\"Save the API response to a temporary file\",\n            advanced=True,\n        ),\n        BoolInput(\n            name=\"include_httpx_metadata\",\n            display_name=\"Include HTTPx Metadata\",\n            value=False,\n            info=(\n                \"Include properties such as headers, status_code, response_headers, \"\n                \"and redirection_history in the output.\"\n            ),\n            advanced=True,\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"API Response\", name=\"data\", method=\"make_api_request\"),\n    ]\n\n    def _parse_json_value(self, value: Any) -> Any:\n        \"\"\"Parse a value that might be a JSON string.\"\"\"\n        if not isinstance(value, str):\n            return value\n\n        try:\n            parsed = json.loads(value)\n        except json.JSONDecodeError:\n            return value\n        else:\n            return parsed\n\n    def _process_body(self, body: Any) -> dict:\n        \"\"\"Process the body input into a valid dictionary.\"\"\"\n        if body is None:\n            return {}\n        if hasattr(body, \"data\"):\n            body = body.data\n        if isinstance(body, dict):\n            return self._process_dict_body(body)\n        if isinstance(body, str):\n            return self._process_string_body(body)\n        if isinstance(body, list):\n            return self._process_list_body(body)\n        return {}\n\n    def _process_dict_body(self, body: dict) -> dict:\n        \"\"\"Process dictionary body by parsing JSON values.\"\"\"\n        return {k: self._parse_json_value(v) for k, v in body.items()}\n\n    def _process_string_body(self, body: str) -> dict:\n        \"\"\"Process string body by attempting JSON parse.\"\"\"\n        try:\n            return self._process_body(json.loads(body))\n        except json.JSONDecodeError:\n            return {\"data\": body}\n\n    def _process_list_body(self, body: list) -> dict:\n        \"\"\"Process list body by converting to key-value dictionary.\"\"\"\n        processed_dict = {}\n        try:\n            for item in body:\n                # Unwrap Data objects\n                current_item = item\n                if hasattr(item, \"data\"):\n                    unwrapped_data = item.data\n                    # If the unwrapped data is a dict but not key-value format, use it directly\n                    if isinstance(unwrapped_data, dict) and not self._is_valid_key_value_item(unwrapped_data):\n                        return unwrapped_data\n                    current_item = unwrapped_data\n                if not self._is_valid_key_value_item(current_item):\n                    continue\n                key = current_item[\"key\"]\n                value = self._parse_json_value(current_item[\"value\"])\n                processed_dict[key] = value\n        except (KeyError, TypeError, ValueError) as e:\n            self.log(f\"Failed to process body list: {e}\")\n            return {}\n        return processed_dict\n\n    def _is_valid_key_value_item(self, item: Any) -> bool:\n        \"\"\"Check if an item is a valid key-value dictionary.\"\"\"\n        return isinstance(item, dict) and \"key\" in item and \"value\" in item\n\n    def parse_curl(self, curl: str, build_config: dotdict) -> dotdict:\n        \"\"\"Parse a cURL command and update build configuration.\"\"\"\n        try:\n            parsed = parse_context(curl)\n\n            # Update basic configuration\n            url = parsed.url\n            # Normalize URL before setting it\n            url = self._normalize_url(url)\n\n            build_config[\"url_input\"][\"value\"] = url\n            build_config[\"method\"][\"value\"] = parsed.method.upper()\n\n            # Process headers\n            headers_list = [_literal_row(k, v) for k, v in parsed.headers.items()]\n            build_config[\"headers\"][\"value\"] = headers_list\n\n            # Process body data\n            if not parsed.data:\n                build_config[\"body\"][\"value\"] = []\n            elif parsed.data:\n                try:\n                    json_data = json.loads(parsed.data)\n                    if isinstance(json_data, dict):\n                        body_list = [\n                            _literal_row(k, json.dumps(v) if isinstance(v, dict | list) else str(v))\n                            for k, v in json_data.items()\n                        ]\n                        build_config[\"body\"][\"value\"] = body_list\n                    else:\n                        build_config[\"body\"][\"value\"] = [_literal_row(\"data\", json.dumps(json_data))]\n                except json.JSONDecodeError:\n                    build_config[\"body\"][\"value\"] = [_literal_row(\"data\", parsed.data)]\n\n        except Exception as exc:\n            msg = f\"Error parsing curl: {exc}\"\n            self.log(msg)\n            raise ValueError(msg) from exc\n\n        return build_config\n\n    def _normalize_url(self, url: str) -> str:\n        \"\"\"Normalize URL by adding https:// if no protocol is specified.\"\"\"\n        if not url or not isinstance(url, str):\n            msg = \"URL cannot be empty\"\n            raise ValueError(msg)\n\n        url = url.strip()\n        if url.startswith((\"http://\", \"https://\")):\n            return url\n        return f\"https://{url}\"\n\n    async def make_request(\n        self,\n        client: httpx.AsyncClient,\n        method: str,\n        url: str,\n        headers: dict | None = None,\n        body: Any = None,\n        timeout: int = 5,\n        *,\n        follow_redirects: bool = False,\n        save_to_file: bool = False,\n        include_httpx_metadata: bool = False,\n    ) -> Data:\n        method = method.upper()\n        if method not in {\"GET\", \"POST\", \"PATCH\", \"PUT\", \"DELETE\"}:\n            msg = f\"Unsupported method: {method}\"\n            raise ValueError(msg)\n\n        processed_body = self._process_body(body)\n        redirection_history = []\n\n        try:\n            # Prepare request parameters\n            request_params = {\n                \"method\": method,\n                \"url\": url,\n                \"headers\": headers,\n                \"timeout\": timeout,\n                \"follow_redirects\": follow_redirects,\n            }\n            # Only include body for methods that support it (GET must not have a body per HTTP spec)\n            if method in {\"POST\", \"PATCH\", \"PUT\", \"DELETE\"} and processed_body is not None:\n                request_params[\"json\"] = processed_body\n            response = await client.request(**request_params)\n\n            redirection_history = [\n                {\n                    \"url\": redirect.headers.get(\"Location\", str(redirect.url)),\n                    \"status_code\": redirect.status_code,\n                }\n                for redirect in response.history\n            ]\n\n            return await self._build_response_data(\n                response,\n                url,\n                headers,\n                redirection_history,\n                save_to_file=save_to_file,\n                include_httpx_metadata=include_httpx_metadata,\n            )\n        except (httpx.HTTPError, httpx.RequestError, httpx.TimeoutException) as exc:\n            self.log(f\"Error making request to {url}\")\n            return Data(\n                data={\n                    \"source\": url,\n                    \"headers\": headers,\n                    \"status_code\": 500,\n                    \"error\": str(exc),\n                    **({\"redirection_history\": redirection_history} if redirection_history else {}),\n                },\n            )\n\n    async def _build_response_data(\n        self,\n        response: httpx.Response,\n        source_url: str,\n        headers: dict | None,\n        redirection_history: list,\n        *,\n        save_to_file: bool = False,\n        include_httpx_metadata: bool = False,\n    ) -> Data:\n        \"\"\"Turn an httpx response into the component's ``Data`` output.\n\n        Shared by the standard request path (``make_request``) and the redirect\n        re-validation path (``_follow_redirects_with_validation``) so both produce\n        identical metadata, optional file saving, and body decoding.\n        \"\"\"\n        is_binary, file_path = await self._response_info(response, with_file_path=save_to_file)\n        response_headers = self._headers_to_dict(response.headers)\n\n        # Base metadata\n        metadata = {\n            \"source\": source_url,\n            \"status_code\": response.status_code,\n            \"response_headers\": response_headers,\n        }\n\n        if redirection_history:\n            metadata[\"redirection_history\"] = redirection_history\n\n        if save_to_file:\n            mode = \"wb\" if is_binary else \"w\"\n            encoding = response.encoding if mode == \"w\" else None\n            if file_path:\n                await aiofiles_os.makedirs(file_path.parent, exist_ok=True)\n                if is_binary:\n                    async with aiofiles.open(file_path, \"wb\") as f:\n                        await f.write(response.content)\n                        await f.flush()\n                else:\n                    async with aiofiles.open(file_path, \"w\", encoding=encoding) as f:\n                        await f.write(response.text)\n                        await f.flush()\n                metadata[\"file_path\"] = str(file_path)\n\n            if include_httpx_metadata:\n                metadata.update({\"headers\": headers})\n            return Data(data=metadata)\n\n        # Handle response content\n        if is_binary:\n            result = response.content\n        else:\n            try:\n                result = response.json()\n            except (json.JSONDecodeError, UnicodeDecodeError):\n                self.log(\"Failed to decode JSON response\")\n                result = response.text.encode(\"utf-8\")\n\n        metadata[\"result\"] = result\n\n        if include_httpx_metadata:\n            metadata.update({\"headers\": headers})\n\n        return Data(data=metadata)\n\n    def add_query_params(self, url: str, params: dict) -> str:\n        \"\"\"Add query parameters to URL efficiently.\"\"\"\n        if not params:\n            return url\n        url_parts = list(urlparse(url))\n        query = dict(parse_qsl(url_parts[4]))\n        query.update(params)\n        url_parts[4] = urlencode(query)\n        return urlunparse(url_parts)\n\n    def _headers_to_dict(self, headers: httpx.Headers) -> dict[str, str]:\n        \"\"\"Convert HTTP headers to a dictionary with lowercased keys.\"\"\"\n        return {k.lower(): v for k, v in headers.items()}\n\n    def _process_headers(self, headers: Any) -> dict:\n        \"\"\"Process the headers input into a valid dictionary.\"\"\"\n        if headers is None:\n            return {}\n        if isinstance(headers, dict):\n            return headers\n        if isinstance(headers, list):\n            return {item[\"key\"]: item[\"value\"] for item in headers if self._is_valid_key_value_item(item)}\n        return {}\n\n    async def make_api_request(self) -> Data:\n        \"\"\"Make HTTP request with SSRF protection and DNS pinning.\n\n        This method implements comprehensive SSRF (Server-Side Request Forgery) protection\n        using DNS pinning to prevent DNS rebinding attacks. The protection works by:\n        1. Validating the URL and resolving DNS during security check\n        2. Pinning the validated IP address\n        3. Forcing the HTTP client to use the pinned IP for the actual request\n        4. Ignoring any subsequent DNS changes (prevents rebinding attacks)\n\n        Returns:\n            Data: Response data from the HTTP request\n\n        Raises:\n            ValueError: If URL is invalid or blocked by SSRF protection\n        \"\"\"\n        # Extract request parameters\n        method = self.method\n        url = self.url_input.strip() if isinstance(self.url_input, str) else \"\"\n        headers = self.headers or {}\n        body = self.body or {}\n        timeout = self.timeout\n        follow_redirects = self.follow_redirects\n        save_to_file = self.save_to_file\n        include_httpx_metadata = self.include_httpx_metadata\n\n        # Security warning: HTTP redirects can bypass SSRF protection\n        # A public URL could redirect to an internal resource\n        if follow_redirects:\n            self.log(\n                \"Security Warning: HTTP redirects are enabled. This may allow SSRF bypass attacks \"\n                \"where a public URL redirects to internal resources (e.g., cloud metadata endpoints). \"\n                \"Only enable this if you trust the target server.\"\n            )\n\n        # Normalize URL (add https:// if no protocol specified)\n        url = self._normalize_url(url)\n\n        # Basic URL format validation\n        if not validators.url(url):\n            msg = f\"Invalid URL provided: {url}\"\n            raise ValueError(msg)\n\n        # ============================================================================\n        # SSRF Protection with DNS Pinning\n        # ============================================================================\n        # This prevents DNS rebinding attacks by:\n        # 1. Resolving DNS and validating IPs during security check\n        # 2. Pinning the validated IP address\n        # 3. Using a custom HTTP transport that forces use of the pinned IP\n        # 4. Ignoring any new DNS resolutions (prevents rebinding)\n        #\n        # Without DNS pinning, an attacker could:\n        # - First DNS lookup: returns public IP (passes validation)\n        # - Second DNS lookup: returns internal IP (bypasses protection)\n        # - Attack succeeds: accesses internal services\n        #\n        # With DNS pinning:\n        # - First DNS lookup: returns public IP (passes validation)\n        # - IP is pinned: \"example.com = 93.184.216.34\"\n        # - HTTP request: uses pinned IP directly (no new DNS lookup)\n        # - Attack fails: even if DNS changes, we use the validated IP\n        # ============================================================================\n\n        try:\n            # Validate URL and get validated IPs for DNS pinning\n            _validated_url, validated_ips = validate_and_resolve_url(url)\n\n            # Log DNS pinning information for security auditing\n            if validated_ips:\n                self.log(f\"SSRF Protection: Using DNS pinning with {len(validated_ips)} validated IP(s)\")\n\n        except SSRFProtectionError as e:\n            # SSRF protection blocked the request (private IP, internal network, etc.)\n            msg = f\"SSRF Protection: {e}\"\n            raise ValueError(msg) from e\n\n        # Process query parameters (from string or Data object)\n        if isinstance(self.query_params, str):\n            query_params = dict(parse_qsl(self.query_params))\n        else:\n            query_params = self.query_params.data if self.query_params else {}\n\n        # Process headers and body into proper format\n        # The loader reveals a bound cell, but a value set on the component directly can still be\n        # a SecretStr, which the HTTP client rejects. A null cell is left out, not sent empty.\n        headers = {k: unwrap_secret_value(v) for k, v in self._process_headers(headers).items() if v is not None}\n        body = {k: unwrap_secret_value(v) for k, v in self._process_body(body).items()}\n        url = self.add_query_params(url, query_params)\n\n        # ============================================================================\n        # Execute the request (re-validating any redirects when SSRF protection is on)\n        # ============================================================================\n        # When SSRF protection is enabled we must NOT let httpx auto-follow redirects:\n        # a validated public URL can redirect to an internal address (loopback, RFC1918,\n        # link-local / cloud metadata) that was never checked, bypassing both the initial\n        # validation and DNS pinning. Instead we follow redirects manually so every hop\n        # is re-validated with the same denylist + DNS pinning. When protection is\n        # disabled, we preserve the previous behavior and let httpx handle redirects.\n        if is_ssrf_protection_enabled() and follow_redirects:\n            result = await self._follow_redirects_with_validation(\n                method,\n                url,\n                headers,\n                body,\n                timeout,\n                validated_ips,\n                save_to_file=save_to_file,\n                include_httpx_metadata=include_httpx_metadata,\n            )\n        else:\n            # No redirect re-validation needed:\n            # - SSRF protection is disabled (user opted out), or\n            # - redirects are disabled, so httpx makes a single request.\n            # DNS pinning still applies to the single request when protection is enabled\n            # and the host resolved to validated IPs.\n            async with self._build_http_client(url, validated_ips) as client:\n                if follow_redirects:\n                    # httpx follows these hops itself and keeps X-API-Key across origins.\n                    client.event_hooks[\"request\"].append(self._credential_header_guard(url))\n                result = await self.make_request(\n                    client,\n                    method,\n                    url,\n                    headers,\n                    body,\n                    timeout,\n                    follow_redirects=follow_redirects,\n                    save_to_file=save_to_file,\n                    include_httpx_metadata=include_httpx_metadata,\n                )\n\n        self.status = result\n        return result\n\n    def _credential_header_guard(self, original_url: str):\n        \"\"\"An httpx request hook dropping credential headers on a hop that left ``original_url``'s origin.\"\"\"\n\n        async def guard(request: httpx.Request) -> None:\n            allowed = self._headers_for_redirect(dict(request.headers), original_url, str(request.url)) or {}\n            for name in list(request.headers.keys()):\n                if name not in allowed:\n                    del request.headers[name]\n\n        return guard\n\n    def _build_http_client(self, url: str, validated_ips: list[str]) -> httpx.AsyncClient:\n        \"\"\"Create an HTTP client, pinning DNS to validated IPs when SSRF protection applies.\n\n        Args:\n            url: The request URL whose hostname will be pinned.\n            validated_ips: IPs validated by ``validate_and_resolve_url`` for this hop.\n\n        Returns:\n            httpx.AsyncClient: A client that pins DNS to ``validated_ips`` (preventing\n            rebinding) when SSRF protection is enabled and the hop has validated IPs;\n            otherwise a standard client (protection disabled, allowlisted host, or\n            hostname extraction failure).\n        \"\"\"\n        if is_ssrf_protection_enabled() and validated_ips:\n            # Extract the host in the IDNA/punycode form httpx connects with, so the\n            # custom transport can pin it while preserving the Host header for virtual\n            # hosting / TLS SNI. A Unicode hostname here would miss the pin at connect\n            # time for IDN hosts.\n            hostname = pin_host_for_url(url)\n            if hostname:\n                # The custom transport tries validated IPs in order (dual-stack / LB).\n                return create_ssrf_protected_client(hostname=hostname, validated_ips=validated_ips)\n        return httpx.AsyncClient()\n\n    @staticmethod\n    def _method_for_redirect(method: str, status_code: int) -> str:\n        \"\"\"Return the HTTP method to use after a redirect, mirroring httpx semantics.\n\n        A 303 (See Other) always becomes GET; 301/302 downgrade POST to GET for\n        browser compatibility; 307/308 preserve the original method (and body).\n        \"\"\"\n        method = method.upper()\n        if status_code == HTTP_SEE_OTHER and method != \"HEAD\":\n            return \"GET\"\n        if status_code in (HTTP_MOVED_PERMANENTLY, HTTP_FOUND) and method == \"POST\":\n            return \"GET\"\n        return method\n\n    @staticmethod\n    def _headers_for_redirect(headers: dict | None, current_url: str, next_url: str) -> dict | None:\n        \"\"\"Drop sensitive headers when a redirect crosses to a different origin.\n\n        Mirrors httpx's auto-follow behavior so manually following redirects does not\n        leak credentials (Authorization / Cookie) to an origin other than the one the\n        caller intended them for. Headers are kept only when the redirect stays on the\n        same origin (scheme, host, port) or is a direct https upgrade of the same host\n        on default ports - the exact cases where httpx keeps the Authorization header.\n        \"\"\"\n        if not headers:\n            return headers\n        current, nxt = urlparse(current_url), urlparse(next_url)\n        current_port = current.port or DEFAULT_SCHEME_PORTS.get(current.scheme)\n        next_port = nxt.port or DEFAULT_SCHEME_PORTS.get(nxt.scheme)\n        same_origin = (current.scheme, current.hostname, current_port) == (nxt.scheme, nxt.hostname, next_port)\n        https_upgrade = (\n            current.hostname == nxt.hostname\n            and current.scheme == \"http\"\n            and nxt.scheme == \"https\"\n            and current_port == DEFAULT_SCHEME_PORTS[\"http\"]\n            and next_port == DEFAULT_SCHEME_PORTS[\"https\"]\n        )\n        if same_origin or https_upgrade:\n            return headers\n        # Any credential-named header, not only Authorization: a header bound to a variable\n        # carries the real value, and ``X-API-Key`` is as much the caller's secret.\n        return {k: v for k, v in headers.items() if not is_credential_header_name(k)}\n\n    async def _follow_redirects_with_validation(\n        self,\n        method: str,\n        url: str,\n        headers: dict | None,\n        body: Any,\n        timeout: int,\n        validated_ips: list[str],\n        *,\n        save_to_file: bool = False,\n        include_httpx_metadata: bool = False,\n    ) -> Data:\n        \"\"\"Make the request and follow redirects manually, re-validating every hop.\n\n        This closes an SSRF bypass: with ``follow_redirects`` enabled, httpx would\n        otherwise auto-follow a redirect from a validated public URL to an internal\n        address that was never checked. Here each redirect ``Location`` is resolved\n        (relative locations included) and re-validated with ``validate_and_resolve_url``\n        — the same private/loopback/link-local denylist and DNS pinning applied to the\n        initial request — before any connection to it is made. A blocked hop raises\n        ``ValueError``; the number of redirects is capped at ``MAX_REDIRECTS``.\n        \"\"\"\n        method = method.upper()\n        if method not in {\"GET\", \"POST\", \"PATCH\", \"PUT\", \"DELETE\"}:\n            msg = f\"Unsupported method: {method}\"\n            raise ValueError(msg)\n\n        processed_body = self._process_body(body)\n        current_url = url\n        current_ips = validated_ips\n        redirection_history: list[dict] = []\n\n        for _ in range(MAX_REDIRECTS + 1):\n            request_params: dict[str, Any] = {\n                \"method\": method,\n                \"url\": current_url,\n                \"headers\": headers,\n                \"timeout\": timeout,\n                # Never let httpx follow redirects itself; each hop is validated below.\n                \"follow_redirects\": False,\n            }\n            # Only include body for methods that support it (GET must not have a body).\n            if method in {\"POST\", \"PATCH\", \"PUT\", \"DELETE\"} and processed_body is not None:\n                request_params[\"json\"] = processed_body\n\n            try:\n                async with self._build_http_client(current_url, current_ips) as client:\n                    response = await client.request(**request_params)\n            except (httpx.HTTPError, httpx.RequestError, httpx.TimeoutException) as exc:\n                self.log(f\"Error making request to {current_url}\")\n                return Data(\n                    data={\n                        \"source\": url,\n                        \"headers\": headers,\n                        \"status_code\": 500,\n                        \"error\": str(exc),\n                        **({\"redirection_history\": redirection_history} if redirection_history else {}),\n                    },\n                )\n\n            location = response.headers.get(\"Location\")\n            if response.status_code in REDIRECT_STATUS_CODES and location:\n                # Resolve relative redirects against the current URL.\n                next_url = urljoin(current_url, location)\n                redirection_history.append({\"url\": location, \"status_code\": response.status_code})\n\n                # Re-validate the redirect target with the same SSRF denylist + DNS pinning.\n                # Non-http(s) schemes, private/loopback/link-local hosts, and hostnames that\n                # resolve to blocked IPs all raise SSRFProtectionError here.\n                try:\n                    _validated_url, current_ips = validate_and_resolve_url(next_url)\n                except SSRFProtectionError as e:\n                    msg = f\"SSRF Protection: blocked redirect to {next_url}: {e}\"\n                    raise ValueError(msg) from e\n\n                method = self._method_for_redirect(method, response.status_code)\n                headers = self._headers_for_redirect(headers, current_url, next_url)\n                current_url = next_url\n                continue\n\n            # Not a redirect (or no Location header) - this is the final response.\n            return await self._build_response_data(\n                response,\n                url,\n                headers,\n                redirection_history,\n                save_to_file=save_to_file,\n                include_httpx_metadata=include_httpx_metadata,\n            )\n\n        msg = f\"SSRF Protection: exceeded the maximum of {MAX_REDIRECTS} redirects while requesting {url}\"\n        raise ValueError(msg)\n\n    def update_build_config(self, build_config: dotdict, field_value: Any, field_name: str | None = None) -> dotdict:\n        \"\"\"Update the build config based on the selected mode.\"\"\"\n        if field_name != \"mode\":\n            if field_name == \"curl_input\" and self.mode == \"cURL\" and self.curl_input:\n                return self.parse_curl(self.curl_input, build_config)\n            return build_config\n\n        if field_value == \"cURL\":\n            set_field_display(build_config, \"curl_input\", value=True)\n            if build_config[\"curl_input\"][\"value\"]:\n                try:\n                    build_config = self.parse_curl(build_config[\"curl_input\"][\"value\"], build_config)\n                except ValueError as e:\n                    self.log(f\"Failed to parse cURL input: {e}\")\n        else:\n            set_field_display(build_config, \"curl_input\", value=False)\n\n        return set_current_fields(\n            build_config=build_config,\n            action_fields=MODE_FIELDS,\n            selected_action=field_value,\n            default_fields=DEFAULT_FIELDS,\n            func=set_field_advanced,\n            default_value=True,\n        )\n\n    async def _response_info(\n        self, response: httpx.Response, *, with_file_path: bool = False\n    ) -> tuple[bool, Path | None]:\n        \"\"\"Determine the file path and whether the response content is binary.\n\n        Args:\n            response (Response): The HTTP response object.\n            with_file_path (bool): Whether to save the response content to a file.\n\n        Returns:\n            Tuple[bool, Path | None]:\n                A tuple containing a boolean indicating if the content is binary and the full file path (if applicable).\n        \"\"\"\n        content_type = response.headers.get(\"Content-Type\", \"\")\n        is_binary = \"application/octet-stream\" in content_type or \"application/binary\" in content_type\n\n        if not with_file_path:\n            return is_binary, None\n\n        component_temp_dir = Path(tempfile.gettempdir()) / self.__class__.__name__\n\n        # Create directory asynchronously\n        await aiofiles_os.makedirs(component_temp_dir, exist_ok=True)\n\n        filename = None\n        if \"Content-Disposition\" in response.headers:\n            content_disposition = response.headers[\"Content-Disposition\"]\n            filename_match = re.search(r'filename=\"(.+?)\"', content_disposition)\n            if filename_match:\n                # Reduce to the basename to prevent path traversal: the response\n                # (and therefore this header) is fully attacker-influenced, so a\n                # value like filename=\"../../../../tmp/evil.sh\" must not escape\n                # component_temp_dir. Path(...).name strips any directory parts.\n                # Normalize backslashes to forward slashes first so Windows-style\n                # separators (e.g. filename=\"..\\..\\tmp\\evil.sh\") are also stripped\n                # on POSIX, where \"\\\\\" is a valid filename character that\n                # Path(...).name would otherwise leave intact. NUL bytes are\n                # stripped too: they survive Path(...).name and would otherwise\n                # make the later .resolve() raise a cryptic \"embedded null\n                # character\" ValueError instead of failing cleanly here.\n                normalized_filename = filename_match.group(1).replace(\"\\\\\", \"/\").replace(\"\\x00\", \"\")\n                extracted_filename = Path(normalized_filename).name\n                if extracted_filename and extracted_filename not in (\".\", \"..\"):\n                    filename = extracted_filename\n\n        # Step 3: Infer file extension or use part of the request URL if no filename\n        if not filename:\n            # Extract the last segment of the URL path\n            url_path = urlparse(str(response.request.url) if response.request else \"\").path\n            base_name = Path(url_path).name  # Get the last segment of the path\n            if not base_name:  # If the path ends with a slash or is empty\n                base_name = \"response\"\n\n            # Infer file extension\n            content_type_to_extension = {\n                \"text/plain\": \".txt\",\n                \"application/json\": \".json\",\n                \"image/jpeg\": \".jpg\",\n                \"image/png\": \".png\",\n                \"application/octet-stream\": \".bin\",\n            }\n            extension = content_type_to_extension.get(content_type, \".bin\" if is_binary else \".txt\")\n            filename = f\"{base_name}{extension}\"\n\n        # Step 4: Define the full file path\n        file_path = component_temp_dir / filename\n\n        # Defense-in-depth: ensure the resolved path stays within the component\n        # temp dir even if filename derivation above is ever changed.\n        if not file_path.resolve().is_relative_to(component_temp_dir.resolve()):\n            msg = \"Resolved output path escapes the component temporary directory\"\n            raise ValueError(msg)\n\n        # Step 5: Check if file exists asynchronously and handle accordingly\n        try:\n            # Try to create the file exclusively (x mode) to check existence\n            async with aiofiles.open(file_path, \"x\") as _:\n                pass  # File created successfully, we can use this path\n        except FileExistsError:\n            # If file exists, append a timestamp to the filename\n            timestamp = datetime.now(timezone.utc).strftime(\"%Y%m%d%H%M%S%f\")\n            file_path = component_temp_dir / f\"{timestamp}-{filename}\"\n\n        return is_binary, file_path\n"
-              },
-              "curl_input": {
-                "_input_type": "MultilineInput",
-                "advanced": true,
-                "ai_enabled": false,
-                "api_editable": false,
-                "copy_field": false,
-                "display_name": "cURL",
-                "dynamic": false,
-                "info": "Paste a curl command to populate the fields. This will fill in the dictionary fields for headers and body.",
-                "input_types": [
-                  "Message"
-                ],
-                "list": false,
-                "list_add_label": "Add More",
-                "load_from_db": false,
-                "multiline": true,
-                "name": "curl_input",
-                "override_skip": false,
-                "password": false,
-                "placeholder": "",
-                "real_time_refresh": true,
-                "required": false,
-                "show": false,
-                "title_case": false,
-                "tool_mode": true,
-                "trace_as_input": true,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "str",
-                "value": ""
-              },
-              "follow_redirects": {
-                "_input_type": "BoolInput",
-                "advanced": true,
-                "api_editable": false,
-                "display_name": "Follow Redirects",
-                "dynamic": false,
-                "info": "Whether to follow HTTP redirects. WARNING: Enabling redirects may allow SSRF bypass attacks where a public URL redirects to internal resources. Only enable if you trust the target server. See OWASP SSRF Prevention Cheat Sheet for details.",
-                "list": false,
-                "list_add_label": "Add More",
-                "name": "follow_redirects",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": true,
-                "type": "bool",
-                "value": false
-              },
-              "headers": {
-                "_input_type": "TableInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "Headers",
-                "dynamic": false,
-                "info": "The headers to send with the request",
-                "input_types": [
-                  "Data",
-                  "JSON"
-                ],
-                "is_list": true,
-                "list_add_label": "Add More",
-                "name": "headers",
-                "override_skip": false,
-                "placeholder": "",
-                "real_time_refresh": true,
-                "required": false,
-                "show": true,
-                "table_icon": "Table",
-                "table_schema": [
-                  {
-                    "description": "Header name",
-                    "display_name": "Header",
-                    "name": "key",
-                    "type": "str"
-                  },
-                  {
-                    "description": "Header value",
-                    "display_name": "Value",
-                    "load_from_db": true,
-                    "name": "value",
-                    "type": "str"
-                  }
-                ],
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "trigger_icon": "Table",
-                "trigger_text": "Open table",
-                "type": "table",
-                "value": [
-                  {
-                    "key": "Authorization",
-                    "value": "SCROLLHOUND_AUTH",
-                    "__load_from_db_fields": {
-                      "value": true
-                    }
-                  }
-                ]
-              },
-              "include_httpx_metadata": {
-                "_input_type": "BoolInput",
-                "advanced": true,
-                "api_editable": false,
-                "display_name": "Include HTTPx Metadata",
-                "dynamic": false,
-                "info": "Include properties such as headers, status_code, response_headers, and redirection_history in the output.",
-                "list": false,
-                "list_add_label": "Add More",
-                "name": "include_httpx_metadata",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": true,
-                "type": "bool",
-                "value": false
-              },
-              "method": {
-                "_input_type": "DropdownInput",
-                "advanced": false,
-                "api_editable": false,
-                "combobox": false,
-                "dialog_inputs": {},
-                "display_name": "Method",
-                "dynamic": false,
-                "external_options": {},
-                "info": "The HTTP method to use.",
-                "name": "method",
-                "options": [
-                  "GET",
-                  "POST",
-                  "PATCH",
-                  "PUT",
-                  "DELETE"
-                ],
-                "options_metadata": [],
-                "override_skip": false,
-                "placeholder": "",
-                "real_time_refresh": true,
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "toggle": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": true,
-                "type": "str",
-                "value": "GET"
-              },
-              "mode": {
-                "_input_type": "TabInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "Mode",
-                "dynamic": false,
-                "info": "Enable cURL mode to populate fields from a cURL command.",
-                "name": "mode",
-                "options": [
-                  "URL",
-                  "cURL"
-                ],
-                "override_skip": false,
-                "placeholder": "",
-                "real_time_refresh": true,
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": true,
-                "type": "tab",
-                "value": "URL"
-              },
-              "query_params": {
-                "_input_type": "JSONInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "Query Parameters",
-                "dynamic": false,
-                "info": "The query parameters to append to the URL.",
-                "input_types": [
-                  "Data",
-                  "JSON"
-                ],
-                "list": false,
-                "list_add_label": "Add More",
-                "name": "query_params",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_input": true,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "other",
-                "value": ""
-              },
-              "save_to_file": {
-                "_input_type": "BoolInput",
-                "advanced": true,
-                "api_editable": false,
-                "display_name": "Save to File",
-                "dynamic": false,
-                "info": "Save the API response to a temporary file",
-                "list": false,
-                "list_add_label": "Add More",
-                "name": "save_to_file",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": true,
-                "type": "bool",
-                "value": false
-              },
-              "timeout": {
-                "_input_type": "IntInput",
-                "advanced": true,
-                "api_editable": false,
-                "display_name": "Timeout",
-                "dynamic": false,
-                "info": "The timeout to use for the request.",
-                "list": false,
-                "list_add_label": "Add More",
-                "name": "timeout",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "tool_mode": false,
-                "trace_as_metadata": true,
-                "track_in_telemetry": true,
-                "type": "int",
-                "value": 30
-              },
-              "url_input": {
-                "_input_type": "MessageTextInput",
-                "advanced": false,
-                "api_editable": false,
-                "display_name": "URL",
-                "dynamic": false,
-                "info": "Enter the URL for the request.",
-                "input_types": [
-                  "Message"
-                ],
-                "list": false,
-                "list_add_label": "Add More",
-                "load_from_db": false,
-                "name": "url_input",
-                "override_skip": false,
-                "placeholder": "",
-                "required": false,
-                "show": true,
-                "title_case": false,
-                "tool_mode": true,
-                "trace_as_input": true,
-                "trace_as_metadata": true,
-                "track_in_telemetry": false,
-                "type": "str",
-                "value": "https://api.scrollhound.com/v1/hn/search?since=30d&limit=50&sort=date"
-              }
-            },
-            "tool_mode": false,
-            "lf_version": "1.14.1"
-          },
-          "type": "APIRequest",
-          "id": "APIRequest-ShQ03",
-          "display_name": "Search Scrollhound",
-          "description": "Search public Hacker News stories from the last 30 days.",
-          "selected_output": "data"
         }
       },
       {
         "id": "DataOperations-ShQ04",
         "type": "genericNode",
         "position": {
-          "x": 1560,
+          "x": 780,
           "y": 0
         },
         "selected": false,
@@ -1609,7 +774,7 @@
                 "trace_as_metadata": true,
                 "track_in_telemetry": false,
                 "type": "str",
-                "value": "if .status_code != 200 or .result.data.kind != \"hn_page\" or (.result.data.items|type) != \"array\" then\n  {text: \"Search unavailable. Check your Scrollhound credential, search phrase and connection.\"}\nelse\n  .result.data as $page |\n  [$page.items[] | select((.id|tostring|test(\"^[1-9][0-9]*$\")) and (.title|type) == \"string\") |\n    select(.title|test(\"[?]|^Ask HN:\";\"i\")) |\n    {id:(.id|tostring), title:(.title | gsub(\"[^[:alnum:] .,!?':-]\";\" \") | .[:180]), date:((.createdAt // \"\")[:10]),\n     topic:(if .title|test(\"alternativ|replac|switch|migrat\";\"i\") then \"Switching\"\n            elif .title|test(\"pric|cost|cheap|expens|budget\";\"i\") then \"Pricing\"\n            elif .title|test(\"how |setup|configur|integrat\";\"i\") then \"Setup and use\"\n            else \"Other questions\" end)}] |\n  unique_by(.id) |\n  {text: (if length == 0 then \"No question titles in this sample. Try a wider topic or another product name.\"\n    else \"## Question roundup\\n\\n\" + (group_by(.topic) | map(\"### \" + .[0].topic + \" (\" + (length|tostring) + \")\\n\" +\n      (sort_by(.date) | reverse | map(\"- [\" + .title + \"](https://news.ycombinator.com/item?id=\" + .id + \") \" + .date) | join(\"\\n\"))) | join(\"\\n\\n\")) end)\n    + \"\\n\\nHacker News · past 30 days · up to 50 stories. English title cues only. Check each discussion for context.\"\n    + (if $page.nextCursor then \" More results exist. Narrow the search.\" else \"\" end)}\nend\n"
+                "value": "def clean_title:\n  gsub(\"[[:cntrl:]]\";\" \") | .[:180] |\n  gsub(\"&\";\"&amp;\") | gsub(\"<\";\"&lt;\") | gsub(\">\";\"&gt;\") |\n  gsub(\"\\\\\\\\\";\"&#92;\") | gsub(\"\\\\[\";\"&#91;\") | gsub(\"\\\\]\";\"&#93;\") |\n  gsub(\"[*]\";\"&#42;\") | gsub(\"_\";\"&#95;\") | gsub(\"`\";\"&#96;\") | gsub(\"~\";\"&#126;\");\ndef usable:\n  select(type==\"object\") |\n  select(.id|tostring|test(\"^[1-9][0-9]{0,11}\\\\z\")) |\n  select(.title|type==\"string\") | select(.title|test(\"\\\\S\"));\n(try (.text | fromjson) catch null) as $inputRows |\nif ($inputRows|type)!=\"array\" then\n  {text:\"Paste a JSON array of Hacker News stories. Each row needs an id and title. See the export command on the canvas.\"}\nelif ($inputRows|length)>50 then {text:\"Please paste up to 50 stories at a time.\"}\nelse\n  [$inputRows[] | usable] as $rows |\n  if ($rows|length)==0 and ($inputRows|length)>0 then\n    {text:\"No valid stories. Check that each row has a numeric id and a title.\"}\n  else\n    [$rows[] | select(.title|test(\"[?]|^Ask HN:\";\"i\")) |\n     {id:(.id|tostring), title:(.title|clean_title),\n      date:(.createdAt | if type==\"string\" and (.[:10]|test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}$\")) then .[:10] else \"\" end),\n      topic:(if .title|test(\"alternativ|replac|switch|migrat\";\"i\") then \"Switching\"\n             elif .title|test(\"pric|cost|cheap|expens|budget\";\"i\") then \"Pricing\"\n             elif .title|test(\"how |setup|configur|integrat\";\"i\") then \"Setup and use\"\n             else \"Other questions\" end)}] | unique_by(.id) |\n    {text: ((if length == 0 then \"No question titles in this sample. Try a broader topic.\"\n      else \"## Question roundup\\n\\n\" + (group_by(.topic) | map(\"### \" + .[0].topic + \" (\" + (length|tostring) + \")\\n\" +\n        (sort_by(.date) | reverse | map(\"- [\" + .title + \"](https://news.ycombinator.com/item?id=\" + .id + \") \" + .date) | join(\"\\n\"))) | join(\"\\n\\n\")) end)\n      + \"\\n\\nHacker News · English title cues only. Check each discussion for context.\"\n      + (if ($rows|length)<($inputRows|length) then \" Skipped invalid rows.\" else \"\" end))}\n  end\nend\n"
               },
               "remove_keys_input": {
                 "_input_type": "MessageTextInput",
@@ -1725,7 +890,7 @@
         "id": "ParserComponent-ShQ05",
         "type": "genericNode",
         "position": {
-          "x": 1950,
+          "x": 1170,
           "y": 0
         },
         "selected": false,
@@ -1930,7 +1095,7 @@
         "id": "ChatOutput-ShQ06",
         "type": "genericNode",
         "position": {
-          "x": 2340,
+          "x": 1560,
           "y": 0
         },
         "selected": false,
@@ -2238,7 +1403,7 @@
         "data": {
           "id": "note-sh-start",
           "node": {
-            "description": "## Customer Question Finder\nScrollhound gives your AI agent ears. Find Hacker News questions about switching, pricing and setup, with links to each discussion.\n\n**1.** [Get a Scrollhound token](https://scrollhound.com/docs/reference/rest-api/#auth). Save **Bearer** plus a space and your token as the **SCROLLHOUND_AUTH** global credential. Select it under Headers → Authorization if blank.",
+            "description": "## Customer Question Finder\nScrollhound gives your AI agent ears. Group public Hacker News questions about switching, pricing and setup.\n\n**1.** [Install Scrollhound](https://scrollhound.com/docs/getting-started/install/) and sign in from your terminal. Install jq locally. Langflow also needs the Python jq package. Use Linux or macOS, or Docker on Windows.",
             "display_name": "",
             "documentation": "",
             "template": {
@@ -2247,34 +1412,34 @@
           }
         },
         "dragging": false,
-        "height": 285,
+        "height": 425,
         "id": "note-sh-start",
         "measured": {
-          "width": 1110,
-          "height": 365
+          "width": 650,
+          "height": 425
         },
         "position": {
           "x": 0,
-          "y": -410
+          "y": -460
         },
         "positionAbsolute": {
           "x": 0,
-          "y": -410
+          "y": -460
         },
         "resizing": false,
         "selected": false,
         "style": {
-          "width": 1110,
-          "height": 365
+          "width": 650,
+          "height": 425
         },
         "type": "noteNode",
-        "width": 1110
+        "width": 650
       },
       {
         "data": {
           "id": "note-sh-query",
           "node": {
-            "description": "## Search one public topic\n**2.** Open Playground. Enter a product or topic such as **self hosting**. The phrase goes to Scrollhound. One Hacker News search uses zero Scrollhound credits. No language model is needed.\n\n**3.** Read the original stories before inferring demand. This flow checks up to 50 recent story titles, not comments. Try a broader term if nothing matches.",
+            "description": "## Export public titles\n**2.** Run in your terminal. Replace **self hosting** with your topic. Hacker News uses zero Scrollhound credits.\n\n```sh\nscrollhound --json hn search \"self hosting\" \\\n  --since 30d --sort date --limit 50 | \\\n  jq -c '[.data.items[]|{id,title,createdAt}]'\n```",
             "display_name": "",
             "documentation": "",
             "template": {
@@ -2283,34 +1448,34 @@
           }
         },
         "dragging": false,
-        "height": 285,
+        "height": 425,
         "id": "note-sh-query",
         "measured": {
-          "width": 720,
-          "height": 365
+          "width": 665,
+          "height": 425
         },
         "position": {
-          "x": 1170,
-          "y": -410
+          "x": 675,
+          "y": -460
         },
         "positionAbsolute": {
-          "x": 1170,
-          "y": -410
+          "x": 675,
+          "y": -460
         },
         "resizing": false,
         "selected": false,
         "style": {
-          "width": 720,
-          "height": 365
+          "width": 665,
+          "height": 425
         },
         "type": "noteNode",
-        "width": 720
+        "width": 665
       },
       {
         "data": {
           "id": "note-sh-result",
           "node": {
-            "description": "## Read the evidence\nTitles with a question mark or an Ask HN prefix qualify. Each distinct story gets one category using English keyword rules. The first matching category wins.\n\nEdit the rules in **Group Question Titles** to suit your audience. Treat counts as a guide to what to read, not a measure of market size.",
+            "description": "## Read the evidence\n**3.** Paste just the JSON array into Playground. Never paste a token.\n\nLook for a question mark or Ask HN. English keywords assign one topic per story. Follow the links to read the discussions before drawing conclusions. No comments or AI model are used.",
             "display_name": "",
             "documentation": "",
             "template": {
@@ -2319,28 +1484,28 @@
           }
         },
         "dragging": false,
-        "height": 285,
+        "height": 425,
         "id": "note-sh-result",
         "measured": {
-          "width": 720,
-          "height": 365
+          "width": 565,
+          "height": 425
         },
         "position": {
-          "x": 1950,
-          "y": -410
+          "x": 1365,
+          "y": -460
         },
         "positionAbsolute": {
-          "x": 1950,
-          "y": -410
+          "x": 1365,
+          "y": -460
         },
         "resizing": false,
         "selected": false,
         "style": {
-          "width": 720,
-          "height": 365
+          "width": 565,
+          "height": 425
         },
         "type": "noteNode",
-        "width": 720
+        "width": 565
       }
     ],
     "edges": [
@@ -2390,64 +1555,6 @@
           },
           "targetHandle": {
             "fieldName": "data",
-            "id": "DataOperations-ShQ02",
-            "inputTypes": [
-              "Data",
-              "JSON"
-            ],
-            "type": "other"
-          }
-        },
-        "source": "TypeConverterComponent-ShQ00",
-        "target": "DataOperations-ShQ02",
-        "sourceHandle": "{œdataTypeœ:œTypeConverterComponentœ,œidœ:œTypeConverterComponent-ShQ00œ,œnameœ:œdata_outputœ,œoutput_typesœ:[œJSONœ]}",
-        "targetHandle": "{œfieldNameœ:œdataœ,œidœ:œDataOperations-ShQ02œ,œinputTypesœ:[œDataœ,œJSONœ],œtypeœ:œotherœ}",
-        "selected": false,
-        "id": "reactflow__edge-TypeConverterComponent-ShQ00{œdataTypeœ:œTypeConverterComponentœ,œidœ:œTypeConverterComponent-ShQ00œ,œnameœ:œdata_outputœ,œoutput_typesœ:[œJSONœ]}-DataOperations-ShQ02{œfieldNameœ:œdataœ,œidœ:œDataOperations-ShQ02œ,œinputTypesœ:[œDataœ,œJSONœ],œtypeœ:œotherœ}"
-      },
-      {
-        "animated": false,
-        "className": "",
-        "data": {
-          "sourceHandle": {
-            "dataType": "DataOperations",
-            "id": "DataOperations-ShQ02",
-            "name": "data_output",
-            "output_types": [
-              "JSON"
-            ]
-          },
-          "targetHandle": {
-            "fieldName": "query_params",
-            "id": "APIRequest-ShQ03",
-            "inputTypes": [
-              "Data",
-              "JSON"
-            ],
-            "type": "other"
-          }
-        },
-        "source": "DataOperations-ShQ02",
-        "target": "APIRequest-ShQ03",
-        "sourceHandle": "{œdataTypeœ:œDataOperationsœ,œidœ:œDataOperations-ShQ02œ,œnameœ:œdata_outputœ,œoutput_typesœ:[œJSONœ]}",
-        "targetHandle": "{œfieldNameœ:œquery_paramsœ,œidœ:œAPIRequest-ShQ03œ,œinputTypesœ:[œDataœ,œJSONœ],œtypeœ:œotherœ}",
-        "selected": false,
-        "id": "reactflow__edge-DataOperations-ShQ02{œdataTypeœ:œDataOperationsœ,œidœ:œDataOperations-ShQ02œ,œnameœ:œdata_outputœ,œoutput_typesœ:[œJSONœ]}-APIRequest-ShQ03{œfieldNameœ:œquery_paramsœ,œidœ:œAPIRequest-ShQ03œ,œinputTypesœ:[œDataœ,œJSONœ],œtypeœ:œotherœ}"
-      },
-      {
-        "animated": false,
-        "className": "",
-        "data": {
-          "sourceHandle": {
-            "dataType": "APIRequest",
-            "id": "APIRequest-ShQ03",
-            "name": "data",
-            "output_types": [
-              "JSON"
-            ]
-          },
-          "targetHandle": {
-            "fieldName": "data",
             "id": "DataOperations-ShQ04",
             "inputTypes": [
               "Data",
@@ -2456,12 +1563,12 @@
             "type": "other"
           }
         },
-        "source": "APIRequest-ShQ03",
+        "source": "TypeConverterComponent-ShQ00",
         "target": "DataOperations-ShQ04",
-        "sourceHandle": "{œdataTypeœ:œAPIRequestœ,œidœ:œAPIRequest-ShQ03œ,œnameœ:œdataœ,œoutput_typesœ:[œJSONœ]}",
+        "sourceHandle": "{œdataTypeœ:œTypeConverterComponentœ,œidœ:œTypeConverterComponent-ShQ00œ,œnameœ:œdata_outputœ,œoutput_typesœ:[œJSONœ]}",
         "targetHandle": "{œfieldNameœ:œdataœ,œidœ:œDataOperations-ShQ04œ,œinputTypesœ:[œDataœ,œJSONœ],œtypeœ:œotherœ}",
         "selected": false,
-        "id": "reactflow__edge-APIRequest-ShQ03{œdataTypeœ:œAPIRequestœ,œidœ:œAPIRequest-ShQ03œ,œnameœ:œdataœ,œoutput_typesœ:[œJSONœ]}-DataOperations-ShQ04{œfieldNameœ:œdataœ,œidœ:œDataOperations-ShQ04œ,œinputTypesœ:[œDataœ,œJSONœ],œtypeœ:œotherœ}"
+        "id": "reactflow__edge-TypeConverterComponent-ShQ00{œdataTypeœ:œTypeConverterComponentœ,œidœ:œTypeConverterComponent-ShQ00œ,œnameœ:œdata_outputœ,œoutput_typesœ:[œJSONœ]}-DataOperations-ShQ04{œfieldNameœ:œdataœ,œidœ:œDataOperations-ShQ04œ,œinputTypesœ:[œDataœ,œJSONœ],œtypeœ:œotherœ}"
       },
       {
         "animated": false,
