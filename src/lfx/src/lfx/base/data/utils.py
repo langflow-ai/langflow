@@ -21,6 +21,7 @@ from lfx.base.data.storage_utils import read_file_bytes
 from lfx.schema.data import Data
 from lfx.services.deps import get_settings_service
 from lfx.utils.async_helpers import run_until_complete
+from lfx.utils.json_decoding import decode_json
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ def parse_structured_text(text: str, file_path: str) -> str | dict | list:
         Parsed content (dict/list for JSON, dict for YAML, str for XML)
     """
     if file_path.endswith(".json"):
-        loaded_json = orjson.loads(text)
+        loaded_json = decode_json(text)
         if isinstance(loaded_json, dict):
             loaded_json = {k: normalize_text(v) if isinstance(v, str) else v for k, v in loaded_json.items()}
         elif isinstance(loaded_json, list):

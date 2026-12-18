@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import inspect
+import json
 import warnings
 from typing import TYPE_CHECKING, Any
 
-import orjson
 from lfx.custom.eval import eval_custom_component_code
 from lfx.log.logger import logger
 from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.env_var_security import safe_getenv
+from lfx.utils.json_decoding import decode_json
 from pydantic import PydanticDeprecatedSince20
 
 from langflow.schema.artifact import get_artifact_type, post_process_raw
@@ -104,8 +105,8 @@ def convert_kwargs(params):
     for key, value in params.items():
         if ("kwargs" in key or "config" in key) and isinstance(value, str):
             try:
-                params[key] = orjson.loads(value)
-            except orjson.JSONDecodeError:
+                params[key] = decode_json(value)
+            except json.JSONDecodeError:
                 items_to_remove.append(key)
 
     # Remove invalid keys outside the loop to avoid modifying dict during iteration
