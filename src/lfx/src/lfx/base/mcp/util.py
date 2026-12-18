@@ -21,7 +21,7 @@ import httpx
 from anyio import ClosedResourceError
 from httpx import codes as httpx_codes
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import ArgsSchema, StructuredTool
+from langchain_core.tools import ArgsSchema, StructuredTool, ToolException
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CancelledNotification, CancelledNotificationParams, ClientNotification, PaginatedRequestParams
@@ -704,6 +704,18 @@ def _convert_mcp_result(result: Any) -> Any:
     return blocks
 
 
+class MCPToolExecutionError(ValueError):
+    """An MCP server tool ran and failed, as opposed to the call never being valid.
+
+    The distinction matters to the agent tool path: a failed execution may already
+    have had an effect on the server (a sent email, a deleted record), so it must
+    reach the model as a handled tool error instead of being retried blindly by
+    ``ToolRetryMiddleware``. Argument-validation failures stay plain ``ValueError``
+    and keep the existing retry behaviour. Subclassing ``ValueError`` keeps every
+    existing caller that catches ``ValueError`` working unchanged.
+    """
+
+
 def _raise_if_tool_result_is_error(tool_name: str, result: Any) -> None:
     """A CallToolResult with isError=True is a FAILED call; returning it as data hides the failure.
 
@@ -718,7 +730,7 @@ def _raise_if_tool_result_is_error(tool_name: str, result: Any) -> None:
         getattr(block, "text", "") for block in content if getattr(block, "type", None) == "text"
     ).strip()
     msg = f"MCP tool '{tool_name}' failed: {error_text or 'no error detail provided'}"
-    raise ValueError(msg)
+    raise MCPToolExecutionError(msg)
 
 
 def create_tool_coroutine(tool_name: str, arg_schema: type[BaseModel], client) -> Callable[..., Awaitable]:
@@ -751,7 +763,7 @@ def create_tool_coroutine(tool_name: str, arg_schema: type[BaseModel], client) -
             await logger.aerror(f"Tool '{tool_name}' execution failed: {e}")
             # Re-raise with more context
             msg = f"Tool '{tool_name}' execution failed: {e}"
-            raise ValueError(msg) from e
+            raise MCPToolExecutionError(msg) from e
         _raise_if_tool_result_is_error(tool_name, result)
         return result
 
@@ -783,7 +795,7 @@ def create_tool_func(tool_name: str, arg_schema: type[BaseModel], client) -> Cal
             logger.error(f"Tool '{tool_name}' execution failed: {e}")
             # Re-raise with more context
             msg = f"Tool '{tool_name}' execution failed: {e}"
-            raise ValueError(msg) from e
+            raise MCPToolExecutionError(msg) from e
         _raise_if_tool_result_is_error(tool_name, result)
         return result
 
@@ -3267,7 +3279,13 @@ async def update_tools(
                 def _run(self, *args: Any, config: RunnableConfig, run_manager=None, **kwargs: Any) -> tuple[Any, Any]:
                     """Return converted content plus the raw MCP result as artifact."""
                     tool_call_id = kwargs.pop(self._tool_call_id_key, None)
-                    raw = super()._run(*args, config=config, run_manager=run_manager, **kwargs)
+                    try:
+                        raw = super()._run(*args, config=config, run_manager=run_manager, **kwargs)
+                    except MCPToolExecutionError as e:
+                        # Handled below via handle_tool_error, like component tools:
+                        # the model reads the failure instead of the retry middleware
+                        # re-running a call that may already have taken effect.
+                        raise ToolException(str(e)) from e
                     content = _convert_mcp_result(raw) if tool_call_id and hasattr(raw, "content") else raw
                     return content, raw
 
@@ -3276,7 +3294,10 @@ async def update_tools(
                 ) -> tuple[Any, Any]:
                     """Return converted content plus the raw MCP result as artifact."""
                     tool_call_id = kwargs.pop(self._tool_call_id_key, None)
-                    raw = await super()._arun(*args, config=config, run_manager=run_manager, **kwargs)
+                    try:
+                        raw = await super()._arun(*args, config=config, run_manager=run_manager, **kwargs)
+                    except MCPToolExecutionError as e:
+                        raise ToolException(str(e)) from e
                     content = _convert_mcp_result(raw) if tool_call_id and hasattr(raw, "content") else raw
                     return content, raw
 
@@ -3335,6 +3356,7 @@ async def update_tools(
                     "output_schema": getattr(tool, "outputSchema", None),
                 },
                 response_format="content_and_artifact",
+                handle_tool_error=True,
             )
 
             tool_list.append(tool_obj)
