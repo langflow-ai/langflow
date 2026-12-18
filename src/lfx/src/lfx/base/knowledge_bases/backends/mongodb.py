@@ -13,6 +13,13 @@ Configuration:
       (Not ``MONGODB_URI``: that name is reserved and blocked from user lookups.)
     * ``db_name_variable``: the database name. Default ``MONGODB_ATLAS_DB_NAME``,
       and ``langflow`` when that is unset too.
+    * ``similarity``: ``cosine`` (default), ``euclidean`` or ``dotProduct``.
+    * ``collection_name``: superuser-only override, like OpenSearch's ``index_name``.
+
+Storage:
+    Each KB gets its own collection (owner-scoped ``lf_<hash>``, so two users' same-named
+    KBs never share one) and its own vector search index. Each chunk is stored as
+    ``{_id, text, embedding, metadata}``.
 
 Layout (one class per job)::
 
@@ -20,6 +27,7 @@ Layout (one class per job)::
      ├── MongoAtlasSettingsReader      reads the URI and database name -> MongoAtlasSettings
      │    └── MongoAtlasUriPolicy      refuses unsafe connection strings
      ├── MongoAtlasConnection          owns the pymongo client
+     ├── MongoAtlasIndexManager        creates and inspects the KB's vector search index
      └── MongoAtlasErrors              turns a failure into a message for the user
 
 Every class name starts with "MongoAtlas", so it can't be mixed up with any future MongoDB
@@ -30,13 +38,22 @@ code that is not about knowledge bases. Langflow finds this backend by its type 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl
 
-from lfx.base.knowledge_bases.backends.base import BackendType, BaseVectorStoreBackend, TestConnectionResult
+from lfx.base.knowledge_bases.backends.base import (
+    METADATA_KEY_JOB_ID,
+    BackendConfigurationError,
+    BackendType,
+    BaseVectorStoreBackend,
+    TestConnectionResult,
+)
 from lfx.base.knowledge_bases.backends.destination_policy import enforce_kb_destination
+from lfx.base.knowledge_bases.backends.naming import resolve_storage_name
 from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import SSRFProtectionError, validate_connector_hostname_for_ssrf
 
@@ -52,6 +69,16 @@ SERVER_SELECTION_TIMEOUT_MS = 5_000
 # a search or an upload. Long server-side work (``$merge``) sets its own, longer limit.
 SOCKET_TIMEOUT_MS = 120_000
 # Both are only defaults: the same option in the connection string wins (see MongoAtlasConnection).
+
+INDEX_NAME = "lf_vector_index"
+EMBEDDING_FIELD = "embedding"
+# Metadata keys a search or delete can filter on. Atlas only filters on fields the
+# index declares, so the memory base keys must be here from the start.
+FILTER_FIELDS = (METADATA_KEY_JOB_ID, "session_id", "end_user_id", "flow_id")
+# Atlas builds an index in the background. Wait this long on the first upload before writing anyway.
+INDEX_READY_TIMEOUT_S = 60
+# The server's code for "collection already exists", when two creates race past pymongo's own check.
+NAMESPACE_EXISTS_CODE = 48
 
 
 # --------------------------------------------------------------------------------------------
@@ -352,6 +379,126 @@ class MongoAtlasConnection:
             await client.close()
 
 
+class MongoAtlasIndexManager:
+    """Creates and inspects the one vector search index of a knowledge base's collection.
+
+    Atlas keeps search indexes apart from regular ones: they are listed with
+    ``list_search_indexes`` and built in the background, so a new index is not searchable
+    at once. A new instance is cheap, so the backend makes one per call.
+
+    The index has one ``vector`` field (``EMBEDDING_FIELD``) and one ``filter`` field per key
+    in ``FILTER_FIELDS``, so searches can filter by job, session, end user or flow.
+    """
+
+    # Langflow's metric name for each Atlas similarity.
+    METRICS = {"cosine": "cosine", "euclidean": "l2", "dotProduct": "inner_product"}
+
+    def __init__(self, database: Any, collection: Any, collection_name: str, kb_name: str) -> None:
+        """Create a manager for one collection.
+
+        Args:
+            database: The ``pymongo`` async database that holds the collection.
+            collection: The KB's ``pymongo`` async collection. It may not exist yet.
+            collection_name: The collection's name, used to create it.
+            kb_name: The knowledge base's name, for log lines.
+        """
+        self._database = database
+        self._collection = collection
+        self._collection_name = collection_name
+        self._kb_name = kb_name
+
+    async def search_indexes(self) -> list[dict[str, Any]]:
+        """List this KB's search index.
+
+        Returns:
+            Atlas's description of the index, as a list of zero or one entries.
+        """
+        return [index async for index in await self._collection.list_search_indexes(INDEX_NAME)]
+
+    async def vector_field(self) -> dict[str, Any] | None:
+        """Read the vector field of the index.
+
+        Returns:
+            The field's definition, such as ``{"type": "vector", "numDimensions": 384,
+            "similarity": "cosine", ...}``, or None when the index doesn't exist yet.
+        """
+        for index in await self.search_indexes():
+            definition = index.get("latestDefinition") or {}
+            return next((f for f in definition.get("fields", []) if f.get("type") == "vector"), None)
+        return None
+
+    async def create(self, dimension: int, similarity: str) -> dict[str, Any] | None:
+        """Create the collection, its regular indexes and its vector search index.
+
+        Two first uploads at once both see no index and both try to create it. The loser's
+        create fails; if the winner's index is there, the loser carries on with it.
+
+        Args:
+            dimension: Length of the embedding vectors.
+            similarity: ``cosine``, ``euclidean`` or ``dotProduct``.
+
+        Returns:
+            None when this call created the index, or the vector field of the index another
+            upload created first.
+
+        Raises:
+            BackendConfigurationError: Atlas refused, and no other upload made the index.
+        """
+        from pymongo.errors import OperationFailure
+        from pymongo.operations import IndexModel, SearchIndexModel
+
+        fields = [
+            {"type": "vector", "path": EMBEDDING_FIELD, "numDimensions": dimension, "similarity": similarity},
+            *({"type": "filter", "path": f"metadata.{key}"} for key in FILTER_FIELDS),
+        ]
+        model = SearchIndexModel(definition={"fields": fields}, name=INDEX_NAME, type="vectorSearch")
+        try:
+            await self._create_collection()
+            # Regular indexes on the filter keys too: the search index can't serve a count or a
+            # delete by job or session, which would otherwise scan the whole collection.
+            await self._collection.create_indexes([IndexModel(f"metadata.{key}") for key in FILTER_FIELDS])
+            await self._collection.create_search_index(model)
+        except OperationFailure as exc:
+            if (winner := await self.vector_field()) is not None:
+                return winner
+            logger.error("MongoDB Atlas refused the vector index for KB %s: %s", self._kb_name, exc)
+            raise MongoAtlasErrors.index_refused(exc) from exc
+        return None
+
+    async def _create_collection(self) -> None:
+        """Create the KB's collection, or do nothing when another upload created it first.
+
+        pymongo reports an existing collection as ``CollectionInvalid`` when it sees it first,
+        and the server as ``NamespaceExists`` when both uploads checked before either created it.
+
+        Raises:
+            OperationFailure: Atlas refused the create for another reason.
+        """
+        from pymongo.errors import CollectionInvalid, OperationFailure
+
+        try:
+            with contextlib.suppress(CollectionInvalid):
+                await self._database.create_collection(self._collection_name)
+        except OperationFailure as exc:
+            if exc.code != NAMESPACE_EXISTS_CODE:
+                raise
+
+    async def wait_until_queryable(self) -> None:
+        """Wait until Atlas can search the new index, for at most ``INDEX_READY_TIMEOUT_S``.
+
+        Not waiting long enough is not an error: writes work while the index builds, and a
+        search in the meantime says "still indexing".
+        """
+        deadline = time.monotonic() + INDEX_READY_TIMEOUT_S
+        while time.monotonic() < deadline:
+            if any(index.get("queryable") for index in await self.search_indexes()):
+                return
+            await asyncio.sleep(1)
+        logger.warning(
+            "MongoDB Atlas index for KB %s is still building after %ss", self._kb_name, INDEX_READY_TIMEOUT_S
+        )
+
+
 class MongoAtlasErrors:
     """Turns a failure into a message that is safe to show and says what to fix.
 
@@ -360,6 +507,7 @@ class MongoAtlasErrors:
     """
 
     AUTH_FAILED_CODES = frozenset({18, 8000})  # Atlas's codes for a wrong user or password
+    UNAUTHORIZED_CODE = 13  # the user lacks a role the command needs
 
     @classmethod
     def explain(cls, exc: Exception) -> str:
@@ -387,6 +535,46 @@ class MongoAtlasErrors:
             )
         return "MongoDB Atlas connection failed. See the server log for details."
 
+    @classmethod
+    def index_refused(cls, exc: Exception) -> BackendConfigurationError:
+        """Build the error for Atlas refusing to create a KB's collection or index.
+
+        Args:
+            exc: The ``OperationFailure`` Atlas raised. Only its code is used.
+
+        Returns:
+            The error to raise. Atlas's own reason goes to the log, not into the message.
+        """
+        if getattr(exc, "code", None) == cls.UNAUTHORIZED_CODE:
+            return BackendConfigurationError(
+                "The MongoDB Atlas user can't create collections or search indexes. It needs readWrite."
+            )
+        # Most often the tier's search index limit, which counts every index on the cluster,
+        # including ones Langflow didn't create.
+        return BackendConfigurationError(
+            "MongoDB Atlas refused to create the vector index for this knowledge base. The cluster "
+            "may have reached its search index limit, which also counts search indexes created "
+            "outside Langflow: delete an unused knowledge base or search index, or use a larger "
+            "cluster tier."
+        )
+
+    @staticmethod
+    def dimension_mismatch(kb_name: str, stored: int, current: int) -> BackendConfigurationError:
+        """Build the error for embeddings whose size doesn't match the KB's index.
+
+        Args:
+            kb_name: The knowledge base's name.
+            stored: The dimension the KB's index was built with.
+            current: The dimension the current embedding model makes.
+
+        Returns:
+            The error to raise.
+        """
+        return BackendConfigurationError(
+            f"Knowledge base {kb_name!r} was built with {stored}-dimension embeddings, but the current "
+            f"model makes {current}. Use the original embedding model or a new knowledge base."
+        )
+
 
 # --------------------------------------------------------------------------------------------
 # The backend: what the rest of Langflow calls. Each method delegates to a class above.
@@ -401,14 +589,17 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
 
     Lifecycle:
         1. ``ensure_ready`` (from the base class) calls ``_resolve_secrets`` once.
-        2. Commands use ``_get_client``; the first one opens the connection.
-        3. ``teardown`` closes it.
+        2. Commands use ``_collection``; the first one opens the connection.
+        3. The first upload calls ``ensure_index``, which builds the vector index.
+        4. ``teardown`` closes the connection.
     """
 
     backend_type = BackendType.MONGODB
     # Both are set by _resolve_secrets, which ensure_ready runs before any other method.
     _settings: MongoAtlasSettings
     _connection: MongoAtlasConnection
+    # The dimension ensure_index last confirmed, so later uploads skip the round trip to Atlas.
+    _index_dimension: int | None = None
 
     async def _resolve_secrets(self) -> None:
         """Read and check the settings, and prepare the connection.
@@ -425,9 +616,93 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         """Where the data lives, used to tell whether two KBs share a store.
 
         Returns:
-            ``(sorted hosts with ports, database name)``. Never includes credentials.
+            ``(sorted hosts with ports, database name, collection name)``. Never includes
+            credentials.
         """
-        return (tuple(sorted(mongodb_hosts(self._settings.uri))), self._settings.db_name)
+        return (tuple(sorted(mongodb_hosts(self._settings.uri))), self._settings.db_name, self.collection_name)
+
+    @property
+    def collection_name(self) -> str:
+        """The name of this KB's own collection.
+
+        Returns:
+            The owner-scoped ``lf_<hash>`` name, the superuser's ``collection_name`` override,
+            or a staging copy's hidden name.
+        """
+        if self.staging_token:
+            return self._staging_name()
+        return resolve_storage_name(
+            kb_name=self.kb_name,
+            owner_id=self._coerce_user_uuid(),
+            override=self.backend_config.get("collection_name"),
+            override_key="collection_name",
+            backend="MongoAtlasBackend",
+            storage="collection",
+        )
+
+    @property
+    def similarity(self) -> str:
+        """The similarity a new index gets, from ``backend_config``.
+
+        Returns:
+            ``cosine`` (the default), ``euclidean`` or ``dotProduct``.
+
+        Raises:
+            ValueError: ``backend_config`` names any other similarity.
+        """
+        similarity = self.backend_config.get("similarity") or "cosine"
+        allowed = MongoAtlasIndexManager.METRICS
+        if similarity not in allowed:
+            msg = f"MongoDB Atlas similarity must be one of {', '.join(allowed)}; got {similarity!r}."
+            raise ValueError(msg)
+        return similarity
+
+    @property
+    def distance_metric(self) -> str:
+        """The metric a new index gets, in Langflow's names. ``get_distance_metric`` reads an existing one.
+
+        Returns:
+            ``cosine``, ``l2`` or ``inner_product``.
+        """
+        return MongoAtlasIndexManager.METRICS[self.similarity]
+
+    async def get_distance_metric(self) -> str:
+        """Read the metric of the index Atlas actually holds.
+
+        Returns:
+            The index's metric in Langflow's names, or ``distance_metric`` when there is no
+            index yet.
+        """
+        await self.ensure_ready()
+        vector = await self._indexes().vector_field()
+        if vector is None:
+            return self.distance_metric
+        return MongoAtlasIndexManager.METRICS.get(vector["similarity"], vector["similarity"])
+
+    async def ensure_index(self, dimension: int) -> None:
+        """Make sure this KB's collection and vector index exist. Safe to call again.
+
+        Like OpenSearch and Postgres, the index waits for the first upload, because only then
+        is the embedding dimension known.
+
+        Args:
+            dimension: Length of the vectors about to be written.
+
+        Raises:
+            BackendConfigurationError: Atlas refused to create the index, or the KB's index was
+                built for another dimension.
+        """
+        if self._index_dimension == dimension:
+            return
+        await self.ensure_ready()
+        indexes = self._indexes()
+        vector = await indexes.vector_field()
+        if vector is None:
+            vector = await indexes.create(dimension, self.similarity)
+            await indexes.wait_until_queryable()
+        if vector is not None and vector["numDimensions"] != dimension:
+            raise MongoAtlasErrors.dimension_mismatch(self.kb_name, vector["numDimensions"], dimension)
+        self._index_dimension = dimension
 
     def _get_client(self) -> Any:
         """Return the pymongo client. Call ``ensure_ready`` first.
@@ -436,6 +711,18 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             The shared ``AsyncMongoClient`` for this backend.
         """
         return self._connection.client()
+
+    def _database(self) -> Any:
+        """Return the database that holds this KB's collection. Call ``ensure_ready`` first."""
+        return self._get_client()[self._settings.db_name]
+
+    def _collection(self) -> Any:
+        """Return this KB's collection. Call ``ensure_ready`` first."""
+        return self._database()[self.collection_name]
+
+    def _indexes(self) -> MongoAtlasIndexManager:
+        """Return an index manager for this KB's collection. Call ``ensure_ready`` first."""
+        return MongoAtlasIndexManager(self._database(), self._collection(), self.collection_name, self.kb_name)
 
     def _build_vector_store(self) -> VectorStore:
         """Not supported yet: reads and writes arrive in a later change.
@@ -457,7 +744,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         """
         try:
             await self.ensure_ready()
-            await self._get_client()[self._settings.db_name].list_collection_names()
+            await self._database().list_collection_names()
         except Exception as exc:  # noqa: BLE001 — a failed check is a result, never a 500
             # pymongo never puts the password in its errors, so the raw error is safe to log.
             logger.warning("MongoDB Atlas test connection failed: %s: %s", type(exc).__name__, exc)
