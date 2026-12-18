@@ -151,7 +151,9 @@ class ParserComponent(Component):
                     # Match iterrows' coercion for pd.NA without inferring a Series dtype on other rows.
                     if legacy_rows is None:
                         legacy_rows = df.to_numpy()
-                    legacy_values = pd.Series(legacy_rows[position], index=df.columns).to_dict()
+                    legacy_values = pd.Series(
+                        legacy_rows[position], index=df.columns, dtype=legacy_rows.dtype
+                    ).to_dict()
                     values = {key: legacy_values[key] if value is pd.NA else value for key, value in values.items()}
                 lines.append(formatter.vformat(self.pattern, (), values))
         elif data is not None:

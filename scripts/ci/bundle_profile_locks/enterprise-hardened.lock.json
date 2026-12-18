@@ -1,15 +1,15 @@
 {
   "application": {
     "distribution": "langflow",
-    "requested": ">=1.14.0,<1.15.0",
-    "requirement": "langflow==1.14.0",
-    "resolved_version": "1.14.0"
+    "requested": ">=1.15.0,<1.16.0",
+    "requirement": "langflow==1.15.0",
+    "resolved_version": "1.15.0"
   },
   "bundle_api": {
     "distribution": "lfx",
-    "requested": ">=1.14.0.dev0,<1.15.0",
-    "requirement": "lfx==1.14.0",
-    "resolved_version": "1.14.0"
+    "requested": ">=1.15.0.dev0,<1.16.0",
+    "requirement": "lfx==1.15.0",
+    "resolved_version": "1.15.0"
   },
   "bundles": [
     {
@@ -88,9 +88,9 @@
       "providers": [
         "lfx-docling"
       ],
-      "requested": ">=0.3.0,<1.0.0",
-      "requirement": "lfx-docling==0.3.0",
-      "resolved_version": "0.3.0"
+      "requested": ">=0.4.1,<1.0.0",
+      "requirement": "lfx-docling==0.4.1",
+      "resolved_version": "0.4.1"
     },
     {
       "distribution": "lfx-github",
@@ -168,9 +168,9 @@
       "providers": [
         "lfx-openai"
       ],
-      "requested": ">=0.2.1,<1.0.0",
-      "requirement": "lfx-openai==0.2.1",
-      "resolved_version": "0.2.1"
+      "requested": ">=0.3.0,<1.0.0",
+      "requirement": "lfx-openai==0.3.0",
+      "resolved_version": "0.3.0"
     },
     {
       "distribution": "lfx-openai-compatible",
@@ -208,9 +208,9 @@
       "providers": [
         "lfx-servicenow"
       ],
-      "requested": ">=0.1.1,<1.0.0",
-      "requirement": "lfx-servicenow==0.1.1",
-      "resolved_version": "0.1.1"
+      "requested": ">=0.2.0,<1.0.0",
+      "requirement": "lfx-servicenow==0.2.0",
+      "resolved_version": "0.2.0"
     },
     {
       "distribution": "lfx-slack",
@@ -238,9 +238,9 @@
       "providers": [
         "lfx-toolguard"
       ],
-      "requested": ">=0.3.5,<1.0.0",
-      "requirement": "lfx-toolguard==0.3.5",
-      "resolved_version": "0.3.5"
+      "requested": ">=0.4.0,<1.0.0",
+      "requirement": "lfx-toolguard==0.4.0",
+      "resolved_version": "0.4.0"
     },
     {
       "distribution": "lfx-vllm",
@@ -258,9 +258,9 @@
       "providers": [
         "lfx-whatsapp"
       ],
-      "requested": ">=0.1.1,<1.0.0",
-      "requirement": "lfx-whatsapp==0.1.1",
-      "resolved_version": "0.1.1"
+      "requested": ">=0.1.2,<1.0.0",
+      "requirement": "lfx-whatsapp==0.1.2",
+      "resolved_version": "0.1.2"
     }
   ],
   "image_families": [
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:48d958e294f68732",
+  "profile_digest": "sha256:7058b5a3c90949c8",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
@@ -298,6 +298,6 @@
     "lfx-vllm",
     "lfx-whatsapp"
   ],
-  "python": ">=3.11,<3.15",
+  "python": ">=3.11,<3.16",
   "schema_version": 1
 }

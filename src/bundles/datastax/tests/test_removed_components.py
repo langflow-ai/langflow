@@ -80,7 +80,7 @@ def test_astradb_graph_is_retired_with_a_replacement():
     component = AstraDBGraphVectorStoreComponent()
     node = component.to_frontend_node()["data"]["node"]
 
-    assert node["retired_in"] == "1.14.0"
+    assert node["retired_in"] == "1.15.0"
     assert node["replacement"] == ["datastax.GraphRAG"]
     assert {"collection_name", "search_type", "metadata_incoming_links_key"} <= set(node["template"])
 

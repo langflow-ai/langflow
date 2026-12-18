@@ -183,6 +183,27 @@ class TestOutput:
         output_obj = Output(name="test_output", value="__UNDEFINED__")
         assert output_obj.validate_model() == output_obj
 
+    async def test_cached_dataframe_output_avoids_elementwise_undefined_comparison(self):
+        from lfx.custom.custom_component.component import Component
+        from lfx.schema.data import Data
+        from lfx.schema.dataframe import DataFrame
+
+        class CachedTableComponent(Component):
+            outputs = [Output(display_name="Table", name="dataframe", method="build_table")]
+
+            def build_table(self) -> DataFrame:
+                msg = "Cached output should not invoke build_table"
+                raise AssertionError(msg)
+
+        df = DataFrame([Data(text="cached row")])
+        output_obj = Output(name="dataframe", value=df)
+        assert output_obj.value is df
+        assert output_obj.to_dict()["name"] == "dataframe"
+
+        component = CachedTableComponent()
+        component.set_on_output(name="dataframe", value=df, cache=True)
+        assert await component.resolve_output("dataframe") is df
+
 
 class TestPostProcessType:
     def test_int_type(self):

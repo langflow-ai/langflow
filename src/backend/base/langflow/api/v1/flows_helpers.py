@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from lfx.log import logger
 from pydantic import ValidationError
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from langflow.api.utils import (
@@ -352,9 +352,9 @@ async def _get_flow_destination_folder(
         folder = await authorized_or_owner_scoped(
             session,
             Folder,
-            id_column=Folder.id,
+            id_column=col(Folder.id),
             resource_id=folder_id,
-            owner_column=Folder.user_id,
+            owner_column=col(Folder.user_id),
             owner_id=user_id,
         )
     else:
@@ -573,9 +573,6 @@ async def _new_flow(
             db_flow.id = effective_id
 
         db_flow.updated_at = datetime.now(timezone.utc)
-        # Stamped at creation so the very first concurrent edit is already protected;
-        # without it a brand-new flow has nothing to compare and saves unconditionally.
-        db_flow.version_token = uuid4()
         db_flow.last_modified_by = user_id
         await _validate_and_assign_folder(session, db_flow, owner_id, widen_for_authz=widen_for_authz)
 
@@ -655,9 +652,9 @@ async def _read_flow(
     return await authorized_or_owner_scoped(
         session,
         Flow,
-        id_column=Flow.id,
+        id_column=col(Flow.id),
         resource_id=flow_id,
-        owner_column=Flow.user_id,
+        owner_column=col(Flow.user_id),
         owner_id=user_id,
         for_update=for_update,
     )

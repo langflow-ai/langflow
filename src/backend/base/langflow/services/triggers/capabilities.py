@@ -90,10 +90,16 @@ def _paused_reason(row: Trigger) -> TriggerReason:
     return TriggerReason.PAUSED
 
 
-def trigger_reason(row: Trigger, *, recovery_reason: TriggerReason | None = None) -> TriggerReason | None:
+def trigger_reason(
+    row: Trigger, *, recovery_reason: TriggerReason | None = None, listener_unavailable: bool = False
+) -> TriggerReason | None:
     """The one stable code explaining ``row``'s state, or ``None`` when it is running cleanly."""
     state = row.state
     if state == TriggerState.ACTIVE.value:
+        # Outranks ``degraded``: with no listener, nothing reaches the trigger at
+        # all, and ``last_error`` still carries the earlier problem beside it.
+        if listener_unavailable:
+            return TriggerReason.LISTENER_UNAVAILABLE
         return TriggerReason.DEGRADED if row.last_error else None
     if state == TriggerState.PENDING.value:
         if row.last_error:
@@ -184,9 +190,15 @@ def trigger_capabilities(
     caller: TriggerCaller,
     recovery_reason: TriggerReason | None = None,
     resume_block: TriggerReason | None = None,
+    listener_unavailable: bool = False,
 ) -> TriggerCapabilities:
-    """The server's answer for ``caller`` on ``row``, in ``TriggerAction`` display order."""
-    reason = trigger_reason(row, recovery_reason=recovery_reason)
+    """The server's answer for ``caller`` on ``row``, in ``TriggerAction`` display order.
+
+    ``listener_unavailable`` is the caller's finding that ``row`` is fed only by
+    the listener process and none is running. It changes the reason and no
+    action: the trigger is armed, and starts receiving once a listener is up.
+    """
+    reason = trigger_reason(row, recovery_reason=recovery_reason, listener_unavailable=listener_unavailable)
     schedule_block = _schedule_block(row)
     if schedule_block is not None and reason in _RESUME_REASONS:
         reason = schedule_block

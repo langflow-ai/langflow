@@ -38,6 +38,7 @@ from langflow.services.creation_hooks import (
     run_post_creation_hooks,
 )
 from langflow.services.database.models.file.model import File as UserFile
+from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deletion_hooks import DeletionContext, run_post_deletion_after_commit, run_pre_deletion_hooks
 from langflow.services.deps import get_settings_service, get_storage_service
 from langflow.services.settings.service import SettingsService
@@ -213,9 +214,9 @@ async def fetch_file_object(file_id: uuid.UUID, current_user: CurrentActiveUser,
     file = await authorized_or_owner_scoped(
         session,
         UserFile,
-        id_column=UserFile.id,
+        id_column=col(UserFile.id),
         resource_id=file_id,
-        owner_column=UserFile.user_id,
+        owner_column=col(UserFile.user_id),
         owner_id=current_user.id,
     )
 
@@ -258,7 +259,7 @@ def _spooled_md5(handle) -> str:
 async def save_file_routine(
     file,
     storage_service,
-    current_user: CurrentActiveUser,
+    current_user: User | UserRead,
     file_content=None,
     file_name=None,
     *,
