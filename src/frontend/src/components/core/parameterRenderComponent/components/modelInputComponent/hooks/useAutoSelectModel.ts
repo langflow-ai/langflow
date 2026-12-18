@@ -31,12 +31,14 @@ export interface UseAutoSelectModelParams {
 }
 
 /**
- * Replaces a saved value that went stale — its provider is known but no longer
- * offers the model, whether it was disconnected or the model deactivated. An
- * empty value is left empty (LE-2168). A model that is no longer offered at
- * all — restricted by an administrator or removed from the catalog — is left
- * in place too, so the restriction stays visible instead of being papered
- * over by a silent swap (LE-1960). A decision field is never given another
+ * Replaces a saved value that went stale — its provider is configured but no
+ * longer offers the model, because the user deactivated it. A model whose
+ * provider was disconnected is kept, so the run asks for that provider's key
+ * instead of switching provider (LE-3741). An empty value is left empty
+ * (LE-2168). A model that is no longer offered at all — restricted by an
+ * administrator or removed from the catalog — is left in place too, so the
+ * restriction stays visible instead of being papered over by a silent swap
+ * (LE-1960). A decision field is never given another
  * model, not even another provider's decision model (LE-3129); one switched
  * off in Model Providers is cleared instead, so the user picks again (LE-3117
  * F4). Extracted from ModelInputComponent (LE-1736 W24).
@@ -83,14 +85,15 @@ export function useAutoSelectModel({
       const inOptions = flatOptions.some((option) =>
         matchesModelIdentity(option, saved),
       );
-      // A known provider that no longer offers the model is stale whether it was
-      // disconnected or the model deactivated; an unknown one we cannot judge.
+      // Only a configured provider's model is stale (deactivated); one without
+      // a key stays, so the run asks for the key (LE-3741).
       if (!inOptions && saved.provider) {
         isSavedValueStale =
-          (providers?.some((p) =>
-            providerNamesMatch(p.provider, saved.provider),
-          ) ??
-            false) &&
+          providers?.some(
+            (p) =>
+              providerNamesMatch(p.provider, saved.provider) &&
+              p.is_configured === true,
+          ) === true &&
           !isSavedModelUnavailable({
             savedValue: saved,
             providers,

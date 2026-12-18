@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import type { BaseInputProps } from "@/components/core/parameterRenderComponent/types";
 import { useGetEnabledModels } from "@/controllers/API/queries/models/use-get-enabled-models";
 import { useGetModelProviders } from "@/controllers/API/queries/models/use-get-model-providers";
@@ -198,7 +198,7 @@ describe("ModelInputComponent — revalidation after an auto-select", () => {
     jest.clearAllMocks();
   });
 
-  it("should_replace_a_selected_model_once_its_provider_is_disconnected", async () => {
+  it("should_keep_a_selected_model_once_its_provider_is_disconnected", async () => {
     mockAnthropicConnected();
     const handleOnNewValue = jest.fn();
 
@@ -231,9 +231,10 @@ describe("ModelInputComponent — revalidation after an auto-select", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => {
-      expect(handleOnNewValue).toHaveBeenCalled();
-    });
-    expect(handleOnNewValue.mock.calls[0][0].value[0].name).toBe("gpt-5.6-sol");
+    // LE-3741: the run asks for the Anthropic key instead of going to OpenAI.
+    expect(
+      await screen.findByTestId(`${baseProps.id}-configure`),
+    ).toBeInTheDocument();
+    expect(handleOnNewValue).not.toHaveBeenCalled();
   });
 });
