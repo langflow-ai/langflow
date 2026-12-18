@@ -60,6 +60,14 @@ def has_variable_value(variable: Variable) -> bool:
     return bool(decrypted_value and decrypted_value.strip())
 
 
+def _opens_to(stored: str, value: str) -> bool:
+    """Whether a stored credential decrypts to ``value``. One that no key opens matches nothing."""
+    try:
+        return auth_utils.decrypt_api_key(stored) == value
+    except InvalidToken:
+        return False
+
+
 def _ensure_user_variable(name: str | None) -> None:
     """Reject instance OAuth storage names before ordinary variable mutations."""
     if is_oauth_registration_variable(name):
@@ -271,7 +279,7 @@ class DatabaseVariableService(VariableService, Service):
 
     async def _adopt_environment_variable(self, variable: Variable, value: str, session: AsyncSession) -> None:
         """Adopt an unknown legacy credential only while it matches the environment."""
-        if auth_utils.decrypt_api_key(variable.value) != value:
+        if not _opens_to(variable.value, value):
             return
         created_at = variable.created_at or datetime.now(timezone.utc)
         statement = (
@@ -293,7 +301,7 @@ class DatabaseVariableService(VariableService, Service):
 
     async def _update_environment_variable(self, variable: Variable, value: str, session: AsyncSession) -> None:
         """Rotate a managed credential only if no concurrent edit changed the row."""
-        if auth_utils.decrypt_api_key(variable.value) == value:
+        if _opens_to(variable.value, value):
             return
         statement = (
             update(Variable)

@@ -222,6 +222,50 @@ async def test_environment_sync_adopts_matching_legacy_value(service, session, m
     assert stored.get_secret_value() == "rotated-key"
 
 
+async def test_environment_sync_rewrites_a_managed_value_no_key_opens(service, session, monkeypatch):
+    """A managed credential under a key the process lacks is rewritten from the environment."""
+    user_id = uuid4()
+    monkeypatch.setattr(service.settings_service.settings, "store_environment_variables", True)
+    monkeypatch.setattr(service.settings_service.settings, "variables_to_get_from_environment", ["OPENAI_API_KEY"])
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
+    await service.initialize_user_variables(user_id, session)
+    variable = await service.get_variable_object(user_id, "OPENAI_API_KEY", session)
+    unreadable = formats.encrypt_v2(b"environment-key", "a-key-this-process-does-not-have")
+    # A Core update keeps the timestamps that mark the row as environment-managed.
+    await session.exec(
+        sa.update(Variable)
+        .where(Variable.id == variable.id)
+        .values(value=unreadable, updated_at=variable.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    await session.refresh(variable)
+    assert variable.value == unreadable
+
+    await service.initialize_user_variables(user_id, session)
+
+    stored = await service.get_variable(user_id, "OPENAI_API_KEY", "", session)
+    assert stored.get_secret_value() == "environment-key"
+
+
+async def test_environment_sync_does_not_adopt_a_legacy_value_no_key_opens(service, session):
+    """An unmanaged credential that no key opens cannot match the environment, so it stays as it is."""
+    variable = Variable(
+        user_id=uuid4(),
+        name="OPENAI_API_KEY",
+        type=CREDENTIAL_TYPE,
+        value=formats.encrypt_v2(b"legacy-key", "a-key-this-process-does-not-have"),
+    )
+    session.add(variable)
+    await session.flush()
+    ciphertext = variable.value
+
+    await service._adopt_environment_variable(variable, "legacy-key", session)
+
+    await session.refresh(variable)
+    assert variable.value == ciphertext
+    assert variable.is_environment_managed is None
+
+
 async def test_environment_sync_preserves_edits_by_older_workers(service, session, monkeypatch):
     """The timestamp guard protects writes from workers unaware of the origin flag."""
     user_id = uuid4()

@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from langflow.api.v2.mcp import get_server, router
+from langflow.api.v2.mcp import get_server, get_server_for_execution, router
 from langflow.services.auth import utils as auth_utils
 from langflow.services.auth.context import AuthCredentialContext, get_current_auth_context, set_current_auth_context
 from langflow.services.auth.mcp_encryption import encrypt_mcp_config
@@ -378,6 +378,80 @@ async def test_post_and_patch_encrypt_header_arguments_at_rest(credential_api):
             assert row.config["args"][index] == ""
     assert "mcp-canary" not in str(row.config)
     assert await get_server("project", user, session, None, None) == rotated
+
+
+def _config_with_an_unreadable_header() -> dict:
+    """A stored config whose Authorization header is under a key this process does not have."""
+    config = encrypt_mcp_config(CANARY_CONFIG)
+    config["headers"]["Authorization"] = formats.encrypt_v2(b"Bearer mcp-canary-lost", "a-key-not-configured-here")
+    return config
+
+
+async def test_get_masks_a_credential_no_key_opens(credential_api):
+    """A server with an unreadable credential is still returned, masked, so it can be repaired."""
+    client, session, user = credential_api
+    session.add(MCPServer(user_id=user.id, name="secure", config=_config_with_an_unreadable_header()))
+    await session.commit()
+
+    response = await client.get("/api/v2/mcp/servers/secure")
+
+    assert response.status_code == 200
+    assert response.json()["headers"] == dict.fromkeys(CANARY_CONFIG["headers"], MASK)
+    # The runtime read still refuses, so stored ciphertext never reaches an MCP server.
+    with pytest.raises(InvalidToken):
+        await get_server_for_execution("secure", user, session)
+
+
+async def test_patch_preserves_then_replaces_a_credential_no_key_opens(credential_api):
+    """An unchanged mask keeps the unreadable value for a later key restore. A new value replaces it."""
+    client, session, user = credential_api
+    stored = _config_with_an_unreadable_header()
+    lost = stored["headers"]["Authorization"]
+    row = MCPServer(user_id=user.id, name="secure", config=stored)
+    session.add(row)
+    await session.commit()
+
+    kept = await client.patch(
+        "/api/v2/mcp/servers/secure",
+        json={"headers": {"Authorization": MASK, "x-vendor-key": "mcp-canary-rotated"}},
+    )
+    assert kept.status_code == 200
+    assert "mcp-canary" not in kept.text
+    await session.refresh(row)
+    assert row.config["headers"]["Authorization"] == lost
+
+    replaced = await client.patch(
+        "/api/v2/mcp/servers/secure",
+        json={"headers": {"Authorization": "Bearer mcp-canary-new", "x-vendor-key": MASK}},
+    )
+    assert replaced.status_code == 200
+    assert (await get_server("secure", user, session, None, None))["headers"] == {
+        "Authorization": "Bearer mcp-canary-new",
+        "x-vendor-key": "mcp-canary-rotated",
+    }
+
+
+async def test_tool_count_listing_reports_a_server_whose_credential_no_key_opens(credential_api, monkeypatch):
+    """One unreadable server is listed with an error, and the other servers are still checked."""
+    client, session, user = credential_api
+    session.add_all(
+        [
+            MCPServer(user_id=user.id, name="lost", config=_config_with_an_unreadable_header()),
+            MCPServer(user_id=user.id, name="secure", config=encrypt_mcp_config(CANARY_CONFIG)),
+        ]
+    )
+    await session.commit()
+    discover = AsyncMock(return_value=("Streamable_HTTP", [object()], {}))
+    monkeypatch.setattr("langflow.api.v2.mcp.update_tools", discover)
+
+    response = await client.get("/api/v2/mcp/servers", params={"action_count": "true"})
+
+    assert response.status_code == 200
+    servers = {server["name"]: server for server in response.json()}
+    assert servers["secure"]["toolsCount"] == 1
+    assert servers["lost"]["toolsCount"] is None
+    assert "decrypt" in servers["lost"]["error"]
+    assert [call.kwargs["server_name"] for call in discover.call_args_list] == ["secure"]
 
 
 async def test_public_server_listing_returns_only_metadata(credential_api):

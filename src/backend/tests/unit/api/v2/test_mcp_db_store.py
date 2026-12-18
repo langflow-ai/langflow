@@ -377,7 +377,7 @@ async def test_patch_losing_to_concurrent_delete_returns_404(tmp_path):
     real_decrypt = mcp_mod.decrypt_mcp_config
     fired = {"done": False}
 
-    def decrypt_then_delete(config):
+    def decrypt_then_delete(config, **kwargs):
         # The PATCH calls decrypt between its read and its version-guarded UPDATE. Delete
         # the row right there (raw sqlite = synchronous) so the guarded UPDATE matches 0
         # rows and the re-read finds nothing -> a clean 404 rather than a raw DB error.
@@ -387,7 +387,7 @@ async def test_patch_losing_to_concurrent_delete_returns_404(tmp_path):
             con.execute("DELETE FROM mcp_server WHERE name = 'svc'")
             con.commit()
             con.close()
-        return real_decrypt(config)
+        return real_decrypt(config, **kwargs)
 
     with patch.multiple("langflow.api.v2.mcp", **CACHE_PATCH):
         async with AsyncSession(engine, expire_on_commit=False) as session:

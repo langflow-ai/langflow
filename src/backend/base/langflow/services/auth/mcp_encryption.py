@@ -141,13 +141,28 @@ def encrypt_mcp_config(config: dict[str, Any] | None) -> dict[str, Any] | None:
     return encrypted
 
 
-def decrypt_mcp_config(config: dict[str, Any] | None) -> dict[str, Any] | None:
+def _open(value: str, *, keep_unreadable: bool) -> str:
+    try:
+        return auth_utils.decrypt_api_key(value)
+    except InvalidToken:
+        if keep_unreadable:
+            return value
+        raise
+
+
+def decrypt_mcp_config(config: dict[str, Any] | None, *, keep_unreadable: bool = False) -> dict[str, Any] | None:
     """Decrypt an ``mcpServers`` entry read from storage into a runnable config.
 
     Inverse of :func:`encrypt_mcp_config`. ``decrypt_api_key`` returns non-token
     input unchanged, so plaintext values (e.g. rows written before encryption
     shipped, or imported legacy files) pass through untouched for backward
     compatibility. Returns a copy; the input is not mutated.
+
+    A value that no configured key opens raises ``InvalidToken``, so a runtime never
+    sends stored ciphertext to an MCP server. ``keep_unreadable=True`` is for the
+    management API only: it leaves such a value as its stored ciphertext, which the
+    response masks and a write stores back unchanged, so the server can still be
+    listed and repaired.
     """
     if not config:
         return config
@@ -159,12 +174,13 @@ def decrypt_mcp_config(config: dict[str, Any] | None) -> dict[str, Any] | None:
             continue
         for key, value in values.items():
             if isinstance(value, str) and value:
-                values[key] = auth_utils.decrypt_api_key(value)
+                values[key] = _open(value, keep_unreadable=keep_unreadable)
     args = decrypted.get("args")
-    for positions in _header_arg_positions(args).values():
-        for index in positions:
-            if args[index]:
-                args[index] = auth_utils.decrypt_api_key(args[index])
+    if isinstance(args, list):
+        for positions in _header_arg_positions(args).values():
+            for index in positions:
+                if args[index]:
+                    args[index] = _open(args[index], keep_unreadable=keep_unreadable)
     return decrypted
 
 

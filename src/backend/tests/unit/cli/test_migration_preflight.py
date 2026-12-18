@@ -509,9 +509,11 @@ class TestTargetKey:
             assert "not usable" in check.summary
         assert _check(report, "embedding models")
 
-    async def test_a_default_key_file_newline_follows_runtime_base64_rules(self, safe_superuser):
+    async def test_a_default_key_file_newline_follows_runtime_base64_rules(self, safe_superuser, monkeypatch):
         # Python 3.15 accepts this unpadded key with its newline. Earlier runtimes
         # reject it. The preflight must match whether the target can decrypt values.
+        # An lf:v2: value is under the key string exactly as written, so this holds only for legacy mode.
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_MODE", "legacy")
         await _add(
             Variable(
                 name=f"KEY_{uuid.uuid4().hex[:6]}",
