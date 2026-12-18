@@ -4,7 +4,10 @@ import { awaitBootstrapTest } from "../../utils/await-bootstrap-test";
 
 // Opens a new flow, waits until its page is idle, then saves a Chat Output into
 // it the way an outside agent does and posts the event the agent sends.
-async function addComponentAsAgent(page: Page): Promise<void> {
+async function addComponentAsAgent(
+  page: Page,
+  position = { x: 200, y: 200 },
+): Promise<void> {
   let eventPolls = 0;
   page.on("response", (response) => {
     if (
@@ -34,42 +37,47 @@ async function addComponentAsAgent(page: Page): Promise<void> {
 
   // Save a component into the flow the way an outside agent does, then
   // post the event it sends after each edit.
-  const saved = await page.evaluate(async (fid: string) => {
-    const catalog = await (await fetch("/api/v1/all", { headers: {} })).json();
-    const template = Object.values(
-      catalog as Record<string, Record<string, unknown>>,
-    )
-      .map((category) => category.ChatOutput)
-      .find(Boolean);
-    const flow = await (
-      await fetch(`/api/v1/flows/${fid}`, { headers: {} })
-    ).json();
-    const node = {
-      id: "ChatOutput-agent1",
-      type: "genericNode",
-      position: { x: 200, y: 200 },
-      data: { id: "ChatOutput-agent1", type: "ChatOutput", node: template },
-    };
-    const patch = await fetch(`/api/v1/flows/${fid}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        data: {
-          ...flow.data,
-          nodes: [...(flow.data?.nodes ?? []), node],
-        },
-      }),
-    });
-    const event = await fetch(`/api/v1/flows/${fid}/events`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "component_added",
-        summary: "Added ChatOutput",
-      }),
-    });
-    return [patch.status, event.status];
-  }, flowId);
+  const saved = await page.evaluate(
+    async ({ fid, at }: { fid: string; at: { x: number; y: number } }) => {
+      const catalog = await (
+        await fetch("/api/v1/all", { headers: {} })
+      ).json();
+      const template = Object.values(
+        catalog as Record<string, Record<string, unknown>>,
+      )
+        .map((category) => category.ChatOutput)
+        .find(Boolean);
+      const flow = await (
+        await fetch(`/api/v1/flows/${fid}`, { headers: {} })
+      ).json();
+      const node = {
+        id: "ChatOutput-agent1",
+        type: "genericNode",
+        position: at,
+        data: { id: "ChatOutput-agent1", type: "ChatOutput", node: template },
+      };
+      const patch = await fetch(`/api/v1/flows/${fid}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          data: {
+            ...flow.data,
+            nodes: [...(flow.data?.nodes ?? []), node],
+          },
+        }),
+      });
+      const event = await fetch(`/api/v1/flows/${fid}/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "component_added",
+          summary: "Added ChatOutput",
+        }),
+      });
+      return [patch.status, event.status];
+    },
+    { fid: flowId, at: position },
+  );
   expect(saved).toEqual([200, 201]);
 }
 
@@ -157,6 +165,18 @@ test.describe("Flow Agent Events", () => {
       }, flowId);
 
       await expect(agentStatus).toHaveCount(0, { timeout: 15000 });
+    },
+  );
+
+  test(
+    "should zoom to fit when the agent adds a component off screen",
+    { tag: ["@release", "@api"] },
+    async ({ page }) => {
+      await addComponentAsAgent(page, { x: 6000, y: 4000 });
+
+      await expect(page.getByTestId("title-Chat Output")).toBeInViewport({
+        timeout: 8000,
+      });
     },
   );
 

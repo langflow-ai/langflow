@@ -5,7 +5,7 @@ When an outside agent, such as a coding agent that uses `lfx-mcp`, edits a flow 
 ## Behavior
 
 - The flow page polls `GET /api/v1/flows/{flow_id}/events`: every 5 seconds while no agent works, and every second while one works.
-- Each poll that returns a new change event (any type except `flow_settled`) fetches the saved flow and applies it to the canvas without moving the view.
+- Each poll that returns a new change event (any type except `flow_settled`) fetches the saved flow and applies it to the canvas. When the saved flow has a component the canvas did not have, the canvas zooms to fit once the new component is measured, so nothing the agent adds lands off screen; connections and edits keep the view where it is.
 - The settle reload still runs at the end. It applies the final state and shows the summary toast, such as "Agent added 2 components, connected 1 connection".
 - The canvas stays locked while the agent works, so a live reload cannot overwrite edits by the person watching.
 - Each repaint compares the canvas before and after: a component that is new, has a field value that changed, or is an end of a new connection gets the mark (`agentTouchedNodeIds`, `useAgentActivityStore`). A move alone does not count. The mark fades three seconds after the agent's last change to that component, and clears when the person opens another flow.

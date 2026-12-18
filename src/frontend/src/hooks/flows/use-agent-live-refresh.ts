@@ -37,8 +37,14 @@ export function useAgentLiveRefresh(
         if (controller.signal.aborted) return;
         if (useFlowsManagerStore.getState().currentFlowId !== flowId) return;
         const { nodes, edges } = useFlowStore.getState();
+        // A new component can land off screen, so its arrival frames the whole
+        // canvas; connections and edits keep the view where it is.
+        const known = new Set(nodes.map((node) => node.id));
+        const added = (response.data.data?.nodes ?? []).some(
+          (node) => !known.has(node.id),
+        );
         applyFlowToCanvas(response.data, {
-          fitView: false,
+          fitView: added,
           refreshModels: false,
         });
         const painted = useFlowStore.getState();

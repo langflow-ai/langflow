@@ -130,6 +130,44 @@ describe("useAgentLiveRefresh", () => {
     );
   });
 
+  it("zooms to fit when the agent adds a component, and only then", async () => {
+    mockCanvas = { nodes: [canvasNode("ChatInput-1")], edges: [] };
+    const withNodes = (...ids: string[]) => ({
+      data: {
+        id: "flow-1",
+        name: "v",
+        data: { nodes: ids.map(canvasNode), edges: [] },
+      },
+    });
+    apiGetMock.mockResolvedValueOnce(withNodes("ChatInput-1", "Agent-2"));
+    const first = [event("component_added", "Added Agent", 1)];
+    const hook = mount({
+      flowId: "flow-1",
+      isAgentWorking: true,
+      events: first,
+    });
+    await act(async () => {});
+
+    mockCanvas = {
+      nodes: [canvasNode("ChatInput-1"), canvasNode("Agent-2")],
+      edges: [],
+    };
+    apiGetMock.mockResolvedValueOnce(withNodes("ChatInput-1", "Agent-2"));
+    hook.rerender({
+      flowId: "flow-1",
+      isAgentWorking: true,
+      events: [
+        ...first,
+        event("connection_added", "Connected Chat Input to Agent", 2),
+      ],
+    });
+    await act(async () => {});
+
+    expect(
+      applyFlowToCanvasMock.mock.calls.map(([, options]) => options.fitView),
+    ).toEqual([true, false]);
+  });
+
   it("applies the flow again for every later change", async () => {
     const first = [event("component_added", "Added TextInput", 1)];
     const hook = mount({
