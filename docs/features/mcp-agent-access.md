@@ -22,7 +22,7 @@ The design is a **minimum set of workflow tools**, not one tool per REST route: 
 | Term | Definition | Code Reference |
 |---|---|---|
 | Tool metadata | The title, behavior hints and toolset of one MCP tool, declared in one table | `TOOL_META`, `ToolMeta` in `lfx/mcp/tool_meta.py` |
-| Toolset | A named group of tools an operator turns on with `LANGFLOW_MCP_TOOLSETS` | `TOOLSETS`, `parse_toolsets` in `lfx/mcp/toolsets.py` |
+| Toolset | A named group of tools an operator turns on with `LANGFLOW_MCP_TOOLSETS`; `read` instead serves every tool that changes nothing, whatever its group | `TOOLSETS`, `READ_ONLY`, `parse_toolsets` in `lfx/mcp/toolsets.py` |
 | Default toolsets | `builder` (the original 35 tools) and `core` | `DEFAULT_TOOLSETS` |
 | Flow token | The flow's `version_token`, read by `list_flow_versions` and sent as `If-Match` on restore | `restore_flow_version` in `lfx/mcp/tools/versions.py` |
 | Flow version | A saved, restorable checkpoint of a flow | `save_flow_version`, `list_flow_versions` |
@@ -116,6 +116,8 @@ Feature: Workspace access for agents
     Then the local server lists 44 tools
     Given LANGFLOW_MCP_TOOLSETS=all
     Then the local server lists 56 tools
+    Given LANGFLOW_MCP_TOOLSETS=read
+    Then the local server lists the 23 tools that change nothing, and login
     Given LANGFLOW_MCP_TOOLSETS=evalz
     Then the local server stops with the valid toolset names
 

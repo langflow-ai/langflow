@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from lfx.mcp.tool_meta import TOOL_META
-from lfx.mcp.toolsets import DEFAULT_TOOLSETS, TOOLSETS, ToolsetError, parse_toolsets, tools_outside
+from lfx.mcp.toolsets import DEFAULT_TOOLSETS, READ_ONLY, TOOLSETS, ToolsetError, parse_toolsets, tools_outside
 
 OPT_IN = {
     "upload_file",
@@ -31,6 +31,8 @@ OPT_IN = {
         ("all", frozenset(TOOLSETS)),
         ("default, Evals", DEFAULT_TOOLSETS | {"evals"}),
         ("core", frozenset({"core"})),
+        ("Read", frozenset({READ_ONLY})),
+        ("read,builder", frozenset({READ_ONLY, "builder"})),
     ],
 )
 def test_parse_toolsets(raw, expected) -> None:
@@ -38,7 +40,7 @@ def test_parse_toolsets(raw, expected) -> None:
 
 
 def test_an_unknown_toolset_names_the_valid_ones() -> None:
-    with pytest.raises(ToolsetError, match=r"unknown toolset.*'evalz'.*Valid: default, all"):
+    with pytest.raises(ToolsetError, match=r"unknown toolset.*'evalz'.*Valid: default, all, read"):
         parse_toolsets("default,evalz")
 
 
@@ -91,3 +93,22 @@ def test_each_tool_module_can_be_imported_first(module: str) -> None:
     )
 
     assert result.returncode == 0, result.stderr[-500:]
+
+
+def served(raw: str) -> set[str]:
+    return set(TOOL_META) - tools_outside(parse_toolsets(raw))
+
+
+def test_read_serves_every_tool_that_only_reads_and_nothing_that_changes() -> None:
+    reads = {name for name, meta in TOOL_META.items() if meta.read_only}
+
+    assert served("read") == reads | {"login"}
+    assert {"scan_flow_security", "get_open_flows", "list_flows", "get_flow_trace", "read_file"} <= served("read")
+    assert not {"run_flow", "add_component", "delete_flow", "save_flow_version", "create_api_key"} & served("read")
+
+
+def test_read_adds_the_reads_of_other_groups_to_the_groups_it_is_listed_with() -> None:
+    builder = {name for name, meta in TOOL_META.items() if meta.toolset == "builder"}
+
+    assert served("read,builder") == builder | served("read")
+    assert served("all,read") == set(TOOL_META)

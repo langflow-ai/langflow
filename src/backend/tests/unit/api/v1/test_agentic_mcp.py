@@ -380,6 +380,18 @@ class TestToolsetsOnTheHttpMount:
         assert {"upload_file", "create_knowledge_base"} <= tool_names
         assert "schedule_flow" not in tool_names
 
+    async def test_should_serve_only_tools_that_change_nothing_with_read(self, monkeypatch):
+        from langflow.api.v1 import agentic_mcp
+        from langflow.api.v1.agentic_mcp import handle_list_tools
+
+        monkeypatch.setenv("LANGFLOW_MCP_TOOLSETS", "read")
+        tool_names = {tool.name for tool in await handle_list_tools()}
+
+        assert {"scan_flow_security", "list_flows", "get_flow_trace", "read_file"} <= tool_names
+        assert not {"create_flow", "run_flow", "save_flow_version", "upload_file"} & tool_names
+        with pytest.raises(ValueError, match="LANGFLOW_MCP_TOOLSETS"):
+            await agentic_mcp.handle_call_tool("delete_flow", {})
+
     async def test_should_fall_back_to_the_default_toolsets_on_a_bad_value(self, monkeypatch):
         from langflow.api.v1.agentic_mcp import handle_list_tools
 

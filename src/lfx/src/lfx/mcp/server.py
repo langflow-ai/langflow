@@ -135,7 +135,7 @@ mcp = FastMCP(
         "  output and input names\n"
         "\n"
         "Beyond building flows (tool groups; the server operator picks them with LANGFLOW_MCP_TOOLSETS,\n"
-        "so a group below may be absent):\n"
+        "so a group below may be absent, and with read only the tools that change nothing are served):\n"
         "- core: create_project; save_flow_version before a risky edit, then list_flow_versions and\n"
         "  restore_flow_version to undo; get_flow_trace to debug what a run did; list_models for model\n"
         "  fields; list_variable_names, then configure_component use_variable to bind a secret by name;\n"
