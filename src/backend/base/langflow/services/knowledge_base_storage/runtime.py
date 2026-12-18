@@ -431,7 +431,7 @@ def _raw_backend(record, *, embedding_function=None, create=False, credential_us
             ),
             "create": create,
         }
-    return create_backend(
+    backend = create_backend(
         backend_type=BackendType(record.backend_type),
         kb_name=record.name,
         kb_path=None,
@@ -440,6 +440,8 @@ def _raw_backend(record, *, embedding_function=None, create=False, credential_us
         user_id=credential_user_id or record.user_id,
         **kwargs,
     )
+    backend.recorded_chunks = record.chunks
+    return backend
 
 
 def unfenced_backend(record) -> BaseVectorStoreBackend:

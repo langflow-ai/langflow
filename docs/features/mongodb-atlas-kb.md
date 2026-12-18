@@ -145,6 +145,21 @@ sequenceDiagram
   Local) answers search index commands with code 31082. The first upload or
   search then says the server doesn't support Atlas Vector Search, instead of
   the index-limit message.
+* **Connection moved.** Langflow's record keeps each KB's chunk count. If the
+  record has chunks but the connected database has no collection for the KB,
+  search, chunk listing and uploads fail with a message to check
+  `MONGODB_ATLAS_URI` and `MONGODB_ATLAS_DB_NAME`. The check looks for the
+  collection, not for chunks in it, so a KB whose last chunks were deleted
+  (an end user's erase) keeps working until the record's count catches up. Without the check, changing either variable after
+  creating KBs would make them look empty, and the next upload would start a
+  second copy on the new cluster. A cluster that was moved with its data still
+  works, because the chunks are there. The storage runtime sets the count on
+  every backend it builds (`recorded_chunks`); a deploy's staging copy is not
+  checked, since it starts empty.
+* **Embedding model.** Each KB stores its embedding model on its record, and
+  upload and search always use that model, so the app can't mix two models in
+  one KB. A provider that changes the model behind the same name, such as a new
+  `nomic-embed-text:latest`, can't be detected: pin a model version if that matters.
 * **Index deleted by hand.** If someone deletes the index in the Atlas UI, search
   reports that the index is missing and the next upload rebuilds it.
 
