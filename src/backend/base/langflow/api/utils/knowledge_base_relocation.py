@@ -48,6 +48,8 @@ _METRIC_BATCH_SIZE = 100
 _UNIT_NORM_TOLERANCE = 1e-3
 _UNIT_EQUIVALENT_METRICS = {"cosine", "l2", "inner_product"}
 _OPENSEARCH_SPACE_TYPES = {"cosine": "cosinesimil", "l2": "l2", "inner_product": "innerproduct"}
+# The same three metrics as MongoDB Atlas names them, for its ``similarity`` config.
+_MONGODB_SIMILARITIES = {"cosine": "cosine", "l2": "euclidean", "inner_product": "dotProduct"}
 
 # What a write or a count raises when the target cannot be reached, by the type
 # each driver has for it.
@@ -56,6 +58,11 @@ with suppress(ImportError):
     from opensearchpy.exceptions import ConnectionError as OpenSearchConnectionError
 
     _UNREACHABLE = (*_UNREACHABLE, OpenSearchConnectionError)
+with suppress(ImportError):
+    # Covers a server selection timeout and a connection dropped mid-write.
+    from pymongo.errors import ConnectionFailure as MongoConnectionFailure
+
+    _UNREACHABLE = (*_UNREACHABLE, MongoConnectionFailure)
 
 # Some stores (OpenSearch) count newly written chunks only after a refresh, so
 # the post-copy count is polled briefly before a shortfall is treated as real.
@@ -89,7 +96,7 @@ def validate_relocation_target_config(target_backend_type: str, target_backend_c
     if target_backend_type == "sqlite":
         msg = (
             "--to sqlite is not a relocation target: knowledge bases are already stored in local SQLite, "
-            "and relocate-kb moves them to a shared store such as postgres or opensearch"
+            "and relocate-kb moves them to a shared store such as postgres, opensearch or mongodb"
         )
         raise ValueError(msg)
     if target_backend_type == "chroma":
@@ -97,6 +104,9 @@ def validate_relocation_target_config(target_backend_type: str, target_backend_c
         raise ValueError(msg)
     if target_backend_type == "opensearch" and target_backend_config.get("index_name"):
         msg = "--target-config cannot set index_name: relocation needs a separate OpenSearch index for each KB"
+        raise ValueError(msg)
+    if target_backend_type == "mongodb" and target_backend_config.get("collection_name"):
+        msg = "--target-config cannot set collection_name: relocation needs a separate MongoDB collection for each KB"
         raise ValueError(msg)
 
 
@@ -189,6 +199,7 @@ async def _relocate_one(
 
     source: BaseVectorStoreBackend | None = None
     target: BaseVectorStoreBackend | None = None
+    created_target = False
     try:
         with _failing_as(result, "kb_backend_missing"):
             get_backend_class(record.backend_type)
@@ -252,6 +263,11 @@ async def _relocate_one(
         # here tells a target that is not set up apart from a write that failed.
         with _failing_as(result, "kb_target_unreachable"):
             await target.ensure_ready()
+            if target.backend_type == BackendType.MONGODB:
+                # An Atlas collection is named from the owner and KB name only. One this run creates
+                # and leaves half-filled would join a later KB of the same name, so it is dropped
+                # again below if the move fails.
+                created_target = await target.read_only_count() is None
         async for batch in source.iter_documents(batch_size=batch_size, include_embeddings=True):
             if any(doc.embedding is None for doc in batch):
                 result.code = "kb_no_vectors"
@@ -323,10 +339,27 @@ async def _relocate_one(
             result.reason = _describe(exc)
             await logger.awarning("Relocating knowledge base %s for %s failed: %s", record.name, owner, result.reason)
     finally:
+        if created_target and target is not None and result.status != "relocated":
+            await _drop_partial_target(target, result)
         for backend in (source, target):
             if backend is not None:
                 await backend.teardown()
     return result
+
+
+async def _drop_partial_target(target: BaseVectorStoreBackend, result: KBRelocationResult) -> None:
+    """Drop a target store this run created when the move did not finish.
+
+    The row still points at the source, so nothing reads the half-copied store. A failure
+    here only adds a warning: the move has already failed for its own reason.
+    """
+    if result.code == "kb_routing_changed":
+        # Another run may have pointed the row at this very store; leave it alone.
+        return
+    try:
+        await target.delete_collection()
+    except Exception as exc:  # noqa: BLE001 - the move's own failure is the one reported
+        result.warnings.append(f"could not remove the partly copied target: {_describe(exc)}")
 
 
 def _storage_not_ready(record: KnowledgeBaseRecord) -> tuple[str, str] | None:
@@ -501,6 +534,16 @@ async def _metric_change(
         result.target_config = {"space_type": space_type}
         how = (
             f'For a new target index, set the source\'s metric (--target-config \'{{"space_type": "{space_type}"}}\'). '
+            "An existing index's metric cannot be changed by configuration; re-run with --allow-metric-change "
+            "to accept the change"
+        )
+    elif target.backend_type == BackendType.MONGODB and before in _MONGODB_SIMILARITIES:
+        # Like OpenSearch, a new Atlas collection's index takes its metric from the config.
+        similarity = _MONGODB_SIMILARITIES[before]
+        result.target_config = {"similarity": similarity}
+        how = (
+            "For a new target collection, set the source's metric "
+            f'(--target-config \'{{"similarity": "{similarity}"}}\'). '
             "An existing index's metric cannot be changed by configuration; re-run with --allow-metric-change "
             "to accept the change"
         )
