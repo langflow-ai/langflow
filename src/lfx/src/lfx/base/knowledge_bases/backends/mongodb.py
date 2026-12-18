@@ -64,6 +64,8 @@ from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import SSRFProtectionError, validate_connector_hostname_for_ssrf
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, AsyncIterator
+
     from langchain_core.documents import Document
     from langchain_core.vectorstores import VectorStore
 
@@ -657,7 +659,11 @@ class MongoAtlasChunkWriter:
 
 
 class MongoAtlasChunkReader:
-    """Reads chunks back from a knowledge base's collection."""
+    """Reads chunks back from a knowledge base's collection.
+
+    Large reads stream through one server cursor in ``_id`` order, so a big KB is never
+    loaded into memory at once and a stopped copy can resume after the last id it handled.
+    """
 
     def __init__(self, collection: Any) -> None:
         """Create a reader for one collection.
@@ -682,6 +688,44 @@ class MongoAtlasChunkReader:
         return [
             Document(id=d["_id"], page_content=d.get("text", ""), metadata=d.get("metadata", {})) async for d in cursor
         ]
+
+    async def stream(
+        self, query: dict[str, Any], *, batch_size: int, include_embeddings: bool
+    ) -> AsyncGenerator[list[IngestedDocument], None]:
+        """Yield the chunks that match ``query`` in ``_id`` order, ``batch_size`` at a time.
+
+        Sorting by ``_id`` uses the collection's built-in index and gives the same order on
+        every run. The server cursor is closed however the caller stops: at the end, early,
+        on an error or on cancellation.
+
+        Args:
+            query: A MongoDB query on the chunks, such as ``{}`` for all of them.
+            batch_size: How many chunks each yielded list holds (the last may hold fewer).
+            include_embeddings: Read each chunk's vector too. Leave off when it isn't needed.
+
+        Yields:
+            Lists of chunks.
+        """
+        projection = None if include_embeddings else {EMBEDDING_FIELD: 0}
+        cursor = self._collection.find(query, projection, batch_size=batch_size).sort("_id", 1)
+        try:
+            batch: list[IngestedDocument] = []
+            async for row in cursor:
+                batch.append(
+                    IngestedDocument(
+                        id=row["_id"],
+                        content=row.get("text", ""),
+                        metadata=row.get("metadata", {}),
+                        embedding=row.get(EMBEDDING_FIELD) if include_embeddings else None,
+                    )
+                )
+                if len(batch) >= batch_size:
+                    yield batch
+                    batch = []
+            if batch:
+                yield batch
+        finally:
+            await cursor.close()
 
 
 class MongoAtlasFilter:
@@ -1240,6 +1284,75 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         await self.ensure_ready()
         await self._collection().drop()
         self._index_dimension = None  # a later upload must build a fresh index
+
+    # The two readers below must be ``async def`` generators: the storage guard in langflow-base
+    # only passes async generators through (anything else is refused as a synchronous operation).
+    # Each runs ``_stream`` inside ``aclosing``, so closing it early closes the server cursor.
+    async def iter_documents(
+        self, *, batch_size: int = 5000, include_embeddings: bool = False
+    ) -> AsyncIterator[list[IngestedDocument]]:
+        """Stream every chunk of this KB in batches.
+
+        Args:
+            batch_size: How many chunks each yielded list holds.
+            include_embeddings: Read each chunk's vector too.
+
+        Yields:
+            Lists of chunks, in ``_id`` order.
+        """
+        async with contextlib.aclosing(
+            self._stream({}, batch_size=batch_size, include_embeddings=include_embeddings)
+        ) as batches:
+            async for batch in batches:
+                yield batch
+
+    async def iter_job_documents(
+        self, job_id: str | None, *, batch_size: int = 5000, after_id: str | None = None
+    ) -> AsyncIterator[list[IngestedDocument]]:
+        """Stream one ingestion job's chunks, with vectors.
+
+        Args:
+            job_id: The job whose chunks to read, or None for every chunk.
+            batch_size: How many chunks each yielded list holds.
+            after_id: Resume after this chunk id, the last one a stopped copy handled.
+
+        Yields:
+            Lists of chunks, in ``_id`` order.
+        """
+        query: dict[str, Any] = {} if job_id is None else {f"metadata.{METADATA_KEY_JOB_ID}": str(job_id)}
+        if after_id is not None:
+            query["_id"] = {"$gt": after_id}
+        async with contextlib.aclosing(self._stream(query, batch_size=batch_size, include_embeddings=True)) as batches:
+            async for batch in batches:
+                yield batch
+
+    async def count_job(self, job_id: str) -> int:
+        """Count the chunks one ingestion job wrote.
+
+        Args:
+            job_id: The ingestion job's id.
+
+        Returns:
+            The number of chunks tagged with that job.
+        """
+        await self.ensure_ready()
+        return await self._collection().count_documents({f"metadata.{METADATA_KEY_JOB_ID}": str(job_id)})
+
+    async def _stream(
+        self, query: dict[str, Any], *, batch_size: int, include_embeddings: bool
+    ) -> AsyncGenerator[list[IngestedDocument], None]:
+        """Connect, then stream ``query``'s chunks with ``MongoAtlasChunkReader.stream``.
+
+        Yields:
+            Lists of chunks, in ``_id`` order.
+        """
+        await self.ensure_ready()
+        reader = MongoAtlasChunkReader(self._collection())
+        async with contextlib.aclosing(
+            reader.stream(query, batch_size=batch_size, include_embeddings=include_embeddings)
+        ) as batches:
+            async for batch in batches:
+                yield batch
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored.
