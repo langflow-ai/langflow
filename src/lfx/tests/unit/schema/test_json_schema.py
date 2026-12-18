@@ -293,6 +293,26 @@ class TestCreateInputSchemaFromJsonSchema:
         assert instance.first.a == "x"
         assert instance.second.b == 1
 
+    @pytest.mark.parametrize("ref_first", [False, True], ids=["inline-first", "ref-first"])
+    def test_inline_object_does_not_shadow_named_definition(self, ref_first):
+        """An inline object and a $ref must validate against their own required fields."""
+        name = "AnonModel1" if ref_first else "AnonModel0"
+        options = {"type": "object", "properties": {"limit": {"type": "integer"}}, "required": ["limit"]}
+        query = {"$ref": f"#/$defs/{name}"}
+        schema = {
+            "type": "object",
+            "$defs": {name: {"type": "object", "properties": {"term": {"type": "string"}}, "required": ["term"]}},
+            "properties": {"query": query, "options": options} if ref_first else {"options": options, "query": query},
+            "required": ["query", "options"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        payload = {"query": {"term": "rag"}, "options": {"limit": 2}}
+        assert model.model_validate(payload).model_dump() == payload
+
+        with pytest.raises(ValidationError) as excinfo:
+            model.model_validate({"query": {}, "options": {}})
+        assert {error["loc"] for error in excinfo.value.errors()} == {("query", "term"), ("options", "limit")}
+
     @pytest.mark.parametrize(
         "tags_schema",
         [
