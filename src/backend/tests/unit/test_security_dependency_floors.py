@@ -85,7 +85,7 @@ def test_workspace_security_constraints_enforce_patched_versions() -> None:
     _assert_floor(_requirement(constraints, "fsspec"), "2026.6.0")
     _assert_floor(_requirement(constraints, "multidict"), "6.9.1")
     _assert_floor(_requirement(constraints, "langgraph"), "1.2.14")
-    _assert_floor(_requirement(constraints, "langgraph-sdk"), "0.4.6")
+    _assert_floor(_requirement(constraints, "langgraph-sdk"), "0.4.16")
 
     # An override replaces every requirement on the package, dropping caps such as
     # aiohttp's multidict<7.0 and langgraph's langgraph-sdk<0.5.0. Keep these floors
@@ -387,7 +387,8 @@ def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None
     assert "1.3.10" not in legacy_bundle.specifier
     # 1.3.20 carries the pinned HTTP clone destinations from #16993.
     assert "1.3.19" not in legacy_bundle.specifier
-    assert "1.3.20" in legacy_bundle.specifier
+    assert "1.3.21" not in legacy_bundle.specifier
+    assert "1.3.22" in legacy_bundle.specifier
 
     toolguard = _requirement(extras["toolguard"], "lfx-toolguard")
     assert "0.3.3" not in toolguard.specifier
