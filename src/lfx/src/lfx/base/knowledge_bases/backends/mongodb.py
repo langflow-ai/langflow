@@ -425,8 +425,21 @@ class MongoAtlasIndexManager:
 
         Returns:
             Atlas's description of the index, as a list of zero or one entries.
+
+        Raises:
+            BackendConfigurationError: The server is plain MongoDB, without Atlas Search.
+                Without this check the first upload would fail with the misleading
+                "index limit" message.
         """
-        return [index async for index in await self._collection.list_search_indexes(INDEX_NAME)]
+        from pymongo.errors import OperationFailure
+
+        try:
+            return await (await self._collection.list_search_indexes(INDEX_NAME)).to_list()
+        except OperationFailure as exc:
+            if exc.code != MongoAtlasErrors.SEARCH_NOT_ENABLED_CODE:
+                raise
+            msg = "This MongoDB server doesn't support Atlas Vector Search. Use Atlas, or Atlas Local for development."
+            raise BackendConfigurationError(msg) from exc
 
     async def vector_field(self) -> dict[str, Any] | None:
         """Read the vector field of the index.
@@ -500,11 +513,13 @@ class MongoAtlasIndexManager:
         """Read the vector field of the index, once Atlas can search it.
 
         Returns:
-            The vector field's definition, or None when there is no index yet.
+            The vector field's definition, or None when nothing was uploaded yet.
 
         Raises:
             RuntimeError: The index exists but Atlas is still building it, or failed to build
                 it. Saying so beats returning an empty result that looks like "nothing found".
+            BackendConfigurationError: The collection holds chunks but the index is gone,
+                most likely deleted in the Atlas UI. The next upload rebuilds it.
         """
         for index in await self.search_indexes():
             if index.get("status") == "FAILED":
@@ -516,6 +531,10 @@ class MongoAtlasIndexManager:
                 raise RuntimeError(msg)
             fields = (index.get("latestDefinition") or {}).get("fields", [])
             return next((f for f in fields if f.get("type") == "vector"), None)
+        if await self._collection.find_one({}, {"_id": 1}) is not None:
+            logger.error("MongoDB Atlas vector index is missing for KB %s", self._kb_name)
+            msg = "This knowledge base's vector index is missing in MongoDB Atlas. Upload a file to rebuild it."
+            raise BackendConfigurationError(msg)
         return None
 
     async def wait_until_queryable(self) -> None:
@@ -770,6 +789,8 @@ class MongoAtlasErrors:
 
     AUTH_FAILED_CODES = frozenset({18, 8000})  # Atlas's codes for a wrong user or password
     UNAUTHORIZED_CODE = 13  # the user lacks a role the command needs
+    # A plain MongoDB server (not Atlas or Atlas Local) answers search index commands with this.
+    SEARCH_NOT_ENABLED_CODE = 31082
     # The server's "document over 16 MB" (BSONObjectTooLarge); pymongo raises DocumentTooLarge when it sees it first.
     TOO_LARGE_CODE = 10334
     # Out of disk on a dedicated cluster. A shared tier says "over your space quota" with
@@ -1154,6 +1175,71 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         return await MongoAtlasVectorSearcher(self._collection()).search(
             query_vector, k, filter or {}, with_scores=with_scores
         )
+
+    async def delete_by(self, where: dict[str, Any]) -> None:
+        """Delete the chunks that match a flat metadata filter.
+
+        Used to remove one ingestion job, one session or one end user's chunks.
+
+        Args:
+            where: A flat ``{key: value}`` filter (see ``MongoAtlasFilter``). An empty filter
+                deletes nothing: emptying the KB is ``delete_collection``'s job.
+
+        Raises:
+            ValueError: The filter is invalid, or a value is None.
+        """
+        if not where:
+            return
+        # In MongoDB, {"$eq": None} also matches chunks that don't have the field at all,
+        # so a None value could delete most of the KB. A delete must name a real value.
+        missing = [key for key, value in where.items() if value is None]
+        if missing:
+            msg = f"Metadata filter {missing[0]!r} needs a value to delete by, not None."
+            raise ValueError(msg)
+        await self.ensure_ready()
+        indexed, other = MongoAtlasFilter.split(where)
+        await self._collection().delete_many({**indexed, **other})
+
+    async def count(self) -> int:
+        """Count this KB's chunks.
+
+        Returns:
+            The number of chunks. 0 for a KB nothing was uploaded to, which has no collection.
+        """
+        await self.ensure_ready()
+        return await self._collection().count_documents({})
+
+    async def read_only_count(self) -> int | None:
+        """Count this KB's chunks without creating anything.
+
+        Returns:
+            The number of chunks, or None when the collection doesn't exist.
+        """
+        await self.ensure_ready()
+        names = await self._database().list_collection_names(filter={"name": self.collection_name})
+        return await self.count() if names else None
+
+    async def storage_size_bytes(self) -> int:
+        """Report the disk this KB uses, as Atlas sees it.
+
+        Never raises: the size is informational, so a failure only goes to the debug log.
+
+        Returns:
+            Bytes used by the chunks plus their regular indexes, or 0 when Atlas can't say.
+        """
+        await self.ensure_ready()
+        try:
+            stats = await self._database().command("collStats", self.collection_name)
+        except Exception as exc:  # noqa: BLE001 — never fail a page over a size
+            logger.debug("MongoDB Atlas collStats failed for KB %s: %s", self.kb_name, exc)
+            return 0
+        return int(stats.get("storageSize", 0)) + int(stats.get("totalIndexSize", 0))
+
+    async def delete_collection(self) -> None:
+        """Drop this KB's collection. Atlas drops its vector index with it, leaving nothing behind."""
+        await self.ensure_ready()
+        await self._collection().drop()
+        self._index_dimension = None  # a later upload must build a fresh index
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored.
