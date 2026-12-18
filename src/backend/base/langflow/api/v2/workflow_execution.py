@@ -63,6 +63,7 @@ from langflow.api.utils.execution_principal import (
 from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
 from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
 from langflow.api.v1.schemas import FlowDataRequest, RunResponse
+from langflow.api.v2.json_preview import PlaygroundJsonPreviews
 from langflow.api.v2.workflow_validation import _validate_output_ids
 from langflow.api.warm_graph import warm_deepcopy
 from langflow.exceptions.api import WorkflowServiceUnavailableError, WorkflowTimeoutError, WorkflowValidationError
@@ -464,11 +465,13 @@ async def _stream_event_frames(
     # The AG-UI playground's chat-view consumes the v1 message payload via a
     # side-channel ``CustomEvent``; emitted only when the wire protocol is
     # AG-UI. A follow-up retires this once chat-view consumes AG-UI primitives.
-    # It is raw EventManager payloads, so a caller that asked for the narrowed
+    # It carries EventManager payloads, so a caller that asked for the narrowed
     # stream does not get it: such a client reads the AG-UI TEXT_MESSAGE_*
     # primitives, which carry the same conversation without the internals. The
     # public playground is the exception and sets it independently.
     emit_side_channel = adapter.name == "agui" and parsed.emit_v1_side_channel
+    live_playground = emit_side_channel and parsed.expose_graph_state and parsed.mode == "stream"
+    previews = PlaygroundJsonPreviews() if live_playground else None
     # Only for a background run (the runner is the only consumer) whose per-vertex
     # frames are suppressed; with graph state on those frames are durable and the
     # runner already polls on them.
@@ -507,13 +510,14 @@ async def _stream_event_frames(
             # Nothing may follow the terminal error on the wire, so the build
             # loop's trailing ``end`` is not mirrored after RUN_ERROR.
             if emit_side_channel and event_type in side_channel_events and not (terminal_error_seen or skip_mirror):
-                # The mirror forwards EventManager payloads verbatim, and a message
-                # names the component that produced it (an LLM's ``source.source``
+                # A message names the component that produced it (an LLM's ``source.source``
                 # is the model name). A run without graph state must not leak that
                 # through the side door the playground uses.
                 mirrored = event_data
+                if previews is not None and isinstance(event_data, dict):
+                    mirrored = previews.mirror(event_type, event_data)
                 if not parsed.expose_graph_state and event_type in {"add_message", "error"}:
-                    mirrored = redact_component_identity(event_data)
+                    mirrored = redact_component_identity(mirrored)
                 yield _frame(
                     StreamEvent(
                         type="CUSTOM",
