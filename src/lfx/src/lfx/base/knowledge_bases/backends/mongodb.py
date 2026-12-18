@@ -28,6 +28,8 @@ Layout (one class per job)::
      │    └── MongoAtlasUriPolicy      refuses unsafe connection strings
      ├── MongoAtlasConnection          owns the pymongo client
      ├── MongoAtlasIndexManager        creates and inspects the KB's vector search index
+     ├── MongoAtlasChunkWriter         upserts embedded chunks in batches
+     ├── MongoAtlasChunkReader         reads chunks back
      └── MongoAtlasErrors              turns a failure into a message for the user
 
 Every class name starts with "MongoAtlas", so it can't be mixed up with any future MongoDB
@@ -39,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -50,6 +53,7 @@ from lfx.base.knowledge_bases.backends.base import (
     BackendConfigurationError,
     BackendType,
     BaseVectorStoreBackend,
+    IngestedDocument,
     TestConnectionResult,
 )
 from lfx.base.knowledge_bases.backends.destination_policy import enforce_kb_destination
@@ -58,6 +62,7 @@ from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import SSRFProtectionError, validate_connector_hostname_for_ssrf
 
 if TYPE_CHECKING:
+    from langchain_core.documents import Document
     from langchain_core.vectorstores import VectorStore
 
 DEFAULT_URI_VARIABLE = "MONGODB_ATLAS_URI"
@@ -79,6 +84,8 @@ FILTER_FIELDS = (METADATA_KEY_JOB_ID, "session_id", "end_user_id", "flow_id")
 INDEX_READY_TIMEOUT_S = 60
 # The server's code for "collection already exists", when two creates race past pymongo's own check.
 NAMESPACE_EXISTS_CODE = 48
+# Chunks per bulk write. Small enough that a retry after a dropped connection is cheap.
+WRITE_BATCH_SIZE = 500
 
 
 # --------------------------------------------------------------------------------------------
@@ -499,6 +506,137 @@ class MongoAtlasIndexManager:
         )
 
 
+class MongoAtlasChunkWriter:
+    """Upserts embedded chunks into a knowledge base's collection.
+
+    Each chunk is stored as ``{_id, text, embedding, metadata}`` and written by ``_id`` with
+    an upsert, so writing the same chunk twice (a retry, a re-ingest) never duplicates it.
+    Writes go in batches of ``WRITE_BATCH_SIZE``.
+
+    A failed write never carries the chunk text onward: pymongo's error text can quote the
+    failed operation, so only the error codes reach logs, retry warnings and results.
+    """
+
+    def __init__(self, collection: Any, kb_name: str) -> None:
+        """Create a writer for one collection.
+
+        Args:
+            collection: The KB's ``pymongo`` async collection.
+            kb_name: The knowledge base's name, for log lines.
+        """
+        self._collection = collection
+        self._kb_name = kb_name
+
+    @staticmethod
+    def check_vectors(docs: list[IngestedDocument]) -> None:
+        """Refuse vectors that search could never rank.
+
+        A NaN, infinite or all-zero vector has no direction. Checking before anything is
+        written makes the upload fail as a whole, instead of silently losing those chunks.
+
+        Args:
+            docs: The chunks about to be written.
+
+        Raises:
+            BackendConfigurationError: A chunk's vector is all zeros, NaN or infinite.
+        """
+        for doc in docs:
+            vector = doc.embedding or ()
+            if not any(vector) or not all(map(math.isfinite, vector)):
+                msg = "The embedding model returned an all-zero or NaN vector for a chunk. Check the embedding model."
+                raise BackendConfigurationError(msg)
+
+    async def write(self, ids: list[str], docs: list[IngestedDocument]) -> int:
+        """Upsert the chunks, one batch at a time.
+
+        Args:
+            ids: The chunk ids, one per document, in the same order.
+            docs: The chunks, each with its embedding.
+
+        Returns:
+            How many chunks were new. Replaced chunks are not counted.
+
+        Raises:
+            BackendConfigurationError: A permanent failure: a chunk over 16 MB, a full cluster
+                or a user without write rights. Nothing in the batch should be retried.
+            OperationFailure: A failure worth retrying, such as a dropped connection. Its
+                message holds only the error codes.
+        """
+        from pymongo import ReplaceOne
+
+        upserted = 0
+        for start in range(0, len(docs), WRITE_BATCH_SIZE):
+            end = start + WRITE_BATCH_SIZE
+            ops = [
+                ReplaceOne(
+                    {"_id": chunk_id},
+                    {"text": doc.content, EMBEDDING_FIELD: doc.embedding, "metadata": doc.metadata or {}},
+                    upsert=True,
+                )
+                for chunk_id, doc in zip(ids[start:end], docs[start:end], strict=False)
+            ]
+            upserted += await self._write_batch(ops)
+        return upserted
+
+    async def _write_batch(self, ops: list[Any]) -> int:
+        """Send one batch, and turn a failure into an error that holds no chunk text.
+
+        Args:
+            ops: The ``ReplaceOne`` operations of one batch.
+
+        Returns:
+            How many chunks in the batch were new.
+
+        Raises:
+            BackendConfigurationError: A permanent failure (see ``MongoAtlasErrors.write_error``).
+            OperationFailure: A failure worth retrying.
+        """
+        from pymongo.errors import BulkWriteError, DocumentTooLarge, OperationFailure
+
+        try:
+            # Unordered: one bad chunk doesn't stop the rest of the batch.
+            result = await self._collection.bulk_write(ops, ordered=False)
+        except (BulkWriteError, DocumentTooLarge, OperationFailure) as exc:
+            codes = MongoAtlasErrors.write_codes(exc)
+            summary = f"MongoDB Atlas write failed: {type(exc).__name__}, codes {sorted(codes)}"
+            permanent = MongoAtlasErrors.write_error(exc, codes)
+            if permanent is None:
+                # The ingestion helper retries this with backoff; upserts by id make that safe.
+                # "from None" keeps the original, which may quote chunk text, out of tracebacks.
+                raise OperationFailure(summary, code=getattr(exc, "code", None)) from None
+            logger.error("%s (KB %s)", summary, self._kb_name)
+            raise permanent from None
+        return result.upserted_count
+
+
+class MongoAtlasChunkReader:
+    """Reads chunks back from a knowledge base's collection."""
+
+    def __init__(self, collection: Any) -> None:
+        """Create a reader for one collection.
+
+        Args:
+            collection: The KB's ``pymongo`` async collection.
+        """
+        self._collection = collection
+
+    async def by_ids(self, ids: list[str]) -> list[Document]:
+        """Read chunks by id, without their vectors.
+
+        Args:
+            ids: The chunk ids to look for. Duplicates are fine.
+
+        Returns:
+            The chunks that exist, in no particular order. Missing ids are left out.
+        """
+        from langchain_core.documents import Document
+
+        cursor = self._collection.find({"_id": {"$in": list(dict.fromkeys(ids))}}, {EMBEDDING_FIELD: 0})
+        return [
+            Document(id=d["_id"], page_content=d.get("text", ""), metadata=d.get("metadata", {})) async for d in cursor
+        ]
+
+
 class MongoAtlasErrors:
     """Turns a failure into a message that is safe to show and says what to fix.
 
@@ -508,6 +646,11 @@ class MongoAtlasErrors:
 
     AUTH_FAILED_CODES = frozenset({18, 8000})  # Atlas's codes for a wrong user or password
     UNAUTHORIZED_CODE = 13  # the user lacks a role the command needs
+    # The server's "document over 16 MB" (BSONObjectTooLarge); pymongo raises DocumentTooLarge when it sees it first.
+    TOO_LARGE_CODE = 10334
+    # Out of disk on a dedicated cluster. A shared tier says "over your space quota" with
+    # Atlas's generic 8000 instead, which it also uses for throttling, so the text decides.
+    OUT_OF_DISK_CODE = 14031
 
     @classmethod
     def explain(cls, exc: Exception) -> str:
@@ -559,6 +702,46 @@ class MongoAtlasErrors:
         )
 
     @staticmethod
+    def write_codes(exc: Exception) -> set[int]:
+        """Collect the server's error codes from a failed write.
+
+        Args:
+            exc: The exception a bulk write raised.
+
+        Returns:
+            The batch's own code and each failed chunk's code. Empty when there are none.
+        """
+        from pymongo.errors import BulkWriteError
+
+        details = exc.details.get("writeErrors", []) if isinstance(exc, BulkWriteError) else []
+        return {code for code in (getattr(exc, "code", None), *(e.get("code") for e in details)) if code is not None}
+
+    @classmethod
+    def write_error(cls, exc: Exception, codes: set[int]) -> BackendConfigurationError | None:
+        """Decide whether a failed write is permanent, and word it if so.
+
+        Network drops and throttling are not permanent: the ingestion helper retries them.
+
+        Args:
+            exc: The exception a bulk write raised.
+            codes: Its error codes, from ``write_codes``.
+
+        Returns:
+            The error to raise for a permanent failure, or None when the write should be retried.
+        """
+        from pymongo.errors import DocumentTooLarge
+
+        if isinstance(exc, DocumentTooLarge) or cls.TOO_LARGE_CODE in codes:
+            msg = "A chunk is larger than MongoDB's 16 MB document limit. Use a smaller chunk size."
+        elif cls.OUT_OF_DISK_CODE in codes or "space quota" in str(exc).lower():
+            msg = "MongoDB Atlas refused the write: the cluster's storage is full."
+        elif cls.UNAUTHORIZED_CODE in codes:
+            msg = "The MongoDB Atlas user can't write to this database. It needs readWrite."
+        else:
+            return None
+        return BackendConfigurationError(msg)
+
+    @staticmethod
     def dimension_mismatch(kb_name: str, stored: int, current: int) -> BackendConfigurationError:
         """Build the error for embeddings whose size doesn't match the KB's index.
 
@@ -590,7 +773,8 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
     Lifecycle:
         1. ``ensure_ready`` (from the base class) calls ``_resolve_secrets`` once.
         2. Commands use ``_collection``; the first one opens the connection.
-        3. The first upload calls ``ensure_index``, which builds the vector index.
+        3. The first upload calls ``ensure_index``, which builds the vector index, then
+           ``MongoAtlasChunkWriter`` writes the chunks.
         4. ``teardown`` closes the connection.
     """
 
@@ -600,6 +784,8 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
     _connection: MongoAtlasConnection
     # The dimension ensure_index last confirmed, so later uploads skip the round trip to Atlas.
     _index_dimension: int | None = None
+    # How many chunks the last write added, for add_documents to return.
+    _last_upserted: int = 0
 
     async def _resolve_secrets(self) -> None:
         """Read and check the settings, and prepare the connection.
@@ -725,13 +911,70 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         return MongoAtlasIndexManager(self._database(), self._collection(), self.collection_name, self.kb_name)
 
     def _build_vector_store(self) -> VectorStore:
-        """Not supported yet: reads and writes arrive in a later change.
+        """Not used: this backend talks to Atlas through pymongo directly.
+
+        It overrides every method that would use a LangChain store, so there is no store to build.
 
         Raises:
             NotImplementedError: Always.
         """
-        msg = "MongoDB Atlas reads and writes are not available in this build yet."
+        msg = "MongoAtlasBackend has no LangChain vector store; use the backend's own methods."
         raise NotImplementedError(msg)
+
+    async def add_documents(self, docs: list[Document]) -> int | None:
+        """Embed chunks and upsert them.
+
+        Args:
+            docs: The chunks to store, without vectors.
+
+        Returns:
+            How many chunks were new.
+
+        Raises:
+            ValueError: The backend has no embedding function.
+        """
+        if not docs:
+            return 0
+        await self.ensure_ready()
+        if self.embedding_function is None:
+            msg = "An embedding function is required to add documents to MongoDB Atlas."
+            raise ValueError(msg)
+        vectors = await self.embedding_function.aembed_documents([doc.page_content for doc in docs])
+        embedded = [
+            IngestedDocument(id=doc.id, content=doc.page_content, metadata=doc.metadata, embedding=list(vector))
+            for doc, vector in zip(docs, vectors, strict=True)
+        ]
+        await self.add_embedded_documents(embedded)
+        return self._last_upserted
+
+    async def _write_embedded(self, ids: list[str], docs: list[IngestedDocument]) -> None:
+        """Upsert chunks that already have vectors. Called by the base class's ``add_embedded_documents``.
+
+        Args:
+            ids: The chunk ids, one per document.
+            docs: The chunks, each with its embedding.
+
+        Raises:
+            BackendConfigurationError: A vector is unusable, the index can't be created, or the
+                write failed for good.
+        """
+        MongoAtlasChunkWriter.check_vectors(docs)
+        await self.ensure_index(len(docs[0].embedding or ()))
+        self._last_upserted = await MongoAtlasChunkWriter(self._collection(), self.kb_name).write(ids, docs)
+
+    async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
+        """Read chunks by id. Ingestion uses this to skip chunks it already stored.
+
+        Args:
+            ids: The chunk ids to look for.
+
+        Returns:
+            The chunks that exist, without vectors.
+        """
+        if not ids:
+            return []
+        await self.ensure_ready()
+        return await MongoAtlasChunkReader(self._collection()).by_ids(ids)
 
     async def test_connection(self) -> TestConnectionResult:
         """Check that Langflow can reach the cluster and read the database.
