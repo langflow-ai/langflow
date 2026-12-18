@@ -1405,6 +1405,7 @@
   "mcp.editAuth": "Modifier l'autorisation",
   "mcp.editTools": "Outils d'édition",
   "mcp.failedToInstall": "Échec de l'installation de MCP Server sur {{client}}",
+  "mcp.failedToUpdateTools": "Échec de la mise à jour des outils du serveur MCP",
   "mcp.flowsTools": "Processus/Outils",
   "mcp.flowsTooltip": "Les flux de ce projet peuvent être exposés sous forme d'outils MCP appelables.",
   "mcp.installDisabledWarning": "L'installation en un clic est désactivée car le serveur Langflow ne fonctionne pas sur votre ordinateur. Utilisez l'onglet JSON pour configurer votre client manuellement.",

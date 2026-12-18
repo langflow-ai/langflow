@@ -1347,6 +1347,7 @@
   "mcp.installDisabledWarning": "One-click install is disabled because the Langflow server is not running on your local machine. Use the JSON tab to configure your client manually.",
   "mcp.installTooltip": "Install {{name}} to enable auto-install.",
   "mcp.failedToInstall": "Failed to install MCP Server on {{client}}",
+  "mcp.failedToUpdateTools": "Failed to update MCP server tools",
   "emptyPage.emptyProject": "Empty project",
   "emptyPage.startBuilding": "Start building",
   "emptyPage.description": "Begin with a template, or start from scratch.",

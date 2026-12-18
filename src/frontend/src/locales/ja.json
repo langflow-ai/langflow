@@ -1405,6 +1405,7 @@
   "mcp.editAuth": "編集 認証",
   "mcp.editTools": "編集ツール",
   "mcp.failedToInstall": "{{client}} への MCP サーバーのインストールに失敗しました",
+  "mcp.failedToUpdateTools": "MCP サーバーのツールの更新に失敗しました",
   "mcp.flowsTools": "フロー／ツール",
   "mcp.flowsTooltip": "このプロジェクトのフローは、呼び出し可能なMCPツールとして公開できます。",
   "mcp.installDisabledWarning": "ローカルマシンでLangflowサーバーが実行されていないため、ワンクリックインストールは無効になっています。 「JSON」タブを使用して、クライアントを手動で設定してください。",

@@ -1347,6 +1347,7 @@
   "mcp.installDisabledWarning": "Langflow sunucusu yerel makinenizde çalışmadığı için tek tıkla kurulum devre dışı. İstemcinizi elle yapılandırmak için JSON sekmesini kullanın.",
   "mcp.installTooltip": "Otomatik kurulumu etkinleştirmek için {{name}} kurun.",
   "mcp.failedToInstall": "MCP Server, {{client}} istemcisine kurulamadı",
+  "mcp.failedToUpdateTools": "MCP sunucusu araçları güncellenemedi",
   "emptyPage.emptyProject": "Boş proje",
   "emptyPage.startBuilding": "Oluşturmaya başlayın",
   "emptyPage.description": "Bir Template ile veya sıfırdan başlayın.",

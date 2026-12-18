@@ -769,6 +769,48 @@ async def test_user_can_update_own_flow_mcp_settings(
         assert updated_flow.mcp_enabled is False
 
 
+async def test_update_project_tools_with_unchanged_auth_does_not_reregister_server(
+    client: AsyncClient, user_test_project, test_flow_for_update, logged_in_headers
+):
+    """Editing tools resends the current auth settings and must not re-register the MCP server.
+
+    The re-registration launches a stdio server, which returns 403 for non-admin users when
+    code execution is restricted, so a tool edit failed even though auth did not change.
+    """
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert project is not None
+        project.auth_settings = {"auth_type": "none"}
+        session.add(project)
+
+    payload = {
+        "settings": [
+            {
+                "id": str(test_flow_for_update.id),
+                "action_name": "test_action",
+                "action_description": "Test description",
+                "mcp_enabled": True,
+            }
+        ],
+        "auth_settings": {"auth_type": "none"},
+    }
+    with patch(
+        "langflow.api.v1.projects_mcp_helpers.reconcile_mcp_server_for_auth_update", new=AsyncMock()
+    ) as reconcile:
+        response = await client.patch(
+            f"/api/v1/mcp/project/{user_test_project.id}", json=payload, headers=logged_in_headers
+        )
+        assert response.status_code == 200
+        reconcile.assert_not_awaited()
+
+        payload["auth_settings"] = {"auth_type": "apikey"}
+        response = await client.patch(
+            f"/api/v1/mcp/project/{user_test_project.id}", json=payload, headers=logged_in_headers
+        )
+        assert response.status_code == 200
+        reconcile.assert_awaited_once()
+
+
 async def test_update_project_auth_settings_encryption(
     client: AsyncClient, user_test_project, test_flow_for_update, logged_in_headers
 ):
