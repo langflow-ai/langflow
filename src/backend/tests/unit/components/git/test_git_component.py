@@ -2,10 +2,12 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from git import Actor, Repo
 
 pytest.importorskip("lfx_bundles")
 
 from lfx.components.git import GitLoaderComponent
+from lfx_bundles.git import git as git_module
 
 
 @pytest.fixture
@@ -135,3 +137,51 @@ def test_combined_filter(git_component, test_files):
     )
     assert not filter_func(str(temp_dir / "nonexistent.txt"))  # Non-existent file
     assert not filter_func(str(temp_dir / "no_access" / "secret.txt"))  # No permission
+
+
+class _LoadError(Exception):
+    pass
+
+
+def _make_source_repo(path: Path) -> None:
+    repo = Repo.init(path, initial_branch="main")
+    (path / "README.md").write_text("hello", encoding="utf-8")
+    repo.index.add(["README.md"])
+    author = Actor("test", "test@example.com")
+    repo.index.commit("init", author=author, committer=author)
+
+
+async def _fail_inside_clone_dir(component, seen: list[str]) -> None:
+    async with component.temp_clone_dir() as temp_dir:
+        seen.append(temp_dir)
+        (Path(temp_dir) / "cloned.txt").write_text("data", encoding="utf-8")
+        raise _LoadError
+
+
+async def test_temp_clone_dir_removes_non_empty_dir_and_keeps_original_error(git_component):
+    seen: list[str] = []
+    with pytest.raises(_LoadError):
+        await _fail_inside_clone_dir(git_component, seen)
+
+    assert not Path(seen[0]).exists()
+
+
+async def test_remote_load_removes_clone_after_loading(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    _make_source_repo(source)
+    clone_dirs = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def record_mkdtemp(*args, **kwargs):
+        clone_dirs.append(real_mkdtemp(*args, **kwargs))
+        return clone_dirs[-1]
+
+    monkeypatch.setattr(git_module, "validate_git_repository_url", lambda _url: None)
+    monkeypatch.setattr(git_module.tempfile, "mkdtemp", record_mkdtemp)
+    component = GitLoaderComponent(repo_source="Remote", clone_url=str(source), branch="main")
+
+    data = await component.load_documents()
+
+    assert [d.data["file_name"] for d in data] == ["README.md"]
+    assert clone_dirs
+    assert not any(Path(d).exists() for d in clone_dirs)
