@@ -99,6 +99,7 @@ def generate(kind, prompt, ratio, model="auto", *, key=None, limit=None, seconds
         msg = "Invalid Pixel Router receipt. Check activity before retrying."
         raise ValueError(msg)
     deadline = time.monotonic() + 900
+
     def remaining_seconds():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
