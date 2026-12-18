@@ -1,6 +1,7 @@
 """Tests for ComponentInputsPayload splitting logic."""
 
-import orjson
+import json
+
 from hypothesis import given
 from hypothesis import strategies as st
 from langflow.services.telemetry.schema import MAX_TELEMETRY_PAYLOAD_SIZE, ComponentInputsPayload
@@ -59,7 +60,11 @@ def test_calculate_payload_size_returns_serialized_json_bytes():
         component_inputs={"input1": "áéíóú"},
     )
 
-    serialized = orjson.dumps(payload.model_dump(by_alias=True, exclude_none=True, exclude_unset=True))
+    serialized = json.dumps(
+        payload.model_dump(by_alias=True, exclude_none=True, exclude_unset=True),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode()
 
     assert payload._calculate_payload_size() == len(serialized)
 
@@ -75,9 +80,9 @@ def test_calculate_payload_size_accounts_for_encoding():
 
     size = payload._calculate_payload_size()
     # Size should be larger than raw dict due to JSON serialization and JSON encoding
-    import orjson
+    import meteorjson
 
-    serialized_size = len(orjson.dumps(payload.component_inputs).decode("utf-8"))
+    serialized_size = len(meteorjson.dumps(payload.component_inputs).decode("utf-8"))
     assert size > serialized_size
 
 

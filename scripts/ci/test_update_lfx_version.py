@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-import orjson
+import meteorjson
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,9 +32,9 @@ def nightly_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path,
         "metadata": {"num_components": 1, "num_modules": 1},
         "version": "1.11.0",
     }
-    payload = orjson.dumps(index, option=orjson.OPT_SORT_KEYS)
+    payload = meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS)
     index["sha256"] = hashlib.sha256(payload).hexdigest()
-    index_path.write_bytes(orjson.dumps(index, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2))
+    index_path.write_bytes(meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS | meteorjson.OPT_INDENT_2))
 
     monkeypatch.setattr(mod, "BASE_DIR", tmp_path)
 
@@ -56,11 +56,11 @@ def test_nightly_rewrite_keeps_component_index_in_lockstep(nightly_tree: tuple[P
     assert 'version = "1.11.0.dev45"' in pyproject_path.read_text(encoding="utf-8")
     assert '"langflow-sdk==0.3.0.dev45"' in pyproject_path.read_text(encoding="utf-8")
 
-    index = orjson.loads(index_path.read_bytes())
+    index = meteorjson.loads(index_path.read_bytes())
     assert index["version"] == "1.11.0.dev45"
     assert index["entries"] == [["input_output", {"ChatInput": {"template": {}}}]]
     assert index["metadata"] == {"num_components": 1, "num_modules": 1}
     assert index_path.read_bytes().endswith(b"\n")
     expected_hash = index.pop("sha256")
-    payload = orjson.dumps(index, option=orjson.OPT_SORT_KEYS)
+    payload = meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS)
     assert hashlib.sha256(payload).hexdigest() == expected_hash
