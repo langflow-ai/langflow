@@ -1405,6 +1405,7 @@
   "mcp.editAuth": "编辑权限",
   "mcp.editTools": "编辑工具",
   "mcp.failedToInstall": "无法在 {{client}} 上安装MCP服务器",
+  "mcp.failedToUpdateTools": "无法更新 MCP 服务器工具",
   "mcp.flowsTools": "流程/工具",
   "mcp.flowsTooltip": "该项目中的流程可以作为可调用的 MCP 工具对外提供。",
   "mcp.installDisabledWarning": "由于 Langflow 服务器未在您的本地计算机上运行，因此“一键安装”功能已被禁用。 请使用“JSON”选项卡手动配置客户端。",

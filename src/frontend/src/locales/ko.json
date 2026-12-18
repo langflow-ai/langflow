@@ -1347,6 +1347,7 @@
   "mcp.installDisabledWarning": "Langflow 서버가 이 컴퓨터에서 실행 중이 아니어서 자동 설치를 쓸 수 없습니다. JSON 탭에서 클라이언트를 직접 설정하세요.",
   "mcp.installTooltip": "자동 설치를 쓰려면 {{name}}부터 설치하세요.",
   "mcp.failedToInstall": "{{client}}에 MCP Server를 설치하지 못했습니다",
+  "mcp.failedToUpdateTools": "MCP 서버 도구를 업데이트하지 못했습니다",
   "emptyPage.emptyProject": "빈 프로젝트",
   "emptyPage.startBuilding": "Flow를 만들어 보세요",
   "emptyPage.description": "Template으로 시작하거나 처음부터 직접 만드세요.",

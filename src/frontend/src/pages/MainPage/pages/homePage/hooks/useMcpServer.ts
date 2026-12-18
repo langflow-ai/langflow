@@ -201,14 +201,33 @@ export const useMcpServer = ({
           mcp_enabled: !!flow.status,
         }),
       );
-      patchFlowsMCP({
-        settings,
-        auth_settings: ENABLE_MCP_COMPOSER
-          ? currentAuthSettings
-          : { auth_type: "none" },
-      });
+      patchFlowsMCP(
+        {
+          settings,
+          auth_settings: ENABLE_MCP_COMPOSER
+            ? currentAuthSettings
+            : { auth_type: "none" },
+        },
+        {
+          onError: (e) => {
+            const err = e as {
+              response?: { data?: { detail?: unknown } };
+              message?: string;
+            };
+            const detail = err?.response?.data?.detail;
+            setErrorData({
+              title: i18n.t("mcp.failedToUpdateTools"),
+              list: [
+                typeof detail === "string"
+                  ? detail
+                  : (err?.message ?? String(e)),
+              ],
+            });
+          },
+        },
+      );
     },
-    [patchFlowsMCP, currentAuthSettings],
+    [patchFlowsMCP, currentAuthSettings, setErrorData],
   );
 
   const handleAuthSave = useCallback(
