@@ -12,7 +12,7 @@ from io import BytesIO
 from pathlib import Path
 
 import chardet
-import orjson
+import meteorjson
 import yaml
 from defusedxml import ElementTree
 from pypdf import PdfReader
@@ -72,7 +72,7 @@ def parse_structured_text(text: str, file_path: str) -> str | dict | list:
             loaded_json = {k: normalize_text(v) if isinstance(v, str) else v for k, v in loaded_json.items()}
         elif isinstance(loaded_json, list):
             loaded_json = [normalize_text(item) if isinstance(item, str) else item for item in loaded_json]
-        return orjson.dumps(loaded_json).decode("utf-8")
+        return meteorjson.dumps(loaded_json).decode("utf-8")
 
     if file_path.endswith((".yaml", ".yml")):
         return yaml.safe_load(text)

@@ -1,5 +1,5 @@
 import pytest
-from langflow.api.v1.schemas import VertexBuildResponse
+from langflow.api.v1.schemas import StreamData, VertexBuildResponse
 from langflow.serialization.constants import MAX_ITEMS_LENGTH
 
 expected_keys_vertex_build_response = {
@@ -80,3 +80,9 @@ def test_vertex_response_truncation_behavior(size, expected):
 
     result = VertexBuildResponse(**data).model_dump()
     assert len(result["data"]["outputs"]["dataframe"]["message"]) == expected
+
+
+def test_stream_data_frame_is_compact_json_with_raw_non_ascii():
+    frame = str(StreamData(event="token", data={"chunk": "olá 🚀", "id": 1}))
+
+    assert frame == 'event: token\ndata: {"chunk":"olá 🚀","id":1}\n\n'

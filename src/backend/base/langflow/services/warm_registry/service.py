@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
-import orjson
+import meteorjson
 from lfx.log.logger import logger
 
 if TYPE_CHECKING:
@@ -256,7 +256,7 @@ class WarmGraphRegistry:
             build_name = stored_flow.name
             measured = stored_flow.model_dump(mode="json")
         revision = cls._revision(version, name, stored_flow)
-        return stored_flow, revision, build_name, build_data, len(orjson.dumps(measured))
+        return stored_flow, revision, build_name, build_data, len(meteorjson.dumps(measured))
 
     @staticmethod
     async def _await_task_without_abandoning(task):

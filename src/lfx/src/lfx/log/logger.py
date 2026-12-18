@@ -16,7 +16,7 @@ from pathlib import Path
 from threading import Lock, Semaphore, local
 from typing import Any, TypedDict
 
-import orjson
+import meteorjson
 import structlog
 from loguru import logger as loguru_logger
 from platformdirs import user_cache_dir
@@ -194,7 +194,7 @@ def add_serialized(_logger: Any, _method_name: str, event_dict: dict[str, Any]) 
             "level": _method_name.upper(),
             "module": event_dict.get("module", ""),
         }
-        event_dict["serialized"] = orjson.dumps(subset)
+        event_dict["serialized"] = meteorjson.dumps(subset)
     return event_dict
 
 

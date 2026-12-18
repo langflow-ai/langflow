@@ -12,7 +12,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
-import orjson
+import meteorjson
 
 from lfx.constants import BASE_COMPONENTS_PATH
 from lfx.custom.class_cache import clear_component_class_cache
@@ -223,8 +223,7 @@ def _read_component_index(custom_path: str | None = None) -> dict | None:
             logger.warning("Component index missing SHA256 hash - index may be tampered")
             return None
 
-        # Use orjson for hash calculation to match build script
-        calc = hashlib.sha256(orjson.dumps(tmp, option=orjson.OPT_SORT_KEYS)).hexdigest()
+        calc = hashlib.sha256(meteorjson.dumps(tmp, option=meteorjson.OPT_SORT_KEYS)).hexdigest()
         if sha != calc:
             logger.warning(
                 "Component index integrity check failed - SHA256 mismatch (file may be corrupted or tampered)"
@@ -294,11 +293,11 @@ def _save_generated_index(modules_dict: dict) -> None:
         }
 
         # Calculate hash
-        payload = orjson.dumps(index, option=orjson.OPT_SORT_KEYS)
+        payload = meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS)
         index["sha256"] = hashlib.sha256(payload).hexdigest()
 
         # Write to cache
-        json_bytes = orjson.dumps(index, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2)
+        json_bytes = meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS | meteorjson.OPT_INDENT_2)
         cache_path.write_bytes(json_bytes)
 
         logger.debug(f"Saved generated component index to cache: {cache_path}")
