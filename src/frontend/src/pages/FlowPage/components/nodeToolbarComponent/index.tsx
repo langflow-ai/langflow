@@ -10,6 +10,7 @@ import { usePostRetrieveVertexOrder } from "@/controllers/API/queries/vertex";
 import { customOpenNewTab } from "@/customization/utils/custom-open-new-tab";
 import useAddFlow from "@/hooks/flows/use-add-flow";
 import type { APIClassType } from "@/types/api";
+import { brokenEdgeMessage } from "@/utils/utils";
 import useAlertStore from "../../../../stores/alertStore";
 import { useDarkStore } from "../../../../stores/darkStore";
 import useFlowStore from "../../../../stores/flowStore";
@@ -73,8 +74,8 @@ const NodeToolbarComponent = memo(
     const updateNodeInternals = useUpdateNodeInternals();
 
     const paste = useFlowStore((state) => state.paste);
-    const setNodes = useFlowStore((state) => state.setNodes);
-    const setEdges = useFlowStore((state) => state.setEdges);
+    const setErrorData = useAlertStore((state) => state.setErrorData);
+    const setNodesAndEdges = useFlowStore((state) => state.setNodesAndEdges);
     const getNodePosition = useFlowStore((state) => state.getNodePosition);
     const flows = useFlowsManagerStore((state) => state.flows);
     const takeSnapshot = useFlowsManagerStore((state) => state.takeSnapshot);
@@ -157,15 +158,22 @@ const NodeToolbarComponent = memo(
 
     const handleungroup = useCallback(() => {
       if (isGroup) {
-        takeSnapshot();
-        expandGroupNode(
+        const rejected = expandGroupNode(
           data.id,
           updateFlowPosition(getNodePosition(data.id), data.node?.flow!),
           data.node!.template,
-          setNodes,
-          setEdges,
+          (nodes, edges) => {
+            takeSnapshot();
+            setNodesAndEdges(nodes, edges);
+          },
           data.node?.outputs,
         );
+        if (rejected) {
+          setErrorData({
+            title: t("errors.invalidSelection"),
+            list: rejected.map(brokenEdgeMessage),
+          });
+        }
       }
     }, [
       isGroup,
@@ -173,8 +181,9 @@ const NodeToolbarComponent = memo(
       data.node?.flow,
       data.node?.template,
       data.node?.outputs,
-      setNodes,
-      setEdges,
+      setNodesAndEdges,
+      setErrorData,
+      t,
       takeSnapshot,
       getNodePosition,
       updateFlowPosition,
@@ -284,7 +293,6 @@ const NodeToolbarComponent = memo(
 
     const setSuccessData = useAlertStore((state) => state.setSuccessData);
     const setNoticeData = useAlertStore((state) => state.setNoticeData);
-    const setErrorData = useAlertStore((state) => state.setErrorData);
 
     useEffect(() => {
       setFlowComponent(createFlowComponent(cloneDeep(data), version));
