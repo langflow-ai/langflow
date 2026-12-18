@@ -42,6 +42,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import click
+from lfx.base.knowledge_bases.backends.mongodb import (
+    MongoAtlasErrors,
+    read_mongodb_uri_from_env,
+    validate_mongodb_uri,
+)
 from lfx.base.knowledge_bases.backends.opensearch import read_opensearch_url_from_env, validate_opensearch_url
 from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import SSRFProtectionError
@@ -466,6 +471,46 @@ async def probe_opensearch() -> CheckResult | None:
     return CheckResult("ok", "OpenSearch reachable")
 
 
+async def probe_mongodb() -> CheckResult | None:
+    """Ping the MongoDB Atlas cluster in ``MONGODB_ATLAS_URI``, or return ``None`` when it is unset.
+
+    Like ``probe_opensearch``, only the env var is read (no variable service this early in
+    boot), the runtime's destination gates run first, and the client is closed before return.
+    """
+    uri = read_mongodb_uri_from_env()
+    if not uri:
+        return None
+
+    async def _validate_and_ping() -> None:
+        await asyncio.to_thread(validate_mongodb_uri, uri, "MONGODB_ATLAS_URI", "environment")
+        try:
+            from pymongo import AsyncMongoClient
+        except ImportError as exc:
+            msg = "pymongo"
+            raise _OptionalDependencyMissingError(msg) from exc
+        client = AsyncMongoClient(uri, serverSelectionTimeoutMS=_PROBE_CONNECT_TIMEOUT * 1000)
+        try:
+            await client.admin.command("ping")
+        finally:
+            await client.close()
+
+    try:
+        await asyncio.wait_for(_validate_and_ping(), timeout=_PROBE_TIMEOUT)
+    except _OptionalDependencyMissingError:
+        return CheckResult(
+            "fail",
+            "MONGODB_ATLAS_URI is set but pymongo is not installed",
+            "Install the 'mongodb' extra (pymongo), or unset MONGODB_ATLAS_URI.",
+        )
+    except Exception as exc:  # noqa: BLE001 — every config, network or auth error is a failed check
+        # The message below sends the operator to the server log, so the raw error goes there.
+        # pymongo errors name hosts and codes, never the password.
+        await logger.awarning("MongoDB Atlas preflight failed: %s: %s", type(exc).__name__, exc)
+        # MongoAtlasErrors.explain never echoes the URI, so the password can't reach the boot log.
+        return CheckResult("fail", "could not reach MongoDB Atlas", MongoAtlasErrors.explain(exc))
+    return CheckResult("ok", "MongoDB Atlas reachable")
+
+
 async def probe_vector_backend(settings_service: SettingsService) -> CheckResult:
     """Require at least one *reachable* vector-store backend in prod.
 
@@ -509,6 +554,11 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
             "Configure at least one vector backend before booting in prod: set "
             "PGVECTOR_CONNECTION_STRING (pgVector, the default) or OPENSEARCH_URL (OpenSearch).",
         )
+    # MongoDB Atlas is never the default for new KBs, so it is probed only after the check above:
+    # it shows up as a row, and a broken cluster warns, but on its own it doesn't satisfy the gate.
+    mongodb_result = await probe_mongodb()
+    if mongodb_result is not None:
+        results.append(("MongoDB Atlas", mongodb_result))
 
     healthy = [name for name, result in results if result.status == "ok"]
     unhealthy = [(name, result) for name, result in results if result.status != "ok"]
