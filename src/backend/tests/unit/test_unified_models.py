@@ -433,6 +433,36 @@ def test_api_key_optional_provider_with_only_optional_variables_is_enabled_witho
     assert enabled == {"AmbientAuthCo"}
 
 
+def test_unreadable_stored_credential_falls_back_to_the_environment(monkeypatch):
+    """A stored credential no key opens is never used as the key. The environment value is."""
+    from langflow.services.secrets import formats
+    from lfx.base.models.unified_models import credentials
+
+    unreadable = formats.encrypt_v2(b"sk-stored", "a-key-this-process-does-not-have")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-env")
+    validated = {}
+    with (
+        patch.object(
+            credentials,
+            "get_provider_all_variables",
+            return_value=[{"variable_key": "OPENAI_API_KEY", "required": True}],
+        ),
+        patch.object(
+            credentials,
+            "validate_model_provider_key",
+            side_effect=lambda _provider, values: validated.update(values),
+        ),
+    ):
+        enabled = credentials._validate_and_get_enabled_providers(
+            {"OPENAI_API_KEY": credentials._VarWithValue(unreadable)},
+            {"OpenAI": "OPENAI_API_KEY"},
+            skip_validation=False,
+        )
+
+    assert enabled == {"OpenAI"}
+    assert validated == {"OPENAI_API_KEY": "sk-from-env"}  # pragma: allowlist secret
+
+
 # ---------------------------------------------------------------------------
 # get_embeddings tests
 # ---------------------------------------------------------------------------

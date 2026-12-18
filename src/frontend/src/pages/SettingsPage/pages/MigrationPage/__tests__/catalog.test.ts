@@ -240,6 +240,20 @@ describe("pgDumpCommand", () => {
 });
 
 describe("COPY_CODES", () => {
+  it("lists the required re-encryption options and the command to check unreadable secrets", () => {
+    const message = en["settings.migration.error.valuesUnderFallbackKey"];
+    for (const option of [
+      "--expect-active-key-id",
+      "--expect-fallback-key-id",
+      "--encryption-format",
+    ]) {
+      expect(message).toContain(option);
+    }
+    expect(en["settings.migration.error.fallbackCheckFailed"]).toContain(
+      "langflow secrets audit",
+    );
+  });
+
   // The page builds these keys from the server's code, so the i18n check can't see one that is missing.
   it("has a line for every reason the page words when a copy does not count", () => {
     expect(Object.keys(COPY_CODES).sort()).toEqual([
@@ -248,6 +262,7 @@ describe("COPY_CODES", () => {
       "count_mismatch",
       "crashed",
       "destination_changed",
+      "fallback_check_failed",
       "interrupted",
       "locked",
       "new_instance_started",
@@ -259,6 +274,7 @@ describe("COPY_CODES", () => {
       "target_not_empty",
       "target_unreachable",
       "value_rejected",
+      "values_under_fallback_key",
     ]);
     expect(
       Object.values(COPY_CODES).filter(

@@ -43,13 +43,16 @@ def start_settings(
     superuser: str,
     source_env: dict[str, str] | None = None,
     opensearch_variables: Iterable[str] = (),
+    token_signing_key: bool = False,
+    legacy_mode: bool = False,
 ) -> list[dict[str, Any]]:
     """The settings a new instance starts with, in the order a page prints them.
 
     database and vectors say where each is ("db.internal:5432/langflow"), with no user and no
     password, and files names the bucket, the prefix and the endpoint. Nothing here is a
     secret. Where the admin has to put something in, the value says what in angle brackets
-    and fill is true.
+    and fill is true. token_signing_key says this instance has one, and legacy_mode that it
+    writes the legacy formats.
     """
     settings: list[dict[str, Any]] = []
 
@@ -60,6 +63,12 @@ def start_settings(
         add("LANGFLOW_DATABASE_URL", f"postgresql://<user>:<password>@{database}", fill=True)
     # The new instance opens what this one encrypted, so it has to hold the same key.
     add("LANGFLOW_SECRET_KEY", "<secret key>", fill=True)
+    # Sessions signed with a separate key stay valid only if the new instance holds that key too. Only a
+    # placeholder is printed, and the mode is kept so that the new instance writes what this one does.
+    if token_signing_key:
+        add("LANGFLOW_TOKEN_SIGNING_KEY", "<token-signing key>", fill=True)
+    if legacy_mode:
+        add("LANGFLOW_SECRET_KEY_MODE", "legacy")  # pragma: allowlist secret
     if files:
         add("LANGFLOW_STORAGE_TYPE", "s3")
         add("LANGFLOW_OBJECT_STORAGE_BUCKET_NAME", files["bucket"])
@@ -140,7 +149,7 @@ def check_environment(
     is not there, because the next place to read would be this instance.
     """
     # The key is the same on both sides: the new instance opens what this one encrypted.
-    env = foreign_environment(source_env, keep=("LANGFLOW_SECRET_KEY", *_DIAL_SETTINGS))
+    env = foreign_environment(source_env, keep=("LANGFLOW_SECRET_KEY", "LANGFLOW_SECRET_KEY_MODE", *_DIAL_SETTINGS))
     env["LANGFLOW_CONFIG_DIR"] = empty_folder
     env["LANGFLOW_KNOWLEDGE_BASES_DIR"] = str(Path(empty_folder) / "knowledge_bases")
     own_database = source_env["LANGFLOW_DATABASE_URL"]

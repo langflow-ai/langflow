@@ -34,6 +34,7 @@ from langflow.services.auth.service import AuthService
 from langflow.services.database.models.api_key.crud import ApiKeyAuthResult, hash_api_key
 from langflow.services.database.models.api_key.model import ApiKey
 from langflow.services.database.models.user.model import User
+from langflow.services.secrets import formats
 from lfx.services.settings.auth import AuthSettings
 from lfx.services.settings.constants import DEFAULT_SUPERUSER, LEGACY_DEFAULT_SUPERUSER_PASSWORD
 from pydantic import SecretStr
@@ -76,8 +77,10 @@ def _dummy_user(user_id: UUID, *, active: bool = True) -> User:
 async def test_get_current_user_from_access_token_returns_active_user(auth_service: AuthService):
     user_id = uuid4()
     db = AsyncMock()
-    token = auth_service.create_token({"sub": str(user_id), "type": "access"}, timedelta(minutes=5))
     fake_user = _dummy_user(user_id)
+    token = auth_service.create_token(
+        {"sub": str(user_id), "type": "access", "session_version": fake_user.session_version}, timedelta(minutes=5)
+    )
 
     with patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=fake_user)) as mock_get_user:
         result = await auth_service.get_current_user_from_access_token(token, db)
@@ -119,8 +122,11 @@ async def test_get_current_user_from_access_token_rejects_malformed_token(auth_s
 async def test_get_current_user_from_access_token_requires_active_user(auth_service: AuthService):
     user_id = uuid4()
     db = AsyncMock()
-    token = auth_service.create_token({"sub": str(user_id), "type": "access"}, timedelta(minutes=5))
     inactive_user = _dummy_user(user_id, active=False)
+    token = auth_service.create_token(
+        {"sub": str(user_id), "type": "access", "session_version": inactive_user.session_version},
+        timedelta(minutes=5),
+    )
 
     with (
         patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=inactive_user)),
@@ -572,6 +578,20 @@ def test_encrypt_and_decrypt_api_key_roundtrip(auth_service: AuthService):
     assert decrypted == api_key
 
 
+@pytest.mark.parametrize(
+    ("secret_key_mode", "written_format"), [("derived", formats.AES_256_GCM), ("legacy", formats.FERNET)]
+)
+def test_encrypt_api_key_round_trip(auth_settings, auth_service: AuthService, secret_key_mode, written_format):
+    """encrypt_api_key writes the format the mode selects, and decrypt_api_key opens it."""
+    auth_settings.SECRET_KEY_MODE = secret_key_mode
+    api_key = "super-secret-api-key"  # pragma: allowlist secret
+
+    encrypted = auth_service.encrypt_api_key(api_key)
+
+    assert formats.value_format(encrypted) == written_format
+    assert auth_service.decrypt_api_key(encrypted) == api_key
+
+
 def test_add_padding_no_extra_chars_when_divisible_by_4():
     """add_base64_padding must not add characters when length is already a multiple of 4."""
     from langflow.services.auth.utils import add_base64_padding
@@ -661,6 +681,8 @@ def test_short_key_decrypts_legacy_ciphertext_without_using_legacy_key_for_new_w
 
     settings = AuthSettings(CONFIG_DIR=str(tmp_path))
     settings.SECRET_KEY = SecretStr(raw_key)
+    # Legacy mode writes Fernet, so the new value can be checked against both Fernet keys below.
+    settings.SECRET_KEY_MODE = "legacy"  # noqa: S105  # pragma: allowlist secret
     settings_service = SimpleNamespace(
         auth_settings=settings,
         settings=SimpleNamespace(config_dir=str(tmp_path)),
@@ -670,7 +692,7 @@ def test_short_key_decrypts_legacy_ciphertext_without_using_legacy_key_for_new_w
     legacy_ciphertext = Fernet(legacy_key).encrypt(plaintext.encode()).decode()
     assert svc.decrypt_api_key(legacy_ciphertext) == plaintext
 
-    with patch("langflow.services.auth.utils._ensure_legacy_fernet_key") as mock_legacy_derivation:
+    with patch("langflow.services.auth.keyring._ensure_legacy_fernet_key") as mock_legacy_derivation:
         current_ciphertext = svc.encrypt_api_key(plaintext)
 
     mock_legacy_derivation.assert_not_called()
@@ -679,11 +701,11 @@ def test_short_key_decrypts_legacy_ciphertext_without_using_legacy_key_for_new_w
         Fernet(legacy_key).decrypt(current_ciphertext.encode())
 
 
-def test_decrypt_api_key_returns_empty_on_undecryptable_token(auth_service: AuthService):
-    """Decryption of an invalid Fernet token must return empty string, not raise."""
+def test_decrypt_api_key_rejects_undecryptable_token(auth_service: AuthService):
+    """An unreadable credential must not become a blank value."""
     bad_token = "gAAAAABinvalidtokendata"  # noqa: S105  # pragma: allowlist secret
-    result = auth_service.decrypt_api_key(bad_token)
-    assert result == ""
+    with pytest.raises(InvalidToken):
+        auth_service.decrypt_api_key(bad_token)
 
 
 def test_decrypt_api_key_returns_plaintext_as_is(auth_service: AuthService):
@@ -805,11 +827,12 @@ def test_create_user_api_key(auth_service: AuthService):
     assert claims["type"] == "api_key"
 
 
-def _login_session_db():
-    """Async execution returns a synchronous SQLAlchemy result."""
+def _login_session_db(user: User | None = None):
+    """Async execution returns a synchronous SQLAlchemy result; the login reads ``user`` (a new one by default)."""
+    user = user or _dummy_user(uuid4())
     db = AsyncMock()
     db.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: "registered-session")
-    db.exec.return_value = SimpleNamespace(first=lambda: _dummy_user(uuid4()))
+    db.exec.return_value = SimpleNamespace(first=lambda: user)
     return db
 
 
@@ -851,9 +874,9 @@ async def test_create_user_tokens_updates_last_login(auth_service: AuthService):
 async def test_create_refresh_token_valid(auth_service: AuthService):
     """Test creating new tokens from a valid refresh token."""
     user_id = uuid4()
-    db = _login_session_db()
-    refresh_token = (await auth_service.create_user_tokens(user_id, db))["refresh_token"]
     fake_user = _dummy_user(user_id)
+    db = _login_session_db(fake_user)
+    refresh_token = (await auth_service.create_user_tokens(user_id, db))["refresh_token"]
 
     with (
         patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=fake_user)),
@@ -3795,3 +3818,44 @@ async def test_api_key_authentication_still_rejects_on_an_unexpected_error(auth_
             api_key="sk-test-key",  # pragma: allowlist secret
             db=AsyncMock(),
         )
+
+
+# ---------------------------------------------------------------------------
+# Key rotation: tokens signed under a fallback key keep working
+# ---------------------------------------------------------------------------
+
+
+def _rotated_service(auth_settings: AuthSettings, tmp_path) -> AuthService:
+    """Return a service whose active key is new and whose only fallback is the fixture's key."""
+    rotated_dir = tmp_path / "rotated"
+    rotated_dir.mkdir()
+    settings = AuthSettings(CONFIG_DIR=str(rotated_dir))
+    settings.SECRET_KEY = SecretStr("N" * 40)
+    settings.SECRET_KEY_FALLBACKS = SecretStr(auth_settings.SECRET_KEY.get_secret_value())
+    settings.AUTO_LOGIN = False
+    settings.ACCESS_TOKEN_EXPIRE_SECONDS = 60
+    settings.REFRESH_TOKEN_EXPIRE_SECONDS = 120
+    return AuthService(SimpleNamespace(auth_settings=settings, settings=SimpleNamespace(config_dir=str(rotated_dir))))
+
+
+@pytest.mark.anyio
+async def test_access_token_signed_by_fallback_authenticates(auth_service: AuthService, auth_settings, tmp_path):
+    user_id = uuid4()
+    fake_user = _dummy_user(user_id)
+    claims = {"sub": str(user_id), "type": "access", "session_version": fake_user.session_version}
+    old_token = auth_service.create_token(claims, timedelta(minutes=5))
+    legacy_token = jwt.encode(
+        {**claims, "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+        auth_settings.SECRET_KEY.get_secret_value(),
+        algorithm="HS256",
+    )
+    rotated = _rotated_service(auth_settings, tmp_path)
+
+    with patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=fake_user)):
+        assert await rotated.get_current_user_from_access_token(old_token, AsyncMock()) is fake_user
+        assert await rotated.get_current_user_from_access_token(legacy_token, AsyncMock()) is fake_user
+
+    # The old key alone no longer verifies what the new active key signs.
+    new_token = rotated.create_token({"sub": str(user_id), "type": "access"}, timedelta(minutes=5))
+    with pytest.raises(InvalidTokenError):
+        await auth_service.get_current_user_from_access_token(new_token, AsyncMock())

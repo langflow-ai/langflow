@@ -833,6 +833,8 @@
   "settings.migration.error.dbCountMismatch": "The new instance's database holds an earlier copy that no longer matches this instance. Copying into it again can't fix that. Save a new, empty database in '{{step}}', then copy again.",
   "settings.migration.error.orphansNoRule": "Some rows point at deleted items and can't be left out safely. Download the migration record and contact support.",
   "settings.migration.error.valueRejected": "Some values can't be stored in PostgreSQL. Download the migration record and contact support.",
+  "settings.migration.error.valuesUnderFallbackKey": "Some stored secrets still need an old key. Run 'langflow secrets reencrypt' with --expect-active-key-id, --expect-fallback-key-id, and --encryption-format. Retry the copy when the command succeeds.",
+  "settings.migration.error.fallbackCheckFailed": "The copy stopped because Langflow couldn't verify all stored secrets. Run 'langflow secrets audit' and check the configured keys before trying again.",
   "settings.migration.copy.body": "A test run says what would be copied and copies nothing. Copying again skips what is already there.",
   "settings.migration.copy.testRun": "Test run",
   "settings.migration.copy.stopBody": "What was copied so far stays where it is. Copy again to finish.",

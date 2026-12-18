@@ -392,7 +392,34 @@ To audit the stored secrets, do the following:
 4. Read the report.
    It lists counts and the table, column, and row ID for failures and legacy plaintext.
    Secret values stay out of the report.
-   A nonzero exit status means a value cannot be decrypted.
+   Without `--require-active` or `--require-format`, a nonzero exit status means a value cannot be decrypted.
+
+The audit reads values in both stored formats, `aes-256-gcm` and the legacy `fernet` format.
+The report always includes two fields about them:
+
+* `by_format` maps each format to the number of readable values in it.
+  The possible keys are `aes-256-gcm`, `fernet`, and `sso-aes-256-gcm` for SSO client secrets.
+  A format with no readable values is left out, so treat a missing key as `0`.
+* `missing_key_ids` maps each key ID that neither the active key nor a fallback key has to the number of `aes-256-gcm` values that name it.
+  Those values are unreadable, so they're also listed as failures.
+  After you restore a backup, use these IDs to find which retired key the backup needs.
+
+When `LANGFLOW_SECRET_KEY_FALLBACKS` lists fallback keys, the audit also reports which key opens each value.
+The report adds `active_key_id`, `by_key`, which maps each key ID to the number of values that key opens, and `under_fallback`, the number of values that only a fallback key opens.
+The audit only reads, so you can run it while Langflow serves.
+
+With `--require-active`, the audit is the check to run before you remove a fallback key.
+It exits with `1` if any stored secret is unreadable or still needs a fallback key.
+It requires `--expect-active-key-id` and `--expect-fallback-key-id`, and it refuses to run when no fallback key is set.
+If either option is missing, the command exits with a usage error, code `2`.
+For the full procedure, see [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
+
+With `--require-format`, the audit also exits with `1` while any value is in the other of `aes-256-gcm` and `fernet`.
+SSO client secrets never count against it.
+`langflow secrets audit --require-format aes-256-gcm` is the check that no stored credential remains in the legacy Fernet format.
+You can combine `--require-format` with `--require-active`, and then both rules must pass.
+An unreadable value fails the audit with either or both options.
+For the procedure, see [Upgrade to AES-256 encryption](../Deployment/rotate-keys.mdx#upgrade-to-aes-256-encryption).
 
 #### Options
 
@@ -400,11 +427,21 @@ To audit the stored secrets, do the following:
 |--------|---------|--------|-------------|
 | `--key-env` | `LANGFLOW_SECRET_KEY` | String | Name of the environment variable that contains the current root key. |
 | `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
+| `--fallback-keys-env` | `LANGFLOW_SECRET_KEY_FALLBACKS` | String | Name of the environment variable that contains comma-separated fallback keys. |
+| `--require-active` | `--no-require-active` (false) | Boolean | Exit with `1` if any stored secret is unreadable or still needs a fallback key. |
+| `--expect-active-key-id` | Not set | String | Refuse to run unless the key in `--key-env` has this ID. Required with `--require-active`. |
+| `--expect-fallback-key-id` | Not set | String | Refuse to run unless the keys in `--fallback-keys-env` have exactly these IDs, in any order. Repeat the option once for each fallback key. Required with `--require-active`. |
+| `--require-format` | Not set | String | `aes-256-gcm` or `fernet`. Also exit with `1` while any value is in the other format. SSO client secrets never count. With `--require-active`, both rules must pass. |
 
 ### langflow secrets rotate {#langflow-secrets-rotate}
 
 Rewraps values encrypted with `LANGFLOW_SECRET_KEY` under a new root key.
+It reads values in either stored format.
+Without `--encryption-format`, each value keeps the format it has.
 A failure rolls the database back.
+
+This command needs every Langflow process stopped.
+To rotate the key while Langflow keeps serving, see [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
 
 To rotate the root key, do the following:
 
@@ -426,7 +463,8 @@ To rotate the root key, do the following:
    ```
 
 5. Set the new root in the deployment, restart every process, and run [langflow secrets audit](#langflow-secrets-audit).
-   Local HS256 sessions must sign in again.
+   Local HS256 sessions must sign in again, unless [`LANGFLOW_TOKEN_SIGNING_KEY`](./api-keys-and-authentication.mdx#langflow-token-signing-key) is set to a nonblank value.
+   The `sessions` field of the command's output says which applies, from the `LANGFLOW_TOKEN_SIGNING_KEY` and `LANGFLOW_ALGORITHM` values in your shell.
    If activation fails, keep the processes stopped and restore the verified backup with the old root.
 
 #### Options
@@ -438,6 +476,114 @@ To rotate the root key, do the following:
 | `--backup-file` | Required | String | Path to a nonempty database backup. The live SQLite file is rejected. |
 | `--backup-sha256` | Required | String | SHA-256 digest of that backup. The file must match this digest. |
 | `--writers-stopped` | `--no-writers-stopped` (false) | Boolean | Attest that every web process, worker, and listener is stopped. Required. |
+| `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
+| `--encryption-format` | Not set | String | `aes-256-gcm` or `fernet`. Write every stored credential in this format. Without it, each value keeps the format it has. SSO client secrets always keep their own format. |
+
+### langflow secrets reencrypt {#langflow-secrets-reencrypt}
+
+Moves every stored value that a fallback key opens to the active key, and writes every stored credential in the format that `--encryption-format` names, while Langflow keeps serving.
+One run does both jobs, with at most one write for each row.
+
+Run it in the following cases:
+
+* During a key rotation, after every process uses the new key as `LANGFLOW_SECRET_KEY` and lists the old key in `LANGFLOW_SECRET_KEY_FALLBACKS`:
+
+  ```bash
+  langflow secrets reencrypt --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID --encryption-format aes-256-gcm
+  ```
+
+  For the full procedure, see [Rotate keys without downtime](../Deployment/rotate-keys.mdx).
+
+* To convert the format of stored values when no rotation is in progress, such as after an upgrade or before a downgrade:
+
+  ```bash
+  langflow secrets reencrypt --expect-active-key-id KEY_ID --no-fallback-keys --encryption-format aes-256-gcm
+  ```
+
+  For the procedures, see [Upgrade to AES-256 encryption](../Deployment/rotate-keys.mdx#upgrade-to-aes-256-encryption) and [Prepare a downgrade to an earlier version](../Deployment/rotate-keys.mdx#prepare-a-downgrade-to-an-earlier-version).
+
+`--encryption-format` is required.
+It has no default and never follows `LANGFLOW_SECRET_KEY_MODE`, so a run from a shell with the wrong configuration can't convert the database.
+Pass the format that your processes write: `aes-256-gcm` in `derived` mode, the default, or `fernet` in `legacy` mode.
+Don't convert to `aes-256-gcm` while any process runs a Langflow version without AES-256 encryption, because that process reads an AES-256 value as plaintext.
+
+Give exactly one of `--expect-fallback-key-id` and `--no-fallback-keys`.
+Otherwise, or without `--encryption-format`, the command exits with a usage error, code `2`.
+
+Before it reads the database, the command checks that the keys in your shell have the IDs you expect.
+Take the expected IDs from the startup lines of the running Langflow processes, not from your shell.
+Then the command refuses to run when your shell has a different key string from the processes, and the error names both IDs.
+For why this matters, see [Give every process the identical key string](../Deployment/rotate-keys.mdx#give-every-process-the-identical-key-string).
+It refuses to run when no fallback key is set, unless you pass `--no-fallback-keys`.
+With `--no-fallback-keys`, it refuses to run when the variable that `--fallback-keys-env` names lists a key.
+
+Before its first write, the command also reads every stored value.
+If an `aes-256-gcm` value names a key ID that neither the active key nor a fallback key in your shell has, the command exits with `1` and writes nothing.
+The error names the missing key IDs.
+Usually, the key string in your shell isn't identical to the processes' string, or the values need a retired key that you can list as a fallback key.
+To leave those values as they are and convert the rest, such as after you restore a backup whose retired key is gone, pass `--allow-missing-key-ids`.
+The report then lists those values in `missing_key_ids`.
+
+It writes each changed row in its own short transaction and never overwrites a value that Langflow changed during the run.
+SSO client secrets move to the active key but always keep their own format.
+Running it again is safe.
+
+The command prints a JSON report under a `reencrypt` key.
+The report gives the number of `passes`, the number of values it rewrote as `reencrypted`, the number of rows that Langflow changed during the run as `misses`, the target `encryption_format`, and an `audit` of the result.
+The command exits with `1` if any value is unreadable, still needs a fallback key, or uses the wrong format. Otherwise it exits with `0`.
+`--allow-missing-key-ids` lets a partial recovery proceed. Check `audit.failures` before retrying.
+Keep the old key until the audit passes and any backups that need the key have expired.
+
+#### Options
+
+| Option | Default | Type | Description |
+|--------|---------|--------|-------------|
+| `--expect-active-key-id` | Required | String | Refuse to run unless the key in `--key-env` has this ID. |
+| `--encryption-format` | Required | String | `aes-256-gcm` or `fernet`. The format to write every stored credential in. Never read from the environment. |
+| `--expect-fallback-key-id` | Not set | String | Refuse to run unless the keys in `--fallback-keys-env` have exactly these IDs, in any order. Repeat the option once for each fallback key. Give this option or `--no-fallback-keys`. |
+| `--no-fallback-keys` | `false` | Boolean | Convert the format only, with no rotation in progress. Refuse to run if the variable that `--fallback-keys-env` names lists a key. Give this option or `--expect-fallback-key-id`. |
+| `--allow-missing-key-ids` | `false` | Boolean | Continue when a stored value names a key ID that no key in your shell has, and leave that value as it is. Without it, the command exits with `1` before its first write. Never read from the environment. |
+| `--key-env` | `LANGFLOW_SECRET_KEY` | String | Name of the environment variable that contains the active key. |
+| `--fallback-keys-env` | `LANGFLOW_SECRET_KEY_FALLBACKS` | String | Name of the environment variable that contains comma-separated fallback keys. |
+| `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
+| `--batch-size` | `200` | Integer | Number of rows read per batch. Must be at least `1`. |
+
+### langflow secrets key-id {#langflow-secrets-key-id}
+
+Prints the ID of a secret key, as the startup log names it.
+Key IDs aren't secret, so you can use them in scripts and logs.
+
+```bash
+langflow secrets key-id --key-env NEW_SECRET_KEY
+```
+
+The command prints JSON such as `{"key_id": "9c8d7e6f5a4b3c2d"}`.
+It prints the ID of the string in the environment where it runs.
+To get the IDs to pass to `--expect-active-key-id` and `--expect-fallback-key-id`, read the startup lines of the running processes instead, or run this command in a process's own environment.
+
+#### Options
+
+| Option | Default | Type | Description |
+|--------|---------|--------|-------------|
+| `--key-env` | `LANGFLOW_SECRET_KEY` | String | Name of the environment variable that contains the key. |
+
+### langflow secrets sign-out-all {#langflow-secrets-sign-out-all}
+
+Ends every user session at once by giving each user a new session version.
+Every access and refresh token stops working on every process without a restart, and every user must sign in again.
+Langflow API keys keep working.
+
+```bash
+langflow secrets sign-out-all
+```
+
+The command prints the number of users it updated, as JSON such as `{"users_signed_out": 12}`.
+Use it first when a key might have leaked. For more information, see [Respond to a leaked secret key](../Deployment/rotate-keys.mdx#respond-to-a-leaked-secret-key).
+
+#### Options
+
+| Option | Default | Type | Description |
+|--------|---------|--------|-------------|
 | `--database-url-env` | `LANGFLOW_MIGRATION_TARGET_URL` | String | Name of the environment variable that contains a synchronous SQLite or PostgreSQL URL. |
 
 ### langflow superuser {#langflow-superuser}

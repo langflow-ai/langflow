@@ -16,6 +16,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from alembic import op
+from cryptography.fernet import InvalidToken
 from langflow.utils import migration
 
 # revision identifiers, used by Alembic.
@@ -35,7 +36,7 @@ def _completed_registration_id(encrypted_payload: str, decrypt_api_key: Callable
         if not plaintext or plaintext == encrypted_payload:
             return None
         payload = json.loads(plaintext)
-    except (TypeError, ValueError):
+    except (InvalidToken, TypeError, ValueError):
         return None
     if not isinstance(payload, dict) or payload.get("version") != 1:
         return None

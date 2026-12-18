@@ -19,7 +19,7 @@ import anyio
 import pytest
 import sqlalchemy as sa
 from cryptography.fernet import Fernet
-from langflow.cli.integrity import _FERNET_PREFIX, check_instance, open_instance
+from langflow.cli.integrity import check_instance, count_values_under_fallback, open_instance
 from langflow.services.database.models.api_key.model import ApiKey
 from langflow.services.database.models.auth.authz import AuthzRole, AuthzRoleAssignment, CasbinRule
 from langflow.services.database.models.file.model import File
@@ -29,10 +29,13 @@ from langflow.services.database.models.memory_base.model import MemoryBase, Mess
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.variable.model import Variable
 from langflow.services.deps import get_settings_service, get_storage_service, session_scope
+from langflow.services.secrets.crypto import encrypt_with_key
+from langflow.services.secrets.formats import AES_256_GCM, FERNET, FERNET_PREFIX, value_format
 from langflow.services.variable.constants import CREDENTIAL_TYPE
 from lfx.base.knowledge_bases.backends import create_backend
 from lfx.base.knowledge_bases.backends.base import IngestedDocument
 from lfx.base.knowledge_bases.backends.sqlite import SQLiteStorageContext
+from pydantic import SecretStr
 from sqlmodel import select
 
 if TYPE_CHECKING:
@@ -214,6 +217,54 @@ class TestCredentials:
         assert any(p.startswith("variable.value row ") for p in check.problems)
         assert "do not open" in check.summary
 
+    async def test_credentials_check_counts_a_v2_value_as_readable(
+        self,
+        active_user,
+        storage_dir,  # noqa: ARG002
+        kb_root,  # noqa: ARG002
+        monkeypatch,
+    ):
+        before = _check(await check_instance(), "credentials")
+        active = get_settings_service().auth_settings.SECRET_KEY.get_secret_value()
+        fallback = Fernet.generate_key().decode()
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(fallback))
+        await _add(
+            *(
+                Variable(
+                    name=f"V2_{uuid.uuid4().hex[:6]}",
+                    value=encrypt_with_key("sk-v2", key, AES_256_GCM),
+                    type=CREDENTIAL_TYPE,
+                    user_id=active_user.id,
+                )
+                for key in (active, fallback)
+            )
+        )
+
+        check = _check(await check_instance(), "credentials")
+
+        assert check.status == "ok", check.problems
+        assert int(check.summary.split()[0]) == int(before.summary.split()[0]) + 2
+        assert "1 open only with a fallback key" in check.summary
+
+    async def test_credentials_check_reports_a_v2_value_no_key_opens(self, active_user, storage_dir, kb_root):  # noqa: ARG002
+        # One value names a key ID the keyring does not have; the other has the prefix but is damaged.
+        foreign = encrypt_with_key("sk-from-another-instance", Fernet.generate_key().decode(), AES_256_GCM)
+        unknown_key = Variable(name="UNKNOWN_KEY", value=foreign, type=CREDENTIAL_TYPE, user_id=active_user.id)
+        damaged = Variable(name="DAMAGED", value="lf:v2:damaged", type=CREDENTIAL_TYPE, user_id=active_user.id)
+        await _add(unknown_key, damaged)
+
+        check = _check(await check_instance(), "credentials")
+
+        assert check.status == "fail"
+        owner = active_user.username
+        assert sorted(check.problems) == sorted(
+            [
+                f"variable.value row {unknown_key.id} (UNKNOWN_KEY, owner {owner})",
+                f"variable.value row {damaged.id} (DAMAGED, owner {owner})",
+            ]
+        )
+        assert "do not open" in check.summary
+
     async def test_a_generic_variable_is_not_mistaken_for_a_credential(self, active_user, storage_dir, kb_root):  # noqa: ARG002
         # Generic variables are stored as typed. One that happens to look like a token is still plaintext.
         await _add(
@@ -303,7 +354,7 @@ class TestCredentials:
                 f"mcp_server.config.env row {server.id} (github, owner {active_user.username})",
             ]
         )
-        assert _FERNET_PREFIX not in " ".join(check.problems)
+        assert FERNET_PREFIX not in " ".join(check.problems)
 
     async def test_a_trigger_signing_secret_under_another_key_is_counted(self, active_user, storage_dir, kb_root):  # noqa: ARG002
         # Webhook ingress decrypts this with the instance key and rejects every delivery when it does not open.
@@ -928,3 +979,61 @@ def test_readonly_cli_preserves_a_future_revision_sqlite_database(tmp_path, comm
     assert "zz_future_revision" in result.stdout
     assert database.read_bytes() == before
     assert not list(tmp_path.glob("future.db-*"))
+
+
+def _under_fallback_key(
+    monkeypatch: pytest.MonkeyPatch, plaintext: str = "sk-old", encryption_format: str = AES_256_GCM
+) -> str:
+    """Name a fallback key and return a ciphertext in ``encryption_format`` that only that key opens."""
+    fallback = Fernet.generate_key().decode()
+    monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(fallback))
+    return encrypt_with_key(plaintext, fallback, encryption_format)
+
+
+@pytest.fixture
+def user(active_user, storage_dir, kb_root):  # noqa: ARG001
+    """The user the credentials checks run for, with local storage and knowledge bases under tmp."""
+    return active_user
+
+
+@pytest.mark.usefixtures("user")
+class TestCredentialsUnderFallbackKeys:
+    # A deployment held in legacy mode during a rotation has Fernet values under the fallback key.
+    @pytest.mark.parametrize("encryption_format", [AES_256_GCM, FERNET])
+    async def test_check_credentials_counts_fallback_values_as_readable(self, user, monkeypatch, encryption_format):
+        old = _under_fallback_key(monkeypatch, encryption_format=encryption_format)
+        assert value_format(old) == encryption_format
+        await _add(Variable(name=f"OLD_{uuid.uuid4().hex[:6]}", value=old, type=CREDENTIAL_TYPE, user_id=user.id))
+
+        check = _check(await check_instance(), "credentials")
+
+        assert check.status == "ok"
+        assert "1 open only with a fallback key" in check.summary
+
+    async def test_an_unusable_fallback_fails_the_check_by_position(self, monkeypatch):
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr("x" * 40))
+
+        check = _check(await check_instance(), "credentials")
+
+        assert check.status == "fail"
+        assert "fallback 1" in check.summary
+        assert "x" * 40 not in check.summary
+
+    async def test_no_fallbacks_keeps_the_summary(self):
+        check = _check(await check_instance(), "credentials")
+
+        assert check.status == "ok"
+        assert "fallback" not in check.summary
+
+    async def test_count_values_under_fallback(self, user, monkeypatch):
+        old = _under_fallback_key(monkeypatch)
+        async with session_scope() as session:
+            assert await count_values_under_fallback(session) == 0
+        await _add(Variable(name=f"OLD_{uuid.uuid4().hex[:6]}", value=old, type=CREDENTIAL_TYPE, user_id=user.id))
+
+        async with session_scope() as session:
+            assert await count_values_under_fallback(session) == 1
+
+    async def test_count_is_zero_without_fallbacks(self):
+        async with session_scope() as session:
+            assert await count_values_under_fallback(session) == 0
