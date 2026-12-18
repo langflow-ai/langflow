@@ -22,9 +22,8 @@ from lfx.base.knowledge_bases.backends.registry import (
     registered_backends,
 )
 
-# Register the supported built-in backends on import. AstraBackend /
-# MongoAtlasBackend are intentionally NOT registered while they're stubbed out —
-# see each module's docstring.
+# Register the supported built-in backends on import. AstraBackend is
+# intentionally NOT registered while it's stubbed out — see its docstring.
 #
 # PostgresBackend is environment-driven: it snap-configures from
 # PGVECTOR_CONNECTION_STRING and needs no per-KB backend_config, so it is
