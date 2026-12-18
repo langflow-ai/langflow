@@ -1,7 +1,39 @@
+import re
 from datetime import datetime, timezone
 from uuid import UUID
 
 from pydantic import BeforeValidator
+
+_CANONICAL_UTC_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6} UTC$")
+_CANONICAL_UTC_LEN = 30
+_MAX_MONTH = 12
+_FEBRUARY = 2
+_MAX_HOUR = 23
+_MAX_MINUTE_OR_SECOND = 59
+_DAYS_IN_MONTH = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def _is_valid_canonical_utc(value: str) -> bool:
+    """Return True if ``value`` is a valid canonical ``YYYY-MM-DD HH:MM:SS.ffffff UTC`` string."""
+    if len(value) != _CANONICAL_UTC_LEN or not _CANONICAL_UTC_RE.match(value):
+        return False
+    year = int(value[0:4])
+    if year < 1:
+        return False
+    month = int(value[5:7])
+    if month < 1 or month > _MAX_MONTH:
+        return False
+    max_day = _DAYS_IN_MONTH[month]
+    if month == _FEBRUARY and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+        max_day = 29
+    day = int(value[8:10])
+    if day < 1 or day > max_day:
+        return False
+    hour = int(value[11:13])
+    minute = int(value[14:16])
+    second = int(value[17:19])
+    return hour <= _MAX_HOUR and minute <= _MAX_MINUTE_OR_SECOND and second <= _MAX_MINUTE_OR_SECOND
+
 
 # An ordered list of timestamp formats to try to parse from str, from most to least specific
 TIMESTAMP_FORMATS = [
@@ -43,9 +75,12 @@ def timestamp_to_str(timestamp: datetime | str) -> str:
         ValueError: If string timestamp is in invalid format
     """
     if isinstance(timestamp, str):
+        stripped = timestamp.strip()
+        if _is_valid_canonical_utc(stripped):
+            return stripped
         for fmt in TIMESTAMP_FORMATS:
             try:
-                parsed = datetime.strptime(timestamp.strip(), fmt)  # noqa: DTZ007
+                parsed = datetime.strptime(stripped, fmt)  # noqa: DTZ007
                 if fmt in _FORMATS_WITH_NUMERIC_TZ:
                     parsed = parsed.astimezone(timezone.utc)
                 else:
