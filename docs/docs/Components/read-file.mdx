@@ -40,8 +40,10 @@ Use archive and compressed formats to bundle multiple files together, or upload 
 - `.html`
 - `.json`
 - `.js`
+- `.jsonl`
 - `.md`
 - `.mdx`
+- `.ndjson`
 - `.pdf`
 - `.py`
 - `.sh`
@@ -115,7 +117,7 @@ To use advanced parsing, do the following:
     If you select multiple files, the **Read File** component processes the first file only, ignoring any additional files.
     To process multiple files with advanced parsing, pass each file to a separate **Read File** components, or use the dedicated [**Docling** components](/bundles-docling).
 
-    * Advanced parsing can process any of the **Read File** component's supported file types except `.csv`, `.xlsx`, and `.parquet` files because it is designed for document processing, such as extracting text from PDFs.
+    * Advanced parsing can process any of the **Read File** component's supported file types except `.csv`, `.xlsx`, `.parquet`, `.jsonl`, and `.ndjson` files because it is designed for document processing, such as extracting text from PDFs.
     For structured data analysis, use the [**Parser** component](/parser).
     :::
 
@@ -150,9 +152,10 @@ If you run the **Read File** component with no file selected, it throws an error
 
 If advanced parsing is disabled and you upload one file, the following output types are available:
 
-- **Structured Content**: Available only for `.csv`, `.xlsx`, `.parquet`, and `.json` files.
+- **Structured Content**: Available only for `.csv`, `.xlsx`, `.parquet`, `.jsonl`, `.ndjson`, and `.json` files.
 
     - For `.csv` files, produces a [`Table`](/data-types#table) representing the table data.
+    - For `.jsonl` and `.ndjson` files (one JSON object per line), produces a [`Table`](/data-types#table) with one row per line. Nested objects and arrays are kept as-is in their cells.
     - For `.json` files, produces a [`JSON`](/data-types#json) object with the parsed JSON data.
 
 - **Raw Content**: A [`Message`](/data-types#message) containing the file's raw text content.

@@ -159,6 +159,18 @@ async def test_component_csv_structured_output_honors_encoding(tmp_path):
     assert result.to_dict("records") == [{"name": "Café"}]
 
 
+@pytest.mark.parametrize("suffix", [".jsonl", ".ndjson"])
+async def test_component_json_lines_structured_output(tmp_path, suffix):
+    file_path = tmp_path / f"rows{suffix}"
+    file_path.write_text('{"name": "a", "tags": ["x"]}\n{"name": "b", "tags": []}\n', encoding="utf-8")
+    component = FileComponent()
+    component.path = [str(file_path)]
+
+    result = await component.aload_files_structured()
+
+    assert result.to_dict("records") == [{"name": "a", "tags": ["x"]}, {"name": "b", "tags": []}]
+
+
 async def test_component_invalid_encoding_surfaces_error(tmp_path):
     file_path = tmp_path / "cafe.txt"
     file_path.write_bytes("Café".encode("cp1252"))

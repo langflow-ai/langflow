@@ -26,7 +26,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from lfx.base.data.base_file import BaseFileComponent
+from lfx.base.data.base_file import BaseFileComponent, is_structured_extension
 from lfx.base.data.storage_utils import (
     parse_storage_path,
     read_file_bytes,
@@ -608,7 +608,7 @@ class FileComponent(BaseFileComponent):
                 self._disable_docling_fields_in_cloud(build_config)
             else:
                 # If all files can be processed by docling, do so
-                allow_advanced = all(not file_path.endswith((".csv", ".xlsx", ".parquet")) for file_path in paths)
+                allow_advanced = all(not is_structured_extension(file_path) for file_path in paths)
                 build_config["advanced_mode"]["show"] = allow_advanced
                 if not allow_advanced:
                     build_config["advanced_mode"]["value"] = False
@@ -668,7 +668,7 @@ class FileComponent(BaseFileComponent):
         frontend_node["outputs"] = []
         if len(paths) == 1:
             file_path = paths[0] if field_name == "path" else frontend_node["template"]["path"]["file_path"][0]
-            if file_path.endswith((".csv", ".xlsx", ".parquet")):
+            if is_structured_extension(file_path):
                 frontend_node["outputs"].append(
                     Output(
                         display_name="Structured Content",

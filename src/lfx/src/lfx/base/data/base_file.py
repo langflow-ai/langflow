@@ -49,7 +49,19 @@ _T = TypeVar("_T")
 
 # ``load_files_structured`` reads these formats straight into rows. Looked up on ``pd`` at call
 # time rather than bound here, so patching a pandas reader still takes effect.
-_STRUCTURED_READERS = {".csv": "read_csv", ".xlsx": "read_excel", ".parquet": "read_parquet"}
+_STRUCTURED_READERS = {
+    ".csv": "read_csv",
+    ".xlsx": "read_excel",
+    ".parquet": "read_parquet",
+    ".jsonl": "read_json",
+    ".ndjson": "read_json",
+}
+_JSON_LINES_EXTENSIONS = (".jsonl", ".ndjson")
+
+
+def is_structured_extension(file_path: str | Path) -> bool:
+    """Return whether ``file_path`` has an extension that ``load_files_structured`` reads as a table."""
+    return Path(file_path).suffix.lower() in _STRUCTURED_READERS
 
 
 def _log_abandoned_file_load(task: asyncio.Task) -> None:
@@ -68,6 +80,21 @@ def _read_structured_rows(source: Any, ext: str, *, encoding: str | None = None)
         # TODO: sqlite and json support?
         return None
     reader: Callable[..., pd.DataFrame] = getattr(pd, reader_name)
+    if ext in _JSON_LINES_EXTENSIONS:
+        name = source if isinstance(source, str) else "file"
+        try:
+            # Dates and dtypes are left as parsed so values round-trip unchanged. utf-8-sig also
+            # accepts a leading BOM, which read_csv already tolerates for .csv files.
+            frame = reader(source, lines=True, convert_dates=False, dtype=False, encoding=encoding or "utf-8-sig")
+        except ValueError as e:
+            msg = f"Could not parse {name} as JSON Lines: {e}. Each line must be a valid JSON object."
+            raise ValueError(msg) from e
+        # Object keys are always strings; anything else means a line was an array or scalar.
+        if any(not isinstance(column, str) for column in frame.columns):
+            msg = f"Could not parse {name} as JSON Lines: each line must be a JSON object, not an array or scalar."
+            raise ValueError(msg)
+        # Keys missing from a line come back as NaN, which is not valid JSON downstream.
+        return frame.astype(object).where(frame.notna(), None).to_dict("records")
     if ext == ".csv" and encoding is not None:
         return reader(source, encoding=encoding).to_dict("records")
     return reader(source).to_dict("records")
@@ -702,7 +729,7 @@ class BaseFileComponent(Component, ABC):
 
         # Get file extension in lowercase
         ext = Path(file_path).suffix.lower()
-        if ext not in _STRUCTURED_READERS:
+        if not is_structured_extension(file_path):
             return None
 
         settings = get_settings_service().settings
@@ -740,8 +767,8 @@ class BaseFileComponent(Component, ABC):
         # Get the file path from the first Data object
         file_path = data_list[0].data.get(self.SERVER_FILE_PATH_FIELDNAME, None)
 
-        # If file_path is provided and is a CSV, read it directly
-        if file_path and str(file_path).lower().endswith((".csv", ".xlsx", ".parquet")):
+        # If file_path is provided and is a structured file (csv, xlsx, ...), read it directly
+        if file_path and is_structured_extension(str(file_path)):
             rows = await self._adispatch("load_files_structured_helper", file_path)
         else:
             # Convert Data objects to a list of dictionaries

@@ -110,6 +110,24 @@ class TestFileComponentDynamicOutputs:
                 ],
             ),
             (
+                ["rows.jsonl"],
+                False,
+                [
+                    ("dataframe", ["Table"], "Table"),
+                    ("message", ["Message"], "Message"),
+                    ("path", ["Message"], "Message"),
+                ],
+            ),
+            (
+                ["rows.ndjson"],
+                False,
+                [
+                    ("dataframe", ["Table"], "Table"),
+                    ("message", ["Message"], "Message"),
+                    ("path", ["Message"], "Message"),
+                ],
+            ),
+            (
                 ["data.json"],
                 False,
                 [
@@ -221,6 +239,27 @@ class TestFileComponentDynamicOutputs:
 
         assert result["advanced_mode"]["show"] is False
         assert result["advanced_mode"]["value"] is False
+
+    @pytest.mark.parametrize("file_path", ["rows.jsonl", "rows.ndjson"])
+    def test_advanced_mode_not_available_for_json_lines(self, file_path):
+        """Test advanced mode is hidden for JSON Lines files."""
+        component = FileComponent()
+        build_config = {
+            "advanced_mode": {"show": True, "value": False},
+            "pipeline": {"show": False},
+            "ocr_engine": {"show": False},
+            "path": {"file_path": [file_path]},
+        }
+
+        result = component.update_build_config(build_config, [file_path], "path")
+
+        assert result["advanced_mode"]["show"] is False
+
+    def test_json_lines_extensions_are_accepted_by_the_component(self):
+        component = FileComponent()
+
+        assert {"jsonl", "ndjson"} <= set(component.valid_extensions)
+        assert not {"jsonl", "ndjson"} & set(component.DOCLING_ONLY_EXTENSIONS)
 
     @patch("subprocess.Popen")
     def test_process_docling_subprocess_success(self, mock_popen):
