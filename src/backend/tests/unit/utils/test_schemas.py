@@ -193,7 +193,9 @@ class TestChatOutputResponse:
         ChatOutputResponse.from_message(mock_message)
 
         # Verify __init__ was called with correct parameters
-        mock_init.assert_called_once_with(message="Hello from message", sender="Machine", sender_name="AI", type="message")
+        mock_init.assert_called_once_with(
+            message="Hello from message", sender="Machine", sender_name="AI", type="message"
+        )
 
     @patch.object(ChatOutputResponse, "__init__")
     def test_from_message_with_custom_sender(self, mock_init):
