@@ -102,6 +102,7 @@ Configure a container's database credentials using a `.env` file.
     # Langflow configuration
     LANGFLOW_DATABASE_URL=postgresql://myuser:mypassword@postgres:5432/langflow
     LANGFLOW_CONFIG_DIR=/app/langflow
+    LANGFLOW_KNOWLEDGE_BASES_DIR=/app/langflow/knowledge_bases
     LANGFLOW_SUPERUSER_PASSWORD='SUPERUSER_PASSWORD'
     ```
 
@@ -115,6 +116,7 @@ Configure a container's database credentials using a `.env` file.
         environment:
           - LANGFLOW_DATABASE_URL=${LANGFLOW_DATABASE_URL}
           - LANGFLOW_CONFIG_DIR=${LANGFLOW_CONFIG_DIR}
+          - LANGFLOW_KNOWLEDGE_BASES_DIR=${LANGFLOW_KNOWLEDGE_BASES_DIR}
           - LANGFLOW_SUPERUSER_PASSWORD=${LANGFLOW_SUPERUSER_PASSWORD}
       postgres:
         environment:
@@ -341,6 +343,7 @@ If your existing instance uses auto-login, [prepare the existing account for pas
 :::warning Check where your container stores data
 Unless you set `LANGFLOW_DATABASE_URL` or `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true`, Langflow stores its SQLite database inside the container, not on a mounted volume.
 Unless you set `LANGFLOW_CONFIG_DIR` to the mounted path, Langflow also stores its secret key and uploaded files inside the container.
+Unless you set `LANGFLOW_KNOWLEDGE_BASES_DIR` to a path on a mounted volume (for example, `/app/langflow/knowledge_bases`), Langflow also stores local knowledge bases and memory bases inside the container at `~/.langflow/knowledge_bases` (`/app/data/.langflow/knowledge_bases` in the official image), even when `LANGFLOW_CONFIG_DIR` is set.
 Removing or recreating that container deletes this data, even if a volume is mounted.
 
 If your current container was started without these settings, [move its data to a volume](#move-data-to-a-volume) before you upgrade.
@@ -351,7 +354,7 @@ To upgrade a Langflow Docker deployment without losing your database or flows, d
 Before running upgrade commands with the quickstart Compose files, set `POSTGRES_PASSWORD` in `.env` to the current database password. Keep both required password values in the file and use the [literal quoting shown above](#docker-compose). If you are changing the password, follow the [quickstart password rotation instructions](https://github.com/langflow-ai/langflow/blob/release-1.12.9/docker_example/README.md#changing-the-postgresql-password-during-an-upgrade) before replacing the value in `.env`. Changing the environment variable alone does not update the role password in an existing volume. Keep the existing data volume.
 
 1. Keep data on persistent volumes, so when you upgrade Langflow, you will replace only the container image.
-Mount a Docker volume or bind mount at the path in `LANGFLOW_CONFIG_DIR`, and keep the database outside of the container.
+Mount a Docker volume or bind mount at the path in `LANGFLOW_CONFIG_DIR`, set `LANGFLOW_KNOWLEDGE_BASES_DIR` to a subdirectory on that mounted path (for example, `/app/langflow/knowledge_bases`), and keep the database outside of the container.
 To use PostgreSQL, set `LANGFLOW_DATABASE_URL`. To keep SQLite, set `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true`, which stores the database in the config directory.
 For example, this Docker Compose file uses a bind mount for Langflow data (`./langflow-data` on the host) and a named volume for the PostgreSQL database (`langflow-postgres`):
 
@@ -372,6 +375,7 @@ For example, this Docker Compose file uses a bind mount for Langflow data (`./la
         environment:
           - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
           - LANGFLOW_CONFIG_DIR=/app/langflow
+          - LANGFLOW_KNOWLEDGE_BASES_DIR=/app/langflow/knowledge_bases
           - LANGFLOW_SUPERUSER_PASSWORD=${LANGFLOW_SUPERUSER_PASSWORD}
         volumes:
           - ./langflow-data:/app/langflow
@@ -460,13 +464,14 @@ For example, this Docker Compose file uses a bind mount for Langflow data (`./la
     docker run -p 7860:7860 \
       -v langflow-data:/app/langflow \
       -e LANGFLOW_CONFIG_DIR=/app/langflow \
+      -e LANGFLOW_KNOWLEDGE_BASES_DIR=/app/langflow/knowledge_bases \
       -e LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true \
       -e LANGFLOW_SUPERUSER_PASSWORD=SUPERUSER_PASSWORD \
       langflowai/langflow:1.13.0
     ```
 
     Replace `SUPERUSER_PASSWORD` with a strong password for the Langflow superuser.
-    This command stores the SQLite database, secret key, and uploaded files in the `langflow-data` volume.
+    This command stores the SQLite database, secret key, uploaded files, and local knowledge bases and memory bases in the `langflow-data` volume.
     To use PostgreSQL instead, replace `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true` with `LANGFLOW_DATABASE_URL`.
 
 This approach keeps the persistent volumes separate from the Langflow container, so you can upgrade the Langflow application without losing data.
@@ -475,6 +480,7 @@ This approach keeps the persistent volumes separate from the Langflow container,
 
 If your current container was started without `LANGFLOW_DATABASE_URL` or `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true`, its SQLite database is inside the container.
 If it was also started without `LANGFLOW_CONFIG_DIR`, its secret key and uploaded files are inside the container too.
+If it was started without `LANGFLOW_KNOWLEDGE_BASES_DIR`, its local knowledge bases and memory bases are also inside the container (at `/app/data/.langflow/knowledge_bases` in the official image), even when `LANGFLOW_CONFIG_DIR` is set.
 Without the original secret key, Langflow can't decrypt saved credentials, such as **Credential** global variables.
 
 To keep this data, copy it to a volume before you remove the container:
@@ -482,7 +488,7 @@ To keep this data, copy it to a volume before you remove the container:
 1. While the container is running, list the data files that are stored inside it:
 
     ```bash
-    docker exec OLD_CONTAINER sh -c 'find / -xdev \( -name "langflow*.db" -o -name secret_key \) 2>/dev/null'
+    docker exec OLD_CONTAINER sh -c 'find / -xdev \( -name "langflow*.db" -o -name secret_key -o -path "*/.langflow/knowledge_bases" \) 2>/dev/null'
     ```
 
     Replace `OLD_CONTAINER` with the name or ID of the container. To find it, run `docker ps`.
@@ -490,6 +496,7 @@ To keep this data, copy it to a volume before you remove the container:
 
     ```text
     /app/data/.cache/langflow/secret_key
+    /app/data/.langflow/knowledge_bases
     /app/.venv/lib/python3.14/site-packages/langflow/langflow.db
     ```
 
@@ -503,16 +510,17 @@ To keep this data, copy it to a volume before you remove the container:
 
     The `-t 60` option gives Langflow up to 60 seconds to shut down before Docker kills it.
 
-3. Copy the config directory, which is the directory that contains `secret_key`, and the database file to a backup directory on the host.
+3. Copy the config directory, which is the directory that contains `secret_key`, the local `knowledge_bases` directory, and the database file to a backup directory on the host.
 Use the paths from step 1:
 
     ```bash
     mkdir langflow-backup
     docker cp OLD_CONTAINER:/app/data/.cache/langflow/. langflow-backup/
+    docker cp OLD_CONTAINER:/app/data/.langflow/knowledge_bases langflow-backup/knowledge_bases
     docker cp OLD_CONTAINER:/app/.venv/lib/python3.14/site-packages/langflow/langflow.db langflow-backup/
     ```
 
-    If step 1 listed only the database file, skip the first `docker cp` command.
+    Skip any `docker cp` line whose path wasn't listed in step 1 (for example, if only `knowledge_bases` is inside the container because `secret_key` and the database are already on a volume or external database, or if you have no local knowledge bases).
     The backup contains your secret key, so keep it private.
 
     Then copy the `langflow.db-wal` and `langflow.db-shm` files from the same directory as the database file.
@@ -539,11 +547,11 @@ Use the paths from step 1:
     Docker Compose adds the project name to volume names. To find the name, run `docker volume ls`.
     With Docker Desktop, create the backup directory in a location that Docker can share, such as your home directory.
 
-5. Start the new container with `LANGFLOW_CONFIG_DIR=/app/langflow` and `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true`, as shown in the `docker run` command in the [upgrade steps](#upgrade-the-langflow-docker-image).
-With Docker Compose, add `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true` to the `environment` list.
+5. Start the new container with `LANGFLOW_CONFIG_DIR=/app/langflow`, `LANGFLOW_KNOWLEDGE_BASES_DIR=/app/langflow/knowledge_bases`, and `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true`, as shown in the `docker run` command in the [upgrade steps](#upgrade-the-langflow-docker-image).
+With Docker Compose using an existing PostgreSQL database, keep `LANGFLOW_DATABASE_URL` and add `LANGFLOW_KNOWLEDGE_BASES_DIR=/app/langflow/knowledge_bases` (or add `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true` when keeping SQLite).
 Don't point `LANGFLOW_DATABASE_URL` at a new PostgreSQL database for this data. That database starts empty, because Langflow doesn't copy SQLite data into it.
 
-6. Sign in, and confirm that your flows, API keys, and files are present. Then remove the old container:
+6. Sign in, and confirm that your flows, API keys, files, knowledge bases, and memory bases are present. Then remove the old container:
 
     ```bash
     docker rm OLD_CONTAINER

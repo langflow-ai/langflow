@@ -54,6 +54,7 @@ Environment variables:
 - `POSTGRES_PASSWORD`: The raw PostgreSQL password. This value is required in `.env` and is percent-encoded only when constructing `LANGFLOW_DATABASE_URL`.
 - `LANGFLOW_SUPERUSER_PASSWORD`: The initial admin password. This value is required in `.env`.
 - `LANGFLOW_CONFIG_DIR`: The directory where Langflow stores logs, file storage, monitor data, and secret keys.
+- `LANGFLOW_KNOWLEDGE_BASES_DIR`: The directory where Langflow stores local knowledge bases and memory bases. Set to `/app/langflow/knowledge_bases` so they live on the mounted `langflow-data` volume and survive container recreation.
 
 Volumes:
 
