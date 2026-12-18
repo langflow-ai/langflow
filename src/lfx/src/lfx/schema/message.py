@@ -369,6 +369,10 @@ class Message(Data):
                 return HumanMessage(content=contents)
             return HumanMessage(content=text)
 
+        # from_lc_message stores SystemMessage as sender "System"; keep that role on the way back.
+        if self.sender == "System":
+            return SystemMessage(content=text)
+
         return AIMessage(content=text)
 
     @classmethod

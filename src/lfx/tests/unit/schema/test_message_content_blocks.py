@@ -9,7 +9,7 @@ These tests define how text and content_blocks interact:
 - Round-trips (model_dump -> model_validate) must not double text
 """
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from lfx.schema.content_block import ContentBlock
 from lfx.schema.content_types import (
     ErrorContent,
@@ -467,6 +467,13 @@ class TestBackwardsCompatibility:
         lc_msg = msg.to_lc_message()
         assert isinstance(lc_msg, AIMessage)
         assert lc_msg.content == "hello"
+
+    def test_to_lc_message_system_round_trip(self):
+        """A system message restored from history should stay a SystemMessage."""
+        msg = Message.from_lc_message(SystemMessage(content="be brief"))
+        lc_msg = msg.to_lc_message()
+        assert isinstance(lc_msg, SystemMessage)
+        assert lc_msg.content == "be brief"
 
     def test_error_message_still_works(self):
         """ErrorMessage should still create content_blocks with ErrorContent."""
