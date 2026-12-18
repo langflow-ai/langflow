@@ -36,6 +36,7 @@ PAGE_FOR_BUNDLE = {
     "mistral": "bundles-mistralai.mdx",
     "toolguard": "policies.mdx",
 }
+EXTRA_VERSION = {"little-canary": ">=1.4.7"}
 INSTALL_SUFFIX = {
     "codeagents": ", then [manually install OpenDsStar](./bundles-codeagents#prerequisites)",
 }
@@ -141,7 +142,10 @@ def render_tables() -> dict[str, str]:
         "default": _table([_bundle_cell(name, command=f"uv pip install lfx-{name}") for name in included]),
         "opt-in-standalone": _table([_bundle_cell(name, command=f"uv pip install lfx-{name}") for name in opt_in]),
         "metapackage": _table(
-            [_bundle_cell(name, command=f'uv pip install "lfx-bundles[{name}]"') for name in metapackage]
+            [
+                _bundle_cell(name, command=f'uv pip install "lfx-bundles[{name}]{EXTRA_VERSION.get(name, "")}"')
+                for name in metapackage
+            ]
         ),
     }
 

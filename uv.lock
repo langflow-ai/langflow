@@ -10250,7 +10250,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-bundles"
-version = "1.4.6"
+version = "1.4.7"
 source = { editable = "src/bundles/lfx-bundles" }
 dependencies = [
     { name = "lfx" },
@@ -10301,6 +10301,7 @@ all = [
     { name = "langchain-unstructured" },
     { name = "langchain-weaviate" },
     { name = "litellm", version = "1.109.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and (platform_machine == 'arm64' or sys_platform != 'darwin')" },
+    { name = "little-canary" },
     { name = "markdown" },
     { name = "mem0ai" },
     { name = "mrscraper-sdk" },
@@ -10366,6 +10367,7 @@ all-no-torch = [
     { name = "langchain-sambanova" },
     { name = "langchain-unstructured" },
     { name = "langchain-weaviate" },
+    { name = "little-canary" },
     { name = "markdown" },
     { name = "mem0ai" },
     { name = "mrscraper-sdk" },
@@ -10488,6 +10490,9 @@ jigsawstack = [
 litellm = [
     { name = "langchain-openai" },
     { name = "openai" },
+]
+little-canary = [
+    { name = "little-canary" },
 ]
 lmstudio = [
     { name = "langchain-nvidia-ai-endpoints" },
@@ -10761,6 +10766,8 @@ requires-dist = [
     { name = "lfx-bundles", extras = ["langwatch"], marker = "extra == 'all-no-torch'", editable = "src/bundles/lfx-bundles" },
     { name = "lfx-bundles", extras = ["litellm"], marker = "extra == 'all'", editable = "src/bundles/lfx-bundles" },
     { name = "lfx-bundles", extras = ["litellm"], marker = "extra == 'all-no-torch'", editable = "src/bundles/lfx-bundles" },
+    { name = "lfx-bundles", extras = ["little-canary"], marker = "extra == 'all'", editable = "src/bundles/lfx-bundles" },
+    { name = "lfx-bundles", extras = ["little-canary"], marker = "extra == 'all-no-torch'", editable = "src/bundles/lfx-bundles" },
     { name = "lfx-bundles", extras = ["lmstudio"], marker = "extra == 'all'", editable = "src/bundles/lfx-bundles" },
     { name = "lfx-bundles", extras = ["lmstudio"], marker = "extra == 'all-no-torch'", editable = "src/bundles/lfx-bundles" },
     { name = "lfx-bundles", extras = ["maritalk"], marker = "extra == 'all'", editable = "src/bundles/lfx-bundles" },
@@ -10853,6 +10860,7 @@ requires-dist = [
     { name = "lfx-ollama", marker = "extra == 'ollama'", editable = "src/bundles/ollama" },
     { name = "litellm", marker = "python_full_version < '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'cuga'", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
     { name = "litellm", marker = "python_full_version < '3.14' and sys_platform != 'darwin' and extra == 'cuga'", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
+    { name = "little-canary", marker = "extra == 'little-canary'", specifier = ">=0.5.2,<0.6.0" },
     { name = "markdown", marker = "extra == 'notion'", specifier = ">=3.8.0" },
     { name = "mem0ai", marker = "extra == 'mem0'", specifier = ">=2.0.18,<3.0.0" },
     { name = "mrscraper-sdk", marker = "extra == 'mrscraper'", specifier = ">=0.6.0,<0.7.0" },
@@ -10893,7 +10901,7 @@ requires-dist = [
     { name = "youtube-transcript-api", marker = "extra == 'youtube'", specifier = ">=1.0.0,<2.0.0" },
     { name = "zep-python", marker = "extra == 'zep'", specifier = "==2.0.2" },
 ]
-provides-extras = ["agentql", "aiml", "altk", "apify", "assemblyai", "azure", "baidu", "bing", "chroma", "cleanlab", "clickhouse", "cloudflare", "codeagents", "cometapi", "composio", "confluence", "couchbase", "cuga", "deepseek", "elastic", "faiss", "figranium", "funasr", "git", "glean", "google", "groq", "homeassistant", "huggingface", "icosacomputing", "jigsawstack", "keenable", "langwatch", "litellm", "lmstudio", "maritalk", "mem0", "milvus", "mistral", "mongodb", "mrscraper", "needle", "notdiamond", "notion", "novita", "nvidia", "olivya", "ollama", "olostep", "openrouter", "orcarouter", "perplexity", "pgvector", "pinecone", "plivo", "popnow", "qdrant", "redis", "sambanova", "scrapegraph", "searchapi", "serpapi", "socialscrape", "spider", "supabase", "tavily", "twelvelabs", "unstructured", "upstash", "vectara", "vertexai", "vlmrun", "weaviate", "wikipedia", "wolframalpha", "xai", "yahoosearch", "youtube", "zep", "all", "all-no-torch"]
+provides-extras = ["agentql", "aiml", "altk", "apify", "assemblyai", "azure", "baidu", "bing", "chroma", "cleanlab", "clickhouse", "cloudflare", "codeagents", "cometapi", "composio", "confluence", "couchbase", "cuga", "deepseek", "elastic", "faiss", "figranium", "funasr", "git", "glean", "google", "groq", "homeassistant", "huggingface", "icosacomputing", "jigsawstack", "keenable", "langwatch", "litellm", "little-canary", "lmstudio", "maritalk", "mem0", "milvus", "mistral", "mongodb", "mrscraper", "needle", "notdiamond", "notion", "novita", "nvidia", "olivya", "ollama", "olostep", "openrouter", "orcarouter", "perplexity", "pgvector", "pinecone", "plivo", "popnow", "qdrant", "redis", "sambanova", "scrapegraph", "searchapi", "serpapi", "socialscrape", "spider", "supabase", "tavily", "twelvelabs", "unstructured", "upstash", "vectara", "vertexai", "vlmrun", "weaviate", "wikipedia", "wolframalpha", "xai", "yahoosearch", "youtube", "zep", "all", "all-no-torch"]
 
 [[package]]
 name = "lfx-cohere"
@@ -11995,6 +12003,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/2b/0688ac1309f1ddebadc6928840333d057b1be91f1f13c25fc6f56a987dda/litellm-1.110.4-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:a07ae7c758d9f2daa244de15fc8b247f7f05aca3c5c22ee397889cadc4e90be4", size = 43172061, upload-time = "2026-11-25T00:30:18.04Z" },
     { url = "https://files.pythonhosted.org/packages/26/18/f544b026c27c3d24f9d5c920061ba0ee121fbc384ebc3832657030628371/litellm-1.110.4-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:bc897189fc6dd1cd68716ce5ac28e98d828137c857cd97aecae063086e73af04", size = 44122200, upload-time = "2026-11-25T00:30:21.732Z" },
     { url = "https://files.pythonhosted.org/packages/65/96/5ec98abd564ca2a18dff20e83c2a1d11bd76f3cdfe9c7977221fd62b760d/litellm-1.110.4-cp310-abi3-win_amd64.whl", hash = "sha256:62b0549deeaadf20bfad0d48f713106985f86451ebb4ae3fa319222ee9c1beba", size = 45270817, upload-time = "2026-11-25T00:30:25.425Z" },
+]
+
+[[package]]
+name = "little-canary"
+version = "0.5.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a0/ea/3d7ad2000751cc305dcad6344442b03dbd938fc0efae34eef9410571fc18/little_canary-0.5.2.tar.gz", hash = "sha256:ae33d8677997b11dfdb285faac5234c6f4ad5a515577433908f15a562edf4be6", size = 272527, upload-time = "2026-12-14T18:08:45.084Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/81/8f/b73fe53367d5b829c189f4f84beb3ac08b239a2e1b8f51fe4a1da7478c97/little_canary-0.5.2-py3-none-any.whl", hash = "sha256:a4fb7d4fcd840de82c8adfb28c12e8b4e9a14cf43172e91534f4fc6a20b5815b", size = 108210, upload-time = "2026-12-14T18:08:43.814Z" },
 ]
 
 [[package]]
