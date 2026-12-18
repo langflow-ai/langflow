@@ -6,21 +6,21 @@ Component tests use it to catch keyword arguments a provider class rejects or si
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from pydantic import AliasChoices, AliasPath, BaseModel
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 _EXTRA_KWARGS_VALIDATORS = frozenset({"build_extra", "build_model_kwargs"})
 
 
-def _is_pydantic_model(obj: object) -> bool:
+def _is_pydantic_model(obj: object) -> TypeGuard[type[BaseModel]]:
     return inspect.isclass(obj) and issubclass(obj, BaseModel)
 
 
-def _is_generic_forwarder(init: object) -> bool:
+def _is_generic_forwarder(init: Callable[..., Any]) -> bool:
     """True when ``__init__`` names no parameter after ``self`` (only ``*args``/``**kwargs``).
 
     Covers langchain's ``Serializable.__init__(self, *args, **kwargs)``, its deprecation wrapper
@@ -88,14 +88,14 @@ def _pydantic_accepted_names(model: type[BaseModel]) -> set[str] | None:
     return names
 
 
-def _signature_of(target: object) -> inspect.Signature | None:
+def _signature_of(target: Callable[..., Any]) -> inspect.Signature | None:
     try:
         return inspect.signature(target)
     except (TypeError, ValueError):
         return None
 
 
-def find_rejected_kwargs(target: object, names: Iterable[str]) -> list[str]:
+def find_rejected_kwargs(target: Callable[..., Any], names: Iterable[str]) -> list[str]:
     """Return the keyword names ``target`` would reject or silently drop."""
     names = list(names)
     if _is_pydantic_model(target):

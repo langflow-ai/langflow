@@ -27,3 +27,11 @@ def test_should_use_saved_model_name_when_flow_saved_a_list_or_a_string(saved, e
     model = MaritalkModelComponent(api_key="k", model_name=saved).build_model()
 
     assert model.model == expected
+
+
+@pytest.mark.parametrize("saved", [[], ""])
+def test_should_raise_when_saved_model_name_is_empty(saved):
+    component = MaritalkModelComponent(api_key="k", model_name=saved)
+
+    with pytest.raises(ValueError, match="Select a MariTalk model name"):
+        component.build_model()
