@@ -152,7 +152,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "keenable": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     "olostep": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     "socialscrape": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
-    "taplio": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
+    "taplio": [],  # httpx REST only (lfx core); new in 1.15.0, never lived under lfx.components
     # --- tranche 7: google family + agent SDKs (markers preserved from base) ---
     # "google" graduated to the standalone lfx-google bundle so Gemini is
     # available in every default Langflow install.
