@@ -117,7 +117,8 @@ class UpdateDataComponent(Component):
                 data_item.data.update(new_data)
                 if self.text_key:
                     data_item.text_key = self.text_key
-                self.validate_text_key(data_item)
+                if self.text_key_validator:
+                    self.validate_text_key(data_item)
             self.status = self.old_data
             return self.old_data  # Returns List[Data]
         if isinstance(self.old_data, Data):
@@ -125,7 +126,8 @@ class UpdateDataComponent(Component):
             if self.text_key:
                 self.old_data.text_key = self.text_key
             self.status = self.old_data
-            self.validate_text_key(self.old_data)
+            if self.text_key_validator:
+                self.validate_text_key(self.old_data)
             return self.old_data  # Returns Data
         msg = "old_data is not a Data object or list of Data objects."
         raise ValueError(msg)
