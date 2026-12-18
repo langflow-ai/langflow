@@ -80,11 +80,11 @@ class ChatOutputResponse(BaseModel):
         message: BaseMessage,
         sender: str | None = MESSAGE_SENDER_AI,
         sender_name: str | None = MESSAGE_SENDER_NAME_AI,
-        type: str = "message",
+        message_type: str = "message",
     ):
         """Build chat output response from message."""
         content = message.content
-        return cls(message=content, sender=sender, sender_name=sender_name, type=type)
+        return cls(message=content, sender=sender, sender_name=sender_name, type=message_type)
 
     @model_validator(mode="after")
     def validate_message(self):
