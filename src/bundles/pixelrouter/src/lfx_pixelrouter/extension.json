@@ -14,5 +14,12 @@
       "name": "pixelrouter",
       "path": "components/pixelrouter"
     }
+  ],
+  "integrations": [
+    {
+      "provider_id": "pixelrouter",
+      "bundle": "pixelrouter",
+      "path": "capabilities.v1.json"
+    }
   ]
 }

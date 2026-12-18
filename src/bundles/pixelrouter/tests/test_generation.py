@@ -1,8 +1,11 @@
 import asyncio
+import json
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 import pytest
+from lfx.integrations.capabilities import IntegrationCapabilityManifest
 from lfx_pixelrouter import PixelRouterGenerationComponent
 from lfx_pixelrouter import client as router
 
@@ -27,7 +30,26 @@ class ClientTests(unittest.TestCase):
         assert submit[2]["model"] == QUOTE["model"]
         assert submit[2]["max_cost"] == 0.1
         assert submit[3]
-        self.api.assert_called_with(KEY, "generations/" + ID)
+        self.api.assert_called_with(KEY, "generations/" + ID, timeout=45)
+
+    def test_no_poll_after_deadline(self):
+        pause = Mock()
+        with (
+            patch.object(router, "time") as clock,
+            patch.object(router, "request", side_effect=[QUOTE, QUOTE, BALANCE, PENDING]) as api,
+        ):
+            clock.monotonic.side_effect = [0, 899, 899, 900]
+            with pytest.raises(RuntimeError, match=ID):
+                router.generate("image", "lake", "16:9", key=KEY, limit=0.2, pause=pause)
+        pause.assert_called_once_with(1)
+        assert api.call_count == 4
+
+    def test_late_completion_rejected(self):
+        with patch.object(router, "time") as clock:
+            clock.monotonic.side_effect = [0, 892, 892, 897, 901]
+            with pytest.raises(RuntimeError, match=ID):
+                self.run_job(QUOTE, QUOTE, BALANCE, {"id": ID, "status": "pending"}, DONE)
+        self.api.assert_called_with(KEY, "generations/" + ID, timeout=3)
 
     def test_block_before_submit(self):
         for responses in [
@@ -69,3 +91,18 @@ class ComponentTests(unittest.TestCase):
         component = PixelRouterGenerationComponent(api_key="pr_live_" + "0" * 64, allow_live=False)
         with pytest.raises(ValueError, match="enable live"):
             asyncio.run(component.generate_media())
+
+
+def test_integration_action():
+    root = Path(__file__).resolve().parents[1] / "src/lfx_pixelrouter"
+    extension = json.loads((root / "extension.json").read_text(encoding="utf-8"))
+    (ref,) = extension["integrations"]
+    path = root / "components" / ref["bundle"] / ref["path"]
+    manifest = IntegrationCapabilityManifest.model_validate_json(path.read_bytes())
+    assert manifest.provider_id == ref["provider_id"] == "pixelrouter"
+    (profile,) = manifest.auth_profiles
+    (action,) = manifest.capabilities
+    assert profile.kind == "api_key"
+    assert action.component_ref == PixelRouterGenerationComponent.__name__
+    assert action.risk == "write"
+    assert "integrations.pixelrouter.media.generate" in action.policy_keys

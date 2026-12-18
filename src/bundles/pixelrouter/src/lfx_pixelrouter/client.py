@@ -13,8 +13,8 @@ from urllib.parse import urljoin, urlsplit
 ORIGIN = "https://pixelrouter.ai"
 
 
-def request(key, path, payload=None, token=None):
-    conn = HTTPSConnection("pixelrouter.ai", timeout=45)
+def request(key, path, payload=None, token=None, *, timeout=45):
+    conn = HTTPSConnection("pixelrouter.ai", timeout=timeout)
     headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
     if token:
         headers["Idempotency-Key"] = token
@@ -99,18 +99,26 @@ def generate(kind, prompt, ratio, model="auto", *, key=None, limit=None, seconds
         msg = "Invalid Pixel Router receipt. Check activity before retrying."
         raise ValueError(msg)
     deadline = time.monotonic() + 900
+    def remaining_seconds():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            msg = f"Check Pixel Router activity for {receipt} before retrying"
+            raise RuntimeError(msg)
+        return remaining
+
     while True:
-        cost = verify(job)
+        remaining_seconds()
         if job.get("id") != receipt:
             msg = "Pixel Router receipt changed"
             raise ValueError(msg)
         if job.get("status") == "completed":
+            cost = verify(job)
             break
-        if job.get("status") not in ("pending", "unknown") or time.monotonic() >= deadline:
+        if job.get("status") not in ("pending", "unknown"):
             msg = f"Check Pixel Router activity for {receipt} before retrying"
             raise RuntimeError(msg)
-        pause(5)
-        job = request(key, "generations/" + receipt)
+        pause(min(5, remaining_seconds()))
+        job = request(key, "generations/" + receipt, timeout=min(45, remaining_seconds()))
     url = job.get("output")
     if sandbox and isinstance(url, str) and url.startswith("/media/"):
         url = urljoin(ORIGIN, url)
