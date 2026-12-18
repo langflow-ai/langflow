@@ -35,6 +35,7 @@ import {
   injectHumanInputCard,
   isHumanInputCardAnswered,
 } from "./human-input-card";
+import { createRunJsonPreviews } from "./json-previews";
 import {
   buildWorkflowRunRequest,
   createWorkflowAgent,
@@ -450,6 +451,8 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
     forwardedProps: {},
   };
 
+  const previews = usePublicEndpoint ? undefined : createRunJsonPreviews();
+
   // Side-channel: the backend mirrors message-shaped events (add_message,
   // token, remove_message, error) as a `langflow.event` CustomEvent so
   // the playground's chat-view utilities can consume them in their v1
@@ -467,8 +470,10 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
         runningNodeIds,
         originalBuildStatuses,
       ),
-    handleCustomEvent: (eventType, data) =>
-      handleRunMessageEvent(eventType, data, opts),
+    handleCustomEvent: (eventType, data) => {
+      previews?.update(eventType, data);
+      handleRunMessageEvent(eventType, data, opts);
+    },
     onHumanInput: () => {
       // Stream mode can't durably suspend; HITL runs go through the background
       // path (runFlowHITL). Mark awaiting-input so the UI reflects the pause.
@@ -500,6 +505,7 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
     const finish = () => {
       if (settled) return;
       settled = true;
+      previews?.clear();
       flowStore.clearAndSetEdgesRunning([]);
       flowStore.setIsBuilding(false);
       if (markRunningAsError) {
