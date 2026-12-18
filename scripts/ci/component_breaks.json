@@ -120,6 +120,30 @@
       "distribution": "langflow",
       "source_version": "1.13.5",
       "target_version": "1.14.0"
+    },
+    {
+      "id": "0c08c44784d701d65b6eb7f750896ce4dcb2b332a6df8c1983e45aabcf27c775",
+      "reason": "Accept the documented Astra DB Graph retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-0c08c44784d7.md",
+      "distribution": "langflow",
+      "source_version": "1.14.1",
+      "target_version": "1.15.0"
+    },
+    {
+      "id": "7cc48cae1c7670182456918258bae3ff7121faaeb816b5b82713313c5b7ca859",
+      "reason": "Accept the documented Merge Flows input rename with manual edge reconnection guidance.",
+      "release_note": "docs/release_notes/compatibility/langflow-7cc48cae1c76.md",
+      "distribution": "langflow",
+      "source_version": "1.14.1",
+      "target_version": "1.15.0"
+    },
+    {
+      "id": "96b6a79e42b1ecee4667c0f6f109a7b7d755eaaab4b513e17e7bbd7a6e71baee",
+      "reason": "Accept the documented Astra DB Graph retirement with manual saved-flow migration guidance.",
+      "release_note": "docs/release_notes/compatibility/lfx-datastax-96b6a79e42b1.md",
+      "distribution": "lfx-datastax",
+      "source_version": "0.3.3",
+      "target_version": "0.3.4"
     }
   ]
 }

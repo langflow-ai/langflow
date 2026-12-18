@@ -45,6 +45,7 @@ class NVIDIAEmbeddingsComponent(LCEmbeddingsModel):
             name="temperature",
             display_name="Model Temperature",
             value=0.1,
+            info="Not used: embeddings have no temperature. Kept so saved flows still load.",
             advanced=True,
         ),
     ]
@@ -79,7 +80,6 @@ class NVIDIAEmbeddingsComponent(LCEmbeddingsModel):
                 output = NVIDIAEmbeddings(
                     model=self.model,
                     base_url=self.base_url,
-                    temperature=self.temperature,
                     nvidia_api_key=api_key,
                 )
             except Exception as e:
