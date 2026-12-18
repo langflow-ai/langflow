@@ -3,6 +3,7 @@ const mockOpenRAGIcon = jest.fn();
 const mockFigraniumIcon = jest.fn();
 const mockKeenableIcon = jest.fn();
 const mockOlostepIcon = jest.fn();
+const mockTaplioIcon = jest.fn();
 
 jest.mock("@/icons/vLLM", () => ({
   VllmIcon: mockVllmIcon,
@@ -22,6 +23,10 @@ jest.mock("@/icons/Keenable", () => ({
 
 jest.mock("@/icons/Olostep", () => ({
   OlostepIcon: mockOlostepIcon,
+}));
+
+jest.mock("@/icons/Taplio", () => ({
+  TaplioIcon: mockTaplioIcon,
 }));
 
 import { lazyIconsMapping } from "../lazyIconImports";
@@ -55,5 +60,11 @@ describe("lazyIconsMapping", () => {
     const { default: icon } = await lazyIconsMapping.Olostep();
 
     expect(icon).toBe(mockOlostepIcon);
+  });
+
+  it("loads the Taplio bundle icon", async () => {
+    const { default: icon } = await lazyIconsMapping.Taplio();
+
+    expect(icon).toBe(mockTaplioIcon);
   });
 });
