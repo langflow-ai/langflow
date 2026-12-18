@@ -65,6 +65,7 @@ from langflow.api.utils.migration_target import (
     check_command,
     check_environment,
     check_outcome,
+    mongodb_variables,
     opensearch_variables,
     start_settings,
 )
@@ -1221,7 +1222,10 @@ async def _instance() -> dict[str, Any]:
         "knowledge_bases": {
             "folder": str(Path(settings.knowledge_bases_dir).expanduser()) if settings.knowledge_bases_dir else None,
             "local": any(is_local_backend(backend, config) for backend, config in knowledge_bases),
-            "environment_variables": opensearch_variables(knowledge_bases),
+            # Variable names (never values) the remote knowledge bases read on the new instance.
+            "environment_variables": sorted(
+                {*opensearch_variables(knowledge_bases), *mongodb_variables(knowledge_bases)}
+            ),
         },
         "files": files,
         "secret_key": secret_key,
