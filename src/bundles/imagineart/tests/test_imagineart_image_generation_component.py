@@ -69,9 +69,11 @@ def test_generate_image_submits_and_polls_until_completed(component):
             _response(200, url=STATUS_URL, json=COMPLETED),
         ]
     )
-    with patch(f"{MODULE}.httpx.post", mock_post), patch(f"{MODULE}.httpx.get", mock_get), patch(
-        f"{MODULE}.time.sleep"
-    ) as mock_sleep:
+    with (
+        patch(f"{MODULE}.httpx.post", mock_post),
+        patch(f"{MODULE}.httpx.get", mock_get),
+        patch(f"{MODULE}.time.sleep") as mock_sleep,
+    ):
         result = component.imagineart_generate_image()
 
     assert mock_post.call_args.args[0] == GENERATE_URL
@@ -95,8 +97,9 @@ def test_generate_image_submits_and_polls_until_completed(component):
 def test_submit_error_surfaces_api_message(component):
     payload = {"error": {"code": "invalid_api_key", "message": "The API key is wrong or revoked."}}
     mock_post = MagicMock(return_value=_response(401, json=payload))
-    with patch(f"{MODULE}.httpx.post", mock_post), pytest.raises(
-        ValueError, match=r"ImagineArt error 401: The API key is wrong or revoked\."
+    with (
+        patch(f"{MODULE}.httpx.post", mock_post),
+        pytest.raises(ValueError, match=r"ImagineArt error 401: The API key is wrong or revoked\."),
     ):
         component.imagineart_generate_image()
 
@@ -111,8 +114,10 @@ def test_failed_generation_surfaces_api_error(component):
     mock_post = MagicMock(return_value=_response(202, json=SUBMITTED))
     failed = {"data": {"id": "gen-123", "status": "failed", "error": "Prompt was rejected."}}
     mock_get = MagicMock(return_value=_response(200, url=STATUS_URL, json=failed))
-    with patch(f"{MODULE}.httpx.post", mock_post), patch(f"{MODULE}.httpx.get", mock_get), pytest.raises(
-        ValueError, match=r"Prompt was rejected\."
+    with (
+        patch(f"{MODULE}.httpx.post", mock_post),
+        patch(f"{MODULE}.httpx.get", mock_get),
+        pytest.raises(ValueError, match=r"Prompt was rejected\."),
     ):
         component.imagineart_generate_image()
 
@@ -121,8 +126,10 @@ def test_completed_without_images_raises(component):
     mock_post = MagicMock(return_value=_response(202, json=SUBMITTED))
     empty = {"data": {"id": "gen-123", "status": "completed", "images": []}}
     mock_get = MagicMock(return_value=_response(200, url=STATUS_URL, json=empty))
-    with patch(f"{MODULE}.httpx.post", mock_post), patch(f"{MODULE}.httpx.get", mock_get), pytest.raises(
-        ValueError, match="returned no image"
+    with (
+        patch(f"{MODULE}.httpx.post", mock_post),
+        patch(f"{MODULE}.httpx.get", mock_get),
+        pytest.raises(ValueError, match="returned no image"),
     ):
         component.imagineart_generate_image()
 
@@ -136,8 +143,10 @@ def test_poll_retries_transient_failures(component):
             _response(200, url=STATUS_URL, json=COMPLETED),
         ]
     )
-    with patch(f"{MODULE}.httpx.post", mock_post), patch(f"{MODULE}.httpx.get", mock_get), patch(
-        f"{MODULE}.time.sleep"
+    with (
+        patch(f"{MODULE}.httpx.post", mock_post),
+        patch(f"{MODULE}.httpx.get", mock_get),
+        patch(f"{MODULE}.time.sleep"),
     ):
         result = component.imagineart_generate_image()
     assert result.data["image_url"] == "https://cdn.example.com/cat.png"
@@ -146,9 +155,12 @@ def test_poll_retries_transient_failures(component):
 def test_poll_gives_up_after_repeated_failures(component):
     mock_post = MagicMock(return_value=_response(202, json=SUBMITTED))
     mock_get = MagicMock(return_value=_response(503, url=STATUS_URL, json={"error": "busy"}))
-    with patch(f"{MODULE}.httpx.post", mock_post), patch(f"{MODULE}.httpx.get", mock_get), patch(
-        f"{MODULE}.time.sleep"
-    ), pytest.raises(ValueError, match="Lost the connection"):
+    with (
+        patch(f"{MODULE}.httpx.post", mock_post),
+        patch(f"{MODULE}.httpx.get", mock_get),
+        patch(f"{MODULE}.time.sleep"),
+        pytest.raises(ValueError, match="Lost the connection"),
+    ):
         component.imagineart_generate_image()
     assert mock_get.call_count == 6
 
@@ -168,9 +180,11 @@ def test_poll_honours_retry_after_on_rate_limit(component):
             _response(200, url=STATUS_URL, json=COMPLETED),
         ]
     )
-    with patch(f"{MODULE}.httpx.post", mock_post), patch(f"{MODULE}.httpx.get", mock_get), patch(
-        f"{MODULE}.time.sleep"
-    ) as mock_sleep:
+    with (
+        patch(f"{MODULE}.httpx.post", mock_post),
+        patch(f"{MODULE}.httpx.get", mock_get),
+        patch(f"{MODULE}.time.sleep") as mock_sleep,
+    ):
         result = component.imagineart_generate_image()
     mock_sleep.assert_called_once_with(30.0)
     assert result.data["image_url"] == "https://cdn.example.com/cat.png"
