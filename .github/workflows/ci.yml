@@ -283,6 +283,27 @@ jobs:
       ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}"
       CODECOV_TOKEN: "${{ secrets.CODECOV_TOKEN }}"
 
+  test-backend-experimental:
+    needs: [path-filter, set-ci-condition]
+    name: Run Backend Tests (Python 3.15)
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.set-ci-condition.outputs.should-run-tests == 'true' &&
+      (
+        inputs.run-all-tests ||
+        (needs.path-filter.result != 'skipped' &&
+        needs.path-filter.outputs.docs-only != 'true' &&
+        needs.path-filter.outputs.python == 'true')
+      )
+    uses: ./.github/workflows/python_test_experimental.yml
+    with:
+      runs-on: ${{ inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
+      ref: ${{ inputs.ref || github.ref }}
+    secrets:
+      OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}"
+      ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}"
+
   lint-frontend:
     needs: [path-filter, set-ci-condition]
     name: Lint Frontend

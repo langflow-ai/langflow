@@ -66,18 +66,25 @@ def test_release_and_nightly_request_every_supported_python_version(name: str, j
 
 
 def test_application_installation_gate_isolates_experimental_preview_from_required_stable_jobs() -> None:
-    jobs = workflow("cross-platform-test.yml")["jobs"]
-    stable = jobs["test-installation-stable"]
-    base_stable = jobs["test-base-runtime"]
+    stable_jobs = workflow("cross-platform-test.yml")["jobs"]
+    stable = stable_jobs["test-installation-stable"]
+    base_stable = stable_jobs["test-base-runtime"]
     assert not stable.get("continue-on-error", False)
     assert not base_stable.get("continue-on-error", False)
+    assert "test-installation-experimental" not in stable_jobs
+    assert "test-base-runtime-experimental" not in stable_jobs
     for os_name in ("linux", "macos", "windows"):
         assert {
             leg["python-version"] for leg in stable["strategy"]["matrix"]["include"] if leg["os"] == os_name
         } == SUPPORTED
 
+    stable_summary = stable_jobs["test-summary"]
+    assert "test-installation-stable" in stable_summary["needs"]
+    assert "test-base-runtime" in stable_summary["needs"]
+
+    exp_jobs = workflow("cross-platform-test-experimental.yml")["jobs"]
     for exp_name in ("test-installation-experimental", "test-base-runtime-experimental"):
-        exp = jobs[exp_name]
+        exp = exp_jobs[exp_name]
         assert exp["continue-on-error"] is True, exp_name
         assert exp["strategy"]["fail-fast"] is False, exp_name
         assert "Experimental" in exp["name"], exp_name
@@ -88,22 +95,28 @@ def test_application_installation_gate_isolates_experimental_preview_from_requir
             ("macos", "arm64", EXPERIMENTAL),
         }
 
-    summary = jobs["test-summary"]
-    assert "test-installation-stable" in summary["needs"]
-    assert "test-base-runtime" in summary["needs"]
-    summary_script = "\n".join(step.get("run", "") for step in summary["steps"])
+    exp_summary = exp_jobs["test-summary"]
+    assert {"test-installation-experimental", "test-base-runtime-experimental"} <= set(exp_summary["needs"])
+    summary_script = "\n".join(step.get("run", "") for step in exp_summary["steps"])
     assert "experimental" in summary_script.lower()
     for name in ("release.yml", "release_nightly.yml"):
-        assert workflow(name)["jobs"]["test-cross-platform"]["uses"] == "./.github/workflows/cross-platform-test.yml"
+        caller_jobs = workflow(name)["jobs"]
+        assert caller_jobs["test-cross-platform"]["uses"] == "./.github/workflows/cross-platform-test.yml"
+        assert (
+            caller_jobs["test-cross-platform-experimental"]["uses"]
+            == "./.github/workflows/cross-platform-test-experimental.yml"
+        )
 
 
 @pytest.mark.parametrize(
     ("name", "stable_jobs", "preview_jobs"),
     [
-        ("backend-unit-tests.yml", ["test", "report"], ["test-experimental", "report-experimental"]),
+        ("backend-unit-tests.yml", ["test", "report"], []),
+        ("backend-unit-tests-experimental.yml", [], ["test-experimental", "report-experimental"]),
+        ("python_test.yml", ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"], []),
         (
-            "python_test.yml",
-            ["bundle-guarded-tests", "integration-tests", "lfx-tests", "test-cli"],
+            "python_test_experimental.yml",
+            [],
             [
                 "bundle-guarded-tests-experimental",
                 "integration-tests-experimental",
