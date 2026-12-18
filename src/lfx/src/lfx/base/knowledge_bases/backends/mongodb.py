@@ -1020,6 +1020,19 @@ class MongoAtlasErrors:
         return BackendConfigurationError(msg)
 
     @staticmethod
+    def data_missing() -> BackendConfigurationError:
+        """Build the error for a KB whose chunks aren't on the connected database.
+
+        Returns:
+            The error to raise. It points at the two settings that most likely moved.
+        """
+        return BackendConfigurationError(
+            "Langflow has chunks on record for this knowledge base, but the connected MongoDB Atlas database "
+            "has none of them. Check that MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME still point to the "
+            "cluster and database where it was created."
+        )
+
+    @staticmethod
     def query_dimension_mismatch(kb_name: str, stored: int, current: int) -> BackendConfigurationError:
         """Build the error for a search query whose embedding size doesn't match the KB.
 
@@ -1189,6 +1202,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         indexes = self._indexes()
         vector = await indexes.vector_field()
         if vector is None:
+            await self._ensure_data_is_here()  # else this upload would start a second copy elsewhere
             vector = await indexes.create(dimension, self.similarity)
             await indexes.wait_until_queryable()
         if vector is not None and vector["numDimensions"] != dimension:
@@ -1308,8 +1322,11 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             raise ValueError(msg)
         MongoAtlasFilter.split(filter or {})  # reject a bad filter before the slower calls below
         vector_field = await self._indexes().queryable_vector_field()
-        if vector_field is None or k < 1:
-            return []  # nothing uploaded yet, so there's no index and nothing to find
+        if vector_field is None:
+            await self._ensure_data_is_here()  # an empty KB, or one whose chunks are elsewhere
+            return []
+        if k < 1:
+            return []
         k = min(k, MAX_CANDIDATES)  # Atlas returns at most 10,000 results; a larger k would be refused
         query_vector = await self.embedding_function.aembed_query(query)
         if len(query_vector) != vector_field["numDimensions"]:
@@ -1447,6 +1464,8 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             Lists of chunks, in ``_id`` order.
         """
         await self.ensure_ready()
+        if not self.staging_token:  # a staging collection has no chunks on record
+            await self._ensure_data_is_here()
         reader = MongoAtlasChunkReader(self._collection())
         async with contextlib.aclosing(
             reader.stream(query, batch_size=batch_size, include_embeddings=include_embeddings)
@@ -1527,6 +1546,27 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 await self.add_embedded_documents(batch)
                 copied += len(batch)
         return copied
+
+    async def _ensure_data_is_here(self) -> None:
+        """Check that the connected database has the collection of a KB Langflow has chunks on record for.
+
+        When ``MONGODB_ATLAS_URI`` or ``MONGODB_ATLAS_DB_NAME`` changed after the KB was created,
+        the KB would otherwise just look empty. A cluster that was moved with its data still
+        passes, because the collection is there.
+
+        The check is for the collection, not for chunks in it: deleting a KB's last chunks (an
+        end user's erase, say) leaves the collection, and the record's count catches up later.
+
+        Raises:
+            BackendConfigurationError: Langflow recorded chunks, but the collection doesn't exist.
+        """
+        if not self.recorded_chunks:
+            return
+        if not await self._database().list_collection_names(filter={"name": self.collection_name}):
+            logger.error(
+                "KB %s records %s chunks but its MongoDB collection doesn't exist", self.kb_name, self.recorded_chunks
+            )
+            raise MongoAtlasErrors.data_missing()
 
     def _merger(self) -> MongoAtlasMerger:
         """Return a merger into this KB's live collection. Call ``ensure_ready`` first."""
