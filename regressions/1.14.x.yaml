@@ -1,0 +1,85 @@
+schema_version: 1
+release: 1.14.x
+
+entries:
+
+- id: LE-3572
+  title: Parser templates with nested fields such as {customer[name]} stop working, so 1.13 flows that use them fail after upgrading
+  status: ship_with_note
+  area: components
+  first_bad_version: 1.14.0
+  last_known_good_version: 1.13.5
+  workaround: Extract the nested value into its own field before the Parser, for example with a Data Operations component. The Parser now accepts top-level field names only.
+
+- id: LE-3580
+  title: Exporting a flow with "Save with my API keys" unchecked still writes an alphanumeric API key in plain text
+  status: resolved
+  area: flow_editor
+  first_bad_version: 1.8.1
+  last_known_good_version: 1.8.0
+  resolved_in_version: 1.14.0
+  fix_pr: https://github.com/langflow-ai/langflow/pull/16797
+  workaround: Clear the API key field before exporting, or use a global variable for the key.
+
+- id: LE-3680
+  title: A plain click on a flow in the flow list selects it instead of opening it after Shift is pressed in the search box
+  status: resolved
+  area: flow_editor
+  first_bad_version: 1.5.0
+  last_known_good_version: 1.4.3
+  resolved_in_version: 1.14.1
+  fix_pr: https://github.com/langflow-ai/langflow/pull/17011
+  workaround: Press and release Shift with the focus outside the search box.
+
+- id: LE-3589
+  title: Agent traces in Langfuse lose the model and tool steps, and the server logs a KeyError for each lost step
+  status: resolved
+  area: integrations
+  first_bad_version: 1.14.0.dev44
+  last_known_good_version: 1.13.5
+  resolved_in_version: 1.14.0
+  fix_pr: https://github.com/langflow-ai/langflow/pull/16821
+  workaround: none
+
+- id: LE-3587
+  title: A component that raises an error no longer fails the run, so the run finishes successfully and the editor shows no build failure
+  status: resolved
+  area: api
+  first_bad_version: 1.14.0.dev47
+  last_known_good_version: 1.13.5
+  resolved_in_version: 1.14.0
+  fix_pr: https://github.com/langflow-ai/langflow/pull/16823
+  workaround: none
+
+- id: LE-3590
+  title: The Workflow API reports a run whose component failed as completed in background and AG-UI stream modes
+  status: resolved
+  area: api
+  first_bad_version: 1.14.0.dev47
+  last_known_good_version: 1.13.5
+  resolved_in_version: 1.14.0
+  fix_pr: https://github.com/langflow-ai/langflow/pull/16820
+  workaround: none
+
+- id: LE-3612
+  title: A node blocked by the integration policy shows the raw error object instead of the message
+  status: resolved
+  area: flow_editor
+  first_bad_version: 1.14.0.dev48
+  last_known_good_version: 1.13.5
+  resolved_in_version: 1.14.0
+  fix_pr: https://github.com/langflow-ai/langflow/pull/16866
+  workaround: none
+
+# To add an entry, copy the template below and fill in the fields.
+# For more information, see regressions/README.md.
+#
+# {
+#   "id": "GH-12345",
+#   "title": "Short plain-language description",
+#   "status": "triage",
+#   "area": "flow_editor",
+#   "first_bad_version": "1.14.0",
+#   "last_known_good_version": "1.13.x",
+#   "workaround": "none"
+# }
