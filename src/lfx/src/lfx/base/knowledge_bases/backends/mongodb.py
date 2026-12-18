@@ -32,6 +32,7 @@ Layout (one class per job)::
      ├── MongoAtlasChunkReader         reads chunks back
      ├── MongoAtlasVectorSearcher      runs $vectorSearch
      │    └── MongoAtlasFilter         turns a metadata filter into safe MongoDB queries
+     ├── MongoAtlasMerger              moves chunks between collections inside Atlas ($merge)
      └── MongoAtlasErrors              turns a failure into a message for the user
 
 Every class name starts with "MongoAtlas", so it can't be mixed up with any future MongoDB
@@ -47,7 +48,7 @@ import math
 import os
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import parse_qsl
 
 from lfx.base.knowledge_bases.backends.base import (
@@ -64,7 +65,7 @@ from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import SSRFProtectionError, validate_connector_hostname_for_ssrf
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
     from langchain_core.documents import Document
     from langchain_core.vectorstores import VectorStore
@@ -78,6 +79,8 @@ SERVER_SELECTION_TIMEOUT_MS = 5_000
 # a search or an upload. Long server-side work (``$merge``) sets its own, longer limit.
 SOCKET_TIMEOUT_MS = 120_000
 # Both are only defaults: the same option in the connection string wins (see MongoAtlasConnection).
+# A ``$merge`` moves a whole KB inside Atlas before it answers. Allow it this long.
+MERGE_TIMEOUT_S = 1_800
 
 INDEX_NAME = "lf_vector_index"
 EMBEDDING_FIELD = "embedding"
@@ -824,6 +827,92 @@ class MongoAtlasVectorSearcher:
         ]
 
 
+class MongoAtlasMerger:
+    """Moves chunks into a knowledge base's live collection inside Atlas, with ``$merge``.
+
+    ``$merge`` runs on the cluster, so no chunk passes through Langflow. It upserts by
+    ``_id``, so running it again after a cut is safe. Used by deploys, which stage chunks
+    in a hidden collection first and then move them live.
+    """
+
+    def __init__(self, db_name: str, collection_name: str, ensure_index: Callable[[int], Awaitable[None]]) -> None:
+        """Create a merger into one live collection.
+
+        Args:
+            db_name: The database of the live collection.
+            collection_name: The live collection's name.
+            ensure_index: The backend's ``ensure_index``. It builds the live index on a first
+                deploy, and refuses vectors of another dimension.
+        """
+        self._into = {"db": db_name, "coll": collection_name}
+        self._ensure_index = ensure_index
+
+    async def merge_from(self, source: Any, match: dict[str, Any] | None = None) -> bool:
+        """Upsert ``source``'s chunks into the live collection.
+
+        Args:
+            source: Any collection on the same cluster, in any database.
+            match: A query that picks which chunks to move, or None for all of them.
+
+        Returns:
+            True when chunks were moved, False (writing nothing) when ``source`` is empty.
+
+        Raises:
+            BackendConfigurationError: The chunks' dimension doesn't match the live index.
+        """
+        first = await source.find_one({}, {EMBEDDING_FIELD: 1}, sort=[("_id", 1)])
+        if first is None:
+            return False
+        await self._ensure_index(len(first[EMBEDDING_FIELD]))
+        merge = {"into": self._into, "on": "_id", "whenMatched": "replace", "whenNotMatched": "insert"}
+        pipeline = [{"$match": match}] if match is not None else []
+        await self.run(source, [*pipeline, {"$merge": merge}])
+        return True
+
+    async def move_staging(self, staging: Any, limit: int | None) -> int:
+        """Move a deploy's staged chunks live, and drop the staging collection once it is empty.
+
+        Args:
+            staging: The deploy's hidden staging collection.
+            limit: Move only this many chunks (the lowest ids), or None to move them all in
+                one step. Moved chunks leave staging, so calling again continues.
+
+        Returns:
+            How many chunks moved. 0 when nothing was staged, or an earlier run moved it all.
+        """
+        ids: list[Any] = []
+        if limit is not None:
+            ids = [d["_id"] async for d in staging.find({}, {"_id": 1}, sort=[("_id", 1)], limit=limit)]
+        if not await self.merge_from(staging, {"_id": {"$in": ids}} if limit is not None else None):
+            await staging.drop()
+            return 0
+        if limit is None:
+            moved = await staging.count_documents({})
+            await staging.drop()
+            return moved
+        # Merge before delete: a cut between the two leaves chunks in both, and the rerun re-upserts them.
+        await staging.delete_many({"_id": {"$in": ids}})
+        if await staging.find_one({}, {"_id": 1}) is None:
+            await staging.drop()
+        return len(ids)
+
+    @staticmethod
+    async def run(source: Any, pipeline: list[dict[str, Any]]) -> None:
+        """Run a ``$merge`` pipeline under its own, longer time limit.
+
+        Atlas answers only when the whole move is done, which for a large KB can take longer
+        than ``SOCKET_TIMEOUT_MS`` allows any reply.
+
+        Args:
+            source: The collection the pipeline reads.
+            pipeline: The aggregation stages, ending with ``$merge``.
+        """
+        import pymongo
+
+        with pymongo.timeout(MERGE_TIMEOUT_S):
+            await (await source.aggregate(pipeline)).to_list()
+
+
 class MongoAtlasErrors:
     """Turns a failure into a message that is safe to show and says what to fix.
 
@@ -984,6 +1073,8 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
     """
 
     backend_type = BackendType.MONGODB
+    # A deploy stages chunks in a hidden collection of its own (collection_name reads staging_token).
+    supports_staging = True
     # Both are set by _resolve_secrets, which ensure_ready runs before any other method.
     _settings: MongoAtlasSettings
     _connection: MongoAtlasConnection
@@ -1084,6 +1175,11 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 built for another dimension.
         """
         if self._index_dimension == dimension:
+            return
+        if self.staging_token:
+            # Nothing searches a staging collection, so it gets no index: an index there would
+            # only use up the tier's index quota. The collection appears on the first write.
+            self._index_dimension = dimension
             return
         await self.ensure_ready()
         indexes = self._indexes()
@@ -1353,6 +1449,42 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         ) as batches:
             async for batch in batches:
                 yield batch
+
+    def staging(self, token: str) -> MongoAtlasBackend:
+        """Return the base class's staging copy of this backend, typed as this class.
+
+        Args:
+            token: The deploy's staging token.
+
+        Returns:
+            A backend that reads and writes the deploy's hidden staging collection.
+        """
+        return cast("MongoAtlasBackend", super().staging(token))
+
+    async def merge_staging(self, token: str, *, limit: int | None = None) -> int:
+        """Move one deploy's staged chunks into this live collection, then drop staging.
+
+        Args:
+            token: The deploy's staging token.
+            limit: Move at most this many chunks per call, or None to move them all at once.
+
+        Returns:
+            How many chunks moved.
+
+        Raises:
+            ValueError: ``limit`` is less than 1.
+            BackendConfigurationError: The staged chunks' dimension doesn't match the live index.
+        """
+        if limit is not None and limit < 1:
+            msg = f"limit must be at least 1, got {limit}"
+            raise ValueError(msg)
+        await self.ensure_ready()
+        staging = self._database()[self.staging(token).collection_name]
+        return await self._merger().move_staging(staging, limit)
+
+    def _merger(self) -> MongoAtlasMerger:
+        """Return a merger into this KB's live collection. Call ``ensure_ready`` first."""
+        return MongoAtlasMerger(self._settings.db_name, self.collection_name, self.ensure_index)
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored.
