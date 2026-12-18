@@ -1090,8 +1090,12 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             ValueError: No connection string is set, or it is invalid.
             SSRFProtectionError: The connection string points somewhere it must not.
         """
-        self._settings = await MongoAtlasSettingsReader(self).read()
+        self._settings = await self._settings_reader().read()
         self._connection = MongoAtlasConnection(self._settings)
+
+    def _settings_reader(self) -> MongoAtlasSettingsReader:
+        """Return the reader that finds this backend's settings. Tests replace it."""
+        return MongoAtlasSettingsReader(self)
 
     @property
     def store_location(self) -> tuple[Any, ...]:
@@ -1481,6 +1485,48 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         await self.ensure_ready()
         staging = self._database()[self.staging(token).collection_name]
         return await self._merger().move_staging(staging, limit)
+
+    async def copy_from(self, source: BaseVectorStoreBackend, *, batch_size: int = WRITE_BATCH_SIZE) -> int:
+        """Copy every chunk of another KB, with its vector, into this one.
+
+        Two paths, chosen here:
+
+        * Same Atlas cluster and same connection string: one ``$merge`` inside Atlas, so no
+          chunk passes through Langflow. This KB's user runs it, so it must be able to read
+          the source database; an identical connection string guarantees that.
+        * Anything else (another cluster, other credentials, another backend type): stream
+          the source's chunks in ``batch_size`` batches and upsert each one. Memory holds one
+          batch at a time.
+
+        Both upsert by chunk id, so rerunning a copy that stopped halfway never duplicates.
+
+        Args:
+            source: The KB to copy from, on any backend.
+            batch_size: How many chunks each batch of the streaming path holds.
+
+        Returns:
+            How many chunks were copied.
+
+        Raises:
+            BackendConfigurationError: The source's vectors don't fit this KB's index.
+        """
+        await self.ensure_ready()
+        await source.ensure_ready()
+        if isinstance(source, MongoAtlasBackend) and source._settings.uri == self._settings.uri:  # noqa: SLF001
+            if source.store_location == self.store_location:
+                return await self.count()  # copying a KB onto itself changes nothing
+            source_collection = source._collection()  # noqa: SLF001 - same class
+            await self._merger().merge_from(source_collection)
+            return await source_collection.count_documents({})
+        copied = 0
+        # Every backend's iter_documents is an async generator; aclosing ends its read cursor on failure.
+        reader = source.iter_documents(batch_size=batch_size, include_embeddings=True)
+        batches = cast("AsyncGenerator[list[IngestedDocument], None]", reader)
+        async with contextlib.aclosing(batches):
+            async for batch in batches:
+                await self.add_embedded_documents(batch)
+                copied += len(batch)
+        return copied
 
     def _merger(self) -> MongoAtlasMerger:
         """Return a merger into this KB's live collection. Call ``ensure_ready`` first."""
