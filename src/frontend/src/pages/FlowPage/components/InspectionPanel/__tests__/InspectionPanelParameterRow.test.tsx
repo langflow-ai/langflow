@@ -256,6 +256,27 @@ describe("InspectionPanelParameterRow", () => {
 
       expect(screen.getByText(/Empty/)).toBeInTheDocument();
     });
+
+    it("should_say_Empty_for_an_empty_tool_catalog_like_the_tools_handle", () => {
+      const props = {
+        ...defaultProps,
+        data: createMockData({ type: "tool_catalog", value: [] }),
+      };
+      renderWithProviders(<InspectionPanelParameterRow {...props} />);
+
+      expect(screen.getByText(/Empty/)).toBeInTheDocument();
+      expect(screen.queryByText(/None/)).not.toBeInTheDocument();
+    });
+
+    it("should_keep_None_for_other_empty_list_defaults", () => {
+      const props = {
+        ...defaultProps,
+        data: createMockData({ type: "str", list: true, value: [] }),
+      };
+      renderWithProviders(<InspectionPanelParameterRow {...props} />);
+
+      expect(screen.getByText(/None/)).toBeInTheDocument();
+    });
   });
 
   describe("add/remove action", () => {
@@ -389,6 +410,38 @@ describe("InspectionPanelParameterRow", () => {
       expect(apiButton).toBeDisabled();
       await user.click(apiButton);
       expect(mockHandleOnNewValue).not.toHaveBeenCalled();
+    });
+
+    it("should_disable_the_API_toggle_for_a_tool_catalog_field", async () => {
+      const user = userEvent.setup();
+      const props = {
+        ...defaultProps,
+        data: createMockData({ type: "tool_catalog", value: [] }),
+      };
+      renderWithProviders(<InspectionPanelParameterRow {...props} />);
+
+      const apiButton = screen.getByTestId("inspector-api-test_field");
+      expect(apiButton).toBeDisabled();
+      expect(apiButton).toHaveAttribute("aria-pressed", "false");
+      await user.click(apiButton);
+      expect(mockHandleOnNewValue).not.toHaveBeenCalled();
+    });
+
+    it("should_show_a_lingering_flag_on_a_tool_catalog_field_as_NOT_exposed", () => {
+      const props = {
+        ...defaultProps,
+        data: createMockData({
+          type: "tool_catalog",
+          value: [],
+          api_editable: true,
+        }),
+      };
+      renderWithProviders(<InspectionPanelParameterRow {...props} />);
+
+      expect(screen.getByTestId("inspector-api-test_field")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
     });
 
     it("shows a lingering flag on an off-node parameter as NOT exposed", () => {

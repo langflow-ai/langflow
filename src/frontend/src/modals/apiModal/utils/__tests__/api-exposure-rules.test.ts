@@ -40,6 +40,17 @@ describe("isBackendRefusedField", () => {
     ).toBe(true);
   });
 
+  it("should_refuse_a_tool_catalog_field_whatever_its_name", () => {
+    expect(isBackendRefusedField("Agent", "tool_catalog", "tool_catalog")).toBe(
+      true,
+    );
+    expect(isBackendRefusedField(undefined, "my_tools", "tool_catalog")).toBe(
+      true,
+    );
+    // The field NAME alone is not the rule; the backend checks the type.
+    expect(isBackendRefusedField("Agent", "tool_catalog", "str")).toBe(false);
+  });
+
   it("refuses the conventional code field on every component", () => {
     expect(isBackendRefusedField("SomeBenignComponent", "code", "str")).toBe(
       true,
@@ -117,6 +128,13 @@ describe("isFieldTweakable", () => {
     ).toBe(false);
     expect(
       isFieldTweakable("PythonFunction", "function_code", field("code")),
+    ).toBe(false);
+  });
+
+  it("should_reject_tool_catalog_although_it_renders_an_inline_widget", () => {
+    expect(isTweakableType("tool_catalog")).toBe(true);
+    expect(
+      isFieldTweakable("Agent", "tool_catalog", field("tool_catalog")),
     ).toBe(false);
   });
 

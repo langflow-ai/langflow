@@ -688,6 +688,7 @@ export const LANGFLOW_SUPPORTED_TYPES = new Set([
   "query",
   "mcp",
   "tools",
+  "tool_catalog",
   "data_display",
 ]);
 
