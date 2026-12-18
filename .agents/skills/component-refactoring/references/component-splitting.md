@@ -571,7 +571,7 @@ The `GenericNode` component is one of the most complex components in Langflow. W
 
 1. Keep the main `index.tsx` as an orchestrator that composes sub-components.
 2. Parameter rendering goes in `components/NodeInputField/`.
-3. Handle rendering goes in `components/HandleRenderComponent/`.
+3. Handle rendering goes in `components/handleRenderComponent/`.
 4. Status display goes in `components/NodeStatus/`.
 5. Keep node-level state in the parent; pass callbacks to children.
 
