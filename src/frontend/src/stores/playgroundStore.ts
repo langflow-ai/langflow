@@ -10,6 +10,8 @@ export const usePlaygroundStore = create<PlaygroundStoreType>((set) => ({
   setIsFullscreen: (isFullscreen: boolean) => set({ isFullscreen }),
   isOpen: false,
   setIsOpen: (isOpen: boolean) => set({ isOpen }),
+  runError: null,
+  setRunError: (runError) => set({ runError }),
   reset: () =>
     set({
       isFullscreen: false,

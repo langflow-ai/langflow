@@ -5,6 +5,7 @@ import { api } from "@/controllers/API/api";
 import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import { usePlaygroundStore } from "@/stores/playgroundStore";
 import type { AllNodeType } from "@/types/flow";
 import type { Message } from "@/types/messages";
 import { useSendMessage } from "../use-send-message";
@@ -109,6 +110,177 @@ beforeEach(() => {
     notificationList: [],
     tempNotificationList: [],
   });
+  usePlaygroundStore.setState({ runError: null });
+});
+
+const HITL_REFUSAL_TEXT =
+  "This flow waits for a human decision, and this run can't pause for one. Check the flow's Human Input components and tools that need approval.";
+
+function codedRefusal(status: number, code: string) {
+  return {
+    ok: false,
+    status,
+    headers: { get: () => "application/json" },
+    text: async () =>
+      JSON.stringify({
+        detail: { error: "Refused", code, message: "Raw developer text." },
+      }),
+  };
+}
+
+it("puts a coded refusal into the chat as readable text and keeps the draft", async () => {
+  global.fetch = jest
+    .fn()
+    .mockResolvedValue(codedRefusal(400, "HITL_REQUIRES_BACKGROUND"));
+  const { result } = renderHook(() =>
+    useSendMessage({ sessionId: "session-1" }),
+  );
+
+  await act(async () => {
+    await expect(
+      result.current.sendMessage({ inputValue: "Keep this draft" }),
+    ).rejects.toThrow(HITL_REFUSAL_TEXT);
+  });
+
+  expect(usePlaygroundStore.getState().runError).toEqual({
+    flowId: "flow-1",
+    message: HITL_REFUSAL_TEXT,
+  });
+  expect(useAlertStore.getState().errorData.list).toEqual([HITL_REFUSAL_TEXT]);
+  expect(
+    JSON.stringify(useAlertStore.getState().notificationList),
+  ).not.toContain("HTTP 400");
+  expect(queryClient.getQueryData<Message[]>(messagesKey)).toEqual([]);
+});
+
+it("does not show an unrelated alert raised while the run was pending", async () => {
+  global.fetch = jest.fn().mockImplementation(async () => {
+    useAlertStore
+      .getState()
+      .setErrorData({ title: "Could not delete the session" });
+    // The stream closes without RUN_FINISHED or RUN_ERROR.
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "text/event-stream" },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              `data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "session-1", runId: "run-1" })}\n\n`,
+            ),
+          );
+          controller.close();
+        },
+      }),
+    };
+  });
+  const { result } = renderHook(() =>
+    useSendMessage({ sessionId: "session-1" }),
+  );
+
+  await act(async () => {
+    await expect(
+      result.current.sendMessage({ inputValue: "Keep this draft" }),
+    ).rejects.toThrow("Workflow run ended unexpectedly");
+  });
+
+  expect(usePlaygroundStore.getState().runError?.message).toBe(
+    "Workflow run ended unexpectedly",
+  );
+});
+
+it("does not report an earlier run's failure when buildFlow returns without running", async () => {
+  const realBuildFlow = useFlowStore.getState().buildFlow;
+  // As the editor's conflict guard does: return before buildInfo is reset.
+  useFlowStore.setState({
+    buildFlow: jest.fn().mockResolvedValue(undefined),
+    buildInfo: { success: false, error: ["Earlier failure"] },
+  });
+  const { result } = renderHook(() =>
+    useSendMessage({ sessionId: "session-1" }),
+  );
+
+  try {
+    await act(async () => {
+      await expect(
+        result.current.sendMessage({ inputValue: "Hello" }),
+      ).resolves.toBeUndefined();
+    });
+  } finally {
+    useFlowStore.setState({ buildFlow: realBuildFlow });
+  }
+
+  expect(usePlaygroundStore.getState().runError).toBeNull();
+});
+
+it("maps a coded refusal of the background run request", async () => {
+  useFlowStore.setState({
+    nodes: [
+      chatInput,
+      {
+        ...chatInput,
+        id: "HumanInput-1",
+        data: { ...chatInput.data, id: "HumanInput-1", type: "HumanInput" },
+      },
+    ],
+    playgroundPage: false,
+  });
+  jest.spyOn(api, "post").mockRejectedValue({
+    response: {
+      status: 403,
+      data: {
+        detail: {
+          code: "FLOW_EXECUTE_FORBIDDEN",
+          message: "Raw developer text.",
+        },
+      },
+    },
+  });
+  const { result } = renderHook(() =>
+    useSendMessage({ sessionId: "session-1" }),
+  );
+
+  await act(async () => {
+    await expect(
+      result.current.sendMessage({ inputValue: "Keep this draft" }),
+    ).rejects.toBeDefined();
+  });
+
+  expect(usePlaygroundStore.getState().runError?.message).toBe(
+    "You don't have permission to run this flow. Ask its owner for access.",
+  );
+});
+
+it("clears the previous refusal from the chat when the user sends again", async () => {
+  usePlaygroundStore.setState({
+    runError: { flowId: "flow-1", message: "The run was refused (HTTP 400)." },
+  });
+  const { response } = acknowledgedResponse("Hello", "RUN_FINISHED");
+  global.fetch = jest.fn().mockResolvedValue(response);
+  const { result } = renderHook(() =>
+    useSendMessage({ sessionId: "session-1" }),
+  );
+
+  await act(async () => {
+    await result.current.sendMessage({ inputValue: "Hello" });
+  });
+
+  expect(usePlaygroundStore.getState().runError).toBeNull();
+});
+
+it("does not add a chat notice when the server accepted the message before failing", async () => {
+  const { response } = acknowledgedResponse("Hello", "RUN_ERROR");
+  global.fetch = jest.fn().mockResolvedValue(response);
+  const { result } = renderHook(() =>
+    useSendMessage({ sessionId: "session-1" }),
+  );
+
+  await act(async () => {
+    await result.current.sendMessage({ inputValue: "Hello" });
+  });
+
+  expect(usePlaygroundStore.getState().runError).toBeNull();
 });
 
 it("reports a maintenance refusal before a background run starts", async () => {
