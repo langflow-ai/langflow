@@ -10,7 +10,7 @@
 
 Coding agents (Claude Code, Codex, Gemini CLI, Bob) and the Langflow Assistant can now work on what surrounds a flow, not only on the canvas: organize projects, save and restore versions, read run traces, pick models, bind secrets by name, upload and read files, build knowledge bases, schedule flows, run evaluations, and create API keys.
 
-The design is a **minimum set of workflow tools**, not one tool per REST route: 21 new MCP tools cover goals people ask for, grouped into toolsets so an agent loads only what it needs. The Assistant gets five read tools plus four actions (new flow, version restore, API key, schedule) that the person approves in a card.
+The design is a **minimum set of workflow tools**, not one tool per REST route: 22 new MCP tools cover goals people ask for, grouped into toolsets so an agent loads only what it needs. The Assistant gets five read tools plus four actions (new flow, version restore, API key, schedule) that the person approves in a card.
 
 - **Bounded context:** Agent access (MCP toolkit and Assistant toolkit).
 - **Related contexts:** Flows, Flow versions, Tracing, Files, Knowledge bases, Triggers, Evals, API keys. Relationship: Customer-Supplier. Every tool consumes the existing REST API and its route guards; no tool touches the database directly.
