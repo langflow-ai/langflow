@@ -473,14 +473,15 @@ class APIRequestComponent(Component):
 
         return Data(data=metadata)
 
-    def add_query_params(self, url: str, params: dict) -> str:
-        """Add query parameters to URL efficiently."""
+    def add_query_params(self, url: str, params: dict | list[tuple[str, Any]]) -> str:
+        """Add query parameters to URL, keeping repeated and empty ones already in the URL."""
         if not params:
             return url
+        new_params = list(params.items()) if isinstance(params, dict) else list(params)
+        new_keys = {key for key, _ in new_params}
         url_parts = list(urlparse(url))
-        query = dict(parse_qsl(url_parts[4]))
-        query.update(params)
-        url_parts[4] = urlencode(query)
+        query = [(key, value) for key, value in parse_qsl(url_parts[4], keep_blank_values=True) if key not in new_keys]
+        url_parts[4] = urlencode(query + new_params)
         return urlunparse(url_parts)
 
     def _headers_to_dict(self, headers: httpx.Headers) -> dict[str, str]:
@@ -576,7 +577,7 @@ class APIRequestComponent(Component):
 
         # Process query parameters (from string or Data object)
         if isinstance(self.query_params, str):
-            query_params = dict(parse_qsl(self.query_params))
+            query_params = parse_qsl(self.query_params, keep_blank_values=True)
         else:
             query_params = self.query_params.data if self.query_params else {}
 
