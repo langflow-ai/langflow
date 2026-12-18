@@ -385,6 +385,8 @@ The limit counts every search index on the cluster, including indexes that Langf
 If Atlas refuses to create an index, the upload fails and the Langflow server log shows the message from Atlas.
 After you delete a knowledge base to free an index, wait about a minute before you upload to a new one, because Atlas can take that long to release the index.
 
+Don't change `MONGODB_ATLAS_URI` or `MONGODB_ATLAS_DB_NAME` to point at another cluster or database after you create knowledge bases. Langflow then reports that the knowledge base's chunks aren't on the connected database. To move knowledge bases, move their data with them, or use `langflow relocate-kb`.
+
 To move existing knowledge bases to MongoDB Atlas without re-embedding them, run `langflow relocate-kb --to mongodb`.
 
 ## See also
