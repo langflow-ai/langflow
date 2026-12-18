@@ -1,4 +1,4 @@
-"""Pixel Router quote, submit and receipt API. https://pixelrouter.ai/docs"""
+"""Pixel Router quote, submit and receipt API. https://pixelrouter.ai/docs."""
 
 import json
 import math
@@ -6,6 +6,7 @@ import os
 import re
 import time
 import uuid
+from http import HTTPStatus
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import urljoin, urlsplit
 
@@ -20,36 +21,42 @@ def request(key, path, payload=None, token=None):
     try:
         conn.request("POST" if payload else "GET", "/v1/" + path, json.dumps(payload) if payload else None, headers)
         response = conn.getresponse()
-        if not 200 <= response.status < 300:
-            raise RuntimeError(f"Pixel Router HTTP {response.status}. Check settings, budget and activity.")
+        if not HTTPStatus.OK <= response.status < HTTPStatus.MULTIPLE_CHOICES:
+            msg = f"Pixel Router HTTP {response.status}. Check settings, budget and activity."
+            raise RuntimeError(msg)
         data = json.loads(response.read(262145))
         if not isinstance(data, dict) or data.get("sandbox") is not key.startswith("pr_test_"):
             raise ValueError
-        return data
     except (ValueError, OSError, HTTPException):
-        raise RuntimeError("Pixel Router response unavailable. Check activity before retrying.") from None
+        msg = "Pixel Router response unavailable. Check activity before retrying."
+        raise RuntimeError(msg) from None
     finally:
         conn.close()
+    return data
 
 
 def amount(value):
     if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
-        raise ValueError("Invalid USD amount")
+        msg = "Invalid USD amount"
+        raise ValueError(msg)
     return value
 
 
 def generate(kind, prompt, ratio, model="auto", *, key=None, limit=None, seconds=None, pause=time.sleep, token=None):
     key = (key or "").strip()
     if not re.fullmatch(r"pr_(?:test_[a-f0-9]{48}|live_[a-f0-9]{64})", key):
-        raise ValueError("Set a valid Pixel Router API key")
+        msg = "Set a valid Pixel Router API key"
+        raise ValueError(msg)
     if kind not in ("image", "video") or not prompt.strip():
-        raise ValueError("Choose image or video and supply a text prompt")
+        msg = "Choose image or video and supply a text prompt"
+        raise ValueError(msg)
     sandbox = key.startswith("pr_test_")
     if limit is None:
         limit = float(os.getenv(f"PIXELROUTER_{kind.upper()}_MAX_USD", "0.25" if kind == "image" else "2"))
     if not amount(limit):
-        raise ValueError("Set a positive per-output spending limit")
-    body = dict(type=kind, prompt=prompt, aspect_ratio=ratio, model=model, max_cost=limit)
+        msg = "Set a positive per-output spending limit"
+        raise ValueError(msg)
+    body = {"type": kind, "prompt": prompt, "aspect_ratio": ratio, "model": model, "max_cost": limit}
     if not sandbox and kind == "video" and seconds is not None:
         body["duration"] = seconds
 
@@ -63,7 +70,8 @@ def generate(kind, prompt, ratio, model="auto", *, key=None, limit=None, seconds
             or body["model"] not in ("auto", name)
             or cost > body["max_cost"]
         ):
-            raise ValueError("Unexpected or over-budget Pixel Router response")
+            msg = "Unexpected or over-budget Pixel Router response"
+            raise ValueError(msg)
         return cost
 
     # Pin Auto's choice. The second quote cannot raise the first ceiling.
@@ -78,7 +86,8 @@ def generate(kind, prompt, ratio, model="auto", *, key=None, limit=None, seconds
         or amount(wallet.get("available_usd")) < cost
         or (remaining is not None and amount(remaining) < cost)
     ):
-        raise ValueError("Check Pixel Router balance and API key limit")
+        msg = "Check Pixel Router balance and API key limit"
+        raise ValueError(msg)
 
     # Never repeat the generation POST after a lost response.
     job = request(key, "generations", body, token or str(uuid.uuid4()))
@@ -87,16 +96,19 @@ def generate(kind, prompt, ratio, model="auto", *, key=None, limit=None, seconds
     if not isinstance(receipt, str) or not re.fullmatch(
         prefix + r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", receipt
     ):
-        raise ValueError("Invalid Pixel Router receipt. Check activity before retrying.")
+        msg = "Invalid Pixel Router receipt. Check activity before retrying."
+        raise ValueError(msg)
     deadline = time.monotonic() + 900
     while True:
         cost = verify(job)
         if job.get("id") != receipt:
-            raise ValueError("Pixel Router receipt changed")
+            msg = "Pixel Router receipt changed"
+            raise ValueError(msg)
         if job.get("status") == "completed":
             break
         if job.get("status") not in ("pending", "unknown") or time.monotonic() >= deadline:
-            raise RuntimeError(f"Check Pixel Router activity for {receipt} before retrying")
+            msg = f"Check Pixel Router activity for {receipt} before retrying"
+            raise RuntimeError(msg)
         pause(5)
         job = request(key, "generations/" + receipt)
     url = job.get("output")
@@ -110,5 +122,6 @@ def generate(kind, prompt, ratio, model="auto", *, key=None, limit=None, seconds
         or parsed.port not in (None, 443)
         or (sandbox and (parsed.netloc != "pixelrouter.ai" or not parsed.path.startswith("/media/")))
     ):
-        raise ValueError("Invalid Pixel Router output URL")
+        msg = "Invalid Pixel Router output URL"
+        raise ValueError(msg)
     return {"url": url, "model": job["model"], "id": receipt, "sandbox": sandbox, "cost_usd": 0 if sandbox else cost}

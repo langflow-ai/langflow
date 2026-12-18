@@ -2,13 +2,14 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
+import pytest
 from lfx_pixelrouter import PixelRouterGenerationComponent
 from lfx_pixelrouter import client as router
 
 KEY = "pr_test_" + "0" * 48
 ID = "gen_00000000-0000-0000-0000-000000000001"
-BALANCE = dict(frozen=False, available_usd=4)
-QUOTE = dict(model="example/model", type="image", cost_usd=0.1)
+BALANCE = {"frozen": False, "available_usd": 4}
+QUOTE = {"model": "example/model", "type": "image", "cost_usd": 0.1}
 PENDING = dict(QUOTE, id=ID, status="pending")
 DONE = dict(PENDING, status="completed", output="/media/example.png")
 
@@ -20,12 +21,12 @@ class ClientTests(unittest.TestCase):
 
     def test_poll_by_id(self):
         job = self.run_job(QUOTE, QUOTE, BALANCE, PENDING, DONE)
-        self.assertEqual(job["url"], "https://pixelrouter.ai/media/example.png")
-        self.assertEqual(job["cost_usd"], 0)
+        assert job["url"] == "https://pixelrouter.ai/media/example.png"
+        assert job["cost_usd"] == 0
         submit = self.api.call_args_list[3].args
-        self.assertEqual(submit[2]["model"], QUOTE["model"])
-        self.assertEqual(submit[2]["max_cost"], 0.1)
-        self.assertTrue(submit[3])
+        assert submit[2]["model"] == QUOTE["model"]
+        assert submit[2]["max_cost"] == 0.1
+        assert submit[3]
         self.api.assert_called_with(KEY, "generations/" + ID)
 
     def test_block_before_submit(self):
@@ -34,9 +35,9 @@ class ClientTests(unittest.TestCase):
             [QUOTE, dict(QUOTE, cost_usd=0.15)],
             [QUOTE, QUOTE, dict(BALANCE, key_remaining_usd=0)],
         ]:
-            with self.assertRaises(ValueError):
+            with pytest.raises(ValueError, match="Pixel Router"):
                 self.run_job(*responses)
-            self.assertFalse(any(c.args[1] == "generations" for c in self.api.call_args_list))
+            assert not any(c.args[1] == "generations" for c in self.api.call_args_list)
 
     def test_no_second_submission(self):
         for final in [
@@ -45,9 +46,9 @@ class ClientTests(unittest.TestCase):
             dict(DONE, output="https://example.org/image.png"),
             dict(DONE, id=ID + "0"),
         ]:
-            with self.assertRaises((RuntimeError, ValueError)):
+            with pytest.raises((RuntimeError, ValueError)):
                 self.run_job(QUOTE, QUOTE, BALANCE, PENDING, final)
-            self.assertEqual(sum(c.args[1] == "generations" for c in self.api.call_args_list), 1)
+            assert sum(c.args[1] == "generations" for c in self.api.call_args_list) == 1
 
 
 class ComponentTests(unittest.TestCase):
@@ -62,9 +63,9 @@ class ComponentTests(unittest.TestCase):
             + [BALANCE, dict(DONE, type="video", output="/media/sample.mp4")],
         ):
             result = asyncio.run(component.generate_media())
-        self.assertEqual(result.data["url"], "https://pixelrouter.ai/media/sample.mp4")
+        assert result.data["url"] == "https://pixelrouter.ai/media/sample.mp4"
 
     def test_live_requires_confirmation(self):
         component = PixelRouterGenerationComponent(api_key="pr_live_" + "0" * 64, allow_live=False)
-        with self.assertRaisesRegex(ValueError, "enable live"):
+        with pytest.raises(ValueError, match="enable live"):
             asyncio.run(component.generate_media())
