@@ -2,6 +2,7 @@
   "agentActivity.badge": "エージェント",
   "agentActivity.finished": "エージェントが作業を完了しました",
   "agentActivity.finishedOn": "エージェントが「{{name}}」の作業を完了しました",
+  "agentActivity.openedPage": "エージェントがこのページを開きました",
   "connections.add.tokenGenericHelp": "このプロバイダーのアクセストークンを貼り付けてください。Langflow は保存する前にトークンを確認します。",
   "storageUpgrade.unavailable": "ストレージを利用できません",
   "storageUpgrade.title": "データをアップグレード中",

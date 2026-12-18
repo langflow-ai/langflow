@@ -113,9 +113,9 @@ Feature: Workspace access for agents
 
   Scenario: Toolsets keep the default load small
     Given LANGFLOW_MCP_TOOLSETS is unset
-    Then the local server lists 44 tools
+    Then the local server lists 45 tools
     Given LANGFLOW_MCP_TOOLSETS=all
-    Then the local server lists 56 tools
+    Then the local server lists 57 tools
     Given LANGFLOW_MCP_TOOLSETS=read
     Then the local server lists the 23 tools that change nothing, and login
     Given LANGFLOW_MCP_TOOLSETS=evalz
@@ -149,7 +149,7 @@ Context: these domains expose more than 150 REST routes; published guidance (Ant
 Context: `lfx` must not import `langflow`, and authorization must stay in one place. Decision: tools call the REST API with the caller's own credentials (env key on stdio; request credentials on the HTTP mount and in the Assistant). Consequences: existing route guards apply unchanged; no schema change.
 
 **ADR-003: Toolsets fixed at startup** — Accepted.
-Context: hiding a tool from `tools/list` does not stop a call in SDK 1.30, and the spec forbids a list that changes as a side effect of other calls; GitHub removed its dynamic toolsets. Decision: `LANGFLOW_MCP_TOOLSETS` (`default`, `all`, or names) removes tools before the stdio server starts; an unknown name stops startup; the HTTP mount filters per request and falls back to the default groups on a bad value. Default: `builder` and `core`. Consequences: 44 tools by default, 56 with everything on.
+Context: hiding a tool from `tools/list` does not stop a call in SDK 1.30, and the spec forbids a list that changes as a side effect of other calls; GitHub removed its dynamic toolsets. Decision: `LANGFLOW_MCP_TOOLSETS` (`default`, `all`, or names) removes tools before the stdio server starts; an unknown name stops startup; the HTTP mount filters per request and falls back to the default groups on a bad value. Default: `builder` and `core`. Consequences: 45 tools by default, 57 with everything on.
 
 **ADR-004: No confirmation-token parameter** — Accepted.
 Context: a confirmation parameter does not protect, because the model sets it. Decision: honest behavior hints on every tool, `If-Match` on restore, and no delete tool. Consequences: clients that honor `destructiveHint` ask the person; Claude Code retries read-only and idempotent tools after a dropped connection, so creation tools are never marked idempotent.
@@ -250,7 +250,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 - **Migrations:** none.
 - **Rollback:** revert the feature commits; no data migration to undo. API keys created through the feature stay until they expire or are deleted in Settings > API Keys.
 - **Smoke tests:**
-  - [ ] `lfx-mcp` lists 44 tools by default and 56 with `LANGFLOW_MCP_TOOLSETS=all`
+  - [ ] `lfx-mcp` lists 45 tools by default and 57 with `LANGFLOW_MCP_TOOLSETS=all`
   - [ ] Save, edit, restore a flow version; a UI save in between returns a conflict
   - [ ] Upload a file with `attach_to_*` and build the flow
   - [ ] `schedule_flow` with an interval runs the flow; `pause_trigger` stops it

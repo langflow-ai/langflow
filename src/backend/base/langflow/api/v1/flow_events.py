@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 import time
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field, model_validator
 from sqlmodel import col, select
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.api.v1.authz_route_dependencies import AuthorizedReadFlow, AuthorizedWriteFlow
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.deps import get_flow_events_service
-from langflow.services.flow_events import FLOW_EVENT_TYPES, FlowEventsService
+from langflow.services.flow_events import (
+    FLOW_EVENT_TYPES,
+    NAVIGATION_OUTCOMES,
+    NAVIGATION_PAGES,
+    FlowEventsService,
+    NavigationRequest,
+)
 
 router = APIRouter(prefix="/flows", tags=["Flow Events"], include_in_schema=False)
 
@@ -120,6 +126,104 @@ async def get_finished_agent_work(
             if w.flow_id in names
         ],
         now=now,
+    )
+
+
+class NavigationCreate(BaseModel):
+    page: NAVIGATION_PAGES
+    flow_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _only_the_flow_page_names_a_flow(self) -> NavigationCreate:
+        if (self.page == "flow") != (self.flow_id is not None):
+            msg = 'flow_id is required for the "flow" page and only for it'
+            raise ValueError(msg)
+        return self
+
+
+class NavigationResponse(BaseModel):
+    id: str
+    page: str
+    flow_id: str | None
+    status: Literal["pending", "opened", "unavailable", "expired"]
+
+
+class PendingNavigationResponse(BaseModel):
+    requests: list[NavigationResponse]
+
+
+class NavigationClaim(BaseModel):
+    outcome: NAVIGATION_OUTCOMES
+
+
+def _navigation_response(request: NavigationRequest) -> NavigationResponse:
+    return NavigationResponse(
+        id=request.id, page=request.page, flow_id=request.flow_id, status=request.status(time.time())
+    )
+
+
+@router.post("/events/navigation", response_model=NavigationResponse, status_code=status.HTTP_201_CREATED)
+async def request_navigation(
+    body: NavigationCreate,
+    current_user: CurrentActiveUser,
+    session: DbSession,
+    *,
+    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+) -> NavigationResponse:
+    """Ask the current user's browser to open a Langflow page."""
+    flow_id = None
+    if body.flow_id is not None:
+        owned = await session.exec(
+            select(Flow.id).where(col(Flow.id) == body.flow_id, col(Flow.user_id) == current_user.id)
+        )
+        if owned.first() is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flow not found")
+        flow_id = str(body.flow_id)
+    return _navigation_response(service.request_navigation(str(current_user.id), body.page, flow_id))
+
+
+@router.get("/events/navigation", response_model=PendingNavigationResponse)
+async def get_pending_navigation(
+    current_user: CurrentActiveUser,
+    *,
+    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+) -> PendingNavigationResponse:
+    """List the current user's requests no tab has taken yet."""
+    pending = service.pending_navigation(str(current_user.id))
+    return PendingNavigationResponse(requests=[_navigation_response(request) for request in pending])
+
+
+@router.get("/events/navigation/{request_id}", response_model=NavigationResponse)
+async def get_navigation(
+    request_id: UUID,
+    current_user: CurrentActiveUser,
+    *,
+    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+) -> NavigationResponse:
+    """Say whether a tab opened the page, could not open it, or never took the request."""
+    request = service.get_navigation(str(current_user.id), str(request_id))
+    if request is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Navigation request not found")
+    return _navigation_response(request)
+
+
+@router.post("/events/navigation/{request_id}/claim", response_model=NavigationResponse)
+async def claim_navigation(
+    request_id: UUID,
+    claim: NavigationClaim,
+    current_user: CurrentActiveUser,
+    *,
+    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+) -> NavigationResponse:
+    """Take a request for the tab in view; only the first tab gets it."""
+    user_id = str(current_user.id)
+    request = service.claim_navigation(user_id, str(request_id), claim.outcome)
+    if request is not None:
+        return _navigation_response(request)
+    if service.get_navigation(user_id, str(request_id)) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Navigation request not found")
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT, detail="Another tab already took this request, or it expired"
     )
 
 

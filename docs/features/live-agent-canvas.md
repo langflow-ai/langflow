@@ -53,15 +53,25 @@ An agent can ask which flows the person has open in the UI, so "this flow" or "t
 - `GET /api/v1/flows/events/open` returns the user's flows polled in the last 15 seconds, the one in view first: `{flows: [{id, name, on_screen, seen_seconds_ago}]}`. Other users' tabs are never listed, and a deleted flow is left out.
 - The `lfx-mcp` tool `get_open_flows` (group `builder`, read-only) calls that route. With no flow open, it says to ask the person or call `list_flows`. Against an older Langflow without the route, it says the server cannot tell.
 
+## Open a page
+
+When the person asks an agent to go somewhere in the UI, such as "open settings" or "take me to model providers", the agent opens that page in the Langflow tab the person has in view.
+
+- The `lfx-mcp` tool `open_page(destination, flow_id="")` (group `builder`, idempotent, not read-only) sends `POST /api/v1/flows/events/navigation` with `{page, flow_id}`, where `page` is the tool's `destination`: one name from a fixed list: `flows`, `flow`, `components`, `project_mcp_server`, `files`, `knowledge_bases`, `datasets`, `evaluations`, `settings` (general), `global_variables`, `model_providers`, `database_providers`, `mcp_servers`, `connections`, `triggers`, `mcp_client`, `api_keys`, `shortcuts`, `messages`. Only `flow` takes `flow_id`, and only for a flow the user owns; anything else answers 422 or 404. A request never carries an address, so it cannot send the browser off Langflow.
+- Every signed-in tab in view polls `GET /api/v1/flows/events/navigation` every 3 seconds (`useAgentNavigation`). The first tab to `POST .../navigation/{id}/claim` gets the request; any other tab gets 409 and stays where it is. The browser maps the name to its route (`agentPagePath`), opens it with the router, and shows "The agent opened this page". A page this Langflow does not serve (Evals off, file management off) is claimed as `unavailable` and the tab stays put. Leaving a flow with unsaved changes still asks the person first.
+- The request lives 10 seconds in a `navigation_requests` table of the event store. The tool polls `GET .../navigation/{id}` and answers `opened`, `unavailable`, or `expired` (no tab in view took it), with a note on what to tell the person. An expired request can no longer be taken, so a tab brought to the front later never jumps to an old page.
+- Requests belong to the user who made them; another user's request is 404.
+
 ## Cost
 
 While an agent works, the page makes one extra `GET /api/v1/flows/{flow_id}` for each poll that returns a change, at most one a second. No requests are added while no agent works.
 
-Each flow-page poll now also writes its viewer row, at most every 4 seconds per tab and worker, in the local SQLite store. The finish notice adds one `GET /api/v1/flows/events/finished` every 5 seconds per visible signed-in tab. Besides the sign-in check every request makes, it reads only the event store (SQLite, 60-second rows); it reads the flow table only when work finished, to get the names.
+Each flow-page poll now also writes its viewer row, at most every 4 seconds per tab and worker, in the local SQLite store. The finish notice adds one `GET /api/v1/flows/events/finished` every 5 seconds per visible signed-in tab. Opening pages adds one `GET /api/v1/flows/events/navigation` every 3 seconds per visible signed-in tab, which reads only the event store. Besides the sign-in check every request makes, it reads only the event store (SQLite, 60-second rows); it reads the flow table only when work finished, to get the names.
 
 ## Tests
 
 - Backend: `src/backend/tests/unit/test_flow_events_service.py` (finish rules, per-user isolation, older store, two workers) and `src/backend/tests/unit/api/v1/test_flow_events.py` (login, first call, names, other users).
 - Jest: `src/frontend/src/hooks/flows/__tests__/use-agent-finished-notices.test.ts`.
 - Jest: `src/frontend/src/hooks/flows/__tests__/use-agent-live-refresh.test.ts`.
+- Open a page: `src/backend/tests/unit/api/v1/test_agent_navigation.py`, `src/lfx/tests/unit/mcp/test_navigation_tool.py`, `src/frontend/src/hooks/flows/__tests__/use-agent-navigation.test.ts`, and the Playwright spec `tests/core/features/agent-navigation.spec.ts` (one page, several pages in a row, a flow by id, one tab only).
 - Playwright: `tests/core/features/flow-agent-events.spec.ts`. "should show each agent edit on the canvas while the agent is still working" fails on the previous behavior, where the edit appeared only after the 10-second settle. "should tell the person the agent finished, on any page" fails without the notice.

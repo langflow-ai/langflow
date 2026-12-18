@@ -186,6 +186,8 @@ READS = frozenset(
         "/api/v1/flows/audits",
         "/api/v1/flows/basic_examples/",
         "/api/v1/flows/events/finished",
+        "/api/v1/flows/events/navigation",
+        "/api/v1/flows/events/navigation/{request_id}",
         "/api/v1/flows/events/open",
         "/api/v1/flows/public_flow/{flow_id}",
         "/api/v1/flows/{flow_id}",

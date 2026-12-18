@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
+from uuid import uuid4
 
 from langflow.services.base import Service
 
@@ -19,6 +20,32 @@ FLOW_EVENT_TYPES = Literal[
     "flow_updated",
     "flow_settled",
 ]
+
+# Pages an agent may open in the person's browser. The browser maps each one to its route,
+# so a request can never carry an address of its own.
+NAVIGATION_PAGES = Literal[
+    "flows",
+    "flow",
+    "components",
+    "project_mcp_server",
+    "files",
+    "knowledge_bases",
+    "datasets",
+    "evaluations",
+    "settings",
+    "global_variables",
+    "model_providers",
+    "database_providers",
+    "mcp_servers",
+    "connections",
+    "triggers",
+    "mcp_client",
+    "api_keys",
+    "shortcuts",
+    "messages",
+]
+NAVIGATION_OUTCOMES = Literal["opened", "unavailable"]
+NavigationStatus = Literal["pending", "opened", "unavailable", "expired"]
 
 
 @dataclass(frozen=True)
@@ -41,6 +68,22 @@ class OpenFlow:
     on_screen: bool
 
 
+@dataclass(frozen=True)
+class NavigationRequest:
+    id: str
+    page: str
+    flow_id: str | None
+    expires_at: float
+    outcome: str | None
+
+    def status(self, now: float) -> NavigationStatus:
+        if self.outcome == "opened":
+            return "opened"
+        if self.outcome == "unavailable":
+            return "unavailable"
+        return "expired" if now > self.expires_at else "pending"
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS flow_events (
     flow_id    TEXT NOT NULL,
@@ -59,6 +102,16 @@ CREATE TABLE IF NOT EXISTS flow_viewers (
     on_screen INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, flow_id)
 );
+CREATE TABLE IF NOT EXISTS navigation_requests (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    page       TEXT NOT NULL,
+    flow_id    TEXT,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    outcome    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_navigation_requests_user ON navigation_requests(user_id, created_at);
 """
 
 
@@ -91,6 +144,9 @@ class FlowEventsService(Service):
     OPEN_WINDOW_SECONDS: float = 15.0
     # A steady poll refreshes a viewer row at most this often per worker.
     VIEW_WRITE_INTERVAL: float = 4.0
+    # Tabs poll every few seconds; a request nobody takes in this window is dropped, so a tab
+    # brought into view later never jumps to a page the agent already gave up on.
+    NAVIGATION_TTL_SECONDS: float = 10.0
     _VIEW_CACHE_LIMIT: int = 1024
     MAX_EVENTS_PER_FLOW: int = 1000
 
@@ -278,6 +334,53 @@ class FlowEventsService(Service):
             OpenFlow(flow_id=flow_id, seen_at=seen_at, on_screen=bool(on_screen))
             for flow_id, seen_at, on_screen in rows
         ]
+
+    def request_navigation(self, user_id: str, page: str, flow_id: str | None = None) -> NavigationRequest:
+        """Ask this user's browser to open a page; the first tab in view that polls takes it."""
+        now = time.time()
+        request = NavigationRequest(
+            id=str(uuid4()), page=page, flow_id=flow_id, expires_at=now + self.NAVIGATION_TTL_SECONDS, outcome=None
+        )
+        with self._lock:
+            # Ended requests stay one more TTL so the agent can still read how they ended.
+            self._conn.execute(
+                "DELETE FROM navigation_requests WHERE expires_at < ?", (now - self.NAVIGATION_TTL_SECONDS,)
+            )
+            self._conn.execute(
+                "INSERT INTO navigation_requests (id, user_id, page, flow_id, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (request.id, user_id, page, flow_id, now, request.expires_at),
+            )
+        return request
+
+    def pending_navigation(self, user_id: str) -> list[NavigationRequest]:
+        """Return this user's requests no tab has taken yet, oldest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, page, flow_id, expires_at, outcome FROM navigation_requests"
+                " WHERE user_id = ? AND outcome IS NULL AND expires_at >= ?"
+                " ORDER BY created_at ASC, rowid ASC",
+                (user_id, time.time()),
+            ).fetchall()
+        return [NavigationRequest(*row) for row in rows]
+
+    def get_navigation(self, user_id: str, request_id: str) -> NavigationRequest | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, page, flow_id, expires_at, outcome FROM navigation_requests WHERE id = ? AND user_id = ?",
+                (request_id, user_id),
+            ).fetchone()
+        return NavigationRequest(*row) if row else None
+
+    def claim_navigation(self, user_id: str, request_id: str, outcome: str) -> NavigationRequest | None:
+        """Record how a tab handled the request; only the first tab, before it expires, gets it."""
+        with self._lock:
+            claimed = self._conn.execute(
+                "UPDATE navigation_requests SET outcome = ?"
+                " WHERE id = ? AND user_id = ? AND outcome IS NULL AND expires_at >= ?",
+                (outcome, request_id, user_id, time.time()),
+            ).rowcount
+        return self.get_navigation(user_id, request_id) if claimed else None
 
     async def teardown(self) -> None:
         with self._lock:

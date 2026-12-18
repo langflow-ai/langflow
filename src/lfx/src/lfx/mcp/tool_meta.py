@@ -37,6 +37,7 @@ TOOL_META: dict[str, ToolMeta] = {
     "list_flows": _read_only_tool("List flows"),
     "get_flow_info": _read_only_tool("Get flow info"),
     "get_open_flows": _read_only_tool("Get flows open in the UI"),
+    "open_page": ToolMeta("Open a page in the Langflow UI", idempotent=True),
     "delete_flow": ToolMeta("Delete flow", destructive=True, idempotent=True),
     "duplicate_flow": ToolMeta("Duplicate flow"),
     "list_starter_projects": _read_only_tool("List starter projects"),

@@ -2,6 +2,7 @@
   "agentActivity.badge": "Agent",
   "agentActivity.finished": "Der Agent hat seine Arbeit abgeschlossen",
   "agentActivity.finishedOn": "Der Agent hat seine Arbeit an „{{name}}“ abgeschlossen",
+  "agentActivity.openedPage": "Der Agent hat diese Seite geöffnet",
   "connections.add.tokenGenericHelp": "Fügen Sie ein Zugriffstoken für diesen Anbieter ein. Langflow prüft das Token vor dem Speichern.",
   "storageUpgrade.unavailable": "Speicher nicht verfügbar",
   "storageUpgrade.title": "Ihre Daten werden aktualisiert",
