@@ -126,6 +126,18 @@ describe("SIDEBAR_BUNDLES", () => {
       ]),
     );
   });
+
+  it("classifies TinyFish as a sidebar bundle", () => {
+    expect(SIDEBAR_BUNDLES).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          display_name: "TinyFish",
+          icon: "TinyFish",
+          name: "tinyfish",
+        }),
+      ]),
+    );
+  });
 });
 
 it("uses the Salesforce logo for its integration palette group", () => {

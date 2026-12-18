@@ -1,0 +1,67 @@
+---
+title: TinyFish
+slug: /bundles-tinyfish
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **TinyFish** bundle.
+
+[TinyFish](https://www.tinyfish.ai) provides a web search API and a fetch API that returns the main content of web pages for AI agents.
+
+Both components need a TinyFish API key.
+Create one at [agent.tinyfish.ai/api-keys](https://agent.tinyfish.ai/api-keys), then enter it in the **TinyFish API Key** field, or store it in a [global variable](/configuration-global-variables) named `TINYFISH_API_KEY`.
+
+For more information, see the [TinyFish documentation](https://docs.tinyfish.ai).
+
+## TinyFish Search
+
+This component searches the web with TinyFish.
+
+It returns the results as a [`Table`](/data-types#table), with one row per result.
+Each row has the result's `position`, `title`, `url`, `snippet` and `site_name`, and a `date` when TinyFish knows the publication date.
+
+When the component is used as a [tool](/agents-tools), the agent can set the search query and the domains to search.
+
+### TinyFish Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| TinyFish API Key (`api_key`) | SecretString | Input parameter. Your TinyFish API key. |
+| Search Query (`query`) | String | Input parameter. The query to search the web for. |
+| Location (`location`) | String | Input parameter. Country code for localized results, such as `US` or `FR`. |
+| Language (`language`) | String | Input parameter. Language code for results, such as `en` or `fr`. |
+| Include Domains (`include_domains`) | String | Input parameter. Only return results from these domains, separated by commas, such as `docs.python.org`. |
+| Exclude Domains (`exclude_domains`) | String | Input parameter. Leave out results from these domains, separated by commas. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for TinyFish to answer. Default: `60`. |
+
+## TinyFish Fetch
+
+This component fetches up to 10 web pages through TinyFish and returns their main content.
+
+It returns the pages as a [`Table`](/data-types#table), with one row per URL.
+A page that was read has its `url`, `title` and `text`. A URL that TinyFish could not read has its `url` and an `error`, and the other pages are still returned.
+
+TinyFish renders the pages on its own servers, so Langflow only sends the URLs to `api.fetch.tinyfish.ai` and never connects to the pages itself.
+
+### TinyFish Fetch parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| TinyFish API Key (`api_key`) | SecretString | Input parameter. Your TinyFish API key. |
+| URLs (`urls`) | String | Input parameter. One to 10 `http://` or `https://` URLs, separated by commas or new lines. |
+| Format (`output_format`) | String | Input parameter. The format of the page content: `markdown`, `html` or `json`. Default: `markdown`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for TinyFish to answer. Default: `60`. |
+
+## See also
+
+* [**Web Search** component](/web-search)
+* [**Keenable** bundle](/bundles-keenable)
