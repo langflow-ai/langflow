@@ -11,7 +11,7 @@ from lfx.schema.message import Message
 class LittleCanaryScreenComponent(Component):
     display_name = "Little Canary Screen"
     description = "Check text locally for structural signs of prompt injection. No model or API key required."
-    documentation = "https://docs.langflow.org/bundles-little-canary"
+    documentation = "https://github.com/hermes-labs-ai/little-canary#screen-in-code-without-a-model"
     icon = "ShieldCheck"
     name = "LittleCanaryScreen"
 
@@ -32,7 +32,7 @@ class LittleCanaryScreenComponent(Component):
         except ModuleNotFoundError as exc:
             if exc.name != "little_canary":
                 raise
-            msg = 'Install the Little Canary dependency with uv pip install "lfx-bundles[little-canary]".'
+            msg = 'Install the Little Canary dependency with uv pip install "lfx-bundles[little-canary]>=1.4.7".'
             raise ImportError(msg) from exc
 
         text = self.input_text.text if isinstance(self.input_text, Message) else self.input_text
