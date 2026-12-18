@@ -56,6 +56,19 @@ def test_integer_results_beyond_the_budget_are_rejected(expression):
     assert _evaluate(expression) == {"error": f"Invalid expression: {BUDGET_ERROR}", "input": expression}
 
 
+def test_oversized_integer_literal_is_rejected():
+    """Hexadecimal literals bypass decimal parser limits but not the result budget."""
+    expression = "0x" + "f" * 2600
+    assert _evaluate(expression) == {"error": f"Invalid expression: {BUDGET_ERROR}", "input": expression}
+
+
+def test_legacy_calculator_rejects_oversized_integer_literals():
+    """The legacy evaluator must not bypass the budget for constants or unary results."""
+    magnitude = "0x" + "f" * 2600
+    for expression in (magnitude, "-" + magnitude):
+        assert _evaluate_legacy(expression) == {"error": f"Error: {BUDGET_ERROR}", "input": expression}
+
+
 def test_oversized_power_is_rejected_before_the_result_is_computed():
     """9 ** 9 ** 9 used to compute pow(9, 387420489) before anything could stop it."""
     started = time.monotonic()

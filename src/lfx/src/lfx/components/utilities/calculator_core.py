@@ -108,7 +108,7 @@ class CalculatorComponent(Component):
         """
         if isinstance(node, ast.Constant):
             if isinstance(node.value, int | float):
-                return node.value
+                return ensure_result_within_budget(node.value)
             error_msg = f"Unsupported constant type: {type(node.value).__name__}"
             raise TypeError(error_msg)
 

@@ -51,7 +51,7 @@ class CalculatorToolComponent(LCToolComponent):
     def _eval_expr(self, node):
         # ast.Num was removed in Python 3.14; ast.Constant covers numeric literals since 3.8.
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return node.value
+            return ensure_result_within_budget(node.value)
         if isinstance(node, ast.BinOp):
             left_val = self._eval_expr(node.left)
             right_val = self._eval_expr(node.right)
@@ -60,7 +60,7 @@ class CalculatorToolComponent(LCToolComponent):
             return ensure_result_within_budget(self.operators[type(node.op)](left_val, right_val))
         if isinstance(node, ast.UnaryOp):
             operand_val = self._eval_expr(node.operand)
-            return self.operators[type(node.op)](operand_val)
+            return ensure_result_within_budget(self.operators[type(node.op)](operand_val))
         if isinstance(node, ast.Call):
             msg = (
                 "Function calls like sqrt(), sin(), cos() etc. are not supported. "
