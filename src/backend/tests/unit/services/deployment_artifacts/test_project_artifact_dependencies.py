@@ -91,6 +91,33 @@ def test_scrub_backend_config_drops_unknown_nested_values():
     assert _RAW_SECRET not in json.dumps(scrubbed)
 
 
+def test_mongodb_routing_keys_survive_the_scrub():
+    cfg = {
+        "uri_variable": "TEAM_ATLAS_URI",
+        "db_name_variable": "TEAM_ATLAS_DB",
+        "similarity": "dotProduct",
+        "collection_name": "ops_managed_docs",
+    }
+    assert _scrub_backend_config(cfg) == cfg
+    # Strict packaging accepts the same config: every key is a routing key or a variable name.
+    assert _validated_backend_config("mongodb", cfg, resource_kind="Knowledge Base", strict=True) == ("mongodb", cfg)
+
+
+@pytest.mark.parametrize("key", ["uri", "connection_string", "mongodb_uri", "url"])
+def test_an_inline_atlas_connection_string_never_reaches_the_package(key):
+    uri = f"mongodb+srv://lf:{_RAW_SECRET}@cluster0.example.mongodb.net/"
+    cfg = {"uri_variable": "MONGODB_ATLAS_URI", key: uri}
+
+    assert _scrub_backend_config(cfg) == {"uri_variable": "MONGODB_ATLAS_URI"}
+    with pytest.raises(ProjectArtifactError, match="unsupported or unsafe"):
+        _validated_backend_config("mongodb", cfg, resource_kind="Knowledge Base", strict=True)
+
+
+def test_a_mongodb_kb_with_no_config_packages_as_remote():
+    # A KB that relies on the default MONGODB_ATLAS_URI variable has an empty config.
+    assert _validated_backend_config("mongodb", {}, resource_kind="Knowledge Base") == ("mongodb", {})
+
+
 @pytest.mark.parametrize("backend", ["sqlite", "chroma"])
 def test_local_backend_cannot_be_packaged_for_remote_deployment(backend):
     with pytest.raises(ProjectArtifactError, match=r"cannot be provisioned|retired Chroma"):
