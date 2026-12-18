@@ -1631,9 +1631,13 @@ export function syncNodeTranslations(): void {
       }
     }
 
-    // Update output display_names and info
-    const updatedOutputs = node.data.node!.outputs?.map((output, i) => {
-      const freshOut = freshDef.outputs?.[i];
+    // Saved outputs can be a subset of the definition (for example, Type Convert
+    // keeps only the selected output and tool mode replaces outputs with a
+    // Toolset) or appear in a different order, so match by name rather than index.
+    const updatedOutputs = node.data.node!.outputs?.map((output) => {
+      const freshOut = output.name
+        ? freshDef.outputs?.find(({ name }) => name === output.name)
+        : undefined;
       return freshOut
         ? {
             ...output,
