@@ -2,7 +2,7 @@
 name = "langflow"
 version = "1.15.0"
 description = "A Python package with a built-in web application"
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11,<3.16"
 license = "MIT"
 keywords = ["nlp", "langchain", "openai", "gpt", "gui"]
 readme = "README.md"
@@ -212,7 +212,7 @@ Documentation = "https://docs.langflow.org"
 
 [project.optional-dependencies]
 bundles = [
-    "lfx-bundles[all-no-torch]>=1.4.5,<2.0",
+    "lfx-bundles[all-no-torch]>=1.4.7,<2.0",
     "lfx-arxiv>=0.2.1,<1.0.0",
     "lfx-confluent>=0.3.2,<1.0.0",
     "lfx-duckduckgo>=0.3.0,<1.0.0",
@@ -324,6 +324,7 @@ constraint-dependencies = [
     "google-crc32c>=1.9.0; python_version >= '3.15'",
     "grpcio>=1.84.0; python_version >= '3.15'",
     "httptools>=0.9.0; python_version >= '3.15'",
+    "ibm-db>=3.4.0; python_version >= '3.15'",
     "ijson>=3.6.0; python_version >= '3.15'",
     "jiter>=0.17.0; python_version >= '3.15'",
     "jq>=1.13.0; python_version >= '3.15'",
@@ -340,6 +341,7 @@ constraint-dependencies = [
     "psycopg2-binary>=2.9.13; python_version >= '3.15'",
     "pyroaring>=1.2.0; python_version >= '3.15'",
     "pyarrow>=26.0.1; python_version >= '3.15'",
+    "pyyaml>=6.0.4; python_version >= '3.15'",
     "rapidfuzz>=3.14.6; python_version >= '3.15'",
     "regex>=2026.9.29; python_version >= '3.15'",
     "rpds-py>=2026.9.1; python_version >= '3.15'",
@@ -348,6 +350,7 @@ constraint-dependencies = [
     "uvloop>=0.23.0; python_version >= '3.15'",
     "uuid-utils>=0.18.0; python_version >= '3.15'",
     "xxhash>=4.0.1; python_version >= '3.15'",
+    "zstandard>=0.26.0; python_version >= '3.15'",
 ]
 override-dependencies = [
     # z3-solver 4.15.7 dropped Linux wheels, pin until codeflash is removed

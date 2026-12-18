@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 import httpx
 import pandas as pd
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, FeatureNotFound
 from pydantic import SecretStr
 
 from lfx.custom import Component
@@ -29,6 +29,13 @@ LIMIT_DEFAULTS = {
     "max_results": DEFAULT_MAX_RESULTS,
     "max_content_length": DEFAULT_MAX_CONTENT_LENGTH,
 }
+
+
+def _parse_html(markup: str) -> BeautifulSoup:
+    try:
+        return BeautifulSoup(markup, "lxml")
+    except FeatureNotFound:
+        return BeautifulSoup(markup, "html.parser")
 
 
 class WebSearchComponent(Component):
@@ -301,7 +308,7 @@ class WebSearchComponent(Component):
                     final_url = self.ensure_url(decoded_link)
                     page = self._safe_get_url(final_url, headers=headers)
                     page.raise_for_status()
-                    content = BeautifulSoup(page.text, "lxml").get_text(separator=" ", strip=True)
+                    content = _parse_html(page.text).get_text(separator=" ", strip=True)
                 except (httpx.HTTPError, ValueError) as e:
                     final_url = decoded_link
                     if "SSRF Protection" in str(e):
