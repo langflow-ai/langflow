@@ -30,8 +30,7 @@ _BUILTIN_BACKENDS = {
     BackendType.SQLITE: ("sqlite", "SQLiteBackend"),
     BackendType.OPENSEARCH: ("opensearch", "OpenSearchBackend"),
     BackendType.POSTGRES: ("postgres", "PostgresBackend"),
-    # Registered so create_backend() reaches it. Users still can't create one until
-    # "mongodb" joins _CREATION_ALLOWED_BACKENDS in langflow-base.
+    # Users can create one: "mongodb" is in _CREATION_ALLOWED_BACKENDS in langflow-base.
     BackendType.MONGODB: ("mongodb", "MongoAtlasBackend"),
 }
 

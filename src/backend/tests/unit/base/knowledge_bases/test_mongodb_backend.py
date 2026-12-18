@@ -314,14 +314,6 @@ class TestRegistry:
         assert isinstance(backend, MongoAtlasBackend)
         assert BackendType.MONGODB in registered_backends()
 
-    def test_users_still_cannot_create_one(self):
-        # Registering is not the on switch: the API's allow list still rejects it (PR 8 flips it).
-        from langflow.schema.knowledge_base import CreateKnowledgeBaseRequest
-        from pydantic import ValidationError
-
-        with pytest.raises(ValidationError, match="opensearch"):
-            CreateKnowledgeBaseRequest(name="kb", embedding_provider="p", embedding_model="m", backend_type="mongodb")
-
 
 class TestPreflightProbe:
     async def test_no_row_when_uri_unset(self, monkeypatch: pytest.MonkeyPatch):
