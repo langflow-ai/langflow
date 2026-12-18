@@ -38,6 +38,7 @@ from lfx.utils.flow_validation import (
     collect_component_code_lookups,
     collect_component_hash_lookups,
 )
+from lfx.utils.json_decoding import decode_json
 from lfx.utils.validate_cloud import (
     filter_disabled_components_from_dict,
     is_component_disabled_in_astra_cloud,
@@ -183,11 +184,11 @@ def _read_component_index(custom_path: str | None = None) -> dict | None:
                 try:
                     response = httpx.get(custom_path, timeout=10.0)
                     response.raise_for_status()
-                    blob = orjson.loads(response.content)
+                    blob = decode_json(response.content)
                 except httpx.HTTPError as e:
                     logger.warning(f"Failed to fetch component index from {custom_path}: {e}")
                     return None
-                except orjson.JSONDecodeError as e:
+                except json.JSONDecodeError as e:
                     logger.warning(f"Component index from {custom_path} is corrupted or invalid JSON: {e}")
                     return None
             else:
@@ -197,8 +198,8 @@ def _read_component_index(custom_path: str | None = None) -> dict | None:
                     logger.warning(f"Custom component index not found at {custom_path}")
                     return None
                 try:
-                    blob = orjson.loads(index_path.read_bytes())
-                except orjson.JSONDecodeError as e:
+                    blob = decode_json(index_path.read_bytes())
+                except json.JSONDecodeError as e:
                     logger.warning(f"Component index at {custom_path} is corrupted or invalid JSON: {e}")
                     return None
         else:
@@ -210,8 +211,8 @@ def _read_component_index(custom_path: str | None = None) -> dict | None:
                 return None
 
             try:
-                blob = orjson.loads(index_path.read_bytes())
-            except orjson.JSONDecodeError as e:
+                blob = decode_json(index_path.read_bytes())
+            except json.JSONDecodeError as e:
                 logger.warning(f"Built-in component index is corrupted or invalid JSON: {e}")
                 return None
 

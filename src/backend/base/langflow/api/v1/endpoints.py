@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID, uuid4
 
-import orjson
 import sqlalchemy as sa
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, UploadFile, status
 from fastapi.encoders import jsonable_encoder
@@ -48,6 +47,7 @@ from lfx.utils.flow_validation import (
     admin_only_build_required,
     prepare_flow_build_for_user,
 )
+from lfx.utils.json_decoding import decode_json
 from lfx.workflow.end_user_identity import (
     EndUserIdentityRequiredError,
     end_user_required_detail,
@@ -261,8 +261,8 @@ async def _parse_multipart_form_data(http_request: Request) -> SimplifiedAPIRequ
     raw_tweaks = form.get("tweaks")
     if isinstance(raw_tweaks, (str, bytes)) and raw_tweaks:
         try:
-            data["tweaks"] = orjson.loads(raw_tweaks)
-        except orjson.JSONDecodeError as exc:
+            data["tweaks"] = decode_json(raw_tweaks)
+        except json.JSONDecodeError as exc:
             logger.warning(f"Failed to parse 'tweaks' form field as JSON: {exc}")
 
     return SimplifiedAPIRequest(**data)
@@ -296,7 +296,7 @@ async def parse_input_request_from_body(http_request: Request) -> SimplifiedAPIR
 
         body = await http_request.body()
         if body:
-            body_data = orjson.loads(body)
+            body_data = decode_json(body)
             return SimplifiedAPIRequest(**body_data)
         return SimplifiedAPIRequest()
     except ValidationError as exc:

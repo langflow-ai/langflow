@@ -32,6 +32,7 @@ from lfx.log.logger import logger
 from lfx.template.field.prompt import DEFAULT_PROMPT_INTUT_TYPES
 from lfx.utils.component_aliases import flatten_components_with_aliases
 from lfx.utils.flow_code import normalize_code_for_import
+from lfx.utils.json_decoding import decode_json
 from lfx.utils.util import escape_json_dump
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import selectinload
@@ -620,10 +621,10 @@ async def load_starter_projects(retries=3, delay=1) -> list[tuple[anyio.Path, di
             while attempt < retries:
                 content = await file.read_text(encoding="utf-8")
                 try:
-                    project = orjson.loads(content)
+                    project = decode_json(content)
                     starter_projects.append((file, project))
                     break  # Break if load is successful
-                except orjson.JSONDecodeError as e:
+                except json.JSONDecodeError as e:
                     attempt += 1
                     if attempt >= retries:
                         msg = f"Error loading starter project {file}: {e}"
@@ -911,10 +912,10 @@ async def load_agentic_flows() -> list[tuple[anyio.Path, dict]]:
         try:
             async with aiofiles.open(str(file), encoding="utf-8") as f:
                 content = await f.read()
-            flow = orjson.loads(content)
+            flow = decode_json(content)
             agentic_flows.append((file, flow))
             await logger.adebug(f"Loaded agentic flow: {file.name}")
-        except (OSError, orjson.JSONDecodeError) as e:
+        except (OSError, json.JSONDecodeError) as e:
             await logger.aexception(f"Error loading agentic flow {file}: {e}")
 
     await logger.adebug(f"Loaded {len(agentic_flows)} agentic flows")
@@ -1259,7 +1260,7 @@ def _merge_variable_bindings(existing_data, incoming_data):
 
 
 async def upsert_flow_from_file(file_content: AnyStr, filename: str, session: AsyncSession, user_id: UUID) -> None:
-    flow = normalize_code_for_import(orjson.loads(file_content))
+    flow = normalize_code_for_import(decode_json(file_content))
     flow_endpoint_name = flow.get("endpoint_name")
     if _is_valid_uuid(filename):
         flow["id"] = filename
@@ -1652,7 +1653,7 @@ async def sync_flows_from_fs():
                             if await path.exists():
                                 new_mtime = (await path.stat()).st_mtime
                                 if new_mtime > mtime:
-                                    update_data = orjson.loads(await path.read_text(encoding="utf-8"))
+                                    update_data = decode_json(await path.read_text(encoding="utf-8"))
                                     try:
                                         flow_changed = False
                                         for field_name in ("name", "description", "data", "locked"):
