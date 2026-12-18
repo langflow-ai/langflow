@@ -80,10 +80,11 @@ class ChatOutputResponse(BaseModel):
         message: BaseMessage,
         sender: str | None = MESSAGE_SENDER_AI,
         sender_name: str | None = MESSAGE_SENDER_NAME_AI,
+        type: str = "message",
     ):
         """Build chat output response from message."""
         content = message.content
-        return cls(message=content, sender=sender, sender_name=sender_name)
+        return cls(message=content, sender=sender, sender_name=sender_name, type=type)
 
     @model_validator(mode="after")
     def validate_message(self):
@@ -94,7 +95,7 @@ class ChatOutputResponse(BaseModel):
         # \n\n -> \n\n
         # \n -> \n\n
 
-        if self.sender != MESSAGE_SENDER_AI:
+        if self.sender != MESSAGE_SENDER_AI or not isinstance(self.message, str):
             return self
 
         # We need to make sure we don't duplicate \n
