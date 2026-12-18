@@ -70,6 +70,26 @@ class TestCalculatorComponent(ComponentTestBaseWithoutClient):
         assert "error" in result.data
         assert "Unsupported operation" in result.data["error"]
 
+    @pytest.mark.parametrize(
+        ("expression", "expected"),
+        [
+            ("5/1000000000", "5e-09"),
+            ("0.0000015", "1.5e-06"),
+            ("123456789 * 1000000000000", "1.23456789e+20"),
+            ("2**53", "9007199254740992"),
+            ("0.1 + 0.2", "0.3"),
+        ],
+    )
+    def test_result_keeps_significant_digits(self, component_class, expression, expected):
+        # Arrange
+        component = component_class(expression=expression, _session_id="test_session")
+
+        # Act
+        result = component.evaluate_expression()
+
+        # Assert
+        assert result.data == {"result": expected}
+
     def test_component_frontend_node(self, component_class, default_kwargs):
         # Arrange
         component = component_class(**default_kwargs)

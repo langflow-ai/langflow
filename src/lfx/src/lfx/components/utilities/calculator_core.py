@@ -63,7 +63,11 @@ class CalculatorComponent(Component):
             tree = ast.parse(self.expression, mode="eval")
             result = self._eval_expr(tree.body)
 
-            formatted_result = f"{float(result):.6f}".rstrip("0").rstrip(".")
+            value = float(result)
+            # Keep every digit of integers a float holds exactly, and 15 significant
+            # digits otherwise, so small results do not round to 0.
+            is_exact_integer = value.is_integer() and abs(value) <= 2**53
+            formatted_result = str(int(value)) if is_exact_integer else f"{value:.15g}"
             self.log(f"Calculation result: {formatted_result}")
 
             self.status = formatted_result
