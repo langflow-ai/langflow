@@ -193,6 +193,49 @@ def test_opensearch_variable_names_include_defaults_and_custom_names_only():
     ) == ["OPENSEARCH_PASSWORD", "OPENSEARCH_URL", "OPENSEARCH_USERNAME", "SEARCH_CLUSTER", "SEARCH_PASSWORD"]
 
 
+def test_mongodb_variable_names_are_only_the_env_defaults():
+    # A custom variable name is read from Langflow's variables only, never the env, so it isn't listed.
+    from langflow.api.utils.migration_target import mongodb_variables
+
+    assert mongodb_variables(
+        [
+            ("mongodb", {}),
+            ("mongodb", None),  # an old row with no config at all
+            ("mongodb", {"uri_variable": "TEAM_ATLAS_URI", "db_name_variable": "TEAM_ATLAS_DB"}),
+            ("opensearch", {"uri_variable": "NOT_MONGODB"}),
+            ("mongodb", {"uri_variable": "mongodb+srv://u:p@host/", "db_name_variable": ["x"]}),  # values, not names
+        ]
+    ) == ["MONGODB_ATLAS_DB_NAME", "MONGODB_ATLAS_URI"]
+
+
+def test_no_mongodb_knowledge_base_asks_for_no_mongodb_variable():
+    from langflow.api.utils.migration_target import mongodb_variables
+
+    assert mongodb_variables([("postgres", {}), ("opensearch", {}), ("sqlite", {})]) == []
+
+
+def test_start_settings_hand_over_the_atlas_uri_by_name_only():
+    uri = "mongodb+srv://lf:atlas-pass-7f3a@cluster0.example.mongodb.net/"  # pragma: allowlist secret
+    settings = start_settings(
+        database="db.internal/langflow",
+        files=None,
+        vectors=None,
+        auto_login=True,
+        superuser="langflow",
+        source_env={"MONGODB_ATLAS_URI": uri, "MONGODB_ATLAS_DB_NAME": "langflow"},
+        opensearch_variables=["MONGODB_ATLAS_DB_NAME", "MONGODB_ATLAS_URI"],
+    )
+    printed = {setting["name"]: setting for setting in settings}
+    assert printed["MONGODB_ATLAS_URI"] == {
+        "name": "MONGODB_ATLAS_URI",
+        "value": "<same value as this instance>",
+        "fill": True,
+    }
+    assert printed["MONGODB_ATLAS_DB_NAME"]["fill"] is True
+    assert "atlas-pass-7f3a" not in str(settings)
+    assert "cluster0.example.mongodb.net" not in str(settings)
+
+
 def test_the_check_is_the_integrity_command_and_names_no_address():
     assert check_command() == [sys.executable, "-m", "langflow", "check-integrity", "--json"]
 
