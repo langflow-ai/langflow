@@ -30,6 +30,7 @@ members = [
     "langflow-sdk",
     "langflow-stepflow",
     "lfx",
+    "lfx-acedatacloud-hailuo",
     "lfx-amazon",
     "lfx-anthropic",
     "lfx-arxiv",
@@ -7071,6 +7072,7 @@ audio = [
     { name = "langflow-base", extra = ["audio"] },
 ]
 bundles = [
+    { name = "lfx-acedatacloud-hailuo" },
     { name = "lfx-arxiv" },
     { name = "lfx-bundles", extra = ["all-no-torch"] },
     { name = "lfx-confluent" },
@@ -7179,6 +7181,7 @@ requires-dist = [
     { name = "langflow-base", extras = ["pgvector"], marker = "extra == 'pgvector'", editable = "src/backend/base" },
     { name = "langflow-base", extras = ["postgresql"], marker = "extra == 'postgresql'", editable = "src/backend/base" },
     { name = "langflow-base", extras = ["sandbox"], marker = "extra == 'sandbox'", editable = "src/backend/base" },
+    { name = "lfx-acedatacloud-hailuo", marker = "extra == 'bundles'", editable = "src/bundles/acedatacloud-hailuo" },
     { name = "lfx-amazon", editable = "src/bundles/amazon" },
     { name = "lfx-anthropic", editable = "src/bundles/anthropic" },
     { name = "lfx-arxiv", marker = "extra == 'bundles'", editable = "src/bundles/arxiv" },
@@ -8533,6 +8536,21 @@ integration = [
     { name = "langchain-qdrant", specifier = ">=1.1.0" },
     { name = "langchain-weaviate", specifier = ">=0.0.6" },
     { name = "lxml", specifier = ">=5.0.0" },
+]
+
+[[package]]
+name = "lfx-acedatacloud-hailuo"
+version = "0.2.0.dev0"
+source = { editable = "src/bundles/acedatacloud-hailuo" }
+dependencies = [
+    { name = "httpx" },
+    { name = "lfx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.24.0,<1.0.0" },
+    { name = "lfx", editable = "src/lfx" },
 ]
 
 [[package]]

@@ -481,6 +481,11 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Google", name: "google", icon: "Google" },
   { display_name: "Groq", name: "groq", icon: "Groq" },
   {
+    display_name: "Hailuo by Ace Data Cloud",
+    name: "ace_hailuo",
+    icon: "Hailuo",
+  },
+  {
     display_name: "Home Assistant",
     name: "homeassistant",
     icon: "HomeAssistant",

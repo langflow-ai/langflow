@@ -551,6 +551,7 @@ module.exports = {
           label: "Bundles",
           items: [
             "Components/components-bundles",
+            "Components/bundles-ace-hailuo",
             "Components/bundles-agentics",
             "Components/bundles-aiml",
             "Components/bundles-amazon",

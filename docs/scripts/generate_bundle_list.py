@@ -32,6 +32,7 @@ DEPS_START = "# langflow-extensions:bundle-deps-start"
 DEPS_END = "# langflow-extensions:bundle-deps-end"
 RETIRED = frozenset({"altk", "chroma"})
 PAGE_FOR_BUNDLE = {
+    "acedatacloud-hailuo": "bundles-ace-hailuo.mdx",
     "litellm": "bundles-lite-llm.mdx",
     "mistral": "bundles-mistralai.mdx",
     "toolguard": "policies.mdx",

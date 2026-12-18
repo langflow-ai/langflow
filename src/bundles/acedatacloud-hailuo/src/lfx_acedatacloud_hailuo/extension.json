@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schemas.langflow.org/extension/v1.json",
+  "id": "lfx-acedatacloud-hailuo",
+  "version": "0.2.0.dev0",
+  "name": "Hailuo by Ace Data Cloud",
+  "description": "Hailuo by Ace Data Cloud: generation and same-task retrieval for Langflow",
+  "lfx": {
+    "compat": [
+      "1"
+    ]
+  },
+  "bundles": [
+    {
+      "name": "ace_hailuo",
+      "path": "components/acedatacloud",
+      "display_name": "Hailuo by Ace Data Cloud",
+      "icon": "Hailuo"
+    }
+  ],
+  "capabilities": {
+    "requiresCredentials": true
+  }
+}

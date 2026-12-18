@@ -292,6 +292,8 @@ export const lazyIconsMapping = {
     import("@/icons/hackerNews").then((mod) => ({
       default: mod.HackerNewsIcon,
     })),
+  Hailuo: () =>
+    import("@/icons/Hailuo").then((mod) => ({ default: mod.HailuoIcon })),
   HCD: () => import("@/icons/HCD").then((mod) => ({ default: mod.HCDIcon })),
   HumanInput: () =>
     import("@/icons/HumanInput").then((mod) => ({
