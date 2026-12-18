@@ -366,6 +366,7 @@
         "popnow",
         "qdrant",
         "redis",
+        "roam",
         "sambanova",
         "scrapegraph",
         "searchapi",

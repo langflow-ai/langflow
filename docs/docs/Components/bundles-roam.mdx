@@ -1,0 +1,87 @@
+---
+title: Roam
+slug: /bundles-roam
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the component that is available in the **Roam** bundle.
+
+[Roam](https://ro.am) is a virtual office for teams.
+This bundle is for Roam at `ro.am`, not Roam Research.
+
+## Roam
+
+This component gives an [**Agent** component](/agents) access to your Roam meetings, chats, and calendar through Roam's MCP server at `https://api.ro.am/mcp`.
+The Agent can find meetings and chat conversations, read Magic Minutes summaries and transcripts, post a chat message, create a calendar event, and create or update a meeting link.
+
+The endpoint is fixed, and the component connects over Streamable HTTP.
+It reuses Langflow's MCP client, so it behaves like the [**MCP Tools** component](/mcp-client) without asking you to enter the server details.
+
+The **Tool** list starts with these Roam tools:
+
+- `meeting_search`, `meeting_list`, `meeting_info`, `meeting_transcript`: find meetings and read their details, Magic Minutes summaries, and transcripts.
+- `chat_list`, `chat_search`, `chat_history`, `chat_post`: find conversations, read messages, and post a message.
+- `calendar_list`, `calendar_event_create`: read scheduled events and create one with a Roam meeting link.
+- `meeting_link_create`, `meeting_link_update`: create and update meeting links.
+
+Roam's server lists more tools than these.
+Click the refresh button next to **Tool** to read the full list, and see the [Roam MCP tool reference](https://developer.ro.am/docs/integrations/mcp#tool-reference) for what each tool does.
+In Tool Mode, the Agent receives every tool the server lists.
+
+### Create a Roam personal access token
+
+The component authenticates with a Roam personal access token.
+It sends the token as `Authorization: Bearer <token>`.
+
+1. In Roam, open **User Settings** > **Developer**.
+2. Click **Create Personal Access Token** and give it a name.
+3. Select the scopes for the tools your flow uses, such as `meetings:read` or `chat:send_message`. Roam's tool reference lists the scope each tool needs.
+4. Copy the token, which starts with `rmp-`.
+
+Enter the token in the **Roam Personal Access Token** field, or store it in a [global variable](/configuration-global-variables).
+The token acts as you, so the Agent can read and post only what you can.
+A tool call that needs a scope the token lacks returns a permission error.
+Grant only the scopes your flow needs, especially for tools that post messages or create events.
+
+:::info
+By default, a Roam admin approves each new MCP connection.
+Until an admin approves it, the component can list Roam's tools, but every tool call returns an error that says an admin needs to approve the connection.
+After approval, the same token works without changes in Langflow.
+Admins manage requests and the approval policy in Roam under **Administration** > **Developer**.
+:::
+
+### Use the Roam component
+
+To give an Agent the Roam tools, do the following:
+
+1. Add the **Roam** component to your flow, and then enter your personal access token.
+2. In the component's [header menu](/concepts-components#component-menus), turn on **Tool Mode**.
+3. Connect the **Toolset** output to an **Agent** component's **Tools** input.
+4. Ask the Agent a question about your meetings or chats, such as "What did we decide about pricing in last week's meeting?"
+
+To run one tool without an Agent, select a **Tool**, enter its **Tool Arguments (JSON)**, and use the **Response** output.
+
+### Roam parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Roam Personal Access Token (`access_token`) | SecretString | Input parameter. Your Roam personal access token. Its scopes decide which tools succeed. |
+| Tool (`tool`) | Dropdown | Input parameter. Tool to run for the **Response** output. The refresh button reads the list from the server. |
+| Tool Arguments (JSON) (`tool_arguments`) | String | Input parameter. JSON object passed as the selected tool's arguments when the **Response** output is used directly. Ignored in Tool Mode. |
+| Tool Execution Timeout (seconds) (`tool_execution_timeout`) | Float | Input parameter. `0` uses the system-configured MCP timeout. |
+| Toolset | [Tools](/data-types#tool) | Output. Available when Tool Mode is on. Connect to an Agent's **Tools** input. |
+| Response | [DataFrame](/data-types#table) | Output. Result of running the selected tool once. |
+
+## See also
+
+* [**MCP Tools** component](/mcp-client)
+* [Roam MCP documentation](https://developer.ro.am/docs/integrations/mcp)
