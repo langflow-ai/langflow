@@ -14,6 +14,7 @@ import ko from "../ko.json";
 import pt from "../pt.json";
 import tr from "../tr.json";
 import zhHans from "../zh-Hans.json";
+import zhHant from "../zh-Hant.json";
 
 const LOCALES: Record<string, Record<string, string>> = {
   de,
@@ -24,6 +25,7 @@ const LOCALES: Record<string, Record<string, string>> = {
   pt,
   tr,
   "zh-Hans": zhHans,
+  "zh-Hant": zhHant,
 };
 
 const englishKeys = Object.keys(en as Record<string, string>);
