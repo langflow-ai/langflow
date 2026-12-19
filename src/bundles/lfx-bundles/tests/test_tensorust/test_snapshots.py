@@ -22,6 +22,7 @@ async def test_fresh_jobs_on_each_run_and_opt_in_link():
         assert snapshot["scheduled_at"] == "2026-01-01"
         assert snapshot["event_id"] == "e1"
         assert "extra" not in snapshot
+        assert snapshot["text"] == node.status
         assert snapshot["salary_disclosures"] == 1
         assert snapshot["jobs"] == [row]
         assert "browser_url" not in snapshot
@@ -46,6 +47,7 @@ async def test_hidden_engagement_is_distinct_from_zero():
             "https://tools.tensorust.com/api/instagram-posts?channel=langflow",
             json={"targets": ["nasa"], "premium": False},
         )
+    assert snapshot["text"] == node.status
     assert snapshot["posts"] == posts
     assert snapshot["posts_with_visible_counts"] == 1
     assert "browser_url" not in snapshot

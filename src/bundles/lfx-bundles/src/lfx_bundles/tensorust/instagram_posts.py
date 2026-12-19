@@ -69,4 +69,4 @@ class TensorustInstagramPostsComponent(Component):
         }
         if self.include_link:
             snapshot["browser_url"] = browser_url("instagram-posts", target=target)
-        return Data(text=self.status, data=snapshot)
+        return Data(data={**snapshot, "text": self.status})
