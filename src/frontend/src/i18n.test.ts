@@ -13,21 +13,13 @@ import i18n, { loadLanguage } from "./i18n";
 describe("loadLanguage", () => {
   beforeEach(() => {
     // Clear cached non-English bundles between tests
-    [
-      "fr",
-      "ja",
-      "ko",
-      "es",
-      "de",
-      "pt",
-      "tr",
-      "zh-Hans",
-      "zh-Hant",
-    ].forEach((lang) => {
-      if (i18n.hasResourceBundle(lang, "translation")) {
-        i18n.removeResourceBundle(lang, "translation");
-      }
-    });
+    ["fr", "ja", "ko", "es", "de", "pt", "tr", "zh-Hans", "zh-Hant"].forEach(
+      (lang) => {
+        if (i18n.hasResourceBundle(lang, "translation")) {
+          i18n.removeResourceBundle(lang, "translation");
+        }
+      },
+    );
   });
 
   it("does not call addResourceBundle for 'en' (already statically loaded)", async () => {
