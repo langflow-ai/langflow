@@ -177,3 +177,26 @@ class TestParseTextFileToDataS3Mode:
         assert result is not None
         assert result.data["text"] == "x = 1\n"
         assert result.data["file_path"] == str(local_file)
+
+
+class TestJsonLinesAsTextType:
+    @pytest.mark.parametrize("suffix", ["jsonl", "ndjson"])
+    def test_accepted_wherever_text_types_are(self, suffix):
+        from lfx.base.data.utils import TEXT_FILE_TYPES
+        from lfx.schema.message import _is_text_like_extension
+        from lfx.utils.schemas import TEXT_FILE_TYPES as SCHEMA_TEXT_FILE_TYPES
+
+        assert suffix in TEXT_FILE_TYPES
+        assert sorted(SCHEMA_TEXT_FILE_TYPES) == sorted(TEXT_FILE_TYPES)
+        assert _is_text_like_extension(f"rows.{suffix}")
+
+    @pytest.mark.parametrize("suffix", [".jsonl", ".ndjson"])
+    def test_parse_text_file_returns_raw_text(self, tmp_path, suffix):
+        content = '{"a": 1}\n{"a": 2}\n'
+        f = tmp_path / f"rows{suffix}"
+        f.write_text(content, encoding="utf-8")
+
+        result = parse_text_file_to_data(str(f), silent_errors=False)
+
+        assert result is not None
+        assert result.data["text"] == content

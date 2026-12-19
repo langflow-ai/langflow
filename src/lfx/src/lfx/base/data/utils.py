@@ -50,6 +50,8 @@ TEXT_FILE_TYPES = [
     "js",
     "ts",
     "tsx",
+    "jsonl",
+    "ndjson",
 ]
 
 IMG_FILE_TYPES = ["jpg", "jpeg", "png", "bmp", "image"]

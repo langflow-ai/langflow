@@ -11,10 +11,10 @@ import asyncio
 import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
-from lfx.base.data.base_file import BaseFileComponent
+from lfx.base.data.base_file import BaseFileComponent, is_structured_extension
 from lfx.base.data.storage_utils import read_file_bytes
 from lfx.io import Output
 from lfx.schema.data import Data
@@ -37,7 +37,7 @@ _BASE_INPUTS = {
 class SyncOnlyFileComponent(BaseFileComponent):
     """A subclass written before the async chain existed: it only knows sync ``process_files``."""
 
-    VALID_EXTENSIONS = ["txt", "csv"]
+    VALID_EXTENSIONS = ["txt", "csv", "jsonl", "ndjson"]
 
     def __init__(self, **data):
         super().__init__(**data)
@@ -178,6 +178,169 @@ class TestLocalAsyncChain:
         assert frame.to_dict("records") == [{"a": 1, "b": 2}, {"a": 3, "b": 4}]
         assert frame.attrs["source_file_path"] == str(csv_file)
 
+    @pytest.mark.parametrize("suffix", [".jsonl", ".ndjson", ".JSONL"])
+    async def test_json_lines_structured_output_keeps_nested_values(self, tmp_path, suffix):
+        json_file = tmp_path / f"table{suffix}"
+        json_file.write_text(
+            '{"id": 1, "name": "a", "meta": {"k": [1, 2]}, "created_at": "2024-01-01"}\n'
+            '{"id": 2, "name": "b", "meta": {"k": []}, "created_at": "2024-01-02"}\n',
+            encoding="utf-8",
+        )
+        component = SyncOnlyFileComponent()
+        component.path = [str(json_file)]
+
+        frame = await component.aload_files_structured()
+
+        assert list(frame.columns) == ["id", "name", "meta", "created_at"]
+        assert frame.to_dict("records") == [
+            {"id": 1, "name": "a", "meta": {"k": [1, 2]}, "created_at": "2024-01-01"},
+            {"id": 2, "name": "b", "meta": {"k": []}, "created_at": "2024-01-02"},
+        ]
+        assert frame.attrs["source_file_path"] == str(json_file)
+
+    async def test_json_lines_helper_honors_text_encoding(self, tmp_path):
+        json_file = tmp_path / "cafe.jsonl"
+        json_file.write_bytes('{"name": "Café"}\n'.encode("cp1252"))
+        component = SyncOnlyFileComponent()
+        component.text_encoding = "cp1252"
+
+        assert await component.aload_files_structured_helper(str(json_file)) == [{"name": "Café"}]
+
+    async def test_json_lines_malformed_line_raises_clear_error(self, tmp_path):
+        json_file = tmp_path / "bad.jsonl"
+        json_file.write_text('{"a": 1}\nnot json\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        with pytest.raises(ValueError, match=r"bad\.jsonl as JSON Lines"):
+            await component.aload_files_structured_helper(str(json_file))
+
+    async def test_json_lines_missing_keys_become_none(self, tmp_path):
+        json_file = tmp_path / "ragged.jsonl"
+        json_file.write_text('{"a": 1, "b": {"x": 1}}\n{"a": 2, "c": [1, 2]}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        rows = await component.aload_files_structured_helper(str(json_file))
+
+        assert rows == [{"a": 1, "b": {"x": 1}, "c": None}, {"a": 2, "b": None, "c": [1, 2]}]
+        assert rows[0]["c"] is None
+        assert rows[1]["b"] is None
+
+    async def test_json_lines_leading_bom_is_ignored(self, tmp_path):
+        json_file = tmp_path / "bom.jsonl"
+        json_file.write_bytes(b'\xef\xbb\xbf{"a": 1}\r\n{"a": 2}\r\n')
+        component = SyncOnlyFileComponent()
+
+        rows = await component.aload_files_structured_helper(str(json_file))
+
+        assert rows == [{"a": 1}, {"a": 2}]
+
+    async def test_json_lines_unicode_line_separators_stay_inside_values(self, tmp_path):
+        json_file = tmp_path / "separators.jsonl"
+        json_file.write_text('{"t": "a\u2028b\u0085c"}\n{"t": "d"}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        rows = await component.aload_files_structured_helper(str(json_file))
+
+        assert rows == [{"t": "a\u2028b\u0085c"}, {"t": "d"}]
+
+    @pytest.mark.parametrize("content", ["[1, 2]\n[3, 4]\n", "1\n2\n"])
+    async def test_json_lines_non_object_lines_raise_clear_error(self, tmp_path, content):
+        json_file = tmp_path / "arrays.jsonl"
+        json_file.write_text(content, encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        with pytest.raises(ValueError, match="must be a JSON object"):
+            await component.aload_files_structured_helper(str(json_file))
+
+    async def test_json_lines_empty_file_yields_no_rows(self, tmp_path):
+        json_file = tmp_path / "empty.jsonl"
+        json_file.write_text("", encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        assert await component.aload_files_structured_helper(str(json_file)) == []
+
+    async def test_json_lines_numeric_looking_keys_stay_strings(self, tmp_path):
+        json_file = tmp_path / "numeric.jsonl"
+        json_file.write_text('{"0": "a", "1": "b"}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        assert await component.aload_files_structured_helper(str(json_file)) == [{"0": "a", "1": "b"}]
+
+    async def test_json_lines_large_ints_keep_precision_with_missing_keys(self, tmp_path):
+        json_file = tmp_path / "big.jsonl"
+        json_file.write_text('{"a": 9007199254740993}\n{}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        assert await component.aload_files_structured_helper(str(json_file)) == [
+            {"a": 9007199254740993},
+            {"a": None},
+        ]
+
+    async def test_json_lines_empty_objects_are_kept_as_rows(self, tmp_path):
+        json_file = tmp_path / "empties.jsonl"
+        json_file.write_text("{}\n\n   \n{}\n", encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        assert await component.aload_files_structured_helper(str(json_file)) == [{}, {}]
+
+    @pytest.mark.parametrize("content", ["[]\n[]\n", '{"a": 1}\n[]\n'])
+    async def test_json_lines_empty_array_lines_raise_value_error_with_line_number(self, tmp_path, content):
+        json_file = tmp_path / "mixed.jsonl"
+        json_file.write_text(content, encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        with pytest.raises(ValueError, match=r"mixed\.jsonl as JSON Lines: line \d+: each line must be a JSON object"):
+            await component.aload_files_structured_helper(str(json_file))
+
+    async def test_json_lines_malformed_error_names_line(self, tmp_path):
+        json_file = tmp_path / "bad.jsonl"
+        json_file.write_text('{"a": 1}\n\nnot json\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        with pytest.raises(ValueError, match="line 3"):
+            await component.aload_files_structured_helper(str(json_file))
+
+    async def test_json_lines_s3_error_names_the_file(self):
+        component = SyncOnlyFileComponent()
+        settings = SimpleNamespace(settings=SimpleNamespace(storage_type="s3"))
+        with (
+            patch("lfx.base.data.base_file.get_settings_service", return_value=settings),
+            patch("lfx.base.data.base_file.read_file_bytes", new=AsyncMock(return_value=b"nope\n")),
+            pytest.raises(ValueError, match=r"rows\.jsonl as JSON Lines"),
+        ):
+            await component.aload_files_structured_helper("flow-id/rows.jsonl")
+
+    async def test_json_lines_structured_table_keeps_none_and_ints(self, tmp_path):
+        json_file = tmp_path / "ragged.jsonl"
+        json_file.write_text('{"a": 1}\n{"b": 2}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+        component.path = [str(json_file)]
+
+        frame = await component.aload_files_structured()
+
+        records = frame.to_data_list()
+        assert [r.data for r in records] == [{"a": 1, "b": None}, {"a": None, "b": 2}]
+        assert records[0].data["b"] is None
+        assert isinstance(records[0].data["a"], int)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("a.csv", True),
+        ("a.XLSX", True),
+        ("dir/a.parquet", True),
+        ("a.jsonl", True),
+        ("a.ndjson", True),
+        ("a.NDJSON", True),
+        ("a.json", False),
+        ("a.txt", False),
+        ("jsonl", False),
+    ],
+)
+def test_is_structured_extension(path, expected):
+    assert is_structured_extension(path) is expected
+
 
 class TestConcurrentLoads:
     async def test_concurrent_coroutines_share_one_processing_pass(self, tmp_path):
@@ -300,7 +463,12 @@ class TestS3AsyncChain:
             storage_type="s3",
         )
         settings_service = SimpleNamespace(settings=settings)
-        objects = {("user-id", "notes.txt"): b"stored text", ("user-id", "table.csv"): b"a,b\n1,2\n"}
+        objects = {
+            ("user-id", "notes.txt"): b"stored text",
+            ("user-id", "table.csv"): b"a,b\n1,2\n",
+            ("user-id", "table.jsonl"): b'{"a": 1, "n": {"x": 2}}\n{"a": 3, "n": {"x": 4}}\n',
+            ("user-id", "bad.ndjson"): b'{"a": 1}\n{oops\n',
+        }
         storage_service = SimpleNamespace(
             get_file=AsyncMock(side_effect=lambda namespace, name: objects[(namespace, name)]),
             get_file_size=AsyncMock(side_effect=lambda namespace, name: len(objects[(namespace, name)])),
@@ -335,6 +503,22 @@ class TestS3AsyncChain:
 
         assert rows == [{"a": 1, "b": 2}]
         storage.get_file.assert_awaited_once_with("user-id", "table.csv")
+
+    async def test_json_lines_helper_parses_downloaded_bytes(self, storage):
+        component = StorageBackedFileComponent()
+
+        rows = await component.aload_files_structured_helper("user-id/table.jsonl")
+
+        assert rows == [{"a": 1, "n": {"x": 2}}, {"a": 3, "n": {"x": 4}}]
+        storage.get_file.assert_awaited_once_with("user-id", "table.jsonl")
+
+    async def test_json_lines_helper_malformed_bytes_raise_clear_error(self, storage):
+        component = StorageBackedFileComponent()
+
+        with pytest.raises(ValueError, match="JSON Lines"):
+            await component.aload_files_structured_helper("user-id/bad.ndjson")
+
+        storage.get_file.assert_awaited_once_with("user-id", "bad.ndjson")
 
     async def test_unsupported_structured_extension_skips_the_download(self, storage):
         component = StorageBackedFileComponent()
