@@ -61,8 +61,10 @@ describe("LanguageForm accessibility", () => {
     await screen.findByRole("listbox");
 
     SUPPORTED_LANGUAGES.forEach((lang) => {
+      const label = lang.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const option = new RegExp(`^${label}(\\s|\\(|$)`);
       expect(
-        screen.getByRole("option", { name: new RegExp(lang.label) }),
+        screen.getByRole("option", { name: option }),
       ).toBeInTheDocument();
     });
   });
