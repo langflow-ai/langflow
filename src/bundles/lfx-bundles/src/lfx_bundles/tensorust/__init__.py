@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Any
 from lfx.utils.lazy_import import import_mod
 
 if TYPE_CHECKING:
+    from .instagram_posts import TensorustInstagramPostsComponent
+    from .linkedin_jobs import TensorustLinkedInJobsComponent
     from .tensorust_business_screen import TensorustBusinessScreenComponent
     from .tensorust_grounding import TensorustGroundingCheckComponent
     from .tensorust_router import TensorustRouterComponent
@@ -12,12 +14,16 @@ if TYPE_CHECKING:
 _dynamic_imports = {
     "TensorustBusinessScreenComponent": "tensorust_business_screen",
     "TensorustGroundingCheckComponent": "tensorust_grounding",
+    "TensorustInstagramPostsComponent": "instagram_posts",
+    "TensorustLinkedInJobsComponent": "linkedin_jobs",
     "TensorustRouterComponent": "tensorust_router",
 }
 
 __all__ = [
     "TensorustBusinessScreenComponent",
     "TensorustGroundingCheckComponent",
+    "TensorustInstagramPostsComponent",
+    "TensorustLinkedInJobsComponent",
     "TensorustRouterComponent",
 ]
 

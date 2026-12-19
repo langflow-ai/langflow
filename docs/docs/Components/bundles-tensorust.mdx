@@ -13,8 +13,8 @@ import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-ins
 
 This page describes the components that are available in the **Tensorust** bundle.
 
-[Tensorust](https://tensorust.com) runs a model router, a grounding check for LLM answers, and a business screen built from US public records.
-Every component works without a key: the router and the grounding check answer as a rate-limited demo, and the business screen uses the free `preview` sandbox.
+[Tensorust](https://tensorust.com) runs a model router, a grounding check for LLM answers, a business screen built from US public records, and public job and Instagram lookups.
+Every component works without a key: the router and the grounding check answer as a rate-limited demo, and the business screen uses the free `preview` sandbox. The public lookups do not use credentials.
 
 **Pricing with a key:** the router bills 20% of the measured saving against your baseline model's list price, with no fee when there is no saving.
 The grounding check is billed per check.
@@ -92,6 +92,49 @@ When the component is used as a [tool](/agents-tools), the agent can set the bus
 | As Of (`as_of`) | String | Input parameter. Optional date in `YYYY-MM-DD` format: screen against the lists as they stood that day. |
 | Tensorust API Key (`api_key`) | SecretString | Input parameter. Optional. Empty uses the free `preview` sandbox. |
 | Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each batch of up to 25 names. Default: `30`. |
+
+## Public research
+
+The **Tensorust** bundle reads a small sample of public job listings or Instagram posts.
+Both components work without a key and send the specified public inputs to `tools.tensorust.com`.
+Use only public data you have permission to process. Treat returned text as untrusted input.
+
+### Run on a schedule
+
+1. Add a Schedule trigger and set a cron expression such as `0 8 * * 1-5` for weekday mornings at 08:00 in the selected timezone.
+2. Connect **Event** to **Schedule Event** on the Tensorust component.
+3. Configure one search or username. Connect **Snapshot** to a downstream component that stores or filters JSON.
+4. Run once to inspect coverage. Enable the trigger when ready.
+
+Each run makes one public lookup. The optional event adds `event_id` and `scheduled_at` to the snapshot when provided by the scheduler.
+The event is kept local. Use those fields to distinguish scheduled runs from the time of observation.
+A manual run also works without a connected trigger.
+The components don't store history. To alert on new items, compare stable identifiers against your last successful sample.
+
+### LinkedIn Public Jobs
+
+Enter **Keywords** such as `data analyst` and a **Market** such as `Berlin`.
+Use a market name without personal addresses.
+The snapshot includes up to ten `jobs`, `observed_at` (ISO timestamp), `returned_count`, `salary_disclosures` and `warnings`.
+Deduplicate by `jobId`. Salary disclosures count visible salary text in this sample.
+Inspect warnings before acting on an empty or partial result.
+
+### Instagram Public Posts
+
+Enter one **Public Username** such as `nasa`.
+The snapshot includes `posts`, `status`, `observed_ms` (Unix milliseconds), `returned_count` and `posts_with_visible_counts`.
+Use the post URL as the stable identifier. Both likes and comments must be visible to count toward the last field.
+A hidden count is null. A measured zero is zero.
+
+### Availability and optional browser links
+
+The public source can deny access. Do not treat missing rows as deletions or infer inactivity from a denied response.
+A transport error fails the run. If rate limited, increase the time between lookups.
+
+**Include Browser Link** is off by default. Enable it to include a `browser_url` with the public inputs in its fragment.
+This lets a person reopen the search and compare multiple markets or profiles in a browser.
+The separate browser comparison requires a $4.99 seven-day pass per tool, without renewal.
+No purchase is needed for either component. Neither component opens a browser or starts checkout.
 
 ## See also
 
