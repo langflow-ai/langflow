@@ -189,6 +189,18 @@ async def test_log_package_shutdown_uses_telemetry_queue(telemetry_service):
     assert user_id is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("elapsed", "expected"), [(0.75, 0), (86400, 86400), (90061.75, 90061)])
+async def test_log_package_shutdown_reports_full_uptime(telemetry_service, mocker, elapsed, expected):
+    telemetry_service._start_time = 100.0
+    mocker.patch("langflow.services.telemetry.service.monotonic", return_value=100.0 + elapsed)
+
+    await telemetry_service.log_package_shutdown()
+
+    _, payload, _, _ = telemetry_service.telemetry_queue.get_nowait()
+    assert payload.time_running == expected
+
+
 fixed_labels = {"flow_id": "this_flow_id", "service": "this", "user": "that"}
 
 
