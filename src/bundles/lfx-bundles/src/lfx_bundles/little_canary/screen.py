@@ -11,7 +11,9 @@ from lfx.schema.message import Message
 class LittleCanaryScreenComponent(Component):
     display_name = "Little Canary Screen"
     description = "Check text locally for structural signs of prompt injection. No model or API key required."
-    documentation = "https://github.com/hermes-labs-ai/little-canary#screen-in-code-without-a-model"
+    documentation = (
+        "https://github.com/hermes-labs-ai/little-canary/blob/v0.5.2/README.md#screen-in-code-without-a-model"
+    )
     icon = "ShieldCheck"
     name = "LittleCanaryScreen"
 
