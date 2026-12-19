@@ -5,7 +5,6 @@ import re
 import sys
 import tempfile
 import warnings
-from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from http import HTTPStatus
 from pathlib import Path
@@ -54,7 +53,11 @@ from langflow.initial_setup.setup import (
     sync_flows_from_fs,
 )
 from langflow.middleware import ContentSizeLimitMiddleware
-from langflow.plugin_routes import load_plugin_routes
+from langflow.plugin_routes import (
+    _enterprise_lifespan_hooks,  # noqa: F401
+    _run_enterprise_lifespan_hooks,
+    load_plugin_routes,
+)
 from langflow.services.audit.attribution import AuditRequestContextMiddleware
 from langflow.services.audit.represented import AuditIdentityError, UntrustedAuditIdentityError
 from langflow.services.creation_hooks import ERROR_CODE_HEADER
@@ -101,27 +104,6 @@ GZIP_ALREADY_COMPRESSED_CONTENT_TYPES = (
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 )
 GZIP_EXCLUDED_CONTENT_TYPES = (*DEFAULT_EXCLUDED_CONTENT_TYPES, *GZIP_ALREADY_COMPRESSED_CONTENT_TYPES)
-
-# Enterprise lifespan hook registry. Enterprise plugins append async callables
-# at app-construction time (plugin registration runs before the lifespan
-# starts); the lifespan awaits "startup" hooks after all services are
-# initialized, right before it yields, and "shutdown" hooks first on teardown.
-# Hooks are best-effort: a failing hook is logged and never blocks OSS startup
-# or shutdown.
-_enterprise_lifespan_hooks: dict[str, list[Callable[[], Awaitable[None]]]] = {
-    "startup": [],
-    "shutdown": [],
-}
-
-
-async def _run_enterprise_lifespan_hooks(phase: str) -> None:
-    """Run registered enterprise lifecycle hooks and isolate failures between hooks."""
-    for hook in list(_enterprise_lifespan_hooks.get(phase, [])):
-        try:
-            await hook()
-        except Exception as e:  # noqa: BLE001
-            hook_name = getattr(hook, "__name__", getattr(hook, "__qualname__", type(hook).__name__))
-            await logger.awarning(f"Enterprise lifespan {phase} hook {hook_name} failed: {e}")
 
 
 async def log_exception_to_telemetry(exc: Exception, context: str) -> None:
