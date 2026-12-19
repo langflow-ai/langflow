@@ -32,9 +32,7 @@ def flow(monkeypatch):
         assert msg["operation_id"] == row["operation_id"]
         mode = msg["mode"]
         if mode == "bind" and row["phase"] == "absent":
-            row.update(
-                action_id=msg["action_id"], proposal=msg["proposal"], phase="bound"
-            )
+            row.update(action_id=msg["action_id"], proposal=msg["proposal"], phase="bound")
         if mode == "claim" and row["phase"] == "bound":
             assert (msg["action_id"], msg["proposal"]) == (
                 row["action_id"],

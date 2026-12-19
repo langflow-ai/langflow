@@ -19,9 +19,7 @@ class OSuiteGovernedActionComponent(Component):
     display_name = "OSuite Governed Action"
     name = "OSuiteGovernedAction"
     icon = "ShieldCheck"
-    description = (
-        "Review a fixed tool call, execute after approval and reconcile a lost reply."
-    )
+    description = "Review a fixed tool call, execute after approval and reconcile a lost reply."
     inputs = [
         SecretStrInput(
             name="access_token",
@@ -35,12 +33,8 @@ class OSuiteGovernedActionComponent(Component):
             required=True,
             info="Requires lookup, bind, claim and execute modes.",
         ),
-        StrInput(
-            name="operation_id", display_name="Business Operation ID", required=True
-        ),
-        MultilineInput(
-            name="payload", display_name="Fixed Arguments (JSON object)", required=True
-        ),
+        StrInput(name="operation_id", display_name="Business Operation ID", required=True),
+        MultilineInput(name="payload", display_name="Fixed Arguments (JSON object)", required=True),
         DropdownInput(
             name="mode",
             display_name="Mode",
@@ -48,15 +42,11 @@ class OSuiteGovernedActionComponent(Component):
             value="Step",
         ),
     ]
-    outputs = [
-        Output(name="result", display_name="Decision and Receipt", method="govern")
-    ]
+    outputs = [Output(name="result", display_name="Decision and Receipt", method="govern")]
 
     @staticmethod
     def _identifier(value):
-        if not isinstance(value, str) or not re.fullmatch(
-            r"[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,127}", value
-        ):
+        if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,127}", value):
             raise ValueError("Invalid ID")
         return value
 
@@ -103,8 +93,7 @@ class OSuiteGovernedActionComponent(Component):
             or rpc.get("error")
             or result.get("isError")
             or data.get("ok") is False
-            or self._identifier(data.get("action_id"))
-            != args.get("action_id", data.get("action_id"))
+            or self._identifier(data.get("action_id")) != args.get("action_id", data.get("action_id"))
         ):
             raise ValueError("Unconfirmed OSuite response")
         return data
@@ -216,12 +205,7 @@ class OSuiteGovernedActionComponent(Component):
             fresh = expiry > datetime.now(UTC)
         except (TypeError, ValueError):
             fresh = False
-        if (
-            not fresh
-            or type(required) is not int
-            or type(granted) is not int
-            or not 1 <= required <= granted
-        ):
+        if not fresh or type(required) is not int or type(granted) is not int or not 1 <= required <= granted:
             return Data(
                 data={
                     **ref,
