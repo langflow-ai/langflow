@@ -152,7 +152,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "keenable": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     "olostep": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     # new in 1.15.0, never lived under lfx.components; OpenDocKit needs Python 3.11.5 or later
-    "opendockit": ["opendockit>=0.4.3,<0.5.0; python_full_version >= '3.11.5'"],
+    "opendockit": ["opendockit>=0.4.4,<0.5.0; python_full_version >= '3.11.5'"],
     "socialscrape": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     # --- tranche 7: google family + agent SDKs (markers preserved from base) ---
     # "google" graduated to the standalone lfx-google bundle so Gemini is

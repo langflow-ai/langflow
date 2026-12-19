@@ -9406,7 +9406,7 @@ requires-dist = [
     { name = "openai", marker = "extra == 'litellm'", specifier = ">=1.68.2,<3.0.0" },
     { name = "openai", marker = "extra == 'lmstudio'", specifier = ">=1.68.2,<3.0.0" },
     { name = "openai", marker = "extra == 'xai'", specifier = ">=1.68.2,<3.0.0" },
-    { name = "opendockit", marker = "python_full_version >= '3.11.5' and extra == 'opendockit'", specifier = ">=0.4.3,<0.5.0" },
+    { name = "opendockit", marker = "python_full_version >= '3.11.5' and extra == 'opendockit'", specifier = ">=0.4.4,<0.5.0" },
     { name = "opensearch-py", marker = "extra == 'elastic'", specifier = "==2.8.0" },
     { name = "pgvector", marker = "extra == 'pgvector'", specifier = ">=0.4.2" },
     { name = "pymongo", marker = "python_full_version >= '3.11' and extra == 'mongodb'", specifier = ">=4.20.2,<5.0.0" },
@@ -12029,7 +12029,7 @@ wheels = [
 
 [[package]]
 name = "opendockit"
-version = "0.4.3"
+version = "0.4.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -12046,9 +12046,9 @@ dependencies = [
     { name = "python-pptx" },
     { name = "xlrd" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/50/f0/de04866cd1cac1821fb0e3af8a5cd4680fa04688e166c515618e32b828dd/opendockit-0.4.3.tar.gz", hash = "sha256:561f88183a28fb1dc3876fd5571d0be4e38836d4acb098085b5cdee8b63d8039", size = 4125131, upload-time = "2026-12-16T01:30:19.092Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/14/c8/9fe9c775eb20c80c9408a93aa6c9d04532a07905b5c1d809d593995b551e/opendockit-0.4.4.tar.gz", hash = "sha256:8e9f54dae195219580d652dcc01998349c2d61edaac8d17a20d68c5f7dfd9fc0", size = 4321010, upload-time = "2026-12-19T02:22:38.448Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/fc/88a151f2cb14a427072eacb083a2c77db56abd971a163b10694601d4491f/opendockit-0.4.3-py3-none-any.whl", hash = "sha256:0bd57ae9aed82dec6acae9e360d7af6d904da668f5b58e0acf7061aa1b405875", size = 1492844, upload-time = "2026-12-16T01:30:16.557Z" },
+    { url = "https://files.pythonhosted.org/packages/60/29/e2903bb7839dd39b0f2574769d81a45ac5ed6fd337bb15ef6e82ed9e791f/opendockit-0.4.4-py3-none-any.whl", hash = "sha256:8ebf7f869480ac11393df97f5772b83778f6416a480c9f9a7b8a6a078b5aa60c", size = 1577379, upload-time = "2026-12-19T02:22:36.908Z" },
 ]
 
 [[package]]
