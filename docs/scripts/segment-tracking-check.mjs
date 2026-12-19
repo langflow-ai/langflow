@@ -14,6 +14,7 @@ const SEGMENT_HOST = "api.segment.io";
 const LEGACY_USER_ID = "IBMid-ANONYMOUS";
 const START_PATH = "/get-started-installation";
 const NEXT_PATH = "/get-started-quickstart";
+const SUPPORT_PATH = "/contributing-github-issues";
 
 const PRODUCT = {
   productTitle: "Langflow",
@@ -135,7 +136,15 @@ async function runScenario(browser, { name, returningVisitor = false }) {
     matches(feedback?.properties, { name: "Docs Feedback", label: "good", action: "clicked", namespace: "doc-footer" }),
     "page feedback carries its name and answer"
   );
-  for (const [label, event] of [["header link", social], ["page feedback", feedback]]) {
+
+  // Internal link: the click also navigates, but the event belongs to the page it left.
+  await page.locator('[data-element-id="page-feedback-support"]').click();
+  const support = await waitForEvent((e) => e.properties?.elementId === "page-feedback-support");
+  scenarioCheck(support?.event === "UI Interaction", "support link sends a UI Interaction");
+  const supportPage = await waitForEvent((e) => e.type === "page" && e.properties?.path === SUPPORT_PATH);
+  scenarioCheck(Boolean(supportPage), "support link opens the page it points to");
+
+  for (const [label, event] of [["header link", social], ["page feedback", feedback], ["support link", support]]) {
     scenarioCheck(
       matches(event?.properties, { path: NEXT_PATH, url, pageTitle: title }),
       `${label} says which page it happened on`
@@ -144,8 +153,9 @@ async function runScenario(browser, { name, returningVisitor = false }) {
 
   await page.waitForTimeout(1_000);
   scenarioCheck(
-    sent.filter((e) => e.type === "page" && e.properties?.path === START_PATH).length === 1 &&
-      sent.filter((e) => e.type === "page" && e.properties?.path === NEXT_PATH).length === 1,
+    [START_PATH, NEXT_PATH, SUPPORT_PATH].every(
+      (path) => sent.filter((e) => e.type === "page" && e.properties?.path === path).length === 1
+    ),
     "each page view is sent once"
   );
   scenarioCheck(sent.length > 0 && sent.every((e) => !e.userId), "no event carries a userId");

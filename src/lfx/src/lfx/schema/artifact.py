@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from lfx.log.logger import logger
 from lfx.schema.data import Data
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, dataframe_to_records
 from lfx.schema.encoders import CUSTOM_ENCODERS
 from lfx.schema.message import Message
 from lfx.serialization.serialization import serialize
@@ -69,7 +69,7 @@ def post_process_raw(raw, artifact_type: str):
     if artifact_type == ArtifactType.STREAM.value:
         raw = ""
     elif artifact_type == ArtifactType.ARRAY.value:
-        raw = raw.to_dict(orient="records") if isinstance(raw, DataFrame) else _to_list_of_dicts(raw)
+        raw = dataframe_to_records(raw) if isinstance(raw, DataFrame) else _to_list_of_dicts(raw)
     elif artifact_type == ArtifactType.UNKNOWN.value and raw is not None:
         if isinstance(raw, BaseModel | dict):
             try:
